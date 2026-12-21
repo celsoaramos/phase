@@ -2,7 +2,8 @@ use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::targeting::resolve_tracked_set_sentinel;
 use crate::types::ability::{
-    ChosenAttribute, Effect, EffectError, RememberRetention, ResolvedAbility, TargetFilter,
+    ChosenAttribute, Effect, EffectError, RememberRetention, RememberedAs, ResolvedAbility,
+    TargetFilter,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -33,12 +34,27 @@ pub fn resolve(
     ability: &ResolvedAbility,
     _events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let Effect::RememberCard { target, retention } = &ability.effect else {
+    let Effect::RememberCard {
+        target,
+        retention,
+        remembered_as,
+    } = &ability.effect
+    else {
         return Ok(());
     };
-    // CR 400.7: a source that left and returned is a new object, so an ability
-    // from its earlier existence must not write onto the new object's record.
-    if !ability.source_is_current(state) {
+    // CR 614.12 + CR 702.82a: the devour body runs as part of its source's own
+    // entry, so the incarnation the replacement captured can predate that
+    // entry; the record belongs to the permanent that just entered. Every other
+    // record follows CR 400.7: a source that left and returned is a new object,
+    // so an ability from its earlier existence must not write onto it.
+    let source_holds_record = match remembered_as {
+        RememberedAs::Devoured => state
+            .objects
+            .get(&ability.source_id)
+            .is_some_and(|source| source.zone == crate::types::zones::Zone::Battlefield),
+        RememberedAs::Chosen => ability.source_is_current(state),
+    };
+    if !source_holds_record {
         return Ok(());
     }
 
@@ -64,6 +80,10 @@ pub fn resolve(
     };
     // Deterministic order so a (degenerate) multi-pick records the most recent.
     chosen.sort_unstable_by_key(|id| id.0);
+    if matches!(remembered_as, RememberedAs::Devoured) {
+        record_devoured(state, ability.source_id, &chosen);
+        return Ok(());
+    }
 
     let Some(&card_id) = chosen.last() else {
         // No card was chosen (e.g. an empty exile pool) — nothing to remember.
@@ -100,4 +120,37 @@ pub fn resolve(
     // effect immediately.
     crate::game::layers::mark_layers_full(state);
     Ok(())
+}
+
+/// CR 702.82b + CR 400.7: file every permanent the devour sacrifice took as one
+/// `ChosenAttribute::Devoured` record on the devouring permanent. Each record is
+/// that permanent's sacrifice-time snapshot (the latest sacrifice record for its
+/// id this turn), so "<quality> it devoured" reads what it was on the
+/// battlefield — a devoured token included, which no longer exists to be read.
+/// Each devoured permanent is one record, so all of them are kept.
+fn record_devoured(state: &mut GameState, devourer: ObjectId, devoured: &[ObjectId]) {
+    let records: Vec<ChosenAttribute> = devoured
+        .iter()
+        .filter_map(|&id| {
+            state
+                .sacrificed_permanents_this_turn
+                .iter()
+                .rev()
+                .find(|record| record.object_id == id)
+                .map(|record| ChosenAttribute::Devoured(Box::new(record.clone())))
+        })
+        .collect();
+    if records.is_empty() {
+        return;
+    }
+    if let Some(source) = state.objects.get_mut(&devourer) {
+        for record in records {
+            if !source.chosen_attributes.contains(&record) {
+                source.chosen_attributes.push(record);
+            }
+        }
+    }
+    // CR 613.1f: a static reading the records ("has flying and trample if it
+    // devoured a creature", Hellkite Hatchling) is evaluated in the layers.
+    crate::game::layers::mark_layers_full(state);
 }

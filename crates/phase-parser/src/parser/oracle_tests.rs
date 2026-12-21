@@ -35129,6 +35129,7 @@ fn bbfu10_ledger_variant_reaches_filter_prop_scan() {
             controller: None,
             properties: vec![FilterProp::IsChosenCreatureType],
         }),
+        window: TurnWindow::ThisTurn,
     };
     let without_prop = QuantityRef::BattlefieldEntriesThisTurn {
         player: PlayerScope::Controller,
@@ -35137,6 +35138,7 @@ fn bbfu10_ledger_variant_reaches_filter_prop_scan() {
             controller: None,
             properties: vec![],
         }),
+        window: TurnWindow::ThisTurn,
     };
 
     assert!(

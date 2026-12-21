@@ -898,6 +898,10 @@ pub(crate) fn candidate_player_scalar(p: &Player, attr: &QuantityRef) -> Option<
         QuantityRef::CardsDrawnLastTurn { .. } => {
             Some(u32_to_i32_saturating(p.cards_drawn_last_turn))
         }
+        // CR 500.1 + CR 502.3: the candidate's value as the turn began.
+        QuantityRef::TurnStartSnapshot { value, .. } => {
+            Some(crate::game::quantity::turn_start_value(p, *value))
+        }
         // CR 601.2i + CR 603.4: spells cast by opponents since the
         // candidate's last turn ended, read from the per-player window.
         QuantityRef::OpponentSpellsCastSinceLastTurn { .. } => Some(u32_to_i32_saturating(
@@ -10601,6 +10605,7 @@ fn declined_search_quantity_ref_dependency(
         | QuantityRef::ObjectColorCount { scope }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             !information
                 && matches!(
@@ -13446,7 +13451,10 @@ fn effect_fields_read_filter_population(
                     }
                     crate::types::game_state::NextSpellModifier::CantBeCountered
                     | crate::types::game_state::NextSpellModifier::CastAsThoughFlash
-                    | crate::types::game_state::NextSpellModifier::WithoutPayingManaCost => false,
+                    | crate::types::game_state::NextSpellModifier::WithoutPayingManaCost
+                    | crate::types::game_state::NextSpellModifier::EntersWithCounter { .. } => {
+                        false
+                    }
                 }
         }
         // The boon's trigger matchers are matched when its event fires; its
@@ -14385,6 +14393,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::HasMaxSpeed
         | TriggerCondition::IsMonarch { .. }
         | TriggerCondition::IsPoisoned { .. }
+        | TriggerCondition::WasMonarchAtTurnStart { .. }
         | TriggerCondition::IsDefendingPlayer { .. }
         | TriggerCondition::HasBoon { .. }
         | TriggerCondition::IsInitiative
@@ -14643,6 +14652,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
         | StaticMode::CantLoseLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::MustAttack
         | StaticMode::MustBlock
         | StaticMode::MustBlockAttacker { .. }
@@ -16398,6 +16408,7 @@ fn quantity_ref_references_demonstrative(qty: &QuantityRef) -> bool {
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => scope,
         _ => return false,
     };
@@ -20755,8 +20766,18 @@ fn when_you_do_mandatory_parent_did_nothing(
 ///   that moved the cards, not the gated effects between, so the untap must
 ///   leave that instruction's ledger in place for the transform.
 fn keeps_this_way_ledger_for_following_head(ability: &ResolvedAbility) -> bool {
+    // CR 608.2c + CR 701.21a: with no cost-paid snapshot, a "the sacrificed
+    // <noun> was <predicate>" reader names the object an earlier sacrifice
+    // instruction moved, through that instruction's ledger ("draw two cards,
+    // then draw another card if the sacrificed permanent was a commander" —
+    // Tevesh Szat), so it is a "this way" head too.
+    let reads_sacrifice_ledger = |condition: &AbilityCondition| {
+        ability.cost_paid_object.is_none() && condition_reads_cost_paid_ledger(condition)
+    };
     let is_this_way_head = |condition: Option<&AbilityCondition>| {
-        condition.is_some_and(|condition| condition.zone_changed_this_way_head().is_some())
+        condition.is_some_and(|condition| {
+            condition.zone_changed_this_way_head().is_some() || reads_sacrifice_ledger(condition)
+        })
     };
     let next_head = is_this_way_head(
         ability
@@ -20778,6 +20799,20 @@ fn keeps_this_way_ledger_for_following_head(ability: &ResolvedAbility) -> bool {
                     ..
                 }
         ) || is_this_way_head(ability.condition.as_ref()))
+}
+
+/// CR 608.2c: Whether `condition` tests the cost-paid object, which an ability
+/// without a cost-paid snapshot answers from the moved-object ledger
+/// (`controller_sacrificed_matching_this_way`).
+fn condition_reads_cost_paid_ledger(condition: &AbilityCondition) -> bool {
+    match condition {
+        AbilityCondition::CostPaidObjectMatchesFilter { .. } => true,
+        AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => {
+            conditions.iter().any(condition_reads_cost_paid_ledger)
+        }
+        AbilityCondition::Not { condition } => condition_reads_cost_paid_ledger(condition),
+        _ => false,
+    }
 }
 
 /// CR 608.2c: Whether this node is a characteristic-changing step applied to the
@@ -42462,6 +42497,7 @@ mod tests {
                     QuantityRef::BattlefieldEntriesThisTurn {
                         filter: filter.clone(),
                         player: crate::types::ability::PlayerScope::Controller,
+                        window: TurnWindow::ThisTurn,
                     },
                     QuantityRef::ZoneChangeCountThisTurn {
                         filter: filter.clone(),
@@ -43140,6 +43176,7 @@ mod tests {
                 possession: PossessionAxis::Controller,
             },
             filter,
+            window: TurnWindow::ThisTurn,
         };
         assert_eq!(
             candidate_player_scalar_with_state(&state, &state.players[0], P0, &attr),
@@ -43199,6 +43236,7 @@ mod tests {
                         },
                     },
                 ])),
+                window: TurnWindow::ThisTurn,
             }),
             comparator: Comparator::GE,
             value: Box::new(QuantityExpr::Fixed { value: 0 }),
@@ -43625,6 +43663,7 @@ mod tests {
                 QuantityRef::BattlefieldEntriesThisTurn {
                     player: player.clone(),
                     filter: TargetFilter::Any,
+                    window: TurnWindow::ThisTurn,
                 },
                 QuantityRef::LandsPlayedThisTurn {
                     player: player.clone(),

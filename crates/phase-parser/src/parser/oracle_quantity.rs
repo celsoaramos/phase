@@ -47,10 +47,10 @@ use crate::parser::oracle_util::{merge_or_filters, parse_count_multiplier};
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AggregateFunction, AttackSubject, CardTypeSetSource, CombatHistoryScope, Comparator,
-    ControllerRef, CountScope, DamageChannel, DamageKindFilter, DevotionColors, DieResultCount,
-    FilterProp, ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation, PlayerScope,
-    PossessionAxis, PropertyAggregate, QuantityExpr, QuantityRef, RoundingMode, TargetFilter,
-    ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
+    ControllerRef, CountScope, CrewRelation, DamageChannel, DamageKindFilter, DevotionColors,
+    DieResultCount, FilterProp, ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation,
+    PlayerScope, PossessionAxis, PropertyAggregate, QuantityExpr, QuantityRef, RoundingMode,
+    TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::counter::CounterType;
 use crate::types::event_kinds::PlayerActionKind;
@@ -1420,19 +1420,57 @@ fn parse_zone_card_that_are_filter_list(input: &str) -> OracleResult<'_, TargetF
 
     fn parse_type_card_filter(input: &str) -> OracleResult<'_, TargetFilter> {
         let (rest, filter) = nom_target::parse_type_filter_word(input)?;
+        // Fork (MagicFinder): "instant cards" restates the noun after the type.
+        let (rest, _) = opt(alt((tag(" cards"), tag(" card")))).parse(rest)?;
         Ok((rest, TargetFilter::Typed(TypedFilter::new(filter))))
     }
 
-    let (mut rest, first) = alt((parse_named_card_filter, parse_type_card_filter)).parse(input)?;
+    // Fork (MagicFinder) — CR 715.4: "have an Adventure" is the disjunct for
+    // adventurer cards, whose card types outside the stack are only those of
+    // their main face (Candlekeep Inspiration).
+    fn parse_adventure_card_filter(input: &str) -> OracleResult<'_, TargetFilter> {
+        // The list keeps the printed case ("Adventure"), so match it caselessly.
+        let (rest, _) = (
+            alt((tag("have"), tag("has"))),
+            nom::bytes::complete::tag_no_case(" an adventure"),
+        )
+            .parse(input)?;
+        Ok((
+            rest,
+            TargetFilter::Typed(TypedFilter::card().properties(vec![FilterProp::HasAdventure])),
+        ))
+    }
+
+    fn parse_card_filter(input: &str) -> OracleResult<'_, TargetFilter> {
+        alt((
+            parse_adventure_card_filter,
+            parse_named_card_filter,
+            parse_type_card_filter,
+        ))
+        .parse(input)
+    }
+
+    let (mut rest, first) = parse_card_filter(input)?;
     let mut filters = vec![first];
     loop {
-        let Ok((next_rest, _)) =
-            alt((tag::<_, _, OracleError<'_>>(" or are "), tag(" or "))).parse(rest)
+        // CR 608.2c: list separators of the disjunction, each optionally
+        // restating the "are" copula ("instant cards, are sorcery cards,
+        // and/or have an Adventure").
+        let Ok((next_rest, _)) = (
+            alt((
+                tag::<_, _, OracleError<'_>>(", and/or "),
+                tag(", or "),
+                tag(" and/or "),
+                tag(" or "),
+                tag(", "),
+            )),
+            opt(tag("are ")),
+        )
+            .parse(rest)
         else {
             break;
         };
-        let (after, next) =
-            alt((parse_named_card_filter, parse_type_card_filter)).parse(next_rest)?;
+        let (after, next) = parse_card_filter(next_rest)?;
         filters.push(next);
         rest = after;
     }
@@ -2116,6 +2154,7 @@ fn parse_battlefield_entries_attr_clause(input: &str) -> OracleResult<'_, (Quant
             QuantityRef::BattlefieldEntriesThisTurn {
                 player: PlayerScope::ScopedPlayer,
                 filter,
+                window: TurnWindow::ThisTurn,
             },
             n as i32,
         ),
@@ -4102,6 +4141,17 @@ pub(crate) fn parse_for_each_clause_with_context(
     {
         return Some(qty);
     }
+    // Fork (MagicFinder) — CR 608.2c + CR 205.2a: "for each card type among
+    // those cards" reads the bare card set this chunk's context proved (a
+    // chain-published mill/discard set, or a batched card-move trigger's
+    // batch). Without a proven binding the surface stays unparsed.
+    if let Some(binding) = ctx.bare_card_aggregate_source {
+        if let Ok(("", qty)) =
+            nom_quantity::parse_contextual_bare_card_aggregate_ref(clause, binding)
+        {
+            return Some(qty);
+        }
+    }
     let mut qty = parse_for_each_clause_with_they_controller(
         clause,
         PlayerAntecedents::for_each_iteration(ctx),
@@ -4630,10 +4680,34 @@ fn parse_for_each_clause_with_they_controller(
     let mut tp_ctx = for_each_anaphor_context(ctx, &antecedents);
     let (filter, remainder) = parse_type_phrase_folding_with_ctx(clause, &mut tp_ctx);
     if !matches!(filter, TargetFilter::Any) && remainder.trim().is_empty() {
-        return Some(QuantityRef::ObjectCount { filter });
+        return Some(crew_history_count(&filter).unwrap_or(QuantityRef::ObjectCount { filter }));
     }
 
     None
+}
+
+/// CR 702.122b + CR 702.122c + CR 400.7: "each creature that crewed it this
+/// turn" (Luxurious Locomotive) is a population of the crew ledger, so a crewer
+/// that has since left the battlefield still counts; a live `ObjectCount` over
+/// the same filter would drop it. Only the bare crew relation over creatures
+/// maps here: any other restriction (a controller, a further property) cannot
+/// be checked against a departed crewer, so that count stays an `ObjectCount`
+/// and lowers to the unsupported residual (`crew_history_population_count`).
+fn crew_history_count(filter: &TargetFilter) -> Option<QuantityRef> {
+    let TargetFilter::Typed(typed) = filter else {
+        return None;
+    };
+    let [FilterProp::CrewedThisTurn {
+        relation: CrewRelation::CrewedSource,
+    }] = typed.properties.as_slice()
+    else {
+        return None;
+    };
+    (typed.controller.is_none() && typed.type_filters == [TypeFilter::Creature]).then_some(
+        QuantityRef::CrewHistoryCount {
+            relation: CrewRelation::CrewedSource,
+        },
+    )
 }
 
 fn for_each_anaphor_context(ctx: &ParseContext, antecedents: &PlayerAntecedents) -> ParseContext {
@@ -4798,6 +4872,22 @@ mod tests {
             parse_for_each_clause("other player you attacked"),
             parse_for_each_clause("other player")
         );
+    }
+
+    /// CR 702.122c + CR 400.7: the bare crew relation over creatures counts the
+    /// crew ledger; a further restriction keeps the live population count.
+    #[test]
+    fn for_each_creature_that_crewed_it_reads_the_crew_ledger() {
+        assert_eq!(
+            parse_for_each_clause("creature that crewed it this turn"),
+            Some(QuantityRef::CrewHistoryCount {
+                relation: CrewRelation::CrewedSource,
+            })
+        );
+        assert!(matches!(
+            parse_for_each_clause("creature you control that crewed it this turn"),
+            Some(QuantityRef::ObjectCount { .. })
+        ));
     }
 
     #[test]
@@ -9259,6 +9349,38 @@ mod tests {
                 other => panic!("expected ZoneCardCount segment, got {other:?}"),
             }
         }
+    }
+
+    /// Fork (MagicFinder) — CR 608.2c + CR 715.4: the "that are" disjunction
+    /// restates the noun ("instant cards"), may repeat the copula ("are
+    /// sorcery cards"), and closes with the adventurer predicate (Candlekeep
+    /// Inspiration).
+    #[test]
+    fn zone_card_filter_list_reads_restated_copula_and_adventure_disjunct() {
+        let (rest, filter) = parse_zone_card_that_are_filter_list(
+            "instant cards, are sorcery cards, and/or have an Adventure",
+        )
+        .expect("disjunction parses");
+        assert_eq!(rest, "");
+        assert_eq!(
+            filter,
+            TargetFilter::Or {
+                filters: vec![
+                    TargetFilter::Typed(TypedFilter::new(TypeFilter::Instant)),
+                    TargetFilter::Typed(TypedFilter::new(TypeFilter::Sorcery)),
+                    TargetFilter::Typed(
+                        TypedFilter::card().properties(vec![FilterProp::HasAdventure])
+                    ),
+                ],
+            }
+        );
+        let result = parse_cda_quantity(
+            "the number of cards you own in exile and in your graveyard that are instant cards, are sorcery cards, and/or have an Adventure",
+        );
+        let Some(QuantityExpr::Sum { exprs }) = result else {
+            panic!("expected summed zone counts, got {result:?}");
+        };
+        assert_eq!(exprs.len(), 2);
     }
 
     #[test]

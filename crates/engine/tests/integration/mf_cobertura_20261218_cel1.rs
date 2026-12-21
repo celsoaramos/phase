@@ -10453,3 +10453,4066 @@ fn ian_the_reckless_deals_its_power_to_you_and_any_target_when_modified() {
 fn ian_the_reckless_does_nothing_when_not_modified() {
     assert_eq!(ian_the_reckless(false), (20, 20));
 }
+
+// Savage Summoning (verbatim Oracle text):
+// "This spell can't be countered.
+// The next creature spell you cast this turn can be cast as though it had
+// flash. That spell can't be countered. That creature enters with an additional
+// +1/+1 counter on it."
+//
+// CR 601.2f + CR 608.2c: the three modifications apply to the same next creature
+// spell. CR 614.1c + CR 122.6: the permanent it becomes enters with the counter.
+const SAVAGE_SUMMONING: &str = "This spell can't be countered.\nThe next creature spell you cast this turn can be cast as though it had flash. That spell can't be countered. That creature enters with an additional +1/+1 counter on it.";
+
+struct SummonedBear {
+    /// The creature spell could be cast during the beginning of combat step.
+    cast_at_instant_speed: bool,
+    /// The creature spell on the stack had "can't be countered".
+    uncounterable_on_stack: bool,
+    /// +1/+1 counters on the permanent it became.
+    counters: u32,
+}
+
+/// P0 is in its beginning of combat step, where a creature spell needs flash.
+/// With `summon`, P0 first casts and resolves Savage Summoning; then P0 tries to
+/// cast a 2/2 creature.
+fn savage_summoning_bear(summon: bool) -> SummonedBear {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::BeginCombat);
+    let summoning = scenario
+        .add_spell_to_hand_from_oracle(P0, "Savage Summoning", true, SAVAGE_SUMMONING)
+        .with_mana_cost(free())
+        .id();
+    let bear = scenario
+        .add_creature_to_hand(P0, "Grizzly Bears", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    if summon {
+        let outcome = runner.cast(summoning).resolve();
+        assert_eq!(outcome.zone_of(summoning), Zone::Graveyard);
+        assert_eq!(runner.state().phase, Phase::BeginCombat);
+    }
+    if !try_cast(&mut runner, bear) {
+        return SummonedBear {
+            cast_at_instant_speed: false,
+            uncounterable_on_stack: false,
+            counters: 0,
+        };
+    }
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Stack);
+    let uncounterable_on_stack = runner.state().objects[&bear]
+        .static_definitions
+        .iter_all()
+        .any(|sd| sd.mode == engine::types::statics::StaticMode::CantBeCountered);
+    runner.resolve_top();
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+    SummonedBear {
+        cast_at_instant_speed: true,
+        uncounterable_on_stack,
+        counters: runner.state().objects[&bear]
+            .counters
+            .get(&engine::types::counter::CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+    }
+}
+
+#[test]
+fn savage_summoning_next_creature_has_flash_cant_be_countered_and_a_counter() {
+    let bear = savage_summoning_bear(true);
+    assert!(bear.cast_at_instant_speed, "the creature spell has flash");
+    assert!(bear.uncounterable_on_stack, "that spell can't be countered");
+    assert_eq!(
+        bear.counters, 1,
+        "that creature enters with a +1/+1 counter"
+    );
+}
+
+#[test]
+fn savage_summoning_absent_creature_cannot_be_cast_in_combat() {
+    let bear = savage_summoning_bear(false);
+    assert!(!bear.cast_at_instant_speed);
+}
+
+// Marcus, Mutant Mayor (verbatim Oracle text):
+// "Vigilance, trample
+// Whenever a creature you control deals combat damage to a player, draw a card
+// if that creature has a +1/+1 counter on it. If it doesn't, put a +1/+1
+// counter on it."
+//
+// CR 608.2c: the counter check reads the creature as the instruction resolves,
+// and "If it doesn't" is the else branch of that check. CR 122.1: +1/+1
+// counters.
+const MARCUS_MUTANT_MAYOR: &str = "Vigilance, trample\nWhenever a creature you control deals combat damage to a player, draw a card if that creature has a +1/+1 counter on it. If it doesn't, put a +1/+1 counter on it.";
+
+/// P0 controls Marcus and a 2/2 with `counters` +1/+1 counters and attacks P1
+/// with the 2/2, unblocked. Returns (cards P0 drew, +1/+1 counters on the 2/2
+/// after combat).
+fn marcus_combat(counters: u32) -> (usize, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Marcus, Mutant Mayor", 4, 4, MARCUS_MUTANT_MAYOR);
+    let mutant = s.add_creature(P0, "Mutante", 2, 2).id();
+    s.with_counter(mutant, CounterType::Plus1Plus1, counters);
+    for _ in 0..3 {
+        s.add_card_to_library_top(P0, "Ilha");
+    }
+    let mut runner = s.build();
+    let hand_before = hand_size(&runner, P0);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(mutant, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..16 {
+        let st = runner.state();
+        if st.phase == Phase::EndCombat || st.phase == Phase::PostCombatMain {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    let after = runner.state().objects[&mutant]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (hand_size(&runner, P0) - hand_before, after)
+}
+
+/// CR 608.2c: a creature with a +1/+1 counter that deals combat damage draws a
+/// card and gets no new counter.
+#[test]
+fn marcus_draws_when_the_creature_has_a_counter() {
+    assert_eq!(marcus_combat(1), (1, 1));
+}
+
+/// Control: without a counter, the creature gets one and nothing is drawn.
+#[test]
+fn marcus_puts_a_counter_when_the_creature_has_none() {
+    assert_eq!(marcus_combat(0), (0, 1));
+}
+
+// ---------------------------------------------------------------------------
+// Mishra's Domination — "As long as you control enchanted creature, it gets
+// +2/+2. Otherwise, it can't block."
+// ---------------------------------------------------------------------------
+
+const MISHRAS_DOMINATION: &str =
+    "Enchant creature\nAs long as you control enchanted creature, it gets +2/+2. Otherwise, it can't block.";
+
+/// A aura, controlada por `aura_controller`, encanta um Urso 2/2 de P1. P0
+/// ataca com um 2/2 e P1 tenta bloquear com o Urso. Devolve o poder do Urso e
+/// se o bloqueio foi aceito.
+fn mishras_domination(aura_controller: PlayerId) -> (i32, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(aura_controller, "Mishra's Domination", MISHRAS_DOMINATION)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let attacker = s.add_creature(P0, "Atacante", 2, 2).id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, bear);
+    flush_layers(&mut runner);
+    let power = runner.state().objects[&bear].power.unwrap_or(0);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    let blocked = runner.declare_blockers(&[(bear, attacker)]).is_ok();
+    (power, blocked)
+}
+
+/// CR 303.4e + CR 611.3a: quem controla a aura controla a criatura, então ela
+/// ganha +2/+2 e bloqueia normalmente.
+#[test]
+fn mishras_domination_pumps_a_creature_its_controller_controls() {
+    assert_eq!(mishras_domination(P1), (4, true));
+}
+
+/// CR 509.1b: na criatura de outro jogador, não há bônus e ela não pode
+/// bloquear.
+#[test]
+fn mishras_domination_on_an_opponents_creature_stops_it_blocking() {
+    assert_eq!(mishras_domination(P0), (2, false));
+}
+
+// ---------------------------------------------------------------------------
+// Dog Umbra — "As long as another player controls enchanted creature, it
+// can't attack or block. Otherwise, this Aura has umbra armor."
+// ---------------------------------------------------------------------------
+
+const DOG_UMBRA: &str = "Flash\nEnchant creature\nAs long as another player controls enchanted creature, it can't attack or block. Otherwise, this Aura has umbra armor. (If enchanted creature would be destroyed, instead remove all damage from it and destroy this Aura.)";
+
+const MURDER: &str = "Destroy target creature.";
+
+/// Dog Umbra de P0 encanta um Urso de `host_controller`; P0 conjura "Destroy
+/// target creature" no Urso. Devolve as zonas finais do Urso e da aura.
+fn dog_umbra_destroy(host_controller: PlayerId) -> (Zone, Zone) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(P0, "Dog Umbra", DOG_UMBRA)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let bear = s.add_creature(host_controller, "Urso", 2, 2).id();
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Assassinato", true, MURDER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, bear);
+    flush_layers(&mut runner);
+    assert!(try_cast(&mut runner, murder), "conjura a remoção");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(bear)),
+            },
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (st.objects[&bear].zone, st.objects[&aura].zone)
+}
+
+/// CR 702.89a: na criatura do próprio controlador, a aura tem umbra armor: o
+/// Urso fica e a aura vai para o cemitério.
+#[test]
+fn dog_umbra_has_umbra_armor_on_its_controllers_creature() {
+    assert_eq!(dog_umbra_destroy(P0), (Zone::Battlefield, Zone::Graveyard));
+}
+
+/// Controle: na criatura de outro jogador não há umbra armor, e o Urso morre.
+#[test]
+fn dog_umbra_without_umbra_armor_on_an_opponents_creature() {
+    assert_eq!(dog_umbra_destroy(P1).0, Zone::Graveyard);
+}
+
+/// CR 508.1c + CR 509.1b: na criatura de outro jogador, ela não pode bloquear.
+#[test]
+fn dog_umbra_stops_an_opponents_creature_from_blocking() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(P0, "Dog Umbra", DOG_UMBRA)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let attacker = s.add_creature(P0, "Atacante", 2, 2).id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, bear);
+    flush_layers(&mut runner);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    assert!(runner.declare_blockers(&[(bear, attacker)]).is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Outmuscle — "Put a +1/+1 counter on target creature you control, then it
+// fights target creature you don't control. Adamant — If at least three green
+// mana was spent to cast this spell, the creature you control gains
+// indestructible until end of turn."
+// ---------------------------------------------------------------------------
+
+const OUTMUSCLE: &str = "Put a +1/+1 counter on target creature you control, then it fights target creature you don't control. (Each deals damage equal to its power to the other.)\nAdamant — If at least three green mana was spent to cast this spell, the creature you control gains indestructible until end of turn.";
+
+/// P0 conjura Outmuscle ({3}{G}) pagando com `mana`: o Urso 2/2 dele ganha um
+/// marcador e luta com o Ogro 5/5 de P1. Devolve as zonas do Urso e do Ogro e
+/// o dano marcado no Ogro.
+fn outmuscle(mana: &[ManaType]) -> (Zone, Zone, u32) {
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let ogre = s.add_creature(P1, "Ogro", 5, 5).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Outmuscle", false, OUTMUSCLE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 3,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, mana);
+    assert!(try_cast(&mut runner, spell), "conjura Outmuscle");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { selection, .. } => {
+                let legal = &selection.current_legal_targets;
+                let pick = [bear, ogre]
+                    .into_iter()
+                    .map(TargetRef::Object)
+                    .find(|t| legal.contains(t));
+                GameAction::ChooseTarget { target: pick }
+            }
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (
+        st.objects[&bear].zone,
+        st.objects[&ogre].zone,
+        st.objects[&ogre].damage_marked,
+    )
+}
+
+/// CR 207.2c (palavra de habilidade adamant) + CR 701.14a: com três verdes gastos, a criatura sua
+/// ganha indestrutível, sobrevive à luta e causa 3 no Ogro.
+#[test]
+fn outmuscle_adamant_keeps_your_creature_alive_through_the_fight() {
+    assert_eq!(
+        outmuscle(&[ManaType::Green; 4]),
+        (Zone::Battlefield, Zone::Battlefield, 3)
+    );
+}
+
+/// Controle: sem três verdes, o Urso 3/3 morre para o Ogro 5/5.
+#[test]
+fn outmuscle_without_adamant_your_creature_dies_in_the_fight() {
+    assert_eq!(
+        outmuscle(&[
+            ManaType::Green,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless
+        ])
+        .0,
+        Zone::Graveyard
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Nature's Chosen — "Tap enchanted creature: Untap target artifact, creature,
+// or land. Activate only if enchanted creature is white and untapped and only
+// once each turn."
+// ---------------------------------------------------------------------------
+
+const NATURES_CHOSEN: &str = "Enchant creature you control\n{0}: Untap enchanted creature. Activate only during your turn and only once each turn.\nTap enchanted creature: Untap target artifact, creature, or land. Activate only if enchanted creature is white and untapped and only once each turn.";
+
+/// A aura encanta uma criatura de P0 (branca se `white`); P0 tenta ativar a
+/// segunda habilidade para desvirar o próprio terreno virado. Devolve se a
+/// ativação foi aceita e se o terreno terminou desvirado.
+fn natures_chosen(white: bool) -> (bool, bool) {
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(P0, "Nature's Chosen", NATURES_CHOSEN)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let color = if white {
+        ManaColor::White
+    } else {
+        ManaColor::Green
+    };
+    let host = s
+        .add_creature(P0, "Escudeiro", 2, 2)
+        .with_color(vec![color])
+        .id();
+    let land = s.add_land(P0, "Floresta").id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+    runner.state_mut().objects.get_mut(&land).unwrap().tapped = true;
+    flush_layers(&mut runner);
+    let activated = runner
+        .act(GameAction::ActivateAbility {
+            source_id: aura,
+            ability_index: 1,
+            payment_mode: Default::default(),
+        })
+        .is_ok();
+    if activated {
+        for _ in 0..30 {
+            let st = runner.state();
+            if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+                break;
+            }
+            let action = match &st.waiting_for {
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(land)),
+                },
+                _ => engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .expect("ação"),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    (activated, !runner.state().objects[&land].tapped)
+}
+
+/// CR 602.1b: com a criatura encantada branca e desvirada, a habilidade é
+/// ativada e desvira o terreno.
+#[test]
+fn natures_chosen_untaps_a_land_when_the_creature_is_white_and_untapped() {
+    assert_eq!(natures_chosen(true), (true, true));
+}
+
+/// CR 602.1b + CR 602.5: com a criatura não branca, a restrição impede a ativação.
+#[test]
+fn natures_chosen_cannot_activate_on_a_nonwhite_creature() {
+    assert_eq!(natures_chosen(false), (false, false));
+}
+
+const JASON_BRIGHT: &str = "Whenever a Zombie or Mutant you control dies, if its power was different from its base power, draw a card.\nCome Fly With Me — {2}, Sacrifice a creature: Put a +1/+1 counter on target creature you control. It gains flying until end of turn.";
+
+/// Jason Bright, Glowing Prophet: um Zumbi do controlador morre; devolve
+/// quantos cards o controlador comprou.
+fn jason_bright_draws(counters: u32) -> usize {
+    use engine::types::ability::TargetRef;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Jason Bright, Glowing Prophet", 2, 3, JASON_BRIGHT)
+        .with_subtypes(vec!["Zombie", "Mutant", "Advisor"]);
+    let zombie = s
+        .add_creature(P0, "Zumbi", 2, 2)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    if counters > 0 {
+        s.with_counter(zombie, CounterType::Plus1Plus1, counters);
+    }
+    s.add_card_to_library_top(P0, "Card A");
+    s.add_card_to_library_top(P0, "Card B");
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Assassinato", true, MURDER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    flush_layers(&mut runner);
+    assert!(try_cast(&mut runner, murder), "conjura a remoção");
+    let library_before = runner.state().players[0].library.len();
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(zombie)),
+            },
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert_eq!(st.objects[&zombie].zone, Zone::Graveyard, "o Zumbi morreu");
+    library_before - st.players[0].library.len()
+}
+
+/// CR 603.10a + CR 613.4b: o Zumbi morreu com um marcador +1/+1, então o poder
+/// dele (3) era diferente do poder base (2): compra um card.
+#[test]
+fn jason_bright_draws_when_the_dying_zombie_had_modified_power() {
+    assert_eq!(jason_bright_draws(1), 1);
+}
+
+/// Controle (CR 603.4): sem marcador, poder igual ao base, não compra nada.
+#[test]
+fn jason_bright_does_not_draw_when_the_dying_zombie_had_base_power() {
+    assert_eq!(jason_bright_draws(0), 0);
+}
+
+const FACE_OF_DIVINITY: &str = "Enchant creature\nEnchanted creature gets +2/+2.\nAs long as another Aura is attached to enchanted creature, it has first strike and lifelink.";
+
+/// Face of Divinity num Urso 2/2, com ou sem outra Aura também presa nele.
+/// Devolve (poder, tem iniciativa, tem vínculo com a vida).
+fn face_of_divinity(another_aura: bool) -> (i32, bool, bool) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let face = s
+        .add_enchantment_from_oracle(P0, "Face of Divinity", FACE_OF_DIVINITY)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let other = s
+        .add_enchantment_from_oracle(P0, "Outra Aura", "Enchant creature")
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), face, bear);
+    if another_aura {
+        engine::game::effects::attach::attach_to(runner.state_mut(), other, bear);
+    }
+    flush_layers(&mut runner);
+    let st = runner.state();
+    let b = &st.objects[&bear];
+    let f = &st.objects[&face];
+    assert!(
+        !f.has_keyword(&Keyword::FirstStrike),
+        "a própria Aura não ganha nada"
+    );
+    (
+        b.power.unwrap_or(0),
+        b.has_keyword(&Keyword::FirstStrike),
+        b.has_keyword(&Keyword::Lifelink),
+    )
+}
+
+/// CR 303.4 + CR 611.3a: com outra Aura presa à criatura, ela tem +2/+2,
+/// iniciativa e vínculo com a vida.
+#[test]
+fn face_of_divinity_grants_first_strike_and_lifelink_with_another_aura() {
+    assert_eq!(face_of_divinity(true), (4, true, true));
+}
+
+/// Controle: só a Face of Divinity presa: +2/+2, mas a própria Aura não
+/// conta como "outra Aura".
+#[test]
+fn face_of_divinity_alone_only_pumps() {
+    assert_eq!(face_of_divinity(false), (4, false, false));
+}
+
+const SHADOW_URCHIN: &str = "Whenever this creature attacks, blight 1.\nWhenever a creature you control with one or more counters on it dies, exile that many cards from the top of your library. Until your next end step, you may play those cards.";
+
+/// Shadow Urchin: uma criatura do controlador com `counters` marcadores +1/+1
+/// morre. Devolve (cards exilados do topo, cards exilados jogáveis).
+fn shadow_urchin_exiles(counters: u32) -> (usize, usize) {
+    use engine::types::ability::TargetRef;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Shadow Urchin", 3, 4, SHADOW_URCHIN);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    if counters > 0 {
+        s.with_counter(bear, CounterType::Plus1Plus1, counters);
+    }
+    let top: Vec<_> = (0..4)
+        .map(|i| s.add_card_to_library_top(P0, &format!("Card {i}")))
+        .collect();
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Assassinato", true, MURDER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    flush_layers(&mut runner);
+    assert!(try_cast(&mut runner, murder), "conjura a remoção");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(bear)),
+            },
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert_eq!(st.objects[&bear].zone, Zone::Graveyard, "o Urso morreu");
+    let exiled: Vec<_> = top
+        .iter()
+        .filter(|id| st.objects[id].zone == Zone::Exile)
+        .collect();
+    let playable = exiled
+        .iter()
+        .filter(|id| !st.objects[id].casting_permissions.is_empty())
+        .count();
+    (exiled.len(), playable)
+}
+
+/// CR 603.10a + CR 122.1: o Urso morreu com dois marcadores: exila os dois
+/// cards do topo, e os dois podem ser jogados.
+#[test]
+fn shadow_urchin_exiles_as_many_cards_as_the_dying_creature_had_counters() {
+    assert_eq!(shadow_urchin_exiles(2), (2, 2));
+}
+
+/// Controle: sem marcadores o gatilho não dispara e nada é exilado.
+#[test]
+fn shadow_urchin_ignores_a_creature_without_counters() {
+    assert_eq!(shadow_urchin_exiles(0), (0, 0));
+}
+
+const FRUITCAKE_ELEMENTAL: &str = "Fruitcake Elemental is indestructible.\nAt the end of your turn, Fruitcake Elemental deals 7 damage to you.\n{3}: Target player gains control of Fruitcake Elemental.";
+
+/// Fruitcake Elemental sob o controle de `owner`, no turno de P0: vai da
+/// segunda fase principal até a etapa final de P0 resolvida. Devolve (vida de
+/// P0, vida de P1).
+fn fruitcake_end_of_turn(owner: PlayerId) -> (i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PostCombatMain);
+    s.add_creature_from_oracle(owner, "Fruitcake Elemental", 7, 7, FRUITCAKE_ELEMENTAL);
+    let mut runner = s.build();
+    flush_layers(&mut runner);
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.phase == Phase::End && st.stack.is_empty() {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert_eq!(st.phase, Phase::End, "chegou à etapa final");
+    (st.players[0].life, st.players[1].life)
+}
+
+/// CR 513.1a: "At the end of your turn" é o começo da etapa final do turno do
+/// controlador: ele leva 7.
+#[test]
+fn fruitcake_elemental_deals_seven_to_its_controller_at_their_end_step() {
+    assert_eq!(fruitcake_end_of_turn(P0), (13, 20));
+}
+
+/// Controle: na etapa final de outro jogador, não acontece nada.
+#[test]
+fn fruitcake_elemental_does_nothing_at_an_opponents_end_step() {
+    assert_eq!(fruitcake_end_of_turn(P1), (20, 20));
+}
+
+/// CR 702.12b: "is indestructible" — destruir não o tira do campo.
+#[test]
+fn fruitcake_elemental_is_indestructible() {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cake = s
+        .add_creature_from_oracle(P1, "Fruitcake Elemental", 7, 7, FRUITCAKE_ELEMENTAL)
+        .id();
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Assassinato", true, MURDER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    flush_layers(&mut runner);
+    assert!(try_cast(&mut runner, murder), "conjura a remoção");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(cake)),
+            },
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert_eq!(
+        runner.state().objects[&murder].zone,
+        Zone::Graveyard,
+        "resolveu"
+    );
+    assert_eq!(runner.state().objects[&cake].zone, Zone::Battlefield);
+}
+
+const FLYWHEEL_RACER: &str = "Vigilance\n{T}: Add one mana of any color. Activate only if this permanent is a creature.\nCrew 1 (Tap any number of creatures you control with total power 1 or more: This Vehicle becomes an artifact creature until end of turn.)";
+
+/// Flywheel Racer, tripulado ou não. Devolve (a habilidade de mana é oferecida,
+/// mana no reservatório depois de ativá-la).
+fn flywheel_racer_mana(crewed: bool) -> (bool, usize) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let racer = s
+        .add_artifact_from_oracle(P0, "Flywheel Racer", FLYWHEEL_RACER)
+        .with_subtypes(vec!["Vehicle"])
+        .id();
+    let crew = s.add_creature(P0, "Tripulante", 1, 1).id();
+    let mut runner = s.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&racer).unwrap();
+        if !obj
+            .keywords
+            .iter()
+            .any(|k| matches!(k, Keyword::Crew { .. }))
+        {
+            obj.keywords.push(Keyword::Crew {
+                power: 1,
+                once_per_turn: None,
+            });
+        }
+        obj.power = Some(3);
+        obj.toughness = Some(2);
+        obj.base_power = Some(3);
+        obj.base_toughness = Some(2);
+    }
+    flush_layers(&mut runner);
+    if crewed {
+        runner
+            .act(GameAction::CrewVehicle {
+                vehicle_id: racer,
+                creature_ids: vec![],
+            })
+            .expect("modo de tripular");
+        runner
+            .act(GameAction::CrewVehicle {
+                vehicle_id: racer,
+                creature_ids: vec![crew],
+            })
+            .expect("tripula");
+        runner.advance_until_stack_empty();
+    }
+    if crewed {
+        assert!(
+            runner.state().objects[&racer]
+                .card_types
+                .core_types
+                .contains(&engine::types::card_type::CoreType::Creature),
+            "tripulado, o Vehicle é uma criatura"
+        );
+    }
+    let selection =
+        engine::game::mana_sources::activatable_mana_source_selections(runner.state(), P0)
+            .into_iter()
+            .find(|selection| selection.source.object_id == racer);
+    let offered = selection.is_some();
+    if let Some(selection) = selection {
+        let _ = runner.act(GameAction::ActivateManaSource { selection });
+        // A escolha da cor, se pedida, fica com a primeira opção legal.
+        for _ in 0..4 {
+            let st = runner.state();
+            if matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+                break;
+            }
+            let action = engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação");
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    (offered, runner.state().players[0].mana_pool.total())
+}
+
+/// CR 602.1b + CR 702.122a: tripulado, o Vehicle é uma criatura, a habilidade
+/// de mana pode ser ativada e gera um mana.
+#[test]
+fn flywheel_racer_taps_for_mana_once_crewed() {
+    assert_eq!(flywheel_racer_mana(true), (true, 1));
+}
+
+/// Controle: sem tripular, não é criatura e a habilidade não pode ser ativada.
+#[test]
+fn flywheel_racer_cannot_tap_for_mana_uncrewed() {
+    assert_eq!(flywheel_racer_mana(false), (false, 0));
+}
+
+// ---------------------------------------------------------------------------
+// Sandstalker Moloch — "Flash / When this creature enters, if an opponent cast
+// a blue and/or black spell this turn, look at the top four cards of your
+// library. You may reveal a permanent card from among them and put it into
+// your hand. Put the rest on the bottom of your library in a random order."
+// ---------------------------------------------------------------------------
+
+const SANDSTALKER_MOLOCH: &str = "Flash\nWhen this creature enters, if an opponent cast a blue and/or black spell this turn, look at the top four cards of your library. You may reveal a permanent card from among them and put it into your hand. Put the rest on the bottom of your library in a random order.";
+
+/// P1 conjura um instantâneo (azul com `blue`, incolor sem) e P0 responde com
+/// o Moloch (flash). Devolve (a escolha do topo foi oferecida, zona do Urso que
+/// estava entre as quatro cartas do topo).
+fn sandstalker_moloch(blue: bool) -> (bool, Zone, bool) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cost = if blue {
+        ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 0,
+        }
+    } else {
+        free()
+    };
+    let theirs = s
+        .add_spell_to_hand(P1, "Pesquisa", true)
+        .with_mana_cost(cost)
+        .from_oracle_text("Draw a card.")
+        .id();
+    let moloch = s
+        .add_creature_to_hand_from_oracle(P0, "Sandstalker Moloch", 4, 2, SANDSTALKER_MOLOCH)
+        .with_mana_cost(free())
+        .id();
+    let mut fundo = Vec::new();
+    for i in 0..3 {
+        fundo.push(s.add_card_to_library_top(P0, &format!("Fundo {i}")));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    fundo.reverse();
+    let bear = s.add_creature_to_library_top(P0, "Urso", 2, 2).id();
+    let mut instants = Vec::new();
+    for i in 0..3 {
+        instants.push(
+            s.add_spell_to_library_top(P0, &format!("Instante {i}"), true)
+                .id(),
+        );
+    }
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    if blue {
+        give_mana(&mut runner, 1, &[ManaType::Blue]);
+    }
+    let mut commit = runner.cast(theirs).commit();
+    commit.act(GameAction::PassPriority).expect("P1 passa");
+    commit.cast(moloch).commit();
+    let mut offered = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                offered = true;
+                assert!(
+                    selectable_cards.contains(&bear),
+                    "o Urso é uma carta de permanente"
+                );
+                assert!(
+                    instants.iter().all(|i| !selectable_cards.contains(i)),
+                    "uma mágica instantânea não é carta de permanente"
+                );
+                GameAction::SelectCards { cards: vec![bear] }
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    // "Put the rest on the bottom of your library": as três instantâneas olhadas
+    // ficam abaixo das cartas que não foram olhadas.
+    let library: Vec<ObjectId> = runner.state().players[0].library.iter().copied().collect();
+    let rest_on_bottom = library.len() == 6
+        && library[..3] == fundo[..]
+        && instants.iter().all(|i| library[3..].contains(i));
+    let bear_zone = runner.state().objects[&bear].zone;
+    (offered, bear_zone, rest_on_bottom || !offered)
+}
+
+/// CR 105.2 + CR 603.4: o oponente conjurou uma mágica azul neste turno, então
+/// o Moloch olha o topo e o Urso vai para a mão.
+#[test]
+fn sandstalker_moloch_digs_after_an_opponents_blue_spell() {
+    assert_eq!(sandstalker_moloch(true), (true, Zone::Hand, true));
+}
+
+/// Controle: a mágica do oponente é incolor, a condição falha e nada acontece.
+#[test]
+fn sandstalker_moloch_does_nothing_after_a_colorless_spell() {
+    assert_eq!(sandstalker_moloch(false), (false, Zone::Library, true));
+}
+
+// ---------------------------------------------------------------------------
+// Tevesh Szat, Doom of Fools — "[+1]: You may sacrifice another creature or
+// planeswalker. If you do, draw two cards, then draw another card if the
+// sacrificed permanent was a commander."
+// ---------------------------------------------------------------------------
+
+const TEVESH_SZAT: &str = "[+2]: Create two 0/1 black Thrull creature tokens.\n[+1]: You may sacrifice another creature or planeswalker. If you do, draw two cards, then draw another card if the sacrificed permanent was a commander.\n[−10]: Gain control of all commanders. Put all commanders from the command zone onto the battlefield under your control.";
+
+/// P0 ativa o +1 do Tevesh e sacrifica sua única outra criatura, comandante
+/// com `commander`. Devolve (zona da criatura, cards comprados).
+fn tevesh_szat_plus_one(commander: bool) -> (Zone, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let tevesh = s
+        .add_planeswalker_from_oracle(P0, "Tevesh Szat, Doom of Fools", "Tevesh", 3, TEVESH_SZAT)
+        .id();
+    let victim = s.add_creature(P0, "Vítima", 2, 2).id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&victim)
+        .unwrap()
+        .is_commander = commander;
+    let before = hand_size(&runner, P0);
+    runner
+        .activate(tevesh, 1)
+        .accept_optional()
+        .try_resolve()
+        .expect("o +1 resolve");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (st.objects[&victim].zone, hand_size(&runner, P0) - before)
+}
+
+/// CR 903.3: a permanente sacrificada era um comandante (a designação é do
+/// card), então o +1 compra três cards.
+#[test]
+fn tevesh_szat_draws_another_card_for_a_sacrificed_commander() {
+    let (zone, drawn) = tevesh_szat_plus_one(true);
+    assert_ne!(zone, Zone::Battlefield);
+    assert_eq!(drawn, 3);
+}
+
+/// Controle: uma criatura comum sacrificada rende só os dois cards.
+#[test]
+fn tevesh_szat_draws_two_for_an_ordinary_creature() {
+    assert_eq!(tevesh_szat_plus_one(false), (Zone::Graveyard, 2));
+}
+
+// ---------------------------------------------------------------------------
+// Virulent Wound — "Put a -1/-1 counter on target creature. When that creature
+// dies this turn, its controller gets a poison counter." O contador -1/-1 agora
+// entra no registro de alvos declarados (Outmuscle), então "that creature" liga
+// ao alvo 0; este teste garante que a carta continua jogando certo.
+// ---------------------------------------------------------------------------
+
+const VIRULENT_WOUND: &str = "Put a -1/-1 counter on target creature. When that creature dies this turn, its controller gets a poison counter.";
+
+/// P0 conjura Virulent Wound numa criatura de P1 com resistência `toughness`.
+/// Devolve (a criatura morreu, contadores de veneno de P1).
+fn virulent_wound(toughness: i32) -> (bool, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Virulent Wound", true, VIRULENT_WOUND)
+        .with_mana_cost(free())
+        .id();
+    let victim = s.add_creature(P1, "Vítima", 1, toughness).id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(victim)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (
+        st.objects[&victim].zone != Zone::Battlefield,
+        st.players[1].poison_counters,
+    )
+}
+
+/// CR 603.7a + CR 704.5f: a criatura 1/1 morre com o contador -1/-1 e o gatilho
+/// atrasado dá um contador de veneno ao controlador dela.
+#[test]
+fn virulent_wound_poisons_the_controller_of_the_creature_that_died() {
+    assert_eq!(virulent_wound(1), (true, 1));
+}
+
+/// Controle: a criatura 1/2 sobrevive, o gatilho não dispara.
+#[test]
+fn virulent_wound_does_nothing_when_the_creature_survives() {
+    assert_eq!(virulent_wound(2), (false, 0));
+}
+
+// ---------------------------------------------------------------------------
+// Luxurious Locomotive — "Whenever this Vehicle attacks, create a Treasure
+// token for each creature that crewed it this turn."
+// ---------------------------------------------------------------------------
+
+const LUXURIOUS_LOCOMOTIVE: &str = "Whenever this Vehicle attacks, create a Treasure token for each creature that crewed it this turn. (They're artifacts with \"{T}, Sacrifice this token: Add one mana of any color.\")\nCrew 1. Activate only once each turn. (Tap any number of creatures you control with total power 1 or more: This Vehicle becomes an artifact creature until end of turn.)";
+
+/// P0 tripula a Locomotive com `crewers` dos seus dois 1/1; se `depart`, o
+/// primeiro tripulante sai do campo antes do ataque. A Locomotive ataca P1.
+/// Devolve quantos Tesouros P0 tem.
+fn luxurious_locomotive(crewers: usize, depart: bool) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let loco = s
+        .add_creature(P0, "Luxurious Locomotive", 6, 5)
+        .as_artifact()
+        .with_subtypes(vec!["Vehicle"])
+        .from_oracle_text(LUXURIOUS_LOCOMOTIVE)
+        .id();
+    let crew: Vec<ObjectId> = (0..2)
+        .map(|i| s.add_creature(P0, &format!("Tripulante {i}"), 1, 1).id())
+        .collect();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: loco,
+            creature_ids: vec![],
+        })
+        .expect("abre a tripulação");
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: loco,
+            creature_ids: crew[..crewers].to_vec(),
+        })
+        .expect("paga a tripulação");
+    runner.advance_until_stack_empty();
+    if depart {
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(
+            runner.state_mut(),
+            crew[0],
+            Zone::Graveyard,
+            &mut events,
+        );
+    }
+    let treasures = |runner: &GameRunner| {
+        runner
+            .state()
+            .objects
+            .values()
+            .filter(|o| {
+                o.zone == Zone::Battlefield
+                    && o.controller == P0
+                    && o.card_types.subtypes.iter().any(|t| t == "Treasure")
+            })
+            .count()
+    };
+    runner.advance_to_combat();
+    let mut declared = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                declared = true;
+                GameAction::DeclareAttackers {
+                    attacks: vec![(loco, engine::game::combat::AttackTarget::Player(P1))],
+                    bands: vec![],
+                }
+            }
+            WaitingFor::Priority { .. } if declared && st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    treasures(&runner)
+}
+
+/// CR 702.122c + CR 400.7: dois 1/1 tripularam; um deles morreu antes do
+/// ataque, mas ainda "tripulou neste turno", então saem dois Tesouros.
+#[test]
+fn luxurious_locomotive_counts_a_crewer_that_left_the_battlefield() {
+    assert_eq!(luxurious_locomotive(2, true), 2);
+}
+
+/// Controle: só um 1/1 tripulou, sai um Tesouro.
+#[test]
+fn luxurious_locomotive_makes_one_treasure_for_one_crewer() {
+    assert_eq!(luxurious_locomotive(1, false), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Devorar (CR 702.82b): "it devoured" são as permanentes sacrificadas pela
+// habilidade de devorar quando a criatura entrou. Skullmulcher, Marrow Chomper,
+// Tar Fiend, Voracious Dragon e Hellkite Hatchling leem esse registro.
+// ---------------------------------------------------------------------------
+
+const DEVOUR_1: &str = "Devour 1 (As this creature enters, you may sacrifice any number of creatures. It enters with that many +1/+1 counters on it.)";
+const DEVOUR_2: &str = "Devour 2 (As this creature enters, you may sacrifice any number of creatures. It enters with twice that many +1/+1 counters on it.)";
+
+/// Conjura `spell`, sacrifica `devoured` na escolha do devorar e resolve a
+/// pilha; nas outras perguntas prefere a ação que cita `prefer`.
+fn cast_devouring(runner: &mut GameRunner, spell: ObjectId, devoured: &[ObjectId], prefer: &str) {
+    assert!(
+        try_cast(runner, spell),
+        "a criatura com devorar é conjurável"
+    );
+    for _ in 0..80 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::EffectZoneChoice { .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: devoured.to_vec(),
+                    })
+                    .expect("escolhe o que devorar");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let pick = actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(prefer))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+}
+
+fn plus_counters(runner: &GameRunner, object: ObjectId) -> u32 {
+    runner.state().objects[&object]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Skullmulcher devora `n` das duas criaturas: compra um card por criatura
+/// devorada e entra com `n` marcadores +1/+1.
+fn skullmulcher(n: usize) -> (usize, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Topo 1", "Topo 2", "Topo 3"]);
+    let fodder = [
+        s.add_creature(P0, "Lacaio A", 1, 1).id(),
+        s.add_creature(P0, "Lacaio B", 1, 1).id(),
+    ];
+    let text = format!(
+        "{DEVOUR_1}\nWhen this creature enters, draw a card for each creature it devoured."
+    );
+    let spell = s
+        .add_creature_to_hand(P0, "Skullmulcher", 3, 3)
+        .from_oracle_text_with_keywords(&["Devour"], &text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0);
+    cast_devouring(&mut runner, spell, &fodder[..n], "PlayerId(1)");
+    (
+        hand_size(&runner, P0) + 1 - before,
+        plus_counters(&runner, spell),
+    )
+}
+
+#[test]
+fn skullmulcher_draws_a_card_for_each_creature_it_devoured() {
+    assert_eq!(skullmulcher(2), (2, 2));
+}
+
+#[test]
+fn skullmulcher_devouring_nothing_draws_nothing() {
+    assert_eq!(skullmulcher(0), (0, 0));
+}
+
+/// Marrow Chomper (devorar 2): 2 de vida por criatura devorada.
+fn marrow_chomper(n: usize) -> (i32, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let fodder = [
+        s.add_creature(P0, "Lacaio A", 1, 1).id(),
+        s.add_creature(P0, "Lacaio B", 1, 1).id(),
+    ];
+    let text = format!(
+        "{DEVOUR_2}\nWhen this creature enters, you gain 2 life for each creature it devoured."
+    );
+    let spell = s
+        .add_creature_to_hand(P0, "Marrow Chomper", 3, 3)
+        .from_oracle_text_with_keywords(&["Devour"], &text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    cast_devouring(&mut runner, spell, &fodder[..n], "PlayerId(1)");
+    (life(&runner, P0), plus_counters(&runner, spell))
+}
+
+#[test]
+fn marrow_chomper_gains_two_life_for_each_creature_it_devoured() {
+    assert_eq!(marrow_chomper(2), (24, 4));
+}
+
+#[test]
+fn marrow_chomper_devouring_nothing_gains_nothing() {
+    assert_eq!(marrow_chomper(0), (20, 0));
+}
+
+/// Tar Fiend: o jogador alvo descarta um card por criatura devorada.
+fn tar_fiend(n: usize) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_cards_in_hand(P1, &["Mão 1", "Mão 2", "Mão 3"]);
+    let fodder = [
+        s.add_creature(P0, "Lacaio A", 1, 1).id(),
+        s.add_creature(P0, "Lacaio B", 1, 1).id(),
+    ];
+    let text = format!(
+        "{DEVOUR_2}\nWhen this creature enters, target player discards a card for each creature it devoured."
+    );
+    let spell = s
+        .add_creature_to_hand(P0, "Tar Fiend", 4, 4)
+        .from_oracle_text_with_keywords(&["Devour"], &text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    cast_devouring(&mut runner, spell, &fodder[..n], "PlayerId(1)");
+    hand_size(&runner, P1)
+}
+
+#[test]
+fn tar_fiend_target_discards_a_card_for_each_creature_it_devoured() {
+    assert_eq!(tar_fiend(2), 1);
+}
+
+#[test]
+fn tar_fiend_devouring_nothing_discards_nothing() {
+    assert_eq!(tar_fiend(0), 3);
+}
+
+/// Voracious Dragon devora uma ficha de Goblin e/ou um Elfo: causa ao
+/// oponente o dobro do número de Goblins devorados. A ficha deixou de existir,
+/// mas o registro guarda o que ela era (CR 400.7).
+fn voracious_dragon(devour_goblin: bool) -> (i32, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let goblin = s
+        .add_creature(P0, "Ficha Goblin", 1, 1)
+        .with_subtypes(vec!["Goblin"])
+        .id();
+    let elf = s
+        .add_creature(P0, "Elfo", 1, 1)
+        .with_subtypes(vec!["Elf"])
+        .id();
+    let text = format!(
+        "Flying\n{DEVOUR_1}\nWhen this creature enters, it deals damage to any target equal to twice the number of Goblins it devoured."
+    );
+    let spell = s
+        .add_creature_to_hand(P0, "Voracious Dragon", 4, 4)
+        .from_oracle_text_with_keywords(&["Flying", "Devour"], &text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&goblin)
+        .unwrap()
+        .is_token = true;
+    let devoured: Vec<ObjectId> = if devour_goblin {
+        vec![goblin, elf]
+    } else {
+        vec![elf]
+    };
+    cast_devouring(&mut runner, spell, &devoured, "PlayerId(1)");
+    (life(&runner, P1), plus_counters(&runner, spell))
+}
+
+#[test]
+fn voracious_dragon_deals_twice_the_goblins_it_devoured() {
+    assert_eq!(voracious_dragon(true), (18, 2));
+}
+
+#[test]
+fn voracious_dragon_without_a_devoured_goblin_deals_nothing() {
+    assert_eq!(voracious_dragon(false), (20, 1));
+}
+
+/// Hellkite Hatchling tem voar e atropelar só se devorou uma criatura.
+fn hellkite_hatchling(devour: bool) -> (bool, bool) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let fodder = s.add_creature(P0, "Lacaio", 1, 1).id();
+    let text =
+        format!("{DEVOUR_1}\nThis creature has flying and trample if it devoured a creature.");
+    let spell = s
+        .add_creature_to_hand(P0, "Hellkite Hatchling", 2, 2)
+        .from_oracle_text_with_keywords(&["Devour"], &text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let devoured: Vec<ObjectId> = if devour { vec![fodder] } else { vec![] };
+    cast_devouring(&mut runner, spell, &devoured, "PlayerId(1)");
+    let keywords = &runner.state().objects[&spell].keywords;
+    (
+        keywords.contains(&Keyword::Flying),
+        keywords.contains(&Keyword::Trample),
+    )
+}
+
+#[test]
+fn hellkite_hatchling_has_flying_and_trample_after_devouring() {
+    assert_eq!(hellkite_hatchling(true), (true, true));
+}
+
+#[test]
+fn hellkite_hatchling_without_devouring_has_neither() {
+    assert_eq!(hellkite_hatchling(false), (false, false));
+}
+
+// ---------------------------------------------------------------------------
+// Ursine Monstrosity — "At the beginning of combat on your turn, mill a card and
+// choose an opponent at random. This creature attacks that player this combat if
+// able. Until end of turn, this creature gains indestructible and gets +1/+1 for
+// each card type among cards in your graveyard."
+
+const URSINE_MONSTROSITY: &str = "Trample\nAt the beginning of combat on your turn, mill a card and choose an opponent at random. This creature attacks that player this combat if able. Until end of turn, this creature gains indestructible and gets +1/+1 for each card type among cards in your graveyard.";
+
+/// O topo do grimório de P0 é um terreno (a carta moída). Com `stocked`, o
+/// cemitério de P0 já tem uma criatura e uma mágica instantânea. Devolve
+/// (poder, resistência, indestrutível, "não atacar" foi recusado), lidos na
+/// declaração de atacantes.
+fn ursine_monstrosity(stocked: bool) -> (i32, i32, bool, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    let milled = s.add_land_to_library_top(P0, "Floresta").id();
+    if stocked {
+        s.add_creature_to_graveyard(P0, "Urso Velho", 2, 2);
+        s.add_spell_to_graveyard(P0, "Choque", true);
+    }
+    let bear = s
+        .add_creature_from_oracle(P0, "Ursine Monstrosity", 3, 3, URSINE_MONSTROSITY)
+        .id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(runner.state().objects[&milled].zone, Zone::Graveyard);
+    let o = &runner.state().objects[&bear];
+    let out = (
+        o.power.unwrap_or_default(),
+        o.toughness.unwrap_or_default(),
+        o.has_keyword(&engine::types::keywords::Keyword::Indestructible),
+    );
+    let refused_no_attack = runner.declare_attackers(&[]).is_err();
+    (out.0, out.1, out.2, refused_no_attack)
+}
+
+/// CR 701.17a + CR 205.2a + CR 508.1d: mói o terreno; o cemitério tem terreno,
+/// criatura e mágica instantânea (3 tipos) → 6/6 indestrutível, obrigada a atacar.
+#[test]
+fn ursine_monstrosity_counts_card_types_among_graveyard_cards() {
+    assert_eq!(ursine_monstrosity(true), (6, 6, true, true));
+}
+
+/// Controle: só o terreno moído no cemitério (1 tipo) → 4/4.
+#[test]
+fn ursine_monstrosity_with_only_the_milled_land_gets_plus_one() {
+    assert_eq!(ursine_monstrosity(false), (4, 4, true, true));
+}
+
+// ---------------------------------------------------------------------------
+// Rulebreaker — "A deck with this commander can have <cards> of any color identity
+// and any basic land cards." (Seluma, Light of Aysen; Valko Indorian; The
+// Everforger). The deck-construction sentence is read into the commander's
+// color-identity exemption and the Commander validators admit the cards it names.
+
+/// MTGJSON AtomicCards 5.3.0+20261218 records (printings, rulings, foreign data and
+/// identifiers left out: the card-data build reads none of them).
+const RULEBREAKER_RECORDS: &str = r#"
+[
+ {
+  "colorIdentity": [
+   "W"
+  ],
+  "colors": [
+   "W"
+  ],
+  "convertedManaCost": 5.0,
+  "identifiers": {},
+  "keywords": [
+   "Flying",
+   "Rulebreaker"
+  ],
+  "layout": "normal",
+  "leadershipSkills": {
+   "brawl": false,
+   "commander": true,
+   "oathbreaker": false,
+   "pauper_commander": false,
+   "predh": false
+  },
+  "legalities": {
+   "commander": "Legal",
+   "duel": "Legal",
+   "oathbreaker": "Legal"
+  },
+  "manaCost": "{4}{W}",
+  "manaValue": 5.0,
+  "name": "Seluma, Light of Aysen",
+  "power": "4",
+  "subtypes": [
+   "Angel",
+   "Warrior"
+  ],
+  "supertypes": [
+   "Legendary"
+  ],
+  "text": "Rulebreaker — A deck with this commander can have Angel cards of any color identity and any basic land cards.\nFlying\nWhenever Seluma deals combat damage to a player, return target Angel creature card from your graveyard to the battlefield.",
+  "toughness": "4",
+  "type": "Legendary Creature — Angel Warrior",
+  "types": [
+   "Creature"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "B"
+  ],
+  "colors": [
+   "B"
+  ],
+  "convertedManaCost": 4.0,
+  "identifiers": {},
+  "keywords": [
+   "Rulebreaker"
+  ],
+  "layout": "normal",
+  "leadershipSkills": {
+   "brawl": false,
+   "commander": true,
+   "oathbreaker": false,
+   "pauper_commander": false,
+   "predh": false
+  },
+  "legalities": {
+   "commander": "Legal",
+   "duel": "Legal",
+   "oathbreaker": "Legal"
+  },
+  "manaCost": "{3}{B}",
+  "manaValue": 4.0,
+  "name": "Valko Indorian",
+  "power": "2",
+  "subtypes": [
+   "Human",
+   "Wizard"
+  ],
+  "supertypes": [
+   "Legendary"
+  ],
+  "text": "Rulebreaker — A deck with this commander can have Phyrexian cards of any color identity and any basic land cards.\nPhyrexian creatures you control have menace and lifelink.",
+  "toughness": "4",
+  "type": "Legendary Creature — Human Wizard",
+  "types": [
+   "Creature"
+  ]
+ },
+ {
+  "colorIdentity": [],
+  "colors": [],
+  "convertedManaCost": 6.0,
+  "identifiers": {},
+  "keywords": [
+   "Rulebreaker"
+  ],
+  "layout": "normal",
+  "leadershipSkills": {
+   "brawl": false,
+   "commander": true,
+   "oathbreaker": false,
+   "pauper_commander": false,
+   "predh": false
+  },
+  "legalities": {
+   "commander": "Legal",
+   "duel": "Legal",
+   "oathbreaker": "Legal"
+  },
+  "manaCost": "{6}",
+  "manaValue": 6.0,
+  "name": "The Everforger",
+  "power": "4",
+  "subtypes": [
+   "Construct"
+  ],
+  "supertypes": [
+   "Legendary"
+  ],
+  "text": "Rulebreaker — A deck with this commander can have artifact creature and Equipment cards of any color identity and any basic land cards.\nWhenever you cast an artifact creature or Equipment spell, you may copy that spell. Do this only once each turn. (The copy becomes a token.)",
+  "toughness": "5",
+  "type": "Legendary Artifact Creature — Construct",
+  "types": [
+   "Artifact",
+   "Creature"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "R",
+   "W"
+  ],
+  "colors": [
+   "R",
+   "W"
+  ],
+  "convertedManaCost": 6.0,
+  "identifiers": {},
+  "keywords": [
+   "Flying",
+   "Haste",
+   "Vigilance"
+  ],
+  "layout": "normal",
+  "leadershipSkills": {
+   "brawl": false,
+   "commander": true,
+   "oathbreaker": false,
+   "pauper_commander": false,
+   "predh": false
+  },
+  "legalities": {
+   "alchemy": "Legal",
+   "brawl": "Legal",
+   "commander": "Legal",
+   "competitivebrawl": "Legal",
+   "duel": "Legal",
+   "future": "Legal",
+   "gladiator": "Legal",
+   "historic": "Legal",
+   "legacy": "Legal",
+   "modern": "Legal",
+   "oathbreaker": "Legal",
+   "penny": "Legal",
+   "pioneer": "Legal",
+   "standard": "Legal",
+   "standardbrawl": "Legal",
+   "timeless": "Legal",
+   "vintage": "Legal"
+  },
+  "manaCost": "{2}{R}{R}{W}{W}",
+  "manaValue": 6.0,
+  "name": "Aurelia, the Warleader",
+  "power": "3",
+  "subtypes": [
+   "Angel"
+  ],
+  "supertypes": [
+   "Legendary"
+  ],
+  "text": "Flying, vigilance, haste\nWhenever Aurelia attacks for the first time each turn, untap all creatures you control. After this phase, there is an additional combat phase.",
+  "toughness": "4",
+  "type": "Legendary Creature — Angel",
+  "types": [
+   "Creature"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "R"
+  ],
+  "colors": [
+   "R"
+  ],
+  "convertedManaCost": 5.0,
+  "identifiers": {},
+  "keywords": [
+   "Haste"
+  ],
+  "layout": "normal",
+  "leadershipSkills": {
+   "brawl": false,
+   "commander": true,
+   "oathbreaker": false,
+   "pauper_commander": false,
+   "predh": false
+  },
+  "legalities": {
+   "brawl": "Legal",
+   "commander": "Legal",
+   "competitivebrawl": "Legal",
+   "duel": "Legal",
+   "gladiator": "Legal",
+   "historic": "Legal",
+   "legacy": "Legal",
+   "modern": "Legal",
+   "oathbreaker": "Legal",
+   "penny": "Legal",
+   "pioneer": "Legal",
+   "timeless": "Legal",
+   "vintage": "Legal"
+  },
+  "manaCost": "{3}{R}{R}",
+  "manaValue": 5.0,
+  "name": "Urabrask, Heretic Praetor",
+  "power": "4",
+  "subtypes": [
+   "Phyrexian",
+   "Praetor"
+  ],
+  "supertypes": [
+   "Legendary"
+  ],
+  "text": "Haste\nAt the beginning of your upkeep, exile the top card of your library. You may play it this turn.\nAt the beginning of each opponent's upkeep, the next time they would draw a card this turn, instead they exile the top card of their library. They may play it this turn.",
+  "toughness": "4",
+  "type": "Legendary Creature — Phyrexian Praetor",
+  "types": [
+   "Creature"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "R"
+  ],
+  "colors": [
+   "R"
+  ],
+  "convertedManaCost": 6.0,
+  "identifiers": {},
+  "keywords": [
+   "Equip",
+   "Flash"
+  ],
+  "layout": "normal",
+  "legalities": {
+   "brawl": "Legal",
+   "commander": "Legal",
+   "competitivebrawl": "Legal",
+   "duel": "Legal",
+   "gladiator": "Legal",
+   "historic": "Legal",
+   "legacy": "Legal",
+   "modern": "Legal",
+   "oathbreaker": "Legal",
+   "pioneer": "Legal",
+   "timeless": "Legal",
+   "vintage": "Legal"
+  },
+  "manaCost": "{4}{R}{R}",
+  "manaValue": 6.0,
+  "name": "Embercleave",
+  "subtypes": [
+   "Equipment"
+  ],
+  "supertypes": [
+   "Legendary"
+  ],
+  "text": "Flash\nThis spell costs {1} less to cast for each attacking creature you control.\nWhen Embercleave enters, attach it to target creature you control.\nEquipped creature gets +1/+1 and has double strike and trample.\nEquip {3}",
+  "type": "Legendary Artifact — Equipment",
+  "types": [
+   "Artifact"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "W"
+  ],
+  "colors": [
+   "W"
+  ],
+  "convertedManaCost": 1.0,
+  "identifiers": {},
+  "layout": "normal",
+  "legalities": {
+   "brawl": "Legal",
+   "commander": "Legal",
+   "competitivebrawl": "Legal",
+   "duel": "Legal",
+   "gladiator": "Legal",
+   "historic": "Legal",
+   "legacy": "Legal",
+   "modern": "Legal",
+   "oathbreaker": "Legal",
+   "timeless": "Legal",
+   "vintage": "Legal"
+  },
+  "manaCost": "{W}",
+  "manaValue": 1.0,
+  "name": "Esper Sentinel",
+  "power": "1",
+  "subtypes": [
+   "Human",
+   "Soldier"
+  ],
+  "supertypes": [],
+  "text": "Whenever an opponent casts their first noncreature spell each turn, draw a card unless that player pays {X}, where X is this creature's power.",
+  "toughness": "1",
+  "type": "Artifact Creature — Human Soldier",
+  "types": [
+   "Artifact",
+   "Creature"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "R"
+  ],
+  "colors": [
+   "R"
+  ],
+  "convertedManaCost": 1.0,
+  "identifiers": {},
+  "layout": "normal",
+  "legalities": {
+   "brawl": "Legal",
+   "commander": "Legal",
+   "competitivebrawl": "Legal",
+   "duel": "Legal",
+   "gladiator": "Legal",
+   "historic": "Banned",
+   "legacy": "Legal",
+   "modern": "Legal",
+   "oathbreaker": "Legal",
+   "oldschool": "Legal",
+   "pauper": "Legal",
+   "paupercommander": "Legal",
+   "predh": "Legal",
+   "premodern": "Legal",
+   "timeless": "Legal",
+   "vintage": "Legal"
+  },
+  "manaCost": "{R}",
+  "manaValue": 1.0,
+  "name": "Lightning Bolt",
+  "subtypes": [],
+  "supertypes": [],
+  "text": "Lightning Bolt deals 3 damage to any target.",
+  "type": "Instant",
+  "types": [
+   "Instant"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "R"
+  ],
+  "colors": [],
+  "convertedManaCost": 0.0,
+  "identifiers": {},
+  "layout": "normal",
+  "legalities": {
+   "alchemy": "Legal",
+   "brawl": "Legal",
+   "commander": "Legal",
+   "competitivebrawl": "Legal",
+   "duel": "Legal",
+   "future": "Legal",
+   "gladiator": "Legal",
+   "historic": "Legal",
+   "legacy": "Legal",
+   "modern": "Legal",
+   "oathbreaker": "Legal",
+   "oldschool": "Legal",
+   "pauper": "Legal",
+   "paupercommander": "Legal",
+   "penny": "Legal",
+   "pioneer": "Legal",
+   "predh": "Legal",
+   "premodern": "Legal",
+   "standard": "Legal",
+   "standardbrawl": "Legal",
+   "timeless": "Legal",
+   "vintage": "Legal"
+  },
+  "manaValue": 0.0,
+  "name": "Mountain",
+  "producedMana": [
+   "R"
+  ],
+  "subtypes": [
+   "Mountain"
+  ],
+  "supertypes": [
+   "Basic"
+  ],
+  "text": "({T}: Add {R}.)",
+  "type": "Basic Land — Mountain",
+  "types": [
+   "Land"
+  ]
+ }
+]"#;
+
+/// Every Rulebreaker row's card, built through the card-data build.
+fn rulebreaker_db() -> &'static engine::database::CardDatabase {
+    static DATABASE: std::sync::OnceLock<engine::database::CardDatabase> =
+        std::sync::OnceLock::new();
+    DATABASE.get_or_init(|| {
+        let records: Vec<serde_json::Value> =
+            serde_json::from_str(RULEBREAKER_RECORDS).expect("the records parse");
+        let mut export = serde_json::Map::new();
+        for record in records {
+            let legalities = record["legalities"].clone();
+            let atomic: engine::database::mtgjson::AtomicCard =
+                serde_json::from_value(record).expect("an MTGJSON-shaped record deserializes");
+            let face = engine::database::synthesis::build_oracle_face(&atomic, None);
+            let mut entry = serde_json::to_value(&face).expect("a card face serializes");
+            entry["legalities"] = legalities;
+            export.insert(face.name.to_lowercase(), entry);
+        }
+        engine::database::CardDatabase::from_json_str(
+            &serde_json::Value::Object(export).to_string(),
+        )
+        .expect("the test card export loads")
+    })
+}
+
+/// A 100-card Commander deck: `commander`, `cards`, and Mountains to fill it. Returns
+/// (full validator verdict, summary verdict, game-creation gate) and the full
+/// validator's reasons.
+fn rulebreaker_deck(commander: &str, cards: &[&str]) -> (bool, bool, bool, Vec<String>) {
+    use engine::game::deck_validation::{
+        evaluate_deck_compatibility, evaluate_deck_format_gate, DeckCompatibilityRequest,
+    };
+    use engine::types::format::{GameFormat, SelectedFormat};
+    let mut main_deck: Vec<String> = cards.iter().map(|card| card.to_string()).collect();
+    main_deck.resize(99, "Mountain".to_string());
+    let request = DeckCompatibilityRequest {
+        main_deck,
+        commander: vec![commander.to_string()],
+        selected_format: Some(SelectedFormat::Tag(GameFormat::Commander)),
+        ..Default::default()
+    };
+    let summary_request = DeckCompatibilityRequest {
+        summary_only: true,
+        ..request.clone()
+    };
+    let full = evaluate_deck_compatibility(rulebreaker_db(), &request);
+    let summary = evaluate_deck_compatibility(rulebreaker_db(), &summary_request);
+    let gate = evaluate_deck_format_gate(rulebreaker_db(), &request);
+    (
+        full.selected_format_compatible == Some(true),
+        summary.selected_format_compatible == Some(true),
+        gate.compatible,
+        full.selected_format_reasons,
+    )
+}
+
+/// CR 903.5c + CR 903.4: the Angel (red-white) and the Mountains (red) are outside
+/// Seluma's white identity, but its Rulebreaker exemption names Angel cards and basic
+/// land cards, so every validator admits the deck.
+#[test]
+fn seluma_admits_off_identity_angels_and_basic_lands() {
+    let (full, summary, gate, reasons) =
+        rulebreaker_deck("Seluma, Light of Aysen", &["Aurelia, the Warleader"]);
+    assert!(full && summary && gate, "{reasons:?}");
+}
+
+/// Controle: a red instant is neither an Angel nor a basic land, so it is still a
+/// CR 903.5c violation for every validator.
+#[test]
+fn seluma_still_refuses_an_off_identity_card_it_does_not_name() {
+    let (full, summary, gate, reasons) = rulebreaker_deck(
+        "Seluma, Light of Aysen",
+        &["Aurelia, the Warleader", "Lightning Bolt"],
+    );
+    assert!(!full && !summary && !gate);
+    assert_eq!(
+        reasons,
+        vec!["Cards outside commander's color identity: Lightning Bolt".to_string()]
+    );
+}
+
+/// Valko Indorian names Phyrexian cards: the red Phyrexian Praetor is admitted.
+#[test]
+fn valko_indorian_admits_off_identity_phyrexian_cards() {
+    let (full, summary, gate, reasons) =
+        rulebreaker_deck("Valko Indorian", &["Urabrask, Heretic Praetor"]);
+    assert!(full && summary && gate, "{reasons:?}");
+}
+
+/// The Everforger names "artifact creature and Equipment cards" — the union of the
+/// two: a white artifact creature and a red Equipment are both admitted, a red
+/// instant is not.
+#[test]
+fn the_everforger_admits_artifact_creatures_and_equipment_only() {
+    let (full, summary, gate, reasons) =
+        rulebreaker_deck("The Everforger", &["Esper Sentinel", "Embercleave"]);
+    assert!(full && summary && gate, "{reasons:?}");
+    let (full, _, gate, reasons) = rulebreaker_deck(
+        "The Everforger",
+        &["Esper Sentinel", "Embercleave", "Lightning Bolt"],
+    );
+    assert!(!full && !gate);
+    assert_eq!(
+        reasons,
+        vec!["Cards outside commander's color identity: Lightning Bolt".to_string()]
+    );
+}
+
+/// Controle de comandante: sem Rulebreaker, o Anjo vermelho-branco fica fora da
+/// identidade preta de Valko (Valko só isenta Phyrexians).
+#[test]
+fn valko_indorian_does_not_admit_an_angel() {
+    let (full, _, _, reasons) = rulebreaker_deck("Valko Indorian", &["Aurelia, the Warleader"]);
+    assert!(!full);
+    assert_eq!(
+        reasons,
+        vec!["Cards outside commander's color identity: Aurelia, the Warleader".to_string()]
+    );
+}
+
+const VALKO_INDORIAN: &str = "Rulebreaker — A deck with this commander can have Phyrexian cards of any color identity and any basic land cards.\nPhyrexian creatures you control have menace and lifelink.";
+
+/// CR 613.1f + CR 702.111a + CR 702.15a: em jogo, as criaturas Phyrexian de Valko
+/// ganham ameaça e vínculo com a vida; o Urso (não Phyrexian) não ganha nada.
+#[test]
+fn valko_indorian_grants_menace_and_lifelink_to_phyrexians_only() {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Valko Indorian", 2, 4, VALKO_INDORIAN)
+        .with_subtypes(vec!["Human", "Wizard"]);
+    let horror = s
+        .add_creature(P0, "Horror", 2, 2)
+        .with_subtypes(vec!["Phyrexian", "Horror"])
+        .id();
+    let bear = s
+        .add_creature(P0, "Urso", 2, 2)
+        .with_subtypes(vec!["Bear"])
+        .id();
+    let mut runner = s.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let has = |id: ObjectId, kw: Keyword| runner.state().objects[&id].has_keyword(&kw);
+    assert!(has(horror, Keyword::Menace) && has(horror, Keyword::Lifelink));
+    assert!(!has(bear, Keyword::Menace) && !has(bear, Keyword::Lifelink));
+}
+
+const SELUMA: &str = "Rulebreaker — A deck with this commander can have Angel cards of any color identity and any basic land cards.\nFlying\nWhenever Seluma deals combat damage to a player, return target Angel creature card from your graveyard to the battlefield.";
+
+/// Seluma ataca P1 sem bloqueio. O cemitério de P0 tem um "Anjo Caído" (Anjo) se
+/// `with_angel`, e sempre um "Urso Morto" (não Anjo). Devolve (zona do Anjo,
+/// zona do Urso, vida de P1).
+fn seluma(with_angel: bool) -> (Option<Zone>, Zone, i32) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2"]);
+    s.with_library_top(P1, &["B1", "B2"]);
+    let angel = with_angel.then(|| {
+        s.add_creature_to_graveyard(P0, "Anjo Caído", 3, 3)
+            .with_subtypes(vec!["Angel"])
+            .id()
+    });
+    let bear = s
+        .add_creature_to_graveyard(P0, "Urso Morto", 2, 2)
+        .with_subtypes(vec!["Bear"])
+        .id();
+    let seluma = s
+        .add_creature_from_oracle(P0, "Seluma, Light of Aysen", 4, 4, SELUMA)
+        .with_subtypes(vec!["Angel", "Warrior"])
+        .id();
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&seluma).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(seluma, AttackTarget::Player(P1))])
+        .expect("Seluma ataca");
+    for _ in 0..60 {
+        let st = runner.state();
+        if matches!(st.phase, Phase::EndCombat | Phase::PostCombatMain) && st.stack.is_empty() {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .first()
+                .cloned()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("responde");
+    }
+    (
+        angel.map(|id| runner.state().objects[&id].zone),
+        runner.state().objects[&bear].zone,
+        life(&runner, P1),
+    )
+}
+
+/// CR 510.2 + CR 603.2: o dano de combate a P1 dispara Seluma, que devolve o Anjo
+/// do cemitério ao campo de batalha.
+#[test]
+fn seluma_returns_an_angel_card_after_combat_damage() {
+    assert_eq!(seluma(true), (Some(Zone::Battlefield), Zone::Graveyard, 16));
+}
+
+/// Controle: sem Anjo no cemitério, o Urso (não Anjo) não é alvo e fica lá.
+#[test]
+fn seluma_never_returns_a_non_angel() {
+    assert_eq!(seluma(false), (None, Zone::Graveyard, 16));
+}
+
+const THE_EVERFORGER: &str = "Rulebreaker — A deck with this commander can have artifact creature and Equipment cards of any color identity and any basic land cards.\nWhenever you cast an artifact creature or Equipment spell, you may copy that spell. Do this only once each turn. (The copy becomes a token.)";
+
+/// Com The Everforger no campo, P0 conjura dois "Golem" (criatura artefato).
+/// Devolve quantos Golems há no campo depois de cada mágica.
+fn the_everforger() -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "The Everforger", 4, 5, THE_EVERFORGER)
+        .as_artifact_creature();
+    let first = s
+        .add_creature_to_hand(P0, "Golem", 2, 2)
+        .as_artifact_creature()
+        .with_mana_cost(free())
+        .id();
+    let second = s
+        .add_creature_to_hand(P0, "Golem", 2, 2)
+        .as_artifact_creature()
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let golems = |runner: &GameRunner| {
+        runner
+            .state()
+            .battlefield
+            .iter()
+            .filter(|id| runner.state().objects[*id].name == "Golem")
+            .count()
+    };
+    runner.cast(first).accept_optional().resolve();
+    resolve_stack(&mut runner);
+    let after_first = golems(&runner);
+    runner.cast(second).accept_optional().resolve();
+    resolve_stack(&mut runner);
+    (after_first, golems(&runner))
+}
+
+/// CR 707.10 + CR 707.10f: a primeira mágica de criatura artefato do turno é
+/// copiada (a cópia vira ficha); "Do this only once each turn" — a segunda não.
+#[test]
+fn the_everforger_copies_only_the_first_artifact_creature_spell_each_turn() {
+    assert_eq!(the_everforger(), (2, 3));
+}
+
+// ---------------------------------------------------------------------------
+// Ingenious Mastery — {X}{2}{U} Sorcery
+// You may pay {2}{U} rather than pay this spell's mana cost.
+// If the {2}{U} cost was paid, you draw three cards, then an opponent creates
+// two Treasure tokens and they scry 2. If that cost wasn't paid, you draw X
+// cards.
+// ---------------------------------------------------------------------------
+
+const INGENIOUS_MASTERY: &str = "You may pay {2}{U} rather than pay this spell's mana cost.\nIf the {2}{U} cost was paid, you draw three cards, then an opponent creates two Treasure tokens and they scry 2. If that cost wasn't paid, you draw X cards.";
+
+/// Conjura Ingenious Mastery pagando (`true`) ou não (`false`, com X = 2) o
+/// custo alternativo. Devolve (cartas compradas por P0, Treasures de P1,
+/// cartas que P1 viu no scry).
+fn ingenious_mastery(alternative: bool) -> (usize, usize, usize) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A", "B", "C", "D", "E"]);
+    s.with_library_top(P1, &["F", "G", "H"]);
+    let spell = {
+        let mut b =
+            s.add_spell_to_hand_from_oracle(P0, "Ingenious Mastery", true, INGENIOUS_MASTERY);
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Blue],
+            generic: 2,
+        });
+        b.id()
+    };
+    let mut runner = s.build();
+    if alternative {
+        give_mana(
+            &mut runner,
+            0,
+            &[ManaType::Colorless, ManaType::Colorless, ManaType::Blue],
+        );
+    } else {
+        give_mana(
+            &mut runner,
+            0,
+            &[
+                ManaType::Colorless,
+                ManaType::Colorless,
+                ManaType::Colorless,
+                ManaType::Colorless,
+                ManaType::Blue,
+            ],
+        );
+    }
+    let hand_before = hand_size(&runner, P0) - 1;
+    assert!(try_cast(&mut runner, spell), "a mágica é conjurada");
+    let mut scried = 0;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalCost {
+                        index: if alternative { 0 } else { 1 },
+                    })
+                    .expect("decide o custo alternativo");
+            }
+            WaitingFor::ChooseXValue { .. } => {
+                runner.act(GameAction::ChooseX { value: 2 }).expect("X = 2");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("paga");
+            }
+            WaitingFor::ScryChoice { player, cards } => {
+                assert_eq!(
+                    player, P1,
+                    "quem faz o scry é o oponente que criou os Treasures"
+                );
+                scried = cards.len();
+                runner
+                    .act(GameAction::SelectCards { cards })
+                    .expect("mantém no topo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let treasures = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let o = &runner.state().objects[id];
+            o.controller == P1 && o.name == "Treasure"
+        })
+        .count();
+    (hand_size(&runner, P0) - hand_before, treasures, scried)
+}
+
+/// CR 118.9 + CR 608.2c: com o custo alternativo pago, P0 compra três, o
+/// oponente cria dois Treasures e é ele quem faz scry 2.
+#[test]
+fn ingenious_mastery_alternative_cost_draws_three_and_opponent_scries() {
+    assert_eq!(ingenious_mastery(true), (3, 2, 2));
+}
+
+/// CR 118.9: sem o custo alternativo, só "you draw X cards" (X = 2) acontece.
+#[test]
+fn ingenious_mastery_normal_cost_draws_x_only() {
+    assert_eq!(ingenious_mastery(false), (2, 0, 0));
+}
+
+// ---------------------------------------------------------------------------
+// Scalpelexis — {4}{U} Creature — Beast 1/5
+// Flying
+// Whenever this creature deals combat damage to a player, that player exiles
+// the top four cards of their library. If two or more of those cards have the
+// same name, repeat this process.
+// ---------------------------------------------------------------------------
+
+const SCALPELEXIS: &str = "Flying\nWhenever this creature deals combat damage to a player, that player exiles the top four cards of their library. If two or more of those cards have the same name, repeat this process.";
+
+/// Scalpelexis ataca P1 sem bloqueio; o grimório de P1 é `library` (topo
+/// primeiro). Devolve quantos cards de P1 foram para o exílio.
+fn scalpelexis(library: &[&str]) -> usize {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P1, library);
+    let beast = s
+        .add_creature_from_oracle(P0, "Scalpelexis", 1, 5, SCALPELEXIS)
+        .with_subtypes(vec!["Beast"])
+        .id();
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&beast).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(beast, AttackTarget::Player(P1))])
+        .expect("Scalpelexis ataca");
+    for _ in 0..60 {
+        let st = runner.state();
+        if matches!(st.phase, Phase::EndCombat | Phase::PostCombatMain) && st.stack.is_empty() {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .first()
+                .cloned()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("responde");
+    }
+    assert_eq!(
+        life(&runner, P1),
+        19,
+        "Scalpelexis causa 1 de dano de combate"
+    );
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.owner == P1 && o.zone == Zone::Exile)
+        .count()
+}
+
+/// CR 201.2 + CR 608.2c: dois "Ilha" entre os quatro primeiros repetem o
+/// processo; os quatro seguintes têm nomes distintos e encerram o laço.
+#[test]
+fn scalpelexis_repeats_while_two_exiled_cards_share_a_name() {
+    assert_eq!(
+        scalpelexis(&["Ilha", "Ilha", "Pedra", "Rio", "Sol", "Lua", "Mar", "Céu", "Fim", "Fim"]),
+        8
+    );
+}
+
+/// Controle: quatro nomes distintos no topo — exila só quatro.
+#[test]
+fn scalpelexis_stops_when_the_exiled_names_are_distinct() {
+    assert_eq!(
+        scalpelexis(&["Ilha", "Pedra", "Rio", "Sol", "Lua", "Lua", "Mar", "Céu"]),
+        4
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Mighty Servant of Leuk-o — {3} Artifact — Vehicle 6/6
+// Trample / Ward—Discard a card.
+// Whenever this Vehicle becomes crewed for the first time each turn, if it was
+// crewed by exactly two creatures, it gains "Whenever this creature deals
+// combat damage to a player, draw two cards" until end of turn.
+// Crew 4
+// ---------------------------------------------------------------------------
+
+const MIGHTY_SERVANT: &str = "Trample\nWard—Discard a card.\nWhenever this Vehicle becomes crewed for the first time each turn, if it was crewed by exactly two creatures, it gains \"Whenever this creature deals combat damage to a player, draw two cards\" until end of turn.\nCrew 4";
+
+/// Tripula o Mighty Servant com os criaturas de `crew_powers`, ataca P1 sem
+/// bloqueio e devolve quantos cards P0 comprou durante o combate.
+fn mighty_servant(crew_powers: &[i32]) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["C1", "C2", "C3"]);
+    let servant = s
+        .add_creature(P0, "Mighty Servant of Leuk-o", 6, 6)
+        .as_artifact()
+        .with_subtypes(vec!["Vehicle"])
+        .from_oracle_text(MIGHTY_SERVANT)
+        .id();
+    let crew: Vec<ObjectId> = crew_powers
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| s.add_creature(P0, &format!("Tripulante {i}"), p, p).id())
+        .collect();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: servant,
+            creature_ids: vec![],
+        })
+        .expect("abre a tripulação");
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: servant,
+            creature_ids: crew,
+        })
+        .expect("paga a tripulação");
+    runner.advance_until_stack_empty();
+    let hand_before = hand_size(&runner, P0);
+    runner.advance_to_combat();
+    let mut declared = false;
+    for _ in 0..80 {
+        let st = runner.state();
+        if declared
+            && matches!(st.phase, Phase::EndCombat | Phase::PostCombatMain)
+            && st.stack.is_empty()
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                declared = true;
+                GameAction::DeclareAttackers {
+                    attacks: vec![(servant, engine::game::combat::AttackTarget::Player(P1))],
+                    bands: vec![],
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert_eq!(
+        life(&runner, P1),
+        14,
+        "o Vehicle causa 6 de dano de combate"
+    );
+    hand_size(&runner, P0) - hand_before
+}
+
+/// CR 702.122c + CR 603.4: dois 2/2 tripularam (exatamente duas criaturas), o
+/// Vehicle ganha o gatilho e P0 compra dois cards pelo dano de combate.
+#[test]
+fn mighty_servant_crewed_by_exactly_two_draws_two_on_combat_damage() {
+    assert_eq!(mighty_servant(&[2, 2]), 2);
+}
+
+/// Controle: um 4/4 sozinho tripulou — não ganha o gatilho, não compra.
+#[test]
+fn mighty_servant_crewed_by_one_creature_draws_nothing() {
+    assert_eq!(mighty_servant(&[4]), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Hypergenesis — Sorcery (sem custo de mana)
+// Suspend 3—{1}{G}{G}
+// Starting with you, each player may put an artifact, creature, enchantment,
+// or land card from their hand onto the battlefield. Repeat this process until
+// no one puts a card onto the battlefield.
+// ---------------------------------------------------------------------------
+
+const HYPERGENESIS: &str = "Suspend 3—{1}{G}{G}\nStarting with you, each player may put an artifact, creature, enchantment, or land card from their hand onto the battlefield. Repeat this process until no one puts a card onto the battlefield.";
+
+/// P0 tem dois "Urso" na mão e P1 uma "Ilha". P1 sempre aceita; P0 aceita se
+/// `p0_accepts`. Devolve (Ursos de P0 no campo, Ilha de P1 no campo).
+fn hypergenesis(p0_accepts: bool) -> (usize, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Hypergenesis", false, HYPERGENESIS)
+        .with_mana_cost(free())
+        .id();
+    let bears: Vec<ObjectId> = (0..2)
+        .map(|_| s.add_creature_to_hand(P0, "Urso", 2, 2).id())
+        .collect();
+    let island = s.add_land_to_hand(P1, "Ilha").id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "Hypergenesis é conjurada");
+    for _ in 0..80 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { player, .. } => GameAction::DecideOptionalEffect {
+                accept: *player == P1 || p0_accepts,
+            },
+            WaitingFor::EffectZoneChoice { cards, .. } => GameAction::SelectCards {
+                cards: cards.iter().take(1).copied().collect(),
+            },
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let on_battlefield = |id: &ObjectId| runner.state().battlefield.contains(id);
+    (
+        bears.iter().filter(|id| on_battlefield(id)).count(),
+        on_battlefield(&island),
+    )
+}
+
+/// CR 608.2c: enquanto alguém baixa um card, a rodada se repete — os dois Ursos
+/// (um por rodada) e a Ilha entram.
+#[test]
+fn hypergenesis_repeats_while_someone_puts_a_card() {
+    assert_eq!(hypergenesis(true), (2, true));
+}
+
+/// Controle: P0 recusa sempre; P1 baixa a Ilha na primeira rodada e a segunda
+/// rodada, sem ninguém baixando, encerra o processo.
+#[test]
+fn hypergenesis_stops_when_no_one_puts_a_card() {
+    assert_eq!(hypergenesis(false), (0, true));
+}
+
+// ---------------------------------------------------------------------------
+// Chancellor of the Tangle — "You may reveal this card from your opening hand.
+// If you do, at the beginning of your first main phase of the game, add {G}."
+// ---------------------------------------------------------------------------
+
+const CHANCELLOR_OF_THE_TANGLE: &str = "You may reveal this card from your opening hand. If you do, at the beginning of your first main phase of the game, add {G}.\nReach, vigilance";
+
+/// P0 começa o jogo com a Chancellor e seis Florestas como grimório inteiro
+/// (todas vão para a mão inicial), mantém a mão e aceita ou recusa revelar.
+/// Devolve o {G} no reservatório de P0 com a pilha vazia na primeira fase
+/// principal do jogo.
+fn chancellor_of_the_tangle(reveal: bool) -> usize {
+    let mut s = GameScenario::new();
+    s.add_creature_to_library_top(P0, "Chancellor of the Tangle", 6, 7)
+        .from_oracle_text_with_keywords(&["Reach", "Vigilance"], CHANCELLOR_OF_THE_TANGLE);
+    for _ in 0..6 {
+        s.add_land_to_library_top(P0, "Floresta");
+    }
+    for _ in 0..8 {
+        s.add_land_to_library_top(P1, "Ilha");
+    }
+    let mut runner = s.build();
+    let result = engine::game::start_game_with_starting_player(runner.state_mut(), P0);
+    runner.state_mut().waiting_for = result.waiting_for;
+    let mut revealed = false;
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.turn_number == 1
+            && st.phase == Phase::PreCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::MulliganDecision { .. } => GameAction::MulliganDecision {
+                choice: engine::types::actions::MulliganChoice::Keep,
+            },
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                assert_eq!(*player, P0, "só a dona da Chancellor decide revelar");
+                revealed = true;
+                GameAction::DecideOptionalEffect { accept: reveal }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert!(revealed, "a revelação da mão inicial tem que ser oferecida");
+    assert_eq!((st.turn_number, st.phase), (1, Phase::PreCombatMain));
+    st.players[0].mana_pool.count_color(ManaType::Green)
+}
+
+/// CR 505.1a + CR 603.7a: revelada, a Chancellor dá {G} no começo da primeira
+/// fase principal de P0.
+#[test]
+fn chancellor_of_the_tangle_revealed_adds_green_in_first_main_phase() {
+    assert_eq!(chancellor_of_the_tangle(true), 1);
+}
+
+/// Controle: sem revelar, nenhum mana aparece.
+#[test]
+fn chancellor_of_the_tangle_kept_hidden_adds_nothing() {
+    assert_eq!(chancellor_of_the_tangle(false), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Repeated Reverberation — "When you next cast an instant spell, cast a
+// sorcery spell, or activate a loyalty ability this turn, copy that spell or
+// ability twice. You may choose new targets for the copies."
+// ---------------------------------------------------------------------------
+
+const REPEATED_REVERBERATION: &str = "When you next cast an instant spell, cast a sorcery spell, or activate a loyalty ability this turn, copy that spell or ability twice. You may choose new targets for the copies.";
+
+/// P0 conjura (ou não) a Repeated Reverberation e depois uma instantânea de
+/// 1 de dano em P1. Devolve a vida de P1 com a pilha vazia.
+fn repeated_reverberation(first: bool) -> i32 {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let reverb = s
+        .add_spell_to_hand_from_oracle(P0, "Repeated Reverberation", true, REPEATED_REVERBERATION)
+        .with_mana_cost(free())
+        .id();
+    let shock = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Faísca",
+            true,
+            "Faísca deals 1 damage to target player.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if first {
+        assert!(try_cast(&mut runner, reverb), "conjura a Reverberation");
+        resolve_stack(&mut runner);
+    }
+    assert!(try_cast(&mut runner, shock), "conjura a Faísca");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    life(&runner, P1)
+}
+
+/// CR 603.7 + CR 707.10: a próxima instantânea é copiada duas vezes — três
+/// pontos de dano em P1.
+#[test]
+fn repeated_reverberation_copies_the_next_instant_twice() {
+    assert_eq!(repeated_reverberation(true), 17);
+}
+
+/// Controle: sem a Reverberation, só o dano da instantânea original.
+#[test]
+fn repeated_reverberation_control_single_instant() {
+    assert_eq!(repeated_reverberation(false), 19);
+}
+
+// ---------------------------------------------------------------------------
+// Takeno, Samurai General — "Each other Samurai creature you control gets
+// +1/+1 for each point of bushido it has." (CR 702.45a)
+// ---------------------------------------------------------------------------
+
+const TAKENO: &str = "Bushido 2 (Whenever this creature blocks or becomes blocked, it gets +2/+2 until end of turn.)\nEach other Samurai creature you control gets +1/+1 for each point of bushido it has.";
+
+/// P0 controla (ou não) Takeno, um Samurai com bushido 1 e bushido 2, um
+/// Samurai sem bushido e um não-Samurai com bushido 3, todos 2/2. Devolve o
+/// poder de cada um, nessa ordem.
+fn takeno(with_takeno: bool) -> (i32, i32, i32) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    if with_takeno {
+        s.add_creature(P0, "Takeno, Samurai General", 3, 3)
+            .with_subtypes(vec!["Human", "Samurai"])
+            .from_oracle_text_with_keywords(&["Bushido"], TAKENO);
+    }
+    let samurai = s
+        .add_creature(P0, "Samurai Duplo", 2, 2)
+        .with_subtypes(vec!["Human", "Samurai"])
+        .with_keyword(Keyword::Bushido(1))
+        .with_keyword(Keyword::Bushido(2))
+        .id();
+    let plain = s
+        .add_creature(P0, "Samurai Simples", 2, 2)
+        .with_subtypes(vec!["Human", "Samurai"])
+        .id();
+    let other = s
+        .add_creature(P0, "Ninja", 2, 2)
+        .with_subtypes(vec!["Human", "Ninja"])
+        .with_keyword(Keyword::Bushido(3))
+        .id();
+    let mut runner = s.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let power = |id: ObjectId| runner.state().objects[&id].power.unwrap_or(0);
+    (power(samurai), power(plain), power(other))
+}
+
+/// CR 702.45a: o Samurai com bushido 1 e bushido 2 ganha +3/+3; o Samurai sem
+/// bushido e o Ninja (não Samurai) ficam como estão.
+#[test]
+fn takeno_boosts_each_other_samurai_by_its_bushido_points() {
+    assert_eq!(takeno(true), (5, 2, 2));
+}
+
+/// Controle: sem Takeno ninguém cresce.
+#[test]
+fn takeno_absent_leaves_the_samurai_alone() {
+    assert_eq!(takeno(false), (2, 2, 2));
+}
+
+// ---------------------------------------------------------------------------
+// Goliath Hatchery — "Corrupted — At the beginning of your upkeep, if an
+// opponent has three or more poison counters, choose a creature you control,
+// then draw cards equal to its total toxic value." (CR 702.164b)
+// ---------------------------------------------------------------------------
+
+const GOLIATH_HATCHERY: &str = "When this enchantment enters, create two 3/3 green Phyrexian Beast creature tokens with toxic 1. (Players dealt combat damage by them also get a poison counter.)\nCorrupted — At the beginning of your upkeep, if an opponent has three or more poison counters, choose a creature you control, then draw cards equal to its total toxic value.";
+
+/// P0 controla Goliath Hatchery e uma única criatura com toxic 1 e toxic 2;
+/// P1 tem `poison` marcadores de veneno. Devolve quantos cards P0 comprou
+/// entre o começo do turno e o fim da manutenção (a compra do turno inclusa,
+/// se já aconteceu).
+fn goliath_hatchery(poison: u32) -> usize {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Untap);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5", "A6"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_enchantment_from_oracle(P0, "Goliath Hatchery", GOLIATH_HATCHERY);
+    s.add_creature(P0, "Fera Tóxica", 3, 3)
+        .with_keyword(Keyword::Toxic(1))
+        .with_keyword(Keyword::Toxic(2));
+    let mut runner = s.build();
+    runner.state_mut().players[1].poison_counters = poison;
+    let before = hand_size(&runner, P0);
+    runner.pass_both_players();
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.phase != Phase::Upkeep && st.phase != Phase::Untap {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let pick = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+    hand_size(&runner, P0) - before
+}
+
+/// CR 702.164b: com o oponente em 3 venenos, compra o valor total de toxic da
+/// criatura escolhida (1 + 2 = 3) além do que o controle compra.
+#[test]
+fn goliath_hatchery_draws_the_chosen_creatures_total_toxic_value() {
+    assert_eq!(goliath_hatchery(3), goliath_hatchery(2) + 3);
+}
+
+/// Controle: com 2 venenos o gatilho não compra nada (no máximo a compra do
+/// turno).
+#[test]
+fn goliath_hatchery_without_corrupted_draws_nothing() {
+    assert!(goliath_hatchery(2) <= 1);
+}
+
+// ---------------------------------------------------------------------------
+// Welcome to the Fold — "Gain control of target creature if its toughness is
+// 2 or less. If this spell's madness cost was paid, instead gain control of
+// that creature if its toughness is X or less." (CR 702.35a + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const WELCOME_TO_THE_FOLD: &str = "Madness {X}{U}{U} (If you discard this card, discard it into exile. When you do, cast it for its madness cost or put it into your graveyard.)\nGain control of target creature if its toughness is 2 or less. If this spell's madness cost was paid, instead gain control of that creature if its toughness is X or less.";
+
+/// P1 tem uma criatura de resistência `toughness`. P0 conjura Welcome to the
+/// Fold: com `madness = Some(x)` descarta a carta e conjura pela loucura com
+/// X = x; com `None`, conjura do jeito normal ({2}{U}{U}). Devolve quem
+/// controla a criatura no fim.
+fn welcome_to_the_fold(toughness: i32, madness: Option<u32>) -> PlayerId {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let victim = s.add_creature(P1, "Alvo", 1, toughness).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Welcome to the Fold", false, WELCOME_TO_THE_FOLD)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![
+                engine::types::mana::ManaCostShard::Blue,
+                engine::types::mana::ManaCostShard::Blue,
+            ],
+            generic: 2,
+        })
+        .id();
+    let discard = s
+        .add_spell_to_hand_from_oracle(P0, "Descarte", false, "Discard a card.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let generic = madness.unwrap_or(2) as usize;
+    let mut mana = vec![ManaType::Blue, ManaType::Blue];
+    mana.extend(std::iter::repeat_n(ManaType::Colorless, generic));
+    give_mana(&mut runner, 0, &mana);
+    if madness.is_some() {
+        assert!(try_cast(&mut runner, discard), "conjura o descarte");
+    } else {
+        assert!(try_cast(&mut runner, spell), "conjura do jeito normal");
+    }
+    for _ in 0..60 {
+        let st = runner.state();
+        let settled = st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+            && st.objects[&spell].zone == Zone::Graveyard;
+        if settled {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(st);
+        let pick = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::CastSpellAsMadness { .. }))
+            .or_else(|| {
+                actions.iter().find(|a| {
+                    matches!(a, GameAction::ChooseX { value } if Some(*value) == madness)
+                })
+            })
+            .or_else(|| {
+                actions.iter().find(|a| {
+                    matches!(a, GameAction::ChooseTarget { target: Some(engine::types::ability::TargetRef::Object(id)) } if *id == victim)
+                })
+            })
+            .cloned();
+        let next = match pick {
+            Some(action) => action,
+            None if matches!(st.waiting_for, WaitingFor::Priority { .. }) => {
+                GameAction::PassPriority
+            }
+            None => actions.first().cloned().expect("uma resposta legal"),
+        };
+        runner.act(next).expect("responde");
+    }
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+    runner.state().objects[&victim].controller
+}
+
+/// CR 702.35a + CR 608.2c: pela loucura com X = 3, toma a criatura de
+/// resistência 3 (a condição da raiz não barra o ramo da loucura).
+#[test]
+fn welcome_to_the_fold_madness_takes_a_creature_with_toughness_x() {
+    assert_eq!(welcome_to_the_fold(3, Some(3)), P0);
+}
+
+/// Pela loucura com X = 1, a criatura de resistência 2 fica com P1: o
+/// "instead" substitui a condição de base.
+#[test]
+fn welcome_to_the_fold_madness_x_below_two_ignores_the_base_toughness() {
+    assert_eq!(welcome_to_the_fold(2, Some(1)), P1);
+}
+
+/// Conjurada do jeito normal: resistência 2 toma, resistência 3 não.
+#[test]
+fn welcome_to_the_fold_hard_cast_takes_only_toughness_two_or_less() {
+    assert_eq!(welcome_to_the_fold(2, None), P0);
+    assert_eq!(welcome_to_the_fold(3, None), P1);
+}
+
+// ---------------------------------------------------------------------------
+// Tithe — "Search your library for a Plains card. If target opponent controls
+// more lands than you, you may search your library for an additional Plains
+// card. Reveal those cards, put them into your hand, then shuffle."
+// (CR 701.23a + CR 115.1)
+// ---------------------------------------------------------------------------
+
+const TITHE: &str = "Search your library for a Plains card. If target opponent controls more lands than you, you may search your library for an additional Plains card. Reveal those cards, put them into your hand, then shuffle.";
+
+/// P0 tem 1 terreno; P1 tem `opponent_lands`. O grimório de P0 tem três
+/// Plains e duas Ilhas. P0 conjura Tithe mirando P1 e aceita a segunda busca.
+/// Devolve (Plains na mão de P0, Ilhas na mão de P0).
+fn tithe(opponent_lands: usize) -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_land(P0, "Terreno de P0");
+    for i in 0..opponent_lands {
+        s.add_land(P1, &format!("Terreno de P1 {i}"));
+    }
+    let mut plains = Vec::new();
+    for i in 0..3 {
+        plains.push(
+            s.add_land_to_library_top(P0, &format!("Plains {i}"))
+                .with_subtypes(vec!["Plains"])
+                .id(),
+        );
+        if i < 2 {
+            s.add_land_to_library_top(P0, &format!("Island {i}"))
+                .with_subtypes(vec!["Island"]);
+        }
+    }
+    let plains_ids: Vec<String> = plains.iter().map(|id| format!("{id:?}")).collect();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Tithe", true, TITHE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Tithe");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                // Aceita a busca opcional e escolhe um Plains quando há escolha.
+                let wanted = actions.iter().find(|a| {
+                    matches!(a, GameAction::DecideOptionalEffect { accept: true })
+                        || plains_ids
+                            .iter()
+                            .any(|id| format!("{a:?}").contains(id.as_str()))
+                });
+                wanted.or(actions.first()).cloned().expect("uma ação legal")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let hand = &runner.state().players[0].hand;
+    let named = |prefix: &str| {
+        hand.iter()
+            .filter(|id| runner.state().objects[*id].name.starts_with(prefix))
+            .count()
+    };
+    (named("Plains"), named("Island"))
+}
+
+/// CR 701.23a + CR 115.1: o oponente-alvo tem mais terrenos — duas buscas, dois
+/// Plains na mão.
+#[test]
+fn tithe_searches_twice_when_the_target_opponent_has_more_lands() {
+    assert_eq!(tithe(3), (2, 0));
+}
+
+/// Controle: com terrenos empatados, só a primeira busca.
+#[test]
+fn tithe_searches_once_when_the_target_opponent_has_no_more_lands() {
+    assert_eq!(tithe(1), (1, 0));
+}
+
+// ---------------------------------------------------------------------------
+// Horn of Deafening — "{2}, {T}: Prevent all combat damage that would be dealt
+// by target creature this turn."
+// ---------------------------------------------------------------------------
+
+const HORN_OF_DEAFENING: &str =
+    "{2}, {T}: Prevent all combat damage that would be dealt by target creature this turn.";
+
+/// P0 tem o Horn e um 3/3 com golpe duplo. Se `activate`, ativa o Horn na
+/// fase principal mirando o 3/3; depois ataca P1 sem bloqueio. Devolve a vida
+/// de P1 ao fim do combate.
+fn horn_of_deafening(activate: bool) -> i32 {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let horn = s
+        .add_artifact_from_oracle(P0, "Horn of Deafening", HORN_OF_DEAFENING)
+        .id();
+    let striker = s.add_creature(P0, "Duelista", 3, 3).double_strike().id();
+    let mut runner = s.build();
+    if activate {
+        give_mana(&mut runner, 0, &[ManaType::Colorless, ManaType::Colorless]);
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: horn,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("ativa o Horn");
+        for _ in 0..20 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => {
+                    runner
+                        .act(GameAction::ChooseTarget {
+                            target: Some(TargetRef::Object(striker)),
+                        })
+                        .expect("mira o Duelista");
+                }
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                other => panic!("espera inesperada: {other:?}"),
+            }
+        }
+        assert!(
+            runner.state().objects[&horn].tapped,
+            "o Horn foi virado para pagar o custo"
+        );
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(striker, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..16 {
+        let st = runner.state();
+        if st.phase == Phase::EndCombat || st.phase == Phase::PostCombatMain {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    life(&runner, P1)
+}
+
+/// CR 615.1a + CR 609.7: o escudo vale o turno todo para a criatura alvo, então
+/// os dois danos do golpe duplo (CR 702.4b) são prevenidos, não só o primeiro.
+#[test]
+fn horn_of_deafening_prevents_every_combat_damage_of_the_target() {
+    assert_eq!(horn_of_deafening(true), 20);
+}
+
+/// Controle: sem ativar o Horn, o golpe duplo causa 3 + 3.
+#[test]
+fn horn_of_deafening_unused_lets_the_double_strike_through() {
+    assert_eq!(horn_of_deafening(false), 14);
+}
+
+// ---------------------------------------------------------------------------
+// Estado no início do turno (CR 500.1 + CR 502.3): Power Surge, Mindstorm
+// Crown, Sengir, the Dark Baron e Knights of the Black Rose leem o valor de
+// quando o turno começou, antes da etapa de desvirar.
+// ---------------------------------------------------------------------------
+
+const POWER_SURGE: &str = "At the beginning of each player's upkeep, this enchantment deals X damage to that player, where X is the number of untapped lands they controlled at the beginning of this turn.";
+
+const MINDSTORM_CROWN: &str = "At the beginning of your upkeep, draw a card if you had no cards in hand at the beginning of this turn. If you had a card in hand, this artifact deals 1 damage to you.";
+
+const SENGIR_THE_DARK_BARON: &str = "Flying\nWhenever another creature dies, put two +1/+1 counters on Sengir.\nWhenever another player loses the game, you gain life equal to that player's life total as the turn began.\nPartner";
+
+const KNIGHTS_OF_THE_BLACK_ROSE: &str = "When this creature enters, you become the monarch.\nWhenever an opponent becomes the monarch, if you were the monarch as the turn began, that player loses 2 life and you gain 2 life.";
+
+/// Passa do fim do turno de P0 até o fim da manutenção de P1, respondendo
+/// cada pedido com a primeira ação legal.
+fn advance_through_next_upkeep(runner: &mut GameRunner) {
+    runner.advance_to_phase_collecting_events(Phase::Upkeep);
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase != Phase::Upkeep && st.phase != Phase::Untap {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let pick = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+}
+
+/// P0 tem Power Surge; P1 tem três Montanhas, das quais `tapped` ficam viradas
+/// no fim do turno de P0. Devolve a vida de P1 depois da manutenção dele.
+fn power_surge(tapped: usize) -> i32 {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_enchantment_from_oracle(P0, "Power Surge", POWER_SURGE);
+    let lands: Vec<ObjectId> = (0..3)
+        .map(|_| s.add_basic_land(P1, ManaColor::Red))
+        .collect();
+    let mut runner = s.build();
+    for id in lands.iter().take(tapped) {
+        runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
+    }
+    advance_through_next_upkeep(&mut runner);
+    assert!(
+        lands.iter().all(|id| !runner.state().objects[id].tapped),
+        "a etapa de desvirar de P1 desvirou as três"
+    );
+    life(&runner, P1)
+}
+
+/// CR 502.3: P1 tinha 2 terrenos desvirados quando o turno começou; o dano é 2,
+/// não os 3 desvirados na manutenção.
+#[test]
+fn power_surge_counts_the_lands_untapped_as_the_turn_began() {
+    assert_eq!(power_surge(1), 18);
+}
+
+/// Controle: com os três virados no começo do turno, não há dano.
+#[test]
+fn power_surge_with_every_land_tapped_deals_nothing() {
+    assert_eq!(power_surge(3), 20);
+}
+
+/// P1 tem Mindstorm Crown e `in_hand` cards na mão no fim do turno de P0.
+/// Devolve (mão de P1, vida de P1) depois da manutenção dele.
+fn mindstorm_crown(in_hand: usize) -> (usize, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_artifact_from_oracle(P1, "Mindstorm Crown", MINDSTORM_CROWN);
+    for i in 0..in_hand {
+        s.add_card_to_hand(P1, &format!("Carta {i}"));
+    }
+    let mut runner = s.build();
+    advance_through_next_upkeep(&mut runner);
+    (hand_size(&runner, P1), life(&runner, P1))
+}
+
+/// CR 402.1: sem cards na mão no começo do turno, compra um e não sofre dano.
+#[test]
+fn mindstorm_crown_draws_when_the_hand_was_empty_as_the_turn_began() {
+    assert_eq!(mindstorm_crown(0), (1, 20));
+}
+
+/// Controle: com um card na mão, não compra e sofre 1 de dano.
+#[test]
+fn mindstorm_crown_with_a_card_in_hand_deals_one_damage() {
+    assert_eq!(mindstorm_crown(1), (1, 19));
+}
+
+/// Três jogadores; P0 tem Sengir. P2 começa o turno de P1 com `life` de vida e
+/// perde toda ela na manutenção de P1. Devolve a vida de P0.
+fn sengir_the_dark_baron(start_life: i32) -> i32 {
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.with_life(PlayerId(2), start_life);
+    s.add_creature_from_oracle(P0, "Sengir, the Dark Baron", 4, 4, SENGIR_THE_DARK_BARON);
+    let mut runner = s.build();
+    runner.advance_to_phase_collecting_events(Phase::Upkeep);
+    // CR 104.3b + CR 704.5a: P2 cai a 0 de vida no meio do turno.
+    runner.state_mut().players[2].life = 0;
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.players[2].is_eliminated && st.stack.is_empty() {
+            if let WaitingFor::Priority { .. } = st.waiting_for {
+                break;
+            }
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let pick = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+    assert!(runner.state().players[2].is_eliminated, "P2 perdeu o jogo");
+    life(&runner, P0)
+}
+
+/// CR 500.1: P0 ganha a vida que P2 tinha quando o turno começou (6), não a
+/// vida dele ao perder (0).
+#[test]
+fn sengir_gains_the_life_the_loser_had_as_the_turn_began() {
+    assert_eq!(sengir_the_dark_baron(6), 26);
+}
+
+/// Controle: com 9 de vida no começo do turno, ganha 9.
+#[test]
+fn sengir_gain_follows_the_losers_turn_start_life() {
+    assert_eq!(sengir_the_dark_baron(9), 29);
+}
+
+/// P0 tem Knights of the Black Rose. Se `monarch_at_start`, P0 é o monarca
+/// quando o turno de P1 começa; na manutenção de P1, um encantamento dele o
+/// torna o monarca.
+/// Devolve (vida de P0, vida de P1).
+fn knights_of_the_black_rose(monarch_at_start: bool) -> (i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_creature_from_oracle(
+        P0,
+        "Knights of the Black Rose",
+        4,
+        4,
+        KNIGHTS_OF_THE_BLACK_ROSE,
+    );
+    // CR 725.3: P1 passa a ser o monarca na própria manutenção.
+    s.add_enchantment_from_oracle(
+        P1,
+        "Coroa Usurpada",
+        "At the beginning of your upkeep, you become the monarch.",
+    );
+    let mut runner = s.build();
+    runner.state_mut().monarch = monarch_at_start.then_some(P0);
+    runner.advance_to_phase_collecting_events(Phase::Upkeep);
+    for _ in 0..60 {
+        let st = runner.state();
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let pick = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+    assert_eq!(runner.state().monarch, Some(P1));
+    (life(&runner, P0), life(&runner, P1))
+}
+
+/// CR 725.1 + CR 603.4: P0 era o monarca quando o turno começou; P1 perde 2 e
+/// P0 ganha 2.
+#[test]
+fn knights_of_the_black_rose_drains_when_you_were_the_monarch_as_the_turn_began() {
+    assert_eq!(knights_of_the_black_rose(true), (22, 18));
+}
+
+/// Controle: sem ser o monarca no começo do turno, nada acontece.
+#[test]
+fn knights_of_the_black_rose_does_nothing_when_you_were_not_the_monarch() {
+    assert_eq!(knights_of_the_black_rose(false), (20, 20));
+}
+
+// ---------------------------------------------------------------------------
+// Might Makes Right — "At the beginning of combat on your turn, if you control
+// each creature on the battlefield with the greatest power, gain control of
+// target creature an opponent controls until end of turn. Untap that creature.
+// It gains haste until end of turn." (CR 109.4 + CR 603.4)
+// ---------------------------------------------------------------------------
+
+const MIGHT_MAKES_RIGHT: &str = "At the beginning of combat on your turn, if you control each creature on the battlefield with the greatest power, gain control of target creature an opponent controls until end of turn. Untap that creature. It gains haste until end of turn.";
+
+/// P0 tem Might Makes Right e um 5/5; P1 tem um 2/2 virado (o alvo) e um rival
+/// de poder `rival_power`. Devolve (controlador do 2/2, se está desvirado, se
+/// tem ímpeto) depois do gatilho do começo do combate de P0.
+fn might_makes_right(rival_power: i32) -> (PlayerId, bool, bool) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Might Makes Right", MIGHT_MAKES_RIGHT);
+    s.add_creature(P0, "Brutamontes", 5, 5);
+    let target = s.add_creature(P1, "Alvo", 2, 2).id();
+    s.add_creature(P1, "Rival", rival_power, rival_power);
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&target)
+        .expect("alvo existe")
+        .tapped = true;
+    runner.advance_to_phase(Phase::BeginCombat);
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(engine::types::ability::TargetRef::Object(target)),
+                    })
+                    .expect("o 2/2 de P1 é alvo legal");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    let alvo = &runner.state().objects[&target];
+    (
+        alvo.controller,
+        !alvo.tapped,
+        alvo.has_keyword(&Keyword::Haste),
+    )
+}
+
+/// CR 109.4: o 5/5 de P0 é a única criatura de maior poder; P0 toma o 2/2,
+/// que desvira e ganha ímpeto.
+#[test]
+fn might_makes_right_steals_when_you_control_every_greatest_power_creature() {
+    assert_eq!(might_makes_right(3), (P0, true, true));
+}
+
+/// Controle: o rival empata no maior poder (5), então P0 não controla cada
+/// criatura de maior poder e nada acontece.
+#[test]
+fn might_makes_right_does_nothing_when_an_opponent_ties_for_greatest_power() {
+    assert_eq!(might_makes_right(5), (P1, false, false));
+}
+
+// ---------------------------------------------------------------------------
+// Jared Carthalion, True Heir — "When Jared Carthalion enters, target opponent
+// becomes the monarch. You can't become the monarch this turn." (CR 725.1 +
+// CR 101.2)
+// ---------------------------------------------------------------------------
+
+const JARED_CARTHALION: &str = "When Jared Carthalion enters, target opponent becomes the monarch. You can't become the monarch this turn.\nIf damage would be dealt to Jared Carthalion while you're the monarch, prevent that damage and put that many +1/+1 counters on it.";
+
+/// Resolve tudo o que estiver na pilha, escolhendo P1 quando um alvo de
+/// jogador for pedido.
+fn settle_choosing_p1(runner: &mut GameRunner) {
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(engine::types::ability::TargetRef::Player(P1)),
+                    })
+                    .expect("P1 é alvo legal");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+}
+
+/// P0 conjura Jared (se `with_jared`) e depois uma feitiçaria "You become the
+/// monarch.". Devolve o monarca no fim.
+fn jared_carthalion(with_jared: bool) -> Option<PlayerId> {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let jared = s
+        .add_creature_to_hand_from_oracle(P0, "Jared Carthalion", 3, 3, JARED_CARTHALION)
+        .with_mana_cost(free())
+        .id();
+    let crown = s
+        .add_spell_to_hand_from_oracle(P0, "Coroação", false, "You become the monarch.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if with_jared {
+        assert!(try_cast(&mut runner, jared), "conjura Jared");
+        settle_choosing_p1(&mut runner);
+        assert_eq!(runner.state().objects[&jared].zone, Zone::Battlefield);
+        assert_eq!(
+            runner.state().monarch,
+            Some(P1),
+            "o oponente alvo vira monarca"
+        );
+    }
+    assert!(try_cast(&mut runner, crown), "conjura a coroação");
+    settle_choosing_p1(&mut runner);
+    runner.state().monarch
+}
+
+/// CR 101.2: depois do Jared, P0 não pode virar monarca neste turno; P1 segue
+/// monarca.
+#[test]
+fn jared_carthalion_keeps_you_from_becoming_the_monarch_this_turn() {
+    assert_eq!(jared_carthalion(true), Some(P1));
+}
+
+/// Controle: sem Jared, a feitiçaria faz de P0 o monarca.
+#[test]
+fn jared_carthalion_absent_lets_you_become_the_monarch() {
+    assert_eq!(jared_carthalion(false), Some(P0));
+}
+
+// ---------------------------------------------------------------------------
+// Ephara, God of the Polis
+// ---------------------------------------------------------------------------
+
+const EPHARA_GOD_OF_THE_POLIS: &str = "Indestructible\nAs long as your devotion to white and blue is less than seven, Ephara isn't a creature.\nAt the beginning of each upkeep, if you had another creature enter the battlefield under your control last turn, draw a card.";
+
+/// P0 tem Ephara; se `cast`, conjura uma criatura no seu turno. Devolve a mão
+/// de P0 depois da manutenção de P1 e depois da manutenção seguinte de P0.
+fn ephara_god_of_the_polis(cast: bool) -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_creature_from_oracle(
+        P0,
+        "Ephara, God of the Polis",
+        6,
+        5,
+        EPHARA_GOD_OF_THE_POLIS,
+    );
+    let soldier = cast.then(|| {
+        s.add_creature_to_hand(P0, "Soldado", 1, 1)
+            .with_mana_cost(free())
+            .id()
+    });
+    let mut runner = s.build();
+    if let Some(soldier) = soldier {
+        assert!(try_cast(&mut runner, soldier), "conjura o Soldado");
+        runner.resolve_top();
+        assert_eq!(runner.state().objects[&soldier].zone, Zone::Battlefield);
+    }
+    advance_through_next_upkeep(&mut runner);
+    let after_their_upkeep = hand_size(&runner, P0);
+    // Passa prioridade pelo resto do turno de P1 (sem atalhos de fase).
+    for _ in 0..40 {
+        if runner.state().phase == Phase::End {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    advance_through_next_upkeep(&mut runner);
+    (after_their_upkeep, hand_size(&runner, P0))
+}
+
+/// CR 500.1: a criatura entrou no turno de P0, então na manutenção de P1 o
+/// turno passado teve a entrada e P0 compra; na manutenção seguinte de P0 o
+/// turno passado (o de P1) não teve entrada e ele não compra de novo.
+#[test]
+fn ephara_draws_at_the_upkeep_after_a_creature_entered() {
+    assert_eq!(ephara_god_of_the_polis(true), (1, 1));
+}
+
+/// Controle: sem criatura entrando, Ephara não compra.
+#[test]
+fn ephara_without_an_entering_creature_draws_nothing() {
+    assert_eq!(ephara_god_of_the_polis(false), (0, 0));
+}
+
+// ---------------------------------------------------------------------------
+// Tomik, Distinguished Advokist
+// ---------------------------------------------------------------------------
+
+const TOMIK_DISTINGUISHED_ADVOKIST: &str = "Flying\nLands on the battlefield and land cards in graveyards can't be the targets of spells or abilities your opponents control.\nYour opponents can't play land cards from graveyards.";
+const CRUCIBLE_OF_WORLDS: &str = "You may play lands from your graveyard.";
+
+/// P0 tem Crucible of Worlds e uma Floresta no cemitério, no turno dele; P1
+/// tem Tomik se `with_tomik`. Devolve se P0 conseguiu jogar a Floresta.
+fn tomik_distinguished_advokist(with_tomik: bool) -> bool {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    if with_tomik {
+        s.add_creature_from_oracle(P1, "Tomik", 2, 3, TOMIK_DISTINGUISHED_ADVOKIST);
+    }
+    s.add_artifact_from_oracle(P0, "Crucible of Worlds", CRUCIBLE_OF_WORLDS);
+    let forest = s.add_land_to_graveyard(P0, "Forest").id();
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&forest].card_id;
+    let played = runner
+        .act(GameAction::PlayLand {
+            object_id: forest,
+            card_id,
+        })
+        .is_ok();
+    played && runner.state().objects[&forest].zone == Zone::Battlefield
+}
+
+/// CR 305.1 + CR 101.2: com Tomik, o oponente não joga terreno do cemitério
+/// mesmo com permissão.
+#[test]
+fn tomik_stops_opponents_playing_lands_from_graveyards() {
+    assert!(!tomik_distinguished_advokist(true));
+}
+
+/// Controle: sem Tomik, o Crucible deixa P0 jogar a Floresta do cemitério.
+#[test]
+fn tomik_absent_lets_crucible_play_a_graveyard_land() {
+    assert!(tomik_distinguished_advokist(false));
+}
+
+// ---------------------------------------------------------------------------
+// General Tazri
+// ---------------------------------------------------------------------------
+
+const GENERAL_TAZRI: &str = "{W}{U}{B}{R}{G}: Ally creatures you control get +X/+X until end of turn, where X is the number of colors among those creatures.";
+
+/// P0 tem General Tazri (branca) e um Aliado de cada cor em `ally_colors`,
+/// mais um Urso verde que não é Aliado. Ativa a Tazri e devolve
+/// (poder da Tazri, poder do Urso).
+fn general_tazri(ally_colors: &[engine::types::mana::ManaColor]) -> (i32, i32) {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let tazri = s
+        .add_creature_from_oracle(P0, "General Tazri", 3, 4, GENERAL_TAZRI)
+        .with_subtypes(vec!["Human", "Ally"])
+        .with_color(vec![ManaColor::White])
+        .id();
+    for (i, color) in ally_colors.iter().enumerate() {
+        s.add_creature(P0, &format!("Aliado {i}"), 1, 1)
+            .with_subtypes(vec!["Ally"])
+            .with_color(vec![*color]);
+    }
+    let bear = s
+        .add_creature(P0, "Urso", 2, 2)
+        .with_subtypes(vec!["Bear"])
+        .with_color(vec![ManaColor::Black])
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::White,
+            ManaType::Blue,
+            ManaType::Black,
+            ManaType::Red,
+            ManaType::Green,
+        ],
+    );
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: tazri,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a Tazri");
+    runner.resolve_top();
+    let st = runner.state();
+    (
+        st.objects[&tazri].power.unwrap_or(0),
+        st.objects[&bear].power.unwrap_or(0),
+    )
+}
+
+/// CR 105.1 + CR 608.2c: Aliados branco (Tazri), azul e vermelho — três cores,
+/// +3/+3 para os Aliados; o Urso preto não é Aliado e não conta nem ganha.
+#[test]
+fn general_tazri_pumps_allies_by_their_colors() {
+    use engine::types::mana::ManaColor;
+    assert_eq!(general_tazri(&[ManaColor::Blue, ManaColor::Red]), (6, 2));
+}
+
+/// Controle: só a Tazri, uma cor — +1/+1.
+#[test]
+fn general_tazri_alone_counts_one_color() {
+    assert_eq!(general_tazri(&[]), (4, 2));
+}
+
+// ---------------------------------------------------------------------------
+// Galadriel, Elven-Queen — "... If dominion gets more votes, the Ring tempts
+// you, then you put a +1/+1 counter on your Ring-bearer. If guidance gets more
+// votes or the vote is tied, draw a card." (CR 701.54a + CR 701.38)
+// ---------------------------------------------------------------------------
+
+const GALADRIEL_ELVEN_QUEEN: &str = "Will of the council — At the beginning of combat on your turn, if another Elf entered the battlefield under your control this turn, starting with you, each player votes for dominion or guidance. If dominion gets more votes, the Ring tempts you, then you put a +1/+1 counter on your Ring-bearer. If guidance gets more votes or the vote is tied, draw a card.";
+
+/// P0 tem Galadriel e um 2/2 humano; conjura um Elfo e vai ao combate. Os
+/// votos são `votes` (P0, P1); se o Anel tentar P0, o 2/2 vira o Portador.
+/// Devolve (marcadores +1/+1 no 2/2, marcadores na Galadriel, cards na mão).
+fn galadriel_elven_queen(votes: [&str; 2]) -> (u32, u32, usize) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    let galadriel = s
+        .add_creature_from_oracle(P0, "Galadriel", 4, 5, GALADRIEL_ELVEN_QUEEN)
+        .with_subtypes(vec!["Elf", "Noble"])
+        .id();
+    let bearer = s.add_creature(P0, "Portador", 2, 2).id();
+    let elf = s
+        .add_creature_to_hand(P0, "Elfo", 1, 1)
+        .with_subtypes(vec!["Elf"])
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, elf), "conjura o Elfo");
+    runner.resolve_top();
+    assert_eq!(runner.state().objects[&elf].zone, Zone::Battlefield);
+    runner.advance_to_phase(Phase::BeginCombat);
+    let mut pending_votes = votes.into_iter();
+    let mut voted = 0;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::VoteChoice { .. } => {
+                let choice = pending_votes.next().expect("um voto por jogador");
+                runner
+                    .act(GameAction::ChooseOption {
+                        choice: choice.to_string(),
+                    })
+                    .expect("vota");
+                voted += 1;
+            }
+            WaitingFor::ChooseRingBearer { .. } => {
+                runner
+                    .act(GameAction::ChooseRingBearer { target: bearer })
+                    .expect("o 2/2 vira o Portador do Anel");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    assert_eq!(voted, 2, "os dois jogadores votaram");
+    let counters = |id: ObjectId| {
+        runner.state().objects[&id]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0)
+    };
+    (
+        counters(bearer),
+        counters(galadriel),
+        hand_size(&runner, P0),
+    )
+}
+
+/// CR 701.54a: dominion vence; o Anel tenta P0, o 2/2 vira o Portador e ganha
+/// o marcador; P0 não compra.
+#[test]
+fn galadriel_dominion_puts_a_counter_on_your_ring_bearer() {
+    assert_eq!(galadriel_elven_queen(["dominion", "dominion"]), (1, 0, 0));
+}
+
+/// Controle: empate; P0 compra um card e ninguém ganha marcador.
+#[test]
+fn galadriel_tied_vote_draws_a_card_instead() {
+    assert_eq!(galadriel_elven_queen(["dominion", "guidance"]), (0, 0, 1));
+}
+
+// ---------------------------------------------------------------------------
+// Oblivious Bookworm
+// ---------------------------------------------------------------------------
+
+const OBLIVIOUS_BOOKWORM: &str = "At the beginning of your end step, you may draw a card. If you do, discard a card unless a permanent entered the battlefield face down under your control this turn or you turned a permanent face up this turn.";
+
+/// O que P0 faz com uma criatura Morph {0} antes do fim do turno.
+#[derive(Clone, Copy)]
+enum BookwormSetup {
+    Nothing,
+    CastFaceDown,
+    /// Já estava virada para baixo (a entrada é de outro turno) e P0 a vira.
+    TurnFaceUpOnly,
+}
+
+/// P0 tem Oblivious Bookworm e uma criatura Morph {0}; faz `setup` e vai ao
+/// fim do turno, aceita comprar e descarta se pedirem. Devolve quantos cards a
+/// mão ganhou na etapa final.
+fn oblivious_bookworm(setup: BookwormSetup) -> i32 {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.add_creature_from_oracle(P0, "Oblivious Bookworm", 2, 3, OBLIVIOUS_BOOKWORM);
+    s.add_card_to_hand(P0, "Carta");
+    let morph = s
+        .add_creature_to_hand_from_oracle(P0, "Bruto Oculto", 3, 3, "Morph {0}")
+        .id();
+    let mut runner = s.build();
+    if !matches!(setup, BookwormSetup::Nothing) {
+        give_mana(
+            &mut runner,
+            0,
+            &[
+                ManaType::Colorless,
+                ManaType::Colorless,
+                ManaType::Colorless,
+            ],
+        );
+        let card_id = runner.state().objects[&morph].card_id;
+        runner
+            .act(GameAction::PlayFaceDown {
+                object_id: morph,
+                card_id,
+            })
+            .expect("conjura virada para baixo");
+        runner.advance_until_stack_empty();
+        assert!(runner.state().objects[&morph].face_down);
+    }
+    if let BookwormSetup::TurnFaceUpOnly = setup {
+        // CR 403.3: a entrada virada para baixo fica num turno anterior.
+        runner.state_mut().battlefield_entries_this_turn.clear();
+        runner
+            .act(GameAction::TurnFaceUp {
+                object_id: morph,
+                x: 0,
+            })
+            .expect("vira para cima");
+        runner.advance_until_stack_empty();
+        assert!(!runner.state().objects[&morph].face_down);
+    }
+    let before = hand_size(&runner, P0) as i32;
+    // Passa pelo resto do turno sem atalhos de fase, sem atacar.
+    for _ in 0..40 {
+        if runner.state().phase == Phase::End {
+            break;
+        }
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
+            runner.declare_attackers(&[]).expect("sem atacantes");
+        } else {
+            runner.act(GameAction::PassPriority).expect("passa");
+        }
+    }
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("compra");
+            }
+            WaitingFor::DiscardChoice { cards, .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("descarta");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    hand_size(&runner, P0) as i32 - before
+}
+
+/// Controle: nada virado — compra e descarta, a mão fica igual.
+#[test]
+fn oblivious_bookworm_discards_without_face_down_activity() {
+    assert_eq!(oblivious_bookworm(BookwormSetup::Nothing), 0);
+}
+
+/// CR 708.2 + CR 403.3: uma permanente entrou virada para baixo neste turno —
+/// compra sem descartar.
+#[test]
+fn oblivious_bookworm_keeps_the_card_after_a_face_down_entry() {
+    assert_eq!(oblivious_bookworm(BookwormSetup::CastFaceDown), 1);
+}
+
+/// CR 116.2b + CR 702.37e: P0 virou uma permanente para cima neste turno —
+/// compra sem descartar.
+#[test]
+fn oblivious_bookworm_keeps_the_card_after_turning_a_permanent_face_up() {
+    assert_eq!(oblivious_bookworm(BookwormSetup::TurnFaceUpOnly), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Kaust, Eyes of the Glade
+// ---------------------------------------------------------------------------
+
+const KAUST_EYES_OF_THE_GLADE: &str = "Whenever a creature you control that was turned face up this turn deals combat damage to a player, draw a card.\n{T}: Turn target face-down attacking creature you control face up.";
+
+/// P0 tem Kaust e uma criatura Morph {0} virada para baixo que ataca P1; se
+/// `turn_up`, a vira para cima depois de declarar o ataque. Devolve quantos
+/// cards a mão de P0 ganhou com o dano de combate.
+fn kaust_eyes_of_the_glade(turn_up: bool) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.add_creature_from_oracle(P0, "Kaust", 2, 2, KAUST_EYES_OF_THE_GLADE);
+    let morph = s
+        .add_creature_to_hand_from_oracle(P0, "Bruto Oculto", 3, 3, "Morph {0}")
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    let card_id = runner.state().objects[&morph].card_id;
+    runner
+        .act(GameAction::PlayFaceDown {
+            object_id: morph,
+            card_id,
+        })
+        .expect("conjura virada para baixo");
+    runner.advance_until_stack_empty();
+    // CR 302.6: como se tivesse entrado num turno anterior.
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&morph)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(morph, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("ataca");
+    if turn_up {
+        runner
+            .act(GameAction::TurnFaceUp {
+                object_id: morph,
+                x: 0,
+            })
+            .expect("vira para cima");
+        runner.advance_until_stack_empty();
+        assert!(!runner.state().objects[&morph].face_down);
+    }
+    let before = hand_size(&runner, P0);
+    runner.combat_damage();
+    runner.advance_until_stack_empty();
+    hand_size(&runner, P0) - before
+}
+
+/// CR 708.8 + CR 510.2: a criatura virada para cima neste turno causa dano de
+/// combate a P1; P0 compra um card.
+#[test]
+fn kaust_draws_when_a_creature_turned_face_up_deals_combat_damage() {
+    assert_eq!(kaust_eyes_of_the_glade(true), 1);
+}
+
+/// Controle: a mesma criatura atacando virada para baixo não dispara a Kaust.
+#[test]
+fn kaust_ignores_a_creature_that_stayed_face_down() {
+    assert_eq!(kaust_eyes_of_the_glade(false), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Hateful Eidolon / Stone Haven Outfitter — "Whenever an enchanted creature
+// dies, draw a card for each Aura you controlled that was attached to it." /
+// "Whenever an equipped creature you control dies, draw a card."
+// (CR 603.10a + CR 603.6e)
+// ---------------------------------------------------------------------------
+
+const HATEFUL_EIDOLON: &str = "Lifelink\nWhenever an enchanted creature dies, draw a card for each Aura you controlled that was attached to it.";
+const STONE_HAVEN_OUTFITTER: &str = "Equipped creatures you control get +1/+1.\nWhenever an equipped creature you control dies, draw a card.";
+
+/// Conjura (de graça) "Destroy target creature." de P0 mirando `victim` e
+/// devolve quantos cards P0 comprou na resolução.
+fn destroy_and_count_draws(
+    mut s: GameScenario,
+    victim: impl FnOnce(&mut GameScenario) -> ObjectId,
+    setup: impl FnOnce(&mut GameRunner, ObjectId),
+) -> usize {
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let victim = victim(&mut s);
+    let kill = s
+        .add_spell_to_hand(P0, "Destruir", false)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let mut runner = s.build();
+    setup(&mut runner, victim);
+    flush_layers(&mut runner);
+    let before = runner.state().players[0].library.len();
+    runner.cast(kill).target_object(victim).resolve();
+    resolve_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&victim].zone,
+        Zone::Graveyard,
+        "a criatura morreu"
+    );
+    before - runner.state().players[0].library.len()
+}
+
+/// P0 tem Hateful Eidolon; um 2/2 de P0 leva `mine` Auras de P0 e `theirs`
+/// Auras de P1 e morre. Devolve quantos cards P0 comprou.
+fn hateful_eidolon(mine: usize, theirs: usize) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Hateful Eidolon", 3, 2, HATEFUL_EIDOLON);
+    let mut auras = Vec::new();
+    for i in 0..mine + theirs {
+        let owner = if i < mine { P0 } else { P1 };
+        auras.push(
+            s.add_enchantment_from_oracle(owner, &format!("Aura {i}"), "Enchant creature")
+                .with_subtypes(vec!["Aura"])
+                .id(),
+        );
+    }
+    destroy_and_count_draws(
+        s,
+        |s| s.add_creature(P0, "Hospedeiro", 2, 2).id(),
+        move |runner, host| {
+            for aura in auras {
+                engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+            }
+        },
+    )
+}
+
+/// CR 603.10a + CR 603.6e: a criatura morreu com duas Auras de P0 e uma de P1:
+/// P0 compra duas.
+#[test]
+fn hateful_eidolon_draws_for_each_of_your_auras_on_the_dead_creature() {
+    assert_eq!(hateful_eidolon(2, 1), 2);
+}
+
+/// Controle: sem Aura, a criatura que morre não é encantada e nada dispara.
+#[test]
+fn hateful_eidolon_ignores_an_unenchanted_creature() {
+    assert_eq!(hateful_eidolon(0, 0), 0);
+}
+
+/// P0 tem Stone Haven Outfitter; morre um 2/2 de `host_owner` que tem (se
+/// `equipped`) um Equipamento do mesmo jogador. Devolve quantos cards P0
+/// comprou.
+fn stone_haven_outfitter(host_owner: PlayerId, equipped: bool) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Stone Haven Outfitter", 2, 2, STONE_HAVEN_OUTFITTER);
+    let gear = equipped.then(|| {
+        s.add_artifact_from_oracle(host_owner, "Espada", "Equip {1}")
+            .with_subtypes(vec!["Equipment"])
+            .id()
+    });
+    destroy_and_count_draws(
+        s,
+        |s| s.add_creature(host_owner, "Portador", 2, 2).id(),
+        move |runner, host| {
+            if let Some(gear) = gear {
+                engine::game::effects::attach::attach_to(runner.state_mut(), gear, host);
+            }
+        },
+    )
+}
+
+/// CR 603.10a: a criatura equipada de P0 morre e P0 compra um card.
+#[test]
+fn stone_haven_outfitter_draws_when_your_equipped_creature_dies() {
+    assert_eq!(stone_haven_outfitter(P0, true), 1);
+}
+
+/// Controle: sem Equipamento, ou sendo a criatura de P1, nada dispara.
+#[test]
+fn stone_haven_outfitter_ignores_unequipped_and_opponent_creatures() {
+    assert_eq!(stone_haven_outfitter(P0, false), 0);
+    assert_eq!(stone_haven_outfitter(P1, true), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Gyome, Master Chef — "At the beginning of your end step, create a number of
+// Food tokens equal to the number of nontoken creatures you had enter the
+// battlefield under your control this turn." (CR 111.1 + CR 403.3)
+// ---------------------------------------------------------------------------
+
+const GYOME_MASTER_CHEF: &str = "Trample\nAt the beginning of your end step, create a number of Food tokens equal to the number of nontoken creatures you had enter the battlefield under your control this turn.\n{1}, Sacrifice a Food: Target creature gains indestructible until end of turn. Tap it.";
+
+/// P0 tem Gyome; conjura `creatures` criaturas (não fichas) e uma mágica que
+/// cria `tokens` fichas de criatura 1/1, depois vai à etapa final. Devolve
+/// quantas Comidas P0 controla.
+fn gyome_master_chef(creatures: usize, tokens: usize) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Gyome, Master Chef", 5, 3, GYOME_MASTER_CHEF);
+    let bodies: Vec<_> = (0..creatures)
+        .map(|i| {
+            s.add_creature_to_hand(P0, &format!("Cozinheiro {i}"), 1, 1)
+                .with_mana_cost(free())
+                .id()
+        })
+        .collect();
+    let maker = s
+        .add_spell_to_hand(P0, "Brigada", false)
+        .with_mana_cost(free())
+        .from_oracle_text(&format!(
+            "Create {tokens} 1/1 white Soldier creature tokens."
+        ))
+        .id();
+    let mut runner = s.build();
+    for body in bodies {
+        assert!(try_cast(&mut runner, body), "conjura a criatura");
+        resolve_stack(&mut runner);
+    }
+    if tokens > 0 {
+        assert!(try_cast(&mut runner, maker), "conjura a Brigada");
+        resolve_stack(&mut runner);
+    }
+    for _ in 0..40 {
+        if runner.state().phase == Phase::End {
+            break;
+        }
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
+            runner.declare_attackers(&[]).expect("sem atacantes");
+        } else {
+            runner.act(GameAction::PassPriority).expect("passa");
+        }
+    }
+    resolve_stack(&mut runner);
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let o = &runner.state().objects[id];
+            o.controller == P0 && o.card_types.subtypes.iter().any(|t| t == "Food")
+        })
+        .count()
+}
+
+/// CR 111.1 + CR 403.3: duas criaturas conjuradas e duas fichas entraram;
+/// só as duas que não são fichas contam.
+#[test]
+fn gyome_counts_only_nontoken_creatures_that_entered() {
+    assert_eq!(gyome_master_chef(2, 2), 2);
+}
+
+/// Controle: só fichas entraram — nenhuma Comida.
+#[test]
+fn gyome_makes_no_food_for_tokens_alone() {
+    assert_eq!(gyome_master_chef(0, 2), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Polluted Cistern (porta da Sala Polluted Cistern // Dim Oubliette)
+// ---------------------------------------------------------------------------
+
+const POLLUTED_CISTERN: &str = "Whenever one or more cards are put into your graveyard from your library, each opponent loses 1 life for each card type among those cards.";
+
+/// P0 controla a porta Polluted Cistern; o topo do grimório de P0 recebe as
+/// cartas descritas por `milled` (de cima para baixo: 'c' criatura, 'l'
+/// terreno, 's' feitiço) e P0 conjura "Mill N cards." com N = cartas. Devolve
+/// a vida de P1 depois de tudo resolver.
+fn polluted_cistern_opponent_life(milled: &str) -> i32 {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Polluted Cistern", POLLUTED_CISTERN);
+    // Fundo do grimório: cartas que não serão moídas.
+    for i in 0..3 {
+        s.add_land_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    // `add_*_to_library_top` empilha: insere do fundo para o topo.
+    for (i, kind) in milled.chars().rev().enumerate() {
+        match kind {
+            'c' => {
+                s.add_creature_to_library_top(P0, &format!("Criatura {i}"), 2, 2);
+            }
+            'l' => {
+                s.add_land_to_library_top(P0, &format!("Terreno {i}"));
+            }
+            's' => {
+                s.add_spell_to_library_top(P0, &format!("Feitiço {i}"), false);
+            }
+            other => panic!("tipo desconhecido {other}"),
+        }
+    }
+    let mill = s
+        .add_spell_to_hand(P0, "Moagem", false)
+        .with_mana_cost(free())
+        .from_oracle_text(&format!("Mill {} cards.", milled.len()))
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, mill), "conjura a moagem");
+    resolve_stack(&mut runner);
+    let milled_in_graveyard = runner
+        .state()
+        .players
+        .iter()
+        .find(|p| p.id == P0)
+        .map(|p| p.graveyard.len())
+        .unwrap();
+    // As N cartas moídas + o próprio feitiço de moagem.
+    assert_eq!(milled_in_graveyard, milled.len() + 1, "N cartas moídas");
+    runner
+        .state()
+        .players
+        .iter()
+        .find(|p| p.id == P1)
+        .unwrap()
+        .life
+}
+
+/// CR 205.2a + CR 603.2c + CR 608.2c: uma criatura, um terreno e um feitiço
+/// moídos juntos são três tipos de carta — o oponente perde 3.
+#[test]
+fn polluted_cistern_drains_one_per_card_type_among_milled_cards() {
+    assert_eq!(polluted_cistern_opponent_life("cls"), 17);
+}
+
+/// Controle: três terrenos moídos são um só tipo de carta — perde 1.
+#[test]
+fn polluted_cistern_counts_a_repeated_card_type_once() {
+    assert_eq!(polluted_cistern_opponent_life("lll"), 19);
+}
+
+// ---------------------------------------------------------------------------
+// Candlekeep Inspiration
+// ---------------------------------------------------------------------------
+
+const CANDLEKEEP_INSPIRATION: &str = "Until end of turn, creatures you control have base power and toughness X/X, where X is the number of cards you own in exile and in your graveyard that are instant cards, are sorcery cards, and/or have an Adventure.";
+
+/// P0 controla uma criatura 5/5; o cemitério de P0 tem `gy_spells` mágicas
+/// instantâneas/feitiços e uma criatura; o exílio tem `exile_spells`
+/// mágicas de P0 e uma instantânea de P1. P0 conjura Candlekeep Inspiration.
+/// Devolve o P/T da criatura.
+fn candlekeep_inspiration(gy_spells: usize, exile_spells: usize) -> (i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let body = s.add_creature(P0, "Aprendiz", 5, 5).id();
+    for i in 0..gy_spells {
+        s.add_spell_to_graveyard(P0, &format!("Pergaminho {i}"), i % 2 == 0);
+    }
+    s.add_creature_to_graveyard(P0, "Criatura morta", 2, 2);
+    for i in 0..exile_spells {
+        s.add_spell_to_exile(P0, &format!("Exilada {i}"), i % 2 == 1);
+    }
+    s.add_spell_to_exile(P1, "Instantânea alheia", true);
+    let spell = s
+        .add_spell_to_hand(P0, "Candlekeep Inspiration", false)
+        .with_mana_cost(free())
+        .from_oracle_text(CANDLEKEEP_INSPIRATION)
+        .id();
+    let mut runner = s.build();
+    assert!(
+        try_cast(&mut runner, spell),
+        "conjura Candlekeep Inspiration"
+    );
+    resolve_stack(&mut runner);
+    let o = &runner.state().objects[&body];
+    (o.power.unwrap_or(0), o.toughness.unwrap_or(0))
+}
+
+/// CR 613.4b + CR 608.2h + CR 404.2: duas mágicas no cemitério e uma no exílio
+/// de P0 — X é fixado ao aplicar o efeito, com o próprio Candlekeep ainda na
+/// pilha, então a criatura vira 3/3.
+#[test]
+fn candlekeep_inspiration_counts_owned_instants_and_sorceries_in_exile_and_graveyard() {
+    assert_eq!(candlekeep_inspiration(2, 1), (3, 3));
+}
+
+/// Controle: um feitiço no cemitério; a carta de criatura e a instantânea
+/// exilada de P1 não contam — 1/1.
+#[test]
+fn candlekeep_inspiration_ignores_creature_cards_and_foreign_exile() {
+    assert_eq!(candlekeep_inspiration(1, 0), (1, 1));
+}

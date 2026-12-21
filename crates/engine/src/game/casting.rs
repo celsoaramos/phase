@@ -1382,6 +1382,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::NotSupertype { .. }
         | FilterProp::Suspected
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::Prepared
         | FilterProp::ToughnessGTPower
@@ -1403,6 +1404,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -1618,6 +1620,7 @@ pub(crate) fn land_play_is_permitted_by_restrictions(
 ) -> bool {
     !is_blocked_by_cant_play_lands(state, player, land_obj)
         && !is_blocked_by_prohibit_play_from_zone(state, land_obj, player)
+        && !is_blocked_from_playing_land_from_zone(state, land_obj, player)
 }
 
 /// CR 602.5 + CR 605.1a: Temporary game restrictions can prohibit activating
@@ -9340,7 +9343,8 @@ fn apply_pending_next_spell_keyword_grants(
             // `as_though_flash_permission`, not a keyword the spell gains.
             NextSpellModifier::CastAsThoughFlash
             | NextSpellModifier::CantBeCountered
-            | NextSpellModifier::WithoutPayingManaCost => {}
+            | NextSpellModifier::WithoutPayingManaCost
+            | NextSpellModifier::EntersWithCounter { .. } => {}
         }
     }
 }
@@ -9358,6 +9362,29 @@ pub(super) fn apply_pending_next_spell_stack_grants(
             && spell_matches_pending_next_spell_filter(state, caster, spell_id, entry, false)
             && matches!(entry.modifier, NextSpellModifier::CantBeCountered)
     });
+    // CR 614.1c + CR 122.6: "That creature enters with an additional <counter>
+    // counter on it" (Savage Summoning) — the spell the modifier applies to
+    // enters with that counter when it resolves into a permanent, through the
+    // same pending entry-counter registration a cast-this-way rider uses.
+    let entry_counters: Vec<crate::types::counter::CounterType> = state
+        .pending_next_spell_modifiers
+        .iter()
+        .filter(|entry| {
+            entry.player == caster
+                // CR 702.102b: stamped post-finalization (marker set), as above.
+                && spell_matches_pending_next_spell_filter(state, caster, spell_id, entry, false)
+        })
+        .filter_map(|entry| match &entry.modifier {
+            NextSpellModifier::EntersWithCounter { counter_type } => Some(counter_type.clone()),
+            NextSpellModifier::CantBeCountered
+            | NextSpellModifier::HasKeyword { .. }
+            | NextSpellModifier::CastAsThoughFlash
+            | NextSpellModifier::WithoutPayingManaCost => None,
+        })
+        .collect();
+    for counter_type in entry_counters {
+        state.pending_etb_counters.push((spell_id, counter_type, 1));
+    }
     if stamp_cant_be_countered {
         if let Some(obj) = state.objects.get_mut(&spell_id) {
             if !obj
@@ -16912,6 +16939,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::NotSupertype { .. }
                 | FilterProp::Suspected
                 | FilterProp::Renowned
+                | FilterProp::IsRingBearer
                 | FilterProp::Goaded
                 | FilterProp::Prepared
                 | FilterProp::InTrackedSet { .. }
@@ -16930,6 +16958,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
                 | FilterProp::FoughtThisTurn
+                | FilterProp::TurnedFaceUpThisTurn
                 | FilterProp::AttackedOrBlockedThisTurn
                 | FilterProp::CountersPutOnThisTurn { .. }
                 | FilterProp::FaceDown
@@ -35323,7 +35352,8 @@ fn quantity_ref_is_board_state_relative(qty: &QuantityRef) -> bool {
             stickers: NameStickerSet::OnObject { scope },
             letters: _,
         }
-        | QuantityRef::ObjectTypelineComponentCount { scope } => {
+        | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. } => {
             matches!(scope, ObjectScope::Source)
         }
         // Conservative default: any ref not positively known to be
@@ -39298,6 +39328,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             object_scope_reads_chosen_target(scope, read)
         }
@@ -39313,6 +39344,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::LifeGainedThisTurn { player }
         | QuantityRef::CardsDrawnThisTurn { player }
         | QuantityRef::CardsDrawnLastTurn { player }
+        | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::LandsPlayedThisTurn { player, .. }
         | QuantityRef::PlayerChosenNumber { player }
@@ -39322,7 +39354,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
             player_scope_reads_chosen_target(player, read)
         }
         QuantityRef::SacrificedThisTurn { player, filter }
-        | QuantityRef::BattlefieldEntriesThisTurn { player, filter }
+        | QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. }
         | QuantityRef::TokensCreatedThisTurn { player, filter } => {
             player_scope_reads_chosen_target(player, read)
                 || target_filter_reads_chosen_target(filter, read)
@@ -39402,6 +39434,8 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
@@ -39809,6 +39843,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -39824,6 +39859,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -42246,7 +42282,32 @@ fn is_blocked_from_casting_from_zone(
     if obj.zone == Zone::Hand {
         return false;
     }
+    cant_cast_from_static_blocks(state, obj, caster, CardPlayMode::Cast)
+}
 
+/// CR 305.1 + CR 116.2a + CR 101.2: Check if a `CantCastFrom` static on the
+/// `Play` axis prevents `player` from playing the land `obj` out of its current
+/// zone (Tomik, Distinguished Advokist: "Your opponents can't play land cards
+/// from graveyards"). Cast-only statics (Grafdigger's Cage) don't reach land
+/// plays — playing a land is a special action, not a cast.
+fn is_blocked_from_playing_land_from_zone(
+    state: &GameState,
+    obj: &crate::game::game_object::GameObject,
+    player: PlayerId,
+) -> bool {
+    cant_cast_from_static_blocks(state, obj, player, CardPlayMode::Play)
+}
+
+/// CR 601.3 + CR 305.1 + CR 109.5: does any functioning `CantCastFrom` static
+/// deny `player` the `gate` action on `obj`? The cast gate (`Cast`) honours every
+/// such static, since "play" covers casting; the land gate (`Play`) honours only
+/// statics on the `Play` axis.
+fn cant_cast_from_static_blocks(
+    state: &GameState,
+    obj: &crate::game::game_object::GameObject,
+    caster: PlayerId,
+    gate: CardPlayMode,
+) -> bool {
     let object_id = obj.id;
     // CR 604.1: O(1) presence gate — no CantCastFrom static means no restriction.
     if !static_kind_present(state, StaticModeKind::CantCastFrom) {
@@ -42255,9 +42316,12 @@ fn is_blocked_from_casting_from_zone(
     crate::game::perf_counters::record_static_full_scan();
     // CR 702.26b + CR 604.1: Functioning gate owned by `battlefield_active_statics`.
     for (bf_obj, def) in super::functioning_abilities::battlefield_active_statics(state) {
-        let StaticMode::CantCastFrom { ref who } = def.mode else {
+        let StaticMode::CantCastFrom { ref who, play_mode } = def.mode else {
             continue;
         };
+        if gate.is_play() && play_mode.is_cast() {
+            continue;
+        }
         // CR 109.5: The player axis — is the caster within the static's scope?
         if !casting_prohibition_scope_matches(who, caster, bf_obj, state) {
             continue;
@@ -43083,6 +43147,7 @@ fn cant_cast_filter_matches_for(
             | ChosenAttribute::Counter(_)
             | ChosenAttribute::Direction(_)
             | ChosenAttribute::CopiableSnapshot(_)
+            | ChosenAttribute::Devoured(_)
             | ChosenAttribute::NotedManaSpent(_) => false,
         }),
         // Everything else — including IsChosenColor / IsChosenCardType properties —

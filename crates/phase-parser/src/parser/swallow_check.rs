@@ -463,6 +463,7 @@ fn detect_replacement(
     // detector already uses for this exact carrier shape.
     if enters_with_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
         || library_entry_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
+        || next_spell_entry_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
     {
         return;
     }
@@ -631,6 +632,47 @@ fn library_entry_counter_carrier_is_only_enters_with_marker(
                 enters_with_counter: Some(carried),
                 ..
             } if *carried == rider
+        )
+    }) {
+        return false;
+    }
+    sentences
+        .into_iter()
+        .filter(|sentence| *sentence != rider_sentence)
+        .all(|sentence| {
+            // allow-noncombinator: swallow detector marker scan on classified text
+            !sentence.contains("enters with ") || enters_with_is_trigger_filter(sentence)
+        })
+}
+
+/// CR 614.1c + CR 122.6: the next-spell sibling of
+/// [`library_entry_counter_carrier_is_only_enters_with_marker`] — a
+/// `GrantNextSpellAbility { modifier: EntersWithCounter { .. } }` carrier (Savage
+/// Summoning) represents its own "That creature enters with an additional +1/+1
+/// counter on it" sentence. The exemption needs exactly one sentence of that
+/// shape whose counter the carrier holds; every other sentence must still be
+/// free of an "enters with" marker.
+fn next_spell_entry_counter_carrier_is_only_enters_with_marker(
+    cleaned: &str,
+    evidence: &UnitEvidence,
+) -> bool {
+    let sentences = crate::parser::oracle_nom::primitives::split_sentence_units(cleaned);
+    let mut riders = sentences.iter().filter_map(|sentence| {
+        crate::parser::oracle_effect::parse_next_spell_entry_counter_sentence(sentence)
+            .map(|counter_type| (*sentence, counter_type))
+    });
+    let (Some((rider_sentence, counter_type)), None) = (riders.next(), riders.next()) else {
+        return false;
+    };
+    if !evidence.any_effect(|effect| {
+        matches!(
+            effect,
+            Effect::GrantNextSpellAbility {
+                modifier: crate::types::game_state_kinds::NextSpellModifier::EntersWithCounter {
+                    counter_type: carried,
+                },
+                ..
+            } if *carried == counter_type
         )
     }) {
         return false;
@@ -7530,6 +7572,7 @@ fn detect_duration_this_turn(
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
                 | FilterProp::FoughtThisTurn
+                | FilterProp::TurnedFaceUpThisTurn
                 | FilterProp::AttackedOrBlockedThisTurn
                 | FilterProp::CountersPutOnThisTurn { .. }
         )
@@ -11078,11 +11121,11 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         // CR 615.3: the Awe Strike class — "the next time [target creature]
         // would deal damage this turn, prevent that damage" — is the one-shot
         // counterpart of the same shield axis. The spell-side sentence lowers
-        // to `Effect::PreventDamage` carrying the exact one-shot
-        // `And{[ParentTargetSlot{0}, Typed(creature)]}` source filter (the
-        // `is_oneshot_target_source_prevent_shape` discriminator — the single
-        // authority that classifies the shield as `PreventionOneShot` at
-        // resolution). The exact-shape assertions for both classes in this
+        // to `Effect::PreventDamage` carrying the CR 615.8
+        // `PreventionAmount::NextInstance` marker — the single authority that
+        // classifies the shield as `PreventionOneShot` at resolution — over
+        // the `And{[ParentTargetSlot{0}, Typed(creature)]}` source filter.
+        // The exact-shape assertions for both classes in this
         // test prove the parser discriminates continuous ("as long as") from
         // one-shot ("the next time") prevention and cannot swap one for the
         // other without failing here.
@@ -11095,12 +11138,13 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             one_shot.abilities.iter().any(|a| matches!(
                 &*a.effect,
                 Effect::PreventDamage {
-                    damage_source_filter: Some(filter),
+                    amount: crate::types::ability::PreventionAmount::NextInstance,
+                    damage_source_filter: Some(_),
                     ..
-                } if crate::types::ability::is_oneshot_target_source_prevent_shape(filter)
+                }
             )),
             "the 'the next time' target-source prevention must lower to the one-shot \
-             source-filter shape, got {:#?}",
+             NextInstance shield, got {:#?}",
             one_shot.abilities
         );
         assert!(
@@ -17426,6 +17470,50 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             replacement_swallows[0].contains("top of your library"), // allow-noncombinator: test assertion on diagnostic output text, not Oracle-text parsing dispatch
             "the swallow must be attributed to the unrepresented clause, not the \
              represented graveyard-cast rider: got {replacement_swallows:?}"
+        );
+    }
+
+    /// CR 614.1c + CR 122.6: a next-spell grant's anaphoric entry-counter rider
+    /// (Savage Summoning) is carried as `GrantNextSpellAbility { modifier:
+    /// EntersWithCounter }` and is not reported. The two-counter rider, which the
+    /// single-counter modifier cannot hold, is not carried: it stays an explicit
+    /// `Unimplemented` clause rather than a grant.
+    #[test]
+    fn replacement_accepts_next_spell_entry_counter_carrier() {
+        let savage_summoning = parse_named(
+            "This spell can't be countered.\nThe next creature spell you cast this turn can be cast as though it had flash. That spell can't be countered. That creature enters with an additional +1/+1 counter on it.",
+            "Savage Summoning",
+            &["Instant"],
+        );
+        assert!(
+            !has_swallowed_detector(&savage_summoning, "Replacement"),
+            "{:?}",
+            savage_summoning.parse_warnings
+        );
+        let uncarried = parse_named(
+            "The next creature spell you cast this turn can be cast as though it had flash. That creature enters with two additional +1/+1 counters on it.",
+            "Probe Summoner",
+            &["Instant"],
+        );
+        let mut uncarried_effects = Vec::new();
+        let mut node = uncarried.abilities.first();
+        while let Some(def) = node {
+            uncarried_effects.push(&*def.effect);
+            node = def.sub_ability.as_deref();
+        }
+        assert!(
+            matches!(
+                uncarried_effects.as_slice(),
+                [
+                    Effect::GrantNextSpellAbility {
+                        modifier:
+                            crate::types::game_state_kinds::NextSpellModifier::CastAsThoughFlash,
+                        ..
+                    },
+                    Effect::Unimplemented { .. },
+                ]
+            ),
+            "control: the two-counter rider has no carrier, got {uncarried_effects:?}"
         );
     }
 

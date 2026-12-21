@@ -1368,6 +1368,12 @@ pub struct GameObject {
     // filters — NOT for summoning-sickness (see `summoning_sick`).
     pub entered_battlefield_turn: Option<u32>,
 
+    // CR 116.2b + CR 708.8: Turn on which this permanent was last turned face up
+    // (global turn counter), for "that was turned face up this turn" filters.
+    // Cleared when the object (re-)enters the battlefield as a new object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turned_face_up_turn: Option<u32>,
+
     // CR 702.187b: Global turn on which this card was put into a graveyard as a
     // result of a discard. Used by the Mayhem keyword's "as long as you
     // discarded this card this turn" gate. Compared against the current turn
@@ -2249,6 +2255,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         timestamp: _,
         incarnation: _,
         entered_battlefield_turn: _,
+        turned_face_up_turn: _,
         discarded_turn: _,
         summoning_sick: _,
         echo_due: _,
@@ -3682,6 +3689,7 @@ impl GameObject {
             timestamp: 0,
             incarnation: 0,
             entered_battlefield_turn: None,
+            turned_face_up_turn: None,
             discarded_turn: None,
             summoning_sick: false,
             echo_due: false,
@@ -3999,6 +4007,7 @@ impl GameObject {
         self.base_controller = Some(self.owner);
         self.controller = self.owner;
         self.entered_battlefield_turn = Some(turn_number);
+        self.turned_face_up_turn = None;
         // CR 730.3c + CR 400.7: a split-out merge component that (re-)enters the
         // battlefield is a fresh permanent — drop the survivor back-link so it is
         // not re-collected by a later continuity-reference return.

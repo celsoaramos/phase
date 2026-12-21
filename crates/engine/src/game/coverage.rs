@@ -11,8 +11,9 @@ use crate::game::token_presets::{
 };
 use crate::game::triggers::{build_trigger_registry, trigger_registry};
 use crate::parser::oracle::{
-    is_commander_permission_sentence, is_deck_construction_copy_limit_sentence,
-    is_deck_construction_size_sentence, is_draft_matters_sentence, parse_strive_cost_line,
+    is_commander_permission_sentence, is_deck_construction_color_identity_sentence,
+    is_deck_construction_copy_limit_sentence, is_deck_construction_size_sentence,
+    is_draft_matters_sentence, parse_strive_cost_line,
 };
 use crate::parser::oracle_casting::parse_casting_restriction_line;
 use crate::parser::oracle_effect::gap_diagnosis::diagnose_clause_gap;
@@ -1270,6 +1271,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             }
             FilterProp::Suspected => parts.push("suspected".into()),
             FilterProp::Renowned => parts.push("renowned".into()),
+            FilterProp::IsRingBearer => parts.push("Ring-bearer".into()),
             // CR 722.3a
             FilterProp::Prepared => parts.push("prepared".into()),
             // CR 701.15b/c
@@ -1366,6 +1368,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             },
             FilterProp::BlockedThisTurn => parts.push("blocked this turn".into()),
             FilterProp::FoughtThisTurn => parts.push("fought this turn".into()),
+            FilterProp::TurnedFaceUpThisTurn => parts.push("turned face up this turn".into()),
             FilterProp::AttackedOrBlockedThisTurn => {
                 parts.push("attacked or blocked this turn".into());
             }
@@ -1960,6 +1963,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::GrantingObject => "granting object's colors".into(),
             ObjectScope::SpecificObject { .. } => "bound object's colors".into(),
         },
+        QuantityRef::KeywordMagnitude { keyword, scope } => {
+            format!("total {keyword:?} value of {scope:?}").into()
+        }
         QuantityRef::ObjectTypelineComponentCount { scope } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 "typeline components on self".into()
@@ -2025,6 +2031,14 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         }
         QuantityRef::SelfManaValue => "self mana value".into(),
         QuantityRef::TimesMutated => "times this creature has mutated".into(),
+        QuantityRef::CrewHistoryCount { relation } => match relation {
+            crate::types::ability::CrewRelation::CrewedSource => {
+                "creatures that crewed it this turn".into()
+            }
+            crate::types::ability::CrewRelation::CrewedBySource => {
+                "Vehicles it crewed this turn".into()
+            }
+        },
         QuantityRef::PropertyAggregate(aggregate) => {
             let func = match aggregate.function() {
                 AggregateFunction::Max => "max",
@@ -2254,6 +2268,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::EnteredThisTurn { filter } => {
             format!("{} entered this turn", fmt_target(filter))
         }
+        QuantityRef::Devoured { filter } => {
+            format!("{} it devoured", fmt_target(filter))
+        }
         QuantityRef::SacrificedThisTurn { player, filter } => {
             format!(
                 "{} sacrificed this turn ({})",
@@ -2274,13 +2291,16 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::CardsDrawnLastTurn { player } => {
             format!("cards drawn last turn ({})", fmt_player_scope(player))
         }
+        QuantityRef::TurnStartSnapshot { player, value } => {
+            format!("{value:?} as the turn began ({})", fmt_player_scope(player))
+        }
         QuantityRef::OpponentSpellsCastSinceLastTurn { player } => {
             format!(
                 "opponent spells cast since last turn ({})",
                 fmt_player_scope(player)
             )
         }
-        QuantityRef::BattlefieldEntriesThisTurn { player, filter } => format!(
+        QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. } => format!(
             "battlefield entries this turn ({}, {})",
             fmt_target(filter),
             fmt_player_scope(player)
@@ -5705,6 +5725,11 @@ fn fmt_trigger_condition(
             player: PlayerScope::Controller,
         } => "is monarch".into(),
         TC::IsMonarch { .. } => "that player is monarch".into(),
+        // CR 725.1 + CR 500.1: the designation as it stood when the turn began.
+        TC::WasMonarchAtTurnStart { player } => format!(
+            "was the monarch as the turn began ({})",
+            fmt_player_scope(player)
+        ),
         TC::IsPoisoned { player } => fmt_player_is_poisoned(player),
         // CR 508.5 + CR 109.5: mirrors the monarch pair above.
         TC::IsDefendingPlayer {
@@ -10914,6 +10939,15 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
             continue;
         }
 
+        // CR 903.4 + CR 903.5c: Rulebreaker color-identity exemptions ("A deck
+        // with this commander can have Angel cards of any color identity …")
+        // are consumed as the typed `color_identity_exemption` face marker (see
+        // `compute_color_identity_exemption_from_text`, read by deck
+        // validation) — they legitimately produce no `ParsedElement`.
+        if is_deck_construction_color_identity_sentence(stripped) {
+            continue;
+        }
+
         // Draft-time "draft matters" lines (CR 905) are consumed as no-ops by
         // the parser, so they produce no parse item — don't count them as
         // effective Oracle lines either, or the silent-drop guard would flag
@@ -12678,6 +12712,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::HasMaxSpeed
         | TriggerCondition::IsMonarch { .. }
         | TriggerCondition::IsPoisoned { .. }
+        | TriggerCondition::WasMonarchAtTurnStart { .. }
         | TriggerCondition::IsDefendingPlayer { .. }
         | TriggerCondition::HasBoon { .. }
         | TriggerCondition::IsInitiative
@@ -12829,9 +12864,12 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::PropertyAggregate(..)
         | QuantityRef::ControlledByEachPlayer { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -12868,6 +12906,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
@@ -13344,6 +13383,27 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
                 ("SpecificObjectObjectTypelineComponentCount", Handled)
             }
         },
+        QuantityRef::KeywordMagnitude { scope, .. } => match scope {
+            ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
+                ("SourceKeywordMagnitude", Handled)
+            }
+            ObjectScope::Target => ("TargetKeywordMagnitude", Handled),
+            ObjectScope::Recipient => ("RecipientKeywordMagnitude", Handled),
+            ObjectScope::EventSource => ("EventSourceKeywordMagnitude", Handled),
+            ObjectScope::EventTarget => ("EventTargetKeywordMagnitude", Handled),
+            ObjectScope::CostPaidObject => ("CostPaidKeywordMagnitude", Handled),
+            ObjectScope::OtherRevealedCard => ("OtherRevealedCardKeywordMagnitude", Handled),
+            ObjectScope::OwnedLinkedExileCard => ("OwnedLinkedExileCardKeywordMagnitude", Handled),
+            ObjectScope::AmassedArmy => ("AmassedArmyKeywordMagnitude", Handled),
+            ObjectScope::BatchSource => ("BatchSourceKeywordMagnitude", Handled),
+            ObjectScope::RingBearer => ("RingBearerKeywordMagnitude", Handled),
+            // Fail-closed `=> 0` in `game/quantity.rs`: no card reads a
+            // chain-root target's characteristics yet (CR 601.2c referent is
+            // wired for `CountersOn` only).
+            ObjectScope::ChainRootTarget => ("ChainRootTargetKeywordMagnitude", Unhandled),
+            ObjectScope::GrantingObject => ("GrantingObjectKeywordMagnitude", Unhandled),
+            ObjectScope::SpecificObject { .. } => ("SpecificObjectKeywordMagnitude", Handled),
+        },
         QuantityRef::ManaSymbolsInManaCost { scope, .. } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 ("SourceManaSymbolsInManaCost", Handled)
@@ -13369,6 +13429,8 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         },
         QuantityRef::SelfManaValue => ("SelfManaValue", Handled),
         QuantityRef::TimesMutated => ("TimesMutated", Handled),
+        QuantityRef::CrewHistoryCount { .. } => ("CrewHistoryCount", Handled),
+        QuantityRef::Devoured { .. } => ("Devoured", Handled),
         QuantityRef::PropertyAggregate(_) => ("PropertyAggregate", Handled),
         QuantityRef::Devotion { .. } => ("Devotion", Handled),
         // M4r2: a filtered triggering batch has no agreed-upon reading and
@@ -13441,6 +13503,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::LifeGainedThisTurn { .. } => ("LifeGainedThisTurn", Handled),
         QuantityRef::CardsDrawnThisTurn { .. } => ("CardsDrawnThisTurn", Handled),
         QuantityRef::CardsDrawnLastTurn { .. } => ("CardsDrawnLastTurn", Handled),
+        QuantityRef::TurnStartSnapshot { .. } => ("TurnStartSnapshot", Handled),
         QuantityRef::OpponentSpellsCastSinceLastTurn { .. } => {
             ("OpponentSpellsCastSinceLastTurn", Handled)
         }
@@ -14812,6 +14875,12 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             continue;
         }
 
+        // CR 903.4 + CR 903.5c: Rulebreaker color-identity exemptions are
+        // consumed as the typed `color_identity_exemption` face marker.
+        if is_deck_construction_color_identity_sentence(stripped) {
+            continue;
+        }
+
         // CR 905.1a + CR 905.2: Draft-procedure lines are handled by the
         // Draft engine, not by constructed-game card abilities.
         if is_draft_matters_sentence(stripped) {
@@ -15097,7 +15166,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             StaticMode::CantBeCast { .. } => {
                 effective_lower.contains("can't cast") && !effective_lower.contains("during")
             }
-            StaticMode::CantCastFrom { .. } => effective_lower.contains("can't cast"),
+            StaticMode::CantCastFrom { play_mode, .. } => {
+                effective_lower.contains("can't cast")
+                    || (play_mode.is_play() && effective_lower.contains("can't play"))
+            }
             StaticMode::RevealTopOfLibrary { .. } => {
                 effective_lower.contains("play with the top card")
                     || effective_lower.contains("play with the top")
@@ -15171,6 +15243,11 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     || effective_lower.contains("can't lose the game")
             }
             StaticMode::CantWinTheGame => effective_lower.contains("can't win the game"),
+            // CR 725.1 + CR 101.2: "can't become the monarch" (Jared Carthalion).
+            StaticMode::CantBecomeMonarch => {
+                effective_lower.contains("can't become the monarch")
+                    || effective_lower.contains("cannot become the monarch")
+            }
             // CR 704.5j: Mirror Gallery / Sakashima class — legend-rule exemption.
             StaticMode::LegendRuleDoesntApply => {
                 effective_lower.contains("legend rule") && effective_lower.contains("doesn't apply")
@@ -22666,6 +22743,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             deck_copy_limit: None,
             deck_size_override: None,
             pregame_color_choice: None,
+            color_identity_exemption: None,
             metadata: Default::default(),
             rarities: Default::default(),
             attraction_lights: vec![],
@@ -26905,6 +26983,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 controller: None,
                 properties,
             }),
+            window: TurnWindow::ThisTurn,
         };
 
         // (a) Tapped is unanswerable from the entry record (FaceDown IS answerable now).
@@ -26947,6 +27026,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 filter: TargetFilter::Or {
                     filters: vec![bare, tapped]
                 },
+                window: TurnWindow::ThisTurn
             }),
             ("BattlefieldEntriesThisTurn", FeatureSupport::Unhandled),
             "(d) CR 608.2i: an Or disjunct the matcher drops is a silent partial count of a \
@@ -26967,6 +27047,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             quantity_ref_feature(&QuantityRef::BattlefieldEntriesThisTurn {
                 player: PlayerScope::Controller,
                 filter,
+                window: TurnWindow::ThisTurn,
             })
         };
 

@@ -92,6 +92,29 @@ pub struct CompanionInfo {
     pub printing: DisplayOnly<Option<SharedPrinting>>,
 }
 
+/// CR 500.1 + CR 502.3: a player's values as the current turn began, before
+/// its untap step untapped anything (Power Surge counts the untapped lands as
+/// they stood then). Latched once per turn by `turns::latch_turn_start_snapshot`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnStartRecord {
+    /// CR 119.1: the life total.
+    pub life: i32,
+    /// CR 402.1: the number of cards in hand.
+    pub hand_size: u32,
+    /// CR 110.5: the number of untapped lands the player controlled.
+    pub untapped_lands: u32,
+    /// CR 725.1: whether the player held the monarch designation.
+    pub was_monarch: bool,
+}
+
+impl TurnStartRecord {
+    /// `serde(skip_serializing_if)` helper: a never-latched record is omitted so
+    /// states that never started a turn keep their wire shape.
+    pub fn is_unlatched(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Player {
     pub id: PlayerId,
@@ -156,6 +179,12 @@ pub struct Player {
     /// `QuantityRef::EnergyPaidOrLostThisTurn` (Blaster Hulk).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub energy_paid_or_lost_this_turn: u32,
+    /// CR 500.1 + CR 502.3: this player's life total, hand size and untapped
+    /// lands as the current turn began, latched by
+    /// `turns::latch_turn_start_snapshot` before the untap step. Read by
+    /// `QuantityRef::TurnStartSnapshot`.
+    #[serde(default, skip_serializing_if = "TurnStartRecord::is_unlatched")]
+    pub turn_start: TurnStartRecord,
     /// CR 603.4: Amount of life lost during the previous turn, snapshotted at turn start.
     /// Used by "if an opponent lost life during their last turn" intervening-if conditions.
     #[serde(default)]
@@ -322,6 +351,7 @@ impl Default for Player {
             life_gained_this_turn: 0,
             life_lost_this_turn: 0,
             energy_paid_or_lost_this_turn: 0,
+            turn_start: TurnStartRecord::default(),
             life_lost_last_turn: 0,
             spells_cast_last_turn: 0,
             descended_this_turn: false,

@@ -2042,7 +2042,11 @@ pub(crate) fn bind_resolving_ability_referents(
                     ..
                 }
             );
-            if attack || damage_to_player {
+            // CR 104.3 + CR 608.2c: a loses-the-game trigger's "that player"
+            // (Sengir, the Dark Baron: "that player's life total as the turn
+            // began") is the player who lost.
+            let player_lost = matches!(event, GameEvent::PlayerLost { .. });
+            if attack || damage_to_player || player_lost {
                 if let Some(pid) = targeting::extract_player_from_event(event, state) {
                     if attack {
                         // CR 506.2 + CR 101.4: the attacking player is the trigger's own

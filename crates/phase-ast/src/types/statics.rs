@@ -1659,6 +1659,10 @@ pub enum StaticMode {
     },
     CantGainLife,
     CantLoseLife,
+    /// CR 725.1 + CR 101.2: the affected player can't become the monarch
+    /// (Jared Carthalion, True Heir: "You can't become the monarch this
+    /// turn."). An instruction to become the monarch does nothing for them.
+    CantBecomeMonarch,
     /// CR 702.16: The scoped player(s) have protection from a quality —
     /// e.g. Serra's Emissary's "You ... have protection from the chosen card
     /// type." Player scope rides on `StaticDefinition::affected` (identical to
@@ -2138,8 +2142,15 @@ pub enum StaticMode {
     /// `who` rides the player axis (CR 109.5); the prohibited zones ride the
     /// `affected` filter. Enforcement is in
     /// `casting.rs::is_blocked_from_casting_from_zone`.
+    ///
+    /// `play_mode` is the action axis: `Cast` (the default) denies casting only;
+    /// `Play` (CR 305.1 + CR 116.2a) also denies playing a land from those zones
+    /// (Tomik, Distinguished Advokist: "Your opponents can't play land cards from
+    /// graveyards"), enforced at the play-land gate as well.
     CantCastFrom {
         who: ProhibitionScope,
+        #[serde(default, skip_serializing_if = "CardPlayMode::is_cast")]
+        play_mode: CardPlayMode,
     },
     /// CR 101.2: Continuous casting prohibition — prevents players from casting
     /// spells under specified conditions (turn/phase-scoped).
@@ -2818,6 +2829,10 @@ pub enum StaticModeKind {
     CantSacrifice,
     CantGainLife,
     CantLoseLife,
+    /// CR 725.1 + CR 101.2: the affected player can't become the monarch
+    /// (Jared Carthalion, True Heir: "You can't become the monarch this
+    /// turn."). An instruction to become the monarch does nothing for them.
+    CantBecomeMonarch,
     PlayerProtection,
     MustAttack,
     MustAttackDefender,
@@ -2991,6 +3006,7 @@ impl StaticMode {
             StaticMode::CantSacrifice { .. } => StaticModeKind::CantSacrifice,
             StaticMode::CantGainLife => StaticModeKind::CantGainLife,
             StaticMode::CantLoseLife => StaticModeKind::CantLoseLife,
+            StaticMode::CantBecomeMonarch => StaticModeKind::CantBecomeMonarch,
             StaticMode::PlayerProtection(..) => StaticModeKind::PlayerProtection,
             StaticMode::MustAttack => StaticModeKind::MustAttack,
             StaticMode::MustAttackDefender { .. } => StaticModeKind::MustAttackDefender,
@@ -3174,6 +3190,7 @@ impl StaticMode {
             | StaticMode::CantSacrifice { .. }
             | StaticMode::CantGainLife
             | StaticMode::CantLoseLife
+            | StaticMode::CantBecomeMonarch
             | StaticMode::PlayerProtection(_)
             | StaticMode::MustAttack
             | StaticMode::MustAttackDefender { .. }
@@ -3572,6 +3589,7 @@ impl StaticMode {
             | StaticMode::CantSacrifice { .. }
             | StaticMode::CantGainLife
             | StaticMode::CantLoseLife
+            | StaticMode::CantBecomeMonarch
             | StaticMode::PlayerProtection(_)
             | StaticMode::MustAttack
             | StaticMode::MustAttackDefender { .. }
@@ -3803,6 +3821,7 @@ impl fmt::Display for StaticMode {
             StaticMode::CantSacrifice { who, filter: _ } => write!(f, "CantSacrifice({who})"),
             StaticMode::CantGainLife => write!(f, "CantGainLife"),
             StaticMode::CantLoseLife => write!(f, "CantLoseLife"),
+            StaticMode::CantBecomeMonarch => write!(f, "CantBecomeMonarch"),
             StaticMode::PlayerProtection(target) => {
                 write!(f, "PlayerProtection({target:?})")
             }
@@ -3982,7 +4001,14 @@ impl fmt::Display for StaticMode {
             StaticMode::CantBeCopied => write!(f, "CantBeCopied"),
             StaticMode::DamageCantBePrevented => write!(f, "DamageCantBePrevented"),
             StaticMode::CantEnterBattlefieldFrom => write!(f, "CantEnterBattlefieldFrom"),
-            StaticMode::CantCastFrom { who } => write!(f, "CantCastFrom({who})"),
+            StaticMode::CantCastFrom {
+                who,
+                play_mode: CardPlayMode::Cast,
+            } => write!(f, "CantCastFrom({who})"),
+            StaticMode::CantCastFrom {
+                who,
+                play_mode: CardPlayMode::Play,
+            } => write!(f, "CantPlayFrom({who})"),
             StaticMode::CantCastDuring { who, when } => {
                 write!(f, "CantCastDuring({who},{when})")
             }
@@ -4384,6 +4410,7 @@ impl FromStr for StaticMode {
             },
             "CantGainLife" => StaticMode::CantGainLife,
             "CantLoseLife" => StaticMode::CantLoseLife,
+            "CantBecomeMonarch" => StaticMode::CantBecomeMonarch,
             "MustAttack" => StaticMode::MustAttack,
             "MustBlock" => StaticMode::MustBlock,
             // CR 603.2d: Legacy name for backward-compat with any already-serialized
@@ -4777,7 +4804,22 @@ impl FromStr for StaticMode {
                     // CR 601.3 + CR 109.5: Round-trip of the scope identifier;
                     // the prohibited-zone list is data-carrying (`affected`).
                     if let Ok(who) = ProhibitionScope::from_str(inner) {
-                        return Ok(StaticMode::CantCastFrom { who });
+                        return Ok(StaticMode::CantCastFrom {
+                            who,
+                            play_mode: CardPlayMode::Cast,
+                        });
+                    }
+                    return Ok(StaticMode::Other(other.to_string()));
+                } else if let Some(inner) = other
+                    .strip_prefix("CantPlayFrom(")
+                    .and_then(|s| s.strip_suffix(')'))
+                {
+                    // CR 305.1 + CR 109.5: the play-mode form of the same prohibition.
+                    if let Ok(who) = ProhibitionScope::from_str(inner) {
+                        return Ok(StaticMode::CantCastFrom {
+                            who,
+                            play_mode: CardPlayMode::Play,
+                        });
                     }
                     return Ok(StaticMode::Other(other.to_string()));
                 } else if let Some(inner) = other

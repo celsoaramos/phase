@@ -23,6 +23,7 @@ use crate::types::ability::extract_target_filter_from_effect;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::CardPlayMode::{Cast, Play};
 use crate::types::ability::CastFromZoneDriver::DuringResolution;
+use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AbilityUseTally, ActivationRestriction, AttachSelection, AttachmentKind, AttachmentReferent,
     CardSelectionMode, CastCostModifier, CastManaObjectScope, CastManaSpentMetric, ChooseOneOfKind,
@@ -4983,6 +4984,31 @@ fn counter_chain_another_counter_quantity_does_not_require_distinct_target() {
 /// conjunct is itself a mass placement ("on each") must keep the primary
 /// effect as `PutCounterAll`, and the verbless trailing conjunct must carry
 /// the "put" verb forward and resolve to its own `PutCounterAll`.
+/// CR 701.54a + CR 115.10a: "your Ring-bearer" names the one permanent that
+/// is your Ring-bearer without targeting it (Galadriel, Elven-Queen).
+#[test]
+fn put_counter_on_your_ring_bearer_is_an_untargeted_placement() {
+    for text in [
+        "put a +1/+1 counter on your Ring-bearer",
+        "you put a +1/+1 counter on your Ring-bearer",
+    ] {
+        let clause = parse_effect_clause(text, &mut ParseContext::default());
+        match &clause.effect {
+            Effect::PutCounterAll {
+                counter_type,
+                target: TargetFilter::Typed(tf),
+                ..
+            } => {
+                assert_eq!(*counter_type, CounterType::Plus1Plus1);
+                assert_eq!(tf.controller, Some(ControllerRef::You));
+                assert_eq!(tf.properties, vec![FilterProp::IsRingBearer]);
+                assert!(tf.type_filters.is_empty());
+            }
+            other => panic!("{text}: expected PutCounterAll on your Ring-bearer, got {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn compound_mass_counter_first_conjunct_stays_put_counter_all() {
     let clause = parse_effect_clause(
@@ -12483,7 +12509,10 @@ fn blazing_salvo_unless_have_deal_damage() {
 #[test]
 fn distribute_cardinality_clause_parses_within_a_bounded_stack() {
     let handle = std::thread::Builder::new()
-        .stack_size(2_621_440) // 2.5 MiB — mid-gap between the ~1.4 / ~3.5 MiB floors
+        // 4 MiB — mid-gap between the measured debug-profile floors: ~2.5 MiB
+        // with the cardinality guard, ~5.7 MiB without it. The earlier 2.5 MiB
+        // budget sat on the guarded floor once the parser's frames grew.
+        .stack_size(4 * 1024 * 1024)
         .spawn(|| {
             let parsed = parse_oracle_text(
                 "Distribute three +1/+1 counters among one, two, or three target creatures.",
@@ -33956,8 +33985,8 @@ fn parsed_delayed_conditions(
 fn inline_delayed_this_turn_head_states_this_turn_lifetime() {
     for (oracle, name, types, expect_kind) in [
         (
-            "Put a -1/-1 counter on target creature. When that creature dies this turn, its controller gets a poison counter.",
-            "Virulent Wound",
+            "Target creature you control perpetually gets +2/+0. When that creature dies this turn, return it to the battlefield tapped under its owner's control.",
+            "Scintillating Encore",
             &["Instant"][..],
             "WhenDies",
         ),
@@ -81852,6 +81881,7 @@ fn assimilate_a_permanent_gains_control_and_records_it() {
         Effect::RememberCard {
             target: TargetFilter::ParentTarget,
             retention: crate::types::ability::RememberRetention::Accumulate,
+            remembered_as: crate::types::ability::RememberedAs::Chosen,
         }
     ));
 }
@@ -82657,6 +82687,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -82674,6 +82705,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -91588,6 +91620,7 @@ fn zenos_trigger_one_pump_lowers_to_the_choice_chain() {
                 id: TrackedSetId(0),
             },
             retention: crate::types::ability::RememberRetention::Replace,
+            remembered_as: crate::types::ability::RememberedAs::Chosen,
         },
         "the pick must be persisted via the chain's tracked-set sentinel (CR 608.2c)"
     );
@@ -92738,9 +92771,10 @@ fn bare_choose_feeding_a_printed_target_through_the_chosen_object_keeps_stack_ti
         "the Giant choice must stay announced at cast"
     );
 
-    // Guard Dogs prints "target creature" in a clause the parser leaves
-    // `Unimplemented`, which has no announcement slot either, so the choice that
-    // clause reads ("that permanent") keeps its stack-time timing as well.
+    // Guard Dogs prints "target creature" in a prevention clause whose
+    // "if it shares a color with that permanent" gate the parser cannot bind:
+    // the line is reported as a swallowed condition (a coverage gap), so its
+    // choice timing is not pinned here.
     let parsed = parse_oracle_text(
         "{2}{W}, {T}: Choose a permanent you control. Prevent all combat damage target creature would deal this turn if it shares a color with that permanent.",
         "Guard Dogs",
@@ -92756,11 +92790,18 @@ fn bare_choose_feeding_a_printed_target_through_the_chosen_object_keeps_stack_ti
     assert!(
         matches!(
             head.sub_ability.as_deref().map(|sub| sub.effect.as_ref()),
-            Some(Effect::Unimplemented { .. })
+            Some(Effect::Unimplemented { .. } | Effect::PreventDamage { .. })
         ),
-        "reach guard: the printed-target prevention clause stays unimplemented: {head:#?}"
+        "reach guard: the printed-target prevention clause: {head:#?}"
     );
-    assert_eq!(head.target_choice_timing, TargetChoiceTiming::Stack);
+    assert!(
+        parsed.parse_warnings.iter().any(|w| matches!(
+            w,
+            OracleDiagnostic::SwallowedClause { detector, .. } if detector == "Condition_If"
+        )),
+        "the unbound share-a-color gate is reported, never dropped silently: {:#?}",
+        parsed.parse_warnings
+    );
 
     // The withheld choice is the printed target's antecedent, not every earlier
     // choice: the first choice only feeds the indestructible grant and keeps
@@ -92885,9 +92926,10 @@ fn bare_choose_feeding_a_printed_target_through_the_chosen_object_keeps_stack_ti
     );
 
     // An intervening player target names no object (CR 109.1), so the walk
-    // reaches the earlier choice and withholds it. Synthetic: Guard Dogs' text
-    // with "Target player draws a card." interposed.
-    let text = "Choose a permanent you control. Target player draws a card. Prevent all combat damage target creature would deal this turn if it shares a color with that permanent.";
+    // reaches the earlier choice and withholds it. Synthetic: a bare choice and
+    // a printed-target prevention the parser leaves unimplemented, with "Target
+    // player draws a card." interposed.
+    let text = "Choose a permanent you control. Target player draws a card. Prevent all damage that would be dealt to that permanent by target creature this turn.";
     let def = parse_effect_chain(text, AbilityKind::Spell);
     assert!(
         std::iter::successors(Some(&def), |node| node.sub_ability.as_deref())
@@ -92901,9 +92943,10 @@ fn bare_choose_feeding_a_printed_target_through_the_chosen_object_keeps_stack_ti
     );
 
     // A player-only declaration is a `TargetOnly` too and names no object either
-    // (CR 109.1). Synthetic: Guard Dogs' text with Thought-Stalker Warlock's
+    // (CR 109.1). Synthetic: a bare choice and the unimplemented printed-target
+    // prevention with Thought-Stalker Warlock's
     // printed "choose target opponent" interposed.
-    let text = "Choose a permanent you control. Choose target opponent. Prevent all combat damage target creature would deal this turn if it shares a color with that permanent.";
+    let text = "Choose a permanent you control. Choose target opponent. Prevent all damage that would be dealt to that permanent by target creature this turn.";
     let def = parse_effect_chain(text, AbilityKind::Spell);
     let player_declaration = def
         .sub_ability
@@ -92929,8 +92972,8 @@ fn bare_choose_feeding_a_printed_target_through_the_chosen_object_keeps_stack_ti
     // Predicate-bearing player filters name no object either: a qualified
     // player-only declaration and a qualified player subject. Synthetic.
     for text in [
-        "Choose a permanent you control. Choose target player with the most life. Prevent all combat damage target creature would deal this turn if it shares a color with that permanent.",
-        "Choose a permanent you control. The player with the most life draws a card. Prevent all combat damage target creature would deal this turn if it shares a color with that permanent.",
+        "Choose a permanent you control. Choose target player with the most life. Prevent all damage that would be dealt to that permanent by target creature this turn.",
+        "Choose a permanent you control. The player with the most life draws a card. Prevent all damage that would be dealt to that permanent by target creature this turn.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         let interposed = def.sub_ability.as_deref().expect("the interposed clause");
@@ -93040,6 +93083,7 @@ fn compound_choice_object_and_player_keeps_resolution_before_printed_target_foll
                     target: TargetFilter::ParentTarget,
                     ..
                 } | Effect::Unimplemented { .. }
+                    | Effect::PreventDamage { .. }
             ),
             "{text}: reach guard for the withhold's follow-up shape: {followup:#?}"
         );
@@ -101689,28 +101733,35 @@ fn prevent_dealt_by_target_attacking_or_blocking_creature_keeps_properties() {
     ));
 }
 
-/// CR 615.3 vs CR 609.7: a bare "target creature" source lowers to the exact
-/// shape the resolver treats as a one-shot ("the next time", Awe Strike), which
-/// would stop preventing after one damage event. The continuous wording must
-/// fail closed instead of lowering to that shape or to a recipient shape.
+/// CR 615.1a + CR 609.7: a bare "target creature" source (Horn of Deafening)
+/// is the continuous source-scoped shield for the turn. Only Awe Strike's CR
+/// 615.8 `PreventionAmount::NextInstance` makes a source-scoped prevention a
+/// one-shot, so this wording keeps `All`.
 #[test]
-fn prevent_dealt_by_bare_target_creature_fails_closed() {
+fn prevent_dealt_by_bare_target_creature_is_a_continuous_source_shield() {
     let def = parse_effect_chain(
         "Prevent all combat damage that would be dealt by target creature this turn.",
         AbilityKind::Spell,
     );
     assert!(
-        matches!(&*def.effect, Effect::Unimplemented { name, .. } if name == "prevent_damage_dealt_by_target"),
-        "expected fail-closed Unimplemented, got {:#?}",
+        matches!(
+            &*def.effect,
+            Effect::PreventDamage {
+                amount: PreventionAmount::All,
+                damage_source_filter: Some(TargetFilter::And { filters }),
+                ..
+            } if matches!(filters.as_slice(), [TargetFilter::ParentTargetSlot { index: 0 }, TargetFilter::Typed(_)])
+        ),
+        "expected the source-scoped shield, got {:#?}",
         def.effect
     );
 }
 
-/// CR 615 + CR 609.7: through the full spell-line router, the fail-closed
-/// "dealt by target creature" line stays a spell gap. It must not fall through
-/// to the replacement priority, which reads it as a blanket prevention of all
-/// combat damage (a Fog) with no source. Paired positive: a qualified source
-/// ("attacking creature") still lowers to the source-scoped spell shape.
+/// CR 615 + CR 609.7: through the full spell-line router, the "dealt by target
+/// creature" line stays a spell ability with its source-scoped shield. It must
+/// not fall through to the replacement priority, which reads it as a blanket
+/// prevention of all combat damage (a Fog) with no source. A qualified source
+/// ("attacking creature") lowers to the same source-scoped spell shape.
 #[test]
 fn prevent_dealt_by_target_spell_line_never_becomes_a_blanket_replacement() {
     let parse = |text: &str| {
@@ -101730,7 +101781,13 @@ fn prevent_dealt_by_target_spell_line_never_becomes_a_blanket_replacement() {
         "the line stays one spell ability"
     );
     assert!(
-        matches!(&*closed.abilities[0].effect, Effect::Unimplemented { name, .. } if name == "prevent_damage_dealt_by_target"),
+        matches!(
+            &*closed.abilities[0].effect,
+            Effect::PreventDamage {
+                damage_source_filter: Some(_),
+                ..
+            }
+        ),
         "{:#?}",
         closed.abilities[0].effect
     );
@@ -101803,12 +101860,11 @@ fn bidirectional_prevent_declared_target_spell_line_never_becomes_a_blanket_repl
     }
 }
 
-/// CR 615 + CR 609.7: the fail-closed "dealt by target creature" gap is found
-/// wherever it sits in a spell line's chain, not only at the root. Read from the
-/// chain root alone, a gap in a later clause let the line fall through to the
-/// replacement priority, which reads it as a blanket prevention (a Fog).
-/// Paired positive: the same second clause with a qualified source lowers, and
-/// the chain has no gap.
+/// CR 615 + CR 609.7: a "dealt by target creature" prevention in a later clause
+/// of a spell line stays in the spell chain as the source-scoped shield; it
+/// must not let the line fall through to the replacement priority, which reads
+/// it as a blanket prevention (a Fog). The same second clause with a qualified
+/// source lowers the same way, and the chain has no gap.
 #[test]
 fn prevent_dealt_by_target_gap_in_later_clause_never_becomes_a_blanket_replacement() {
     let parse = |text: &str| {
@@ -101831,9 +101887,12 @@ fn prevent_dealt_by_target_gap_in_later_clause_never_becomes_a_blanket_replaceme
     assert!(
         chain_any(&closed.abilities[0], &|d| matches!(
             &*d.effect,
-            Effect::Unimplemented { name, .. } if name == "prevent_damage_dealt_by_target"
+            Effect::PreventDamage {
+                damage_source_filter: Some(_),
+                ..
+            }
         )),
-        "the gap stays in the chain: {:#?}",
+        "the source-scoped shield stays in the chain: {:#?}",
         closed.abilities[0]
     );
 
@@ -104927,8 +104986,24 @@ fn vex_counter_target_spell_that_spells_controller_may_draw_card() {
 /// (CR 115.1a + CR 615.2); other target roles must fail closed.
 #[test]
 fn prevent_unsupported_target_placements_fail_closed() {
-    for text in [
+    // CR 609.7a + CR 615.1a: a bare "target creature" named before "would deal"
+    // is the source of a continuous shield, not a recipient.
+    let named_source = parse_effect_chain(
         "Prevent all combat damage target creature would deal this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            *named_source.effect,
+            Effect::PreventDamage {
+                damage_source_filter: Some(_),
+                ..
+            }
+        ),
+        "{:?}",
+        named_source.effect
+    );
+    for text in [
         "Prevent all damage that would be dealt to this creature by target creature this turn.",
         "Prevent all combat damage that would be dealt by creatures other than target creature this turn.",
         "Prevent the next 1 damage that would be dealt to target creature and each other creature that shares a color with it this turn.",
@@ -109520,11 +109595,12 @@ mod controller_anaphor_antecedent_writer_tests {
         );
     }
 
-    /// V2's object-pronoun sibling: the composite branch parses under an
-    /// antecedent-only context, so "it" in the amount has no subject to
-    /// resolve through and the amount stays an honest strict failure.
+    /// V2's object-pronoun sibling: "the number of Goblins it devoured" names
+    /// no controller, so the composite's pronoun has nothing to bind; the
+    /// amount reads the devouring creature's own devour record (CR 702.82b)
+    /// instead of staying unparsed.
     #[test]
-    fn damage_amount_object_pronoun_composite_stays_unimplemented() {
+    fn damage_amount_object_pronoun_composite_reads_the_devour_record() {
         let parsed = parse_named_face(
             "Flying\nDevour 1 (As this creature enters, you may sacrifice any number of creatures. It enters with that many +1/+1 counters on it.)\nWhen this creature enters, it deals damage to any target equal to twice the number of Goblins it devoured.",
             "Voracious Dragon",
@@ -109534,8 +109610,16 @@ mod controller_anaphor_antecedent_writer_tests {
         assert!(
             serialized_effects(&json, "Unimplemented")
                 .iter()
-                .any(|effect| effect["name"] == "unparsed_quantity"),
-            "the devoured-Goblins amount stays unparsed: {json}"
+                .all(|effect| effect["name"] != "unparsed_quantity"),
+            "the devoured-Goblins amount parses: {json}"
+        );
+        let amount = damage_amount(&parsed, "DealDamage");
+        assert_eq!(amount["type"], "Multiply", "{amount}");
+        assert_eq!(amount["factor"], 2, "{amount}");
+        assert_eq!(amount["inner"]["qty"]["type"], "Devoured", "{amount}");
+        assert_eq!(
+            amount["inner"]["qty"]["filter"]["type_filters"][0]["Subtype"], "Goblin",
+            "{amount}"
         );
     }
 
@@ -118082,6 +118166,7 @@ fn issue_634_gyome_quantity_keeps_this_turn_and_activation_duration() {
                 filter: TargetFilter::Typed(
                     TypedFilter::creature().properties(vec![FilterProp::NonToken])
                 ),
+                window: TurnWindow::ThisTurn
             },
         }
     );
@@ -118131,6 +118216,7 @@ fn issue_634_emergent_sequence_counter_uses_historical_land_count() {
             qty: QuantityRef::BattlefieldEntriesThisTurn {
                 player: PlayerScope::Controller,
                 filter: TargetFilter::Typed(TypedFilter::land()),
+                window: TurnWindow::ThisTurn
             },
         }
     );
@@ -123279,5 +123365,217 @@ fn amassed_army_subject_deals_damage_equal_to_its_power() {
         ),
         "{:?}",
         sub.effect
+    );
+}
+
+/// CR 601.2f + CR 608.2c: anaphoric sentences after a "the next … spell" grant
+/// ("That spell can't be countered." / "That creature enters with an additional
+/// +1/+1 counter on it.") are further modifications of the same next spell —
+/// each a grant with the first grant's player and spell filter (Savage
+/// Summoning). CR 614.1c + CR 122.6: the entry counter is a modifier of its own.
+#[test]
+fn next_spell_grant_anaphoric_riders_share_the_grant_spell_filter() {
+    use crate::types::counter::CounterType;
+    let def = parse_effect_chain(
+        "The next creature spell you cast this turn can be cast as though it had flash. That spell can't be countered. That creature enters with an additional +1/+1 counter on it.",
+        AbilityKind::Spell,
+    );
+    let mut modifiers = Vec::new();
+    let mut node = Some(&def);
+    while let Some(current) = node {
+        match &*current.effect {
+            Effect::GrantNextSpellAbility {
+                modifier,
+                player,
+                spell_filter,
+            } => {
+                assert_eq!(player, &PlayerScope::Controller);
+                assert_eq!(
+                    spell_filter,
+                    &Some(TargetFilter::Typed(TypedFilter::creature()))
+                );
+                modifiers.push(modifier.clone());
+            }
+            other => panic!("expected only next-spell grants, got {other:?}"),
+        }
+        node = current.sub_ability.as_deref();
+    }
+    assert_eq!(
+        modifiers,
+        vec![
+            NextSpellModifier::CastAsThoughFlash,
+            NextSpellModifier::CantBeCountered,
+            NextSpellModifier::EntersWithCounter {
+                counter_type: CounterType::Plus1Plus1
+            },
+        ]
+    );
+}
+
+/// CR 614.1c + CR 122.6: the entry-counter modifier is part of the next-spell
+/// modifier grammar, so the direct form reads too; a trailing rider declines.
+#[test]
+fn next_spell_modifier_reads_an_additional_entry_counter() {
+    use crate::types::counter::CounterType;
+    assert_eq!(
+        parse_next_spell_modifier("enters with an additional +1/+1 counter on it."),
+        Some(NextSpellModifier::EntersWithCounter {
+            counter_type: CounterType::Plus1Plus1
+        })
+    );
+    assert_eq!(
+        parse_next_spell_modifier("enters with an additional +1/+1 counter on it and haste."),
+        None
+    );
+    let def = parse_effect_chain(
+        "The next creature spell you cast this turn enters with an additional +1/+1 counter on it.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*def.effect,
+            Effect::GrantNextSpellAbility {
+                modifier: NextSpellModifier::EntersWithCounter { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        def.effect
+    );
+}
+
+/// CR 608.2c: "If it doesn't, …" after an instruction gated on that object is
+/// the else branch of the gate, the same as "Otherwise" (Weatherlight
+/// Compleated: "draw a card if it has seven or more phyresis counters on it.
+/// If it doesn't, scry 1."; Petra Sphinx: "If that card has the chosen name,
+/// that player puts it into their hand. If it doesn't, the player puts it into
+/// their graveyard."). The else instruction never runs unconditionally.
+#[test]
+fn if_it_doesnt_opens_the_else_branch_of_the_preceding_gate() {
+    fn gated_with_else(def: &AbilityDefinition) -> bool {
+        (def.condition.is_some() && def.else_ability.is_some())
+            || def.sub_ability.as_deref().is_some_and(gated_with_else)
+    }
+    fn unconditional_effect(def: &AbilityDefinition, pick: &dyn Fn(&Effect) -> bool) -> bool {
+        (def.condition.is_none() && pick(&def.effect))
+            || def
+                .sub_ability
+                .as_deref()
+                .is_some_and(|sub| unconditional_effect(sub, pick))
+    }
+    let weatherlight = parse_effect_chain(
+        "Put a phyresis counter on ~. Then draw a card if it has seven or more phyresis counters on it. If it doesn't, scry 1.",
+        AbilityKind::Spell,
+    );
+    assert!(gated_with_else(&weatherlight), "{weatherlight:?}");
+    assert!(
+        !unconditional_effect(&weatherlight, &|e| matches!(e, Effect::Scry { .. })),
+        "scry 1 belongs to the else branch: {weatherlight:?}"
+    );
+    let petra = parse_effect_chain(
+        "Target player chooses a card name, then reveals the top card of their library. If that card has the chosen name, that player puts it into their hand. If it doesn't, the player puts it into their graveyard.",
+        AbilityKind::Spell,
+    );
+    assert!(gated_with_else(&petra), "{petra:?}");
+    // The connector reads only the bare elliptical form.
+    assert!(
+        crate::parser::oracle_nom::condition::parse_otherwise_branch_connector(
+            "if that creature doesn't, scry 1"
+        )
+        .is_ok()
+    );
+    assert!(
+        crate::parser::oracle_nom::condition::parse_otherwise_branch_connector(
+            "if it doesn't have flying, scry 1"
+        )
+        .is_err()
+    );
+}
+
+/// CR 122.1 + CR 608.2c: a trailing "if that creature has a +1/+1 counter on
+/// it" in a trigger gates the instruction on the trigger's creature, and the
+/// following "If it doesn't" sentence is its else branch (Marcus, Mutant Mayor).
+#[test]
+fn trailing_that_creature_counter_gate_takes_an_if_it_doesnt_else() {
+    let parsed = parse_oracle_text(
+        "Whenever a creature you control deals combat damage to a player, draw a card if that creature has a +1/+1 counter on it. If it doesn't, put a +1/+1 counter on it.",
+        "Marcus, Mutant Mayor",
+        &[],
+        &["Creature".to_string()],
+        &["Mutant".to_string(), "Advisor".to_string()],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(
+        matches!(&*execute.effect, Effect::Draw { .. }),
+        "{execute:?}"
+    );
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        ..
+    }) = &execute.condition
+    else {
+        panic!("expected a counter gate, got {:?}", execute.condition);
+    };
+    assert!(matches!(
+        typed.properties.as_slice(),
+        [FilterProp::Counters {
+            comparator: Comparator::GE,
+            ..
+        }]
+    ));
+    let otherwise = execute.else_ability.as_deref().expect("else branch");
+    assert!(
+        matches!(
+            &*otherwise.effect,
+            Effect::PutCounter {
+                target: TargetFilter::TriggeringSource,
+                ..
+            }
+        ),
+        "{otherwise:?}"
+    );
+}
+
+/// CR 601.2c + CR 608.2c: a later spell line names one of the earlier line's
+/// targets by a definite noun phrase. The cast pipeline appends the later
+/// instruction below the earlier ones, so "the creature you control" binds
+/// declared slot 0 (the counter's target), not the fought creature (slot 1).
+#[test]
+fn later_spell_line_definite_noun_binds_the_earlier_lines_declared_slot() {
+    let parsed = parse_oracle_text(
+        "Put a +1/+1 counter on target creature you control, then it fights target creature you don't control.\nAdamant — If at least three green mana was spent to cast this spell, the creature you control gains indestructible until end of turn.",
+        "Outmuscle",
+        &[],
+        &["Sorcery".into()],
+        &[],
+    );
+    assert_eq!(parsed.abilities.len(), 2, "{:#?}", parsed.abilities);
+    let Effect::GenericEffect { target, .. } = parsed.abilities[1].effect.as_ref() else {
+        panic!("Adamant line: {:#?}", parsed.abilities[1].effect);
+    };
+    assert_eq!(target, &Some(TargetFilter::ParentTargetSlot { index: 0 }));
+}
+
+/// CR 701.14a + CR 601.2c: the lowered-spell registry numbers a counter's
+/// target and a fight's declared fighter in chain order; a fighter that is
+/// the parent target occupies no slot.
+#[test]
+fn lowered_spell_registry_numbers_counter_and_fight_slots() {
+    use crate::parser::oracle_ir::context::DeclaredSlotRegistry;
+    let parsed = parse_oracle_text(
+        "Put a +1/+1 counter on target creature you control, then it fights target creature you don't control.",
+        "Outmuscle",
+        &[],
+        &["Sorcery".into()],
+        &[],
+    );
+    let DeclaredSlotRegistry::Known(entries) =
+        super::lowered_spell_declared_slot_registry(&parsed.abilities)
+    else {
+        panic!("counter + fight must number");
+    };
+    assert_eq!(
+        entries.iter().map(|entry| entry.index).collect::<Vec<_>>(),
+        vec![Some(0), Some(1)]
     );
 }

@@ -18,9 +18,9 @@ use crate::types::custom_format::{
     passes_legacy_axis_gate, AntePolicy, CommandZoneMode, LegalityRules, SetCode,
 };
 use crate::types::format::{
-    CardPool, ChallengeDeck, CompanionSlot, DeckCopyLimit, DeckSizeOverride, DeckSizeRule,
-    DeckSizeSubject, DeckSupply, FormatConfig, GameFormat, SelectedFormat, SideboardPolicy,
-    SurvivorDeckFormat,
+    CardPool, ChallengeDeck, ColorIdentityExemption, CompanionSlot, DeckCopyLimit,
+    DeckSizeOverride, DeckSizeRule, DeckSizeSubject, DeckSupply, FormatConfig, GameFormat,
+    SelectedFormat, SideboardPolicy, SurvivorDeckFormat,
 };
 use crate::types::keywords::{Keyword, PartnerType};
 use crate::types::mana::{ManaColor, ManaCost};
@@ -2269,10 +2269,12 @@ fn evaluate_commander_with_format(
     // the commander(s)' combined color identity, including a color a commander chose before
     // the game begins.
     let commander_identity = request_commander_color_identity(db, request);
+    let exemptions = request_color_identity_exemptions(db, request);
     let identity_violations = color_identity_violations(
         db,
         &request.main_deck,
         &commander_identity,
+        &exemptions,
         unknown_cards,
         // `same_card` compares resolved keys, not raw spellings: a DFC
         // commander listed in the command zone by its composite name
@@ -2432,6 +2434,7 @@ fn evaluate_brawl(
         let cmd_name = &request.commander[0];
         if db.get_face_by_name(cmd_name).is_some() {
             let commander_identity = request_commander_color_identity(db, request);
+            let exemptions = request_color_identity_exemptions(db, request);
             // Same CR 903.5c subset check as the other command-zone formats —
             // share the one authority instead of re-deriving it, so the
             // command-zone skip and the violation keys stay resolved on both
@@ -2440,6 +2443,7 @@ fn evaluate_brawl(
                 db,
                 &request.main_deck,
                 &commander_identity,
+                &exemptions,
                 unknown_cards,
                 |name| same_card(db, name, cmd_name),
             );
@@ -2643,6 +2647,7 @@ fn evaluate_tiny_leaders(
     // CR 903.4 + CR 903.4b: the commanders' identity, including a color a commander chose
     // before the game begins, bounds both the identity and the basic-land-type checks below.
     let commander_identity = request_commander_color_identity(db, request);
+    let exemptions = request_color_identity_exemptions(db, request);
 
     let mut identity_violations = BTreeSet::new();
     let mut basic_land_type_violations = BTreeSet::new();
@@ -2665,7 +2670,7 @@ fn evaluate_tiny_leaders(
             category_bans.insert(face.name.clone());
         }
 
-        if !is_commander_entry(db, request, name) {
+        if !is_commander_entry(db, request, name) && !is_color_identity_exempt(face, &exemptions) {
             for color in card_color_identity(face) {
                 if !commander_identity.contains(&color) {
                     // Resolved face name, not the caller's raw spelling — the
@@ -2679,10 +2684,14 @@ fn evaluate_tiny_leaders(
             }
         }
 
-        for color in basic_land_type_colors(face) {
-            if !commander_identity.contains(&color) {
-                basic_land_type_violations.insert(face.name.clone());
-                break;
+        // CR 903.5d is lifted for a card the commander's Rulebreaker exemption names ("and any
+        // basic land cards").
+        if !is_color_identity_exempt(face, &exemptions) {
+            for color in basic_land_type_colors(face) {
+                if !commander_identity.contains(&color) {
+                    basic_land_type_violations.insert(face.name.clone());
+                    break;
+                }
             }
         }
 
@@ -3026,7 +3035,9 @@ fn evaluate_oathbreaker(
     let mut basic_type_violations = BTreeSet::new();
     if let Some(identity) = &oathbreaker_identity {
         identity_violations =
-            color_identity_violations(db, &request.main_deck, identity, unknown_cards, |_| false);
+            color_identity_violations(db, &request.main_deck, identity, &[], unknown_cards, |_| {
+                false
+            });
         for name in request.main_deck.iter().map(String::as_str) {
             if unknown_cards.contains(name) {
                 continue;
@@ -3690,6 +3701,7 @@ fn quick_commander_check(
     // CR 903.4 + CR 903.4b: the full-path twin's commander identity, including a color a
     // commander chose before the game begins.
     let commander_identity = request_commander_color_identity(db, request);
+    let exemptions = request_color_identity_exemptions(db, request);
     if request.commander.len() == 2 {
         let face_a = db.get_face_by_name(&request.commander[0]);
         let face_b = db.get_face_by_name(&request.commander[1]);
@@ -3739,7 +3751,7 @@ fn quick_commander_check(
                 }
             }
         }
-        if is_commander_entry(db, request, name) {
+        if is_commander_entry(db, request, name) || is_color_identity_exempt(face, &exemptions) {
             continue;
         }
         for color in card_color_identity(face) {
@@ -4325,6 +4337,7 @@ fn color_identity_violations(
     db: &CardDatabase,
     main_deck: &[String],
     identity: &HashSet<ManaColor>,
+    exemptions: &[&ColorIdentityExemption],
     unknown_cards: &BTreeSet<String>,
     is_command_zone_card: impl Fn(&str) -> bool,
 ) -> BTreeSet<String> {
@@ -4334,6 +4347,9 @@ fn color_identity_violations(
             continue;
         }
         if let Some(face) = db.get_face_by_name(name) {
+            if is_color_identity_exempt(face, exemptions) {
+                continue;
+            }
             if card_color_identity(face)
                 .iter()
                 .any(|color| !identity.contains(color))
@@ -4595,6 +4611,30 @@ fn request_commander_color_identity(
         .collect();
     identity.extend(pregame_chosen_colors(&commanders, main_deck, companion));
     identity
+}
+
+/// CR 903.5c as a commander's Rulebreaker exemption modifies it: a card one of the exemptions
+/// names may be included whatever its color identity. Read against the card's printed face.
+fn is_color_identity_exempt(face: &CardFace, exemptions: &[&ColorIdentityExemption]) -> bool {
+    exemptions.iter().any(|exemption| {
+        crate::game::filter::matches_target_filter_against_face(face, &exemption.cards)
+    })
+}
+
+/// CR 903.4 + CR 903.5c: the color-identity exemptions the request's commanders print
+/// (Rulebreaker: "A deck with this commander can have Angel cards of any color identity …").
+/// A deck with two commanders takes each one's exemption. An unknown name resolves to no face
+/// and is skipped, as the legality checks already report it.
+fn request_color_identity_exemptions<'a>(
+    db: &'a CardDatabase,
+    request: &DeckCompatibilityRequest,
+) -> Vec<&'a ColorIdentityExemption> {
+    request
+        .commander
+        .iter()
+        .filter_map(|name| db.get_face_by_name(name))
+        .filter_map(|face| face.color_identity_exemption.as_ref())
+        .collect()
 }
 
 /// Collects the combined color identity of all cards in the deck from their mana costs
@@ -13183,6 +13223,7 @@ mod tests {
             &db,
             &["Tovolar // Tovolar, the Midnight Scourge".to_string()],
             &identity,
+            &[],
             &BTreeSet::new(),
             |name| db.lookup_key(name) == db.lookup_key("Tovolar"),
         );
@@ -13200,6 +13241,7 @@ mod tests {
                 "Tovolar".to_string(),
             ],
             &identity,
+            &[],
             &BTreeSet::new(),
             |_| false,
         );

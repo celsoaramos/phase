@@ -1997,6 +1997,28 @@ fn parse_target_with_referent<'a>(
     {
         return (filter, &text[lower.len() - rest.len()..], syntax);
     }
+    // CR 601.2c + CR 608.2c: a definite noun phrase ("the creature you
+    // control") naming exactly one target slot an EARLIER clause announced
+    // inline ("Put a +1/+1 counter on target creature you control, then it
+    // fights target creature you don't control"), not through a "Choose
+    // target X and target Y" head. The chain-wide registry is the authority;
+    // zero or several matching slots, or an unnumbered one, decline. With a
+    // single announced slot the generic `ParentTarget` lift below already
+    // names it, so only a registry with a real choice of antecedent binds here.
+    let several_declared_slots = matches!(
+        &ctx.chain_declared_slots,
+        DeclaredSlotRegistry::Known(entries) if entries.len() > 1
+    );
+    if let Some((slot, rest)) = several_declared_slots
+        .then(|| super::oracle_effect::resolve_declared_slot_anaphor(lower.as_str(), ctx))
+        .flatten()
+    {
+        return (
+            TargetFilter::ParentTargetSlot { index: slot },
+            &text[lower.len() - rest.len()..],
+            syntax,
+        );
+    }
 
     // Singular selection from a previously-referenced set.
     static SELECTED_FROM_SET_PHRASES: &[&str] = &[
@@ -4053,6 +4075,29 @@ fn parse_type_phrase_folding_unbound<'a>(
         if starts_with_type_phrase_lead(rest) {
             properties.push(FilterProp::Historic);
             pos += lower[pos..].len() - rest.len();
+        }
+    }
+
+    // CR 701.54a + CR 701.54b: "your Ring-bearer" names the one permanent the
+    // Ring made your Ring-bearer — a designation, not a type. It stands alone
+    // as the whole noun phrase ("put a +1/+1 counter on your Ring-bearer").
+    if properties.is_empty() {
+        if let Ok((after, _)) = (
+            tag::<_, _, OracleError<'_>>("your "),
+            alt((tag("ring-bearer"), tag("ring bearer"))),
+            peek(alt((eof, tag("."), tag(","), tag(" ")))),
+        )
+            .parse(&lower[pos..])
+        {
+            let consumed = lower.len() - after.len();
+            return (
+                TargetFilter::Typed(
+                    TypedFilter::default()
+                        .controller(ControllerRef::You)
+                        .properties(vec![FilterProp::IsRingBearer]),
+                ),
+                &text[consumed..],
+            );
         }
     }
 
@@ -7120,6 +7165,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Modified
@@ -7136,6 +7182,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -10126,6 +10173,7 @@ fn rebind_compound_slot_referent_in_quantity(expr: &mut QuantityExpr) {
                 letters: _,
             }
             | QuantityRef::ObjectTypelineComponentCount { scope }
+            | QuantityRef::KeywordMagnitude { scope, .. }
             | QuantityRef::ManaSymbolsInManaCost { scope, .. }
             | QuantityRef::CountersOn { scope, .. } => scope,
             _ => return,
@@ -10546,7 +10594,24 @@ fn parse_counter_spec_after_lead(
         },
     ));
     let (after_count, count_opt) = opt(count_parser).parse(rest).ok()?;
+    let count_was_written = count_opt.is_some();
     let count = count_opt.unwrap_or(QuantityExpr::Fixed { value: 1 });
+
+    // CR 122.1: a counted untyped threshold ("with one or more counters on it",
+    // Shadow Urchin; "with two or more counters on it") — any counter of any
+    // type, at least that many in total.
+    if comparator == Comparator::GE && count_was_written {
+        if let Ok((after, ())) = parse_bare_any_counter_suffix(after_count) {
+            return Some((
+                FilterProp::Counters {
+                    counters: CounterMatch::Any,
+                    comparator: Comparator::GE,
+                    count,
+                },
+                rest.len() - after.len(),
+            ));
+        }
+    }
 
     // Try each counter suffix; pick the first that matches via `take_until`.
     // `take_until` is pure nom — the counter-type text is everything before the
@@ -12723,6 +12788,11 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         ("blocked this turn", FilterProp::BlockedThisTurn),
         // CR 701.14a: "that fought this turn" (Boxing Ring).
         ("fought this turn", FilterProp::FoughtThisTurn),
+        // CR 116.2b + CR 708.8: "that was turned face up this turn" (Kaust).
+        (
+            "was turned face up this turn",
+            FilterProp::TurnedFaceUpThisTurn,
+        ),
         // CR 702.171c: "that saddled it [this turn]" — the creature was tapped to
         // pay the source's saddle cost (recorded in the source's `saddled_by`,
         // cleared at end of turn so "this turn" is implicit). "it" refers to the

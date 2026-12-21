@@ -1769,11 +1769,11 @@ pub(crate) enum BasePtSide {
 }
 
 /// Build a `QuantityExpr` for one side of a dynamic base-P/T pattern.
-pub(crate) fn base_pt_side_to_expr(side: BasePtSide, x_ref: &QuantityRef) -> QuantityExpr {
+pub(crate) fn base_pt_side_to_expr(side: BasePtSide, x_expr: &QuantityExpr) -> QuantityExpr {
     match side {
         BasePtSide::Fixed { value } => QuantityExpr::Fixed { value },
         BasePtSide::Dynamic { sign } => {
-            let inner = QuantityExpr::Ref { qty: x_ref.clone() };
+            let inner = x_expr.clone();
             if sign < 0 {
                 QuantityExpr::Multiply {
                     factor: -1,
@@ -1786,18 +1786,24 @@ pub(crate) fn base_pt_side_to_expr(side: BasePtSide, x_ref: &QuantityRef) -> Qua
     }
 }
 
-/// Resolve the `QuantityRef` that X binds to for a dynamic base-P/T effect.
+/// Resolve the quantity that X binds to for a dynamic base-P/T effect.
 /// Spell-cast contexts (Biomass Mutation) have no explicit "where X is" clause:
 /// X is the cost X paid when the spell was cast, so fall back to `CostXPaid`.
-/// When a "where X is …" expression is present, parse it via the nom quantity grammar.
-pub(crate) fn resolve_base_pt_x_ref(where_x_expression: Option<&str>) -> Option<QuantityRef> {
+/// When a "where X is …" expression is present, parse it via the nom quantity
+/// grammar, then (Fork (MagicFinder)) via the shared CDA quantity grammar for
+/// compound counts such as a sum over several zones (Candlekeep Inspiration:
+/// "the number of cards you own in exile and in your graveyard that are …").
+pub(crate) fn resolve_base_pt_x_expr(where_x_expression: Option<&str>) -> Option<QuantityExpr> {
     if let Some(expr) = where_x_expression {
         return super::oracle_nom::quantity::parse_quantity_ref_complete(expr)
             .ok()
-            .map(|(_, qty)| qty);
+            .map(|(_, qty)| QuantityExpr::Ref { qty })
+            .or_else(|| crate::parser::oracle_quantity::parse_cda_quantity(expr));
     }
     // CR 107.3m: In a spell-cast context, X refers to the value paid for {X}.
-    Some(QuantityRef::CostXPaid)
+    Some(QuantityExpr::Ref {
+        qty: QuantityRef::CostXPaid,
+    })
 }
 
 pub(crate) fn parse_base_power_mod(text: &str) -> Option<i32> {

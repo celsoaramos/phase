@@ -650,6 +650,7 @@
     "pendingHasKeyword": "Next spell has {{keyword}}",
     "pendingFlash": "Next spell can be cast as though it had flash",
     "pendingFree": "Next spell without paying its mana cost",
+    "pendingEntersWithCounter": "Next spell enters with an additional {{counter}} counter",
     "pendingCheaper": "Next spell costs {{amount}} less",
     "companion": "Companion",
     "unboundedTooltip": "Unbounded {{resource}} (∞)",

@@ -24051,6 +24051,7 @@ fn static_cant_cast_from_still_works() {
         def.mode,
         StaticMode::CantCastFrom {
             who: ProhibitionScope::AllPlayers,
+            play_mode: crate::types::ability::CardPlayMode::Cast,
         }
     );
     // The prohibited zones ride the affected filter via InAnyZone.
@@ -24375,6 +24376,7 @@ fn per_turn_cast_limit_does_not_affect_cant_cast_from() {
         def.mode,
         StaticMode::CantCastFrom {
             who: ProhibitionScope::AllPlayers,
+            play_mode: crate::types::ability::CardPlayMode::Cast,
         }
     );
 }
@@ -24392,6 +24394,7 @@ fn static_cant_cast_from_anywhere_other_than_hand_drannith_magistrate() {
         def.mode,
         StaticMode::CantCastFrom {
             who: ProhibitionScope::Opponents,
+            play_mode: crate::types::ability::CardPlayMode::Cast,
         }
     );
     let Some(TargetFilter::Typed(ref tf)) = def.affected else {
@@ -47695,4 +47698,103 @@ fn ward_x_where_x_is_grants_a_dynamic_ward() {
             ))),
         "{fixed:?}"
     );
+}
+
+/// CR 303.4e + CR 611.3a: "As long as <controller> controls enchanted creature,
+/// it <X>. Otherwise, <Y>." — the head binds "it" to the attached object and is
+/// gated on the condition; every Otherwise static is gated on its complement.
+/// An "it" tail stays on the attached object, a self-referential tail on the
+/// source.
+#[test]
+fn inverted_attached_controller_gate_splits_head_and_otherwise() {
+    let attached =
+        TargetFilter::Typed(TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]));
+    let defs = parse_static_line_multi(
+        "As long as you control enchanted creature, it gets +2/+2. Otherwise, it can't block.",
+    );
+    assert_eq!(defs.len(), 2, "{defs:#?}");
+    assert_eq!(defs[0].mode, StaticMode::Continuous);
+    assert_eq!(defs[0].affected, Some(attached.clone()));
+    let Some(StaticCondition::IsPresent {
+        filter: Some(TargetFilter::Typed(gate)),
+    }) = defs[0].condition.clone()
+    else {
+        panic!("head gate: {:?}", defs[0].condition);
+    };
+    assert_eq!(gate.controller, Some(ControllerRef::You));
+    assert_eq!(defs[1].mode, StaticMode::CantBlock);
+    assert_eq!(defs[1].affected, Some(attached.clone()));
+    assert!(matches!(
+        defs[1].condition,
+        Some(StaticCondition::Not { .. })
+    ));
+
+    let defs = parse_static_line_multi(
+        "As long as another player controls enchanted creature, it can't attack or block. Otherwise, ~ has umbra armor.",
+    );
+    assert_eq!(defs.len(), 3, "{defs:#?}");
+    assert!(defs[..2]
+        .iter()
+        .all(|d| d.affected == Some(attached.clone())
+            && matches!(d.condition, Some(StaticCondition::IsPresent { .. }))));
+    let umbra = &defs[2];
+    assert_eq!(umbra.affected, Some(TargetFilter::SelfRef));
+    assert!(umbra
+        .modifications
+        .contains(&ContinuousModification::AddKeyword {
+            keyword: Keyword::TotemArmor
+        }));
+    assert!(matches!(umbra.condition, Some(StaticCondition::Not { .. })));
+}
+
+/// CR 611.3a: a trailing " if <condition>" gate on a subject's continuous
+/// predicate gates every modification in it — a keyword list (Hellkite
+/// Hatchling) and a P/T bonus joined to a keyword alike — instead of the
+/// lenient modification reader keeping the first item and dropping the gate.
+#[test]
+fn subject_continuous_trailing_if_gates_every_modification() {
+    for (line, expected) in [
+        (
+            "~ has flying and trample if it devoured a creature.",
+            vec![
+                ContinuousModification::AddKeyword {
+                    keyword: Keyword::Flying,
+                },
+                ContinuousModification::AddKeyword {
+                    keyword: Keyword::Trample,
+                },
+            ],
+        ),
+        (
+            "~ gets +1/+1 and has trample if you control a Goblin.",
+            vec![
+                ContinuousModification::AddPower { value: 1 },
+                ContinuousModification::AddToughness { value: 1 },
+                ContinuousModification::AddKeyword {
+                    keyword: Keyword::Trample,
+                },
+            ],
+        ),
+    ] {
+        let def = parse_static_line(line).expect("the gated line is a static");
+        assert_eq!(def.modifications, expected, "{line}");
+        assert!(
+            def.condition.is_some(),
+            "{line}: the trailing if-gate must be kept"
+        );
+    }
+}
+
+/// Fork (MagicFinder) — CR 613.4b + CR 107.3m: a "base power and toughness
+/// X/X" whose X is a compound count (a sum over two zones) binds the whole
+/// expression to both axes (Candlekeep Inspiration).
+#[test]
+fn base_pt_dynamic_binds_a_compound_where_x_count() {
+    let (power, toughness) = parse_base_pt_dynamic(
+        "have base power and toughness X/X",
+        Some("the number of cards you own in exile and in your graveyard that are instant cards, are sorcery cards, and/or have an Adventure"),
+    )
+    .expect("dynamic base P/T");
+    assert!(matches!(power, QuantityExpr::Sum { ref exprs } if exprs.len() == 2));
+    assert_eq!(power, toughness);
 }

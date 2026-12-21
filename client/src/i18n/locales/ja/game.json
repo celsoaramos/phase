@@ -649,6 +649,7 @@
     "pendingHasKeyword": "次の呪文は{{keyword}}を持つ",
     "pendingFlash": "次の呪文を瞬速を持つかのように唱えられる",
     "pendingFree": "次の呪文をマナ・コストを支払わずに唱える",
+    "pendingEntersWithCounter": "次の呪文は追加の{{counter}}カウンターが置かれた状態で戦場に出る",
     "pendingCheaper": "次の呪文のコストは{{amount}}少なくなる",
     "companion": "相棒",
     "unboundedTooltip": "無制限の{{resource}}（∞）",

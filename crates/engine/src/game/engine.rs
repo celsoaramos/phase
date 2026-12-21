@@ -18431,7 +18431,7 @@ fn apply_non_priority_pass_action(
                 // preceding optional-decline prompt.
                 UntapStepProgress::AfterTurnBasedActions => {
                     let mut skipped: std::collections::HashSet<ObjectId> =
-                        std::mem::take(&mut state.pending_untap_declines)
+                        std::mem::take(&mut *state.pending_untap_declines)
                             .into_iter()
                             .collect();
                     for id in group {
@@ -24274,6 +24274,9 @@ pub fn start_game_with_starting_player(
     // CR 103.8 + CR 500.1: the first turn begins in its untap step, which game
     // setup places directly rather than through the turn machine's step entry.
     turns::record_step_begin(state, Phase::Untap);
+    // CR 500.1 + CR 502.3: turn 1 bypasses `turns::start_next_turn`, so its
+    // turn-start snapshot is latched here (and again once mulligans finish).
+    turns::latch_turn_start_snapshot(state);
 
     events.push(GameEvent::TurnStarted {
         player_id: starting_player,
@@ -24324,6 +24327,9 @@ pub fn start_game_skip_mulligan(state: &mut GameState) -> ActionResult {
     // CR 103.8 + CR 500.1: the first turn begins in its untap step, which game
     // setup places directly rather than through the turn machine's step entry.
     turns::record_step_begin(state, Phase::Untap);
+    // CR 500.1 + CR 502.3: turn 1 bypasses `turns::start_next_turn`, so its
+    // turn-start snapshot is latched here (and again once mulligans finish).
+    turns::latch_turn_start_snapshot(state);
 
     events.push(GameEvent::TurnStarted {
         player_id: starting_player,

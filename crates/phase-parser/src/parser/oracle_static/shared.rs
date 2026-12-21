@@ -731,9 +731,12 @@ fn parse_grant_conjunct_verb(input: &str) -> OracleResult<'_, ()> {
 /// through to the generic inverted rewrite, which left `affected = SelfRef`
 /// (the Aura/Equipment itself), so the grant never reached the host (#2818).
 pub(crate) fn parse_attached_subject_qualifier(condition_lower: &str) -> Option<TargetFilter> {
-    let (rest, filter) =
-        crate::parser::oracle_nom::condition::parse_attached_subject_is_filter(condition_lower)
-            .ok()?;
+    let (rest, filter) = alt((
+        crate::parser::oracle_nom::condition::parse_attached_subject_is_filter,
+        crate::parser::oracle_nom::condition::parse_attached_subject_has_other_attachment_filter,
+    ))
+    .parse(condition_lower)
+    .ok()?;
     if !rest.trim().is_empty() {
         return None;
     }
@@ -1448,6 +1451,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::NotSupertype { .. }
         | FilterProp::Suspected
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::Prepared
         | FilterProp::ToughnessGTPower
@@ -1468,6 +1472,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -3536,6 +3541,82 @@ fn parse_gated_top_card_look_and_cast(tp: &TextPair<'_>) -> Option<Vec<StaticDef
     Some(vec![look, cast])
 }
 
+/// CR 303.4e + CR 611.3a: "As long as <condition about the attached object>,
+/// it <effect>. Otherwise, <effect>." (Mishra's Domination: "As long as you
+/// control enchanted creature, it gets +2/+2. Otherwise, it can't block."; Dog
+/// Umbra: "As long as another player controls enchanted creature, it can't
+/// attack or block. Otherwise, this Aura has umbra armor.").
+///
+/// The condition names the attached object, so the head's "it" is that object
+/// and the head lowers through the attached-predicate authority
+/// (`parse_enchanted_equipped_predicate`) with the subject's filter as
+/// `affected`. The Otherwise sentence holds exactly when the condition does
+/// not, so every static it yields is gated on the strict complement. Its own
+/// subject decides what it affects: "it" is again the attached object, while a
+/// self-reference ("this Aura has umbra armor") is read by the ordinary static
+/// line parser and stays on the source.
+///
+/// Fails closed: the condition must type, and every head and tail static must
+/// come back ungated — a static that already carries its own condition would
+/// lose it under the shared gate.
+fn parse_inverted_attached_gate_with_otherwise(
+    tp: &TextPair<'_>,
+    description: &str,
+) -> Option<Vec<StaticDefinition>> {
+    let (head_tp, tail_tp) = tp.split_around(". otherwise, ")?;
+    let split = try_split_inverted_as_long_as(&head_tp)?;
+    let condition_lower = split.condition_text.to_lowercase();
+    let affected = nom_primitives::scan_at_word_boundaries(
+        &condition_lower,
+        nom_condition::parse_attached_subject_target_filter,
+    )?;
+    let condition = parse_static_condition(&split.condition_text)?;
+
+    let effect_lower = split.effect_text.to_lowercase();
+    let effect_tp = TextPair::new(&split.effect_text, &effect_lower);
+    let head_predicate = nom_tag_tp(&effect_tp, "it ")?;
+    let mut defs = super::grammar::parse_enchanted_equipped_predicate(
+        head_predicate.original,
+        affected.clone(),
+        description,
+    );
+    if defs.is_empty() || defs.iter().any(|def| def.condition.is_some()) {
+        return None;
+    }
+    for def in &mut defs {
+        super::static_helpers::attach_gated_condition(
+            def,
+            condition.clone(),
+            &split.condition_text,
+        );
+    }
+
+    let tail_original = tail_tp.original.trim().trim_end_matches('.');
+    let tail_lower = tail_original.to_lowercase();
+    let tail_pair = TextPair::new(tail_original, &tail_lower);
+    let mut tail_defs = match nom_tag_tp(&tail_pair, "it ") {
+        Some(predicate) => super::grammar::parse_enchanted_equipped_predicate(
+            predicate.original,
+            affected,
+            description,
+        ),
+        None => parse_static_line_multi_dispatch(tail_original),
+    };
+    if tail_defs.is_empty() || tail_defs.iter().any(|def| def.condition.is_some()) {
+        return None;
+    }
+    // CR 611.3a: the Otherwise statics apply only while the condition is false.
+    let otherwise = StaticCondition::Not {
+        condition: Box::new(condition),
+    };
+    for def in &mut tail_defs {
+        super::static_helpers::attach_gated_condition(def, otherwise.clone(), tail_original);
+        def.description = Some(description.to_string());
+    }
+    defs.extend(tail_defs);
+    Some(defs)
+}
+
 fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
@@ -3563,6 +3644,10 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     }
 
     if let Some(defs) = parse_gated_top_card_look_and_cast(&tp) {
+        return defs;
+    }
+
+    if let Some(defs) = parse_inverted_attached_gate_with_otherwise(&tp, &stripped) {
         return defs;
     }
 

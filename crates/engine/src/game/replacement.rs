@@ -3688,7 +3688,9 @@ fn redirect_damage_event(
             // do nothing, so the damage stays on the original recipient.
             ApplyResult::Modified(event)
         }
-        PreventionAmount::AllBut(_) => {
+        PreventionAmount::AllBut(_) | PreventionAmount::NextInstance => {
+            // CR 615.8: `NextInstance` is likewise a prevention-only amount — it
+            // lowers to `ShieldKind::PreventionOneShot` and never reaches here.
             // CR 615.1a vs CR 614.9: `AllBut` is exclusively a *prevention*
             // amount ("prevent all but N damage", Temple Altisaur) and is never
             // assigned to a `ShieldKind::Redirection`. The continuous
@@ -3699,7 +3701,9 @@ fn redirect_damage_event(
             // would violate CR 614.9 (an illegal recipient must make the
             // redirection do nothing rather than silently drop the excess), so
             // this state is treated as impossible rather than guessed at.
-            unreachable!("PreventionAmount::AllBut is never assigned to a ShieldKind::Redirection")
+            unreachable!(
+                "PreventionAmount::AllBut / NextInstance is never assigned to a ShieldKind::Redirection"
+            )
         }
         PreventionAmount::Next(n) => {
             // The invalid continuous pair returned above. A remaining `Next(n)`
@@ -4188,7 +4192,11 @@ fn damage_done_applier(
             let mut accumulated_in_batch = false;
 
             match amount {
-                PreventionAmount::All => {
+                // CR 615.8: a `NextInstance` amount resolves to a
+                // `ShieldKind::PreventionOneShot`, so a `Prevention` shield only
+                // carries it from hand-built data; it prevents the whole event
+                // like `All`.
+                PreventionAmount::All | PreventionAmount::NextInstance => {
                     // CR 615.1a: "Prevent all damage" is a duration-bound
                     // unbounded shield, not a depletion shield — only
                     // `PreventionAmount::Next(N)` is exhausted by use (CR 615.7).
@@ -13908,6 +13916,7 @@ pub(super) fn current_self_enter_replacement_modifiers(
                     | ChosenAttribute::Counter(_)
                     | ChosenAttribute::Direction(_)
                     | ChosenAttribute::CopiableSnapshot(_)
+                    | ChosenAttribute::Devoured(_)
                     | ChosenAttribute::NotedManaSpent(_) => None,
                 })
         }) {

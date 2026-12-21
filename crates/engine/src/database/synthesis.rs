@@ -3,8 +3,9 @@ use std::str::FromStr;
 use crate::database::mtgjson::{parse_mtgjson_mana_cost, AtomicCard};
 use crate::game::printed_cards::derive_colors_from_mana_cost;
 use crate::parser::oracle::{
-    compute_deck_copy_limit_from_text, compute_no_maximum_deck_size_from_text,
-    compute_pregame_color_choice_from_text, oracle_text_allows_commander, parse_oracle_text,
+    compute_color_identity_exemption_from_text, compute_deck_copy_limit_from_text,
+    compute_no_maximum_deck_size_from_text, compute_pregame_color_choice_from_text,
+    oracle_text_allows_commander, parse_oracle_text,
 };
 use crate::parser::oracle_keyword::{
     expand_protection_parts, keyword_display_name, parse_granted_keyword_fragment,
@@ -9554,6 +9555,20 @@ pub fn synthesize_devour(face: &mut CardFace) {
             }
         };
 
+        // CR 702.82b: "it devoured" means sacrificed as a result of its devour
+        // ability as it entered, so the permanents the sacrifice took are filed
+        // on this permanent for "each creature it devoured" readers.
+        let record_devoured = AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::RememberCard {
+                target: TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                },
+                retention: crate::types::ability::RememberRetention::Accumulate,
+                remembered_as: crate::types::ability::RememberedAs::Devoured,
+            },
+        );
+
         let put_counters = AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::PutCounter {
@@ -9561,7 +9576,8 @@ pub fn synthesize_devour(face: &mut CardFace) {
                 count: counter_count,
                 target: TargetFilter::SelfRef,
             },
-        );
+        )
+        .sub_ability(record_devoured);
 
         // CR 702.82a / CR 702.82c: "you may sacrifice any number of [quality]
         // permanents" — a ranged `UpTo` choice bounded by the controller's
@@ -11396,6 +11412,7 @@ fn build_oracle_face_inner(
         deck_copy_limit: None,
         deck_size_override: None,
         pregame_color_choice: None,
+        color_identity_exemption: None,
         metadata: Default::default(),
         rarities: Default::default(),
         attraction_lights: vec![],
@@ -11411,6 +11428,12 @@ fn build_oracle_face_inner(
     // CR 903.5a: deck-construction maximum-size override (Whtz / Covert
     // Blue Mage class). Read at deck-validation time, never at runtime.
     face.deck_size_override = compute_no_maximum_deck_size(&face);
+    // CR 903.4 + CR 903.5c: the Rulebreaker color-identity exemption (Seluma, Valko
+    // Indorian, The Everforger class). Read at deck-validation time, never at runtime.
+    face.color_identity_exemption = face
+        .oracle_text
+        .as_deref()
+        .and_then(compute_color_identity_exemption_from_text);
     // CR 903.4b: a commander whose player chooses its color before the game begins. Only the
     // pre-game choice is recorded. Deck validation and the companion check read it, and the deck
     // load latches the colors the deck fixes for the whole game; the paragraph's "~ is the chosen

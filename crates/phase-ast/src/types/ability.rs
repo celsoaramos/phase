@@ -23,7 +23,7 @@ use super::identifiers::{
     EpicEffectId, ExtraPhaseId, ExtraTurnId, ObjectId, ObjectIncarnationRef,
     ReplacementContinuationId, TrackedSetId,
 };
-use super::keywords::{Keyword, KeywordKind};
+use super::keywords::{Keyword, KeywordKind, MagnitudeKeyword};
 use super::mana::{
     AbilityActivationScope, CouldProduceMeasure, ManaColor, ManaCost, ManaType, SpellCostCriterion,
     SpellProperty, ZoneSpend,
@@ -2981,6 +2981,12 @@ pub enum PreventionAmount {
     All,
     /// "Prevent all but N of that damage" (Temple Altisaur)
     AllBut(u32),
+    /// CR 615.8: "The next time [a specific source] would deal damage this turn,
+    /// prevent that damage" (Awe Strike) — prevents the next instance of damage
+    /// from that source, however much it is; later instances are dealt normally.
+    /// Resolves to a consume-on-apply `ShieldKind::PreventionOneShot`, so a
+    /// `ShieldKind::Prevention` never carries it.
+    NextInstance,
 }
 
 /// CR 614.9: Recipient of a damage-redirection effect — the
@@ -3129,39 +3135,6 @@ impl ShieldKind {
     /// opposite lifetimes.
     pub fn is_shield(&self) -> bool {
         !self.is_none()
-    }
-}
-
-/// CR 615.1a + CR 609.7a + CR 609.7b: EXACT source-filter shape of the
-/// one-shot target-source prevention ("the next time target creature would
-/// deal damage this turn, prevent that damage" — Awe Strike): an `And` of
-/// exactly two legs — a `ParentTargetSlot { 0 }` capture (the chosen target
-/// creature, CR 609.7a) and a `Typed` leaf whose type list is exactly
-/// `[Creature]` with no zone/color properties (the CR 609.7b recheck).
-///
-/// Single authority shared by the parser-side bare-rider gate
-/// (`oracle_effect::assembly::is_oneshot_target_source_prevent_chain`) and the
-/// resolver-side one-shot discriminator (`prevent_damage::resolve`), so the
-/// two cannot drift. Deliberately strict: a `Typed` leaf carrying extra
-/// constraints (e.g. "target creature spell" — `InZone(Stack)` + Creature, or
-/// a controller clause) does NOT match, so a source-scoped prevent with a
-/// qualified creature leaf keeps its continuous `Prevention { All }` semantics
-/// instead of silently becoming one-shot. That case is live: "prevent all
-/// combat damage that would be dealt by target attacking creature this turn"
-/// (Warning) lowers to `And[ParentTargetSlot { 0 }, Typed{Creature, Attacking}]`.
-pub fn is_oneshot_target_source_prevent_shape(source_filter: &TargetFilter) -> bool {
-    match source_filter {
-        TargetFilter::And { filters } if filters.len() == 2 => {
-            matches!(&filters[0], TargetFilter::ParentTargetSlot { index: 0 })
-                && matches!(
-                    &filters[1],
-                    TargetFilter::Typed(tf)
-                        if tf.type_filters.as_slice() == [TypeFilter::Creature]
-                            && tf.properties.is_empty()
-                            && tf.controller.is_none()
-                )
-        }
-        _ => false,
     }
 }
 
@@ -8810,6 +8783,11 @@ pub enum FilterProp {
     Suspected,
     /// CR 702.112b: Matches permanents with the renowned designation.
     Renowned,
+    /// CR 701.54a + CR 701.54b: Matches the permanent that is its controller's
+    /// Ring-bearer ("your Ring-bearer" composes this with `controller: You`).
+    /// A Ring-bearer stops being one when another player gains control of it
+    /// (CR 701.54a), so the designation always belongs to the controller.
+    IsRingBearer,
     /// CR 701.15b/c: Matches creatures with the goaded designation (at least one
     /// player has goaded it).
     Goaded,
@@ -9006,6 +8984,10 @@ pub enum FilterProp {
     /// happen doesn't count). Checks the incarnation-keyed
     /// `creatures_fought_this_turn` set on GameState.
     FoughtThisTurn,
+    /// CR 116.2b + CR 708.8: Permanent was turned face up this turn ("a creature
+    /// you control that was turned face up this turn", Kaust, Eyes of the Glade).
+    /// Reads `GameObject::turned_face_up_turn`, which a new object never carries.
+    TurnedFaceUpThisTurn,
     /// CR 508.1a + CR 509.1a: Creature attacked or blocked this turn.
     /// Compound check used by "that attacked or blocked this turn" Oracle text.
     AttackedOrBlockedThisTurn,
@@ -9265,6 +9247,7 @@ impl FilterProp {
             | FilterProp::NotSupertype { .. }
             | FilterProp::Suspected
             | FilterProp::Renowned
+            | FilterProp::IsRingBearer
             | FilterProp::Goaded
             | FilterProp::Prepared
             | FilterProp::ToughnessGTPower
@@ -9281,6 +9264,7 @@ impl FilterProp {
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
             | FilterProp::FaceDown
@@ -10552,6 +10536,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -10571,6 +10556,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -10821,6 +10807,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -10837,6 +10824,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -11127,6 +11115,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::NotSupertype { .. }
             | FilterProp::Suspected
             | FilterProp::Renowned
+            | FilterProp::IsRingBearer
             | FilterProp::Goaded
             | FilterProp::Prepared
             | FilterProp::ToughnessGTPower
@@ -11144,6 +11133,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
             | FilterProp::FaceDown
@@ -11257,6 +11247,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::CountersOnObjects { filter, .. }
         | QuantityRef::ControlledByEachPlayer { filter, .. }
         | QuantityRef::EnteredThisTurn { filter }
+        | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
@@ -11329,9 +11320,11 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -11359,6 +11352,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -11816,6 +11810,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -11832,6 +11827,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -12068,6 +12064,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::CountersOnObjects { filter, .. }
         | QuantityRef::ControlledByEachPlayer { filter, .. }
         | QuantityRef::EnteredThisTurn { filter }
+        | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
@@ -12218,9 +12215,11 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -12248,6 +12247,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -13653,6 +13653,23 @@ pub enum TurnWindow {
     LastTurn,
 }
 
+/// CR 500.1 + CR 502.3: which of a player's values a turn-start snapshot reads —
+/// the value as the current turn began, before its untap step did anything
+/// ("the number of untapped lands they controlled at the beginning of this
+/// turn" — Power Surge; "if you had no cards in hand at the beginning of this
+/// turn" — Mindstorm Crown; "that player's life total as the turn began" —
+/// Sengir, the Dark Baron).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TurnStartValue {
+    /// CR 119.1: the player's life total.
+    LifeTotal,
+    /// CR 402.1: the number of cards in the player's hand.
+    HandSize,
+    /// CR 110.5: the number of lands the player controlled whose status was
+    /// untapped (before the CR 502.3 untap of the turn's untap step).
+    UntappedLands,
+}
+
 impl TurnWindow {
     /// `serde(skip_serializing_if)` helper: the default window is omitted so
     /// existing serialized payloads and snapshots keep their shape.
@@ -14440,6 +14457,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::NotSupertype { .. }
         | FilterProp::Suspected
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::Prepared
         | FilterProp::ToughnessGTPower
@@ -14456,6 +14474,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -14690,6 +14709,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::LifeGainedThisTurn { player }
         | QuantityRef::CardsDrawnThisTurn { player }
         | QuantityRef::CardsDrawnLastTurn { player }
+        | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::CardsDiscardedThisTurn { player }
@@ -14699,7 +14719,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
             player_scope_is_selected_dependent(player)
         }
         QuantityRef::SacrificedThisTurn { player, filter }
-        | QuantityRef::BattlefieldEntriesThisTurn { player, filter }
+        | QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. }
         | QuantityRef::TokensCreatedThisTurn { player, filter } => {
             player_scope_is_selected_dependent(player)
                 || target_filter_has_unsupported_selected_ref(filter, true)
@@ -14755,6 +14775,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectColorCount { scope }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             object_scope_is_selected_dependent(scope)
         }
@@ -14775,6 +14796,8 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
@@ -15858,6 +15881,15 @@ pub enum QuantityRef {
     /// object (supertypes + core card types + subtypes). Embiggen: "+1/+1 for
     /// each supertype, card type, and subtype it has."
     ObjectTypelineComponentCount { scope: ObjectScope },
+    /// CR 702.45a + CR 702.164b: The sum of the N values of every instance of a
+    /// numbered keyword the scoped object has — "+1/+1 for each point of bushido
+    /// it has" (Takeno, Samurai General), "its total toxic value" (Goliath
+    /// Hatchery). `Recipient` binds a continuous effect's per-object boost to the
+    /// affected object.
+    KeywordMagnitude {
+        keyword: MagnitudeKeyword,
+        scope: ObjectScope,
+    },
     /// CR 107.4 + CR 202.1: Count colored mana symbols in an object's mana
     /// cost. Hybrid, monocolored hybrid, Phyrexian, hybrid Phyrexian, and
     /// colorless hybrid symbols count when they contain `color`, via
@@ -15892,6 +15924,24 @@ pub enum QuantityRef {
     /// merged permanent while it stays on the battlefield. A non-mutated
     /// object reads 0.
     TimesMutated,
+    /// CR 702.122b + CR 702.122c + CR 400.7: how many objects stand on the
+    /// other side of a crew payment with the source this turn — `CrewedSource`:
+    /// the creatures that crewed the source Vehicle ("a Treasure token for each
+    /// creature that crewed it this turn", Luxurious Locomotive);
+    /// `CrewedBySource`: the Vehicles the source crewed. Read from the crew
+    /// ledger (`GameState::crew_history_this_turn`) by exact incarnation, so a
+    /// crewer that has since left the battlefield still counts, which a live
+    /// `ObjectCount` over `FilterProp::CrewedThisTurn` cannot do.
+    CrewHistoryCount { relation: CrewRelation },
+    /// CR 702.82b + CR 400.7: how many objects matching `filter` the source
+    /// devoured ("draw a card for each creature it devoured", Skullmulcher;
+    /// "the number of Goblins it devoured", Voracious Dragon). "It devoured"
+    /// means sacrificed as a result of its devour ability as it entered, so the
+    /// count reads the devour records the source keeps
+    /// (`ChosenAttribute::Devoured`), each the sacrifice-time snapshot of one
+    /// devoured permanent: the filter is matched against the permanent as it
+    /// last existed on the battlefield, and a devoured token still counts.
+    Devoured { filter: TargetFilter },
     /// CR 202.3: Aggregate query (max/min/sum) over a property of objects in the
     /// zones the `filter` declares (battlefield by default; e.g. an `InZone`
     /// graveyard filter aggregates over the graveyard). The resolver scans
@@ -16340,6 +16390,13 @@ pub enum QuantityRef {
     /// the Only Truth). The this-turn/last-turn pair mirrors the
     /// `SpellsCast`'s `TurnWindow` split.
     CardsDrawnLastTurn { player: PlayerScope },
+    /// CR 500.1 + CR 502.3: `player`'s `value` as the current turn began. Reads
+    /// `Player::turn_start`, latched when the turn starts
+    /// (`turns.rs::latch_turn_start_snapshot`), before the untap step.
+    TurnStartSnapshot {
+        player: PlayerScope,
+        value: TurnStartValue,
+    },
     /// CR 601.2i + CR 603.4: Number of spells cast by `player`'s opponents
     /// since `player`'s last turn ended. Reads
     /// `Player::opponent_spells_cast_since_own_last_turn`, bumped on every
@@ -16356,9 +16413,17 @@ pub enum QuantityRef {
     /// Smuggler's Share class:
     /// "for each opponent who had two or more lands enter the battlefield under
     /// their control this turn."
+    ///
+    /// `window` selects the turn read (CR 500): `ThisTurn` reads
+    /// `battlefield_entries_this_turn`, `LastTurn` the journal of the most
+    /// recently completed turn, latched as that turn ended
+    /// (`battlefield_entries_last_turn`) — Ephara, God of the Polis: "if you had
+    /// another creature enter the battlefield under your control last turn".
     BattlefieldEntriesThisTurn {
         player: PlayerScope,
         filter: TargetFilter,
+        #[serde(default, skip_serializing_if = "TurnWindow::is_this_turn")]
+        window: TurnWindow,
     },
     /// CR 305.2a + CR 603.4: Count of lands played by the scoped player this turn.
     /// `from_zones: None` uses `Player::lands_played_this_turn`; `Some` reads the
@@ -16798,6 +16863,7 @@ impl QuantityRef {
             | QuantityRef::LifeGainedThisTurn { player }
             | QuantityRef::CardsDrawnThisTurn { player }
             | QuantityRef::CardsDrawnLastTurn { player }
+            | QuantityRef::TurnStartSnapshot { player, .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
             | QuantityRef::StartingLifeTotal { player }
             | QuantityRef::StartingDeckSize { player }
@@ -16834,9 +16900,12 @@ impl QuantityRef {
             | QuantityRef::ObjectNameWordCount { .. }
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
+            | QuantityRef::KeywordMagnitude { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
+            | QuantityRef::CrewHistoryCount { .. }
+            | QuantityRef::Devoured { .. }
             | QuantityRef::PropertyAggregate(_)
             | QuantityRef::ControlledByEachPlayer { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -16927,6 +16996,7 @@ impl QuantityRef {
                 letters: _,
             }
             | QuantityRef::ObjectTypelineComponentCount { scope }
+            | QuantityRef::KeywordMagnitude { scope, .. }
             | QuantityRef::ManaSymbolsInManaCost { scope, .. }
             | QuantityRef::CountersOn { scope, .. } => matches!(scope, ObjectScope::CostPaidObject),
 
@@ -16937,6 +17007,7 @@ impl QuantityRef {
             | QuantityRef::CountersOnObjects { filter, .. }
             | QuantityRef::ControlledByEachPlayer { filter, .. }
             | QuantityRef::EnteredThisTurn { filter }
+            | QuantityRef::Devoured { filter }
             | QuantityRef::SacrificedThisTurn { filter, .. }
             | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
             | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
@@ -17010,6 +17081,7 @@ impl QuantityRef {
             | QuantityRef::Variable { .. }
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
+            | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::TargetZoneCardCount { .. }
             | QuantityRef::Devotion { .. }
             | QuantityRef::CardsExiledBySource { .. }
@@ -17048,6 +17120,7 @@ impl QuantityRef {
             | QuantityRef::CardsCycled { .. }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
             | QuantityRef::CardsDrawnLastTurn { .. }
+            | QuantityRef::TurnStartSnapshot { .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
             | QuantityRef::CardsDiscardedThisTurn { .. }
             | QuantityRef::PlayerActionsThisTurn { .. }
@@ -17087,6 +17160,7 @@ impl QuantityRef {
             | QuantityRef::LifeGainedThisTurn { player }
             | QuantityRef::CardsDrawnThisTurn { player }
             | QuantityRef::CardsDrawnLastTurn { player }
+            | QuantityRef::TurnStartSnapshot { player, .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
             | QuantityRef::StartingLifeTotal { player }
             | QuantityRef::StartingDeckSize { player }
@@ -17123,9 +17197,12 @@ impl QuantityRef {
             | QuantityRef::ObjectNameWordCount { .. }
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
+            | QuantityRef::KeywordMagnitude { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
+            | QuantityRef::CrewHistoryCount { .. }
+            | QuantityRef::Devoured { .. }
             | QuantityRef::PropertyAggregate(_)
             | QuantityRef::ControlledByEachPlayer { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -18047,6 +18124,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount { stickers: NameStickerSet::OnObject { scope }, letters: _ }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => ObjectScopeRead::ObjectInformation(*scope),
         QuantityRef::CountersOn { scope, .. } => ObjectScopeRead::CounterCount(*scope),
         // CR 123.1 + CR 123.6d / CR 123.6e: "that sticker" names a sticker, not an object
@@ -18059,6 +18137,8 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -18067,6 +18147,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::StartingLifeTotal { .. } | QuantityRef::StartingDeckSize { .. } | QuantityRef::LifeLost { .. } | QuantityRef::PartySize { .. }
         | QuantityRef::Speed { .. } | QuantityRef::LifeGainedThisTurn { .. } | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. } | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
@@ -24120,6 +24201,29 @@ impl LibraryPosition {
     }
 }
 
+/// CR 607.1 + CR 702.82b: what an [`Effect::RememberCard`] record files the
+/// named objects as on its source.
+///
+/// - `Chosen`: the object a linked choice picked (`ChosenAttribute::Card`, an
+///   incarnation pin) — Koh's "the last chosen card", the Borg assimilated.
+/// - `Devoured`: a permanent sacrificed as a result of the source's devour
+///   ability as it entered (`ChosenAttribute::Devoured`, the sacrifice-time
+///   snapshot), read by `QuantityRef::Devoured` ("each creature it devoured").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "type")]
+pub enum RememberedAs {
+    #[default]
+    Chosen,
+    Devoured,
+}
+
+impl RememberedAs {
+    /// Serde skip-helper: `Chosen` is the default and is omitted from JSON.
+    pub fn is_chosen(&self) -> bool {
+        matches!(self, Self::Chosen)
+    }
+}
+
 /// How [`Effect::RememberCard`] combines a new record with the source's earlier
 /// `ChosenAttribute::Card` records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -29035,6 +29139,9 @@ pub enum Effect {
         target: TargetFilter,
         #[serde(default, skip_serializing_if = "RememberRetention::is_replace")]
         retention: RememberRetention,
+        /// CR 607.1 + CR 702.82b: what the record files the objects as.
+        #[serde(default, skip_serializing_if = "RememberedAs::is_chosen")]
+        remembered_as: RememberedAs,
     },
     /// CR 106.1b + CR 602.2b + CR 608.2c: Record the mana type(s) spent to pay
     /// this resolving ability's OWN activation cost onto its source as
@@ -32181,6 +32288,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::LifeGainedThisTurn { player }
         | QuantityRef::CardsDrawnThisTurn { player }
         | QuantityRef::CardsDrawnLastTurn { player }
+        | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::LandsPlayedThisTurn { player, .. }
         | QuantityRef::PlayerChosenNumber { player }
@@ -32198,6 +32306,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::ObjectColorCount { scope }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         // CR 122.1 + CR 613.4c: a per-recipient counter count varies with
         // the affected object, just like its other object-scoped values.
@@ -32297,6 +32406,8 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -32588,6 +32699,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -32604,6 +32716,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -32850,6 +32963,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::PrepareSpell
         | FilterProp::Suspected
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::Prepared
         | FilterProp::ToughnessGTPower
@@ -32870,6 +32984,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -45270,6 +45385,12 @@ pub enum TriggerCondition {
         )]
         player: PlayerScope,
     },
+    /// CR 725.1 + CR 500.1 + CR 603.4: "if you were the monarch as the turn
+    /// began" (Knights of the Black Rose) — true when `player` held the monarch
+    /// designation as the current turn began, read from the turn-start
+    /// snapshot (`Player::turn_start`), not the live designation. Same subject
+    /// axis and fail-closed entry gate as [`Self::IsMonarch`].
+    WasMonarchAtTurnStart { player: PlayerScope },
     /// CR 122.1f + CR 508.5 + CR 603.4: "if defending player is poisoned" —
     /// true when `player` has one or more poison counters. CR 122.1f DEFINES
     /// "poisoned": a player with one or more poison counters. CR 508.5 names the
@@ -45766,6 +45887,7 @@ impl TriggerCondition {
             | TriggerCondition::HasMaxSpeed
             | TriggerCondition::IsMonarch { .. }
             | TriggerCondition::IsPoisoned { .. }
+            | TriggerCondition::WasMonarchAtTurnStart { .. }
             | TriggerCondition::IsDefendingPlayer { .. }
             | TriggerCondition::HasBoon { .. }
             | TriggerCondition::IsInitiative
@@ -45859,6 +45981,9 @@ impl TriggerCondition {
         match self {
             TriggerCondition::IsMonarch { player } => Some(TriggerConditionAnchor::Player(player)),
             TriggerCondition::IsPoisoned { player } => Some(TriggerConditionAnchor::Player(player)),
+            TriggerCondition::WasMonarchAtTurnStart { player } => {
+                Some(TriggerConditionAnchor::Player(player))
+            }
             TriggerCondition::IsDefendingPlayer { player } => Some(
                 TriggerConditionAnchor::PlayerPair(player, &DEFENDING_PLAYER_SCOPE),
             ),
@@ -59220,6 +59345,7 @@ mod monarch_subject_axis_tests {
             QuantityRef::BattlefieldEntriesThisTurn {
                 player: player.clone(),
                 filter: TargetFilter::Any,
+                window: TurnWindow::ThisTurn,
             },
             QuantityRef::LandsPlayedThisTurn {
                 player: player.clone(),

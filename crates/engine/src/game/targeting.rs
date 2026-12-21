@@ -4522,6 +4522,12 @@ pub fn extract_player_from_event(
         // carried on the event.
         GameEvent::AbilityActivated { player_id, .. } => Some(*player_id),
         GameEvent::PermanentSacrificed { player_id, .. } => Some(*player_id),
+        // CR 104.3 + CR 608.2c: "that player" of a loses-the-game trigger is
+        // the player who lost (Sengir, the Dark Baron).
+        GameEvent::PlayerLost { player_id, .. } => Some(*player_id),
+        // CR 725.1 + CR 608.2c: "that player" of a becomes-the-monarch trigger
+        // is the new monarch (Knights of the Black Rose).
+        GameEvent::MonarchChanged { player_id } => Some(*player_id),
         // CR 701.8a + CR 608.2c: for "a spell or ability an opponent controls
         // destroys …" (Karmic Justice), "that opponent" is the controller of the
         // destroying spell or ability's source. A state-based destruction has no
@@ -4654,6 +4660,14 @@ pub(crate) fn extract_amount_from_event(event: &crate::types::events::GameEvent)
         // produced — "the amount of mana this creature produced" (Tyvar the
         // Bellicose).
         GameEvent::ManaAbilityProduced { produced, .. } => Some(produced.len() as i32),
+        // CR 702.122c + CR 702.122e: a crew event's amount is the number of
+        // creatures tapped to pay that crew cost — "if it was crewed by exactly
+        // two creatures" (Mighty Servant of Leuk-o).
+        GameEvent::VehicleCrewed { creatures, .. } => {
+            Some(crate::game::arithmetic::u32_to_i32_saturating(
+                u32::try_from(creatures.len()).unwrap_or(u32::MAX),
+            ))
+        }
         _ => None,
     }
 }

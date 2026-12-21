@@ -12,8 +12,9 @@
 //! - Getaway Car, Golden Argosy, Subterranean Schooner, Turtle Van: "… creature
 //!   that crewed it this turn …"
 //! - Luxurious Locomotive ("for each creature that crewed it this turn", which
-//!   counts departed crewers) and Smogbelcher Chariot ("perpetually gains your
-//!   choice of …") fail closed.
+//!   counts departed crewers) reads the crew ledger itself
+//!   (`QuantityRef::CrewHistoryCount`); Smogbelcher Chariot ("perpetually gains
+//!   your choice of …") fails closed.
 
 use engine::game::combat::AttackTarget;
 use engine::game::crew_payment::CrewHistoryPair;
@@ -930,19 +931,21 @@ fn crewed_it_this_turn_lands_in_each_target_filter() {
 }
 
 /// Luxurious Locomotive counts crewers that have since left the battlefield
-/// (its ruling); a live-membership count would undercount, so the ability is
-/// unsupported rather than wrong.
+/// (its ruling), so its count reads the crew ledger (`CrewHistoryCount`), never a
+/// live-membership `ObjectCount`, and the ability carries no gap.
 #[test]
-fn luxurious_locomotive_count_fails_closed() {
+fn luxurious_locomotive_count_reads_the_crew_ledger() {
     let parsed = parse("Luxurious Locomotive", LUXURIOUS_LOCOMOTIVE);
     let all = json(&parsed);
     assert!(
-        all.contains("crew_history_population_count"),
-        "the crewer count must be an honest gap: {all}"
+        !all.contains("crew_history_population_count") && !all.contains("Unimplemented"),
+        "the crewer count is supported: {all}"
     );
+    let triggers = json(&parsed.triggers);
+    assert!(triggers.contains("CrewHistoryCount"), "{triggers}");
     assert!(
-        !json(&parsed.triggers).contains("ObjectCount"),
-        "no live-membership count may remain attributed as supported"
+        !triggers.contains("ObjectCount"),
+        "no live-membership count may stand in for the ledger"
     );
 }
 

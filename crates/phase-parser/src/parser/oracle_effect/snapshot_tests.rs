@@ -3854,6 +3854,56 @@ fn baleful_mastery_opponent_draw_uses_choose_not_cast_target() {
     );
 }
 
+/// CR 118.9 + CR 608.2c: Ingenious Mastery — the paid branch gates the draw,
+/// the opponent's Treasures and their scry; "If that cost wasn't paid" gates
+/// the draw-X sentence on the negation.
+#[test]
+fn ingenious_mastery_gates_each_sentence_on_alternative_cost_polarity() {
+    let text = "If the {2}{U} cost was paid, you draw three cards, then an opponent creates two Treasure tokens and they scry 2. If that cost wasn't paid, you draw X cards.";
+    let def = parse_effect_chain(text, AbilityKind::Spell);
+    assert_eq!(
+        def.condition,
+        Some(AbilityCondition::AlternativeManaCostPaid)
+    );
+    let mut node = Some(&def);
+    let mut effects = Vec::new();
+    let mut negated_draw = false;
+    while let Some(n) = node {
+        effects.push(n.effect.as_ref().clone());
+        if matches!(
+            n.effect.as_ref(),
+            Effect::Draw {
+                count: QuantityExpr::Ref { .. },
+                ..
+            }
+        ) {
+            negated_draw = n.condition
+                == Some(AbilityCondition::Not {
+                    condition: Box::new(AbilityCondition::AlternativeManaCostPaid),
+                });
+        }
+        node = n.sub_ability.as_deref();
+    }
+    assert!(
+        effects.iter().any(|e| matches!(e, Effect::Token { .. })),
+        "Treasure tokens missing: {effects:?}"
+    );
+    assert!(
+        effects.iter().any(|e| matches!(e, Effect::Scry { .. })),
+        "scry missing: {effects:?}"
+    );
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::Unimplemented { .. })),
+        "nothing may stay unparsed: {effects:?}"
+    );
+    assert!(
+        negated_draw,
+        "draw X must be gated on the unpaid cost: {def:?}"
+    );
+}
+
 #[test]
 fn named_choice_keeps_enumerated_card_types_as_source_ordered_labels() {
     let canonical =

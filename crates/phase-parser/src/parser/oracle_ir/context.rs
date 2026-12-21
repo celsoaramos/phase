@@ -765,6 +765,14 @@ pub struct ParseContext {
     /// under-expresses the referent axis): a chain-set cause or the ability's
     /// own targets (CR 608.2c + CR 115.1).
     pub bare_card_aggregate_source: Option<BareCardAggregateBinding>,
+    /// Fork (MagicFinder) — CR 603.2c + CR 608.2c: the trigger-level fallback
+    /// for `bare_card_aggregate_source`. Set only for the body of a BATCHED
+    /// card-move trigger ("whenever one or more cards are put into your
+    /// graveyard from your library, … among those cards"), where "those cards"
+    /// names the triggering batch. A chunk uses it only when no earlier clause
+    /// of its chain publishes a bare-card set or a barrier (see
+    /// `BareCardAggregatePublisher`); copied field-by-field to every chunk.
+    pub trigger_batch_card_aggregate: Option<BareCardAggregateBinding>,
     /// CR 608.2c: the type of the chain-published chosen set that a
     /// demonstrative population ("the total power of those creatures") in this
     /// body restates. Set only by a pass that has proven the antecedent — the
@@ -1355,6 +1363,13 @@ pub struct ParseContext {
     /// function of the pushed clauses, restored after. Empty on every standalone
     /// parse. Never serialized.
     pub chain_declared_slots: DeclaredSlotRegistry,
+    /// CR 601.2c + CR 608.2c: the declared slots of the card's EARLIER spell
+    /// instructions, set by the pipeline immediately before a later spell
+    /// line's chain parse and taken by that chain on entry (so a nested chain
+    /// sees `None`). The chain numbers its own slots after these, as the cast
+    /// pipeline appends the later instruction below the earlier ones. Never
+    /// serialized.
+    pub spell_line_slot_seed: Option<DeclaredSlotRegistry>,
     /// CR 700.2: whether the text being parsed is one mode of a modal spell or
     /// ability. Declared-slot numbering is mode-local at runtime
     /// (`targeting::parent_slot_base`), so declared-slot referents are not

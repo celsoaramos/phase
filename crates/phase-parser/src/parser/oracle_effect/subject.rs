@@ -5303,6 +5303,30 @@ fn parse_subject_application_for(
         });
     }
 
+    // CR 601.2c + CR 608.2c: a definite noun phrase naming exactly one of
+    // several target slots the chain (or the card's earlier spell
+    // instructions) announced — "Put a +1/+1 counter on target creature you
+    // control, then it fights target creature you don't control. … the
+    // creature you control gains indestructible" (Outmuscle). The chain-wide
+    // registry is the authority; a lone announced slot keeps the generic
+    // parent-target readings below, and the demonstrative "that <noun>" keeps
+    // its own antecedent rules further down.
+    let several_declared_slots = matches!(
+        &ctx.chain_declared_slots,
+        DeclaredSlotRegistry::Known(entries) if entries.len() > 1
+    );
+    if several_declared_slots
+        && tag::<_, _, OracleError<'_>>("the ")
+            .parse(lower.as_str())
+            .is_ok()
+    {
+        if let Some((index, rest)) = super::resolve_declared_slot_anaphor(lower.as_str(), ctx) {
+            if rest.trim().is_empty() {
+                return subject_filter_application(TargetFilter::ParentTargetSlot { index }, true);
+            }
+        }
+    }
+
     // CR 608.2k + CR 509.1/509.3d: "the other creature" — the creature on the
     // opposite side of a compound blocks-or-becomes-blocked pairing (Mammoth
     // Harness, Venom). Unconditionally ParentTarget (unlike "that creature"):
@@ -6194,6 +6218,13 @@ fn subject_filter_application(filter: TargetFilter, targeted: bool) -> Option<Su
 /// tapped object. Mirrors `build_pump_effect`, which honors `inherits_parent`
 /// the same way for the Pump family.
 pub(super) fn static_affected_for_application(application: &SubjectApplication) -> TargetFilter {
+    // CR 608.2b + CR 608.2c: an anaphor naming a DECLARED slot ("the creature
+    // you control" after two typed targets — Outmuscle, Blizzard Brawl) binds
+    // that slot itself. `ParentTarget` would read the immediately preceding
+    // node's targets, which is the other declared object.
+    if let Some(slot @ TargetFilter::ParentTargetSlot { .. }) = &application.target {
+        return slot.clone();
+    }
     if application.target.is_some() || application.inherits_parent {
         TargetFilter::ParentTarget
     } else {
@@ -9067,6 +9098,9 @@ fn build_restriction_clause(
                     | StaticMode::CantLoseLife
                     | StaticMode::CantLoseTheGame
                     | StaticMode::CantWinTheGame
+                    // CR 725.1: a player-level monarch prohibition (Jared
+                    // Carthalion, True Heir).
+                    | StaticMode::CantBecomeMonarch
                     // Fork (MagicFinder) — CR 701.23 (Shadow of Doubt).
                     | StaticMode::CantSearchLibrary { .. }
             ) || matches!(m, StaticMode::Other(name) if name == "CantPlayLand")
@@ -9312,6 +9346,10 @@ pub(crate) fn static_mode_needs_grant_propagation(mode: &StaticMode) -> bool {
             | StaticMode::CantLoseLife
             | StaticMode::CantLoseTheGame
             | StaticMode::CantWinTheGame
+            // CR 725.1 + CR 611.2a: a resolved "can't become the monarch this
+            // turn" is read off the player's transient grant (Jared Carthalion,
+            // True Heir).
+            | StaticMode::CantBecomeMonarch
             // Fork (MagicFinder) — CR 701.23 + CR 611.2a: a resolved "can't
             // search libraries this turn" is read off each player's transient
             // grant (Shadow of Doubt).
@@ -9586,6 +9624,18 @@ pub(crate) fn parse_restriction_modes(lower: &str) -> Option<Vec<StaticMode>> {
     .is_ok()
     {
         return Some(vec![StaticMode::CantGainLife]);
+    }
+    // CR 725.1 + CR 101.2: "can't become the monarch" — an instruction to
+    // become the monarch does nothing for the affected player (Jared
+    // Carthalion, True Heir).
+    if all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("can't "), tag("cannot "))),
+        tag("become the monarch"),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        return Some(vec![StaticMode::CantBecomeMonarch]);
     }
     // CR 701.32a + CR 904.9: "can't be set in motion" — schemes can't be set
     // in motion (All in Good Time). Runs on the duration-stripped predicate;
@@ -13858,6 +13908,42 @@ mod tests {
                 mode: StaticMode::CantGainLife
             }
         )));
+    }
+
+    /// CR 725.1 + CR 101.2: "You can't become the monarch this turn" (Jared
+    /// Carthalion, True Heir) builds a turn-long `CantBecomeMonarch` grant on
+    /// the controller.
+    #[test]
+    fn you_cant_become_the_monarch_this_turn_builds_restriction() {
+        for text in [
+            "You can't become the monarch this turn",
+            "You cannot become the monarch this turn",
+        ] {
+            let mut ctx = ParseContext::default();
+            let clause = try_parse_subject_restriction_clause(text, &mut ctx)
+                .expect("monarch prohibition should parse");
+            let Effect::GenericEffect {
+                static_abilities,
+                duration,
+                ..
+            } = clause.effect
+            else {
+                panic!(
+                    "expected GenericEffect restriction, got {:?}",
+                    clause.effect
+                );
+            };
+            assert_eq!(duration, Some(Duration::UntilEndOfTurn));
+            assert_eq!(static_abilities.len(), 1);
+            assert_eq!(static_abilities[0].mode, StaticMode::CantBecomeMonarch);
+            assert_eq!(static_abilities[0].affected, Some(TargetFilter::Controller));
+            assert_eq!(
+                static_abilities[0].modifications,
+                vec![ContinuousModification::AddStaticMode {
+                    mode: StaticMode::CantBecomeMonarch
+                }]
+            );
+        }
     }
 
     /// CR 701.32a + CR 904.9 + CR 608.2c + CR 611.2a: All in Good Time's

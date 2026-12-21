@@ -3500,6 +3500,7 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
             || starts_with_damage_clause(after_then_lower)
             || starts_amassed_army_subject_clause(after_then_lower)
             || starts_target_players_subject_clause(after_then_lower)
+            || starts_opponent_subject_clause(after_then_lower)
             || starts_up_to_n_target_clause(after_then_lower)
         {
             return Some((ClauseBoundary::Then, whitespace_len + "then ".len()));
@@ -4040,6 +4041,24 @@ fn starts_target_players_subject_clause(s: &str) -> bool {
     )
     .parse(s)
     .is_ok()
+}
+
+/// CR 608.2c: True when `s` opens with a singular opponent subject ("an
+/// opponent", "your opponent") followed by a conjugated instruction verb —
+/// "you draw three cards, then an opponent creates two Treasure tokens"
+/// (Ingenious Mastery). The opponent's instruction is the next one in the
+/// order written, so the ", then" before it is a clause boundary; without it
+/// the whole chain fails as one unparsed draw. The verb gate rejects relative
+/// clauses such as "an opponent controls".
+fn starts_opponent_subject_clause(s: &str) -> bool {
+    let Ok((predicate, _)) = alt((
+        tag::<_, _, OracleError<'_>>("an opponent "),
+        tag("your opponent "),
+    ))
+    .parse(s) else {
+        return false;
+    };
+    starts_clause_text_or_conjugated(predicate)
 }
 
 /// CR 613.1b + CR 110.2: True when `s` is a "<player-subject> gains control of …"
@@ -5183,6 +5202,31 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
         value(
             (),
             alt((tag("can't "), tag("can\u{2019}t "), tag("cannot "))),
+        ),
+    ))
+    // CR 608.2c: "they <player action>" — the plural pronoun naming the player
+    // the previous conjunct instructed is a subject + predicate, never a
+    // noun-phrase continuation. Ingenious Mastery: "then an opponent creates two
+    // Treasure tokens and they scry 2" — without the split the token clause
+    // swallows the scry and it is silently dropped, while ", then they scry 2"
+    // already splits and binds "they" to the same player. The verb set mirrors
+    // the imperative player actions above, limited to verbs whose plural form
+    // cannot open a continuous modification ("they gain/have/lose <keyword>" is
+    // `starts_they_continuous_clause_lower`).
+    .or(preceded(
+        tag::<_, _, OracleError<'_>>("they "),
+        value(
+            (),
+            alt((
+                tag("create "),
+                tag("discard "),
+                tag("draw "),
+                tag("mill "),
+                tag("sacrifice "),
+                tag("scry "),
+                tag("search "),
+                tag("surveil "),
+            )),
         ),
     ))
     // CR 109.3 + CR 201.4b + CR 608.2k: gendered pronouns ("he"/"she") used as an
@@ -8909,6 +8953,31 @@ pub(super) fn apply_clause_continuation(
                 *effect_enters_under = enters_under;
             }
         }
+        ContinuationAst::NextSpellRider { modifier } => {
+            // CR 601.2f + CR 608.2c: the rider modifies the spell the latest
+            // next-spell grant waits for, so it carries that grant's player and
+            // spell filter and is consumed by the same cast.
+            let Some((player, spell_filter)) =
+                defs.iter().rev().find_map(|def| match &*def.effect {
+                    Effect::GrantNextSpellAbility {
+                        player,
+                        spell_filter,
+                        ..
+                    } => Some((player.clone(), spell_filter.clone())),
+                    _ => None,
+                })
+            else {
+                return;
+            };
+            defs.push(AbilityDefinition::new(
+                kind,
+                Effect::GrantNextSpellAbility {
+                    modifier,
+                    player,
+                    spell_filter,
+                },
+            ));
+        }
         ContinuationAst::GrantExtraTurnAfterControlledTurn => {
             let Some(previous) = defs.last_mut() else {
                 return;
@@ -9847,6 +9916,7 @@ pub(super) fn continuation_absorbs_current(
         // `ChangeZoneAll`; lowering patches it or fails closed.
         ContinuationAst::ChangeZoneHostRestriction { .. } => true,
         ContinuationAst::GrantExtraTurnAfterControlledTurn => true,
+        ContinuationAst::NextSpellRider { .. } => true,
         ContinuationAst::RevealUntilKept { .. } => true,
         ContinuationAst::RevealUntilAllToZone { .. } => true,
         ContinuationAst::RevealUntilConditionalKept { .. } => true,
@@ -11772,6 +11842,23 @@ fn is_bare_revealed_this_way_choice(lower: &str) -> bool {
     .is_ok()
 }
 
+/// CR 601.2f + CR 608.2c: "That spell can't be countered." / "That creature
+/// enters with an additional +1/+1 counter on it." — an anaphoric sentence
+/// naming the spell of the preceding next-spell grant, read through the grant's
+/// own modifier grammar.
+pub(super) fn parse_next_spell_anaphoric_rider(
+    lower: &str,
+) -> Option<crate::types::game_state_kinds::NextSpellModifier> {
+    let (ability_text, _) = alt((
+        tag::<_, _, OracleError<'_>>("that spell "),
+        tag("that creature "),
+        tag("that permanent "),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    super::parse_next_spell_modifier(ability_text)
+}
+
 pub(super) fn parse_followup_continuation_ast(
     text: &str,
     previous_effect: &Effect,
@@ -12874,6 +12961,13 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 try_parse_choice_assignment_gains_control(&lower, choice_type) =>
         {
             Some(continuation)
+        }
+        // CR 601.2f + CR 608.2c: a further modification of the spell a "the
+        // next … spell" grant waits for (Savage Summoning).
+        Effect::GrantNextSpellAbility { .. }
+            if let Some(modifier) = parse_next_spell_anaphoric_rider(&lower) =>
+        {
+            Some(ContinuationAst::NextSpellRider { modifier })
         }
         Effect::ControlNextTurn { .. }
             if nom_primitives::scan_contains(&lower, "after that turn")
@@ -16177,6 +16271,28 @@ mod tests {
     fn conjugated_verb_sacrifices_splits_after_then() {
         let chunks = clause_texts("creates a token, then sacrifices a creature");
         assert_eq!(chunks, vec!["creates a token", "sacrifices a creature"]);
+    }
+
+    #[test]
+    fn then_opponent_subject_and_they_action_split() {
+        // CR 608.2c: Ingenious Mastery — the opponent's instruction and the
+        // pronoun's action are each the next instruction in the order written.
+        let chunks = clause_texts(
+            "you draw three cards, then an opponent creates two Treasure tokens and they scry 2",
+        );
+        assert_eq!(
+            chunks,
+            vec![
+                "you draw three cards",
+                "an opponent creates two Treasure tokens",
+                "they scry 2"
+            ]
+        );
+        // A relative clause after "an opponent" is not a clause start.
+        assert!(!starts_opponent_subject_clause("an opponent controls"));
+        assert!(starts_opponent_subject_clause(
+            "an opponent creates two treasure tokens"
+        ));
     }
 
     #[test]

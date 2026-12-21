@@ -143,9 +143,14 @@ expression: "&ir"
                   "fragment": "That spell can't be countered"
                 },
                 "disposition": {
-                  "Emit": {
-                    "followup": null,
-                    "intrinsic": null
+                  "Continue": {
+                    "continuation": {
+                      "NextSpellRider": {
+                        "modifier": {
+                          "type": "CantBeCountered"
+                        }
+                      }
+                    }
                   }
                 },
                 "parsed": {
@@ -213,9 +218,15 @@ expression: "&ir"
                   "fragment": "That creature enters with an additional +1/+1 counter on it"
                 },
                 "disposition": {
-                  "Emit": {
-                    "followup": null,
-                    "intrinsic": null
+                  "Continue": {
+                    "continuation": {
+                      "NextSpellRider": {
+                        "modifier": {
+                          "type": "EntersWithCounter",
+                          "counter_type": "P1P1"
+                        }
+                      }
+                    }
                   }
                 },
                 "parsed": {

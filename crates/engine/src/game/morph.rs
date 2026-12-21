@@ -1246,8 +1246,11 @@ pub fn turn_face_up(
     let ts = state.next_timestamp();
 
     // Restore original characteristics
+    let turn_number = state.turn_number;
     let obj = state.objects.get_mut(&object_id).unwrap();
     obj.face_down = false;
+    // CR 708.8: remembered for "that was turned face up this turn".
+    obj.turned_face_up_turn = Some(turn_number);
     apply_back_face_to_object(obj, back_face);
     obj.back_face = None;
     // Written after `apply_back_face_to_object` so the back-face application
@@ -1273,6 +1276,12 @@ pub fn turn_face_up(
         incarnation,
         zone: Some(Zone::Battlefield),
     });
+    // CR 116.2b + CR 702.37e: `player` turned this permanent face up this turn.
+    crate::game::effects::record_player_action_this_turn(
+        state,
+        player,
+        crate::types::events::PlayerActionKind::TurnFaceUp,
+    );
 
     Ok(())
 }

@@ -990,6 +990,15 @@ impl OracleDocBuilder {
         self.items.values().find(|i| i.id == id).map(|i| &i.node)
     }
 
+    /// Every emitted spell node, in Oracle source order (the order the
+    /// finished document, and so the card's ability list, holds them).
+    pub(crate) fn spell_nodes_in_source_order(&self) -> impl Iterator<Item = &OracleNodeIr> {
+        self.items
+            .values()
+            .filter(|item| self.spells_emitted.contains(&item.id))
+            .map(|item| &item.node)
+    }
+
     /// Peek the most-recently emitted spell item's stable document id. The same
     /// emission-order stack backs the node peek, so a cross-item relation can
     /// name the preceding spell without removing or re-emitting it.

@@ -7027,16 +7027,28 @@ pub(crate) fn parse_cast_this_way_enters_with_counter(lower: &str) -> Option<(Co
 /// "additional" form (Mikey & Don, Party Planners) is the same single counter,
 /// put on in addition to any others the permanent enters with.
 fn parse_enters_with_one_counter_on_it(rest: &str) -> Option<(CounterType, &str)> {
+    let (rest, counter_type) = preceded(
+        tag::<_, _, OracleError<'_>>(" "),
+        enters_with_one_counter_on_it,
+    )
+    .parse(rest)
+    .ok()?;
+    Some((counter_type, rest))
+}
+
+/// CR 614.1c + CR 122.6: "enters with a/an [additional] <counter> counter on
+/// it" — the single-counter entry predicate shared by the cast-this-way rider
+/// and the next-spell modifier.
+fn enters_with_one_counter_on_it(input: &str) -> OracleResult<'_, CounterType> {
     let (rest, (_, _, _, counter_type, _)) = (
-        tag::<_, _, OracleError<'_>>(" enters with "),
+        tag("enters with "),
         alt((tag("a "), tag("an "))),
         opt(tag("additional ")),
         nom_primitives::parse_counter_type_typed,
         tag(" counter on it"),
     )
-        .parse(rest)
-        .ok()?;
-    Some((counter_type, rest))
+        .parse(input)?;
+    Ok((rest, counter_type))
 }
 
 /// CR 614.1c + CR 122.6 + CR 608.2c: the entry-counter rider of a cast
@@ -8369,17 +8381,48 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
         (!filter_text.is_empty() && !matches!(filter, TargetFilter::Any)).then_some(filter);
     let spell_filter = compose_chosen_type_next_spell_filter(type_prefix, chosen_type_subject);
 
-    // Now parse the ability: "can't be countered", "has convoke", "can be cast as though it had flash"
+    let modifier = parse_next_spell_modifier(ability_text)?;
+    Some(parsed_clause(Effect::GrantNextSpellAbility {
+        modifier,
+        player: scope,
+        spell_filter,
+    }))
+}
+
+/// CR 614.1c + CR 122.6: the entry counter a sentence gives a next spell, in
+/// either voice the next-spell grammar reads — the grant itself ("The next
+/// creature spell you cast this turn enters with an additional +1/+1 counter on
+/// it") or its anaphoric follow-up ("That creature enters with an additional
+/// +1/+1 counter on it", Savage Summoning). Used by the swallow detector to tie
+/// a `NextSpellModifier::EntersWithCounter` carrier to its own sentence.
+pub(crate) fn parse_next_spell_entry_counter_sentence(lower: &str) -> Option<CounterType> {
+    let modifier = sequence::parse_next_spell_anaphoric_rider(lower).or_else(|| {
+        match try_parse_grant_next_spell_ability(TextPair::new(lower, lower))?.effect {
+            Effect::GrantNextSpellAbility { modifier, .. } => Some(modifier),
+            _ => None,
+        }
+    })?;
+    match modifier {
+        NextSpellModifier::EntersWithCounter { counter_type } => Some(counter_type),
+        NextSpellModifier::CantBeCountered
+        | NextSpellModifier::HasKeyword { .. }
+        | NextSpellModifier::CastAsThoughFlash
+        | NextSpellModifier::WithoutPayingManaCost => None,
+    }
+}
+
+/// CR 601.2f: the modification a "the next … spell" grant gives the spell —
+/// the predicate after the spell's subject ("can't be countered", "can be cast
+/// as though it had flash", "has convoke", …). Shared by the grant itself and by
+/// the anaphoric follow-up sentences that add more modifications to the same
+/// spell ("That spell can't be countered.", Savage Summoning).
+pub(crate) fn parse_next_spell_modifier(ability_text: &str) -> Option<NextSpellModifier> {
     // CR 601.2f: "can't be countered"
     if tag::<_, _, OracleError<'_>>("can't be countered")
         .parse(ability_text)
         .is_ok()
     {
-        return Some(parsed_clause(Effect::GrantNextSpellAbility {
-            modifier: NextSpellModifier::CantBeCountered,
-            player: scope,
-            spell_filter,
-        }));
+        return Some(NextSpellModifier::CantBeCountered);
     }
 
     // CR 601.2f: "can be cast as though it had flash"
@@ -8387,11 +8430,7 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
         .parse(ability_text)
         .is_ok()
     {
-        return Some(parsed_clause(Effect::GrantNextSpellAbility {
-            modifier: NextSpellModifier::CastAsThoughFlash,
-            player: scope,
-            spell_filter,
-        }));
+        return Some(NextSpellModifier::CastAsThoughFlash);
     }
 
     // CR 118.9a: "can be cast without paying its mana cost"
@@ -8399,11 +8438,17 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
         .parse(ability_text)
         .is_ok()
     {
-        return Some(parsed_clause(Effect::GrantNextSpellAbility {
-            modifier: NextSpellModifier::WithoutPayingManaCost,
-            player: scope,
-            spell_filter,
-        }));
+        return Some(NextSpellModifier::WithoutPayingManaCost);
+    }
+
+    // CR 614.1c + CR 122.6: "enters with an additional +1/+1 counter on it" —
+    // the permanent the spell becomes enters with that counter. The whole
+    // predicate must be read: a trailing rider declines the modifier.
+    if let Ok((_, counter_type)) =
+        all_consuming(terminated(enters_with_one_counter_on_it, opt(tag("."))))
+            .parse(ability_text.trim())
+    {
+        return Some(NextSpellModifier::EntersWithCounter { counter_type });
     }
 
     // CR 601.2f: "has [keyword]"
@@ -8424,11 +8469,7 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
             keyword_text.parse::<Keyword>().ok()
         };
         if let Some(kw) = keyword {
-            return Some(parsed_clause(Effect::GrantNextSpellAbility {
-                modifier: NextSpellModifier::HasKeyword { keyword: kw },
-                player: scope,
-                spell_filter,
-            }));
+            return Some(NextSpellModifier::HasKeyword { keyword: kw });
         }
     }
 
@@ -20465,9 +20506,12 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::ObjectColorCount { .. }
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::ControlledByEachPlayer { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
@@ -20499,6 +20543,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
@@ -30670,9 +30715,12 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::ObjectNameWordCount { .. }
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
+            | QuantityRef::KeywordMagnitude { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
+            | QuantityRef::CrewHistoryCount { .. }
+            | QuantityRef::Devoured { .. }
             | QuantityRef::PropertyAggregate(..)
             | QuantityRef::ControlledByEachPlayer { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -30712,6 +30760,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::LifeGainedThisTurn { .. }
             | QuantityRef::CardsDrawnThisTurn { .. }
             | QuantityRef::CardsDrawnLastTurn { .. }
+            | QuantityRef::TurnStartSnapshot { .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
             | QuantityRef::BattlefieldEntriesThisTurn { .. }
             | QuantityRef::LandsPlayedThisTurn { .. }
@@ -35316,6 +35365,7 @@ fn amount_reads_the_antecedent(amount: &QuantityExpr) -> bool {
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         | QuantityRef::CountersOn { scope, .. } => scope,
         _ => return false,
@@ -35436,6 +35486,7 @@ fn rebind_object_scope_ref(
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         | QuantityRef::CountersOn { scope, .. } => scope,
         _ => return,
@@ -36868,6 +36919,7 @@ fn single_declared_slot_filter(effect: &Effect) -> Result<Option<&TargetFilter>,
             | Effect::SetTapState { .. }
             | Effect::LoseLife { .. }
             | Effect::Pump { .. }
+            | Effect::PutCounter { .. }
     ) && !filter_names_target_player(filter);
     if plain_single_slot {
         Ok(Some(filter))
@@ -36985,6 +37037,31 @@ fn chain_declared_slot_registry(clauses: &[ClauseIr]) -> DeclaredSlotRegistry {
             sub = def.sub_ability.as_deref();
         }
         for (effect, multi, optional_targeting, timing) in nodes {
+            // CR 701.14a + CR 601.2c: a fight announces its declared fighters
+            // in order (`fight_declared_slot_filters`, the authority the cast
+            // pipeline's slot collection mirrors), one slot each.
+            if let Effect::Fight { subject, target } = effect {
+                let fighters: Vec<&TargetFilter> =
+                    crate::types::ability::fight_declared_slot_filters(subject, target).collect();
+                if fighters.is_empty() {
+                    continue;
+                }
+                if multi.is_some()
+                    || optional_targeting
+                    || timing == TargetChoiceTiming::Resolution
+                    || clause.condition.is_some()
+                {
+                    return DeclaredSlotRegistry::Indeterminate;
+                }
+                for filter in fighters {
+                    entries.push(DeclaredSlotEntry {
+                        index: next_index,
+                        filter: filter.clone(),
+                    });
+                    next_index = next_index.map(|index| index + 1);
+                }
+                continue;
+            }
             let filter = match single_declared_slot_filter(effect) {
                 Ok(Some(filter)) => filter,
                 Ok(None) => continue,
@@ -37019,6 +37096,109 @@ fn chain_declared_slot_registry(clauses: &[ClauseIr]) -> DeclaredSlotRegistry {
     DeclaredSlotRegistry::Known(entries)
 }
 
+/// CR 601.2c + CR 608.2c: the declared-slot registry of a card's EARLIER
+/// spell instructions, already lowered. The cast pipeline appends every
+/// later top-level spell instruction below the earlier ones
+/// (`casting::combined_spell_ability_def`), so the next instruction's chain
+/// numbers its slots after theirs (`ability_utils::declared_targets_in_chain`).
+/// Same counting rules as [`chain_declared_slot_registry`]: an else branch, a
+/// conditional or resolution-time announcement, or an unnumberable effect
+/// makes the registry `Indeterminate`; a variable count ends the numbered
+/// prefix.
+pub(crate) fn lowered_spell_declared_slot_registry(
+    spells: &[AbilityDefinition],
+) -> DeclaredSlotRegistry {
+    let mut entries = Vec::new();
+    let mut next_index = Some(0usize);
+    for spell in spells {
+        let mut node = Some(spell);
+        while let Some(def) = node {
+            if def.else_ability.is_some() {
+                return DeclaredSlotRegistry::Indeterminate;
+            }
+            let filters: Vec<&TargetFilter> = match &*def.effect {
+                Effect::Fight { subject, target } => {
+                    crate::types::ability::fight_declared_slot_filters(subject, target).collect()
+                }
+                effect => match single_declared_slot_filter(effect) {
+                    Ok(Some(filter)) => vec![filter],
+                    Ok(None) => Vec::new(),
+                    Err(()) => return DeclaredSlotRegistry::Indeterminate,
+                },
+            };
+            if !filters.is_empty() {
+                if def.target_choice_timing == TargetChoiceTiming::Resolution
+                    || def.condition.is_some()
+                    || (filters.len() > 1 && def.multi_target.is_some())
+                {
+                    return DeclaredSlotRegistry::Indeterminate;
+                }
+                let count = match &def.multi_target {
+                    None if !def.optional_targeting => Some(1),
+                    Some(spec) if !def.optional_targeting => fixed_slot_count(spec),
+                    _ => None,
+                };
+                for filter in filters {
+                    match count {
+                        Some(count) => {
+                            for _ in 0..count {
+                                entries.push(DeclaredSlotEntry {
+                                    index: next_index,
+                                    filter: filter.clone(),
+                                });
+                                next_index = next_index.map(|index| index + 1);
+                            }
+                        }
+                        None => {
+                            entries.push(DeclaredSlotEntry {
+                                index: None,
+                                filter: filter.clone(),
+                            });
+                            next_index = None;
+                        }
+                    }
+                }
+            }
+            node = def.sub_ability.as_deref();
+        }
+    }
+    DeclaredSlotRegistry::Known(entries)
+}
+
+/// CR 601.2c + CR 608.2c: a chain's registry seeded with the slots of the
+/// card's earlier spell instructions, numbering the chain's own slots after
+/// them. An `Indeterminate` side, or an unnumbered earlier slot, leaves the
+/// chain's own slots without an index.
+fn seeded_declared_slot_registry(
+    seed: Option<&DeclaredSlotRegistry>,
+    own: DeclaredSlotRegistry,
+) -> DeclaredSlotRegistry {
+    let Some(seed) = seed else {
+        return own;
+    };
+    let (DeclaredSlotRegistry::Known(seed), DeclaredSlotRegistry::Known(own)) = (seed, own) else {
+        return DeclaredSlotRegistry::Indeterminate;
+    };
+    if seed.is_empty() {
+        return DeclaredSlotRegistry::Known(own);
+    }
+    let offset = seed
+        .iter()
+        .all(|entry| entry.index.is_some())
+        .then_some(seed.len());
+    let mut entries = seed.clone();
+    entries.extend(own.into_iter().map(|entry| {
+        DeclaredSlotEntry {
+            index: entry
+                .index
+                .zip(offset)
+                .map(|(index, offset)| index + offset),
+            filter: entry.filter,
+        }
+    }));
+    DeclaredSlotRegistry::Known(entries)
+}
+
 /// CR 601.2c + CR 608.2c: resolve a demonstrative referent phrase ("that
 /// creature") at the start of `phrase_lower` to the declared slot it names, by
 /// a UNIQUE noun match over every announced slot of the earlier clauses
@@ -37026,7 +37206,7 @@ fn chain_declared_slot_registry(clauses: &[ClauseIr]) -> DeclaredSlotRegistry {
 /// unique match lies in the numbered prefix; zero or several matches, a match
 /// past the prefix, an `Indeterminate` registry, or a modal mode give `None`.
 /// Returns the slot and the unconsumed remainder of `phrase_lower`.
-pub(super) fn resolve_declared_slot_anaphor<'a>(
+pub(crate) fn resolve_declared_slot_anaphor<'a>(
     phrase_lower: &'a str,
     ctx: &ParseContext,
 ) -> Option<(usize, &'a str)> {
@@ -37934,7 +38114,7 @@ fn absorbed_rider_reads_announced_slot(clause: &ClauseIr) -> bool {
 /// the selection filter of a choice into a tracked set (the Aura tail of "Tap
 /// target creature. Destroy up to two Auras attached to that creature."), and the
 /// target of a target-bound replacement (the die-exile rider).
-fn effect_slot_filters(effect: &Effect) -> impl Iterator<Item = &TargetFilter> {
+pub(crate) fn effect_slot_filters(effect: &Effect) -> impl Iterator<Item = &TargetFilter> {
     let own_slot_filter = match effect {
         Effect::ChooseObjectsIntoTrackedSet { filter, .. } => Some(filter),
         // The die-exile rider ("If that creature would die this turn, exile it
@@ -41756,6 +41936,7 @@ pub(super) fn rebind_target_subject_object_scope(expr: &mut QuantityExpr) {
                     letters: _,
                 }
                 | QuantityRef::ObjectTypelineComponentCount { scope }
+                | QuantityRef::KeywordMagnitude { scope, .. }
                 | QuantityRef::ManaSymbolsInManaCost { scope, .. }
                 | QuantityRef::CountersOn { scope, .. } => scope,
                 _ => return,
@@ -41802,6 +41983,7 @@ fn rebind_anaphoric_ref(qty: &mut QuantityRef, target: ObjectScope) {
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         | QuantityRef::CountersOn { scope, .. } => scope,
         _ => return,
@@ -54708,6 +54890,29 @@ fn try_parse_repeat_until_stop_conditions(
     lower: &str,
 ) -> Option<crate::types::ability::RepeatContinuation> {
     let trimmed = lower.trim().trim_end_matches('.');
+    // CR 608.2c: "Repeat this process until no one puts a card onto the
+    // battlefield" (Eureka, Hypergenesis) — the round of "each player may put
+    // … onto the battlefield" is followed again while any player put a card
+    // onto the battlefield this round, read from the round's zone-change
+    // ledger.
+    if (
+        tag::<_, _, OracleError<'_>>("repeat this process until no one puts "),
+        alt((tag("a card"), tag("a permanent card"))),
+        tag(" onto the battlefield"),
+        eof,
+    )
+        .parse(trimmed)
+        .is_ok()
+    {
+        return Some(crate::types::ability::RepeatContinuation::WhileCondition {
+            condition: Box::new(AbilityCondition::ZoneChangedThisWay {
+                filter: TargetFilter::Any,
+                destination: Some(Zone::Battlefield),
+                arrival_controller: None,
+            }),
+            max_iterations: None,
+        });
+    }
     let (rest, first) = preceded(
         tag("repeat this process until "),
         parse_repeat_stop_predicate,
@@ -59049,6 +59254,9 @@ fn parse_effect_chain_ir_body(
     let outer_prior_object_target = ctx.prior_trigger_body_object_target;
     let outer_declared_object_target = ctx.chain_declared_object_target.take();
     let outer_declared_slots = std::mem::take(&mut ctx.chain_declared_slots);
+    // CR 601.2c + CR 608.2c: only the spell line's own chain reads the slots
+    // of the card's earlier spell instructions; a nested chain sees `None`.
+    let spell_line_slot_seed = ctx.spell_line_slot_seed.take();
     // CR 608.2c + CR 601.2c: the enclosing chunk's plural-demonstrative antecedent;
     // a nested chain takes it while its own builder is empty, restored after the loop.
     let outer_plural_demonstrative = ctx.plural_demonstrative_object_ref.take();
@@ -59085,7 +59293,10 @@ fn parse_effect_chain_ir_body(
         // pushed so far, so none of the body's early `continue` paths can leave
         // a stale antecedent for the next chunk.
         ctx.chain_declared_object_target = chain_declared_object_target(builder.clauses()).cloned();
-        ctx.chain_declared_slots = chain_declared_slot_registry(builder.clauses());
+        ctx.chain_declared_slots = seeded_declared_slot_registry(
+            spell_line_slot_seed.as_ref(),
+            chain_declared_slot_registry(builder.clauses()),
+        );
         if ctx.departure_subject_noun.is_some() {
             ctx.prior_trigger_body_object_target = if outer_prior_object_target
                 == PriorTriggerBodyTargets::ObjectTargetDeclared
@@ -62369,8 +62580,11 @@ fn parse_effect_chain_ir_body(
                 Some(BareCardAggregateBinding::AbilityTargets)
             }
             Some(BareCardAggregatePublisher::EventFallbackBarrier)
-            | Some(BareCardAggregatePublisher::TerminalUnsupported)
-            | None => None,
+            | Some(BareCardAggregatePublisher::TerminalUnsupported) => None,
+            // Fork (MagicFinder) — CR 603.2c + CR 608.2c: with no earlier
+            // publisher in the chain, a batched card-move trigger's "those
+            // cards" names its triggering batch.
+            None => ctx.trigger_batch_card_aggregate,
         };
         // CR 608.2c + CR 400.7: mirrors `nearest_bare_card_publisher` above —
         // the nearest already-parsed Dig split, feeding
@@ -62772,6 +62986,7 @@ fn parse_effect_chain_ir_body(
             // handoff so delayed source-zone gates use their scoped bridge.
             trigger_condition_scope: ctx.trigger_condition_scope,
             bare_card_aggregate_source,
+            trigger_batch_card_aggregate: ctx.trigger_batch_card_aggregate,
             nearest_dig_rest_zone,
             // CR 608.2c + CR 122.1: a bare counter anaphor in this chunk's body
             // ("remove those counters") names the counter kind its own condition
