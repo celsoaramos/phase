@@ -230,6 +230,8 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::UnlockDoor => silent(match_unlock_door),
         TriggerMode::FullyUnlock => silent(match_fully_unlock),
         TriggerMode::TakesInitiative => silent(match_takes_initiative),
+        // CR 702.174c: "Whenever [a player] give[s] a gift".
+        TriggerMode::GiveGift => silent(match_give_gift),
         // CR 702.110a + CR 702.110b: the exploiting creature may sacrifice itself.
         TriggerMode::Exploited => fires(match_exploited),
         TriggerMode::BecomeRenowned => silent(match_become_renowned),
@@ -290,7 +292,6 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         | TriggerMode::ClaimPrize
         | TriggerMode::Devoured
         | TriggerMode::Forage
-        | TriggerMode::GiveGift
         | TriggerMode::Mentored
         | TriggerMode::Proliferate
         | TriggerMode::SeekAll
@@ -660,7 +661,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
         TriggerMode::ClaimPrize,
         TriggerMode::Devoured,
         TriggerMode::Forage,
-        TriggerMode::GiveGift,
+        // TriggerMode::GiveGift — moved to real matcher below
         TriggerMode::Mentored,
         // TriggerMode::Mutates — moved to real matcher below
         TriggerMode::SeekAll,
@@ -677,6 +678,10 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     for mode in unimplemented_modes {
         r.insert(mode, match_unimplemented);
     }
+
+    // CR 702.174c: a player gives a gift as a gift-promised spell or gift
+    // trigger they control resolves.
+    r.insert(TriggerMode::GiveGift, match_give_gift);
 
     // CR 702.100a: Evolve — fires when a creature the trigger controller
     // controls enters the battlefield. build_evolve_trigger sets
@@ -1532,6 +1537,7 @@ fn count_matching_trigger_event_subjects(
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::AttractionsRolledToVisit { .. }
         | GameEvent::AttractionVisited { .. }
@@ -6548,6 +6554,20 @@ pub(super) fn match_takes_initiative(
     state: &GameState,
 ) -> bool {
     if let GameEvent::InitiativeTaken { player_id } = event {
+        valid_player_matches(trigger, state, *player_id, source_context)
+    } else {
+        false
+    }
+}
+
+/// CR 702.174c: Matches when the trigger's player scope gave a gift.
+pub(super) fn match_give_gift(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    if let GameEvent::GiftGiven { player_id } = event {
         valid_player_matches(trigger, state, *player_id, source_context)
     } else {
         false

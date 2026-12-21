@@ -46,6 +46,11 @@ pub fn resolve(
     if !promised {
         return Ok(());
     }
+    // CR 702.174c: the gift is given as this gift-promised spell or gift trigger
+    // resolves, whether or not its recipient is still in the game.
+    events.push(GameEvent::GiftGiven {
+        player_id: ability.controller,
+    });
 
     // CR 702.174a/e: Deliver to the opponent chosen when the gift cost was paid.
     // Prefer the cast-time SpellContext latch, then the finalize stamp on the

@@ -6779,6 +6779,7 @@ pub(crate) fn is_entry_event_of(event: &GameEvent, source_id: ObjectId) -> bool 
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -6952,6 +6953,7 @@ fn parked_event_holds(parked: &GameEvent, event: &GameEvent) -> bool {
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -7401,6 +7403,7 @@ fn parked_entry_is_of_incarnation(event: &GameEvent, entrant: ObjectIncarnationR
             | GameEvent::SchemeSetInMotion { .. }
             | GameEvent::SchemeAbandoned { .. }
             | GameEvent::InitiativeTaken { .. }
+            | GameEvent::GiftGiven { .. }
             | GameEvent::AttractionOpened { .. }
             | GameEvent::ContraptionAssembled { .. }
             | GameEvent::StickerPlaced { .. }
@@ -7888,6 +7891,7 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
             | GameEvent::SchemeSetInMotion { .. }
             | GameEvent::SchemeAbandoned { .. }
             | GameEvent::InitiativeTaken { .. }
+            | GameEvent::GiftGiven { .. }
             | GameEvent::AttractionOpened { .. }
             | GameEvent::ContraptionAssembled { .. }
             | GameEvent::StickerPlaced { .. }
@@ -8055,6 +8059,7 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }

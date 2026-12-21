@@ -123713,3 +123713,33 @@ fn announced_target_delayed_death_trigger_targets_then_watches() {
     assert_eq!(valkyrie.abilities.len(), 1, "{:#?}", valkyrie.abilities);
     assert_targets_then_watches(&valkyrie.abilities[0], true);
 }
+
+/// CR 702.174c: "Whenever you give a gift" is the gift trigger scoped to the
+/// controller; "a player gives a gift" opens it to every player.
+#[test]
+fn give_gift_trigger_scopes_its_player() {
+    use crate::types::triggers::TriggerMode;
+    for (text, scope) in [
+        (
+            "Whenever you give a gift, draw a card.",
+            TargetFilter::Controller,
+        ),
+        (
+            "Whenever a player gives a gift, draw a card.",
+            TargetFilter::Player,
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, "Jolly Gerbils", &[], &["Creature".into()], &[]);
+        assert_eq!(parsed.triggers.len(), 1, "{text}: {:#?}", parsed.triggers);
+        let trigger = &parsed.triggers[0];
+        assert_eq!(trigger.mode, TriggerMode::GiveGift, "{text}");
+        assert_eq!(trigger.valid_target, Some(scope), "{text}");
+        assert!(
+            matches!(
+                trigger.execute.as_deref().map(|def| def.effect.as_ref()),
+                Some(Effect::Draw { .. })
+            ),
+            "{text}: {trigger:#?}"
+        );
+    }
+}

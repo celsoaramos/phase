@@ -523,6 +523,7 @@ fn importance(event: &GameEvent) -> LogImportance {
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -563,7 +564,8 @@ fn tone(event: &GameEvent) -> LogTone {
         | GameEvent::CityBlessingGained { .. }
         | GameEvent::EnduringStoryGained { .. }
         | GameEvent::MonarchChanged { .. }
-        | GameEvent::InitiativeTaken { .. } => LogTone::Positive,
+        | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. } => LogTone::Positive,
         GameEvent::DamageDealt { .. }
         | GameEvent::DamagePrevented { .. }
         | GameEvent::CreatureDestroyed { .. }
@@ -1142,6 +1144,7 @@ fn categorize(event: &GameEvent) -> LogCategory {
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -2343,6 +2346,7 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             vec![text("Abandoned scheme: "), card_seg(state, *scheme_id)]
         }
         GameEvent::InitiativeTaken { .. } => vec![text("Initiative taken")],
+        GameEvent::GiftGiven { .. } => vec![text("Gift given")],
         GameEvent::AttractionOpened { object_id, .. } => {
             vec![text("Opened Attraction "), card_seg(state, *object_id)]
         }

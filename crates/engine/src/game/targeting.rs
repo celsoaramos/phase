@@ -4433,6 +4433,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }

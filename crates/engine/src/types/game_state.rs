@@ -49496,6 +49496,7 @@ impl GameState {
                 | GameEvent::SchemeSetInMotion { .. }
                 | GameEvent::SchemeAbandoned { .. }
                 | GameEvent::InitiativeTaken { .. }
+                | GameEvent::GiftGiven { .. }
                 | GameEvent::AttractionOpened { .. }
                 | GameEvent::ContraptionAssembled { .. }
                 | GameEvent::StickerPlaced { .. }
@@ -49884,6 +49885,7 @@ impl GameState {
                 | GameEvent::SchemeSetInMotion { .. }
                 | GameEvent::SchemeAbandoned { .. }
                 | GameEvent::InitiativeTaken { .. }
+                | GameEvent::GiftGiven { .. }
                 | GameEvent::AttractionOpened { .. }
                 | GameEvent::ContraptionAssembled { .. }
                 | GameEvent::StickerPlaced { .. }
@@ -50070,6 +50072,7 @@ impl GameState {
                 | GameEvent::SchemeSetInMotion { .. }
                 | GameEvent::SchemeAbandoned { .. }
                 | GameEvent::InitiativeTaken { .. }
+                | GameEvent::GiftGiven { .. }
                 | GameEvent::AttractionOpened { .. }
                 | GameEvent::ContraptionAssembled { .. }
                 | GameEvent::StickerPlaced { .. }

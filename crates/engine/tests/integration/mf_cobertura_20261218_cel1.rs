@@ -15784,6 +15784,70 @@ fn graceful_reprieve_ignores_another_creature_dying() {
     assert_eq!(graceful_reprieve(P0, false), (Zone::Graveyard, P0));
 }
 
+const JOLLY_GERBILS: &str = "Whenever you give a gift, draw a card.";
+
+/// A Gift a card instant used as the gift vehicle.
+const GIFT_INSTANT: &str = "Gift a card (You may promise an opponent a gift as you cast this spell. If you do, they draw a card before its other effects.)\nYou gain 2 life.";
+
+/// P0 controls Jolly Gerbils and casts the gift instant, promising the gift
+/// (`promise`) or not. Returns (P0's hand size change, P1's hand size change, P0's
+/// life change), the cast instant included in P0's change.
+fn jolly_gerbils(promise: bool) -> (i64, i64, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Jolly Gerbils", 2, 3, JOLLY_GERBILS);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Presente", true, GIFT_INSTANT)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    let before = (
+        hand_size(&runner, P0) as i64,
+        hand_size(&runner, P1) as i64,
+        life(&runner, P0),
+    );
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..80 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                index: usize::from(!promise),
+            },
+            WaitingFor::ChooseGiftRecipient { candidates, .. } => GameAction::ChooseGiftRecipient {
+                opponent: candidates[0],
+            },
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                GameAction::PassPriority
+            }
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        hand_size(&runner, P0) as i64 - before.0,
+        hand_size(&runner, P1) as i64 - before.1,
+        life(&runner, P0) - before.2,
+    )
+}
+
+/// CR 702.174c: a gift-promised instant P0 controls resolving is P0 giving a gift,
+/// so Jolly Gerbils draws (the instant left the hand: net 0), and P1 draws the gift.
+#[test]
+fn jolly_gerbils_draws_when_you_give_a_gift() {
+    assert_eq!(jolly_gerbils(true), (0, 1, 2));
+}
+
+/// Controle: without the promise no gift is given and Gerbils doesn't draw.
+#[test]
+fn jolly_gerbils_does_not_draw_without_the_promise() {
+    assert_eq!(jolly_gerbils(false), (-1, 0, 2));
+}
+
 const ADARKAR_VALKYRIE: &str = "Flying, vigilance\n{T}: When target creature other than this creature dies this turn, return that card to the battlefield under your control.";
 
 /// P0 activates Adarkar Valkyrie aimed at P1's 2/2, then destroys it. Returns (the

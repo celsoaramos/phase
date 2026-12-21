@@ -2513,6 +2513,12 @@ pub enum GameEvent {
     InitiativeTaken {
         player_id: PlayerId,
     },
+    /// CR 702.174c: A player gave a gift — a gift-promised instant or sorcery they
+    /// control resolved, or the gift triggered ability of a permanent they control
+    /// resolved.
+    GiftGiven {
+        player_id: PlayerId,
+    },
     /// CR 701.51c: An Attraction was opened onto the battlefield.
     AttractionOpened {
         player_id: PlayerId,

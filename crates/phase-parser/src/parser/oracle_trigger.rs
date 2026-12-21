@@ -25056,6 +25056,19 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((TriggerMode::TakesInitiative, def));
     }
 
+    // CR 702.174c: "Whenever you give a gift" / "Whenever a player gives a gift"
+    // — fires as a gift-promised instant or sorcery that player controls resolves
+    // or as the gift triggered ability of a permanent they control resolves.
+    if let Some((valid_target, after)) = parse_give_gift_trigger(lower) {
+        if !after.trim().is_empty() {
+            return None;
+        }
+        let mut def = make_base();
+        def.mode = TriggerMode::GiveGift;
+        def.valid_target = valid_target;
+        return Some((TriggerMode::GiveGift, def));
+    }
+
     // CR 309.4c + CR 701.49: "Whenever you venture into the dungeon" — fires each
     // time the controller's venture marker enters a dungeon room.
     if let Some(after) = parse_venture_into_dungeon_trigger(lower) {
@@ -30314,6 +30327,33 @@ fn parse_takes_initiative_trigger(lower: &str) -> Option<(Option<TargetFilter>, 
     .parse(after_prefix)
     .ok()?;
     Some((valid_target, after_initiative))
+}
+
+/// CR 702.174c: Parse "when/whenever you give a gift" and "… a player gives a
+/// gift". The subject scopes whose gift fires the trigger.
+fn parse_give_gift_trigger(lower: &str) -> Option<(Option<TargetFilter>, &str)> {
+    let (after_prefix, _) = alt((
+        tag::<_, _, OracleError<'_>>("whenever "),
+        tag::<_, _, OracleError<'_>>("when "),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (after_subject, valid_target) = alt((
+        value(
+            Some(TargetFilter::Controller),
+            tag::<_, _, OracleError<'_>>("you give "),
+        ),
+        value(
+            Some(TargetFilter::Player),
+            tag::<_, _, OracleError<'_>>("a player gives "),
+        ),
+    ))
+    .parse(after_prefix)
+    .ok()?;
+    let (after_gift, _) = tag::<_, _, OracleError<'_>>("a gift")
+        .parse(after_subject)
+        .ok()?;
+    Some((valid_target, after_gift))
 }
 
 /// CR 309.4c + CR 701.49: Parse "when/whenever you venture into the dungeon"

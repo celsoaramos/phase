@@ -26443,6 +26443,7 @@ fn settle_discard_result(state: &mut GameState, source: ObjectId, events: &[Game
             | GameEvent::SchemeSetInMotion { .. }
             | GameEvent::SchemeAbandoned { .. }
             | GameEvent::InitiativeTaken { .. }
+            | GameEvent::GiftGiven { .. }
             | GameEvent::AttractionOpened { .. }
             | GameEvent::ContraptionAssembled { .. }
             | GameEvent::StickerPlaced { .. }
