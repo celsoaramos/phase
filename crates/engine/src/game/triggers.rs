@@ -20939,6 +20939,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
+        | QuantityRef::ControllerEnergy
         | QuantityRef::BendTypesThisTurn
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber

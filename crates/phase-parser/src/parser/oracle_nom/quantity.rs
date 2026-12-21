@@ -1279,6 +1279,22 @@ pub(crate) fn parse_paid_energy_this_way_ref(input: &str) -> OracleResult<'_, Qu
     .parse(input)
 }
 
+/// CR 107.14 + CR 122.1: "the amount of {E} you have" — the energy counters the
+/// controller has right now ("where X is the amount of {E} you have", Razorfield
+/// Ripper). `tag_no_case` accepts the symbol printed (`{E}`) or lowered (`{e}`).
+fn parse_energy_you_have_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::ControllerEnergy,
+        (
+            opt(tag("the ")),
+            tag("amount of "),
+            tag_no_case("{e}"),
+            tag(" you have"),
+        ),
+    )
+    .parse(input)
+}
+
 /// CR 706.2 + CR 706.4 + CR 706.6: a die roll's result read by the instruction
 /// that rolled it: "the result" of one die, or "the total of those results" of
 /// several (the surviving dice's aggregate). Both read the event-context amount,
@@ -1496,6 +1512,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             parse_life_paid_as_entered_ref,
             parse_noted_number_ref,
             parse_paid_energy_this_way_ref,
+            parse_energy_you_have_ref,
             parse_intensity_ref,
             // CR 120.10: must precede the generic damage/number arms so the
             // "excess" channel wins over a plain damage reading.
