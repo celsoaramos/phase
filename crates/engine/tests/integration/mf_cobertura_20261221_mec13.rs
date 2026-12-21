@@ -227,3 +227,32 @@ fn smelting_vat_keeps_artifacts_within_the_sacrificed_value() {
 fn smelting_vat_refuses_a_pair_over_the_budget() {
     assert_eq!(smelting_vat_keep(&["two a", "two b"]), (false, vec![]));
 }
+
+const EARTHSHAPE: &str = "Earthbend 3. Then each creature you control with power less than or equal to that land's power gains hexproof and indestructible until end of turn. You gain hexproof until end of turn.";
+
+/// P0 casts Earthshape on a Forest with a 2/2 and a 5/5 on the battlefield.
+/// Returns which of (land, 2/2, 5/5) are indestructible afterward.
+fn earthshape_indestructible() -> [bool; 3] {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let land = sc.add_land(P0, "Forest").id();
+    let small = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let big = sc.add_creature(P0, "Craw Wurm", 5, 5).id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Earthshape", true, EARTHSHAPE)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    runner.cast(spell).target_object(land).resolve();
+    let state = runner.state();
+    [land, small, big].map(|id| state.objects[&id].has_keyword(&Keyword::Indestructible))
+}
+
+/// CR 611.2c: the earthbent land is a 3/3, so it and the 2/2 (power ≤ 3) gain
+/// indestructible; control: the 5/5 does not.
+#[test]
+fn earthshape_protects_creatures_up_to_the_lands_power() {
+    assert_eq!(earthshape_indestructible(), [true, true, false]);
+}
