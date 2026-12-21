@@ -8777,9 +8777,18 @@ fn graveyard_land_play_grants(
             source_ids.push(source.source_id);
         }
     }
+    // CR 601.3 + CR 404.1: an `AnyGraveyard` grant ("play lands … from other
+    // players' graveyards", Shaman's Trance) also reaches lands in graveyards
+    // `player` does not read; `admits_card` still applies each grant's pool, so an
+    // own-graveyard grant never admits them.
+    let mut candidate_lands: Vec<ObjectId> =
+        state.graveyard_of(player_data.id).iter().copied().collect();
+    if sources.iter().any(|source| !source.pool.is_own_graveyard()) {
+        candidate_lands.extend(non_owner_graveyard_ids(state, player));
+    }
     let mut grants = Vec::new();
     for source_id in source_ids {
-        for &land in state.graveyard_of(player_data.id) {
+        for &land in &candidate_lands {
             // CR 305.1: only lands can be "played" (non-land cards are cast).
             if !state.objects.get(&land).is_some_and(|obj| {
                 obj.card_types
