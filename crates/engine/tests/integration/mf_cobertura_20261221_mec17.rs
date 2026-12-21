@@ -299,3 +299,62 @@ fn serra_the_benevolent_emblem_floors_life_at_one() {
     // Control: with no creature the emblem does nothing; 3 - 5 = -2.
     assert_eq!(serra_the_benevolent(false), -2);
 }
+
+const KARN_LIVING_LEGACY: &str = "[+1]: Create a tapped Powerstone token. (It's an artifact with \"{T}: Add {C}. This mana can't be spent to cast a nonartifact spell.\")\n[−1]: Pay any amount of mana. Look at that many cards from the top of your library, then put one of those cards into your hand and the rest on the bottom of your library in a random order.\n[−7]: You get an emblem with \"Tap an untapped artifact you control: This emblem deals 1 damage to any target.\"";
+
+/// P0 (Karn at 7, an untapped artifact) uses the −7, then activates the emblem
+/// at P1's 1/1. Returns where the 1/1 ended and whether the artifact is tapped.
+fn karn_living_legacy() -> (Zone, bool) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let karn = sc
+        .add_planeswalker_from_oracle(P0, "Karn, Living Legacy", "Karn", 7, KARN_LIVING_LEGACY)
+        .id();
+    let relic = sc.add_artifact_from_oracle(P0, "Relic", "").id();
+    let goblin = sc.add_creature(P1, "Goblin", 1, 1).id();
+    let mut runner = sc.build();
+    activate(&mut runner, karn, 2);
+    let emblem = p0_emblem(&runner);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: emblem,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("the emblem's ability is activated");
+    settle(&mut runner, &[TargetRef::Object(goblin)]);
+    let state = runner.state();
+    (state.objects[&goblin].zone, state.objects[&relic].tapped)
+}
+
+/// CR 113.3b + CR 114.4: Karn, Living Legacy's −7 emblem is an activated
+/// ability: tapping an untapped artifact deals 1 damage to any target.
+#[test]
+fn karn_living_legacy_emblem_taps_an_artifact_to_ping() {
+    assert_eq!(karn_living_legacy(), (Zone::Graveyard, true));
+}
+
+/// Control: with no untapped artifact the emblem's cost can't be paid.
+#[test]
+fn karn_living_legacy_emblem_needs_an_untapped_artifact() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let karn = sc
+        .add_planeswalker_from_oracle(P0, "Karn, Living Legacy", "Karn", 7, KARN_LIVING_LEGACY)
+        .id();
+    let goblin = sc.add_creature(P1, "Goblin", 1, 1).id();
+    let mut runner = sc.build();
+    activate(&mut runner, karn, 2);
+    let emblem = p0_emblem(&runner);
+    let activated = runner.act(GameAction::ActivateAbility {
+        source_id: emblem,
+        ability_index: 0,
+        payment_mode: Default::default(),
+    });
+    assert!(activated.is_err(), "no artifact to tap: {activated:?}");
+    assert_eq!(runner.state().objects[&goblin].zone, Zone::Battlefield);
+}
