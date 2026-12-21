@@ -267,3 +267,35 @@ fn ajani_steadfast_emblem_prevents_all_but_one() {
     // Control: no emblem, the full 5 damage.
     assert_eq!(ajani_steadfast(false), 15);
 }
+
+const SERRA_THE_BENEVOLENT: &str = "[+2]: Creatures you control with flying get +1/+1 until end of turn.\n[−3]: Create a 4/4 white Angel creature token with flying and vigilance.\n[−6]: You get an emblem with \"If you control a creature, damage that would reduce your life total to less than 1 reduces it to 1 instead.\"";
+
+/// P0 at 3 life (with Serra at 6 and, when `creature`, a creature) uses the −6
+/// and burns itself for 5. Returns P0's life.
+fn serra_the_benevolent(creature: bool) -> i32 {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let serra = sc
+        .add_planeswalker_from_oracle(P0, "Serra the Benevolent", "Serra", 6, SERRA_THE_BENEVOLENT)
+        .id();
+    if creature {
+        sc.add_creature(P0, "Squire", 1, 1);
+    }
+    let burn = p0_burns_itself(&mut sc, 5);
+    let mut runner = sc.build();
+    runner.state_mut().players[P0.0 as usize].life = 3;
+    activate(&mut runner, serra, 2);
+    cast_at(&mut runner, burn, &[TargetRef::Player(P0)]);
+    runner.state().players[P0.0 as usize].life
+}
+
+/// CR 614.1 + CR 114.4: Serra the Benevolent's −6 emblem: while P0 controls a
+/// creature, damage that would take P0 below 1 leaves it at 1.
+#[test]
+fn serra_the_benevolent_emblem_floors_life_at_one() {
+    assert_eq!(serra_the_benevolent(true), 1);
+    // Control: with no creature the emblem does nothing; 3 - 5 = -2.
+    assert_eq!(serra_the_benevolent(false), -2);
+}
