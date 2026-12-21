@@ -38041,7 +38041,7 @@ fn absorbed_rider_reads_announced_slot(clause: &ClauseIr) -> bool {
 /// the selection filter of a choice into a tracked set (the Aura tail of "Tap
 /// target creature. Destroy up to two Auras attached to that creature."), and the
 /// target of a target-bound replacement (the die-exile rider).
-fn effect_slot_filters(effect: &Effect) -> impl Iterator<Item = &TargetFilter> {
+pub(crate) fn effect_slot_filters(effect: &Effect) -> impl Iterator<Item = &TargetFilter> {
     let own_slot_filter = match effect {
         Effect::ChooseObjectsIntoTrackedSet { filter, .. } => Some(filter),
         // The die-exile rider ("If that creature would die this turn, exile it

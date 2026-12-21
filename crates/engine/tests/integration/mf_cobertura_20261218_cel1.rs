@@ -14201,3 +14201,118 @@ fn kaust_draws_when_a_creature_turned_face_up_deals_combat_damage() {
 fn kaust_ignores_a_creature_that_stayed_face_down() {
     assert_eq!(kaust_eyes_of_the_glade(false), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Hateful Eidolon / Stone Haven Outfitter — "Whenever an enchanted creature
+// dies, draw a card for each Aura you controlled that was attached to it." /
+// "Whenever an equipped creature you control dies, draw a card."
+// (CR 603.10a + CR 603.6e)
+// ---------------------------------------------------------------------------
+
+const HATEFUL_EIDOLON: &str = "Lifelink\nWhenever an enchanted creature dies, draw a card for each Aura you controlled that was attached to it.";
+const STONE_HAVEN_OUTFITTER: &str = "Equipped creatures you control get +1/+1.\nWhenever an equipped creature you control dies, draw a card.";
+
+/// Conjura (de graça) "Destroy target creature." de P0 mirando `victim` e
+/// devolve quantos cards P0 comprou na resolução.
+fn destroy_and_count_draws(
+    mut s: GameScenario,
+    victim: impl FnOnce(&mut GameScenario) -> ObjectId,
+    setup: impl FnOnce(&mut GameRunner, ObjectId),
+) -> usize {
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let victim = victim(&mut s);
+    let kill = s
+        .add_spell_to_hand(P0, "Destruir", false)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let mut runner = s.build();
+    setup(&mut runner, victim);
+    flush_layers(&mut runner);
+    let before = runner.state().players[0].library.len();
+    runner.cast(kill).target_object(victim).resolve();
+    resolve_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&victim].zone,
+        Zone::Graveyard,
+        "a criatura morreu"
+    );
+    before - runner.state().players[0].library.len()
+}
+
+/// P0 tem Hateful Eidolon; um 2/2 de P0 leva `mine` Auras de P0 e `theirs`
+/// Auras de P1 e morre. Devolve quantos cards P0 comprou.
+fn hateful_eidolon(mine: usize, theirs: usize) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Hateful Eidolon", 3, 2, HATEFUL_EIDOLON);
+    let mut auras = Vec::new();
+    for i in 0..mine + theirs {
+        let owner = if i < mine { P0 } else { P1 };
+        auras.push(
+            s.add_enchantment_from_oracle(owner, &format!("Aura {i}"), "Enchant creature")
+                .with_subtypes(vec!["Aura"])
+                .id(),
+        );
+    }
+    destroy_and_count_draws(
+        s,
+        |s| s.add_creature(P0, "Hospedeiro", 2, 2).id(),
+        move |runner, host| {
+            for aura in auras {
+                engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+            }
+        },
+    )
+}
+
+/// CR 603.10a + CR 603.6e: a criatura morreu com duas Auras de P0 e uma de P1:
+/// P0 compra duas.
+#[test]
+fn hateful_eidolon_draws_for_each_of_your_auras_on_the_dead_creature() {
+    assert_eq!(hateful_eidolon(2, 1), 2);
+}
+
+/// Controle: sem Aura, a criatura que morre não é encantada e nada dispara.
+#[test]
+fn hateful_eidolon_ignores_an_unenchanted_creature() {
+    assert_eq!(hateful_eidolon(0, 0), 0);
+}
+
+/// P0 tem Stone Haven Outfitter; morre um 2/2 de `host_owner` que tem (se
+/// `equipped`) um Equipamento do mesmo jogador. Devolve quantos cards P0
+/// comprou.
+fn stone_haven_outfitter(host_owner: PlayerId, equipped: bool) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Stone Haven Outfitter", 2, 2, STONE_HAVEN_OUTFITTER);
+    let gear = equipped.then(|| {
+        s.add_artifact_from_oracle(host_owner, "Espada", "Equip {1}")
+            .with_subtypes(vec!["Equipment"])
+            .id()
+    });
+    destroy_and_count_draws(
+        s,
+        |s| s.add_creature(host_owner, "Portador", 2, 2).id(),
+        move |runner, host| {
+            if let Some(gear) = gear {
+                engine::game::effects::attach::attach_to(runner.state_mut(), gear, host);
+            }
+        },
+    )
+}
+
+/// CR 603.10a: a criatura equipada de P0 morre e P0 compra um card.
+#[test]
+fn stone_haven_outfitter_draws_when_your_equipped_creature_dies() {
+    assert_eq!(stone_haven_outfitter(P0, true), 1);
+}
+
+/// Controle: sem Equipamento, ou sendo a criatura de P1, nada dispara.
+#[test]
+fn stone_haven_outfitter_ignores_unequipped_and_opponent_creatures() {
+    assert_eq!(stone_haven_outfitter(P0, false), 0);
+    assert_eq!(stone_haven_outfitter(P1, true), 0);
+}

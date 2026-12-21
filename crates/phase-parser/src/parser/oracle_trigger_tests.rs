@@ -52974,3 +52974,32 @@ fn crewed_by_exactly_n_creatures_hoists_to_event_amount_check() {
         "the grant must parse: {body:?}"
     );
 }
+
+/// CR 603.10a + CR 704.5n: an "equipped/enchanted creature dies" trigger whose
+/// body never reads the attachment relation (Hateful Eidolon, Stone Haven
+/// Outfitter) is parsed through; one whose body reads the live relation to the
+/// departed creature (Rhuk, Hexgold Nabber) stays an honest gap.
+#[test]
+fn departure_attachment_trigger_gates_only_bodies_reading_the_live_relation() {
+    for line in [
+        "Whenever an enchanted creature dies, draw a card for each Aura you controlled that was attached to it.",
+        "Whenever an equipped creature you control dies, draw a card.",
+    ] {
+        let def = parse_trigger_line(line, "Test Card");
+        assert_eq!(def.mode, TriggerMode::ChangesZone, "{line}");
+        let execute = def.execute.as_deref().expect("execute");
+        assert!(
+            !matches!(execute.effect.as_ref(), Effect::Unimplemented { .. }),
+            "{line}: {:?}",
+            execute.effect
+        );
+    }
+    let rhuk = parse_trigger_line(
+        "Whenever an equipped creature you control other than Rhuk dies, you may attach all Equipment attached to that creature to Rhuk.",
+        "Rhuk, Hexgold Nabber",
+    );
+    assert!(matches!(
+        rhuk.execute.as_deref().map(|e| e.effect.as_ref()),
+        Some(Effect::Unimplemented { name, .. }) if name == "departure_attachment_relation"
+    ));
+}

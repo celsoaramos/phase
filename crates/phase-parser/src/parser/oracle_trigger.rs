@@ -3180,6 +3180,32 @@ fn trigger_depends_on_departure_attachment_relation(def: &TriggerDefinition) -> 
             .is_some_and(filter_uses_departure_attachment_prop)
 }
 
+/// CR 603.10a: whether any instruction of the chain reads objects through an
+/// attachment relation (`FilterProp::AttachedTo`), which for a departed object
+/// no longer exists on the battlefield.
+fn chain_reads_live_attachment_relation(ability: &AbilityDefinition) -> bool {
+    std::iter::successors(Some(ability), |node| node.sub_ability.as_deref()).any(|node| {
+        // The attachment operand of an attach instruction is read through a
+        // filter of its own, beside the effect's slot filters.
+        let attachment = match node.effect.as_ref() {
+            Effect::Attach { attachment, .. } => Some(attachment),
+            _ => None,
+        };
+        super::oracle_effect::effect_slot_filters(&node.effect)
+            .chain(attachment)
+            .any(|filter| {
+                crate::types::ability::filter_grammar_any(filter, &|grammar| {
+                    matches!(
+                        grammar,
+                        crate::types::ability::FilterGrammarNode::Prop(
+                            FilterProp::AttachedTo { .. }
+                        )
+                    )
+                })
+            })
+    })
+}
+
 fn filter_uses_departure_attachment_prop(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Typed(typed) => typed.properties.iter().any(|prop| match prop {
@@ -3818,13 +3844,20 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     if let Some(ability) = execute.as_deref_mut() {
         ability.illegal_targets_disposition = modifiers.illegal_targets_disposition;
     }
-    // CR 603.10a: a leaves-the-battlefield trigger whose subject filter needs the
-    // departure attachment relation ("whenever an equipped/enchanted creature
-    // dies") is not supported end to end — the record captures the relation, but
-    // the death trigger does not queue it, so the instruction would silently do
-    // nothing. Mark the clause with the generic unsupported effect (never a
-    // card-name special case) so coverage reports the honest gap.
-    if trigger_depends_on_departure_attachment_relation(&def) {
+    // CR 603.10a + CR 704.5n: a leaves-the-battlefield trigger whose subject
+    // filter needs the departure attachment relation ("whenever an
+    // equipped/enchanted creature dies") matches on the departure record's
+    // attachment snapshot, so a body that never reads that relation ("draw a
+    // card", or a count over the snapshot) is supported. A body that reads the
+    // live relation to the departed object ("attach all Equipment attached to
+    // that creature") would find nothing — the SBAs have already unattached
+    // those permanents — so it is marked with the generic unsupported effect
+    // (never a card-name special case) and coverage reports the honest gap.
+    if trigger_depends_on_departure_attachment_relation(&def)
+        && execute
+            .as_deref()
+            .is_some_and(chain_reads_live_attachment_relation)
+    {
         execute = Some(Box::new(AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::unimplemented(
