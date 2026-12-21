@@ -541,6 +541,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
+        | QuantityRef::ControllerEnergy
         | QuantityRef::BendTypesThisTurn
         | QuantityRef::TurnsTaken
         | QuantityRef::ChosenNumber
