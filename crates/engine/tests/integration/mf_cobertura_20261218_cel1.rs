@@ -14688,3 +14688,51 @@ fn shamans_trance_does_not_open_the_casters_own_graveyard() {
     assert!(!try_play_land(&mut runner, foreign_land));
     assert!(!try_cast(&mut runner, foreign_spell));
 }
+
+// ---------------------------------------------------------------------------
+// Circle of the Moon Druid — "Bear Form — During your turn, this creature is a
+// Bear with base power and toughness 4/2. (It loses all other creature types.)"
+// ---------------------------------------------------------------------------
+
+const CIRCLE_OF_THE_MOON_DRUID: &str = "Bear Form — During your turn, this creature is a Bear with base power and toughness 4/2. (It loses all other creature types.)";
+
+/// O Druida (2/4 Human Elf Druid) controlado por `controller`, no turno de P0.
+/// Devolve (poder, resistência, subtipos).
+fn circle_of_the_moon_druid(controller: PlayerId) -> (i32, i32, Vec<String>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let druid = s
+        .add_creature(controller, "Circle of the Moon Druid", 2, 4)
+        .with_subtypes(vec!["Human", "Elf", "Druid"])
+        .from_oracle_text(CIRCLE_OF_THE_MOON_DRUID)
+        .id();
+    let mut runner = s.build();
+    // O catálogo de tipos de criatura vem do banco de cartas em jogo real.
+    runner.state_mut().all_creature_types =
+        ["Human", "Elf", "Druid", "Bear"].map(String::from).to_vec();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let o = &runner.state().objects[&druid];
+    (
+        o.power.unwrap_or(0),
+        o.toughness.unwrap_or(0),
+        o.card_types.subtypes.clone(),
+    )
+}
+
+/// CR 205.1a + CR 613.4b: no turno do controlador o Druida é um Urso 4/2, sem
+/// os outros tipos de criatura.
+#[test]
+fn circle_of_the_moon_druid_is_a_4_2_bear_during_its_controllers_turn() {
+    assert_eq!(
+        circle_of_the_moon_druid(P0),
+        (4, 2, vec!["Bear".to_string()])
+    );
+}
+
+/// Controle: no turno do oponente o Druida segue 2/4 Human Elf Druid.
+#[test]
+fn circle_of_the_moon_druid_keeps_its_own_form_on_an_opponents_turn() {
+    let (power, toughness, subtypes) = circle_of_the_moon_druid(P1);
+    assert_eq!((power, toughness), (2, 4));
+    assert_eq!(subtypes, vec!["Human", "Elf", "Druid"]);
+}

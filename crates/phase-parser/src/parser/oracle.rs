@@ -11178,6 +11178,35 @@ fn parse_normalized_oracle_ir(
             i += 1;
             continue;
         }
+        // Fork (MagicFinder) — CR 207.2c + CR 207.2d: the same leftover static
+        // behind an ability or flavor word ("Bear Form — During your turn, ~ is a
+        // Bear …", Circle of the Moon Druid). The label has no rules meaning, so
+        // the body is tried exactly as the unlabeled line above.
+        if let Some((aw_name, effect_text)) =
+            strip_ability_word_with_name(&line).or_else(|| strip_flavor_word_with_name(&line))
+        {
+            let static_body = normalize_self_refs_for_static(&effect_text, card_name);
+            let mut defs = parse_static_line_with_graveyard_keyword_continuation(
+                &static_body,
+                Some(raw_line),
+                Some(card_name),
+            );
+            if !defs.is_empty() {
+                let aw_condition = ability_word_to_condition(&aw_name);
+                for def in &mut defs {
+                    if def.condition.is_none() {
+                        def.condition = aw_condition.clone();
+                    }
+                    def.description = Some(line.to_string());
+                }
+                for __item in defs {
+                    emitter
+                        .static_ir_at(item_line, StaticIr::from_definition(&static_body, __item));
+                }
+                i += 1;
+                continue;
+            }
+        }
 
         // Priority 14a: the dispatcher parses once and retains successful spell IR.
         // Priority 15: its exact unsupported payload reaches final lowering unchanged.

@@ -1924,7 +1924,15 @@ pub(crate) fn parse_pronoun_becomes_type_static(
         body_text,
         &mut ParseContext::default(),
     ) {
-        super::oracle_effect::animation::animation_modifications(&spec)
+        // CR 205.1a + CR 205.1b: a granted subtype replaces the object's subtypes
+        // of that set ("~ is a Bear …", Circle of the Moon Druid) unless the text
+        // retains them ("in addition to its other types", "still a …").
+        let retains_prior_types = nom_primitives::scan_contains(body.lower, "in addition to")
+            || nom_primitives::scan_contains(body.lower, "still a");
+        super::oracle_effect::animation::animation_modifications_with_replacement(
+            &spec,
+            retains_prior_types,
+        )
     } else if conjunct_modifications.is_some() {
         // A conjunct WAS peeled but the spec parser cannot claim the animation
         // half. The legacy fallback below is not an alternative here: it reads
