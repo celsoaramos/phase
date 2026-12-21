@@ -15484,6 +15484,82 @@ fn nissa_steward_zero_leaves_a_creature_above_her_loyalty_in_the_library() {
     );
 }
 
+/// Activates Nissa's [−6] (6 loyalty) aimed at two tapped lands P0 controls; a third
+/// land stays untargeted. Returns, for each land: (untapped, creature, land, P/T,
+/// flying and haste).
+fn nissa_minus_six() -> Vec<(bool, bool, bool, (i32, i32), bool)> {
+    use engine::types::ability::{AbilityCost, TargetRef};
+    use engine::types::card_type::CoreType;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let nissa = s
+        .add_planeswalker_from_oracle(P0, "Nissa, Steward of Elements", "Nissa", 6, NISSA_STEWARD)
+        .as_planeswalker_with_loyalty("Nissa", 6)
+        .id();
+    let lands: Vec<ObjectId> = ["Floresta", "Ilha", "Planície"]
+        .iter()
+        .map(|name| s.add_land(P0, name).id())
+        .collect();
+    let mut runner = s.build();
+    for land in &lands {
+        runner.state_mut().objects.get_mut(land).unwrap().tapped = true;
+    }
+    let index = runner.state().objects[&nissa]
+        .abilities
+        .iter()
+        .position(|a| matches!(a.cost, Some(AbilityCost::Loyalty { amount: -6 })))
+        .expect("[−6]");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: nissa,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o [−6]");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(lands[0]), TargetRef::Object(lands[1])],
+            })
+            .expect("escolhe os dois terrenos");
+    }
+    drive_preferring(&mut runner, lands[0]);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let st = runner.state();
+    lands
+        .iter()
+        .map(|land| {
+            let obj = &st.objects[land];
+            (
+                !obj.tapped,
+                obj.card_types.core_types.contains(&CoreType::Creature),
+                obj.card_types.core_types.contains(&CoreType::Land),
+                (obj.power.unwrap_or(0), obj.toughness.unwrap_or(0)),
+                obj.has_keyword(&Keyword::Flying) && obj.has_keyword(&Keyword::Haste),
+            )
+        })
+        .collect()
+}
+
+/// CR 205.1b + CR 613.1d: "They become 5/5 Elemental creatures … They're still
+/// lands" lands on the two target lands, which keep the land type; the third land,
+/// not targeted, is untouched.
+#[test]
+fn nissa_steward_minus_six_animates_the_two_target_lands_that_stay_lands() {
+    assert_eq!(
+        nissa_minus_six(),
+        vec![
+            (true, true, true, (5, 5), true),
+            (true, true, true, (5, 5), true),
+            (false, false, true, (0, 0), false),
+        ]
+    );
+}
+
 const RAMPAGING_GEODERM: &str = "Trample, haste\nWhenever you attack, target attacking creature gets +1/+1 until end of turn. If it's attacking a battle, put a +1/+1 counter on it instead.";
 
 /// Rampaging Geoderm (3/3) attacks P1 or a Siege that P1 protects. Returns (its

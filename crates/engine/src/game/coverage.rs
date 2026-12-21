@@ -32597,25 +32597,33 @@ mod swallow_provenance_tests {
         }
     }
 
-    /// The production parser flags Cut Short's destroy line (line 1) under
-    /// `Duration_ThisTurn`, in a unit that also absorbs the Convoke line (line 0)
-    /// and whose display text is cut inside the Convoke reminder. The report must
-    /// name the destroy clause, not the supported Convoke keyword.
+    /// Cut Short's destroy line now reads whole ("target planeswalker that was
+    /// activated this turn or tapped creature"), so the production parser no
+    /// longer flags it. The refinement is checked against the warning older
+    /// exports carry: it flags line 1 under `Duration_ThisTurn`, in a unit that
+    /// also absorbs the Convoke line (line 0) and whose display text is cut
+    /// inside the Convoke reminder. The report must name the destroy clause, not
+    /// the supported Convoke keyword.
     #[test]
     fn cut_short_reports_the_destroy_clause_not_convoke() {
-        let face = parsed_face("Cut Short", "Instant", &["Instant"], CUT_SHORT);
-        let warning = face
-            .parse_warnings
-            .iter()
-            .find(|warning| {
-                matches!(
-                    warning,
-                    OracleDiagnostic::SwallowedClause { detector, .. }
-                        if detector == "Duration_ThisTurn"
-                )
-            })
-            .expect("the production parser flags Cut Short's destroy clause");
-        assert_eq!(warning.line_index(), 1, "the flagged item is on line 1");
+        let mut face = parsed_face("Cut Short", "Instant", &["Instant"], CUT_SHORT);
+        assert!(
+            !face.parse_warnings.iter().any(|warning| matches!(
+                warning,
+                OracleDiagnostic::SwallowedClause { detector, .. }
+                    if detector == "Duration_ThisTurn"
+            )),
+            "the destroy line parses whole: {:#?}",
+            face.parse_warnings
+        );
+        face.parse_warnings.push(OracleDiagnostic::SwallowedClause {
+            detector: "Duration_ThisTurn".to_string(),
+            description: "Convoke (Your creatures can help cast this spell. Each creature you tap while casting this spell pays for {1} or one mana of that creature's".to_string(),
+            line_index: 1,
+            unit_span: Some(OracleSourceSpan::exact(0, 1, 0, 225, 0)),
+            items: Vec::new(),
+            gap: None,
+        });
         let mut details = vec![swallow_gap("Duration_ThisTurn")];
         refine_swallow_text(&face, &mut details);
         assert_eq!(details[0].source_text.as_deref(), Some(DESTROY));
