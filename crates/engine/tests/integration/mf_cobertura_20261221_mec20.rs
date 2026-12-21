@@ -276,3 +276,41 @@ fn unprevented_attack_deals_full_damage() {
     attack_with(&mut runner, &[two, three, four]);
     assert_eq!(life(&runner, P1), 11);
 }
+
+// ---------------------------------------------------------------------------
+// Terrifying Presence — "Prevent all combat damage that would be dealt by
+// creatures other than target creature this turn."
+// ---------------------------------------------------------------------------
+
+const TERRIFYING_PRESENCE: &str =
+    "Prevent all combat damage that would be dealt by creatures other than target creature this turn.";
+
+#[test]
+fn terrifying_presence_plays() {
+    let PreventBoard {
+        mut runner,
+        spell,
+        attackers: [two, three, four],
+        pinger,
+    } = prevent_board("Terrifying Presence", TERRIFYING_PRESENCE, free());
+    // CR 115.1a: the target is the one creature left out of the prevention.
+    cast_at(&mut runner, spell, &objects(&[four]), 0);
+    // CR 615.1a: noncombat damage from the other creatures still happens.
+    ping_p1(&mut runner, pinger);
+    assert_eq!(life(&runner, P1), 19, "noncombat damage is not prevented");
+    attack_with(&mut runner, &[two, three, four]);
+    assert_eq!(life(&runner, P1), 15, "only the chosen 4/4 connects");
+}
+
+#[test]
+fn terrifying_presence_spares_whichever_creature_is_chosen() {
+    let PreventBoard {
+        mut runner,
+        spell,
+        attackers: [two, three, four],
+        ..
+    } = prevent_board("Terrifying Presence", TERRIFYING_PRESENCE, free());
+    cast_at(&mut runner, spell, &objects(&[two]), 0);
+    attack_with(&mut runner, &[two, three, four]);
+    assert_eq!(life(&runner, P1), 18, "only the chosen 2/2 connects");
+}

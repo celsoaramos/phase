@@ -101850,6 +101850,45 @@ fn counted_source_prevention_declares_every_source_on_a_target_head() {
     );
 }
 
+/// CR 115.1a + CR 615.1a: "dealt by ⟨sources⟩ other than target ⟨object⟩"
+/// declares the excluded object on a `TargetOnly` head; the shield's source
+/// filter is the source set minus that object.
+#[test]
+fn excluded_target_source_prevention_subtracts_the_declared_object() {
+    let def = parse_effect_chain(
+        "Prevent all combat damage that would be dealt by creatures other than target creature this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::TargetOnly { target: TargetFilter::Typed(tf) }
+            if tf.type_filters == vec![TypeFilter::Creature]),
+        "expected a creature target head, got {:#?}",
+        def.effect
+    );
+    assert_eq!(def.multi_target, None);
+    let sub = def
+        .sub_ability
+        .as_deref()
+        .expect("the shield follows the head");
+    let Effect::PreventDamage {
+        scope: PreventionScope::CombatDamage,
+        damage_source_filter: Some(TargetFilter::And { filters }),
+        ..
+    } = &*sub.effect
+    else {
+        panic!("expected a combat source shield, got {:#?}", sub.effect);
+    };
+    assert!(
+        matches!(
+            filters.as_slice(),
+            [TargetFilter::Typed(tf), TargetFilter::Not { filter }]
+                if tf.type_filters == vec![TypeFilter::Creature]
+                    && **filter == TargetFilter::ParentTarget
+        ),
+        "expected creatures minus the declared object, got {filters:#?}"
+    );
+}
+
 /// CR 615 + CR 609.7: through the full spell-line router, the "dealt by target
 /// creature" line stays a spell ability with its source-scoped shield. It must
 /// not fall through to the replacement priority, which reads it as a blanket

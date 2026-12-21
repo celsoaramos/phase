@@ -13411,6 +13411,80 @@ pub(super) fn try_parse_counted_source_prevent(text: &str) -> Option<ParsedEffec
     Some(clause)
 }
 
+/// CR 115.1a + CR 609.7a + CR 615.1a: "prevent all [combat] damage that would be
+/// dealt by ⟨sources⟩ other than target ⟨object⟩ [this turn]" (Terrifying
+/// Presence). The target is an exclusion from the source set, not a source or a
+/// recipient, so it is declared on a `TargetOnly` head and the shield reads
+/// "⟨sources⟩ and not that object" — the excluded object is pinned by
+/// `ParentTarget` while the source set is checked as damage is dealt.
+#[inline(never)]
+pub(super) fn try_parse_excluded_target_source_prevent(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    let (rest, _) = tag::<_, _, OracleError<'_>>("prevent ")
+        .parse(lower.as_str())
+        .ok()?;
+    let (_, after_by) = split_once_on_lower(text, &lower, " dealt by ")?;
+    let after_by_lower = after_by.to_lowercase();
+    let (sources, excluded) = split_once_on_lower(after_by, &after_by_lower, " other than ")?;
+    let excluded_lower = excluded.to_lowercase();
+    let (descriptor_lower, _) = tag::<_, _, OracleError<'_>>("target ")
+        .parse(excluded_lower.as_str())
+        .ok()?;
+    let (excluded_filter, remainder) =
+        parse_target(&excluded[excluded.len() - descriptor_lower.len()..]);
+    // CR 615.1a: only the "this turn" window may follow the excluded object.
+    all_consuming((
+        multispace0::<_, OracleError<'_>>,
+        opt(tag("this turn")),
+        opt(tag(".")),
+    ))
+    .parse(remainder.to_lowercase().as_str())
+    .ok()?;
+    if matches!(excluded_filter, TargetFilter::Any) {
+        return None;
+    }
+    let source_filter = crate::parser::oracle_replacement::parse_damage_source_subject_filter(
+        sources.to_lowercase().trim(),
+    )?;
+    let scope = if nom_primitives::scan_contains(rest, "combat damage") {
+        PreventionScope::CombatDamage
+    } else {
+        PreventionScope::AllDamage
+    };
+    let prevention_duration =
+        nom_primitives::scan_preceded(rest, parse_duration).map(|(_, d, _)| d);
+    let Some((amount, amount_dynamic)) = super::imperative::parse_prevention_amount(rest) else {
+        return Some(parsed_clause(Effect::unimplemented(
+            super::imperative::PREVENT_UNCONSUMED_QUANTITY_GAP,
+            text,
+        )));
+    };
+    let prevent = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::PreventDamage {
+            amount,
+            amount_dynamic,
+            target: TargetFilter::Any,
+            recipient_scope: EffectScope::Single,
+            scope,
+            damage_source_filter: Some(TargetFilter::And {
+                filters: vec![
+                    source_filter,
+                    TargetFilter::Not {
+                        filter: Box::new(TargetFilter::ParentTarget),
+                    },
+                ],
+            }),
+            prevention_duration,
+        },
+    );
+    let mut clause = parsed_clause(Effect::TargetOnly {
+        target: excluded_filter,
+    });
+    clause.sub_ability = Some(Box::new(prevent));
+    Some(clause)
+}
+
 /// CR 601.2c + CR 115.3: the announced count in front of a declared target
 /// article — bounded ("one or two"), exact ("two", "X") or optional ("up to N",
 /// "any number of"). The remainder starts at the article, original case kept;
