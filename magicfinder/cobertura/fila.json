@@ -1564,10 +1564,10 @@
   },
   {
    "carta": "Lumbering Megasloth",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 201,
-   "motivo": "\"for each counter among players and permanents\": não há quantidade que some marcadores de todos os tipos nos jogadores (a energia fica fora de PlayerCounter)",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"for each counter among players and permanents\" soma todos os marcadores de jogadores (energia e veneno inclusive) e de permanentes (teste: 9 marcadores baixam {10}{G}{G} para {1}{G}{G} e ela é conjurada e entra virada; sem os dois de energia o custo passa da reserva).",
+   "branch": "card/mf-cobertura-20261221-jog1"
   },
   {
    "carta": "Hierophant Bio-Titan",
@@ -1580,8 +1580,8 @@
    "carta": "Obsidian Charmaw",
    "estado": "bloqueada",
    "grupo": 203,
-   "motivo": "\"for each land your opponents control that could produce {C}\": não há filtro de terreno pelo tipo de mana que poderia produzir",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"for each land your opponents control that could produce {C}\": falta um filtro \"poderia produzir <mana>\" (CR 106.7); o cálculo existe em game/could_produce.rs, mas o filtro novo precisa de leitura própria em cada avaliador de filtro (registros de mágica, contagem por população, mudança de zona).",
+   "branch": "card/mf-cobertura-20261221-jog1"
   },
   {
    "carta": "Nahiri's Wrath",
@@ -1592,10 +1592,10 @@
   },
   {
    "carta": "Angrath, Minotaur Pirate",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 205,
-   "motivo": "'damage to that player equal to their total power' (poder total das criaturas destruídas por essa habilidade) não tem referência.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "no −11, \"that player\" é o oponente alvo e \"their total power\" soma o poder das criaturas que a habilidade destruiu (teste: destruir um 3/3 e um 2/2 causa 5 ao oponente e a criatura do controlador fica; sem criaturas não há dano).",
+   "branch": "card/mf-cobertura-20261221-jog1"
   },
   {
    "carta": "Mana Clash",
@@ -1906,10 +1906,10 @@
   },
   {
    "carta": "Rith, the Awakener",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 251,
-   "motivo": "\"for each permanent of that color\": a cor escolhida no meio da habilidade não fica gravada para a contagem",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a cor escolhida fica gravada e \"for each permanent of that color\" conta os permanentes dessa cor (teste: pagar {2}{G} e escolher verde com três permanentes verdes cria 3 Saprolings; escolher vermelho cria 2; recusar o pagamento não cria nenhum).",
+   "branch": "card/mf-cobertura-20261221-jog1"
   },
   {
    "carta": "Disa the Restless",
@@ -2666,8 +2666,8 @@
    "carta": "Brightflame",
    "estado": "bloqueada",
    "grupo": 371,
-   "motivo": "dano X ao alvo e às criaturas da mesma cor com \"You gain life equal to the damage dealt this way\": o ganho de vida teria de somar o dano das duas partes",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o leque de dano do Radiance só aceita valor fixo; com X, o \"You gain life equal to the damage dealt this way\" teria de somar o dano ao alvo (DealDamage) e às outras criaturas da mesma cor (DamageAll), e o motor só guarda a quantidade do último efeito.",
+   "branch": "card/mf-cobertura-20261221-jog1"
   },
   {
    "carta": "Lily Bowen, Raging Grandma",
@@ -4468,9 +4468,9 @@
   },
   {
    "carta": "Anowon, the Ruin Thief",
-   "estado": "bloqueada",
-   "motivo": "\"mills a card for each 1 damage dealt to them\" (quantidade sem leitor) e \"If the player mills at least one creature card this way\" (condição sobre as cartas moídas, engolida)",
-   "branch": "card/mf-cobertura-20261218-16"
+   "estado": "corrigida",
+   "motivo": "\"mills a card for each 1 damage dealt to them\" lê o dano do gatilho, e \"If the player mills at least one creature card this way\" vira a condição da compra (teste: 4 de dano de dois Ladinos moem 4 cartas e, com uma criatura entre elas, o controlador compra 1; sem criatura moída não compra).",
+   "branch": "card/mf-cobertura-20261221-jog1"
   },
   {
    "carta": "Battle at the Helvault",
@@ -6155,7 +6155,8 @@
    "carta": "Isildur's Fateful Strike",
    "estado": "bloqueada",
    "grupo": 47,
-   "motivo": "\"exile cards from their hand equal to the difference\": a contagem do exílio da mão é `multi_target` fixo e o placeholder da diferença só é religado dentro de efeitos; e \"its controller has more than four cards in hand\" não vira QuantityCheck."
+   "motivo": "faltam três peças: o predicado de mão não tem \"more than N cards in hand\"; a condição \"If its controller has …\" numa frase depois da instrução com alvo não é ligada ao controlador desse alvo; e \"exile cards from their hand equal to <quantidade>\" não define a contagem do exílio (só número fixo vira multi_target), então \"the difference\" não tem onde se ligar.",
+   "branch": "card/mf-cobertura-20261221-jog1"
   },
   {
    "carta": "Flood of Tears",
@@ -6243,9 +6244,10 @@
   },
   {
    "carta": "Razorfield Ripper",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 168,
-   "motivo": "\"where X is the amount of {E} you have\": não existe QuantityRef de energia atual do jogador (PlayerCounterKind não tem Energy)."
+   "motivo": "\"where X is the amount of {E} you have\" lê a energia atual do jogador (teste: com dois {E}, o ataque dá o terceiro e o Ripper fica 6/6 e causa 6; sem energia guardada fica 4/4 e causa 4).",
+   "branch": "card/mf-cobertura-20261221-jog1"
   },
   {
    "carta": "Chandra, Fire of Kaladesh",
