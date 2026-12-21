@@ -31,6 +31,29 @@ fn resolve_and_prune_stack_spell_legs(
         .collect()
 }
 
+/// CR 609.7a + CR 115.1a + CR 109.4: whether a damage-source filter reads an
+/// object or player chosen for the spell or ability — the chosen source itself
+/// (`ParentTargetSlot`, `ParentTarget`, a tracked set), an object excluded from
+/// the sources, or the player whose permanents are the sources. Such a shield
+/// is source-scoped: the chosen targets must not host it as recipients.
+fn source_filter_reads_declared_choice(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::ParentTarget
+        | TargetFilter::ParentTargetSlot { .. }
+        | TargetFilter::TrackedSet { .. }
+        | TargetFilter::TrackedSetFiltered { .. } => true,
+        TargetFilter::Typed(tf) => matches!(
+            tf.controller,
+            Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)
+        ),
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            filters.iter().any(source_filter_reads_declared_choice)
+        }
+        TargetFilter::Not { filter } => source_filter_reads_declared_choice(filter),
+        _ => false,
+    }
+}
+
 /// CR 614.1a: Resolve a damage source filter, replacing dynamic references
 /// (e.g., `IsChosenColor`, `ParentTargetSlot`) with concrete values from the
 /// source object's state and the ability's chosen targets.
@@ -435,20 +458,14 @@ pub fn resolve(
     // inherited targets and wrongly hosted the shield ON the untapped
     // creature with a forced `valid_card: SelfRef` — recipient-scoping a
     // shield that was supposed to be source-scoped only.
-    let source_scoped_prevent = matches!(
-        &effect_source_filter,
-        Some(TargetFilter::And { filters })
-            if filters
-                .iter()
-                .any(|f| matches!(f, TargetFilter::ParentTargetSlot { .. }))
-    ) || matches!(
-        &effect_source_filter,
-        Some(
-            TargetFilter::ParentTarget
-                | TargetFilter::TrackedSet { .. }
-                | TargetFilter::TrackedSetFiltered { .. }
-        )
-    );
+    //
+    // CR 115.1a + CR 109.4: the same holds when the chosen object or player only
+    // shapes the source set — an exclusion ("creatures other than target
+    // creature", Terrifying Presence) or the sources' controller ("creatures
+    // target opponent controls", Encircling Fissure).
+    let source_scoped_prevent = effect_source_filter
+        .as_ref()
+        .is_some_and(source_filter_reads_declared_choice);
 
     // CR 615.7 + CR 107.3a + CR 602.2b + CR 107.3i: the shield size is the
     // announced value of X, snapshotted at effect resolution. `chosen_x` is the
