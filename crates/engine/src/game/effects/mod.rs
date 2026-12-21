@@ -10601,6 +10601,7 @@ fn declined_search_quantity_ref_dependency(
         | QuantityRef::ObjectColorCount { scope }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             !information
                 && matches!(
@@ -16401,6 +16402,7 @@ fn quantity_ref_references_demonstrative(qty: &QuantityRef) -> bool {
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => scope,
         _ => return false,
     };

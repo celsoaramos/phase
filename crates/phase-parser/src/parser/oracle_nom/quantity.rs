@@ -53,7 +53,7 @@ use crate::types::ability::{
 };
 use crate::types::card_type::SubtypeSet;
 use crate::types::counter::{CounterMatch, CounterType};
-use crate::types::keywords::Keyword;
+use crate::types::keywords::{Keyword, MagnitudeKeyword};
 use crate::types::mana::ManaColor;
 use crate::types::player::PlayerCounterKind;
 use crate::types::text_grammar::parse_article_number;
@@ -1500,6 +1500,9 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // CR 120.10: must precede the generic damage/number arms so the
             // "excess" channel wins over a plain damage reading.
             parse_excess_damage_ref,
+            // CR 702.45a + CR 702.164a: "its total toxic value" (Goliath
+            // Hatchery) — the summed magnitude of a numbered keyword.
+            parse_total_keyword_value_ref,
         )),
         // CR 701.22a: must precede the generic `parse_the_number_of` so the
         // scry-context "number of cards looked at …" reading wins over a
@@ -7731,7 +7734,10 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
             parse_color_of_object_for_each,
             parse_object_colors_for_each,
             parse_object_name_word_count_for_each,
-            parse_object_typeline_component_count_for_each,
+            alt((
+                parse_object_typeline_component_count_for_each,
+                parse_keyword_magnitude_for_each,
+            )),
             // CR 700.5: the Chroma permanents tail ("… in the mana costs of
             // permanents you control") is devotion; it shares the "<color> mana
             // symbol[s] in " prefix with the per-object arm and goes first as the
@@ -8527,6 +8533,40 @@ fn parse_object_typeline_component_count_for_each(input: &str) -> OracleResult<'
     let (rest, scope) = parse_object_typeline_scope(rest)?;
     let (rest, _) = tag(" has").parse(rest)?;
     Ok((rest, QuantityRef::ObjectTypelineComponentCount { scope }))
+}
+
+/// CR 702.45a + CR 702.164a: the numbered keywords whose N values a quantity
+/// sums ("bushido", "toxic").
+fn parse_magnitude_keyword(input: &str) -> OracleResult<'_, MagnitudeKeyword> {
+    alt((
+        value(MagnitudeKeyword::Bushido, tag("bushido")),
+        value(MagnitudeKeyword::Toxic, tag("toxic")),
+    ))
+    .parse(input)
+}
+
+/// CR 702.45a: "point[s] of <keyword> <object> has" — one per point of N
+/// across the object's instances of the keyword ("+1/+1 for each point of
+/// bushido it has", Takeno, Samurai General).
+fn parse_keyword_magnitude_for_each(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = alt((tag("points"), tag("point"))).parse(input)?;
+    let (rest, _) = tag(" of ").parse(rest)?;
+    let (rest, keyword) = parse_magnitude_keyword(rest)?;
+    let (rest, _) = tag(" ").parse(rest)?;
+    let (rest, scope) = parse_object_typeline_scope(rest)?;
+    let (rest, _) = tag(" has").parse(rest)?;
+    Ok((rest, QuantityRef::KeywordMagnitude { keyword, scope }))
+}
+
+/// CR 702.164b: "<object>'s total <keyword> value" — the sum of the N values
+/// of the object's instances of the keyword ("draw cards equal to its total
+/// toxic value", Goliath Hatchery).
+fn parse_total_keyword_value_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, scope) = parse_object_possessive_scope(input)?;
+    let (rest, _) = tag(" total ").parse(rest)?;
+    let (rest, keyword) = parse_magnitude_keyword(rest)?;
+    let (rest, _) = tag(" value").parse(rest)?;
+    Ok((rest, QuantityRef::KeywordMagnitude { keyword, scope }))
 }
 
 fn parse_object_typeline_scope(input: &str) -> OracleResult<'_, ObjectScope> {
@@ -13538,6 +13578,33 @@ mod tests {
             }
         );
         assert_eq!(rest, "");
+    }
+
+    /// CR 702.45a + CR 702.164b: the numbered-keyword magnitude reads, in the
+    /// "for each point of" and "total <keyword> value" forms.
+    #[test]
+    fn test_parse_keyword_magnitude_for_each_and_total_value() {
+        use crate::types::keywords::MagnitudeKeyword;
+        let (rest, q) = parse_for_each("for each point of bushido it has").unwrap();
+        assert_eq!(
+            q,
+            QuantityRef::KeywordMagnitude {
+                keyword: MagnitudeKeyword::Bushido,
+                scope: crate::types::ability::ObjectScope::Recipient,
+            }
+        );
+        assert_eq!(rest, "");
+        let (rest, q) = parse_quantity_ref("its total toxic value").unwrap();
+        assert_eq!(
+            q,
+            QuantityRef::KeywordMagnitude {
+                keyword: MagnitudeKeyword::Toxic,
+                scope: crate::types::ability::ObjectScope::Recipient,
+            }
+        );
+        assert_eq!(rest, "");
+        // A keyword with no number is not a magnitude.
+        assert!(parse_for_each("for each point of flying it has").is_err());
     }
 
     #[test]

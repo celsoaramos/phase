@@ -2380,6 +2380,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope, .. }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => legacy_object_scope(scope),
         QuantityRef::HandSize { .. }
         | QuantityRef::LifeTotal { .. }
@@ -7532,6 +7533,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope, .. }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             read_object_scope(scope, StateKind::ObjectPt)
         }

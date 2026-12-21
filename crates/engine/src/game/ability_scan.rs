@@ -3690,6 +3690,18 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_object_scope(scope));
             acc
         }
+        QuantityRef::KeywordMagnitude { scope, .. } => {
+            let mut acc = Axes {
+                event: false,
+                sibling: SiblingReads::scoped(scope, CharacteristicKinds::ABILITIES, mode),
+                projected: false,
+                source_counters: false,
+                history: HistoryReads::NONE,
+                that_player: false,
+            };
+            acc = acc.or(scan_object_scope(scope));
+            acc
+        }
         QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             let mut acc = Axes {
                 event: false,

@@ -20663,6 +20663,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             object_scope_unbound(*scope, reader)
         }

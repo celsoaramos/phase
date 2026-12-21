@@ -20435,6 +20435,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::ObjectColorCount { .. }
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
@@ -30640,6 +30641,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::ObjectNameWordCount { .. }
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
+            | QuantityRef::KeywordMagnitude { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
@@ -35288,6 +35290,7 @@ fn amount_reads_the_antecedent(amount: &QuantityExpr) -> bool {
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         | QuantityRef::CountersOn { scope, .. } => scope,
         _ => return false,
@@ -35408,6 +35411,7 @@ fn rebind_object_scope_ref(
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         | QuantityRef::CountersOn { scope, .. } => scope,
         _ => return,
@@ -41857,6 +41861,7 @@ pub(super) fn rebind_target_subject_object_scope(expr: &mut QuantityExpr) {
                     letters: _,
                 }
                 | QuantityRef::ObjectTypelineComponentCount { scope }
+                | QuantityRef::KeywordMagnitude { scope, .. }
                 | QuantityRef::ManaSymbolsInManaCost { scope, .. }
                 | QuantityRef::CountersOn { scope, .. } => scope,
                 _ => return,
@@ -41903,6 +41908,7 @@ fn rebind_anaphoric_ref(qty: &mut QuantityRef, target: ObjectScope) {
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         | QuantityRef::CountersOn { scope, .. } => scope,
         _ => return,

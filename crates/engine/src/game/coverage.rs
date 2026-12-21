@@ -1961,6 +1961,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::GrantingObject => "granting object's colors".into(),
             ObjectScope::SpecificObject { .. } => "bound object's colors".into(),
         },
+        QuantityRef::KeywordMagnitude { keyword, scope } => {
+            format!("total {keyword:?} value of {scope:?}").into()
+        }
         QuantityRef::ObjectTypelineComponentCount { scope } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 "typeline components on self".into()
@@ -12833,6 +12836,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
@@ -13349,6 +13353,27 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::SpecificObject { .. } => {
                 ("SpecificObjectObjectTypelineComponentCount", Handled)
             }
+        },
+        QuantityRef::KeywordMagnitude { scope, .. } => match scope {
+            ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
+                ("SourceKeywordMagnitude", Handled)
+            }
+            ObjectScope::Target => ("TargetKeywordMagnitude", Handled),
+            ObjectScope::Recipient => ("RecipientKeywordMagnitude", Handled),
+            ObjectScope::EventSource => ("EventSourceKeywordMagnitude", Handled),
+            ObjectScope::EventTarget => ("EventTargetKeywordMagnitude", Handled),
+            ObjectScope::CostPaidObject => ("CostPaidKeywordMagnitude", Handled),
+            ObjectScope::OtherRevealedCard => ("OtherRevealedCardKeywordMagnitude", Handled),
+            ObjectScope::OwnedLinkedExileCard => ("OwnedLinkedExileCardKeywordMagnitude", Handled),
+            ObjectScope::AmassedArmy => ("AmassedArmyKeywordMagnitude", Handled),
+            ObjectScope::BatchSource => ("BatchSourceKeywordMagnitude", Handled),
+            ObjectScope::RingBearer => ("RingBearerKeywordMagnitude", Handled),
+            // Fail-closed `=> 0` in `game/quantity.rs`: no card reads a
+            // chain-root target's characteristics yet (CR 601.2c referent is
+            // wired for `CountersOn` only).
+            ObjectScope::ChainRootTarget => ("ChainRootTargetKeywordMagnitude", Unhandled),
+            ObjectScope::GrantingObject => ("GrantingObjectKeywordMagnitude", Unhandled),
+            ObjectScope::SpecificObject { .. } => ("SpecificObjectKeywordMagnitude", Handled),
         },
         QuantityRef::ManaSymbolsInManaCost { scope, .. } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {

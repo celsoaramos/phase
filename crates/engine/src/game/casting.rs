@@ -35347,7 +35347,8 @@ fn quantity_ref_is_board_state_relative(qty: &QuantityRef) -> bool {
             stickers: NameStickerSet::OnObject { scope },
             letters: _,
         }
-        | QuantityRef::ObjectTypelineComponentCount { scope } => {
+        | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. } => {
             matches!(scope, ObjectScope::Source)
         }
         // Conservative default: any ref not positively known to be
@@ -39322,6 +39323,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             object_scope_reads_chosen_target(scope, read)
         }

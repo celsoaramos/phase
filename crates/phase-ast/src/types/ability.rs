@@ -23,7 +23,7 @@ use super::identifiers::{
     EpicEffectId, ExtraPhaseId, ExtraTurnId, ObjectId, ObjectIncarnationRef,
     ReplacementContinuationId, TrackedSetId,
 };
-use super::keywords::{Keyword, KeywordKind};
+use super::keywords::{Keyword, KeywordKind, MagnitudeKeyword};
 use super::mana::{
     AbilityActivationScope, CouldProduceMeasure, ManaColor, ManaCost, ManaType, SpellCostCriterion,
     SpellProperty, ZoneSpend,
@@ -11304,6 +11304,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
@@ -12193,6 +12194,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
@@ -14731,6 +14733,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectColorCount { scope }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             object_scope_is_selected_dependent(scope)
         }
@@ -15825,6 +15828,15 @@ pub enum QuantityRef {
     /// object (supertypes + core card types + subtypes). Embiggen: "+1/+1 for
     /// each supertype, card type, and subtype it has."
     ObjectTypelineComponentCount { scope: ObjectScope },
+    /// CR 702.45a + CR 702.164b: The sum of the N values of every instance of a
+    /// numbered keyword the scoped object has — "+1/+1 for each point of bushido
+    /// it has" (Takeno, Samurai General), "its total toxic value" (Goliath
+    /// Hatchery). `Recipient` binds a continuous effect's per-object boost to the
+    /// affected object.
+    KeywordMagnitude {
+        keyword: MagnitudeKeyword,
+        scope: ObjectScope,
+    },
     /// CR 107.4 + CR 202.1: Count colored mana symbols in an object's mana
     /// cost. Hybrid, monocolored hybrid, Phyrexian, hybrid Phyrexian, and
     /// colorless hybrid symbols count when they contain `color`, via
@@ -16817,6 +16829,7 @@ impl QuantityRef {
             | QuantityRef::ObjectNameWordCount { .. }
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
+            | QuantityRef::KeywordMagnitude { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
@@ -16912,6 +16925,7 @@ impl QuantityRef {
                 letters: _,
             }
             | QuantityRef::ObjectTypelineComponentCount { scope }
+            | QuantityRef::KeywordMagnitude { scope, .. }
             | QuantityRef::ManaSymbolsInManaCost { scope, .. }
             | QuantityRef::CountersOn { scope, .. } => matches!(scope, ObjectScope::CostPaidObject),
 
@@ -17106,6 +17120,7 @@ impl QuantityRef {
             | QuantityRef::ObjectNameWordCount { .. }
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
+            | QuantityRef::KeywordMagnitude { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
@@ -18032,6 +18047,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount { stickers: NameStickerSet::OnObject { scope }, letters: _ }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => ObjectScopeRead::ObjectInformation(*scope),
         QuantityRef::CountersOn { scope, .. } => ObjectScopeRead::CounterCount(*scope),
         // CR 123.1 + CR 123.6d / CR 123.6e: "that sticker" names a sticker, not an object
@@ -32203,6 +32219,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::ObjectColorCount { scope }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         // CR 122.1 + CR 613.4c: a per-recipient counter count varies with
         // the affected object, just like its other object-scoped values.

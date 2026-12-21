@@ -13022,3 +13022,119 @@ fn repeated_reverberation_copies_the_next_instant_twice() {
 fn repeated_reverberation_control_single_instant() {
     assert_eq!(repeated_reverberation(false), 19);
 }
+
+// ---------------------------------------------------------------------------
+// Takeno, Samurai General — "Each other Samurai creature you control gets
+// +1/+1 for each point of bushido it has." (CR 702.45a)
+// ---------------------------------------------------------------------------
+
+const TAKENO: &str = "Bushido 2 (Whenever this creature blocks or becomes blocked, it gets +2/+2 until end of turn.)\nEach other Samurai creature you control gets +1/+1 for each point of bushido it has.";
+
+/// P0 controla (ou não) Takeno, um Samurai com bushido 1 e bushido 2, um
+/// Samurai sem bushido e um não-Samurai com bushido 3, todos 2/2. Devolve o
+/// poder de cada um, nessa ordem.
+fn takeno(with_takeno: bool) -> (i32, i32, i32) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    if with_takeno {
+        s.add_creature(P0, "Takeno, Samurai General", 3, 3)
+            .with_subtypes(vec!["Human", "Samurai"])
+            .from_oracle_text_with_keywords(&["Bushido"], TAKENO);
+    }
+    let samurai = s
+        .add_creature(P0, "Samurai Duplo", 2, 2)
+        .with_subtypes(vec!["Human", "Samurai"])
+        .with_keyword(Keyword::Bushido(1))
+        .with_keyword(Keyword::Bushido(2))
+        .id();
+    let plain = s
+        .add_creature(P0, "Samurai Simples", 2, 2)
+        .with_subtypes(vec!["Human", "Samurai"])
+        .id();
+    let other = s
+        .add_creature(P0, "Ninja", 2, 2)
+        .with_subtypes(vec!["Human", "Ninja"])
+        .with_keyword(Keyword::Bushido(3))
+        .id();
+    let mut runner = s.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let power = |id: ObjectId| runner.state().objects[&id].power.unwrap_or(0);
+    (power(samurai), power(plain), power(other))
+}
+
+/// CR 702.45a: o Samurai com bushido 1 e bushido 2 ganha +3/+3; o Samurai sem
+/// bushido e o Ninja (não Samurai) ficam como estão.
+#[test]
+fn takeno_boosts_each_other_samurai_by_its_bushido_points() {
+    assert_eq!(takeno(true), (5, 2, 2));
+}
+
+/// Controle: sem Takeno ninguém cresce.
+#[test]
+fn takeno_absent_leaves_the_samurai_alone() {
+    assert_eq!(takeno(false), (2, 2, 2));
+}
+
+// ---------------------------------------------------------------------------
+// Goliath Hatchery — "Corrupted — At the beginning of your upkeep, if an
+// opponent has three or more poison counters, choose a creature you control,
+// then draw cards equal to its total toxic value." (CR 702.164b)
+// ---------------------------------------------------------------------------
+
+const GOLIATH_HATCHERY: &str = "When this enchantment enters, create two 3/3 green Phyrexian Beast creature tokens with toxic 1. (Players dealt combat damage by them also get a poison counter.)\nCorrupted — At the beginning of your upkeep, if an opponent has three or more poison counters, choose a creature you control, then draw cards equal to its total toxic value.";
+
+/// P0 controla Goliath Hatchery e uma única criatura com toxic 1 e toxic 2;
+/// P1 tem `poison` marcadores de veneno. Devolve quantos cards P0 comprou
+/// entre o começo do turno e o fim da manutenção (a compra do turno inclusa,
+/// se já aconteceu).
+fn goliath_hatchery(poison: u32) -> usize {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Untap);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5", "A6"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_enchantment_from_oracle(P0, "Goliath Hatchery", GOLIATH_HATCHERY);
+    s.add_creature(P0, "Fera Tóxica", 3, 3)
+        .with_keyword(Keyword::Toxic(1))
+        .with_keyword(Keyword::Toxic(2));
+    let mut runner = s.build();
+    runner.state_mut().players[1].poison_counters = poison;
+    let before = hand_size(&runner, P0);
+    runner.pass_both_players();
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.phase != Phase::Upkeep && st.phase != Phase::Untap {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let pick = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+    hand_size(&runner, P0) - before
+}
+
+/// CR 702.164b: com o oponente em 3 venenos, compra o valor total de toxic da
+/// criatura escolhida (1 + 2 = 3) além do que o controle compra.
+#[test]
+fn goliath_hatchery_draws_the_chosen_creatures_total_toxic_value() {
+    assert_eq!(goliath_hatchery(3), goliath_hatchery(2) + 3);
+}
+
+/// Controle: com 2 venenos o gatilho não compra nada (no máximo a compra do
+/// turno).
+#[test]
+fn goliath_hatchery_without_corrupted_draws_nothing() {
+    assert!(goliath_hatchery(2) <= 1);
+}
+

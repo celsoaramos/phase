@@ -1925,6 +1925,26 @@ pub enum Keyword {
     Unknown(String),
 }
 
+/// CR 702.45a + CR 702.164a: A keyword written with a number N ("bushido N",
+/// "toxic N") whose N values a quantity can sum over an object's instances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MagnitudeKeyword {
+    /// CR 702.45a: Bushido N.
+    Bushido,
+    /// CR 702.164a: Toxic N.
+    Toxic,
+}
+
+impl MagnitudeKeyword {
+    /// The N of `keyword` when it is an instance of this numbered keyword.
+    pub fn magnitude_of(self, keyword: &Keyword) -> Option<u32> {
+        match (self, keyword) {
+            (Self::Bushido, Keyword::Bushido(n)) | (Self::Toxic, Keyword::Toxic(n)) => Some(*n),
+            _ => None,
+        }
+    }
+}
+
 /// The engine's keyword-list representation policy for a newly granted keyword
 /// instance, shared by the battlefield (layer 6) and off-zone keyword paths so
 /// they cannot diverge. It preserves existing battlefield behaviour; the order in
