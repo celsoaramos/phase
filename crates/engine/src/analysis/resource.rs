@@ -9838,6 +9838,9 @@ fn project_out_resources(state: &GameState) -> ResourceProjectedFrame {
     // boundary advances it every period.
     s.instruction_boundary_marks.clear();
     s.battlefield_entries_this_turn.clear();
+    // CR 500.1: the previous turn's entry ledger, latched at each turn boundary,
+    // is the same pumped journal one turn later.
+    s.battlefield_entries_last_turn.clear();
     s.created_tokens_this_turn.clear();
     s.players_who_created_token_this_turn.clear();
     s.sacrificed_permanents_this_turn.clear();
