@@ -210,7 +210,7 @@ fn starving_revenant(library: &[&str], keep: &[&str]) -> (Vec<String>, i32, usiz
 fn starving_revenant_keeps_both_on_top_draws_two() {
     let (drawn, life, graveyard) = starving_revenant(&["A", "B", "C", "D"], &["A", "B"]);
     assert_eq!(drawn.len(), 2, "{drawn:?}");
-    assert!(drawn.contains(&"A".to_string()) && drawn.contains(&"B".to_string()));
+    assert!(drawn.iter().any(|n| n == "A") && drawn.iter().any(|n| n == "B"));
     assert_eq!(life, 14);
     assert_eq!(graveyard, 0);
 }
