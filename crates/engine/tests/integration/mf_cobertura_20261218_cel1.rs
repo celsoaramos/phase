@@ -15268,3 +15268,146 @@ fn radiant_strike_destroys_a_tapped_creature_and_gains_three() {
 fn radiant_strike_cannot_target_an_untapped_creature() {
     assert_eq!(radiant_strike(false), (false, Zone::Battlefield, 20));
 }
+
+// ---------------------------------------------------------------------------
+// Narset of the Ancient Way / Cragganwick Cremator — "this way" damage whose
+// amount reads "that card's <stat>" keeps the clause's own declared recipient.
+// ---------------------------------------------------------------------------
+
+const NARSET_ANCIENT_WAY: &str = "+1: You gain 2 life. Add {U}, {R}, or {W}. Spend this mana only to cast a noncreature spell.\n\u{2212}2: Draw a card, then you may discard a card. When you discard a nonland card this way, Narset deals damage equal to that card's mana value to target creature or planeswalker.\n\u{2212}6: You get an emblem with \"Whenever you cast a noncreature spell, this emblem deals 2 damage to any target.\"";
+
+/// Answers every prompt: a target prompt picks `target`, anything else prefers an
+/// action naming `wanted` (the card to discard), then accepting an optional effect.
+fn drive_with_target(
+    runner: &mut GameRunner,
+    wanted: ObjectId,
+    target: engine::types::ability::TargetRef,
+) {
+    let needle = format!("{wanted:?}");
+    for _ in 0..80 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(target.clone()),
+                }
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&needle))
+                    .or_else(|| {
+                        actions.iter().find(|a| {
+                            matches!(a, GameAction::DecideOptionalEffect { accept: true })
+                        })
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+}
+
+/// Activates Narset's −2 with a 4-mana-value creature card (`discard_nonland`) or a
+/// land in hand, discards it, and aims the reflexive at P1's 5/5. Returns (damage on
+/// the 5/5, the discarded card in the graveyard).
+fn narset_minus_two(discard_nonland: bool) -> (u32, bool) {
+    use engine::types::ability::{AbilityCost, TargetRef};
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let narset = s
+        .add_planeswalker_from_oracle(
+            P0,
+            "Narset of the Ancient Way",
+            "Narset",
+            6,
+            NARSET_ANCIENT_WAY,
+        )
+        .as_planeswalker_with_loyalty("Narset", 6)
+        .id();
+    let discard = if discard_nonland {
+        s.add_creature_to_hand(P0, "Ogro", 4, 4)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: 4,
+            })
+            .id()
+    } else {
+        s.add_land_to_hand(P0, "Forest").id()
+    };
+    s.with_library_top(P0, &["Comprada"]);
+    let bear = s.add_creature(P1, "Big Bear", 5, 5).id();
+    let mut runner = s.build();
+    let index = runner.state().objects[&narset]
+        .abilities
+        .iter()
+        .position(|a| matches!(a.cost, Some(AbilityCost::Loyalty { amount: -2 })))
+        .expect("−2");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: narset,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −2");
+    drive_with_target(&mut runner, discard, TargetRef::Object(bear));
+    let st = runner.state();
+    (
+        st.objects[&bear].damage_marked,
+        st.players[0].graveyard.contains(&discard),
+    )
+}
+
+/// CR 603.12 + CR 608.2c: discarding a nonland card makes the reflexive trigger,
+/// which takes its own target (the 5/5) and deals damage equal to the discarded
+/// card's mana value (4).
+#[test]
+fn narset_minus_two_discarding_a_nonland_card_damages_the_chosen_target() {
+    assert_eq!(narset_minus_two(true), (4, true));
+}
+
+/// Controle: discarding a land doesn't trigger the reflexive, so no damage.
+#[test]
+fn narset_minus_two_discarding_a_land_deals_no_damage() {
+    assert_eq!(narset_minus_two(false), (0, true));
+}
+
+const CRAGGANWICK: &str = "When this creature enters, discard a card at random. If you discard a creature card this way, this creature deals damage equal to that card's power to target player or planeswalker.";
+
+/// Casts Cragganwick Cremator with only a 4-power creature card (`creature_in_hand`) or
+/// a land left in hand; its ETB targets P1. Returns P1's life once the stack is empty.
+fn cragganwick(creature_in_hand: bool) -> i32 {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cremator = s
+        .add_creature_to_hand_from_oracle(P0, "Cragganwick Cremator", 5, 4, CRAGGANWICK)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let in_hand = if creature_in_hand {
+        s.add_creature_to_hand(P0, "Ogro", 4, 4).id()
+    } else {
+        s.add_land_to_hand(P0, "Forest").id()
+    };
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, cremator), "conjura o Cremator");
+    drive_with_target(&mut runner, in_hand, TargetRef::Player(P1));
+    life(&runner, P1)
+}
+
+/// CR 601.2c + CR 603.3d: the ETB's "target player or planeswalker" is chosen as it
+/// goes on the stack; the random discard is the 4-power creature, so P1 takes 4.
+#[test]
+fn cragganwick_cremator_damages_the_chosen_player_by_the_discarded_power() {
+    assert_eq!(cragganwick(true), 16);
+}
+
+/// Controle: discarding a land (not a creature card) deals no damage.
+#[test]
+fn cragganwick_cremator_discarding_a_land_deals_no_damage() {
+    assert_eq!(cragganwick(false), 20);
+}

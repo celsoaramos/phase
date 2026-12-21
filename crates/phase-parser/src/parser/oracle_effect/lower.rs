@@ -3945,10 +3945,10 @@ fn fold_rider_into_delayed_return(def: &mut AbilityDefinition) -> bool {
 /// ("...this creature deals damage equal to that card's power to target
 /// player or planeswalker") and Narset of the Ancient Way's -2 ("...Narset
 /// deals damage equal to that card's mana value to target creature or
-/// planeswalker") both parse to `DealDamage { target: ParentTarget, .. }`
-/// under the very same `ZoneChangedThisWay { destination: None, .. }` gate as
-/// Silvan Reveler's `ChangeZone` — confirmed against `parse_effect_chain`'s
-/// output before this pass runs. A blanket `each_target_filter_mut` walk over
+/// planeswalker") sit under the very same `ZoneChangedThisWay { destination:
+/// None, .. }` gate as Silvan Reveler's `ChangeZone`, with a `DealDamage`
+/// recipient of their own (now kept as the declared filter by
+/// `this_way_demonstrative_amount_keeps_declared_recipient`). A blanket `each_target_filter_mut` walk over
 /// `sub.effect` cannot distinguish "the bare moved-object pronoun" from "this
 /// effect's own freshly-chosen target that merely happens to reuse the
 /// `ParentTarget` sentinel", and previously rewrote both, redirecting

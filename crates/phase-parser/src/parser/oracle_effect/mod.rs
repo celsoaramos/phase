@@ -34077,7 +34077,10 @@ fn explicit_any_target_clause(effect: &Effect, lower: &str) -> bool {
 /// earlier object, so object-target rewrites must preserve their operand.
 /// A new explicit target stays independent when an earlier target already
 /// exists (Pyretic Rebirth); without one, it is promoted to the enclosing
-/// ability's announced target (Cragganwick Cremator).
+/// ability's announced target, except under a "this way" zone-change gate,
+/// where the clause keeps its own declared target
+/// (`this_way_demonstrative_amount_keeps_declared_recipient`, Cragganwick
+/// Cremator).
 fn self_damage_subject_has_independent_recipient(
     effect: &Effect,
     lower: &str,
@@ -35573,6 +35576,61 @@ fn bind_self_ref_damage_subject(effect: &mut Effect) -> bool {
         return false;
     }
     bind_anaphoric_damage_subject_keep_recipient(effect)
+}
+
+/// CR 608.2c + CR 601.2c + CR 603.12: in a clause gated by a "this way" zone
+/// change ("If/When you discard a nonland card this way, ~ deals damage equal to
+/// that card's mana value to target creature or planeswalker" — Narset of the
+/// Ancient Way, Fiery Encore, Cragganwick Cremator), the demonstrative names the
+/// card the earlier instruction moved and is read only by the damage AMOUNT. The
+/// recipient is a fresh target the clause itself declares, never that moved card,
+/// so the clause keeps its declared target instead of being rebound to the parent
+/// target (which, with no earlier target in the chain, leaves nothing to choose).
+/// Returns whether the clause keeps its recipient, so the caller skips the
+/// parent-target rewrite.
+fn this_way_demonstrative_amount_keeps_declared_recipient(
+    condition: Option<&AbilityCondition>,
+    effect: &Effect,
+    lower: &str,
+) -> bool {
+    if condition
+        .and_then(AbilityCondition::zone_changed_this_way_head)
+        .is_none()
+    {
+        return false;
+    }
+    let Effect::DealDamage {
+        amount,
+        target,
+        damage_source: None,
+        ..
+    } = effect
+    else {
+        return false;
+    };
+    if matches!(
+        target,
+        TargetFilter::ParentTarget
+            | TargetFilter::ParentTargetController
+            | TargetFilter::ParentTargetOwner
+            | TargetFilter::SelfRef
+    ) {
+        return false;
+    }
+    let amount_reads_demonstrative = amount.any_ref(&mut |qty| {
+        matches!(
+            crate::types::ability::quantity_ref_object_scope_read(qty),
+            crate::types::ability::ObjectScopeRead::ObjectInformation(ObjectScope::Demonstrative)
+        )
+    });
+    if !amount_reads_demonstrative {
+        return false;
+    }
+    let Some(Some(recipient)) = self_named_damage_recipient_segment(lower) else {
+        return false;
+    };
+    !has_anaphoric_reference(recipient)
+        && nom_target::parse_declared_target_prefix(recipient).is_ok()
 }
 
 /// CR 603.12 + CR 120.1 + CR 608.2c: "When a creature is put onto the
@@ -64367,6 +64425,11 @@ fn parse_effect_chain_ir_body(
                 condition.as_ref(),
                 &text_lower,
                 &mut clause.effect,
+            )
+            && !this_way_demonstrative_amount_keeps_declared_recipient(
+                condition.as_ref(),
+                &clause.effect,
+                &text_lower,
             )
             && !bind_demonstrative_subject_damage_to_fresh_target(
                 &mut clause.effect,
