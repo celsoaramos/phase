@@ -12671,7 +12671,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
@@ -13885,7 +13885,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn

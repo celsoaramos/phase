@@ -1,5 +1,6 @@
 //! Cobertura (MEC, bloco mec19): cartas da fila jogadas pelo motor.
 
+use engine::game::combat::AttackTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
@@ -280,4 +281,131 @@ fn dark_sphere_plays() {
 #[test]
 fn dark_sphere_control_without_the_sphere() {
     assert_eq!(dark_sphere(false), (15, 10));
+}
+
+const GHIRED: &str = "When Ghired enters, create a 4/4 green Rhino creature token with trample.\nWhenever Ghired attacks, populate. The token enters tapped and attacking. (To populate, create a token that's a copy of a creature token you control.)";
+
+/// The same attack trigger without the entry sentence.
+const PLAIN_POPULATOR: &str = "Whenever ~ attacks, populate.";
+
+struct PopulateAttack {
+    runner: GameRunner,
+    /// The creature token chosen to be copied.
+    copied: ObjectId,
+    /// The copy the attack trigger created.
+    copy: ObjectId,
+}
+
+/// P0 controls a populator and the given creature tokens, attacks P1 with the
+/// populator alone and lets the trigger resolve, choosing the first token when
+/// populate asks which one to copy.
+fn populate_attack(oracle: &str, tokens: &[(&str, i32, i32)]) -> PopulateAttack {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B", "Filler C"]);
+    sc.with_library_top(P1, &["Filler D", "Filler E", "Filler F"]);
+    let populator = sc
+        .add_creature_from_oracle(P0, "Ghired, Conclave Exile", 5, 5, oracle)
+        .id();
+    let originals: Vec<ObjectId> = tokens
+        .iter()
+        .map(|&(name, power, toughness)| sc.add_creature(P0, name, power, toughness).id())
+        .collect();
+    let mut runner = sc.build();
+    for id in &originals {
+        runner.state_mut().objects.get_mut(id).unwrap().is_token = true;
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(populator, AttackTarget::Player(P1))])
+        .expect("the populator attacks");
+
+    let copied = originals[0];
+    for _ in 0..40 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            // CR 701.36a: choose which creature token to copy.
+            WaitingFor::PopulateChoice { valid_tokens, .. } => {
+                assert!(valid_tokens.contains(&copied));
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(copied)),
+                }
+            }
+            other => engine::ai_support::legal_actions(state)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("no action for {other:?}")),
+        };
+        runner.act(action).expect("legal action");
+    }
+
+    let copy = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].is_token && !originals.contains(id))
+        .expect("populate created a token copy");
+    PopulateAttack {
+        runner,
+        copied,
+        copy,
+    }
+}
+
+fn is_attacking(runner: &GameRunner, id: ObjectId) -> bool {
+    runner
+        .state()
+        .combat
+        .as_ref()
+        .is_some_and(|combat| combat.attackers.iter().any(|a| a.object_id == id))
+}
+
+/// CR 701.36a + CR 508.4: Ghired's attack populates, and the copy enters
+/// tapped and attacking; it never "attacked", so it was not declared.
+#[test]
+fn ghired_plays() {
+    let PopulateAttack {
+        runner,
+        copied,
+        copy,
+    } = populate_attack(GHIRED, &[("Rhino", 4, 4)]);
+    let token = &runner.state().objects[&copy];
+    assert_eq!(token.name, runner.state().objects[&copied].name);
+    assert_eq!(token.zone, Zone::Battlefield);
+    assert!(token.tapped, "the populated copy enters tapped");
+    assert!(
+        is_attacking(&runner, copy),
+        "the populated copy enters attacking"
+    );
+    assert!(
+        !is_attacking(&runner, copied),
+        "the copied token stays home"
+    );
+}
+
+/// With two creature tokens the copy is chosen mid-resolution; the entry rider
+/// must survive that choice.
+#[test]
+fn ghired_entry_survives_the_populate_choice() {
+    let PopulateAttack {
+        runner,
+        copied,
+        copy,
+    } = populate_attack(GHIRED, &[("Rhino", 4, 4), ("Soldier", 1, 1)]);
+    let token = &runner.state().objects[&copy];
+    assert_eq!(token.name, runner.state().objects[&copied].name);
+    assert!(token.tapped);
+    assert!(is_attacking(&runner, copy));
+}
+
+/// Control: a bare "populate" puts the copy onto the battlefield untapped and
+/// out of combat.
+#[test]
+fn plain_populate_copy_stays_out_of_combat() {
+    let PopulateAttack { runner, copy, .. } = populate_attack(PLAIN_POPULATOR, &[("Rhino", 4, 4)]);
+    assert!(!runner.state().objects[&copy].tapped);
+    assert!(!is_attacking(&runner, copy));
 }

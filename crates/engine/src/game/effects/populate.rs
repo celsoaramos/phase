@@ -1,6 +1,6 @@
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, ResolvedAbility, TargetFilter, TargetRef,
-    TokenAttackDestination,
+    Effect, EffectError, EffectKind, EntryAttackDestination, PermanentEntryMode, ResolvedAbility,
+    TargetFilter, TargetRef, TokenAttackDestination,
 };
 use crate::types::card_type::CoreType;
 use crate::types::events::GameEvent;
@@ -49,10 +49,15 @@ pub fn resolve(
         }
         // Multiple → player chooses which token to copy.
         _ => {
+            let entry = match &ability.effect {
+                Effect::Populate { entry } => entry.clone(),
+                _ => PermanentEntryMode::Normal,
+            };
             state.waiting_for = WaitingFor::PopulateChoice {
                 player: ability.controller,
                 source_id: ability.source_id,
                 valid_tokens,
+                entry,
             };
         }
     }
@@ -68,6 +73,7 @@ pub fn create_token_copy(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
+    let enters_attacking = populated_copy_enters_attacking(&ability.effect)?;
     // CR 707.2: Build a synthetic CopyTokenOf ability targeting the selected token.
     let copy_ability = ResolvedAbility::new(
         Effect::CopyTokenOf {
@@ -76,9 +82,11 @@ pub fn create_token_copy(
             // control — the default `Controller`.
             owner: TargetFilter::Controller,
             source_filter: None,
-            enters_attacking: false,
+            enters_attacking,
             attack_destination: TokenAttackDestination::ControllerChooses,
-            tapped: false,
+            // CR 508.4: a copy that enters attacking also enters tapped
+            // ("The token enters tapped and attacking.").
+            tapped: enters_attacking,
             count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
@@ -96,6 +104,30 @@ pub fn create_token_copy(
     });
 
     Ok(())
+}
+
+/// CR 701.36a + CR 508.4: whether the populated copy enters tapped and
+/// attacking. With no named destination its controller chooses what it attacks
+/// as it enters, which is the token-copy default; a restricted destination is
+/// never produced for populate, so it is rejected rather than widened.
+fn populated_copy_enters_attacking(effect: &Effect) -> Result<bool, EffectError> {
+    match effect {
+        Effect::Populate { entry } => match entry {
+            PermanentEntryMode::Normal => Ok(false),
+            PermanentEntryMode::TappedAndAttacking {
+                destination: EntryAttackDestination::AnyDefender,
+            } => Ok(true),
+            PermanentEntryMode::TappedAndAttacking {
+                destination:
+                    EntryAttackDestination::PlayerOrPlaneswalker | EntryAttackDestination::Exact { .. },
+            } => Err(EffectError::InvalidParam(
+                "populate carries no restricted attack destination".into(),
+            )),
+        },
+        _ => Err(EffectError::InvalidParam(
+            "populate copy requested by a non-populate effect".into(),
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -139,7 +171,14 @@ mod tests {
             "Source".into(),
             Zone::Battlefield,
         );
-        let ability = ResolvedAbility::new(Effect::Populate, vec![], source_id, PlayerId(0));
+        let ability = ResolvedAbility::new(
+            Effect::Populate {
+                entry: Default::default(),
+            },
+            vec![],
+            source_id,
+            PlayerId(0),
+        );
         let before = state.battlefield.len();
         let mut events = Vec::new();
         resolve(&mut state, &ability, &mut events).unwrap();
@@ -164,7 +203,9 @@ mod tests {
             Zone::Battlefield,
         );
         let saproling = setup_creature_token(&mut state, PlayerId(0), "Saproling");
-        let ability = Effect::Populate;
+        let ability = Effect::Populate {
+            entry: Default::default(),
+        };
         let resolved = ResolvedAbility::new(ability, vec![], source_id, PlayerId(0));
         let mut events = Vec::new();
         resolve(&mut state, &resolved, &mut events).unwrap();
@@ -206,7 +247,7 @@ mod tests {
         );
 
         // Sanity-check the chain shape: Populate → GenericEffect(LastCreated) → CreateDelayedTrigger.
-        assert!(matches!(&*chain.effect, Effect::Populate));
+        assert!(matches!(&*chain.effect, Effect::Populate { .. }));
         let gains = chain.sub_ability.as_ref().expect("gains haste sub");
         assert!(
             matches!(
@@ -234,8 +275,14 @@ mod tests {
         );
 
         // Simulate populate resolution (single-token path, auto-copy).
-        let populate_ability =
-            ResolvedAbility::new(Effect::Populate, vec![], source_id, PlayerId(0));
+        let populate_ability = ResolvedAbility::new(
+            Effect::Populate {
+                entry: Default::default(),
+            },
+            vec![],
+            source_id,
+            PlayerId(0),
+        );
         let mut events = Vec::new();
         resolve(&mut state, &populate_ability, &mut events).unwrap();
         let populated_id = state.last_created_token_ids[0];

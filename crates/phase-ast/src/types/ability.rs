@@ -13152,7 +13152,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::TimeTravel
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::Behold { .. }
@@ -18439,7 +18439,7 @@ impl Effect {
             | Effect::NoOp
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
             | Effect::Behold { .. }
@@ -18755,7 +18755,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::Behold { .. }
@@ -25713,6 +25713,14 @@ pub enum EntryAttackDestination {
     },
 }
 
+impl PermanentEntryMode {
+    /// Keeping the ordinary entry omitted preserves the wire shape of every
+    /// instruction that names no entry modifier.
+    pub fn is_normal(&self) -> bool {
+        matches!(self, Self::Normal)
+    }
+}
+
 impl EntryAttackDestination {
     /// Keeping this default omitted preserves the wire shape of every entry
     /// that names no destination.
@@ -27041,7 +27049,12 @@ pub enum Effect {
         target: TargetFilter,
     },
     /// CR 701.36a: Choose a creature token you control, then create a copy of it.
-    Populate,
+    Populate {
+        /// CR 508.4: how the populated copy enters ("The token enters tapped and
+        /// attacking."). Omitted from the wire when the copy enters normally.
+        #[serde(default, skip_serializing_if = "PermanentEntryMode::is_normal")]
+        entry: PermanentEntryMode,
+    },
     /// CR 701.30: Clash with an opponent — reveal top cards, compare mana values.
     Clash,
     /// CR 701.13a + CR 202.3: A card-defined top-card contest: "each player exiles
@@ -35846,7 +35859,7 @@ impl Effect {
             | Effect::NoOp
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             // A contestant is a player, never a copied stack object.
             | Effect::PhysicalContest { .. }
@@ -36109,7 +36122,7 @@ impl Effect {
             | Effect::NoOp
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
@@ -36798,7 +36811,7 @@ impl Effect {
             | Effect::Tribute { .. }
             | Effect::NoOp
             | Effect::Proliferate
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             // CR 608.2d: behold's quality is chosen as the effect resolves, not a
             // declared stack target — target_filter() is None (like Clash/Populate).
@@ -37351,7 +37364,7 @@ impl Effect {
             | Effect::Tribute { .. }
             | Effect::NoOp
             | Effect::Proliferate
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
@@ -38123,7 +38136,7 @@ impl Effect {
             | Effect::Planeswalk
             | Effect::AbandonScheme
             | Effect::SetSchemeInMotion { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::PreventDamage { .. }
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
@@ -38195,7 +38208,7 @@ impl Effect {
             // CR 111.1 + CR 701.36a + CR 707.2: the token-creation effects whose
             // own parameters define the token(s) — a spec, a copy source, the
             // populated token.
-            Effect::Token { .. } | Effect::CopyTokenOf { .. } | Effect::Populate => {
+            Effect::Token { .. } | Effect::CopyTokenOf { .. } | Effect::Populate { .. } => {
                 Some(CreatedReferentPublisher::TokenCreator)
             }
 
@@ -39073,7 +39086,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::NoOp
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::PhysicalContest { .. }
             | Effect::Behold { .. }
@@ -39398,7 +39411,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::NoOp
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
@@ -39723,7 +39736,7 @@ impl Effect {
             | Effect::ProliferateTarget { .. }
             | Effect::EndTheTurn
             | Effect::EndCombatPhase
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::OpponentGuess { .. }
             | Effect::Behold { .. }
@@ -40003,7 +40016,7 @@ impl Effect {
             | Effect::ProliferateTarget { .. }
             | Effect::EndTheTurn
             | Effect::EndCombatPhase
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::OpponentGuess { .. }
             | Effect::Behold { .. }
@@ -40228,7 +40241,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::ProliferateTarget { .. } => "ProliferateTarget",
         Effect::EndTheTurn => "EndTheTurn",
         Effect::EndCombatPhase => "EndCombatPhase",
-        Effect::Populate => "Populate",
+        Effect::Populate { .. } => "Populate",
         Effect::Clash => "Clash",
         Effect::ExileTopCardContest { .. } => "ExileTopCardContest",
         Effect::Behold { .. } => "Behold",
@@ -40778,7 +40791,7 @@ impl From<&Effect> for EffectKind {
             Effect::ProliferateTarget { .. } => EffectKind::ProliferateTarget,
             Effect::EndTheTurn => EffectKind::EndTheTurn,
             Effect::EndCombatPhase => EffectKind::EndCombatPhase,
-            Effect::Populate => EffectKind::Populate,
+            Effect::Populate { .. } => EffectKind::Populate,
             Effect::Clash => EffectKind::Clash,
             Effect::ExileTopCardContest { .. } => EffectKind::ExileTopCardContest,
             Effect::Behold { .. } => EffectKind::Behold,
@@ -60494,7 +60507,9 @@ mod created_referent_classification_tests {
                 "owner": { "type": "Controller" },
                 "count": fixed(1)
             })),
-            Effect::Populate,
+            Effect::Populate {
+                entry: Default::default(),
+            },
         ];
         for creator in &creators {
             assert!(creator.is_token_creator(), "{creator:?}");

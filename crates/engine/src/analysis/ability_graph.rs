@@ -1045,7 +1045,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::TimeTravel
         | Effect::BecomeMonarch { .. }
         | Effect::NoOp
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
@@ -3485,7 +3485,12 @@ mod tests {
 
         // CR 701.36b: whether populate mints depends on a creature token its controller holds at
         // resolution, which the effect does not carry.
-        assert_eq!(token_family_readers(&Effect::Populate), [false; 2]);
+        assert_eq!(
+            token_family_readers(&Effect::Populate {
+                entry: Default::default()
+            }),
+            [false; 2]
+        );
     }
 
     #[test]

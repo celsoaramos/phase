@@ -1030,7 +1030,7 @@ where
         | Effect::ProliferateTarget { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::PhysicalContest { .. }
         | Effect::Behold { .. }
