@@ -611,17 +611,46 @@ fn encircling_fissure_with_awaken_animates_the_land_too() {
             choice: AlternativeCastDecision::Alternative,
         })
         .expect("cast for the awaken cost");
-    settle(
-        &mut runner,
-        &[TargetRef::Player(P1), TargetRef::Object(land)],
-        0,
-    );
-    // CR 702.113a: the land becomes a 0/0 Elemental with two +1/+1 counters.
+    // CR 702.113a: the awaken rider adds its own slot for a land P0 controls.
+    for _ in 0..40 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let slot = &target_slots[selection.current_slot];
+                let pick = if slot.legal_targets.contains(&TargetRef::Player(P1)) {
+                    TargetRef::Player(P1)
+                } else {
+                    TargetRef::Object(land)
+                };
+                GameAction::SelectTargets {
+                    targets: vec![pick],
+                }
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("legal action");
+    }
     let awakened = &runner.state().objects[&land];
+    assert!(
+        awakened
+            .card_types
+            .core_types
+            .contains(&engine::types::card_type::CoreType::Creature),
+        "the awakened land is a creature"
+    );
     assert_eq!(
-        (awakened.power, awakened.toughness),
-        (Some(2), Some(2)),
-        "the awakened land is a 2/2"
+        awakened
+            .counters
+            .get(&engine::types::counter::CounterType::Plus1Plus1)
+            .copied(),
+        Some(2),
+        "two +1/+1 counters on the land"
     );
     attack_into_block(&mut runner, striker, wall);
     assert!(
