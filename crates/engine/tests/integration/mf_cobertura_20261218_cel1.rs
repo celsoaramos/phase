@@ -12655,3 +12655,81 @@ fn ingenious_mastery_alternative_cost_draws_three_and_opponent_scries() {
 fn ingenious_mastery_normal_cost_draws_x_only() {
     assert_eq!(ingenious_mastery(false), (2, 0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Scalpelexis — {4}{U} Creature — Beast 1/5
+// Flying
+// Whenever this creature deals combat damage to a player, that player exiles
+// the top four cards of their library. If two or more of those cards have the
+// same name, repeat this process.
+// ---------------------------------------------------------------------------
+
+const SCALPELEXIS: &str = "Flying\nWhenever this creature deals combat damage to a player, that player exiles the top four cards of their library. If two or more of those cards have the same name, repeat this process.";
+
+/// Scalpelexis ataca P1 sem bloqueio; o grimório de P1 é `library` (topo
+/// primeiro). Devolve quantos cards de P1 foram para o exílio.
+fn scalpelexis(library: &[&str]) -> usize {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P1, library);
+    let beast = s
+        .add_creature_from_oracle(P0, "Scalpelexis", 1, 5, SCALPELEXIS)
+        .with_subtypes(vec!["Beast"])
+        .id();
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&beast).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(beast, AttackTarget::Player(P1))])
+        .expect("Scalpelexis ataca");
+    for _ in 0..60 {
+        let st = runner.state();
+        if matches!(st.phase, Phase::EndCombat | Phase::PostCombatMain) && st.stack.is_empty() {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .first()
+                .cloned()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("responde");
+    }
+    assert_eq!(
+        life(&runner, P1),
+        19,
+        "Scalpelexis causa 1 de dano de combate"
+    );
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.owner == P1 && o.zone == Zone::Exile)
+        .count()
+}
+
+/// CR 201.2 + CR 608.2c: dois "Ilha" entre os quatro primeiros repetem o
+/// processo; os quatro seguintes têm nomes distintos e encerram o laço.
+#[test]
+fn scalpelexis_repeats_while_two_exiled_cards_share_a_name() {
+    assert_eq!(
+        scalpelexis(&["Ilha", "Ilha", "Pedra", "Rio", "Sol", "Lua", "Mar", "Céu", "Fim", "Fim"]),
+        8
+    );
+}
+
+/// Controle: quatro nomes distintos no topo — exila só quatro.
+#[test]
+fn scalpelexis_stops_when_the_exiled_names_are_distinct() {
+    assert_eq!(
+        scalpelexis(&["Ilha", "Pedra", "Rio", "Sol", "Lua", "Lua", "Mar", "Céu"]),
+        4
+    );
+}

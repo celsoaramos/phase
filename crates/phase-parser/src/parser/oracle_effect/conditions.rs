@@ -3247,6 +3247,9 @@ pub(super) fn strip_coin_flip_conditional(text: &str) -> (Option<AbilityConditio
 /// CR 608.2c + CR 701.17a: Strip "if [N] cards that share a [quality] were
 /// milled this way," ahead of a "repeat this process" directive →
 /// `QuantityCheck` over `ObjectCountBySharedQuality { LastZoneChanged, Max }`.
+/// The same gate reads the cards the process just moved by their anaphor —
+/// "if two or more of those cards have the same name, repeat this process"
+/// (Scalpelexis, CR 201.2: cards with the same English name).
 pub(super) fn strip_milled_shared_quality_conditional(
     text: &str,
 ) -> (Option<AbilityCondition>, String) {
@@ -3255,18 +3258,11 @@ pub(super) fn strip_milled_shared_quality_conditional(
     let lower = text.to_lowercase();
     match nom_on_lower(text, &lower, |i| {
         let (i, _) = tag::<_, _, OracleError<'_>>("if ").parse(i)?;
-        let (i, n) = alt((
-            value(2i32, tag("two")),
-            map(nom_primitives::parse_number, |n| n as i32),
+        let (i, (n, nonland, quality)) = alt((
+            parse_milled_shared_quality_head,
+            parse_those_cards_same_quality_head,
         ))
         .parse(i)?;
-        // "Two nonland cards that share a color" (Sphinx's
-        // Tutelage) narrows the milled population before grouping; the bare
-        // form (Grindstone) counts every milled card.
-        let (i, nonland) = map(opt(tag(" nonland")), |m| m.is_some()).parse(i)?;
-        let (i, _) = tag(" cards that share a ").parse(i)?;
-        let (i, quality) = crate::parser::oracle_target::parse_shared_quality(i)?;
-        let (i, _) = tag(" were milled this way").parse(i)?;
         let (i, _) = opt(alt((tag(","), tag(", ")))).parse(i)?;
         Ok((i, (n, nonland, quality)))
     }) {
@@ -3299,6 +3295,29 @@ pub(super) fn strip_milled_shared_quality_conditional(
         }
         None => (None, text.to_string()),
     }
+}
+
+/// "[N] [nonland] cards that share a [quality] were milled this way"
+/// (Grindstone; Sphinx's Tutelage narrows to nonland cards).
+fn parse_milled_shared_quality_head(i: &str) -> OracleResult<'_, (i32, bool, SharedQuality)> {
+    let (i, n) = alt((
+        value(2i32, tag("two")),
+        map(nom_primitives::parse_number, |n| n as i32),
+    ))
+    .parse(i)?;
+    let (i, nonland) = map(opt(tag(" nonland")), |m| m.is_some()).parse(i)?;
+    let (i, _) = tag(" cards that share a ").parse(i)?;
+    let (i, quality) = crate::parser::oracle_target::parse_shared_quality(i)?;
+    let (i, _) = tag(" were milled this way").parse(i)?;
+    Ok((i, (n, nonland, quality)))
+}
+
+/// "[N] or more of those cards have the same [quality]" (Scalpelexis).
+fn parse_those_cards_same_quality_head(i: &str) -> OracleResult<'_, (i32, bool, SharedQuality)> {
+    let (i, n) = map(nom_primitives::parse_number, |n| n as i32).parse(i)?;
+    let (i, _) = tag(" or more of those cards have the same ").parse(i)?;
+    let (i, quality) = crate::parser::oracle_target::parse_shared_quality(i)?;
+    Ok((i, (n, false, quality)))
 }
 
 pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityCondition>, String) {
@@ -14564,6 +14583,35 @@ mod tests {
             TargetFilter::Typed(TypedFilter { type_filters, .. })
                 if type_filters.contains(&TypeFilter::Non(Box::new(TypeFilter::Land)))
         ));
+    }
+
+    /// CR 201.2 + CR 608.2c: Scalpelexis — "two or more of those cards have the
+    /// same name" reads the cards the process just exiled, grouped by name.
+    #[test]
+    fn strip_shared_quality_conditional_reads_those_cards_same_name() {
+        let (cond, rest) = strip_milled_shared_quality_conditional(
+            "If two or more of those cards have the same name, repeat this process",
+        );
+        assert_eq!(rest, "repeat this process");
+        assert_eq!(
+            cond,
+            Some(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCountBySharedQuality {
+                        filter: TargetFilter::LastZoneChanged,
+                        quality: SharedQuality::Name,
+                        aggregate: crate::types::ability::AggregateFunction::Max,
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 2 },
+            })
+        );
+        // A bare count with no "or more … the same" tail is not this gate.
+        let (none, _) = strip_milled_shared_quality_conditional(
+            "if two of those cards are lands, repeat this process",
+        );
+        assert_eq!(none, None);
     }
 
     /// CR 400.7 + CR 608.2c: S07 Batch 1 — the leading-"if" active-voice
