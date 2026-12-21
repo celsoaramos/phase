@@ -920,21 +920,28 @@ fn meandered_towershell_refused_operand_demotes_its_grant() {
     );
 }
 
-/// CR 201.5a: Necromancy's ETB makes the card ITSELF an Aura with "enchant creature put
-/// onto the battlefield with Necromancy." The quoted name is the object that becomes the
-/// Aura, so it reads as "this enchantment": the masker refuses nothing and the line no
-/// longer demotes to a granter residual.
+/// CR 201.5a: Necromancy's ETB makes the card ITSELF an Aura with "enchant creature put onto
+/// the battlefield with Necromancy." The quoted name is the object that becomes the Aura, so
+/// the normalizer rewrites it to "this enchantment" instead of refusing it, and the ETB line
+/// is no longer demoted to the `granter_reference_unreached` residual (relato de 21/12).
 #[test]
-fn necromancy_self_enchant_restriction_names_the_card_itself() {
-    let name = "Necromancy";
+fn necromancy_self_enchant_grant_is_rewritten_not_demoted() {
+    let refused = normalize_card_name_refs_reporting(NECROMANCY, "Necromancy").1;
     assert!(
-        normalize_card_name_refs_reporting(NECROMANCY, name)
-            .1
-            .is_empty(),
-        "the quoted name is the card itself, so no line is refused"
+        refused.is_empty(),
+        "Necromancy's quoted self-name is rewritten, not refused: {refused:?}"
     );
-    let parsed = parse_oracle_text(NECROMANCY, name, &[], &["Enchantment".to_string()], &[]);
-    assert!(granter_residuals(&parsed).is_empty(), "{parsed:#?}");
+    let parsed = parse_oracle_text(
+        NECROMANCY,
+        "Necromancy",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert!(
+        granter_residuals(&parsed).is_empty(),
+        "Necromancy: {parsed:#?}"
+    );
 }
 
 /// CR 201.5a: a card granting the quoted ability to ITSELF names the host wherever its name
