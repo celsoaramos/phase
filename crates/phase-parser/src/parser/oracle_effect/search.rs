@@ -881,6 +881,11 @@ fn parse_seek_from_top_limit(filter_text: &str) -> (&str, Option<usize>) {
 /// or "creature card with ..." into a TargetFilter.
 pub(crate) fn parse_search_filter(text: &str, ctx: &mut ParseContext) -> TargetFilter {
     let type_text = search_filter_region(text).trim();
+    // CR 701.23a: "an additional Plains card" (Tithe) describes one more card
+    // of the same kind; "additional" adds nothing to the description.
+    let type_text = opt(tag::<_, _, OracleError<'_>>("additional "))
+        .parse(type_text)
+        .map_or(type_text, |(rest, _)| rest);
 
     if let Some(filter) = parse_search_filter_color_disjunction(type_text, ctx) {
         return filter;

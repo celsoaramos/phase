@@ -13235,3 +13235,87 @@ fn welcome_to_the_fold_hard_cast_takes_only_toughness_two_or_less() {
     assert_eq!(welcome_to_the_fold(3, None), P1);
 }
 
+// ---------------------------------------------------------------------------
+// Tithe — "Search your library for a Plains card. If target opponent controls
+// more lands than you, you may search your library for an additional Plains
+// card. Reveal those cards, put them into your hand, then shuffle."
+// (CR 701.23a + CR 115.1)
+// ---------------------------------------------------------------------------
+
+const TITHE: &str = "Search your library for a Plains card. If target opponent controls more lands than you, you may search your library for an additional Plains card. Reveal those cards, put them into your hand, then shuffle.";
+
+/// P0 tem 1 terreno; P1 tem `opponent_lands`. O grimório de P0 tem três
+/// Plains e duas Ilhas. P0 conjura Tithe mirando P1 e aceita a segunda busca.
+/// Devolve (Plains na mão de P0, Ilhas na mão de P0).
+fn tithe(opponent_lands: usize) -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_land(P0, "Terreno de P0");
+    for i in 0..opponent_lands {
+        s.add_land(P1, &format!("Terreno de P1 {i}"));
+    }
+    let mut plains = Vec::new();
+    for i in 0..3 {
+        plains.push(
+            s.add_land_to_library_top(P0, &format!("Plains {i}"))
+                .with_subtypes(vec!["Plains"])
+                .id(),
+        );
+        if i < 2 {
+            s.add_land_to_library_top(P0, &format!("Island {i}"))
+                .with_subtypes(vec!["Island"]);
+        }
+    }
+    let plains_ids: Vec<String> = plains.iter().map(|id| format!("{id:?}")).collect();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Tithe", true, TITHE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Tithe");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                // Aceita a busca opcional e escolhe um Plains quando há escolha.
+                let wanted = actions.iter().find(|a| {
+                    matches!(a, GameAction::DecideOptionalEffect { accept: true })
+                        || plains_ids
+                            .iter()
+                            .any(|id| format!("{a:?}").contains(id.as_str()))
+                });
+                wanted.or(actions.first()).cloned().expect("uma ação legal")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let hand = &runner.state().players[0].hand;
+    let named = |prefix: &str| {
+        hand.iter()
+            .filter(|id| runner.state().objects[*id].name.starts_with(prefix))
+            .count()
+    };
+    (named("Plains"), named("Island"))
+}
+
+/// CR 701.23a + CR 115.1: o oponente-alvo tem mais terrenos — duas buscas, dois
+/// Plains na mão.
+#[test]
+fn tithe_searches_twice_when_the_target_opponent_has_more_lands() {
+    assert_eq!(tithe(3), (2, 0));
+}
+
+/// Controle: com terrenos empatados, só a primeira busca.
+#[test]
+fn tithe_searches_once_when_the_target_opponent_has_no_more_lands() {
+    assert_eq!(tithe(1), (1, 0));
+}
+

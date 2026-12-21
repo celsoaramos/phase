@@ -12989,18 +12989,29 @@ fn parse_scoped_player_controls_lead(input: &str) -> OracleResult<'_, StaticCond
 /// creatures than you, ...") compare the active player's battlefield to the
 /// source controller's. `ControllerRef::ScopedPlayer` binds to the event player
 /// at both detection and resolution (`resolve_quantity_for_trigger_check`).
+/// CR 115.1 + CR 109.4: the targeted subjects ("If target opponent controls more
+/// lands than you", Tithe) read the player chosen as the ability's target; the
+/// `TargetOpponent` / `TargetPlayer` controller surfaces that target slot.
 fn parse_that_player_controls_more_comparison(input: &str) -> OracleResult<'_, StaticCondition> {
-    let (rest, _) = (
-        controller_phrase_among(&[ControllerPhrase::THAT_PLAYER_CONTROLS]),
-        tag(" more "),
-    )
-        .parse(input)?;
+    let (rest, controller) = alt((
+        value(
+            ControllerRef::ScopedPlayer,
+            controller_phrase_among(&[ControllerPhrase::THAT_PLAYER_CONTROLS]),
+        ),
+        value(
+            ControllerRef::TargetOpponent,
+            tag("target opponent controls"),
+        ),
+        value(ControllerRef::TargetPlayer, tag("target player controls")),
+    ))
+    .parse(input)?;
+    let (rest, _) = tag(" more ").parse(rest)?;
     let (rest, type_text) = take_until::<_, _, OracleError<'_>>(" than you").parse(rest)?;
     let (rest, _) = tag(" than you").parse(rest)?;
 
     let (filter, _) = parse_type_phrase_folding(type_text.trim());
     let scoped_filter = match filter {
-        TargetFilter::Typed(tf) => TargetFilter::Typed(tf.controller(ControllerRef::ScopedPlayer)),
+        TargetFilter::Typed(tf) => TargetFilter::Typed(tf.controller(controller)),
         other => other,
     };
     let you_filter = match parse_type_phrase_folding(type_text.trim()) {
