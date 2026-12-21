@@ -5864,6 +5864,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn

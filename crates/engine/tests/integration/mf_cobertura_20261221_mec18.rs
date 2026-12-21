@@ -3,9 +3,9 @@
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::{CastingPermission, PlayPermissionStart, TargetRef};
 use engine::types::actions::GameAction;
+use engine::types::counter::CounterType;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
-use engine::types::counter::CounterType;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -310,10 +310,7 @@ fn casey_and_raph_window_ends_at_that_players_end_step() {
         "the permission ended at P1's end step"
     );
     give_priority_to(&mut runner, P1);
-    assert!(
-        !try_cast(&mut runner, insight),
-        "the window has closed"
-    );
+    assert!(!try_cast(&mut runner, insight), "the window has closed");
 }
 
 const ARCADE_GANNON: &str = "{T}: Draw a card, then discard a card. Put a quest counter on Arcade Gannon.\nFor Auld Lang Syne \u{2014} Once during each of your turns, you may cast an artifact or Human spell from your graveyard with mana value less than or equal to the number of quest counters on Arcade Gannon.";
@@ -442,5 +439,127 @@ fn arcade_gannon_cap_follows_quest_counters() {
         })
         .expect("activate Arcade Gannon");
     settle(&mut runner);
-    assert_eq!(quest_counters(&runner, gannon), 3, "{{T}} adds a quest counter");
+    assert_eq!(
+        quest_counters(&runner, gannon),
+        3,
+        "{{T}} adds a quest counter"
+    );
+}
+
+const RAUL: &str = "Once during each of your turns, you may cast a spell from among cards in your graveyard that were milled this turn.\n{T}: Each player mills a card. (They each put the top card of their library into their graveyard.)";
+
+struct RaulBoard {
+    runner: GameRunner,
+    raul: ObjectId,
+    fresh: ObjectId,
+    old: ObjectId,
+    theirs: ObjectId,
+}
+
+/// P0 controls Raul with three colorless mana. P0's top card is an instant
+/// that draws a card, P1's top card is another, and P0's graveyard already
+/// holds an instant put there before this turn.
+fn raul_board() -> RaulBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B", "Filler C"]);
+    let fresh = sc
+        .add_spell_to_library_top(P0, "Fresh Insight", true)
+        .with_mana_cost(ManaCost::generic(1))
+        .from_oracle_text("Draw a card.")
+        .id();
+    sc.with_library_top(P1, &["Filler D", "Filler E", "Filler F"]);
+    let theirs = sc
+        .add_spell_to_library_top(P1, "Their Insight", true)
+        .with_mana_cost(ManaCost::generic(1))
+        .from_oracle_text("Draw a card.")
+        .id();
+    let old = sc
+        .add_spell_to_graveyard(P0, "Old Insight", true)
+        .with_mana_cost(ManaCost::generic(1))
+        .from_oracle_text("Draw a card.")
+        .id();
+    let raul = sc
+        .add_creature(P0, "Raul, Trouble Shooter", 1, 4)
+        .from_oracle_text(RAUL)
+        .id();
+    sc.with_mana_pool(
+        P0,
+        (0..3)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    RaulBoard {
+        runner: sc.build(),
+        raul,
+        fresh,
+        old,
+        theirs,
+    }
+}
+
+fn raul_mills(runner: &mut GameRunner, raul: ObjectId) {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: raul,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("activate Raul");
+    settle(runner);
+}
+
+/// CR 701.17a + CR 601.2a: Raul's {T} mills a card from each library; the
+/// card P0 milled this turn is cast from P0's graveyard. The card that was
+/// already in the graveyard and the card P1 milled are not offered.
+#[test]
+fn raul_plays() {
+    let RaulBoard {
+        mut runner,
+        raul,
+        fresh,
+        old,
+        theirs,
+    } = raul_board();
+    assert!(
+        !try_cast(&mut runner, fresh),
+        "the card is still in the library"
+    );
+    raul_mills(&mut runner, raul);
+    assert_eq!(runner.state().objects[&fresh].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&theirs].zone, Zone::Graveyard);
+    assert!(
+        !try_cast(&mut runner, old),
+        "a card put into the graveyard before this turn was not milled this turn"
+    );
+    assert!(
+        !try_cast(&mut runner, theirs),
+        "P1's milled card is not in P0's graveyard"
+    );
+    let hand_before = runner.state().players[0].hand.len();
+    assert!(
+        try_cast(&mut runner, fresh),
+        "the card milled this turn is cast from the graveyard"
+    );
+    assert_eq!(runner.state().players[0].hand.len(), hand_before + 1);
+}
+
+/// CR 400.7 control: the mark lasts only the turn the card was milled. A
+/// card milled on P0's turn and left in the graveyard is not castable on
+/// P0's next turn.
+#[test]
+fn raul_milled_mark_lasts_one_turn() {
+    let RaulBoard {
+        mut runner,
+        raul,
+        fresh,
+        ..
+    } = raul_board();
+    raul_mills(&mut runner, raul);
+    pass_to_next_turn(&mut runner);
+    pass_to_next_turn(&mut runner);
+    assert_eq!(runner.state().active_player, P0);
+    give_priority_to(&mut runner, P0);
+    assert!(!try_cast(&mut runner, fresh), "milled on an earlier turn");
+    assert_eq!(runner.state().objects[&fresh].zone, Zone::Graveyard);
 }

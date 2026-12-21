@@ -9065,6 +9065,13 @@ pub enum FilterProp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Zone>,
     },
+    /// CR 701.17a + CR 701.9a + CR 400.7: the card was put into the zone it is
+    /// in by the named keyword action this turn ("cards in your graveyard that
+    /// were milled this turn"). A card that changes zones afterwards is a new
+    /// object the action never touched.
+    CardActionThisTurn {
+        action: ThisTurnCardAction,
+    },
     /// CR 508.1a: Creature was declared as an attacker this turn.
     /// `None` matches a board-wide declaration (any defender), checked against
     /// the `creatures_attacked_this_turn` tracking set on GameState.
@@ -9360,6 +9367,7 @@ impl FilterProp {
             | FilterProp::EnteredThisTurn
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
+            | FilterProp::CardActionThisTurn { .. }
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
@@ -9790,6 +9798,16 @@ pub enum ChoiceAssignmentSide {
     /// acting on — "they [were chosen for it]". Resolved per object by the
     /// handler that acts on that object (`gain_control::resolve_give`).
     PlayerForObject,
+}
+
+/// CR 701.17a + CR 701.9a: a keyword action that puts a card into a zone and
+/// that a "this turn" card selection can name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThisTurnCardAction {
+    /// CR 701.17a: the card was milled.
+    Milled,
+    /// CR 701.9a: the card was discarded.
+    Discarded,
 }
 
 /// CR 608.2c: Producer-action provenance for a tracked-set member — the keyword
@@ -10652,6 +10670,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
@@ -10920,6 +10939,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
@@ -11229,6 +11249,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::EnteredThisTurn
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
+            | FilterProp::CardActionThisTurn { .. }
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
@@ -11921,6 +11942,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
@@ -14567,6 +14589,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::TurnedFaceUpThisTurn
@@ -32800,6 +32823,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
@@ -33068,6 +33092,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn

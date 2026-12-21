@@ -357,6 +357,8 @@ pub(crate) fn apply_zone_exit_cleanup(
     // discard pipeline re-stamps it after the move-to-graveyard completes.
     if let Some(obj) = state.objects.get_mut(&object_id) {
         obj.discarded_turn = None;
+        // CR 400.7 + CR 701.17a: the same for the "milled this turn" mark.
+        obj.milled_turn = None;
         // CR 400.7 + CR 601.2i: A cast occurrence belongs to the spell object
         // represented on the stack, never to the new object after it leaves.
         if from == Zone::Stack && to != Zone::Stack {

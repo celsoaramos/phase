@@ -6963,6 +6963,9 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         // net board equal each cycle while the journal grows — PROVEN projected, fail
         // closed.
         FilterProp::ZoneChangedThisTurn { .. } => Axes::CONSERVATIVE,
+        // CR 701.17a / CR 701.9a: reads the per-object milled/discarded turn stamp;
+        // not proven outside `project_out_resources`'s cleared set, so fail closed.
+        FilterProp::CardActionThisTurn { .. } => Axes::CONSERVATIVE,
         // reads `player_last_chose_label`; the backing field is NOT proven to be
         // outside `project_out_resources`'s cleared set, so fail closed.
         FilterProp::ControllerChoseLabel { .. } => Axes::CONSERVATIVE,
