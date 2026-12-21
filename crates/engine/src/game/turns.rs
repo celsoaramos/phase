@@ -2461,7 +2461,9 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     state.battlefield_entry_observations.clear();
     state.instruction_boundary_marks.clear();
     state.batched_zone_change_trigger_fired.clear();
-    state.battlefield_entries_this_turn.clear();
+    // CR 500.1: the turn that ends here becomes "last turn" for "entered ... last turn"
+    // queries (Ephara, God of the Polis); the previous last-turn ledger is discarded.
+    *state.battlefield_entries_last_turn = std::mem::take(&mut state.battlefield_entries_this_turn);
     // CR 514.2 + CR 400.7: the cleanup step is where "this turn" state ends, which is the authority
     // for this reset; CR 400.7 names the two ledgers above that it defends. Defence in depth only —
     // a parked token battlefield entry is realized within the action that settles, and every
@@ -2809,7 +2811,7 @@ pub fn resume_untap_step(
         if let Some((group, max)) = max_untap_subset_prompt(state, player, &chosen_not_to_untap) {
             // Persist the declines so the subset resolution can fold the unchosen
             // complement in alongside them when it finally executes the untap.
-            state.pending_untap_declines = chosen_not_to_untap.into_iter().collect();
+            *state.pending_untap_declines = chosen_not_to_untap.into_iter().collect();
             return UntapCompletion::Determination(Box::new(WaitingFor::ChooseUntapSubset {
                 player,
                 group,

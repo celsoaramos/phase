@@ -12092,12 +12092,25 @@ fn parse_entered_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
         // "you had N or more [type] enter ..." (counted threshold, GE) — the
         // "you had" auxiliary reads the present-tense "enter" surface. Falls
         // back to the singular "you had a/an/another [type] enter ..." form.
-        if let Ok(result) =
-            parse_or_more_entered_count(rest, had_enter_suffix, PlayerScope::Controller)
-        {
-            return Ok(result);
+        // CR 500.1: "... last turn" (Ephara, God of the Polis) reads the entry
+        // journal latched when the previous turn ended.
+        let had_enter_last_suffix = "enter the battlefield under your control last turn";
+        for (suffix, window) in [
+            (had_enter_suffix, TurnWindow::ThisTurn),
+            (had_enter_last_suffix, TurnWindow::LastTurn),
+        ] {
+            if let Ok(result) =
+                parse_or_more_entered_count(rest, suffix, PlayerScope::Controller, window)
+            {
+                return Ok(result);
+            }
+            if let Ok(result) =
+                parse_entered_this_turn_subject(rest, suffix, 1, PlayerScope::Controller, window)
+            {
+                return Ok(result);
+            }
         }
-        return parse_entered_this_turn_subject(rest, had_enter_suffix, 1, PlayerScope::Controller);
+        return Err(oracle_err(input));
     }
 
     // CR 603.4 + CR 608.2h: the same "had … enter" surface for the event's
@@ -12120,14 +12133,18 @@ fn parse_entered_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
                     QuantityRef::BattlefieldEntriesThisTurn {
                         player: PlayerScope::ScopedPlayer,
                         filter,
+                        window: TurnWindow::ThisTurn,
                     },
                     2,
                 ),
             ));
         }
-        if let Ok(result) =
-            parse_or_more_entered_count(rest, their_enter_suffix, PlayerScope::ScopedPlayer)
-        {
+        if let Ok(result) = parse_or_more_entered_count(
+            rest,
+            their_enter_suffix,
+            PlayerScope::ScopedPlayer,
+            TurnWindow::ThisTurn,
+        ) {
             return Ok(result);
         }
         return parse_entered_this_turn_subject(
@@ -12135,6 +12152,7 @@ fn parse_entered_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
             their_enter_suffix,
             1,
             PlayerScope::ScopedPlayer,
+            TurnWindow::ThisTurn,
         );
     }
 
@@ -12212,6 +12230,7 @@ fn parse_or_more_entered_count<'a>(
     input: &'a str,
     suffix: &'static str,
     player: PlayerScope,
+    window: TurnWindow,
 ) -> OracleResult<'a, StaticCondition> {
     let (after_n, n) = parse_number(input)?;
     let (type_and_rest, _) = tag("or more ").parse(after_n.trim_start())?;
@@ -12221,7 +12240,11 @@ fn parse_or_more_entered_count<'a>(
     Ok((
         rest,
         make_quantity_ge(
-            QuantityRef::BattlefieldEntriesThisTurn { player, filter },
+            QuantityRef::BattlefieldEntriesThisTurn {
+                player,
+                filter,
+                window,
+            },
             n,
         ),
     ))
@@ -12232,6 +12255,7 @@ fn parse_entered_this_turn_subject<'a>(
     suffix: &'static str,
     count: u32,
     player: PlayerScope,
+    window: TurnWindow,
 ) -> OracleResult<'a, StaticCondition> {
     let (rest, type_text) = take_until(suffix).parse(input)?;
     let (rest, _) = tag(suffix).parse(rest)?;
@@ -12250,7 +12274,11 @@ fn parse_entered_this_turn_subject<'a>(
             // filter carries no controller of its own — mirroring
             // parse_or_more_entered_count, the count-shape sibling, which likewise
             // omits inject_controller_you.
-            QuantityRef::BattlefieldEntriesThisTurn { player, filter },
+            QuantityRef::BattlefieldEntriesThisTurn {
+                player,
+                filter,
+                window,
+            },
             count,
         ),
     ))
@@ -12287,10 +12315,12 @@ fn parse_opponent_had_entered_this_turn(input: &str) -> OracleResult<'_, StaticC
     let player = PlayerScope::Opponent {
         aggregate: AggregateFunction::Max,
     };
-    if let Ok(result) = parse_or_more_entered_count(rest, suffix, player.clone()) {
+    if let Ok(result) =
+        parse_or_more_entered_count(rest, suffix, player.clone(), TurnWindow::ThisTurn)
+    {
         return Ok(result);
     }
-    parse_entered_this_turn_subject(rest, suffix, 1, player)
+    parse_entered_this_turn_subject(rest, suffix, 1, player, TurnWindow::ThisTurn)
 }
 
 /// CR 102.2 + CR 102.3 + CR 603.4 + CR 608.2h + CR 608.2i: "[a | an | another | N
@@ -12322,10 +12352,14 @@ fn parse_entered_this_turn_under_opponent_control(
         "entered the battlefield under an opponent's control this turn",
         "entered the battlefield under an opponent\u{2019}s control this turn",
     ] {
-        if let Ok(result) = parse_or_more_entered_count(input, suffix, player.clone()) {
+        if let Ok(result) =
+            parse_or_more_entered_count(input, suffix, player.clone(), TurnWindow::ThisTurn)
+        {
             return Ok(result);
         }
-        if let Ok(result) = parse_entered_this_turn_subject(input, suffix, 1, player.clone()) {
+        if let Ok(result) =
+            parse_entered_this_turn_subject(input, suffix, 1, player.clone(), TurnWindow::ThisTurn)
+        {
             return Ok(result);
         }
     }
@@ -20785,6 +20819,7 @@ mod tests {
                             QuantityRef::BattlefieldEntriesThisTurn {
                                 player: PlayerScope::Controller,
                                 filter: TargetFilter::Typed(filter),
+                                window: TurnWindow::ThisTurn,
                             },
                     },
                 comparator: Comparator::GE,
@@ -20826,6 +20861,7 @@ mod tests {
                                         aggregate: AggregateFunction::Max,
                                     },
                                 filter: TargetFilter::Typed(filter),
+                                window: TurnWindow::ThisTurn,
                             },
                     },
                 comparator: Comparator::GE,
@@ -20836,6 +20872,44 @@ mod tests {
             }
             other => {
                 panic!("expected opponent-scoped BattlefieldEntriesThisTurn GE 1, got {other:?}")
+            }
+        }
+    }
+
+    #[test]
+    fn test_you_had_creature_enter_last_turn_reads_last_turn_ledger() {
+        // CR 500.1: "last turn" selects the journal latched at the previous
+        // turn boundary; "this turn" keeps the live one.
+        for (text, expected) in [
+            (
+                "you had another creature enter the battlefield under your control last turn",
+                TurnWindow::LastTurn,
+            ),
+            (
+                "you had another creature enter the battlefield under your control this turn",
+                TurnWindow::ThisTurn,
+            ),
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "");
+            match c {
+                StaticCondition::QuantityComparison {
+                    lhs:
+                        QuantityExpr::Ref {
+                            qty:
+                                QuantityRef::BattlefieldEntriesThisTurn {
+                                    player: PlayerScope::Controller,
+                                    filter: TargetFilter::Typed(filter),
+                                    window,
+                                },
+                        },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: 1 },
+                } => {
+                    assert_eq!(window, expected, "{text}");
+                    assert!(filter.type_filters.contains(&TypeFilter::Creature));
+                }
+                other => panic!("expected BattlefieldEntriesThisTurn GE 1, got {other:?}"),
             }
         }
     }
@@ -20885,6 +20959,7 @@ mod tests {
                             QuantityRef::BattlefieldEntriesThisTurn {
                                 player: PlayerScope::Controller,
                                 filter: TargetFilter::Typed(filter),
+                                window: TurnWindow::ThisTurn,
                             },
                     },
                 comparator: Comparator::GE,
@@ -20921,6 +20996,7 @@ mod tests {
                             QuantityRef::BattlefieldEntriesThisTurn {
                                 player: PlayerScope::Controller,
                                 filter: TargetFilter::Typed(filter),
+                                window: TurnWindow::ThisTurn,
                             },
                     },
                 comparator: Comparator::GE,
@@ -31319,6 +31395,7 @@ mod tests {
                 qty: QuantityRef::BattlefieldEntriesThisTurn {
                     player: PlayerScope::Controller,
                     filter: TargetFilter::Typed(TypedFilter::land()),
+                    window: TurnWindow::ThisTurn,
                 },
             },
             comparator: Comparator::GE,

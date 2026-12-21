@@ -18431,7 +18431,7 @@ fn apply_non_priority_pass_action(
                 // preceding optional-decline prompt.
                 UntapStepProgress::AfterTurnBasedActions => {
                     let mut skipped: std::collections::HashSet<ObjectId> =
-                        std::mem::take(&mut state.pending_untap_declines)
+                        std::mem::take(&mut *state.pending_untap_declines)
                             .into_iter()
                             .collect();
                     for id in group {

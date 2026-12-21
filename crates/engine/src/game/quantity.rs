@@ -7728,7 +7728,17 @@ fn resolve_ref(
         // CR 403.3 + CR 608.2h + CR 608.2i: Battlefield entries this turn for the
         // scoped player. CR 608.2i is the look-back exception that makes a
         // departed permanent still count.
-        QuantityRef::BattlefieldEntriesThisTurn { player, ref filter } => {
+        // CR 500.1: `window` picks this turn's journal or the one latched when the
+        // previous turn ended ("entered ... last turn").
+        QuantityRef::BattlefieldEntriesThisTurn {
+            player,
+            ref filter,
+            window,
+        } => {
+            let ledger = match window {
+                TurnWindow::ThisTurn => &state.battlefield_entries_this_turn,
+                TurnWindow::LastTurn => state.battlefield_entries_last_turn.as_ref(),
+            };
             resolve_per_player_scalar(
                 state,
                 player,
@@ -14882,6 +14892,7 @@ mod tests {
             QuantityRef::BattlefieldEntriesThisTurn {
                 player: recipient.clone(),
                 filter: other(),
+                window: TurnWindow::ThisTurn,
             },
             QuantityRef::Intensity {
                 scope: ObjectScope::Recipient,
@@ -15079,6 +15090,7 @@ mod tests {
             QuantityRef::BattlefieldEntriesThisTurn {
                 player: PlayerScope::Controller,
                 filter: other(),
+                window: TurnWindow::ThisTurn,
             },
             QuantityRef::SpellsCast {
                 scope: CountScope::Controller,
@@ -15417,6 +15429,7 @@ mod tests {
                 QuantityRef::BattlefieldEntriesThisTurn {
                     player: PlayerScope::Controller,
                     filter: filter.clone(),
+                    window: TurnWindow::ThisTurn,
                 },
                 1,
             ),

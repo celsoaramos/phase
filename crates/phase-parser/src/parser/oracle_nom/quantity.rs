@@ -8140,7 +8140,11 @@ fn parse_entered_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef> {
                     nom::error::ErrorKind::Fail,
                 )));
             }
-            QuantityRef::BattlefieldEntriesThisTurn { player, filter }
+            QuantityRef::BattlefieldEntriesThisTurn {
+                player,
+                filter,
+                window: TurnWindow::ThisTurn,
+            }
         }
         // CR 608.2h: any controller came from the subject noun and is
         // present-tense, so this names the current battlefield population

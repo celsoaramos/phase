@@ -10,6 +10,7 @@ use crate::parser::oracle_ir::effect_chain::PlayerScopeRewrite;
 use crate::parser::test_support::assert_no_unimplemented;
 use crate::types::ability::filter_contains_filter_prop;
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AbilityTag,
     ActivationRestriction, AggregateFunction, AttackSubject, BounceSelection, CardSelectionMode,
@@ -503,6 +504,7 @@ fn land_entered_this_turn() -> TriggerCondition {
             qty: QuantityRef::BattlefieldEntriesThisTurn {
                 player: PlayerScope::Controller,
                 filter: TargetFilter::Typed(TypedFilter::land()),
+                window: TurnWindow::ThisTurn,
             },
         },
         comparator: Comparator::GE,

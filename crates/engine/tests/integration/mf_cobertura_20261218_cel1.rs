@@ -13750,3 +13750,61 @@ fn jared_carthalion_keeps_you_from_becoming_the_monarch_this_turn() {
 fn jared_carthalion_absent_lets_you_become_the_monarch() {
     assert_eq!(jared_carthalion(false), Some(P0));
 }
+
+// ---------------------------------------------------------------------------
+// Ephara, God of the Polis
+// ---------------------------------------------------------------------------
+
+const EPHARA_GOD_OF_THE_POLIS: &str = "Indestructible\nAs long as your devotion to white and blue is less than seven, Ephara isn't a creature.\nAt the beginning of each upkeep, if you had another creature enter the battlefield under your control last turn, draw a card.";
+
+/// P0 tem Ephara; se `cast`, conjura uma criatura no seu turno. Devolve a mão
+/// de P0 depois da manutenção de P1 e depois da manutenção seguinte de P0.
+fn ephara_god_of_the_polis(cast: bool) -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_creature_from_oracle(
+        P0,
+        "Ephara, God of the Polis",
+        6,
+        5,
+        EPHARA_GOD_OF_THE_POLIS,
+    );
+    let soldier = cast.then(|| {
+        s.add_creature_to_hand(P0, "Soldado", 1, 1)
+            .with_mana_cost(free())
+            .id()
+    });
+    let mut runner = s.build();
+    if let Some(soldier) = soldier {
+        assert!(try_cast(&mut runner, soldier), "conjura o Soldado");
+        runner.resolve_top();
+        assert_eq!(runner.state().objects[&soldier].zone, Zone::Battlefield);
+    }
+    advance_through_next_upkeep(&mut runner);
+    let after_their_upkeep = hand_size(&runner, P0);
+    // Passa prioridade pelo resto do turno de P1 (sem atalhos de fase).
+    for _ in 0..40 {
+        if runner.state().phase == Phase::End {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    advance_through_next_upkeep(&mut runner);
+    (after_their_upkeep, hand_size(&runner, P0))
+}
+
+/// CR 500.1: a criatura entrou no turno de P0, então na manutenção de P1 o
+/// turno passado teve a entrada e P0 compra; na manutenção seguinte de P0 o
+/// turno passado (o de P1) não teve entrada e ele não compra de novo.
+#[test]
+fn ephara_draws_at_the_upkeep_after_a_creature_entered() {
+    assert_eq!(ephara_god_of_the_polis(true), (1, 1));
+}
+
+/// Controle: sem criatura entrando, Ephara não compra.
+#[test]
+fn ephara_without_an_entering_creature_draws_nothing() {
+    assert_eq!(ephara_god_of_the_polis(false), (0, 0));
+}

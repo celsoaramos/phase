@@ -26957,6 +26957,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 controller: None,
                 properties,
             }),
+            window: TurnWindow::ThisTurn,
         };
 
         // (a) Tapped is unanswerable from the entry record (FaceDown IS answerable now).
@@ -26999,6 +27000,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 filter: TargetFilter::Or {
                     filters: vec![bare, tapped]
                 },
+                window: TurnWindow::ThisTurn
             }),
             ("BattlefieldEntriesThisTurn", FeatureSupport::Unhandled),
             "(d) CR 608.2i: an Or disjunct the matcher drops is a silent partial count of a \
@@ -27019,6 +27021,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             quantity_ref_feature(&QuantityRef::BattlefieldEntriesThisTurn {
                 player: PlayerScope::Controller,
                 filter,
+                window: TurnWindow::ThisTurn,
             })
         };
 

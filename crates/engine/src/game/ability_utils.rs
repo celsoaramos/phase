@@ -28508,6 +28508,7 @@ mod tests {
         let ledger = QuantityRef::BattlefieldEntriesThisTurn {
             player: PlayerScope::Controller,
             filter: filter.clone(),
+            window: TurnWindow::ThisTurn,
         };
         let live = QuantityRef::EnteredThisTurn { filter };
 

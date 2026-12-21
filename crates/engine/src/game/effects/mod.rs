@@ -42490,6 +42490,7 @@ mod tests {
                     QuantityRef::BattlefieldEntriesThisTurn {
                         filter: filter.clone(),
                         player: crate::types::ability::PlayerScope::Controller,
+                        window: TurnWindow::ThisTurn,
                     },
                     QuantityRef::ZoneChangeCountThisTurn {
                         filter: filter.clone(),
@@ -43168,6 +43169,7 @@ mod tests {
                 possession: PossessionAxis::Controller,
             },
             filter,
+            window: TurnWindow::ThisTurn,
         };
         assert_eq!(
             candidate_player_scalar_with_state(&state, &state.players[0], P0, &attr),
@@ -43227,6 +43229,7 @@ mod tests {
                         },
                     },
                 ])),
+                window: TurnWindow::ThisTurn,
             }),
             comparator: Comparator::GE,
             value: Box::new(QuantityExpr::Fixed { value: 0 }),
@@ -43653,6 +43656,7 @@ mod tests {
                 QuantityRef::BattlefieldEntriesThisTurn {
                     player: player.clone(),
                     filter: TargetFilter::Any,
+                    window: TurnWindow::ThisTurn,
                 },
                 QuantityRef::LandsPlayedThisTurn {
                     player: player.clone(),

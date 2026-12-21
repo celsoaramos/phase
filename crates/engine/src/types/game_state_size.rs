@@ -281,6 +281,12 @@
 //! The "skips each instance of [a step or phase] this turn" record
 //! (`turn_unit_skips`, `Option<Box<Vec<TurnUnitSkip>>>`, 8 B inline) brings it
 //! to 16,920 B there.
+//! The previous turn's battlefield entry ledger
+//! (`battlefield_entries_last_turn`, `Box<im::Vector<_>>`, 8 B inline, read by
+//! "entered ... last turn" conditions) came with boxing `pending_untap_declines`
+//! (24 B → 8 B, filled only during one untap step's prompts). The tree before
+//! both measured 16,928 B on x86_64 Linux; `GameState` is 16-byte aligned, so
+//! the net 8 B saving keeps it at 16,928 B there.
 //!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.

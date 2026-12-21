@@ -23,6 +23,7 @@ use crate::types::ability::extract_target_filter_from_effect;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::CardPlayMode::{Cast, Play};
 use crate::types::ability::CastFromZoneDriver::DuringResolution;
+use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AbilityUseTally, ActivationRestriction, AttachSelection, AttachmentKind, AttachmentReferent,
     CardSelectionMode, CastCostModifier, CastManaObjectScope, CastManaSpentMetric, ChooseOneOfKind,
@@ -117997,6 +117998,7 @@ fn issue_634_gyome_quantity_keeps_this_turn_and_activation_duration() {
                 filter: TargetFilter::Typed(
                     TypedFilter::creature().properties(vec![FilterProp::NonToken])
                 ),
+                window: TurnWindow::ThisTurn
             },
         }
     );
@@ -118046,6 +118048,7 @@ fn issue_634_emergent_sequence_counter_uses_historical_land_count() {
             qty: QuantityRef::BattlefieldEntriesThisTurn {
                 player: PlayerScope::Controller,
                 filter: TargetFilter::Typed(TypedFilter::land()),
+                window: TurnWindow::ThisTurn
             },
         }
     );

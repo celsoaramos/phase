@@ -14487,6 +14487,7 @@ mod tests {
         let ledger = ability_def_with_amount(QuantityRef::BattlefieldEntriesThisTurn {
             player: PlayerScope::Controller,
             filter: creature_filter(),
+            window: TurnWindow::ThisTurn,
         });
         let live = ability_def_with_amount(QuantityRef::EnteredThisTurn {
             filter: TargetFilter::Typed(TypedFilter {
@@ -14537,6 +14538,7 @@ mod tests {
                 &ability_with_amount(QuantityRef::BattlefieldEntriesThisTurn {
                     player: PlayerScope::Controller,
                     filter: creature_filter(),
+                    window: TurnWindow::ThisTurn
                 }),
                 ScanMode::LoopFirewall,
             )

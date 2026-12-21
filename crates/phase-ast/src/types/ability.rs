@@ -16353,9 +16353,17 @@ pub enum QuantityRef {
     /// Smuggler's Share class:
     /// "for each opponent who had two or more lands enter the battlefield under
     /// their control this turn."
+    ///
+    /// `window` selects the turn read (CR 500): `ThisTurn` reads
+    /// `battlefield_entries_this_turn`, `LastTurn` the journal of the most
+    /// recently completed turn, latched as that turn ended
+    /// (`battlefield_entries_last_turn`) — Ephara, God of the Polis: "if you had
+    /// another creature enter the battlefield under your control last turn".
     BattlefieldEntriesThisTurn {
         player: PlayerScope,
         filter: TargetFilter,
+        #[serde(default, skip_serializing_if = "TurnWindow::is_this_turn")]
+        window: TurnWindow,
     },
     /// CR 305.2a + CR 603.4: Count of lands played by the scoped player this turn.
     /// `from_zones: None` uses `Player::lands_played_this_turn`; `Some` reads the
@@ -59255,6 +59263,7 @@ mod monarch_subject_axis_tests {
             QuantityRef::BattlefieldEntriesThisTurn {
                 player: player.clone(),
                 filter: TargetFilter::Any,
+                window: TurnWindow::ThisTurn,
             },
             QuantityRef::LandsPlayedThisTurn {
                 player: player.clone(),
