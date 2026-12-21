@@ -3270,6 +3270,7 @@ fn chain_discards_chosen_color(def: &AbilityDefinition) -> bool {
         }
     }
     matches!(&*def.effect, Effect::Discard { filter: Some(filter), .. } if reads(filter))
+        || effect_counts_chosen_color(&def.effect)
         || def
             .sub_ability
             .as_deref()
@@ -3278,6 +3279,29 @@ fn chain_discards_chosen_color(def: &AbilityDefinition) -> bool {
             .else_ability
             .as_deref()
             .is_some_and(chain_discards_chosen_color)
+}
+
+/// CR 105.4 + CR 608.2c: a quantity of the effect counts objects of the chosen
+/// color — "create a 1/1 green Saproling creature token for each permanent of
+/// that color" (Rith, the Awakener). The count reads the color from the source
+/// (`FilterProp::IsChosenColor`), so the "choose a color" earlier in the chain
+/// must persist it there.
+fn effect_counts_chosen_color(effect: &Effect) -> bool {
+    fn reads(expr: &QuantityExpr) -> bool {
+        crate::types::ability::quantity_expr_grammar_any(expr, &|node| {
+            matches!(
+                node,
+                crate::types::ability::FilterGrammarNode::Prop(FilterProp::IsChosenColor)
+            )
+        })
+    }
+    if let Effect::Token { count, .. } = effect {
+        return reads(count);
+    }
+    let mut probe = effect.clone();
+    let mut found = false;
+    each_quantity_expr_mut(&mut probe, &mut |expr| found |= reads(expr));
+    found
 }
 
 fn persist_color_choices(def: &mut AbilityDefinition) {

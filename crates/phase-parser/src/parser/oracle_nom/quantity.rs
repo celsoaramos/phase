@@ -2945,7 +2945,10 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
         // CR 604.3: "<type> of the chosen type on the battlefield" — global CDA
         // count; must precede `parse_number_of_controlled_type`, whose
         // " you control" suffix does not match the battlefield-wide form.
-        parse_number_of_chosen_type_on_battlefield,
+        alt((
+            parse_number_of_chosen_type_on_battlefield,
+            parse_number_of_chosen_color_on_battlefield,
+        )),
         // CR 604.3: "<type> on the battlefield with <keyword>" — global CDA
         // count restricted to a keyword; must precede
         // `parse_number_of_controlled_type`, whose " you control" suffix does
@@ -3550,6 +3553,30 @@ fn parse_number_of_chosen_type_on_battlefield(input: &str) -> OracleResult<'_, Q
                 type_filters: vec![head],
                 controller: None,
                 properties: vec![FilterProp::IsChosenCreatureType],
+            }),
+        },
+    ))
+}
+
+/// CR 105.4 + CR 608.2c: "<type> of that color" / "<type> of the chosen color"
+/// with no controller — every permanent of that type, whoever controls it,
+/// whose colors include the color the ability chose (Rith, the Awakener:
+/// "choose a color, then create a 1/1 green Saproling creature token for each
+/// permanent of that color"). The color is read from the source's chosen
+/// color (`FilterProp::IsChosenColor`); the clause that announces it persists
+/// it there (see `persist_color_choice_read_by_chain`).
+fn parse_number_of_chosen_color_on_battlefield(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, head) = parse_type_filter_word(input)?;
+    let (rest, _) = opt(tag("s")).parse(rest)?;
+    let (rest, prop) = parse_pre_controller_chosen_filter_suffix(rest)?;
+    let (rest, _) = opt(tag(" on the battlefield")).parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(TypedFilter {
+                type_filters: vec![head],
+                controller: None,
+                properties: vec![prop],
             }),
         },
     ))
@@ -7747,6 +7774,7 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
         // Nested to keep the outer `alt` within nom's tuple arity.
         alt((
             parse_counters_among_players_and_permanents,
+            parse_number_of_chosen_color_on_battlefield,
             parse_for_each_spells_before_triggering_spell,
             parse_for_each_dilemma_faced_this_turn,
         )),

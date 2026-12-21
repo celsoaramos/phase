@@ -6,7 +6,7 @@ use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -207,3 +207,66 @@ fn angrath_ultimate_with_no_creatures_deals_no_damage() {
     assert_eq!(angrath_ultimate(&[]), (20, 0, 1, 20));
 }
 
+// ---------------------------------------------------------------------------
+// Rith, the Awakener
+// ---------------------------------------------------------------------------
+
+const RITH: &str = "Flying\nWhenever Rith deals combat damage to a player, you may pay {2}{G}. If you do, choose a color, then create a 1/1 green Saproling creature token for each permanent of that color.";
+
+/// Rith (red, green and white) of P0 attacks P1. P0 also controls a green
+/// creature and three Forests; P1 controls a green and a red creature.
+/// `pay` answers the "may pay", `color` the color choice. Returns the number
+/// of Saprolings P0 controls after combat.
+fn rith(pay: bool, color: &str) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Fundo A", "Fundo B"]);
+    s.with_library_top(P1, &["Fundo C", "Fundo D"]);
+    let rith = s
+        .add_creature(P0, "Rith, the Awakener", 6, 6)
+        .from_oracle_text_with_keywords(&["Flying"], RITH)
+        .with_color(vec![ManaColor::Red, ManaColor::Green, ManaColor::White])
+        .id();
+    s.add_creature(P0, "Elfo", 1, 1)
+        .with_color(vec![ManaColor::Green]);
+    s.add_creature(P1, "Lobo", 2, 2)
+        .with_color(vec![ManaColor::Green]);
+    s.add_creature(P1, "Goblin", 1, 1)
+        .with_color(vec![ManaColor::Red]);
+    for _ in 0..3 {
+        s.add_basic_land(P0, ManaColor::Green);
+    }
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(rith, AttackTarget::Player(P1))])
+        .expect("ataca");
+    finish_combat(&mut runner, pay, color);
+    let st = runner.state();
+    st.battlefield
+        .iter()
+        .filter(|id| {
+            let o = &st.objects[*id];
+            o.controller == P0 && o.name == "Saproling"
+        })
+        .count()
+}
+
+/// CR 105.4 + CR 608.2c: pagando e escolhendo verde, conta as permanentes
+/// verdes de todos os jogadores — Rith, o Elfo e o Lobo: três Saprolings.
+#[test]
+fn rith_creates_a_saproling_for_each_permanent_of_the_chosen_color() {
+    assert_eq!(rith(true, "Green"), 3);
+}
+
+/// Controle: escolhendo vermelho, contam Rith e o Goblin (dois).
+#[test]
+fn rith_counts_only_the_chosen_color() {
+    assert_eq!(rith(true, "Red"), 2);
+}
+
+/// Controle: recusando pagar, não há escolha nem fichas.
+#[test]
+fn rith_declining_the_payment_creates_nothing() {
+    assert_eq!(rith(false, "Green"), 0);
+}
