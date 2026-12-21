@@ -813,7 +813,27 @@ pub(crate) fn player_control_count_compares(
     threshold: i32,
     source_id: ObjectId,
 ) -> bool {
-    let ctx = filter::FilterContext::from_source_with_controller(source_id, candidate_player);
+    player_control_count_compares_in(
+        state,
+        candidate_player,
+        filter,
+        comparator,
+        threshold,
+        &filter::FilterContext::from_source_with_controller(source_id, candidate_player),
+    )
+}
+
+/// [`player_control_count_compares`] under a caller-built filter context — a
+/// continuous effect's recipient-bound context, so a recipient-relative
+/// "another" in `filter` excludes that recipient (CR 611.3a).
+pub(crate) fn player_control_count_compares_in(
+    state: &GameState,
+    candidate_player: PlayerId,
+    filter: &TargetFilter,
+    comparator: crate::types::ability::Comparator,
+    threshold: i32,
+    ctx: &filter::FilterContext<'_>,
+) -> bool {
     let count = state
         .battlefield
         .iter()
@@ -822,7 +842,7 @@ pub(crate) fn player_control_count_compares(
                 .objects
                 .get(id)
                 .is_some_and(|obj| obj.controller == candidate_player)
-                && filter::matches_target_filter(state, **id, filter, &ctx)
+                && filter::matches_target_filter(state, **id, filter, ctx)
         })
         .count();
     comparator.evaluate(
@@ -12096,17 +12116,26 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
                 ParentTargetHandling::NotAudited
             },
         ),
-        Effect::CreateEmblem { statics, triggers } => (
-            // CR 608.2c: an emblem's triggered ability can refer to anything when
-            // it later triggers, so only a trigger-free emblem is audited.
-            (triggers.is_empty() && statics.iter().all(emblem_static_names_no_referent)).then(
-                || {
-                    statics
-                        .iter()
-                        .filter_map(|static_ability| static_ability.affected.as_ref())
-                        .collect()
-                },
-            ),
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => (
+            // CR 608.2c: an emblem's triggered or activated ability, or a
+            // replacement it generates, can refer to anything when it later
+            // triggers, is activated or applies, so only an emblem of statics
+            // alone is audited.
+            (triggers.is_empty()
+                && abilities.is_empty()
+                && replacements.is_empty()
+                && statics.iter().all(emblem_static_names_no_referent))
+            .then(|| {
+                statics
+                    .iter()
+                    .filter_map(|static_ability| static_ability.affected.as_ref())
+                    .collect()
+            }),
             ParentTargetHandling::NotAudited,
         ),
         // Effects that act on their target without moving it. Their own later
@@ -27352,9 +27381,16 @@ fn nested_payload_reads_created_referent(effect: &Effect) -> bool {
                     }),
                 ..
             } => static_reads_created_referent(static_def),
-            Effect::CreateEmblem { statics, triggers } => {
+            Effect::CreateEmblem {
+                statics,
+                triggers,
+                abilities,
+                replacements,
+            } => {
                 statics.iter().any(static_reads_created_referent)
                     || triggers.iter().any(trigger_reads_created_referent)
+                    || abilities.iter().any(definition_reads_created_referent)
+                    || replacements.iter().any(replacement_reads_created_referent)
             }
             _ => false,
         }
@@ -66930,6 +66966,8 @@ mod tests {
                 Effect::CreateEmblem {
                     statics: vec![],
                     triggers: vec![trigger()],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
             ),
             (
@@ -66937,6 +66975,8 @@ mod tests {
                 Effect::CreateEmblem {
                     statics: vec![granting(grant_ability())],
                     triggers: vec![],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
             ),
             (
@@ -67033,6 +67073,8 @@ mod tests {
         assert!(tail_reads_created_referent(&node(Effect::CreateEmblem {
             statics: vec![affected(TargetFilter::LastCreated)],
             triggers: vec![],
+            abilities: Vec::new(),
+            replacements: Vec::new(),
         })));
         assert!(tail_reads_created_referent(&node(generic(affected(
             TargetFilter::LastCreated
@@ -67150,6 +67192,8 @@ mod tests {
                 tail_reads_created_referent(&node(Effect::CreateEmblem {
                     statics: vec![gated(condition)],
                     triggers: vec![],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 })),
                 "emblem static condition {label} reads the referent"
             );
@@ -68244,6 +68288,8 @@ mod tests {
                 effect_row(Box::new(move |filter| Effect::CreateEmblem {
                     statics: vec![],
                     triggers: vec![dies(filter)],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 })),
             ),
             // Replacement matchers.

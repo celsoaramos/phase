@@ -4893,6 +4893,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             vec![cast_history_activation(Zone::Command)],
+            Vec::new(),
         );
 
         assert!(

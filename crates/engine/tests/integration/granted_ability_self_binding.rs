@@ -3465,6 +3465,8 @@ mod concretizer_seams {
             statics: vec![StaticDefinition::new(StaticMode::CantBlock)
                 .affected(TargetFilter::GrantingObject { bound: None })],
             triggers: vec![],
+            abilities: Vec::new(),
+            replacements: Vec::new(),
         };
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);

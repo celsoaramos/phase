@@ -181,6 +181,7 @@ pub(crate) use grammar::map_keyword;
 pub(crate) use grammar::parse_pt_mod;
 pub(crate) use grammar::promote_nested_ability_quotes;
 pub(crate) use grammar::typed_filter_for_subtype;
+pub(crate) use grammar::{parse_quoted_ability, unquoted_cost_separator};
 pub use keyword_grant::{classify_quoted_inner, parse_quoted_ability_modifications};
 pub(crate) use keyword_grant::{
     find_refused_loyalty_grant_sentence, parse_chosen_qualifier_subject,

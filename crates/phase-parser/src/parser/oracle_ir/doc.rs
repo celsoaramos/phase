@@ -1230,14 +1230,21 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
                 stamp_static_printed_slot(sd, slot, kind);
             }
         }
+        // An emblem's replacements are skipped like `AddTargetReplacement`'s.
         Effect::CreateEmblem {
-            statics, triggers, ..
+            statics,
+            triggers,
+            abilities,
+            ..
         } => {
             for sd in statics {
                 stamp_static_printed_slot(sd, slot, kind);
             }
             for td in triggers {
                 stamp_trigger_printed_slot(td, slot, kind);
+            }
+            for def in abilities {
+                stamp_retained_printed_slot(def, slot, kind);
             }
         }
         Effect::CreateBoon { trigger, .. } => {

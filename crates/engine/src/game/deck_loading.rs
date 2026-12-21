@@ -1902,6 +1902,7 @@ pub fn grant_horde_emblem(
         statics,
         Vec::new(),
         Vec::new(),
+        Vec::new(),
     );
     // CR 114.5: give the emblem chip a display-only name (it has no art of its
     // own); `grant_emblem` leaves `emblem_source` unset.
@@ -3002,6 +3003,7 @@ fn load_decks(state: &mut GameState, payload: &DeckPayload, registration: Regist
                 Vec::new(),
                 Vec::new(),
                 vec![momir_emblem_ability()],
+                Vec::new(),
             );
             // CR 114.5: give the emblem chip a face. `grant_emblem` leaves
             // `emblem_source` unset (it has no ability source of its own), so
