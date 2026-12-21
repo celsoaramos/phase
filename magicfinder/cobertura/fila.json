@@ -1648,10 +1648,9 @@
   },
   {
    "carta": "Conduit of Storms",
-   "estado": "bloqueada",
-   "grupo": 212,
-   "motivo": "o mana atrasado 'add {R} at the beginning of your next main phase this turn' não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec12",
+   "grupo": 212
   },
   {
    "carta": "Night Shift of the Living Dead",
@@ -7033,9 +7032,9 @@
   },
   {
    "carta": "Cursed Scroll",
-   "estado": "bloqueada",
-   "grupo": 5,
-   "motivo": "\"reveal a card at random from your hand. If that card has the chosen name\": revelar ao acaso e conferir o nome da carta revelada não existem; hoje o dano sai sempre"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec12",
+   "grupo": 5
   },
   {
    "carta": "Debt of Loyalty",
@@ -7649,9 +7648,8 @@
   },
   {
    "carta": "Ao, the Dawn Sky",
-   "estado": "parcial",
-   "branch": "card/mf-cobertura-20261213-16",
-   "motivo": "modo 2 corrigido ('that's a creature or Vehicle' agora lê a perna de subtipo); modo 1 segue lacuna: o Dig não tem teto de 'total mana value 4 or less' na escolha"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec12"
   },
   {
    "carta": "Auntie Ool, Cursewretch",
@@ -7778,8 +7776,8 @@
   },
   {
    "carta": "Victory Chimes",
-   "estado": "bloqueada",
-   "motivo": "\"a player of your choice adds {C}\" exige mana no grupo de outro jogador"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec12"
   },
   {
    "carta": "Desecrate Reality",
@@ -8513,8 +8511,8 @@
   },
   {
    "carta": "Manor Gargoyle",
-   "estado": "bloqueada",
-   "motivo": "A condição 'as long as it has defender' de uma estática é avaliada com a palavra-chave impressa: quando a própria habilidade tira o defensor, a carta continua indestrutível (a regra diz que perde). Ligar 'it' à fonte deixaria a carta como suportada com esse erro; precisa de a condição ler o estado da camada 6."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec12"
   },
   {
    "carta": "Mistcaller",
@@ -8654,8 +8652,8 @@
   },
   {
    "carta": "Doom Foretold",
-   "estado": "bloqueada",
-   "motivo": "erro calado: 'If that player can't, they discard a card, they lose 2 life, you draw…, then you sacrifice this enchantment' repete Not(ZoneChangedThisWay) em cada elo da cadeia; o descarte move uma carta e todo o resto (perda de vida, compra, vida, Knight, sacrifício) é pulado. A condição tem de valer uma vez, sobre o sacrifício."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec12"
   },
   {
    "carta": "Evin, Waterdeep Opportunist",
@@ -8825,9 +8823,8 @@
   },
   {
    "carta": "Paroxysm",
-   "estado": "bloqueada",
-   "motivo": "A condição 'if that card is a land card' agora confere a carta revelada; mas 'destroy that creature' e 'it gets +3/+3' na sub-habilidade apontam para o alvo herdado, que depois da revelação é a carta revelada, não a criatura encantada.",
-   "branch": "card/mf-cobertura-20261220-cel11"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec12"
   }
  ]
 }
