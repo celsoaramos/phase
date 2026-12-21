@@ -4078,6 +4078,29 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     }
 
+    // CR 701.54a + CR 701.54b: "your Ring-bearer" names the one permanent the
+    // Ring made your Ring-bearer — a designation, not a type. It stands alone
+    // as the whole noun phrase ("put a +1/+1 counter on your Ring-bearer").
+    if properties.is_empty() {
+        if let Ok((after, _)) = (
+            tag::<_, _, OracleError<'_>>("your "),
+            alt((tag("ring-bearer"), tag("ring bearer"))),
+            peek(alt((eof, tag("."), tag(","), tag(" ")))),
+        )
+            .parse(&lower[pos..])
+        {
+            let consumed = lower.len() - after.len();
+            return (
+                TargetFilter::Typed(
+                    TypedFilter::default()
+                        .controller(ControllerRef::You)
+                        .properties(vec![FilterProp::IsRingBearer]),
+                ),
+                &text[consumed..],
+            );
+        }
+    }
+
     // CR 903.3 + CR 109.5: "your commander" is owner-scoped, not merely
     // controller-scoped. Consume only the possessive determiner here; the
     // commander atom below still supplies `IsCommander` and leaves suffix
@@ -7142,6 +7165,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Modified
@@ -7158,6 +7182,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -12743,6 +12768,11 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         ("blocked this turn", FilterProp::BlockedThisTurn),
         // CR 701.14a: "that fought this turn" (Boxing Ring).
         ("fought this turn", FilterProp::FoughtThisTurn),
+        // CR 116.2b + CR 708.8: "that was turned face up this turn" (Kaust).
+        (
+            "was turned face up this turn",
+            FilterProp::TurnedFaceUpThisTurn,
+        ),
         // CR 702.171c: "that saddled it [this turn]" — the creature was tapped to
         // pay the source's saddle cost (recorded in the source's `saddled_by`,
         // cleared at end of turn so "this turn" is implicit). "it" refers to the

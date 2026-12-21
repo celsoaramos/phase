@@ -2816,6 +2816,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         // CR 701.15b/c: goad is a candidate-local designation, not a legacy
         // event-context or per-source member-bound referent.
         | FilterProp::Goaded
@@ -2830,6 +2831,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -3168,6 +3170,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         // CR 701.15b/c: goad is a candidate-local designation, not a legacy
         // event-context or per-source member-bound referent.
         | FilterProp::Goaded
@@ -3182,6 +3185,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -4699,6 +4703,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerExceedsBase
@@ -4714,6 +4719,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown

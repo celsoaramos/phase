@@ -4930,6 +4930,31 @@ fn counter_chain_another_counter_quantity_does_not_require_distinct_target() {
 /// conjunct is itself a mass placement ("on each") must keep the primary
 /// effect as `PutCounterAll`, and the verbless trailing conjunct must carry
 /// the "put" verb forward and resolve to its own `PutCounterAll`.
+/// CR 701.54a + CR 115.10a: "your Ring-bearer" names the one permanent that
+/// is your Ring-bearer without targeting it (Galadriel, Elven-Queen).
+#[test]
+fn put_counter_on_your_ring_bearer_is_an_untargeted_placement() {
+    for text in [
+        "put a +1/+1 counter on your Ring-bearer",
+        "you put a +1/+1 counter on your Ring-bearer",
+    ] {
+        let clause = parse_effect_clause(text, &mut ParseContext::default());
+        match &clause.effect {
+            Effect::PutCounterAll {
+                counter_type,
+                target: TargetFilter::Typed(tf),
+                ..
+            } => {
+                assert_eq!(*counter_type, CounterType::Plus1Plus1);
+                assert_eq!(tf.controller, Some(ControllerRef::You));
+                assert_eq!(tf.properties, vec![FilterProp::IsRingBearer]);
+                assert!(tf.type_filters.is_empty());
+            }
+            other => panic!("{text}: expected PutCounterAll on your Ring-bearer, got {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn compound_mass_counter_first_conjunct_stays_put_counter_all() {
     let clause = parse_effect_clause(
@@ -82579,6 +82604,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -82596,6 +82622,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown

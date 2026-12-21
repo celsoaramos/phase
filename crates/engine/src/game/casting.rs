@@ -1382,6 +1382,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::NotSupertype { .. }
         | FilterProp::Suspected
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::Prepared
         | FilterProp::ToughnessGTPower
@@ -1403,6 +1404,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -16937,6 +16939,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::NotSupertype { .. }
                 | FilterProp::Suspected
                 | FilterProp::Renowned
+                | FilterProp::IsRingBearer
                 | FilterProp::Goaded
                 | FilterProp::Prepared
                 | FilterProp::InTrackedSet { .. }
@@ -16955,6 +16958,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
                 | FilterProp::FoughtThisTurn
+                | FilterProp::TurnedFaceUpThisTurn
                 | FilterProp::AttackedOrBlockedThisTurn
                 | FilterProp::CountersPutOnThisTurn { .. }
                 | FilterProp::FaceDown
@@ -39350,7 +39354,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
             player_scope_reads_chosen_target(player, read)
         }
         QuantityRef::SacrificedThisTurn { player, filter }
-        | QuantityRef::BattlefieldEntriesThisTurn { player, filter }
+        | QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. }
         | QuantityRef::TokensCreatedThisTurn { player, filter } => {
             player_scope_reads_chosen_target(player, read)
                 || target_filter_reads_chosen_target(filter, read)
@@ -39837,6 +39841,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -39852,6 +39857,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown

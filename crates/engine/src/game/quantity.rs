@@ -7748,8 +7748,7 @@ fn resolve_ref(
                 ability,
                 |scoped_player| {
                     usize_to_i32_saturating(
-                        state
-                            .battlefield_entries_this_turn
+                        ledger
                             .iter()
                             .filter(|record| {
                                 record.controller == scoped_player.id

@@ -22614,6 +22614,9 @@ pub(super) fn counter_placement_is_mass(clause_lower: &str) -> bool {
         || nom_primitives::scan_contains(clause_lower, "counters on all")
         || nom_primitives::scan_contains(clause_lower, "on each ")
         || nom_primitives::scan_contains(clause_lower, "on all ")
+        // CR 701.54a + CR 115.10a: "on your Ring-bearer" names its one
+        // designated permanent without targeting it.
+        || nom_primitives::scan_contains(clause_lower, "on your ring-bearer")
 }
 
 /// CR 608.2c: A counter-placement subject that is an anaphor to a BOUNDED set

@@ -52617,6 +52617,8 @@ pub(crate) fn object_content_eq(x: &GameObject, y: &GameObject) -> bool {
         && x.zone == y.zone
         && x.tapped == y.tapped
         && x.face_down == y.face_down
+        // CR 708.8: "turned face up this turn" reads this, so it is position state.
+        && x.turned_face_up_turn == y.turned_face_up_turn
         && x.flipped == y.flipped
         && x.transformed == y.transformed
         // CR 712.8a: MDFC back-face toggle — oscillates without changing zone or

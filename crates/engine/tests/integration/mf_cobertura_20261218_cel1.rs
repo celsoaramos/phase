@@ -13918,3 +13918,286 @@ fn general_tazri_pumps_allies_by_their_colors() {
 fn general_tazri_alone_counts_one_color() {
     assert_eq!(general_tazri(&[]), (4, 2));
 }
+
+// ---------------------------------------------------------------------------
+// Galadriel, Elven-Queen — "... If dominion gets more votes, the Ring tempts
+// you, then you put a +1/+1 counter on your Ring-bearer. If guidance gets more
+// votes or the vote is tied, draw a card." (CR 701.54a + CR 701.38)
+// ---------------------------------------------------------------------------
+
+const GALADRIEL_ELVEN_QUEEN: &str = "Will of the council — At the beginning of combat on your turn, if another Elf entered the battlefield under your control this turn, starting with you, each player votes for dominion or guidance. If dominion gets more votes, the Ring tempts you, then you put a +1/+1 counter on your Ring-bearer. If guidance gets more votes or the vote is tied, draw a card.";
+
+/// P0 tem Galadriel e um 2/2 humano; conjura um Elfo e vai ao combate. Os
+/// votos são `votes` (P0, P1); se o Anel tentar P0, o 2/2 vira o Portador.
+/// Devolve (marcadores +1/+1 no 2/2, marcadores na Galadriel, cards na mão).
+fn galadriel_elven_queen(votes: [&str; 2]) -> (u32, u32, usize) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    let galadriel = s
+        .add_creature_from_oracle(P0, "Galadriel", 4, 5, GALADRIEL_ELVEN_QUEEN)
+        .with_subtypes(vec!["Elf", "Noble"])
+        .id();
+    let bearer = s.add_creature(P0, "Portador", 2, 2).id();
+    let elf = s
+        .add_creature_to_hand(P0, "Elfo", 1, 1)
+        .with_subtypes(vec!["Elf"])
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, elf), "conjura o Elfo");
+    runner.resolve_top();
+    assert_eq!(runner.state().objects[&elf].zone, Zone::Battlefield);
+    runner.advance_to_phase(Phase::BeginCombat);
+    let mut pending_votes = votes.into_iter();
+    let mut voted = 0;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::VoteChoice { .. } => {
+                let choice = pending_votes.next().expect("um voto por jogador");
+                runner
+                    .act(GameAction::ChooseOption {
+                        choice: choice.to_string(),
+                    })
+                    .expect("vota");
+                voted += 1;
+            }
+            WaitingFor::ChooseRingBearer { .. } => {
+                runner
+                    .act(GameAction::ChooseRingBearer { target: bearer })
+                    .expect("o 2/2 vira o Portador do Anel");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    assert_eq!(voted, 2, "os dois jogadores votaram");
+    let counters = |id: ObjectId| {
+        runner.state().objects[&id]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0)
+    };
+    (
+        counters(bearer),
+        counters(galadriel),
+        hand_size(&runner, P0),
+    )
+}
+
+/// CR 701.54a: dominion vence; o Anel tenta P0, o 2/2 vira o Portador e ganha
+/// o marcador; P0 não compra.
+#[test]
+fn galadriel_dominion_puts_a_counter_on_your_ring_bearer() {
+    assert_eq!(galadriel_elven_queen(["dominion", "dominion"]), (1, 0, 0));
+}
+
+/// Controle: empate; P0 compra um card e ninguém ganha marcador.
+#[test]
+fn galadriel_tied_vote_draws_a_card_instead() {
+    assert_eq!(galadriel_elven_queen(["dominion", "guidance"]), (0, 0, 1));
+}
+
+// ---------------------------------------------------------------------------
+// Oblivious Bookworm
+// ---------------------------------------------------------------------------
+
+const OBLIVIOUS_BOOKWORM: &str = "At the beginning of your end step, you may draw a card. If you do, discard a card unless a permanent entered the battlefield face down under your control this turn or you turned a permanent face up this turn.";
+
+/// O que P0 faz com uma criatura Morph {0} antes do fim do turno.
+#[derive(Clone, Copy)]
+enum BookwormSetup {
+    Nothing,
+    CastFaceDown,
+    /// Já estava virada para baixo (a entrada é de outro turno) e P0 a vira.
+    TurnFaceUpOnly,
+}
+
+/// P0 tem Oblivious Bookworm e uma criatura Morph {0}; faz `setup` e vai ao
+/// fim do turno, aceita comprar e descarta se pedirem. Devolve quantos cards a
+/// mão ganhou na etapa final.
+fn oblivious_bookworm(setup: BookwormSetup) -> i32 {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.add_creature_from_oracle(P0, "Oblivious Bookworm", 2, 3, OBLIVIOUS_BOOKWORM);
+    s.add_card_to_hand(P0, "Carta");
+    let morph = s
+        .add_creature_to_hand_from_oracle(P0, "Bruto Oculto", 3, 3, "Morph {0}")
+        .id();
+    let mut runner = s.build();
+    if !matches!(setup, BookwormSetup::Nothing) {
+        give_mana(
+            &mut runner,
+            0,
+            &[
+                ManaType::Colorless,
+                ManaType::Colorless,
+                ManaType::Colorless,
+            ],
+        );
+        let card_id = runner.state().objects[&morph].card_id;
+        runner
+            .act(GameAction::PlayFaceDown {
+                object_id: morph,
+                card_id,
+            })
+            .expect("conjura virada para baixo");
+        runner.advance_until_stack_empty();
+        assert!(runner.state().objects[&morph].face_down);
+    }
+    if let BookwormSetup::TurnFaceUpOnly = setup {
+        // CR 403.3: a entrada virada para baixo fica num turno anterior.
+        runner.state_mut().battlefield_entries_this_turn.clear();
+        runner
+            .act(GameAction::TurnFaceUp {
+                object_id: morph,
+                x: 0,
+            })
+            .expect("vira para cima");
+        runner.advance_until_stack_empty();
+        assert!(!runner.state().objects[&morph].face_down);
+    }
+    let before = hand_size(&runner, P0) as i32;
+    // Passa pelo resto do turno sem atalhos de fase, sem atacar.
+    for _ in 0..40 {
+        if runner.state().phase == Phase::End {
+            break;
+        }
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
+            runner.declare_attackers(&[]).expect("sem atacantes");
+        } else {
+            runner.act(GameAction::PassPriority).expect("passa");
+        }
+    }
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("compra");
+            }
+            WaitingFor::DiscardChoice { cards, .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("descarta");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    hand_size(&runner, P0) as i32 - before
+}
+
+/// Controle: nada virado — compra e descarta, a mão fica igual.
+#[test]
+fn oblivious_bookworm_discards_without_face_down_activity() {
+    assert_eq!(oblivious_bookworm(BookwormSetup::Nothing), 0);
+}
+
+/// CR 708.2 + CR 403.3: uma permanente entrou virada para baixo neste turno —
+/// compra sem descartar.
+#[test]
+fn oblivious_bookworm_keeps_the_card_after_a_face_down_entry() {
+    assert_eq!(oblivious_bookworm(BookwormSetup::CastFaceDown), 1);
+}
+
+/// CR 116.2b + CR 702.37e: P0 virou uma permanente para cima neste turno —
+/// compra sem descartar.
+#[test]
+fn oblivious_bookworm_keeps_the_card_after_turning_a_permanent_face_up() {
+    assert_eq!(oblivious_bookworm(BookwormSetup::TurnFaceUpOnly), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Kaust, Eyes of the Glade
+// ---------------------------------------------------------------------------
+
+const KAUST_EYES_OF_THE_GLADE: &str = "Whenever a creature you control that was turned face up this turn deals combat damage to a player, draw a card.\n{T}: Turn target face-down attacking creature you control face up.";
+
+/// P0 tem Kaust e uma criatura Morph {0} virada para baixo que ataca P1; se
+/// `turn_up`, a vira para cima depois de declarar o ataque. Devolve quantos
+/// cards a mão de P0 ganhou com o dano de combate.
+fn kaust_eyes_of_the_glade(turn_up: bool) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.add_creature_from_oracle(P0, "Kaust", 2, 2, KAUST_EYES_OF_THE_GLADE);
+    let morph = s
+        .add_creature_to_hand_from_oracle(P0, "Bruto Oculto", 3, 3, "Morph {0}")
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    let card_id = runner.state().objects[&morph].card_id;
+    runner
+        .act(GameAction::PlayFaceDown {
+            object_id: morph,
+            card_id,
+        })
+        .expect("conjura virada para baixo");
+    runner.advance_until_stack_empty();
+    // CR 302.6: como se tivesse entrado num turno anterior.
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&morph)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(morph, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("ataca");
+    if turn_up {
+        runner
+            .act(GameAction::TurnFaceUp {
+                object_id: morph,
+                x: 0,
+            })
+            .expect("vira para cima");
+        runner.advance_until_stack_empty();
+        assert!(!runner.state().objects[&morph].face_down);
+    }
+    let before = hand_size(&runner, P0);
+    runner.combat_damage();
+    runner.advance_until_stack_empty();
+    hand_size(&runner, P0) - before
+}
+
+/// CR 708.8 + CR 510.2: a criatura virada para cima neste turno causa dano de
+/// combate a P1; P0 compra um card.
+#[test]
+fn kaust_draws_when_a_creature_turned_face_up_deals_combat_damage() {
+    assert_eq!(kaust_eyes_of_the_glade(true), 1);
+}
+
+/// Controle: a mesma criatura atacando virada para baixo não dispara a Kaust.
+#[test]
+fn kaust_ignores_a_creature_that_stayed_face_down() {
+    assert_eq!(kaust_eyes_of_the_glade(false), 0);
+}

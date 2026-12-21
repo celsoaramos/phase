@@ -1271,6 +1271,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             }
             FilterProp::Suspected => parts.push("suspected".into()),
             FilterProp::Renowned => parts.push("renowned".into()),
+            FilterProp::IsRingBearer => parts.push("Ring-bearer".into()),
             // CR 722.3a
             FilterProp::Prepared => parts.push("prepared".into()),
             // CR 701.15b/c
@@ -1367,6 +1368,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             },
             FilterProp::BlockedThisTurn => parts.push("blocked this turn".into()),
             FilterProp::FoughtThisTurn => parts.push("fought this turn".into()),
+            FilterProp::TurnedFaceUpThisTurn => parts.push("turned face up this turn".into()),
             FilterProp::AttackedOrBlockedThisTurn => {
                 parts.push("attacked or blocked this turn".into());
             }
@@ -2298,7 +2300,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 fmt_player_scope(player)
             )
         }
-        QuantityRef::BattlefieldEntriesThisTurn { player, filter } => format!(
+        QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. } => format!(
             "battlefield entries this turn ({}, {})",
             fmt_target(filter),
             fmt_player_scope(player)

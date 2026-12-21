@@ -47,11 +47,10 @@ use crate::parser::oracle_util::{merge_or_filters, parse_count_multiplier};
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AggregateFunction, AttackSubject, CardTypeSetSource, CombatHistoryScope, Comparator,
-    CrewRelation,
-    ControllerRef, CountScope, DamageChannel, DamageKindFilter, DevotionColors, DieResultCount,
-    FilterProp, ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation, PlayerScope,
-    PossessionAxis, PropertyAggregate, QuantityExpr, QuantityRef, RoundingMode, TargetFilter,
-    ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
+    ControllerRef, CountScope, CrewRelation, DamageChannel, DamageKindFilter, DevotionColors,
+    DieResultCount, FilterProp, ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation,
+    PlayerScope, PossessionAxis, PropertyAggregate, QuantityExpr, QuantityRef, RoundingMode,
+    TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::counter::CounterType;
 use crate::types::event_kinds::PlayerActionKind;

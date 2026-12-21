@@ -10005,6 +10005,11 @@ fn parse_player_action_past_tense(input: &str) -> OracleResult<'_, PlayerActionK
         ),
         // "Faced a dilemma" — chose one or more modes for a spell or ability.
         value(PlayerActionKind::FaceDilemma, tag("faced a dilemma")),
+        // CR 116.2b + CR 708.8: "turned a permanent face up" (Oblivious Bookworm).
+        value(
+            PlayerActionKind::TurnFaceUp,
+            tag("turned a permanent face up"),
+        ),
     ))
     .parse(input)
 }
@@ -12192,20 +12197,60 @@ fn parse_entered_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
                 QuantityRef::BattlefieldEntriesThisTurn {
                     player: PlayerScope::Controller,
                     filter,
+                    window: TurnWindow::ThisTurn,
                 },
                 1,
             ),
         ));
     }
 
-    // Branch 1: "N or more [type] entered..."
-    if let Ok(result) = parse_or_more_entered_count(input, entered_suffix, PlayerScope::Controller)
+    // CR 708.2 + CR 403.3: "a permanent entered the battlefield face down under
+    // your control this turn" (Oblivious Bookworm) — the same entry tally,
+    // restricted to entries whose recorded face state is face down.
+    let face_down_suffix = "entered the battlefield face down under your control this turn";
+    if let Ok((rest, (type_text, _))) = (
+        take_until::<_, _, OracleError<'_>>(face_down_suffix),
+        tag(face_down_suffix),
+    )
+        .parse(input)
     {
+        let type_text = type_text.trim();
+        if let Ok((type_text, _)) = parse_article(type_text) {
+            let (filter, remainder) = parse_type_phrase_folding(type_text.trim());
+            if remainder.trim().is_empty() {
+                return Ok((
+                    rest,
+                    make_quantity_ge(
+                        QuantityRef::BattlefieldEntriesThisTurn {
+                            player: PlayerScope::Controller,
+                            filter: add_filter_property(filter, FilterProp::FaceDown),
+                            window: TurnWindow::ThisTurn,
+                        },
+                        1,
+                    ),
+                ));
+            }
+        }
+    }
+
+    // Branch 1: "N or more [type] entered..."
+    if let Ok(result) = parse_or_more_entered_count(
+        input,
+        entered_suffix,
+        PlayerScope::Controller,
+        TurnWindow::ThisTurn,
+    ) {
         return Ok(result);
     }
 
     // Branch 2: "a/an/another [type] entered..."
-    parse_entered_this_turn_subject(input, entered_suffix, 1, PlayerScope::Controller)
+    parse_entered_this_turn_subject(
+        input,
+        entered_suffix,
+        1,
+        PlayerScope::Controller,
+        TurnWindow::ThisTurn,
+    )
 }
 
 /// CR 403.3 + CR 608.2h + CR 608.2i: Parse "N or more [type] <suffix>" into a GE
