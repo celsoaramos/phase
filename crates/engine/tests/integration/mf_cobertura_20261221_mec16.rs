@@ -2,11 +2,13 @@
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
+use engine::types::card_type::Supertype;
 use engine::types::counter::CounterType;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
+use engine::types::zones::Zone;
 
 fn free() -> ManaCost {
     ManaCost::Cost {
@@ -104,4 +106,73 @@ fn lieutenants_of_the_guard() {
     assert_eq!(lieutenants("strength", "numbers"), (1, 1));
     // Control: two strength votes give two counters and no Soldier.
     assert_eq!(lieutenants("strength", "strength"), (2, 0));
+}
+
+const TRAVEL: &str = "Council's dilemma \u{2014} Starting with you, each player votes for Redhorn Pass or Mines of Moria. For each Redhorn Pass vote, search your library for a basic land card and put it onto the battlefield tapped. If you search your library this way, shuffle. For each Mines of Moria vote, return a card from your graveyard to your hand.\nExile Travel Through Caradhras.";
+
+/// What Travel Through Caradhras left behind.
+#[derive(Debug, PartialEq, Eq)]
+struct TravelOutcome {
+    forest: Zone,
+    forest_tapped: bool,
+    old_card: Zone,
+    travel: Zone,
+}
+
+/// P0 casts Travel Through Caradhras with one basic Forest in the library and
+/// one card in the graveyard; P0 and P1 vote.
+fn travel(p0_vote: &str, p1_vote: &str) -> TravelOutcome {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let forest = sc.add_land_to_library_top(P0, "Forest").id();
+    let old_card = sc.add_spell_to_graveyard(P0, "Old Spell", false).id();
+    let travel = sc
+        .add_spell_to_hand(P0, "Travel Through Caradhras", false)
+        .from_oracle_text(TRAVEL)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = sc.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&forest).unwrap();
+        obj.card_types.supertypes.push(Supertype::Basic);
+        obj.base_card_types.supertypes.push(Supertype::Basic);
+    }
+    cast_and_vote(&mut runner, travel, &[(P0, p0_vote), (P1, p1_vote)]);
+    let state = runner.state();
+    TravelOutcome {
+        forest: state.objects[&forest].zone,
+        forest_tapped: state.objects[&forest].tapped,
+        old_card: state.objects[&old_card].zone,
+        travel: state.objects[&travel].zone,
+    }
+}
+
+/// CR 701.38a + CR 701.23a: "For each Redhorn Pass vote, search your library
+/// for a basic land card and put it onto the battlefield tapped. … For each
+/// Mines of Moria vote, return a card from your graveyard to your hand."
+/// One vote each puts the Forest onto the battlefield tapped and returns the
+/// graveyard card; the spell exiles itself.
+#[test]
+fn travel_through_caradhras() {
+    assert_eq!(
+        travel("redhorn pass", "mines of moria"),
+        TravelOutcome {
+            forest: Zone::Battlefield,
+            forest_tapped: true,
+            old_card: Zone::Hand,
+            travel: Zone::Exile,
+        }
+    );
+    // Control: two Mines of Moria votes search nothing.
+    assert_eq!(
+        travel("mines of moria", "mines of moria"),
+        TravelOutcome {
+            forest: Zone::Library,
+            forest_tapped: false,
+            old_card: Zone::Hand,
+            travel: Zone::Exile,
+        }
+    );
 }

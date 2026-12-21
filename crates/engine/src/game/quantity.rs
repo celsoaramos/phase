@@ -31123,6 +31123,7 @@ mod tests {
             source_id: spell,
             controller: root.controller,
             chain_root_targets: root.context.chain_root_targets.clone(),
+            later_choices: Vec::new(),
         });
 
         let mut events = Vec::new();

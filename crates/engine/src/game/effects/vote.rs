@@ -24,7 +24,8 @@ use crate::types::ability::{
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
-    GameState, PendingContinuation, PendingVoteBallotIteration, VoteActor, WaitingFor,
+    GameState, PendingContinuation, PendingVoteBallotIteration, PendingVoteChoice, VoteActor,
+    WaitingFor,
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
@@ -384,13 +385,70 @@ pub(crate) fn resolve_tally_step(
     // resolution; the parent's depth-0 entry handled all top-level resets.
     state.last_vote_ballots = ballots.clone();
 
-    // CR 608.2d + CR 117.2e: an outcome that parks a player's choice leaves the
-    // tally pending; no player receives priority until it is answered.
-    let mut progress = ResolutionProgress::Complete;
-    for (idx, votes) in tallies.iter().enumerate() {
-        if *votes == 0 {
-            continue;
+    // CR 701.38a + CR 608.2c: each choice with at least one vote resolves its
+    // outcome once, in choice order, carrying the voter of every ballot cast
+    // for it.
+    let outcomes = tallies
+        .iter()
+        .enumerate()
+        .filter(|(_, votes)| **votes > 0)
+        .map(|(idx, _)| PendingVoteChoice {
+            template: per_choice_effect[idx].clone(),
+            voters: ballots
+                .iter()
+                .filter(|(_, choice)| *choice == idx as u32)
+                .map(|(voter, _)| *voter)
+                .collect(),
+        })
+        .collect();
+    match resolve_per_choice_outcomes(
+        state,
+        outcomes,
+        source_id,
+        controller,
+        chain_root_targets,
+        events,
+    )? {
+        // CR 608.2d + CR 117.2e: an outcome that parks a player's choice
+        // leaves the tally pending; no player receives priority until it is
+        // answered.
+        PerChoiceProgress::Parked => Ok(ResolutionProgress::Waiting),
+        PerChoiceProgress::Done(progress) => {
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::Vote,
+                source_id,
+                subject: None,
+            });
+            Ok(progress)
         }
+    }
+}
+
+/// How far [`resolve_per_choice_outcomes`] got.
+enum PerChoiceProgress {
+    /// A ballot parked a player's choice; the remaining ballots and the later
+    /// choices' outcomes wait on a vote-ballot frame.
+    Parked,
+    /// Every outcome ran, with this merged progress.
+    Done(ResolutionProgress),
+}
+
+/// CR 701.38a + CR 608.2c: resolve the per-choice outcomes of a "For each
+/// <choice> vote, <effect>" tally in choice order. When a ballot parks a
+/// player's choice, the ballots left for that choice and every later choice's
+/// outcome are parked together on one vote-ballot frame, so the drain resumes
+/// the whole tally rather than only the parked choice.
+fn resolve_per_choice_outcomes(
+    state: &mut GameState,
+    outcomes: Vec<PendingVoteChoice>,
+    source_id: ObjectId,
+    controller: PlayerId,
+    chain_root_targets: &[TargetRef],
+    events: &mut Vec<GameEvent>,
+) -> Result<PerChoiceProgress, EffectError> {
+    let mut progress = ResolutionProgress::Complete;
+    let mut outcomes = outcomes.into_iter();
+    while let Some(PendingVoteChoice { template, voters }) = outcomes.next() {
         // CR 608.2c + CR 701.38 + CR 800.4g: Three distinct ways the per-choice
         // sub-effect resolves N voters' worth of work:
         //
@@ -409,94 +467,65 @@ pub(crate) fn resolve_tally_step(
         //     referential filters ("owned by the voter") resolve correctly
         //     (CR 701.38d). `original_controller` preserves the spell caster
         //     for effects like GainControl.
-        let per_choice_player_scope = per_choice_effect[idx].player_scope.clone();
-        if per_choice_player_scope.is_some() {
-            // player_scope path — single dispatch, fan-out handled by
-            // the chain resolver's player_scope driver.
-            let chain = build_resolved_from_def_with_chain_root(
-                &per_choice_effect[idx],
-                source_id,
-                controller,
-                chain_root_targets.to_vec(),
-            );
-            progress =
-                progress.combined_with(resolve_ability_chain_step(state, &chain, events, 1)?);
-        } else if per_choice_effect[idx]
-            .effect
-            .count_expr()
-            .is_some_and(QuantityExpr::contains_vote_count)
+        if template.player_scope.is_some()
+            || template
+                .effect
+                .count_expr()
+                .is_some_and(QuantityExpr::contains_vote_count)
         {
-            // CR 111.1 + CR 701.38 + CR 608.2c: aggregate-tally body
-            // (Emissary Green). Its count slot is bound to a
-            // `QuantityRef::VoteCount`, so the effect resolves as ONE aggregate
-            // event whose `resolve_ref` sums the full tally — do NOT repeat it
-            // per ballot, which would multiply the tally by itself.
+            // player_scope path — single dispatch, fan-out handled by the
+            // chain resolver's player_scope driver. CR 111.1 + CR 701.38 +
+            // CR 608.2c: aggregate-tally body (Emissary Green) — its count
+            // slot is bound to a `QuantityRef::VoteCount`, so it resolves as
+            // ONE aggregate event; repeating it per ballot would multiply the
+            // tally by itself.
             let chain = build_resolved_from_def_with_chain_root(
-                &per_choice_effect[idx],
+                &template,
                 source_id,
                 controller,
                 chain_root_targets.to_vec(),
             );
             progress =
                 progress.combined_with(resolve_ability_chain_step(state, &chain, events, 1)?);
-        } else {
-            // CR 701.38d + CR 608.2c: Per-ballot iteration. Each ballot that
-            // chose this option triggers one resolution of the sub-effect.
-            // The ballot's voter is carried as `scoped_player` so voter-
-            // referential filters ("owned by the voter" → ScopedPlayer)
-            // resolve to the correct player. `original_controller` preserves
-            // the spell caster for effects that grant control (Expropriate).
-            // For cards without voter-referential filters (Tivit, Capital
-            // Punishment), `scoped_player` is harmlessly set but never read.
-            let choice_ballots: Vec<PlayerId> = ballots
-                .iter()
-                .filter(|(_, choice)| *choice == idx as u32)
-                .map(|(voter, _)| *voter)
-                .collect();
-            // CR 701.38d: Process per-ballot interactive bodies one at a time.
-            // If a ballot parks an interactive choice (e.g. ChooseFromZoneChoice),
-            // stash remaining voters and return early; the drain function resumes.
-            let initial_waiting_for = state.waiting_for.clone();
-            let stack_depth_before_ballot = state.resolution_stack.capture_child_boundary();
-            let mut remaining_voters: Vec<PlayerId> = choice_ballots.clone();
-
-            while let Some(voter) = remaining_voters.first().copied() {
-                remaining_voters.remove(0);
-                resolve_ballot(
+            continue;
+        }
+        // CR 701.38d + CR 608.2c: Per-ballot iteration. Each ballot that chose
+        // this option resolves the body once, with the ballot's voter as
+        // `scoped_player` ("owned by the voter") and `original_controller`
+        // preserving the caster (Expropriate). Interactive bodies run one
+        // ballot at a time: a parked ballot stashes the rest and returns.
+        let initial_waiting_for = state.waiting_for.clone();
+        let stack_depth_before_ballot = state.resolution_stack.capture_child_boundary();
+        let mut remaining_voters = voters;
+        while let Some(voter) = remaining_voters.first().copied() {
+            remaining_voters.remove(0);
+            resolve_ballot(
+                state,
+                &template,
+                voter,
+                source_id,
+                controller,
+                chain_root_targets,
+                events,
+            )?;
+            if state.waiting_for != initial_waiting_for {
+                park_vote_ballot_after_current_ballot(
                     state,
-                    &per_choice_effect[idx],
-                    voter,
-                    source_id,
-                    controller,
-                    chain_root_targets,
-                    events,
-                )?;
-
-                // If the inner effect parked an interactive choice, suspend.
-                if state.waiting_for != initial_waiting_for {
-                    park_vote_ballot_after_current_ballot(
-                        state,
-                        PendingVoteBallotIteration {
-                            ability_template: Box::new(per_choice_effect[idx].as_ref().clone()),
-                            remaining_voters,
-                            source_id,
-                            controller,
-                            chain_root_targets: chain_root_targets.to_vec(),
-                        },
-                        stack_depth_before_ballot,
-                    );
-                    return Ok(ResolutionProgress::Waiting);
-                }
+                    PendingVoteBallotIteration {
+                        ability_template: template,
+                        remaining_voters,
+                        source_id,
+                        controller,
+                        chain_root_targets: chain_root_targets.to_vec(),
+                        later_choices: outcomes.collect(),
+                    },
+                    stack_depth_before_ballot,
+                );
+                return Ok(PerChoiceProgress::Parked);
             }
         }
     }
-
-    events.push(GameEvent::EffectResolved {
-        kind: EffectKind::Vote,
-        source_id,
-        subject: None,
-    });
-    Ok(progress)
+    Ok(PerChoiceProgress::Done(progress))
 }
 
 /// CR 701.38a: Resolve a top-tally vote (`VoteTally::TopVotes`). The vote
@@ -789,54 +818,41 @@ pub(crate) fn drain_active_vote_ballot(state: &mut GameState, events: &mut Vec<G
         None => return,
     };
 
-    let initial_waiting_for = state.waiting_for.clone();
-    let mut remaining_voters = pending.remaining_voters;
-    let source_id = pending.source_id;
-    let controller = pending.controller;
-    let template = pending.ability_template;
-    let chain_root_targets = pending.chain_root_targets;
-    let stack_depth_before_ballot = state.resolution_stack.capture_child_boundary();
-
-    while let Some(voter) = remaining_voters.first().copied() {
-        remaining_voters.remove(0);
-        if resolve_ballot(
-            state,
-            &template,
-            voter,
-            source_id,
-            controller,
-            &chain_root_targets,
-            events,
-        )
-        .is_err()
-        {
-            // On error, drop remaining ballots (matches existing error handling).
-            return;
-        }
-
-        if state.waiting_for != initial_waiting_for {
-            // Re-stash remaining voters for the next drain cycle.
-            park_vote_ballot_after_current_ballot(
-                state,
-                PendingVoteBallotIteration {
-                    ability_template: template,
-                    remaining_voters,
-                    source_id,
-                    controller,
-                    chain_root_targets,
-                },
-                stack_depth_before_ballot,
-            );
-            return;
-        }
-    }
-
-    // All ballots processed — emit the deferred EffectResolved.
-    events.push(GameEvent::EffectResolved {
-        kind: EffectKind::Vote,
+    let PendingVoteBallotIteration {
+        ability_template,
+        remaining_voters,
         source_id,
-        subject: None,
-    });
+        controller,
+        chain_root_targets,
+        later_choices,
+    } = pending;
+    // CR 701.38a + CR 608.2c: the parked choice's remaining ballots first,
+    // then every later choice's outcome.
+    let outcomes = std::iter::once(PendingVoteChoice {
+        template: ability_template,
+        voters: remaining_voters,
+    })
+    .chain(later_choices)
+    .collect();
+    match resolve_per_choice_outcomes(
+        state,
+        outcomes,
+        source_id,
+        controller,
+        &chain_root_targets,
+        events,
+    ) {
+        // All ballots processed — emit the deferred EffectResolved.
+        Ok(PerChoiceProgress::Done(_)) => events.push(GameEvent::EffectResolved {
+            kind: EffectKind::Vote,
+            source_id,
+            subject: None,
+        }),
+        // Re-stashed for the next drain cycle.
+        Ok(PerChoiceProgress::Parked) => {}
+        // On error, drop remaining ballots (matches existing error handling).
+        Err(_) => {}
+    }
 }
 
 /// Park the remaining ballot work either above its existing parent or below the

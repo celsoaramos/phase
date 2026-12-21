@@ -20,10 +20,13 @@
 //!   free to fall back to the standard chain parser.
 
 use crate::parser::oracle_nom::error::{OracleError, OracleResult};
-use crate::parser::oracle_nom::primitives::{parse_number, scan_preceded, scan_split_at_phrase};
+use crate::parser::oracle_nom::primitives::{
+    parse_number, scan_at_word_boundaries, scan_preceded, scan_split_at_phrase,
+};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_while1};
-use nom::combinator::{map, opt, success, value};
+use nom::combinator::{all_consuming, map, opt, recognize, success, value, verify};
+use nom::multi::separated_list1;
 use nom::Parser;
 
 use crate::types::ability::{
@@ -105,17 +108,20 @@ pub(crate) fn parse_vote_block_ir(
                 return None;
             }
         }
-        _ => {
-            return parse_object_vote_block(
-                i,
-                choice_text,
-                kind,
-                starting_with,
-                voter_scope,
-                visibility,
-            )
-            .map(|vote| vote.with_source(text).with_context(ctx))
-        }
+        _ => match split_named_phrase_choices(choice_text, i) {
+            Some(named) => named,
+            None => {
+                return parse_object_vote_block(
+                    i,
+                    choice_text,
+                    kind,
+                    starting_with,
+                    voter_scope,
+                    visibility,
+                )
+                .map(|vote| vote.with_source(text).with_context(ctx))
+            }
+        },
     };
     // CR 701.38a: Will-of-the-council threshold votes. Shape:
     //   "If <a> gets more votes, <effect-a>. If <b> gets more votes or the
@@ -739,20 +745,37 @@ fn parse_for_each_vote_suffix<'a>(
     choices: &[String],
 ) -> nom::IResult<&'a str, usize, OracleError<'a>> {
     let (i, _) = tag_no_case("for each ").parse(i)?;
-    let (i, choice) =
-        take_while1(|c: char| c.is_alphanumeric() || c == '\'' || c == '-').parse(i)?;
-    let idx = match choices.iter().position(|c| c.eq_ignore_ascii_case(choice)) {
-        Some(idx) => idx,
-        None => {
-            return Err(nom::Err::Error(nom::error::Error::new(
-                i,
-                nom::error::ErrorKind::Verify,
-            )))
-        }
-    };
+    let (i, idx) = parse_choice_name(i, choices)?;
     let (i, _) = tag_no_case(" vote").parse(i)?;
     let (i, _) = opt(tag_no_case("s")).parse(i)?;
     Ok((i, idx))
+}
+
+/// CR 701.38b: One of the vote's named choices at the head of `i`, read whole
+/// and case-insensitively, ending at a word boundary. The longest matching
+/// choice wins, so a multi-word choice ("Redhorn Pass", "Mines of Moria") is
+/// never cut to its first word. Returns the choice's index.
+fn parse_choice_name<'a>(
+    i: &'a str,
+    choices: &[String],
+) -> nom::IResult<&'a str, usize, OracleError<'a>> {
+    let mut best: Option<(usize, &'a str)> = None;
+    for (idx, choice) in choices.iter().enumerate() {
+        let Ok((rest, _)) = tag_no_case::<_, _, OracleError<'a>>(choice.as_str()).parse(i) else {
+            continue;
+        };
+        let at_boundary = rest.chars().next().is_none_or(|c| !c.is_alphanumeric());
+        if at_boundary && best.is_none_or(|(prev, _)| choices[prev].len() < choice.len()) {
+            best = Some((idx, rest));
+        }
+    }
+    match best {
+        Some((idx, rest)) => Ok((rest, idx)),
+        None => Err(nom::Err::Error(nom::error::Error::new(
+            i,
+            nom::error::ErrorKind::Verify,
+        ))),
+    }
 }
 
 /// CR 608.2c: Bind a parsed effect's count slot to
@@ -1099,14 +1122,10 @@ fn parse_for_each_vote_clause<'a>(
         return Some((rest, (choice_lower, effect_text, true)));
     }
 
-    // Fallback: classic "<choice> vote, <effect>" shape.
-    // Read the choice token (case-insensitive); choices are whitespace-free
-    // single words in canonical Council's-dilemma cards.
-    let (choice, after_choice) = read_word(rest_after_for)?;
-    let choice_lower = choice.to_lowercase();
-    if !choices.iter().any(|c| c == &choice_lower) {
-        return None;
-    }
+    // Fallback: classic "<choice> vote, <effect>" shape. The choice is read
+    // whole, so a multi-word choice ("For each Redhorn Pass vote, …") matches.
+    let (after_choice, idx) = parse_choice_name(rest_after_for, choices).ok()?;
+    let choice_lower = choices[idx].clone();
     // Consume " vote, " (singular) — plural "votes" would imply the resolver
     // re-tally pattern that Council's dilemma never uses; reject to keep the
     // detector tight.
@@ -1574,6 +1593,53 @@ fn parse_vote_ref_word(i: &str) -> nom::IResult<&str, &str, OracleError<'_>> {
     let (i, _) = tag_no_case(" vote").parse(i)?;
     let (i, _) = opt(tag_no_case("s")).parse(i)?;
     Ok((i, word))
+}
+
+/// CR 701.38b: Split a list of multi-word named choices ("Redhorn Pass or
+/// Mines of Moria") into lowercase choices. A phrase list is also how an
+/// object vote's candidate pool reads ("an artifact or creature"), so the
+/// list counts as named choices only when the vote body refers to every one of
+/// them as a "<choice> vote" — the per-vote tally that only named choices have.
+fn split_named_phrase_choices(input: &str, body: &str) -> Option<Vec<String>> {
+    let lower = input.trim().to_lowercase();
+    let (_, choices) = all_consuming(separated_list1(choice_separator, choice_phrase))
+        .parse(lower.as_str())
+        .ok()?;
+    if choices.len() < 2 {
+        return None;
+    }
+    let referenced = |choice: &str| {
+        scan_at_word_boundaries(body, |i| {
+            (
+                tag_no_case::<_, _, OracleError<'_>>(choice),
+                tag_no_case(" vote"),
+            )
+                .parse(i)
+        })
+        .is_some()
+    };
+    choices
+        .iter()
+        .all(|choice| referenced(choice))
+        .then(|| choices.iter().map(|choice| choice.to_string()).collect())
+}
+
+/// A named choice: words joined by single spaces, none of them "or".
+fn choice_phrase(i: &str) -> OracleResult<'_, &str> {
+    recognize(separated_list1(tag(" "), choice_word)).parse(i)
+}
+
+fn choice_word(i: &str) -> OracleResult<'_, &str> {
+    verify(
+        take_while1(|c: char| c.is_alphanumeric() || c == '\'' || c == '-'),
+        |w: &str| w != "or",
+    )
+    .parse(i)
+}
+
+/// The separators of a choice list: "a or b", "a, b, or c", "a, b".
+fn choice_separator(i: &str) -> OracleResult<'_, &str> {
+    alt((tag(", or "), tag(" or "), tag(", "))).parse(i)
 }
 
 /// Split a list like "evidence or bribery" or "guards, hounds, or dragons"
@@ -3018,6 +3084,41 @@ mod tests {
             &*per_choice_effect[1].effect,
             Effect::GainLife { .. }
         ));
+    }
+
+    /// CR 701.38b: a named choice is read whole, so multi-word choices fill
+    /// their own slots, in both the leading "For each <choice> vote, …" form and
+    /// the trailing "… for each <choice> vote" form, and the longer of two
+    /// choices sharing a first word wins.
+    #[test]
+    fn multi_word_choices_are_read_whole() {
+        let leading = "Starting with you, each player votes for Red Pass or Red Pass Ford. \
+                       For each Red Pass vote, draw a card. For each Red Pass Ford vote, gain 1 life.";
+        let trailing = "Starting with you, each player votes for Red Pass or Red Pass Ford. \
+                        Draw a card for each Red Pass vote and gain 1 life for each Red Pass Ford vote.";
+        for text in [leading, trailing] {
+            let def = parse_vote_block(text, AbilityKind::Spell).expect(text);
+            let Effect::Vote {
+                choices,
+                per_choice_effect,
+                ..
+            } = &*def.effect
+            else {
+                panic!("expected Vote, got {:?}", def.effect);
+            };
+            assert_eq!(
+                choices,
+                &["red pass".to_string(), "red pass ford".to_string()]
+            );
+            assert!(
+                matches!(&*per_choice_effect[0].effect, Effect::Draw { .. }),
+                "{text}"
+            );
+            assert!(
+                matches!(&*per_choice_effect[1].effect, Effect::GainLife { .. }),
+                "{text}"
+            );
+        }
     }
 }
 
