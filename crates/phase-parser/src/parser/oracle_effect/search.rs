@@ -314,8 +314,35 @@ pub(crate) fn parse_fixed_total_mana_value_budget(
                 parse_total_mana_value_comparator,
             ),
         ),
-        |(comparator, value)| ChooseFromZoneConstraint::TotalManaValue { comparator, value },
+        |(comparator, value)| ChooseFromZoneConstraint::TotalManaValue {
+            comparator,
+            value: Box::new(QuantityExpr::Fixed { value }),
+        },
     )
+    .parse(input)
+}
+
+/// CR 202.3 + CR 608.2d: a whole-set budget whose bound is either a printed
+/// number ("with total mana value 4 or less") or a game-state quantity ("with
+/// total mana value less than or equal to the sacrificed artifact's mana
+/// value" — Smelting Vat). The resolver fixes a dynamic bound when the choice
+/// is offered (CR 608.2h).
+pub(crate) fn parse_total_mana_value_budget(
+    input: &str,
+) -> OracleResult<'_, ChooseFromZoneConstraint> {
+    alt((
+        parse_fixed_total_mana_value_budget,
+        map(
+            preceded(
+                tag("with total mana value less than or equal to "),
+                nom_quantity::parse_quantity_ref,
+            ),
+            |qty| ChooseFromZoneConstraint::TotalManaValue {
+                comparator: Comparator::LE,
+                value: Box::new(QuantityExpr::Ref { qty }),
+            },
+        ),
+    ))
     .parse(input)
 }
 

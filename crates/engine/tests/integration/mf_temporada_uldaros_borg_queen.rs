@@ -16,7 +16,7 @@
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::parser::oracle::parse_oracle_text;
 use engine::types::ability::{
-    AbilityDefinition, ChooseFromZoneConstraint, Effect, TargetFilter, TargetRef,
+    AbilityDefinition, ChooseFromZoneConstraint, Effect, QuantityExpr, TargetFilter, TargetRef,
 };
 use engine::types::actions::GameAction;
 use engine::types::game_state::{CastPaymentMode, TargetSelectionConstraint, WaitingFor};
@@ -81,9 +81,12 @@ fn uldaros_parses_cast_gate_per_type_targets_and_bounded_copies() {
     assert!(nodes.iter().any(|d| matches!(
         &*d.effect,
         Effect::CastCopyOfCard {
-            constraint: Some(ChooseFromZoneConstraint::TotalManaValue { value: 6, .. }),
+            constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
+                value: budget,
+                ..
+            }),
             ..
-        }
+        } if **budget == QuantityExpr::Fixed { value: 6 }
     )));
 }
 

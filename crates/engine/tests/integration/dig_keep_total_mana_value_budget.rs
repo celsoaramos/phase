@@ -22,7 +22,7 @@ use engine::ai_support::legal_actions;
 use engine::game::interaction::{bind_interaction_authority, derive_viewer_interaction};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::visibility::filter_state_for_viewer;
-use engine::types::ability::{ChooseFromZoneConstraint, Comparator};
+use engine::types::ability::{ChooseFromZoneConstraint, Comparator, QuantityExpr};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::game_state::WaitingFor;
@@ -292,7 +292,7 @@ fn reach_ao_dig_prompt(fixture: &mut AoDigFixture) {
         *constraint,
         Some(ChooseFromZoneConstraint::TotalManaValue {
             comparator: Comparator::LE,
-            value: 4,
+            value: Box::new(QuantityExpr::Fixed { value: 4 }),
         })
     );
 }
@@ -610,7 +610,7 @@ fn michelangelo_at_prompt() -> MichelangeloFixture {
         *constraint,
         Some(ChooseFromZoneConstraint::TotalManaValue {
             comparator: Comparator::LE,
-            value: 6,
+            value: Box::new(QuantityExpr::Fixed { value: 6 }),
         })
     );
     assert_eq!(*kept_destination, Some(Zone::Battlefield));

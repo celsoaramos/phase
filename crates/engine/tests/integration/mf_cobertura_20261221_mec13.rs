@@ -6,9 +6,11 @@ use engine::game::scenario::{GameScenario, P0, P1};
 use engine::types::ability::TargetFilter;
 use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
+use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::ManaCost;
+use engine::types::mana::{ManaCost, ManaType, ManaUnit};
 use engine::types::phase::Phase;
+use engine::types::zones::Zone;
 
 const CURSE_OF_SHAKEN_FAITH: &str = "Enchant player\nWhenever enchanted player casts a spell other than the first spell they cast each turn or copies a spell, this Aura deals 2 damage to them.";
 
@@ -122,4 +124,106 @@ fn motivated_pony_without_food_only_pumps() {
 #[test]
 fn motivated_pony_with_food_untaps_and_pumps_again() {
     assert_eq!(pony_attack(true), (5, true));
+}
+
+const SMELTING_VAT: &str = "{1}, {T}, Sacrifice another artifact: Reveal the top eight cards of your library. Put up to two noncreature artifact cards with total mana value less than or equal to the sacrificed artifact's mana value from among them onto the battlefield and the rest on the bottom of your library in a random order.";
+
+/// A noncreature artifact card of mana value `mv` on top of P0's library.
+fn vat_library_artifact(sc: &mut GameScenario, name: &str, mv: u32) -> ObjectId {
+    let mut card = sc.add_creature_to_library_top(P0, name, 0, 0);
+    card.as_artifact().with_mana_cost(ManaCost::generic(mv));
+    card.id()
+}
+
+/// P0 activates Smelting Vat, sacrificing a mana value 3 artifact, and tries
+/// to keep the revealed artifacts `pick` names ("one", "two a", "two b",
+/// "four"). Returns whether the keep was accepted and which of the four ended
+/// on the battlefield.
+fn smelting_vat_keep(pick: &[&str]) -> (bool, Vec<&'static str>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    for filler in ["Filler 1", "Filler 2", "Filler 3", "Filler 4"] {
+        sc.add_card_to_library_top(P0, filler);
+    }
+    let named: Vec<(&'static str, ObjectId)> = vec![
+        ("four", vat_library_artifact(&mut sc, "Relic Four", 4)),
+        ("two b", vat_library_artifact(&mut sc, "Relic Two B", 2)),
+        ("two a", vat_library_artifact(&mut sc, "Relic Two A", 2)),
+        ("one", vat_library_artifact(&mut sc, "Relic One", 1)),
+    ];
+    let vat = sc
+        .add_artifact_from_oracle(P0, "Smelting Vat", SMELTING_VAT)
+        .with_mana_cost(ManaCost::generic(4))
+        .id();
+    let fodder = sc
+        .add_artifact_from_oracle(P0, "Fodder Engine", "{T}: Add {C}.")
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    sc.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = sc.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: vat,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a Smelting Vat");
+    for _ in 0..12 {
+        match &runner.state().waiting_for {
+            WaitingFor::DigChoice { .. } => break,
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("resolve");
+            }
+            other => {
+                let name = other.variant_name();
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![fodder],
+                    })
+                    .unwrap_or_else(|e| panic!("escolhe o sacrifício em {name}: {e:?}"));
+            }
+        }
+    }
+    assert_eq!(
+        runner.state().objects[&fodder].zone,
+        Zone::Graveyard,
+        "o artefato de valor 3 foi sacrificado"
+    );
+    let cards: Vec<ObjectId> = pick
+        .iter()
+        .map(|p| named.iter().find(|(n, _)| n == p).unwrap().1)
+        .collect();
+    let accepted = runner.act(GameAction::SelectCards { cards }).is_ok();
+    let on_battlefield = named
+        .iter()
+        .filter(|(_, id)| runner.state().objects[id].zone == Zone::Battlefield)
+        .map(|(n, _)| *n)
+        .collect();
+    (accepted, on_battlefield)
+}
+
+/// CR 202.3 + CR 608.2h: the budget is the sacrificed artifact's mana value
+/// (3); mana values 1 + 2 fit and both enter the battlefield.
+#[test]
+fn smelting_vat_keeps_artifacts_within_the_sacrificed_value() {
+    let (accepted, mut kept) = smelting_vat_keep(&["one", "two a"]);
+    kept.sort();
+    assert!(accepted);
+    assert_eq!(kept, vec!["one", "two a"]);
+}
+
+/// Control: 2 + 2 exceeds the budget of 3, so the keep is refused and nothing
+/// enters.
+#[test]
+fn smelting_vat_refuses_a_pair_over_the_budget() {
+    assert_eq!(smelting_vat_keep(&["two a", "two b"]), (false, vec![]));
 }

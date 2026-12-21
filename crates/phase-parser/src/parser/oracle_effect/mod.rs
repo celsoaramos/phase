@@ -45464,7 +45464,7 @@ fn try_parse_cast_copies_with_count(lower: &str) -> Option<Effect> {
             rest,
             Some(ChooseFromZoneConstraint::TotalManaValue {
                 comparator: Comparator::LE,
-                value: n as i32,
+                value: Box::new(QuantityExpr::Fixed { value: n as i32 }),
             }),
         ),
         Err(_) => (rest, None),

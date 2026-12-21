@@ -268,10 +268,10 @@ fn technomancer_total_mana_value_return_shape() {
             candidate_source: ZoneChoiceCandidateSource::Direct,
             constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
                 comparator: Comparator::LE,
-                value: 6
+                value: budget
             }),
             ..
-        }
+        } if **budget == QuantityExpr::Fixed { value: 6 }
     ));
     assert!(matches!(
         chosen.sub_ability.as_ref().unwrap().effect.as_ref(),
@@ -297,7 +297,7 @@ fn fixed_total_mana_value_budget_reads_a_literal_bound() {
             " from among them",
             ChooseFromZoneConstraint::TotalManaValue {
                 comparator: Comparator::LE,
-                value: 4,
+                value: Box::new(QuantityExpr::Fixed { value: 4 }),
             },
         ))
     );
@@ -307,7 +307,7 @@ fn fixed_total_mana_value_budget_reads_a_literal_bound() {
             "",
             ChooseFromZoneConstraint::TotalManaValue {
                 comparator: Comparator::GE,
-                value: 6,
+                value: Box::new(QuantityExpr::Fixed { value: 6 }),
             },
         ))
     );
@@ -317,6 +317,54 @@ fn fixed_total_mana_value_budget_reads_a_literal_bound() {
     );
     assert!(
         super::search::parse_fixed_total_mana_value_budget("with total power 4 or less").is_err()
+    );
+}
+
+/// CR 202.3 + CR 608.2h: the dig budget may name a game-state quantity —
+/// Smelting Vat's "less than or equal to the sacrificed artifact's mana value"
+/// is an LE bound on the cost-paid object's mana value, fixed at resolution.
+#[test]
+fn total_mana_value_budget_reads_a_quantity_bound() {
+    assert_eq!(
+        super::search::parse_total_mana_value_budget(
+            "with total mana value less than or equal to the sacrificed artifact's mana value"
+        ),
+        Ok((
+            "",
+            ChooseFromZoneConstraint::TotalManaValue {
+                comparator: Comparator::LE,
+                value: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectManaValue {
+                        scope: ObjectScope::CostPaidObject,
+                    },
+                }),
+            },
+        ))
+    );
+    let parsed = parse_oracle_text(
+        "{1}, {T}, Sacrifice another artifact: Reveal the top eight cards of your library. Put up to two noncreature artifact cards with total mana value less than or equal to the sacrificed artifact's mana value from among them onto the battlefield and the rest on the bottom of your library in a random order.",
+        "Smelting Vat",
+        &[],
+        &["Artifact".to_string()],
+        &[],
+    );
+    let mut effects = Vec::new();
+    collect_all_effects(&parsed.abilities[0], &mut effects);
+    assert!(unimplemented_names(&effects).is_empty(), "{effects:?}");
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Dig {
+                destination: Some(Zone::Battlefield),
+                rest_destination: Some(Zone::Library),
+                constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
+                    comparator: Comparator::LE,
+                    value: budget,
+                }),
+                ..
+            } if matches!(**budget, QuantityExpr::Ref { .. })
+        )),
+        "{effects:?}"
     );
 }
 
@@ -641,7 +689,7 @@ fn michelangelos_technique_lowers_to_budgeted_dig() {
         *constraint,
         Some(ChooseFromZoneConstraint::TotalManaValue {
             comparator: Comparator::LE,
-            value: 6,
+            value: Box::new(QuantityExpr::Fixed { value: 6 }),
         })
     );
     assert!(spell.target_constraints.is_empty());
@@ -676,10 +724,10 @@ fn event_source_lift_stops_at_zone_choice_across_independent_siblings() {
             candidate_source: ZoneChoiceCandidateSource::Direct,
             constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
                 comparator: Comparator::LE,
-                value: 6
+                value: budget
             }),
             ..
-        }
+        } if **budget == QuantityExpr::Fixed { value: 6 }
     ));
     let delivery = chosen.sub_ability.as_ref().unwrap();
     assert!(matches!(
@@ -739,14 +787,14 @@ fn origin_less_total_mana_value_return_fails_closed_but_origin_return_composes()
     );
     assert!(
         matches!(
-            with_origin.effect,
+            &with_origin.effect,
             Effect::ChooseFromZone {
                 constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
                     comparator: Comparator::LE,
-                    value: 6
+                    value: budget
                 }),
                 ..
-            }
+            } if **budget == QuantityExpr::Fixed { value: 6 }
         ),
         "{:?}",
         with_origin.effect
@@ -781,10 +829,10 @@ fn lively_dirge_bounded_total_mana_value_return_shape() {
                 count: 2,
                 constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
                     comparator: Comparator::LE,
-                    value: 4
+                    value: budget
                 }),
                 ..
-            }
+            } if **budget == QuantityExpr::Fixed { value: 4 }
         ),
         "{:?}",
         clause.effect
@@ -850,11 +898,14 @@ fn aggregate_return_unconsumed_rider_is_honest_gap() {
     );
     assert!(
         matches!(
-            control.effect,
+            &control.effect,
             Effect::ChooseFromZone {
-                constraint: Some(ChooseFromZoneConstraint::TotalManaValue { value: 6, .. }),
+                constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
+                    value: budget,
+                    ..
+                }),
                 ..
-            }
+            } if **budget == QuantityExpr::Fixed { value: 6 }
         ),
         "{:?}",
         control.effect
@@ -900,9 +951,12 @@ fn delayed_aggregate_return_keeps_resolution_choice_cardinality() {
         effect.effect.as_ref(),
         Effect::ChooseFromZone {
             count: 2,
-            constraint: Some(ChooseFromZoneConstraint::TotalManaValue { value: 4, .. }),
+            constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
+                value: budget,
+                ..
+            }),
             ..
-        }
+        } if **budget == QuantityExpr::Fixed { value: 4 }
     ));
 }
 

@@ -10364,7 +10364,7 @@ pub(super) fn parse_dig_from_among(
         // (`unsupported_budgeted_keep`).
         let (rest, constraint) = opt(preceded(
             multispace0,
-            super::search::parse_fixed_total_mana_value_budget,
+            super::search::parse_total_mana_value_budget,
         ))
         .parse(rest)
         .unwrap_or((rest, None));
@@ -16888,7 +16888,7 @@ mod tests {
     fn budgeted_keep_shape_predicate_covers_its_input_range() {
         let total = |comparator: Comparator| ChooseFromZoneConstraint::TotalManaValue {
             comparator,
-            value: 4,
+            value: Box::new(QuantityExpr::Fixed { value: 4 }),
         };
 
         for (label, constraint, up_to, keep) in [
