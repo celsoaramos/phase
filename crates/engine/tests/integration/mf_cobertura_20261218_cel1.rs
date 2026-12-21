@@ -14989,3 +14989,90 @@ fn barrowgoyf_mills_and_returns_a_milled_creature() {
 fn barrowgoyf_declining_the_mill_puts_nothing_into_hand() {
     assert_eq!(barrowgoyf(false), (Zone::Library, Zone::Library));
 }
+
+// ---------------------------------------------------------------------------
+// Yes Man, Personal Securitron — "{T}: Target opponent gains control of Yes
+// Man. When they do, you draw two cards and put a quest counter on Yes Man.
+// Activate only during your turn."
+// ---------------------------------------------------------------------------
+
+const YES_MAN: &str = "{T}: Target opponent gains control of Yes Man. When they do, you draw two cards and put a quest counter on Yes Man. Activate only during your turn.\nWild Card — When Yes Man leaves the battlefield, its owner creates a tapped 1/1 white Soldier creature token for each quest counter on it.";
+
+/// Ativa a habilidade de {T} do Yes Man de P0 mirando P1. Devolve (controlador
+/// do Yes Man, cartas compradas por P0, marcadores de missão nele).
+fn yes_man() -> (PlayerId, usize, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let yes_man = s
+        .add_creature_from_oracle(P0, "Yes Man", 2, 2, YES_MAN)
+        .id();
+    s.with_library_top(P0, &["C1", "C2", "C3", "C4"]);
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: yes_man,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Player(P1)),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let quest = st.objects[&yes_man]
+        .counters
+        .iter()
+        .filter(|(kind, _)| {
+            matches!(kind, engine::types::counter::CounterType::Generic(name) if name == "quest")
+        })
+        .map(|(_, n)| *n)
+        .sum();
+    (
+        st.objects[&yes_man].controller,
+        hand_size(&runner, P0) - before,
+        quest,
+    )
+}
+
+/// CR 603.12: "When they do" é o gatilho reflexivo da troca de controle: P1
+/// passa a controlar o Yes Man, P0 compra duas cartas e põe um marcador de
+/// missão nele.
+#[test]
+fn yes_man_changes_control_then_draws_two_and_adds_a_quest_counter() {
+    assert_eq!(yes_man(), (P1, 2, 1));
+}
+
+/// Controle: no turno do oponente a habilidade não pode ser ativada.
+#[test]
+fn yes_man_cannot_be_activated_on_an_opponents_turn() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let yes_man = s
+        .add_creature_from_oracle(P0, "Yes Man", 2, 2, YES_MAN)
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P0;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P0 };
+    assert!(runner
+        .act(GameAction::ActivateAbility {
+            source_id: yes_man,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .is_err());
+}
