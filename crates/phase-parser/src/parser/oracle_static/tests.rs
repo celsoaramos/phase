@@ -7345,16 +7345,15 @@ fn static_this_spell_cost_less_for_each_energy_paid_or_lost_this_turn() {
 /// `megasloth_counts_counters_among_players_and_permanents`).
 #[test]
 fn static_cost_reduction_with_unreadable_for_each_count_fails_closed() {
-    for line in ["This spell costs {1} less to cast for each opponent you're attacking."] {
-        let def = parse_static_line(line);
-        assert!(
-            !matches!(
-                def.as_ref().map(|def| &def.mode),
-                Some(StaticMode::ModifyCost { .. })
-            ),
-            "{line}: unreadable count must not yield a cost modifier, got {def:?}"
-        );
-    }
+    let line = "This spell costs {1} less to cast for each opponent you're attacking.";
+    let def = parse_static_line(line);
+    assert!(
+        !matches!(
+            def.as_ref().map(|def| &def.mode),
+            Some(StaticMode::ModifyCost { .. })
+        ),
+        "{line}: unreadable count must not yield a cost modifier, got {def:?}"
+    );
     // Reach guard: a readable count through the same "for each" path still
     // lowers to a dynamic cost modifier.
     let readable = parse_static_line(
