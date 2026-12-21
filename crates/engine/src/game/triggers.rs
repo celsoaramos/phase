@@ -23826,6 +23826,11 @@ fn check_trigger_constraint_with_ref(
         } => {
             let caster = match event {
                 Some(GameEvent::SpellCast { controller: c, .. }) => *c,
+                // CR 707.10: a copy of a spell isn't cast, so a cast ordinal
+                // ("other than the first spell they cast each turn") never
+                // excludes it: it only narrows the cast branch of a
+                // cast-or-copy trigger (Curse of Shaken Faith).
+                Some(GameEvent::SpellCopied { .. }) => return true,
                 _ => return false,
             };
             let spells = state.spells_cast_this_turn_by_player.get(&caster);

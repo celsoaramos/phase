@@ -4315,6 +4315,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         }
     }
     rebind_aura_host_anaphor_after_player_head(&mut def);
+    rebind_spell_cast_damage_pronoun_to_caster(&mut def);
 
     // CR 603.10a + CR 608.2k: a departure trigger whose subject is described by
     // its own counters ("Whenever a creature you control with a +1/+1 counter on
@@ -5006,6 +5007,39 @@ fn rebind_can_enchant_parent_target(filter: &mut TargetFilter, rebound: &mut boo
             }
         }
         _ => {}
+    }
+}
+
+/// CR 120.1a + CR 603.2: in a spell-cast or spell-copy trigger, "deals N damage
+/// to them" (Curse of Shaken Faith: "Whenever enchanted player casts a spell …,
+/// this Aura deals 2 damage to them") names the player who cast or copied the
+/// spell. The bare pronoun lowers to `TriggeringSource`, which here is the
+/// spell on the stack, and damage can't be dealt to an object that isn't a
+/// battle, creature, or planeswalker. Rebind that damage recipient to the
+/// triggering player.
+#[inline(never)]
+fn rebind_spell_cast_damage_pronoun_to_caster(def: &mut TriggerDefinition) {
+    fn walk(node: &mut AbilityDefinition) {
+        if let Effect::DealDamage { target, .. } = &mut *node.effect {
+            if matches!(target, TargetFilter::TriggeringSource) {
+                *target = TargetFilter::TriggeringPlayer;
+            }
+        }
+        if let Some(sub) = node.sub_ability.as_deref_mut() {
+            walk(sub);
+        }
+        if let Some(els) = node.else_ability.as_deref_mut() {
+            walk(els);
+        }
+    }
+    if !matches!(
+        def.mode,
+        TriggerMode::SpellCast | TriggerMode::SpellCastOrCopy | TriggerMode::SpellCopy
+    ) {
+        return;
+    }
+    if let Some(execute) = def.execute.as_deref_mut() {
+        walk(execute);
     }
 }
 
@@ -26428,6 +26462,7 @@ fn parse_other_than_first_spell_trigger(input: &str) -> OtherThanFirstSpellParse
     .parse(after_determiner) else {
         return OtherThanFirstSpellParse::Rejected;
     };
+    let mut or_copies = false;
     let tail_is_valid = match (form, actor) {
         (NonFirstExclusionForm::Possessive, OtherThanFirstSpellActor::You) => {
             all_consuming(tag::<_, _, OracleError<'_>>("each turn"))
@@ -26450,12 +26485,26 @@ fn parse_other_than_first_spell_trigger(input: &str) -> OtherThanFirstSpellParse
             OtherThanFirstSpellActor::Opponent
             | OtherThanFirstSpellActor::AnyPlayer
             | OtherThanFirstSpellActor::EnchantedPlayer,
-        ) => all_consuming(alt((
-            tag::<_, _, OracleError<'_>>("that player casts each turn"),
-            tag("they cast each turn"),
-        )))
-        .parse(after_repeated)
-        .is_ok(),
+        ) => {
+            // CR 707.10: "… or copies a spell" (Curse of Shaken Faith) adds a
+            // copy branch; a copy isn't cast, so the ordinal exclusion only
+            // narrows the cast branch.
+            match all_consuming(pair(
+                alt((
+                    tag::<_, _, OracleError<'_>>("that player casts each turn"),
+                    tag("they cast each turn"),
+                )),
+                opt(tag(" or copies a spell")),
+            ))
+            .parse(after_repeated)
+            {
+                Ok((_, (_, copies))) => {
+                    or_copies = copies.is_some();
+                    true
+                }
+                Err(_) => false,
+            }
+        }
     };
     if !tail_is_valid {
         return OtherThanFirstSpellParse::Rejected;
@@ -26477,11 +26526,18 @@ fn parse_other_than_first_spell_trigger(input: &str) -> OtherThanFirstSpellParse
     let Some(repeated_filter) = parse_qualifier(repeated_qualifier) else {
         return OtherThanFirstSpellParse::Rejected;
     };
-    if first_filter != repeated_filter {
+    // A qualified cast branch ("an instant spell other than …") would need its
+    // own filter apart from the bare "copies a spell" branch; only the
+    // unqualified pairing shares one `valid_card`.
+    if first_filter != repeated_filter || (or_copies && first_filter.is_some()) {
         return OtherThanFirstSpellParse::Rejected;
     }
     let mut def = make_base();
-    def.mode = TriggerMode::SpellCast;
+    def.mode = if or_copies {
+        TriggerMode::SpellCastOrCopy
+    } else {
+        TriggerMode::SpellCast
+    };
     def.valid_target = match actor {
         OtherThanFirstSpellActor::You => Some(TargetFilter::Typed(
             TypedFilter::default().controller(ControllerRef::You),

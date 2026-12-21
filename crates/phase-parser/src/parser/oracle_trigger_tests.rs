@@ -18420,6 +18420,14 @@ fn other_than_first_classifier_preserves_not_candidate_and_rejected_states() {
         parse_other_than_first_spell_trigger(
             "enchanted player casts a spell other than the first spell they cast each turn or copies a spell"
         ),
+        OtherThanFirstSpellParse::Accepted(_)
+    ));
+    // A qualified cast branch cannot share one `valid_card` with the bare copy
+    // branch, so it stays rejected.
+    assert!(matches!(
+        parse_other_than_first_spell_trigger(
+            "enchanted player casts an instant spell other than the first instant spell they cast each turn or copies a spell"
+        ),
         OtherThanFirstSpellParse::Rejected
     ));
 }
@@ -18477,15 +18485,34 @@ fn trigger_other_than_first_supports_you_and_any_player_actors() {
     );
 }
 
+/// CR 603.2 + CR 707.10: Curse of Shaken Faith's "casts a spell other than the
+/// first spell they cast each turn or copies a spell" is a cast-or-copy trigger
+/// on the enchanted player; the ordinal narrows only the cast branch (a copy
+/// isn't cast).
 #[test]
-fn trigger_nonfirst_curse_with_or_copies_tail_fails_closed() {
+fn trigger_nonfirst_curse_with_or_copies_tail_is_cast_or_copy() {
     let def = parse_trigger_line(
         "Whenever enchanted player casts a spell other than the first spell they cast each turn or copies a spell, Curse of Shaken Faith deals 2 damage to that player.",
         "Curse of Shaken Faith",
     );
-    assert!(
-        matches!(def.mode, TriggerMode::Unknown(_)),
-        "a marker-present unsupported disjunction must not become SpellCast: {def:?}"
+    assert_eq!(def.mode, TriggerMode::SpellCastOrCopy);
+    assert_eq!(def.valid_target, Some(TargetFilter::AttachedTo));
+    // CR 120.1a: "deals 2 damage to them" names the caster, not the spell.
+    assert!(matches!(
+        &*def.execute.as_deref().expect("damage body").effect,
+        Effect::DealDamage {
+            target: TargetFilter::TriggeringPlayer,
+            ..
+        }
+    ));
+    assert_eq!(def.valid_card, None);
+    assert_eq!(
+        def.constraint,
+        Some(TriggerConstraint::NthSpellThisTurn {
+            n: 1,
+            comparator: Comparator::GT,
+            filter: None,
+        })
     );
 }
 
