@@ -44,7 +44,7 @@ use crate::types::game_state::{
 };
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::mana::{ManaColor, ManaCost};
-use crate::types::player::PlayerId;
+use crate::types::player::{PlayerCounterType, PlayerId};
 use crate::types::statics::StaticMode;
 use crate::types::stickers::AppliedSticker;
 use crate::types::zones::Zone;
@@ -2683,6 +2683,8 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::CountersOn { .. }
         | QuantityRef::CountersOnObjects { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::PlayerEnergy { .. }
+        | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power { .. }
@@ -3053,6 +3055,8 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::PlayerEnergy { .. }
+        | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power { .. }
@@ -3398,6 +3402,8 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::PlayerEnergy { .. }
+        | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::Variable { .. }
         // Digital-only Alchemy counter-like value; no layer writes it.
         | QuantityRef::Intensity { .. }
@@ -3699,6 +3705,8 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::PlayerEnergy { .. }
+        | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power { .. }
@@ -5947,6 +5955,37 @@ fn resolve_ref(
                 .map(|p| u64::from(p.player_counter(kind)))
                 .sum();
             i32::try_from(total).unwrap_or(i32::MAX)
+        }
+        // CR 107.14 + CR 122.1: energy counters summed across the scoped players
+        // ("the amount of {E} you have" — Razorfield Ripper).
+        QuantityRef::PlayerEnergy { scope } => {
+            let total: u64 = scoped_players(state, scope, ctx, controller)
+                .map(|p| u64::from(p.energy))
+                .sum();
+            i32::try_from(total).unwrap_or(i32::MAX)
+        }
+        // CR 122.1: every counter of every kind on every player (energy included)
+        // and on every permanent — "each counter among players and permanents"
+        // (Lumbering Megasloth). Phased-out permanents are treated as though
+        // they don't exist (CR 702.26b).
+        QuantityRef::CountersAmongPlayersAndPermanents => {
+            let on_players: u64 = state
+                .players
+                .iter()
+                .flat_map(|p| {
+                    PlayerCounterType::ALL
+                        .into_iter()
+                        .map(move |kind| u64::from(p.counter_type_count(kind)))
+                })
+                .sum();
+            let on_permanents: u64 = state
+                .battlefield
+                .iter()
+                .filter_map(|oid| state.objects.get(oid))
+                .filter(|obj| !obj.is_phased_out())
+                .flat_map(|obj| obj.counters.values().map(|n| u64::from(*n)))
+                .sum();
+            i32::try_from(on_players + on_permanents).unwrap_or(i32::MAX)
         }
         // CR 122.1f + CR 109.4 + CR 115.1 + CR 608.2c: the `kind` player-counter
         // total on the controller of the first object target — "its controller

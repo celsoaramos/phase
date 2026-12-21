@@ -1511,6 +1511,9 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // CR 106.4: "the amount of unspent [color] mana you have" (Glissa
             // Sunseeker) — the same pool read as the "for each unspent mana" form.
             preceded(tag("the amount of "), parse_for_each_unspent_mana),
+            // CR 107.14 + CR 122.1: "the amount of {E} you have" (Razorfield
+            // Ripper) — the energy counters the player holds right now.
+            parse_player_energy_ref,
         )),
         parse_the_number_of,
         // The cast journal is an occurrence population, not a live-object type
@@ -10196,6 +10199,16 @@ fn assert_for_each_controlled_chosen_type(
         },
         other => panic!("expected ObjectCount, got {other:?}"),
     }
+}
+
+/// CR 107.14 + CR 122.1: "the amount of {E} <possessor>" → the energy counters
+/// the possessor holds. Shares the player-counter possessor grammar, so "you
+/// have", "each opponent has" and "that player has" read the same scopes the
+/// named kinds do.
+fn parse_player_energy_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = (opt(tag("the ")), tag("amount of {e} ")).parse(input)?;
+    let (rest, scope) = parse_player_counter_possessor(rest)?;
+    Ok((rest, QuantityRef::PlayerEnergy { scope }))
 }
 
 /// Parse "your speed" → the controller's speed (CR 702.179f).

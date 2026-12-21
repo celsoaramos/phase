@@ -2403,6 +2403,8 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::TargetObjectManaValue { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::PlayerEnergy { .. }
+        | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
@@ -7536,6 +7538,14 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         }
         QuantityRef::TargetObjectManaValue { filter: _ } => reads_board_of(StateKind::ObjectPt),
         QuantityRef::PlayerCounter { scope: _, kind: _ } => reads_player_of(StateKind::PlayerLife),
+        // CR 107.14: energy rides the same player-state proxy as the named kinds.
+        QuantityRef::PlayerEnergy { scope: _ } => reads_player_of(StateKind::PlayerLife),
+        // CR 122.1: counters on players AND on permanents — both proxies.
+        QuantityRef::CountersAmongPlayersAndPermanents => {
+            let mut p = reads_player_of(StateKind::PlayerLife);
+            p.merge(reads_board_of(StateKind::ObjectPt));
+            p
+        }
         // CR 122.1f: the target's controller's player-counter total (poison ==
         // "poisoned"). A target-relative player-mutable read — same proxy as the
         // `PlayerCounter` sibling above (StateKind has no dedicated player-counter
