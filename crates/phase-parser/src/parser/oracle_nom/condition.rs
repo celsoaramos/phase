@@ -15101,7 +15101,19 @@ fn parse_affirmative_reflexive_connector_form(
 ) -> OracleResult<'_, AffirmativeReflexiveConnector> {
     use AffirmativeReflexiveConnector::{BareControllerIf, ControllerWhen, OtherSubjectIf};
     alt((
-        value(ControllerWhen, tag("when you do, ")),
+        // CR 603.12: "When you do, …" and "When they do, …" (Yes Man,
+        // Personal Securitron: "Target opponent gains control of ~. When they
+        // do, …") — the reflexive trigger of the instruction just performed,
+        // whoever that instruction names as its actor. The reflexive ability is
+        // controlled by the original ability's controller either way.
+        value(
+            ControllerWhen,
+            (
+                tag("when "),
+                alt((tag("you do"), tag("they do"))),
+                tag(", "),
+            ),
+        ),
         // Fork (MagicFinder) — CR 603.12: "When you pay this cost one or more
         // times, …" (the Adversary cycle) is the reflexive trigger of the
         // repeated payment just made; "that many" reads the number of payments.

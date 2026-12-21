@@ -157,15 +157,17 @@ fn target_names_one_object(target: &TargetFilter) -> bool {
     }
 }
 
-/// CR 608.2c: a play permission over the moved cards directly before the head
-/// is not the moving instruction. The runtime ledger writer
-/// (`keeps_this_way_ledger_for_following_head`) also leaves the ledger in place
-/// across a draw, but this guard deliberately skips only a play permission: a
-/// "when … this way" reflexive directly after a draw keeps its
-/// `zone_change_reflexive_event_source` gap, so it fails closed rather than
-/// being accepted without a runtime test.
-fn grants_play_permission(effect: &Effect) -> bool {
-    matches!(effect, Effect::GrantCastingPermission { .. })
+/// CR 608.2c: an instruction between the moving instruction and the head that
+/// moves nothing the head names is not the instruction the head's "this way"
+/// refers to: a play permission over the moved cards, or a draw ("Discard a
+/// card, then draw two cards. When you discard a card this way, …" — Summon:
+/// Kujata). The runtime ledger writer (`keeps_this_way_ledger_for_following_head`)
+/// leaves the moving instruction's ledger in place across both.
+fn moves_nothing_the_head_names(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::GrantCastingPermission { .. } | Effect::Draw { .. }
+    )
 }
 
 /// CR 603.12 + CR 608.2c: why a clause gated by a "When <zone change> this
@@ -173,7 +175,7 @@ fn grants_play_permission(effect: &Effect) -> bool {
 ///
 /// * `zone_change_reflexive_event_source` — the instruction whose ledger the
 ///   gate reads (the nearest preceding instruction, skipping a play
-///   permission) is not one that performs the head's zone change on every
+///   permission or a draw) is not one that performs the head's zone change on every
 ///   resolution path; or it iterates over players ("each player exiles a
 ///   card"), which would create one reflexive per player.
 /// * `zone_change_reflexive_occurrence` — the head counts one occurrence ("a
@@ -204,7 +206,7 @@ pub(super) fn unsupported_zone_change_reflexive(
         .rev()
         .filter(|clause| !matches!(clause.disposition, ClauseDisposition::Continue { .. }));
     let producer = match preceding.next() {
-        Some(permission) if grants_play_permission(&permission.parsed.effect) => preceding.next(),
+        Some(between) if moves_nothing_the_head_names(&between.parsed.effect) => preceding.next(),
         nearest => nearest,
     };
     let (Some(producer), Some(head)) = (producer, head) else {

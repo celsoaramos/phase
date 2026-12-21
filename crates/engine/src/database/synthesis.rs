@@ -7924,7 +7924,9 @@ pub fn synthesize_vanishing(face: &mut CardFace) {
     }
 
     // ETB-with-N-time-counters replacement, per-N idempotent (mirrors Modular).
-    for &n in &vanishing_values {
+    // CR 702.63b: Vanishing without a number (`Vanishing(0)`) has only the two
+    // triggered abilities, no enters-with-counters replacement.
+    for &n in vanishing_values.iter().filter(|n| **n > 0) {
         let needed = vanishing_values.iter().filter(|m| **m == n).count();
         let existing = face
             .replacements
