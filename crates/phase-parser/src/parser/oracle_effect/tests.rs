@@ -110159,11 +110159,22 @@ fn moved_object_enters_with_counters_combinator() {
     };
     assert_eq!(
         parse("it enters with an additional +1/+1 counter on it"),
-        Some((CounterType::Plus1Plus1, 1))
+        Some((CounterType::Plus1Plus1, QuantityExpr::Fixed { value: 1 }))
     );
     assert_eq!(
         parse("that creature enters with two additional -1/-1 counters on it"),
-        Some((CounterType::Minus1Minus1, 2))
+        Some((CounterType::Minus1Minus1, QuantityExpr::Fixed { value: 2 }))
+    );
+    // CR 614.1c: a dynamic count is read as the object enters.
+    assert!(matches!(
+        parse(
+            "it enters with a number of +1/+1 counters on it equal to the number of lands you control"
+        ),
+        Some((CounterType::Plus1Plus1, QuantityExpr::Ref { .. }))
+    ));
+    assert_eq!(
+        parse("it enters with a number of loyalty counters on it equal to the number of lands you control"),
+        None
     );
     assert_eq!(parse("put two +1/+1 counters on it"), None);
     assert_eq!(
@@ -110216,6 +110227,53 @@ fn moved_object_enters_with_counters_combinator() {
             "{text}"
         );
     }
+}
+
+/// CR 614.1c + CR 614.12 + CR 107.3a: a present-tense referent gate on the
+/// card a hand-to-battlefield instruction moved ("If its mana cost contains
+/// {X}, …" / "If it's a Dragon, …") folds into that move as a conditional
+/// entry rider, with a fixed or "equal to <quantity>" count.
+#[test]
+fn referent_gated_entry_rider_folds_into_the_hand_put() {
+    let riders = |text: &str| match &*parse_effect_chain(text, AbilityKind::Spell).effect {
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            conditional_enter_with_counters,
+            ..
+        } => conditional_enter_with_counters.clone(),
+        other => panic!("expected the hand put, got {other:?}"),
+    };
+    let x_rider = riders(
+        "You may put a creature card from your hand onto the battlefield. If its mana cost \
+         contains {X}, it enters with a number of +1/+1 counters on it equal to the number \
+         of lands you control.",
+    );
+    assert!(
+        matches!(
+            x_rider.as_slice(),
+            [(
+                TargetFilter::Typed(typed),
+                CounterType::Plus1Plus1,
+                QuantityExpr::Ref { .. },
+            )] if typed.properties == vec![FilterProp::HasXInManaCost]
+        ),
+        "{x_rider:?}"
+    );
+    let dragon_rider = riders(
+        "You may put a creature card from your hand onto the battlefield. If it's a Dragon, \
+         it enters with an additional +1/+1 counter on it.",
+    );
+    assert!(
+        matches!(
+            dragon_rider.as_slice(),
+            [(
+                TargetFilter::Typed(_),
+                CounterType::Plus1Plus1,
+                QuantityExpr::Fixed { value: 1 }
+            )]
+        ),
+        "{dragon_rider:?}"
+    );
 }
 
 // ── #9658: producer-bound entry-counter riders (CR 608.2c + CR 614.1c) ──────

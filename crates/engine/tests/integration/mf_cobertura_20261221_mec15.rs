@@ -1,11 +1,12 @@
 //! Cobertura (MEC, bloco mec15): cartas da fila jogadas pelo motor.
 
 use engine::game::scenario::{GameScenario, P0, P1};
-use engine::types::ability::AbilityCost;
+use engine::types::ability::{AbilityCost, TargetRef};
 use engine::types::actions::{GameAction, UnlessCostBranch};
+use engine::types::counter::CounterType;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::ManaColor;
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -138,4 +139,99 @@ fn titania_rugged_rumbler() {
             lands_tapped: 0,
         }
     );
+}
+
+const TYRANNIC_WAR: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI \u{2014} You may put a creature card from your hand onto the battlefield. If its mana cost contains {X}, it enters with a number of +1/+1 counters on it equal to the number of lands you control.\nII, III \u{2014} Double the number of each kind of counter on target creature you control.";
+
+/// P0 (three Forests) casts The First Tyrannic War for free; chapter I puts
+/// the creature card from hand onto the battlefield. `x_cost` gives that card
+/// the mana cost {X}{G} (else {2}{G}). Returns the creature's zone and its
+/// +1/+1 counters.
+fn tyrannic_war(x_cost: bool) -> (Zone, u32) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    let saga = sc
+        .add_spell_to_hand(P0, "The First Tyrannic War", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(TYRANNIC_WAR)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let shards = if x_cost {
+        vec![ManaCostShard::X, ManaCostShard::Green]
+    } else {
+        vec![ManaCostShard::Green]
+    };
+    let creature = sc
+        .add_creature_to_hand(P0, "Hand Beast", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards,
+            generic: if x_cost { 0 } else { 2 },
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&saga].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: saga,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("the Saga is cast");
+    for _ in 0..40 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(state);
+                actions
+                    .iter()
+                    .find(|a| match a {
+                        GameAction::SelectCards { cards } => cards == &vec![creature],
+                        GameAction::ChooseTarget {
+                            target: Some(TargetRef::Object(id)),
+                        } => *id == creature,
+                        GameAction::SelectTargets { targets } => {
+                            targets == &vec![TargetRef::Object(creature)]
+                        }
+                        _ => false,
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .unwrap_or_else(|| panic!("no action for {:?}", state.waiting_for))
+            }
+        };
+        runner.act(action).expect("legal action");
+    }
+    let obj = &runner.state().objects[&creature];
+    (
+        obj.zone,
+        obj.counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+    )
+}
+
+/// CR 614.1c + CR 614.12 + CR 107.3a: chapter I puts the creature card onto
+/// the battlefield; one whose mana cost contains {X} enters with a +1/+1
+/// counter per land P0 controls (three), any other enters with none.
+#[test]
+fn the_first_tyrannic_war() {
+    assert_eq!(tyrannic_war(true), (Zone::Battlefield, 3));
+    // Control: a mana cost without {X} gets no counters.
+    assert_eq!(tyrannic_war(false), (Zone::Battlefield, 0));
 }

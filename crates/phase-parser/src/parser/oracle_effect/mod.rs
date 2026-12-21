@@ -4823,21 +4823,42 @@ fn try_parse_lose_control_delayed_trigger(
 }
 
 /// CR 614.1c + CR 122.1: the rider payload after "<subject> enters with " — "<an
-/// additional | N additional> <+1/+1 | -1/-1> counter(s) on it".
-fn parse_entry_counter_rider_payload(input: &str) -> OracleResult<'_, (CounterType, u32)> {
-    (
-        alt((
-            value(1u32, tag("an additional ")),
-            terminated(nom_primitives::parse_number, tag(" additional ")),
-        )),
+/// additional | N additional> <+1/+1 | -1/-1> counter(s) on it", or the dynamic
+/// count "a number of <+1/+1 | -1/-1> counters on it equal to <quantity>" (The
+/// First Tyrannic War), read as the object enters (CR 614.1c).
+fn parse_entry_counter_rider_payload(input: &str) -> OracleResult<'_, (CounterType, QuantityExpr)> {
+    let pt_counter = || {
         alt((
             value(CounterType::Plus1Plus1, tag("+1/+1")),
             value(CounterType::Minus1Minus1, tag("-1/-1")),
-        )),
-        alt((tag(" counter on it"), tag(" counters on it"))),
-    )
-        .map(|(count, counter_type, _)| (counter_type, count))
-        .parse(input)
+        ))
+    };
+    alt((
+        (
+            alt((
+                value(1u32, tag("an additional ")),
+                terminated(nom_primitives::parse_number, tag(" additional ")),
+            )),
+            pt_counter(),
+            alt((tag(" counter on it"), tag(" counters on it"))),
+        )
+            .map(|(count, counter_type, _)| {
+                (
+                    counter_type,
+                    QuantityExpr::Fixed {
+                        value: i32::try_from(count).unwrap_or(i32::MAX),
+                    },
+                )
+            }),
+        (
+            tag("a number of "),
+            pt_counter(),
+            tag(" counters on it "),
+            nom_quantity::parse_equal_to,
+        )
+            .map(|(_, counter_type, _, count)| (counter_type, count)),
+    ))
+    .parse(input)
 }
 
 /// CR 614.1c + CR 122.1: "<it | that creature | each of them> enters with <an
@@ -4849,7 +4870,7 @@ fn parse_entry_counter_rider_payload(input: &str) -> OracleResult<'_, (CounterTy
 /// (`parse_single_moved_object_enters_with_counters`).
 pub(crate) fn parse_moved_object_enters_with_counters(
     input: &str,
-) -> OracleResult<'_, (CounterType, u32)> {
+) -> OracleResult<'_, (CounterType, QuantityExpr)> {
     alt((
         parse_single_moved_object_enters_with_counters,
         // CR 608.2c: the distributive plural anaphor after a multi-object mover
@@ -4867,7 +4888,7 @@ pub(crate) fn parse_moved_object_enters_with_counters(
 /// the voice an anaphoric "if it's a <type>" gate binds to one moved object.
 pub(crate) fn parse_single_moved_object_enters_with_counters(
     input: &str,
-) -> OracleResult<'_, (CounterType, u32)> {
+) -> OracleResult<'_, (CounterType, QuantityExpr)> {
     preceded(
         alt((tag("that creature enters with "), tag("it enters with "))),
         parse_entry_counter_rider_payload,
@@ -4892,9 +4913,7 @@ fn try_parse_enters_this_way_additional_counter(lower: &str) -> Option<Effect> {
     })?;
     Some(Effect::PutCounter {
         counter_type,
-        count: QuantityExpr::Fixed {
-            value: count as i32,
-        },
+        count,
         target: TargetFilter::ParentTarget,
     })
 }

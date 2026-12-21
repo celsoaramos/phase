@@ -2313,7 +2313,29 @@ pub(super) fn anaphoric_entry_counter_gate(
         ))
         .parse(i)
     })?;
-    card_type_condition_as_entry_this_way(cond)
+    card_type_condition_as_entry_this_way(cond).or_else(|| referent_filter_as_entry_this_way(cond))
+}
+
+/// CR 614.1c + CR 614.12: a present-tense referent predicate on the moved object
+/// ("If its mana cost contains {X}, it enters with …") gates the entry rider on
+/// that object's characteristics as it would exist on the battlefield — the same
+/// "enters this way" gate a type predicate becomes. Past-tense (LKI) and
+/// slot-bound or non-target referents stay later gates.
+fn referent_filter_as_entry_this_way(cond: &AbilityCondition) -> Option<AbilityCondition> {
+    let AbilityCondition::TargetMatchesFilter {
+        filter,
+        use_lki: false,
+        subject_slot: None,
+        subject: ObjectScope::Target,
+    } = cond
+    else {
+        return None;
+    };
+    Some(AbilityCondition::ZoneChangedThisWay {
+        filter: filter.clone(),
+        arrival_controller: None,
+        destination: Some(Zone::Battlefield),
+    })
 }
 
 /// CR 701.20a: `"If a[n] <types> card [<property>] is revealed this way, …"` —
@@ -4265,6 +4287,9 @@ enum ReferentSurface {
     /// `parse_inner_condition` route (a `QuantityCheck`, not this surface's
     /// `TargetMatchesFilter`), so claiming it here would reroute existing parses.
     ManaValueDynamic,
+    /// CR 107.3a + CR 202.1: "its mana cost contains {x}" — the referent's printed
+    /// mana cost carries an {X} symbol (The First Tyrannic War).
+    ManaCostContainsX,
     /// `it['s]|is [not] <supertype>` / `that creature|permanent|card is [not] <supertype>`.
     Supertype,
     /// "that <divergent noun> was|wasn't|was not <quality>" (Molten Rain "that land was
@@ -4430,6 +4455,20 @@ fn parse_referent_predicate(
                     mana_value_filter(comparator, QuantityExpr::Fixed { value: threshold }),
                     ReferentPolarity::Affirmative,
                     tense,
+                ),
+            ))
+        }
+        ReferentSurface::ManaCostContainsX => {
+            // The closing brace of "{x}" is its own word boundary.
+            let (rest, _) = tag("its mana cost contains {x}").parse(input)?;
+            Ok((
+                rest,
+                ReferentClause::filter(
+                    TargetFilter::Typed(
+                        TypedFilter::default().properties(vec![FilterProp::HasXInManaCost]),
+                    ),
+                    ReferentPolarity::Affirmative,
+                    ReferentTense::Present,
                 ),
             ))
         }
@@ -6131,6 +6170,7 @@ pub(super) fn strip_mana_value_conditional(text: &str) -> (Option<AbilityConditi
             .is_ok();
         if let Some((rest, clause)) = [
             ReferentSurface::ManaValueFixed,
+            ReferentSurface::ManaCostContainsX,
             ReferentSurface::ManaValueDynamic,
         ]
         .into_iter()
@@ -22767,6 +22807,7 @@ mod referent_owner_tests {
                 ReferentSurface::Supertype => parse_target_supertype_condition_text(clause),
                 ReferentSurface::ManaValueFixed
                 | ReferentSurface::ManaValueDynamic
+                | ReferentSurface::ManaCostContainsX
                 | ReferentSurface::PastNounQuality
                 | ReferentSurface::ItsStat
                 | ReferentSurface::NounManaValue
