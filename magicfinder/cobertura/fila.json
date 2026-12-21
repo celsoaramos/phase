@@ -411,10 +411,9 @@
   },
   {
    "carta": "Travel Through Caradhras",
-   "estado": "bloqueada",
-   "grupo": 27,
-   "motivo": "o motor não tem votação (CR 701.38): \"each player votes for Redhorn Pass or Mines of Moria\" cai em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec16",
+   "grupo": 27
   },
   {
    "carta": "Bend or Break",
@@ -3032,17 +3031,15 @@
   },
   {
    "carta": "Split Decision",
-   "estado": "bloqueada",
-   "grupo": 429,
-   "motivo": "o motor não tem votação (CR 701.38): \"each player votes for denial or duplication\" cai em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec16",
+   "grupo": 429
   },
   {
    "carta": "Lieutenants of the Guard",
-   "estado": "bloqueada",
-   "grupo": 430,
-   "motivo": "o motor não tem votação (CR 701.38): \"each player votes for strength or numbers\" cai em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec16",
+   "grupo": 430
   },
   {
    "carta": "Realm Razer",
