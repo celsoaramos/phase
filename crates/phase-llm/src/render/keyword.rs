@@ -70,7 +70,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
     };
 
     let text = match keyword {
-        Keyword::Unearth(cost)
+        Keyword::Unearth(AbilityCost::Mana { cost })
         | Keyword::Reconfigure(cost)
         | Keyword::Kicker(cost)
         | Keyword::Equip(cost)
@@ -476,6 +476,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         | Keyword::Entwine(EntwineCost::NonMana(_))
         | Keyword::Escalate(_)
         | Keyword::Recover(_)
+        | Keyword::Unearth(_)
         | Keyword::Ward(_)
         | Keyword::Emerge(_)
         | Keyword::Devour { .. }

@@ -807,7 +807,7 @@ impl CostBearingKeywordKind {
             Self::Disturb => Keyword::Disturb(cost),
             Self::Mayhem => Keyword::Mayhem(cost),
             Self::Dash => Keyword::Dash(cost),
-            Self::Unearth => Keyword::Unearth(cost),
+            Self::Unearth => Keyword::Unearth(AbilityCost::Mana { cost }),
         }
     }
 
@@ -1408,7 +1408,9 @@ pub enum Keyword {
     Frenzy(u32),
     Tribute(u32),
     Soulbond,
-    Unearth(ManaCost),
+    /// CR 702.84a: Unearth [cost]. The cost is usually mana, but can be any cost
+    /// ("Unearth—Pay eight {E}." on Salvation Colossus).
+    Unearth(AbilityCost),
 
     // Cost reduction / alternative costs
     Convoke,
@@ -3479,7 +3481,11 @@ impl FromStr for Keyword {
                         parse_keyword_mana_cost(p),
                     )))
                 }
-                "unearth" => return Ok(Keyword::Unearth(parse_keyword_mana_cost(p))),
+                "unearth" => {
+                    return Ok(Keyword::Unearth(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 "prowl" => return Ok(Keyword::Prowl(parse_keyword_mana_cost(p))),
                 "morph" => return Ok(Keyword::Morph(MorphCost::Mana(parse_keyword_mana_cost(p)))),
                 "megamorph" => return Ok(Keyword::Megamorph(parse_keyword_mana_cost(p))),
@@ -4549,7 +4555,14 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
                 Ok(Keyword::Eternalize(EternalizeCost::Mana(mana(data)?)))
             }
         }
-        "Unearth" => Ok(Keyword::Unearth(mana(data)?)),
+        // CR 702.84a: accept both the legacy ManaCost payload and the AbilityCost one.
+        "Unearth" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Unearth(cost))
+            } else {
+                Ok(Keyword::Unearth(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         "Prowl" => Ok(Keyword::Prowl(mana(data)?)),
         "Morph" => {
             if let Ok(morph_cost) = serde_json::from_value::<MorphCost>(data.clone()) {
@@ -5008,7 +5021,9 @@ pub mod test_helpers {
             Keyword::Bushido(3),
             Keyword::Frenzy(3),
             Keyword::Tribute(3),
-            Keyword::Unearth(mc("{2}{R}")),
+            Keyword::Unearth(AbilityCost::PayEnergy {
+                amount: QuantityExpr::Fixed { value: 8 },
+            }),
             Keyword::Afterlife(3),
             Keyword::Enchant(TargetFilter::SelfRef),
             Keyword::EtbCounter {

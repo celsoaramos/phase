@@ -291,3 +291,62 @@ fn garzas_assassin() {
     // Control: declining the payment exiles the card and costs no life.
     assert_eq!(recover_garzas_assassin(false), (Zone::Exile, 15));
 }
+
+const SALVATION_COLOSSUS: &str = "Flying, vigilance, trample\nWhenever you attack, other creatures you control get +2/+2 and gain indestructible until end of turn.\nUnearth\u{2014}Pay eight {E}. (Pay eight energy counters: Return this card from your graveyard to the battlefield. It gains haste. Exile it at the beginning of the next end step or if it would leave the battlefield. Unearth only as a sorcery.)";
+
+/// Salvation Colossus waits in P0's graveyard while P0 has `energy` energy
+/// counters. If the engine offers its unearth, P0 activates it and the stack
+/// resolves. Returns (Colossus's zone, P0's energy, whether it has haste).
+fn unearth_salvation_colossus(energy: u32) -> (Zone, u32, bool) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let colossus = sc
+        .add_creature_to_graveyard(P0, "Salvation Colossus", 9, 9)
+        .from_oracle_text_with_keywords(
+            &["Flying", "Vigilance", "Unearth", "Trample"],
+            SALVATION_COLOSSUS,
+        )
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().players[0].energy = energy;
+    let offered: Vec<usize> = engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .filter_map(|action| match action {
+            GameAction::ActivateAbility {
+                source_id,
+                ability_index,
+                ..
+            } if source_id == colossus => Some(ability_index),
+            _ => None,
+        })
+        .collect();
+    if let [index] = offered[..] {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: colossus,
+                ability_index: index,
+                payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+            })
+            .expect("unearth is activated");
+        runner.advance_until_stack_empty();
+    } else {
+        assert!(offered.is_empty(), "at most one unearth, got {offered:?}");
+    }
+    let state = runner.state();
+    (
+        state.objects[&colossus].zone,
+        state.players[0].energy,
+        engine::game::keywords::has_haste(&state.objects[&colossus]),
+    )
+}
+
+/// CR 702.84a + CR 107.14: "Unearth—Pay eight {E}." Eight energy counters
+/// return Salvation Colossus to the battlefield with haste.
+#[test]
+fn salvation_colossus() {
+    assert_eq!(unearth_salvation_colossus(8), (Zone::Battlefield, 0, true));
+    // Control: seven energy cannot pay the cost, so unearth is not offered.
+    assert_eq!(unearth_salvation_colossus(7), (Zone::Graveyard, 7, false));
+}

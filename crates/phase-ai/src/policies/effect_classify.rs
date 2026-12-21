@@ -3317,7 +3317,7 @@ mod temporary_combat_modifier_tests {
             Keyword::Escape(EscapeCost::Mana(mana())),
             Keyword::Embalm(EmbalmCost::Mana(mana())),
             Keyword::JumpStart,
-            Keyword::Unearth(mana()),
+            Keyword::Unearth(AbilityCost::Mana { cost: mana() }),
             Keyword::Changeling,
             Keyword::Flash,
             Keyword::Absorb(1),

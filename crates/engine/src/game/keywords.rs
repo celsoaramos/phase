@@ -800,9 +800,9 @@ pub fn resolve_self_cost_graveyard_activated_keyword(
     keyword: &Keyword,
 ) -> Keyword {
     match keyword {
-        Keyword::Unearth(cost) => {
-            Keyword::Unearth(resolve_keyword_mana_cost(state, object_id, cost))
-        }
+        Keyword::Unearth(AbilityCost::Mana { cost }) => Keyword::Unearth(AbilityCost::Mana {
+            cost: resolve_keyword_mana_cost(state, object_id, cost),
+        }),
         Keyword::Encore(cost) => Keyword::Encore(resolve_keyword_mana_cost(state, object_id, cost)),
         Keyword::Scavenge(cost) => {
             Keyword::Scavenge(resolve_keyword_mana_cost(state, object_id, cost))

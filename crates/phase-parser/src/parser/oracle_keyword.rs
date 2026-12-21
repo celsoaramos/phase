@@ -1086,11 +1086,11 @@ fn parse_flashback_cost(cost_text: &str) -> Option<FlashbackCost> {
     }
 }
 
-/// CR 702.59a: the Recover cost after the em-dash, read whole by the shared
-/// cost grammar. Text the grammar does not model (at the top level or in a
+/// CR 702.59a + CR 702.84a: a Recover or Unearth cost after the em-dash, read
+/// whole by the shared cost grammar. Text the grammar does not model (at the top level or in a
 /// composite leg) yields no keyword rather than a cheaper cost.
 #[inline(never)]
-fn parse_recover_cost(cost_text: &str) -> Option<AbilityCost> {
+fn parse_dashed_ability_cost(cost_text: &str) -> Option<AbilityCost> {
     let trimmed = cost_text.trim();
     // Reminder text in parentheses is not part of the cost.
     let clean = opt(take_until::<_, _, OracleError<'_>>(" ("))
@@ -2221,7 +2221,13 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
     // CR 702.59a: Recover with an em-dash cost that is not mana ("Recover—Pay
     // half your life, rounded up." on Garza's Assassin).
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("recover\u{2014}").parse(text) {
-        return parse_recover_cost(rest).map(|cost| (Keyword::Recover(cost), ""));
+        return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Recover(cost), ""));
+    }
+
+    // CR 702.84a: Unearth with an em-dash cost that is not mana ("Unearth—Pay
+    // eight {E}." on Salvation Colossus).
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("unearth\u{2014}").parse(text) {
+        return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Unearth(cost), ""));
     }
 
     // CR 702.35a: Madness with an em-dash cost spelled as a repeated mana
@@ -4413,6 +4419,17 @@ mod tests {
             Some(Keyword::Recover(AbilityCost::PayLife { .. }))
         ));
         assert_eq!(recover("Recover\u{2014}Frobnicate wildly."), None);
+    }
+
+    /// CR 702.84a + CR 107.14: an em-dash Unearth cost can be energy.
+    #[test]
+    fn unearth_em_dash_reads_an_energy_cost() {
+        let unearth = |line: &str| parse_router_keyword_line(line).and_then(|r| r.keyword);
+        assert!(matches!(
+            unearth("Unearth\u{2014}Pay eight {E}. (Pay eight energy counters: Return this card.)"),
+            Some(Keyword::Unearth(AbilityCost::PayEnergy { .. }))
+        ));
+        assert_eq!(unearth("Unearth\u{2014}Frobnicate wildly."), None);
     }
 
     /// CR 702.21a + CR 118.12a: "<cost> or <cost>" is an alternative ward cost
