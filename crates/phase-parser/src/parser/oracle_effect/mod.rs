@@ -24040,6 +24040,16 @@ enum KeeperQuantifier {
     UpTo(u32),
 }
 
+/// The keeper-selection axis: whether a player nominates the keepers or the
+/// game picks them. "<count> <domain> at random" (Last One Standing) moves the
+/// decision off the player, the way CR 701.9b lets an effect require a random
+/// discard instead of the default player choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeeperSelection {
+    Chosen,
+    AtRandom,
+}
+
 /// The disposal axis. CR 701.8a (destroy) and CR 701.21a (sacrifice) are
 /// different keyword actions with different replacement, regeneration and
 /// "who performs it" semantics, so the verb is typed rather than flagged.
@@ -24077,6 +24087,7 @@ struct KeeperDisposeHead {
     scope: KeeperChooserScope,
     head: KeeperHead,
     quantifier: KeeperQuantifier,
+    selection: KeeperSelection,
     filter: TargetFilter,
     verb: KeeperDisposalVerb,
     connector: KeeperTailConnector,
@@ -24105,10 +24116,10 @@ fn parse_keeper_count(input: &str) -> OracleResult<'_, u32> {
 /// Every axis is one `alt()`, chained in printed order. The disposal tail must
 /// follow the control clause IMMEDIATELY; that adjacency is what makes the
 /// declined classes decline at a step a test can name rather than being swept
-/// up by a `take_until` reach for the tail. It is why "Choose a creature at
-/// random, then destroy the rest" (Last One Standing) and "Each player chooses
-/// six lands they control. Destroy all other permanents" (Urza's Sylex) fail
-/// here, at the separator and at `" the rest"` respectively.
+/// up by a `take_until` reach for the tail. It is why "Each player chooses six
+/// lands they control. Destroy all other permanents" (Urza's Sylex) fails here,
+/// at `" the rest"`. The one modifier admitted between the domain and the tail
+/// is the selection axis's " at random" (Last One Standing).
 ///
 /// The supported-combination gate lives INSIDE this combinator, so the
 /// classifier predicate (`is_keeper_dispose_head`) — which runs this same
@@ -24204,6 +24215,11 @@ fn parse_keeper_dispose_head(input: &str) -> OracleResult<'_, KeeperDisposeHead>
         ]),
     ))
     .parse(rest)?;
+    let (rest, selection) = map(opt(tag(" at random")), |random| match random {
+        Some(_) => KeeperSelection::AtRandom,
+        None => KeeperSelection::Chosen,
+    })
+    .parse(rest)?;
     let keeper_end = offset(rest);
 
     let (rest, connector) = alt((
@@ -24238,6 +24254,24 @@ fn parse_keeper_dispose_head(input: &str) -> OracleResult<'_, KeeperDisposeHead>
         ),
     ))
     .parse(rest)?;
+
+    // CR 701.8a: the game, not a player, picks the keeper — admitted only for
+    // the controller-scope "choose <count> <domain> at random, then destroy
+    // the rest" (Last One Standing). Every other random keeper is a zero-card
+    // axis.
+    if selection == KeeperSelection::AtRandom
+        && !matches!(
+            (scope, &head, quantifier, verb),
+            (
+                KeeperChooserScope::Controller,
+                KeeperHead::Choose,
+                KeeperQuantifier::Exact(_),
+                KeeperDisposalVerb::Destroy,
+            )
+        )
+    {
+        return Err(oracle_err(start));
+    }
 
     // The supported-combination gate. Exhaustive on (scope, head, quantifier,
     // verb) with NO wildcard arm, so a future per-player keeper-and-destroy
@@ -24310,8 +24344,16 @@ fn parse_keeper_dispose_head(input: &str) -> OracleResult<'_, KeeperDisposeHead>
         // See `tests::keeper_dispose_gate_marks_a_controller_scope_counter_head_unimplemented`
         // for the pinned measurement and its mutation coverage.
         (KeeperChooserScope::Controller, KeeperHead::Counter { .. }, _, _) => {}
-        // Zero-card axis: every printed controller-scope keeper cardinality in
-        // this class is an "up to N". Accepting a bare count here would claim an
+        // CR 701.8a: an exact count picked at random (Last One Standing),
+        // admitted by the selection pre-gate above.
+        (
+            KeeperChooserScope::Controller,
+            KeeperHead::Choose,
+            KeeperQuantifier::Exact(_),
+            KeeperDisposalVerb::Destroy,
+        ) if selection == KeeperSelection::AtRandom => {}
+        // Zero-card axis: every printed controller-scope keeper a PLAYER
+        // chooses is an "up to N". Accepting a bare count here would claim an
         // instruction no card prints.
         (KeeperChooserScope::Controller, _, KeeperQuantifier::Exact(_), _) => {
             return Err(oracle_err(start))
@@ -24348,6 +24390,7 @@ fn parse_keeper_dispose_head(input: &str) -> OracleResult<'_, KeeperDisposeHead>
             scope,
             head,
             quantifier,
+            selection,
             filter,
             verb,
             connector,
@@ -24491,11 +24534,19 @@ fn parse_keeper_dispose_rest_ir(
                         id: TrackedSetId(0),
                     }),
                 });
-                // The gate admits only `UpTo` on this subject for a `Choose`
-                // head; `Exact` is its zero-card `Err` arm, so this cannot be
-                // reached from a parse.
-                let KeeperQuantifier::UpTo(max) = head.quantifier else {
-                    return None;
+                // The gate admits `UpTo` for a player's choice and `Exact`
+                // only for a random pick on this subject.
+                let (min, max, cardinality) = match (head.quantifier, head.selection) {
+                    (KeeperQuantifier::UpTo(max), KeeperSelection::Chosen) => (0, max, None),
+                    // CR 701.8a: the game picks exactly `n` of the domain at
+                    // random; no player chooses.
+                    (KeeperQuantifier::Exact(n), KeeperSelection::AtRandom) => (
+                        n,
+                        n,
+                        Some(ObjectSelectionCardinality::AtRandom { count: n }),
+                    ),
+                    (KeeperQuantifier::Exact(_), KeeperSelection::Chosen)
+                    | (KeeperQuantifier::UpTo(_), KeeperSelection::AtRandom) => return None,
                 };
                 builder
                     .clause(
@@ -24503,9 +24554,9 @@ fn parse_keeper_dispose_rest_ir(
                         parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
                             chooser: TargetFilter::Controller,
                             filter: head.filter,
-                            min: 0,
+                            min,
                             max: Some(max),
-                            cardinality: None,
+                            cardinality,
                             eligibility: None,
                         }),
                         Some(head.connector.boundary()),

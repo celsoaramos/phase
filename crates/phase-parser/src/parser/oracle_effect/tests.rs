@@ -94985,15 +94985,16 @@ fn keeper_dispose_head_declines_an_unreadable_domain() {
 }
 
 /// N4 — the tail-separator axis, and the architectural change: the disposal
-/// tail must follow the control clause IMMEDIATELY. Last One Standing's
-/// interposed "at random" and Mythos of Snapdax's category list both decline
-/// here rather than being reached over. Paired positives: both printed
-/// separators.
+/// tail must follow the control clause IMMEDIATELY. Mythos of Snapdax's
+/// category list declines here rather than being reached over; the only
+/// admitted modifier is the selection axis's " at random" (Last One Standing,
+/// pinned by `keeper_dispose_random_pick_destroys_the_rest`). Paired
+/// positives: both printed separators.
 #[test]
 fn keeper_dispose_head_requires_an_adjacent_disposal_tail() {
     for declined in [
-        // Last One Standing, verbatim.
-        "choose a creature at random, then destroy the rest.",
+        // An interposed clause other than the selection modifier.
+        "choose a creature with flying, then destroy the rest.",
         // Mythos of Snapdax, verbatim first sentence.
         "each player chooses an artifact, a creature, an enchantment, and a planeswalker from among the nonland permanents they control, then sacrifices the rest.",
     ] {
@@ -123691,5 +123692,43 @@ fn declared_player_sweep_damage_declines_an_announced_target_primary() {
         matches!(&*chain.effect, Effect::DealDamage { .. }),
         "{:?}",
         chain.effect
+    );
+}
+
+/// CR 701.8a: "Choose a creature at random, then destroy the rest" (Last One
+/// Standing) — the game picks exactly one creature (no player chooses), and
+/// every other creature is destroyed. A random keeper is admitted only on the
+/// controller-scope destroy form: the per-player sacrifice form declines.
+#[test]
+fn keeper_dispose_random_pick_destroys_the_rest() {
+    let chain = parse_effect_chain(
+        "Choose a creature at random, then destroy the rest.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        chain.effect.as_ref(),
+        &Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            filter: TargetFilter::Typed(TypedFilter::creature()),
+            min: 1,
+            max: Some(1),
+            cardinality: Some(ObjectSelectionCardinality::AtRandom { count: 1 }),
+            eligibility: None,
+        }
+    );
+    let sub = chain.sub_ability.as_ref().expect("the disposal follows");
+    assert!(
+        matches!(sub.effect.as_ref(), Effect::DestroyAll { target: TargetFilter::Typed(t), .. }
+        if t.properties.contains(&FilterProp::Not {
+            prop: Box::new(FilterProp::InTrackedSet { id: TrackedSetId(0) }),
+        })),
+        "{:?}",
+        sub.effect
+    );
+    // Control: a random keeper on the per-player sacrifice form is not a
+    // printed instruction and declines.
+    assert!(
+        keeper_head("each player chooses a creature at random, then sacrifices the rest.")
+            .is_none()
     );
 }

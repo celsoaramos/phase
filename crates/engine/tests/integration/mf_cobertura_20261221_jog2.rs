@@ -399,3 +399,48 @@ fn cerebral_eruption_revealing_a_land_deals_nothing_and_returns_to_hand() {
     assert!(out.their_small_alive && out.their_big_alive && out.mine_alive);
     assert!(out.eruption_in_hand);
 }
+
+// ---------------------------------------------------------------------------
+// Last One Standing
+// ---------------------------------------------------------------------------
+
+const LAST_ONE_STANDING: &str = "Choose a creature at random, then destroy the rest.";
+
+/// P0 casts Last One Standing with `mine` creatures of its own and `theirs`
+/// of P1's on the battlefield. Returns how many of those creatures survive.
+fn last_one_standing(mine: usize, theirs: usize) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mut creatures = Vec::new();
+    for i in 0..mine {
+        creatures.push(scenario.add_creature(P0, &format!("Mine {i}"), 2, 2).id());
+    }
+    for i in 0..theirs {
+        creatures.push(scenario.add_creature(P1, &format!("Theirs {i}"), 2, 2).id());
+    }
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Last One Standing", false, LAST_ONE_STANDING)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).resolve();
+    // CR 701.8a: no player chooses — `drive` panics on any choice prompt.
+    drive(&mut runner, &|_| true);
+    creatures
+        .iter()
+        .filter(|id| runner.state().battlefield.contains(id))
+        .count()
+}
+
+/// Exactly one creature, picked at random from every creature on the
+/// battlefield, survives; the rest are destroyed.
+#[test]
+fn last_one_standing_leaves_exactly_one_creature() {
+    assert_eq!(last_one_standing(2, 3), 1);
+}
+
+/// Control: a lone creature is the one picked, so nothing is destroyed.
+#[test]
+fn last_one_standing_spares_a_lone_creature() {
+    assert_eq!(last_one_standing(0, 1), 1);
+}
