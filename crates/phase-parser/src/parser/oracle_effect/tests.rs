@@ -269,10 +269,10 @@ fn technomancer_total_mana_value_return_shape() {
             candidate_source: ZoneChoiceCandidateSource::Direct,
             constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
                 comparator: Comparator::LE,
-                value: 6
+                value: budget
             }),
             ..
-        }
+        } if **budget == QuantityExpr::Fixed { value: 6 }
     ));
     assert!(matches!(
         chosen.sub_ability.as_ref().unwrap().effect.as_ref(),
@@ -298,7 +298,7 @@ fn fixed_total_mana_value_budget_reads_a_literal_bound() {
             " from among them",
             ChooseFromZoneConstraint::TotalManaValue {
                 comparator: Comparator::LE,
-                value: 4,
+                value: Box::new(QuantityExpr::Fixed { value: 4 }),
             },
         ))
     );
@@ -308,7 +308,7 @@ fn fixed_total_mana_value_budget_reads_a_literal_bound() {
             "",
             ChooseFromZoneConstraint::TotalManaValue {
                 comparator: Comparator::GE,
-                value: 6,
+                value: Box::new(QuantityExpr::Fixed { value: 6 }),
             },
         ))
     );
@@ -318,6 +318,54 @@ fn fixed_total_mana_value_budget_reads_a_literal_bound() {
     );
     assert!(
         super::search::parse_fixed_total_mana_value_budget("with total power 4 or less").is_err()
+    );
+}
+
+/// CR 202.3 + CR 608.2h: the dig budget may name a game-state quantity —
+/// Smelting Vat's "less than or equal to the sacrificed artifact's mana value"
+/// is an LE bound on the cost-paid object's mana value, fixed at resolution.
+#[test]
+fn total_mana_value_budget_reads_a_quantity_bound() {
+    assert_eq!(
+        super::search::parse_total_mana_value_budget(
+            "with total mana value less than or equal to the sacrificed artifact's mana value"
+        ),
+        Ok((
+            "",
+            ChooseFromZoneConstraint::TotalManaValue {
+                comparator: Comparator::LE,
+                value: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectManaValue {
+                        scope: ObjectScope::CostPaidObject,
+                    },
+                }),
+            },
+        ))
+    );
+    let parsed = parse_oracle_text(
+        "{1}, {T}, Sacrifice another artifact: Reveal the top eight cards of your library. Put up to two noncreature artifact cards with total mana value less than or equal to the sacrificed artifact's mana value from among them onto the battlefield and the rest on the bottom of your library in a random order.",
+        "Smelting Vat",
+        &[],
+        &["Artifact".to_string()],
+        &[],
+    );
+    let mut effects = Vec::new();
+    collect_all_effects(&parsed.abilities[0], &mut effects);
+    assert!(unimplemented_names(&effects).is_empty(), "{effects:?}");
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Dig {
+                destination: Some(Zone::Battlefield),
+                rest_destination: Some(Zone::Library),
+                constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
+                    comparator: Comparator::LE,
+                    value: budget,
+                }),
+                ..
+            } if matches!(**budget, QuantityExpr::Ref { .. })
+        )),
+        "{effects:?}"
     );
 }
 
@@ -642,7 +690,7 @@ fn michelangelos_technique_lowers_to_budgeted_dig() {
         *constraint,
         Some(ChooseFromZoneConstraint::TotalManaValue {
             comparator: Comparator::LE,
-            value: 6,
+            value: Box::new(QuantityExpr::Fixed { value: 6 }),
         })
     );
     assert!(spell.target_constraints.is_empty());
@@ -677,10 +725,10 @@ fn event_source_lift_stops_at_zone_choice_across_independent_siblings() {
             candidate_source: ZoneChoiceCandidateSource::Direct,
             constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
                 comparator: Comparator::LE,
-                value: 6
+                value: budget
             }),
             ..
-        }
+        } if **budget == QuantityExpr::Fixed { value: 6 }
     ));
     let delivery = chosen.sub_ability.as_ref().unwrap();
     assert!(matches!(
@@ -740,14 +788,14 @@ fn origin_less_total_mana_value_return_fails_closed_but_origin_return_composes()
     );
     assert!(
         matches!(
-            with_origin.effect,
+            &with_origin.effect,
             Effect::ChooseFromZone {
                 constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
                     comparator: Comparator::LE,
-                    value: 6
+                    value: budget
                 }),
                 ..
-            }
+            } if **budget == QuantityExpr::Fixed { value: 6 }
         ),
         "{:?}",
         with_origin.effect
@@ -782,10 +830,10 @@ fn lively_dirge_bounded_total_mana_value_return_shape() {
                 count: 2,
                 constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
                     comparator: Comparator::LE,
-                    value: 4
+                    value: budget
                 }),
                 ..
-            }
+            } if **budget == QuantityExpr::Fixed { value: 4 }
         ),
         "{:?}",
         clause.effect
@@ -851,11 +899,14 @@ fn aggregate_return_unconsumed_rider_is_honest_gap() {
     );
     assert!(
         matches!(
-            control.effect,
+            &control.effect,
             Effect::ChooseFromZone {
-                constraint: Some(ChooseFromZoneConstraint::TotalManaValue { value: 6, .. }),
+                constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
+                    value: budget,
+                    ..
+                }),
                 ..
-            }
+            } if **budget == QuantityExpr::Fixed { value: 6 }
         ),
         "{:?}",
         control.effect
@@ -901,9 +952,12 @@ fn delayed_aggregate_return_keeps_resolution_choice_cardinality() {
         effect.effect.as_ref(),
         Effect::ChooseFromZone {
             count: 2,
-            constraint: Some(ChooseFromZoneConstraint::TotalManaValue { value: 4, .. }),
+            constraint: Some(ChooseFromZoneConstraint::TotalManaValue {
+                value: budget,
+                ..
+            }),
             ..
-        }
+        } if **budget == QuantityExpr::Fixed { value: 4 }
     ));
 }
 
@@ -27525,6 +27579,35 @@ fn effect_add_one_mana_of_any_exiled_card_color_pit_of_offerings() {
             target: None,
         }
     );
+}
+
+#[test]
+fn effect_add_one_mana_of_any_of_the_sources_own_colors() {
+    // CR 106.1 + CR 105.2: "one mana of any of this creature's colors"
+    // (Katilda, Dawnhart Prime; Tazri, Stalwart Survivor) offers the colors of
+    // the one permanent the self-reference names, the same reading as "any
+    // color among" a filter that matches only the source.
+    for text in [
+        "Add one mana of any of this creature's colors",
+        "Add one mana of any of ~'s colors",
+    ] {
+        let e = parse_effect(text);
+        assert_eq!(
+            e,
+            Effect::Mana {
+                produced: ManaProduction::AnyOneColorAmongPermanents {
+                    count: QuantityExpr::Fixed { value: 1 },
+                    filter: TargetFilter::SelfRef,
+                    contribution: ManaContribution::Base,
+                },
+                restrictions: vec![],
+                grants: vec![],
+                expiry: None,
+                target: None,
+            },
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -110160,11 +110243,22 @@ fn moved_object_enters_with_counters_combinator() {
     };
     assert_eq!(
         parse("it enters with an additional +1/+1 counter on it"),
-        Some((CounterType::Plus1Plus1, 1))
+        Some((CounterType::Plus1Plus1, QuantityExpr::Fixed { value: 1 }))
     );
     assert_eq!(
         parse("that creature enters with two additional -1/-1 counters on it"),
-        Some((CounterType::Minus1Minus1, 2))
+        Some((CounterType::Minus1Minus1, QuantityExpr::Fixed { value: 2 }))
+    );
+    // CR 614.1c: a dynamic count is read as the object enters.
+    assert!(matches!(
+        parse(
+            "it enters with a number of +1/+1 counters on it equal to the number of lands you control"
+        ),
+        Some((CounterType::Plus1Plus1, QuantityExpr::Ref { .. }))
+    ));
+    assert_eq!(
+        parse("it enters with a number of loyalty counters on it equal to the number of lands you control"),
+        None
     );
     assert_eq!(parse("put two +1/+1 counters on it"), None);
     assert_eq!(
@@ -110217,6 +110311,53 @@ fn moved_object_enters_with_counters_combinator() {
             "{text}"
         );
     }
+}
+
+/// CR 614.1c + CR 614.12 + CR 107.3a: a present-tense referent gate on the
+/// card a hand-to-battlefield instruction moved ("If its mana cost contains
+/// {X}, …" / "If it's a Dragon, …") folds into that move as a conditional
+/// entry rider, with a fixed or "equal to <quantity>" count.
+#[test]
+fn referent_gated_entry_rider_folds_into_the_hand_put() {
+    let riders = |text: &str| match &*parse_effect_chain(text, AbilityKind::Spell).effect {
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            conditional_enter_with_counters,
+            ..
+        } => conditional_enter_with_counters.clone(),
+        other => panic!("expected the hand put, got {other:?}"),
+    };
+    let x_rider = riders(
+        "You may put a creature card from your hand onto the battlefield. If its mana cost \
+         contains {X}, it enters with a number of +1/+1 counters on it equal to the number \
+         of lands you control.",
+    );
+    assert!(
+        matches!(
+            x_rider.as_slice(),
+            [(
+                TargetFilter::Typed(typed),
+                CounterType::Plus1Plus1,
+                QuantityExpr::Ref { .. },
+            )] if typed.properties == vec![FilterProp::HasXInManaCost]
+        ),
+        "{x_rider:?}"
+    );
+    let dragon_rider = riders(
+        "You may put a creature card from your hand onto the battlefield. If it's a Dragon, \
+         it enters with an additional +1/+1 counter on it.",
+    );
+    assert!(
+        matches!(
+            dragon_rider.as_slice(),
+            [(
+                TargetFilter::Typed(_),
+                CounterType::Plus1Plus1,
+                QuantityExpr::Fixed { value: 1 }
+            )]
+        ),
+        "{dragon_rider:?}"
+    );
 }
 
 // ── #9658: producer-bound entry-counter riders (CR 608.2c + CR 614.1c) ──────
@@ -122412,6 +122553,7 @@ fn next_spell_cost_reduction_binds_where_x_through_full_parser() {
         let Effect::ReduceNextSpellCost {
             amount,
             spell_filter,
+            ..
         } = def.effect.as_ref()
         else {
             panic!("{:?}", def.effect)
@@ -122531,6 +122673,7 @@ fn next_spell_cost_reduction_preserves_fixed_and_counter_scaled_amounts() {
             Effect::ReduceNextSpellCost {
                 amount: QuantityExpr::Fixed { value },
                 spell_filter,
+                window: NextSpellWindow::ThisTurn,
             }
         );
     }
@@ -122553,6 +122696,7 @@ fn next_spell_cost_reduction_preserves_fixed_and_counter_scaled_amounts() {
         Effect::ReduceNextSpellCost {
             amount: counter_amount.clone(),
             spell_filter: None,
+            window: NextSpellWindow::ThisTurn,
         }
     );
 
@@ -122572,8 +122716,61 @@ fn next_spell_cost_reduction_preserves_fixed_and_counter_scaled_amounts() {
                 inner: Box::new(counter_amount),
             },
             spell_filter: None,
+            window: NextSpellWindow::ThisTurn,
         },
     );
+}
+
+/// CR 601.2f + CR 611.2a: "the next [type] spell you cast costs {N} less to
+/// cast" with no "this turn" (Draconic Debut, Xho Cai) is a reduction that
+/// waits until it is used; the dated form keeps the "this turn" window.
+#[test]
+fn next_spell_cost_reduction_without_this_turn_waits_until_used() {
+    let Effect::ReduceNextSpellCost {
+        amount,
+        spell_filter,
+        window,
+    } = parse_effect("The next Dragon creature spell you cast costs {X} less to cast")
+    else {
+        panic!("expected ReduceNextSpellCost");
+    };
+    assert_eq!(window, NextSpellWindow::UntilUsed);
+    assert_eq!(
+        amount,
+        QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string()
+            }
+        }
+    );
+    let Some(TargetFilter::Typed(filter)) = spell_filter else {
+        panic!("expected a typed Dragon creature filter, got {spell_filter:?}");
+    };
+    assert!(filter.type_filters.contains(&TypeFilter::Creature));
+    assert!(filter
+        .type_filters
+        .contains(&TypeFilter::Subtype("Dragon".to_string())));
+
+    let Effect::ReduceNextSpellCost { window, .. } =
+        parse_effect("The next noncreature spell you cast costs {1} less to cast")
+    else {
+        panic!("expected ReduceNextSpellCost");
+    };
+    assert_eq!(window, NextSpellWindow::UntilUsed);
+
+    let Effect::ReduceNextSpellCost { window, .. } =
+        parse_effect("The next spell you cast this turn costs {1} less to cast")
+    else {
+        panic!("expected ReduceNextSpellCost");
+    };
+    assert_eq!(window, NextSpellWindow::ThisTurn);
+
+    // The keyword grants stay "this turn"-only: an undated grant is not read
+    // as one that would wrongly expire in the cleanup step.
+    assert!(!matches!(
+        parse_effect("The next creature spell you cast can't be countered"),
+        Effect::GrantNextSpellAbility { .. }
+    ));
 }
 
 /// CR 606.3 + CR 304.5 + CR 608.2d + CR 611.2c + CR 701.71a: Verbatim Oracle
@@ -122996,6 +123193,142 @@ fn anaphoric_copula_animation_and_retained_type_bind_to_the_prior_objects() {
     )));
     assert!(
         !std::iter::successors(Some(&def), |node| node.sub_ability.as_deref())
+            .any(|node| matches!(&*node.effect, Effect::Unimplemented { .. }))
+    );
+}
+
+/// CR 110.4a + CR 202.3: the "permanent card" gate of a revealed card takes
+/// the same mana-value suffix as the card-type gates (Matter Reshaper), and
+/// the "Otherwise" sentence is its else branch.
+#[test]
+fn revealed_permanent_card_gate_takes_a_mana_value_suffix() {
+    let chain = parse_effect_chain(
+        "reveal the top card of your library. You may put that card onto the battlefield if it's a permanent card with mana value 3 or less. Otherwise, put that card into your hand.",
+        crate::types::ability::AbilityKind::Spell,
+    );
+    let put = chain.sub_ability.as_deref().expect("gated put");
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        ..
+    }) = &put.condition
+    else {
+        panic!("expected a typed permanent gate, got {:?}", put.condition);
+    };
+    assert_eq!(
+        typed.properties,
+        vec![FilterProp::Cmc {
+            comparator: Comparator::LE,
+            value: QuantityExpr::Fixed { value: 3 },
+        }]
+    );
+    assert!(put.optional);
+    let otherwise = put.else_ability.as_deref().expect("otherwise branch");
+    assert!(matches!(
+        &*otherwise.effect,
+        Effect::ChangeZone {
+            destination: Zone::Hand,
+            ..
+        }
+    ));
+}
+
+/// CR 608.2c + CR 208.1: a leading-if that declares its target with a
+/// toughness threshold gates slot 0, and the "Otherwise" pump reads the
+/// target's toughness through the arithmetic where-X tail (Blood Lust).
+#[test]
+fn target_declaring_toughness_gate_keeps_the_target_in_both_branches() {
+    let chain = parse_effect_chain(
+        "If target creature has toughness 5 or greater, it gets +4/-4 until end of turn. Otherwise, it gets +4/-X until end of turn, where X is its toughness minus 1.",
+        crate::types::ability::AbilityKind::Spell,
+    );
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        subject_slot: Some(0),
+        ..
+    }) = &chain.condition
+    else {
+        panic!("expected a slot-0 target gate, got {:?}", chain.condition);
+    };
+    assert_eq!(
+        typed.properties,
+        vec![FilterProp::PtComparison {
+            stat: crate::types::ability::PtStat::Toughness,
+            scope: crate::types::ability::PtValueScope::Current,
+            comparator: Comparator::GE,
+            value: QuantityExpr::Fixed { value: 5 },
+        }]
+    );
+    assert!(matches!(
+        &*chain.effect,
+        Effect::Pump {
+            target: TargetFilter::Typed(_),
+            ..
+        }
+    ));
+    let otherwise = chain.else_ability.as_deref().expect("otherwise branch");
+    let Effect::Pump {
+        target: TargetFilter::ParentTarget,
+        toughness: PtValue::Quantity(toughness),
+        ..
+    } = &*otherwise.effect
+    else {
+        panic!("expected a parent-target pump, got {:?}", otherwise.effect);
+    };
+    assert_eq!(
+        *toughness,
+        QuantityExpr::Multiply {
+            factor: -1,
+            inner: Box::new(QuantityExpr::ClampMin {
+                inner: Box::new(QuantityExpr::Offset {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::Toughness {
+                            scope: ObjectScope::Target,
+                        },
+                    }),
+                    offset: -1,
+                }),
+                minimum: 0,
+            }),
+        }
+    );
+}
+
+/// CR 208.1 + CR 608.2c: the subject-verb rider "if it has power 4 or
+/// greater" gates the counter on the chosen creature like "if its power is 4
+/// or greater" (Hog-Monkey Rampage).
+#[test]
+fn trailing_it_has_power_rider_gates_the_counter() {
+    let chain = parse_effect_chain(
+        "Choose target creature you control and target creature an opponent controls. Put a +1/+1 counter on the creature you control if it has power 4 or greater. Then those creatures fight each other.",
+        crate::types::ability::AbilityKind::Spell,
+    );
+    let put = std::iter::successors(Some(&chain), |node| node.sub_ability.as_deref())
+        .find(|node| matches!(&*node.effect, Effect::PutCounter { .. }))
+        .expect("counter instruction");
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        subject_slot,
+        ..
+    }) = &put.condition
+    else {
+        panic!("expected a power gate, got {:?}", put.condition);
+    };
+    assert_eq!(
+        *subject_slot,
+        Some(0),
+        "\"it\" names the counter's recipient (slot 0), not the opponent's creature"
+    );
+    assert_eq!(
+        typed.properties,
+        vec![FilterProp::PtComparison {
+            stat: crate::types::ability::PtStat::Power,
+            scope: crate::types::ability::PtValueScope::Current,
+            comparator: Comparator::GE,
+            value: QuantityExpr::Fixed { value: 4 },
+        }]
+    );
+    assert!(
+        !std::iter::successors(Some(&chain), |node| node.sub_ability.as_deref())
             .any(|node| matches!(&*node.effect, Effect::Unimplemented { .. }))
     );
 }

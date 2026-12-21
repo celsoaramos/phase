@@ -19,8 +19,8 @@ use crate::analysis::decision_template::{
 };
 use crate::types::ability::{
     AggregateFunction, ChoiceType, ChooseFromZoneConstraint, Comparator, CounterCostSelection,
-    DoorLockOp, EffectKind, LibraryPosition, ObjectProperty, SearchSelectionConstraint,
-    TapCreaturesAggregateStat, TapCreaturesSelectionMode, TargetRef,
+    DoorLockOp, EffectKind, LibraryPosition, ObjectProperty, QuantityExpr,
+    SearchSelectionConstraint, TapCreaturesAggregateStat, TapCreaturesSelectionMode, TargetRef,
 };
 use crate::types::action_rejection::{ActionRejection, ActionRejectionCode};
 use crate::types::actions::{
@@ -4771,11 +4771,19 @@ fn chosen_set_selection_constraint(
         Some(ChooseFromZoneConstraint::TotalManaValue { comparator, value })
             if up_to && max >= offered =>
         {
-            SelectionConstraint::Aggregate {
-                function: InteractionAggregateFunction::Sum,
-                property: InteractionObjectProperty::ManaValue,
-                comparator: comparator_dto(*comparator),
-                amount: *value,
+            match value.as_ref() {
+                QuantityExpr::Fixed { value } => SelectionConstraint::Aggregate {
+                    function: InteractionAggregateFunction::Sum,
+                    property: InteractionObjectProperty::ManaValue,
+                    comparator: comparator_dto(*comparator),
+                    amount: *value,
+                },
+                // CR 608.2h: an offered choice carries a fixed bound; an unfixed
+                // one is left to the engine's validation.
+                _ => SelectionConstraint::EngineValidatedCount {
+                    min: min.min(u32::MAX as usize) as u32,
+                    max: max.min(u32::MAX as usize) as u32,
+                },
             }
         }
         Some(ChooseFromZoneConstraint::DistinctCardTypes { .. })

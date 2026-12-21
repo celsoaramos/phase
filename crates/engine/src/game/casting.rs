@@ -554,7 +554,7 @@ fn runtime_granted_graveyard_activated_abilities(
             // card with NO mana cost (Dryad Arbor) has an unpayable cost. Concretizing
             // it would yield `ManaCost::NoCost`, which the payment path reads as free,
             // so the ability is never offered instead.
-            if let Keyword::Unearth(cost) = &keyword {
+            if let Keyword::Unearth(AbilityCost::Mana { cost }) = &keyword {
                 if super::keywords::self_mana_cost_is_unpayable(state, source_id, cost) {
                     return None;
                 }

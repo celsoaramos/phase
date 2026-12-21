@@ -5175,7 +5175,7 @@ mod tests {
             *constraint,
             Some(ChooseFromZoneConstraint::TotalManaValue {
                 comparator: Comparator::LE,
-                value: 4,
+                value: Box::new(QuantityExpr::Fixed { value: 4 }),
             })
         );
         assert!(dig_mode.target_constraints.is_empty());

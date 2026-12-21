@@ -169,11 +169,11 @@
     },
     {
       "Unearth": {
-        "generic": 2,
-        "shards": [
-          "Red"
-        ],
-        "type": "Cost"
+        "amount": {
+          "type": "Fixed",
+          "value": 8
+        },
+        "type": "PayEnergy"
       }
     },
     {
@@ -892,11 +892,11 @@
     },
     {
       "Recover": {
-        "generic": 2,
-        "shards": [
-          "Red"
-        ],
-        "type": "Cost"
+        "amount": {
+          "type": "Fixed",
+          "value": 3
+        },
+        "type": "PayLife"
       }
     },
     {
@@ -1174,6 +1174,30 @@
       "Escalate": {
         "cost": {
           "generic": 1,
+          "shards": [
+            "Red"
+          ],
+          "type": "Cost"
+        },
+        "type": "Mana"
+      }
+    },
+    {
+      "Recover": {
+        "cost": {
+          "generic": 2,
+          "shards": [
+            "Black"
+          ],
+          "type": "Cost"
+        },
+        "type": "Mana"
+      }
+    },
+    {
+      "Unearth": {
+        "cost": {
+          "generic": 2,
           "shards": [
             "Red"
           ],

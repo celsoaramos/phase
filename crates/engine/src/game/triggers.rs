@@ -442,6 +442,15 @@ fn ward_cost_to_ability_cost(ward_cost: &WardCost) -> AbilityCost {
                 costs: legs.iter().map(ward_cost_to_ability_cost).collect(),
             },
         },
+        // CR 702.21a + CR 118.12a: an alternative ward cost ("Ward—Discard a
+        // card or pay {2}.") lets the paying player choose one leg; the
+        // unless-payment handler offers the legs through `AbilityCost::OneOf`.
+        WardCost::OneOf(costs) => match costs.as_slice() {
+            [only] => ward_cost_to_ability_cost(only),
+            legs => AbilityCost::OneOf {
+                costs: legs.iter().map(ward_cost_to_ability_cost).collect(),
+            },
+        },
         WardCost::Blight(count) => AbilityCost::Blight {
             count: crate::types::ability::BlightCount::Fixed(*count),
         },
@@ -23834,6 +23843,11 @@ fn check_trigger_constraint_with_ref(
         } => {
             let caster = match event {
                 Some(GameEvent::SpellCast { controller: c, .. }) => *c,
+                // CR 707.10: a copy of a spell isn't cast, so a cast ordinal
+                // ("other than the first spell they cast each turn") never
+                // excludes it: it only narrows the cast branch of a
+                // cast-or-copy trigger (Curse of Shaken Faith).
+                Some(GameEvent::SpellCopied { .. }) => return true,
                 _ => return false,
             };
             let spells = state.spells_cast_this_turn_by_player.get(&caster);
@@ -60251,7 +60265,14 @@ pub mod tests {
     ) -> ObjectId {
         let source = make_creature(state, PlayerId(0), "Keyword Granter", 1, 1);
         let grants = [
-            recover.map(|id| (id, Keyword::Recover(ManaCost::generic(1)))),
+            recover.map(|id| {
+                (
+                    id,
+                    Keyword::Recover(AbilityCost::Mana {
+                        cost: ManaCost::generic(1),
+                    }),
+                )
+            }),
             suspend.map(|id| {
                 (
                     id,
@@ -61217,7 +61238,9 @@ pub mod tests {
             .unwrap()
             .static_definitions[0]
             .modifications = vec![ContinuousModification::AddKeyword {
-            keyword: Keyword::Recover(ManaCost::generic(2)),
+            keyword: Keyword::Recover(AbilityCost::Mana {
+                cost: ManaCost::generic(2),
+            }),
         }];
         // An out-of-class grant listed after the companions in the grant
         // state but before them in the trigger list.
@@ -61261,7 +61284,9 @@ pub mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             recover_companions,
-            KeywordTriggerInstaller::triggers_for(&Keyword::Recover(ManaCost::generic(2))),
+            KeywordTriggerInstaller::triggers_for(&Keyword::Recover(AbilityCost::Mana {
+                cost: ManaCost::generic(2)
+            })),
             "the retuned card carries the Recover {{2}} companion"
         );
     }
@@ -61313,7 +61338,9 @@ pub mod tests {
                 100,
                 source,
                 recovering,
-                Keyword::Recover(ManaCost::generic(1)),
+                Keyword::Recover(AbilityCost::Mana {
+                    cost: ManaCost::generic(1),
+                }),
             ));
         state
             .transient_continuous_effects
@@ -61345,7 +61372,9 @@ pub mod tests {
                 102,
                 source,
                 plain,
-                Keyword::Recover(ManaCost::generic(1)),
+                Keyword::Recover(AbilityCost::Mana {
+                    cost: ManaCost::generic(1),
+                }),
             ));
         let granted = state.clone();
         process_triggers(&mut state, &[]);
@@ -62450,7 +62479,9 @@ pub mod tests {
             Keyword::Rampage(1),
             Keyword::Melee,
             Keyword::Dethrone,
-            Keyword::Recover(ManaCost::default()),
+            Keyword::Recover(AbilityCost::Mana {
+                cost: ManaCost::default(),
+            }),
             Keyword::Evolve,
             Keyword::Exalted,
             Keyword::Flanking,

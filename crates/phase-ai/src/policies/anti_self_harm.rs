@@ -1866,6 +1866,9 @@ fn score_target_object(ctx: &PolicyContext<'_>, object_id: ObjectId, beneficial:
                     counter_kind: engine::types::player::PlayerCounterKind::Ticket,
                     ..
                 } => 0.0,
+                // CR 702.21a + CR 118.12a: the payer picks the cheaper leg of an
+                // alternative cost; priced like a single discard.
+                WardCost::OneOf(_) => 1.5,
                 // CR 702.21a: Compound costs sum severity of components.
                 // `can_pay_ward_cost` requires every sub-cost payable, so
                 // this fold only ever sees payable compounds.
@@ -1902,6 +1905,7 @@ fn score_target_object(ctx: &PolicyContext<'_>, object_id: ObjectId, beneficial:
                             ..
                         } => 0.0,
                         WardCost::Compound(_) => 2.0,
+                        WardCost::OneOf(_) => 1.5,
                     })
                     .sum::<f64>()
                     .min(4.0),

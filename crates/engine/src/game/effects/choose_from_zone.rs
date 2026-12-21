@@ -10,8 +10,9 @@ use crate::game::topology;
 use crate::types::ability::{
     CardSelectionMode, ChoiceRepetition, ChooseFromZoneConstraint, Effect, EffectError, EffectKind,
     ForEachCategoryAction, InstructionResultDeclaration, ParentTargetMissingReason, PerPlayerScope,
-    ReciprocalZoneChoiceRole, ResolvedAbility, TargetFilter, TargetRef, TurnOrderAnchor,
-    TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
+    QuantityExpr, ReciprocalZoneChoiceRole, ResolvedAbility, TargetFilter, TargetRef,
+    TurnOrderAnchor, TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser,
+    ZoneChoiceGatherRole, ZoneOwner,
 };
 use crate::types::card_type::CoreType;
 use crate::types::events::GameEvent;
@@ -145,7 +146,7 @@ pub fn resolve(
             *candidate_source,
             *reciprocal_role,
             *up_to,
-            constraint.clone(),
+            fix_choice_constraint_bound(state, ability, constraint.as_ref()),
         ),
         _ => return Err(EffectError::MissingParam("ChooseFromZone".to_string())),
     };
@@ -368,7 +369,7 @@ pub(crate) fn resolve_with_choosing_player(
                 filter.clone(),
                 *candidate_source,
                 *up_to,
-                constraint.clone(),
+                fix_choice_constraint_bound(state, ability, constraint.as_ref()),
             ),
             _ => return Err(EffectError::MissingParam("ChooseFromZone".to_string())),
         };
@@ -448,7 +449,11 @@ pub(crate) fn present_bound_reciprocal_consumer(
             constraint,
             reciprocal_role: Some(ReciprocalZoneChoiceRole::Consume),
             ..
-        } => (*count as usize, *up_to, constraint.clone()),
+        } => (
+            *count as usize,
+            *up_to,
+            fix_choice_constraint_bound(state, ability, constraint.as_ref()),
+        ),
         _ => {
             return Err(EffectError::MissingParam(
                 "expected bound reciprocal ChooseFromZone consumer".to_string(),
@@ -1639,7 +1644,7 @@ fn advance_per_player_iteration(
                 count: spec.count.min(cards.len()),
                 cards,
                 up_to: spec.up_to,
-                constraint: spec.constraint.clone(),
+                constraint: fix_choice_constraint_bound(state, ability, spec.constraint.as_ref()),
                 source_id: ability.source_id,
                 reciprocal_role: None,
             };
@@ -3039,6 +3044,32 @@ fn resolve_empty_reciprocal_producer(
     Ok(())
 }
 
+/// CR 608.2h: a whole-set bound that reads the game ("total mana value less
+/// than or equal to the sacrificed artifact's mana value") is determined once,
+/// when the choice is offered. The single authority every resolver routes an
+/// effect's constraint through before it reaches a pending choice, so a
+/// `WaitingFor` only ever carries a literal bound.
+pub(crate) fn fix_choice_constraint_bound(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    constraint: Option<&ChooseFromZoneConstraint>,
+) -> Option<ChooseFromZoneConstraint> {
+    constraint.map(|constraint| match constraint {
+        ChooseFromZoneConstraint::TotalManaValue { comparator, value } => {
+            ChooseFromZoneConstraint::TotalManaValue {
+                comparator: *comparator,
+                value: Box::new(QuantityExpr::Fixed {
+                    value: crate::game::quantity::resolve_quantity_with_targets(
+                        state, value, ability,
+                    ),
+                }),
+            }
+        }
+        ChooseFromZoneConstraint::DistinctCardTypes { .. }
+        | ChooseFromZoneConstraint::SharesQualities { .. } => constraint.clone(),
+    })
+}
+
 pub fn selection_satisfies_constraint(
     state: &GameState,
     chosen: &[ObjectId],
@@ -3070,6 +3101,11 @@ pub fn selection_satisfies_constraint(
             })
         }),
         Some(ChooseFromZoneConstraint::TotalManaValue { comparator, value }) => {
+            // CR 608.2h: the offered choice carries its bound fixed
+            // (`fix_choice_constraint_bound`); an unfixed bound authorizes nothing.
+            let QuantityExpr::Fixed { value } = value.as_ref() else {
+                return false;
+            };
             // CR 202.3 + CR 608.2d: validate the whole set before moving any
             // card. Missing objects and arithmetic overflow cannot authorize a pick.
             let total = chosen.iter().try_fold(0_i32, |total, id| {
@@ -3168,7 +3204,7 @@ mod tests {
             .collect();
         let constraint = ChooseFromZoneConstraint::TotalManaValue {
             comparator: crate::types::ability::Comparator::LE,
-            value: 6,
+            value: Box::new(QuantityExpr::Fixed { value: 6 }),
         };
         // CR 202.3 + CR 608.2d: validate totals, including zero and missing IDs.
         assert!(selection_satisfies_constraint(
@@ -3212,7 +3248,7 @@ mod tests {
     fn total_mana_value_constraint_tagged_serde_and_existing_form_decode() {
         let constraint = ChooseFromZoneConstraint::TotalManaValue {
             comparator: crate::types::ability::Comparator::LE,
-            value: 6,
+            value: Box::new(QuantityExpr::Fixed { value: 6 }),
         };
         let json = serde_json::to_value(&constraint).unwrap();
         assert_eq!(

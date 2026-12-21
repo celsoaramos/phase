@@ -7163,7 +7163,7 @@ fn build_recover_self_change_zone(destination: Zone) -> Effect {
 /// Single source of truth for the Recover trigger shape, shared by the printed
 /// path (`synthesize_recover`) and the runtime-granted path
 /// (`KeywordTriggerInstaller::triggers_for`) per CR 604.1.
-fn build_recover_trigger(cost: ManaCost) -> TriggerDefinition {
+fn build_recover_trigger(cost: AbilityCost) -> TriggerDefinition {
     // Pay-success alternative (CR 608.2c "if you do"): return this card from the
     // graveyard to its owner's hand.
     let return_to_hand = AbilityDefinition::new(
@@ -7180,7 +7180,7 @@ fn build_recover_trigger(cost: ManaCost) -> TriggerDefinition {
         build_recover_self_change_zone(Zone::Exile),
     )
     .unless_pay(UnlessPayModifier {
-        cost: AbilityCost::Mana { cost },
+        cost,
         // CR 702.59a: "you may pay" — the controller of the Recover card pays.
         payer: TargetFilter::Controller,
     })
@@ -21929,7 +21929,9 @@ mod recover_synthesis_tests {
         CardFace {
             name: "Recoverer".to_string(),
             oracle_text: Some("Recover {1}{B}".to_string()),
-            keywords: vec![Keyword::Recover(recover_cost())],
+            keywords: vec![Keyword::Recover(AbilityCost::Mana {
+                cost: recover_cost(),
+            })],
             card_type: crate::types::card_type::CardType {
                 core_types: vec![CoreType::Creature],
                 ..Default::default()
@@ -22088,7 +22090,9 @@ mod recover_synthesis_tests {
     /// symmetric removal.
     #[test]
     fn triggers_for_recover_matches_keyword_kind() {
-        let kw = Keyword::Recover(recover_cost());
+        let kw = Keyword::Recover(AbilityCost::Mana {
+            cost: recover_cost(),
+        });
         let triggers = KeywordTriggerInstaller::triggers_for(&kw);
         assert_eq!(triggers.len(), 1);
         assert!(is_recover_trigger(&triggers[0]));

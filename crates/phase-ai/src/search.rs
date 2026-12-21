@@ -19563,7 +19563,7 @@ mod tests {
     fn dig_choice_under_a_budget_answers_from_the_issued_domain() {
         let budget = engine::types::ability::ChooseFromZoneConstraint::TotalManaValue {
             comparator: engine::types::ability::Comparator::LE,
-            value: 4,
+            value: Box::new(QuantityExpr::Fixed { value: 4 }),
         };
         let (mut state, pool) = budget_dig_state(Some(budget));
         for &id in &pool[..2] {

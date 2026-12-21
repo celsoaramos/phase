@@ -1550,6 +1550,29 @@ fn scan_mana_production_type(
                     tag("mana of any color among the exiled cards"),
                 )),
             ),
+            // CR 106.1 + CR 105.2 + CR 109.1: "one mana of any of this
+            // creature's colors" / "~'s colors" (Katilda, Dawnhart Prime;
+            // Tazri, Stalwart Survivor) — the colors among the one permanent
+            // the self-reference names, read when the mana is produced. A
+            // colorless source offers no color (CR 106.5).
+            map_opt(
+                preceded(
+                    tag::<_, _, OracleError<'_>>("mana of any of "),
+                    terminated(
+                        crate::parser::oracle_nom::target::parse_self_reference,
+                        alt((tag("'s colors"), tag("’s colors"))),
+                    ),
+                ),
+                |filter| {
+                    matches!(filter, TargetFilter::SelfRef).then(|| {
+                        ManaProduction::AnyOneColorAmongPermanents {
+                            count: count.clone(),
+                            filter,
+                            contribution,
+                        }
+                    })
+                },
+            ),
             // CR 106.1 + CR 109.1: Parse "mana of any [one] color among [permanents]"
             map_opt(
                 preceded(

@@ -1245,21 +1245,45 @@ impl CopyCastObligation {
 /// `CardChoiceModal` confirm gate reads `constraint.type`; without the tag the
 /// default external representation (`{ "DistinctCardTypes": {...} }`) leaves
 /// `type` undefined and the modal can never validate a selection.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ChooseFromZoneConstraint {
     /// The chosen cards must admit an injective assignment to distinct card types
     /// from the listed categories.
     DistinctCardTypes { categories: Vec<CoreType> },
     /// CR 608.2c/d + CR 202.3: the resolution-time chosen set's combined
-    /// mana value must satisfy the printed fixed bound.
-    TotalManaValue { comparator: Comparator, value: i32 },
+    /// mana value must satisfy the printed bound — a literal ("4 or less") or
+    /// a game-state quantity ("less than or equal to the sacrificed artifact's
+    /// mana value"). CR 608.2h: the resolver fixes a dynamic bound to its
+    /// `Fixed` value when the choice is offered, so a pending choice always
+    /// carries a literal. A `Fixed` bound serializes as the bare number the
+    /// client reads. Boxed so the bound does not widen every `Effect` that
+    /// carries a constraint.
+    TotalManaValue {
+        comparator: Comparator,
+        #[serde(serialize_with = "serialize_quantity_fixed_as_number")]
+        value: Box<QuantityExpr>,
+    },
     /// CR 608.2d + CR 201.2b: require a relationship between the chosen
     /// cards' characteristics, such as choosing cards with different names.
     SharesQualities {
         qualities: Vec<SharedQuality>,
         relation: SharedQualityRelation,
     },
+}
+
+/// Serialize a `Fixed` quantity as its bare number and any other quantity in
+/// its tagged form; `QuantityExpr`'s deserializer accepts both.
+// `serialize_with` hands the field over as `&Box<_>`.
+#[allow(clippy::borrowed_box)]
+fn serialize_quantity_fixed_as_number<S: Serializer>(
+    value: &Box<QuantityExpr>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match value.as_ref() {
+        QuantityExpr::Fixed { value } => serializer.serialize_i32(*value),
+        other => other.serialize(serializer),
+    }
 }
 
 /// Selection constraint applied to multi-card library searches at the
@@ -28308,6 +28332,13 @@ pub enum Effect {
         amount: QuantityExpr,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spell_filter: Option<TargetFilter>,
+        /// CR 611.2a: "this turn" (the default) or, with no stated duration,
+        /// until the reduction is used.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::game_state_kinds::NextSpellWindow::is_this_turn"
+        )]
+        window: crate::types::game_state_kinds::NextSpellWindow,
     },
     /// CR 601.2f: "The next [type] spell you cast this turn [has keyword/can't be countered/etc.]."
     /// Creates a one-shot modifier applied when the player casts their next qualifying spell.
@@ -55154,6 +55185,7 @@ mod tests {
             Effect::ReduceNextSpellCost {
                 amount: QuantityExpr::Fixed { value: 3 },
                 spell_filter: None,
+                window: Default::default(),
             },
         );
         let dynamic = Effect::ReduceNextSpellCost {
@@ -55161,6 +55193,7 @@ mod tests {
                 qty: QuantityRef::TriggeringScryLookCount,
             },
             spell_filter: None,
+            window: Default::default(),
         };
         for effect in [legacy, dynamic] {
             let encoded = serde_json::to_value(&effect).unwrap();

@@ -3650,6 +3650,14 @@ fn rekey_counter_slot_in_chain(def: &mut AbilityDefinition) {
             *target = Some(TargetFilter::ParentTargetSlot { index: 0 });
             true
         }
+        // CR 608.2c: "put a +1/+1 counter on the creature you control if it has
+        // power 4 or greater" (Hog-Monkey Rampage) — the definite subject already
+        // bound the counter to slot 0, and the trailing "it" names that same
+        // recipient, so its condition must test slot 0 too.
+        Effect::PutCounter {
+            target: TargetFilter::ParentTargetSlot { index: 0 },
+            ..
+        } => true,
         _ => false,
     };
     if rekeyed {
@@ -9918,6 +9926,7 @@ pub(crate) fn strip_trailing_duration(text: &str) -> (&str, Option<Duration>) {
         || spell_history_relative_clause_owns_suffix(lower.as_str())
         || cant_be_activated_clause_owns_tapped_suffix(lower.as_str())
         || combat_history_relative_clause_owns_suffix(lower.as_str())
+        || next_main_phase_owns_this_turn_suffix(lower.as_str())
     {
         return (text, None);
     }
@@ -10492,6 +10501,109 @@ fn parse_player_next_step_suffix(
     ))
 }
 
+/// CR 505.1 + CR 603.7b: "at the beginning of your/the next main phase this
+/// turn" — the whole tail through end of text. Its "this turn" bounds the
+/// delayed trigger, so it is never an effect duration.
+fn parse_next_main_phase_this_turn_tail(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("at the beginning of "),
+            alt((tag("your "), tag("the "))),
+            tag("next main phase this turn"),
+            eof,
+        ),
+    )
+    .parse(input)
+}
+
+/// True when the clause ends in "… next main phase this turn", whose "this
+/// turn" belongs to the delayed trigger (Conduit of Storms), not to a duration.
+fn next_main_phase_owns_this_turn_suffix(lower: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(lower, parse_next_main_phase_this_turn_tail).is_some()
+}
+
+/// Fork (MagicFinder) — CR 505.1 + CR 603.7b: "at the beginning of the next
+/// main phase this turn" fires ONCE, at whichever main phase begins first, and
+/// lapses at cleanup. "Your next main phase this turn" names the same phase
+/// for the abilities that print it: they trigger on their controller's own
+/// turn, since only the active player declares attackers (CR 508.1).
+pub(super) fn next_main_phase_this_turn_condition() -> DelayedTriggerCondition {
+    DelayedTriggerCondition::WhenNextEvent {
+        trigger: Box::new(
+            crate::types::ability::TriggerDefinition::new(
+                crate::types::triggers::TriggerMode::Phase,
+            )
+            .phase(Phase::PostCombatMain),
+        ),
+        or_trigger: Some(Box::new(
+            crate::types::ability::TriggerDefinition::new(
+                crate::types::triggers::TriggerMode::Phase,
+            )
+            .phase(Phase::PreCombatMain),
+        )),
+        lifetime: crate::types::ability::DelayedTriggerLifetime::ThisTurn,
+    }
+}
+
+/// CR 608.2c: a "this way" gate that heads a coordinated instruction list ("If
+/// that player can't, they discard a card, they lose 2 life, …, then you
+/// sacrifice this enchantment" — Doom Foretold) is read once, about the
+/// instruction before the "if". The chunk parser copies the gate onto every
+/// coordinated clause, and each copy re-reads the most recent zone change: once
+/// the first gated clause moves a card (the discard), every later copy is false
+/// and the rest of the list is silently skipped.
+///
+/// A gated head whose condition is false already skips its own resolution steps
+/// (`ContinuationStep` subs) at resolution, so the copies on those steps are
+/// redundant when the gate holds and wrong after a gated move. Drop the copy on a
+/// `ContinuationStep` sub that repeats its parent's `ZoneChangedThisWay` gate
+/// (negated or not). A separate printed instruction (`SequentialSibling`) keeps
+/// its own gate, and a node with an else branch is left untouched.
+pub(super) fn read_this_way_list_gate_once(def: &mut AbilityDefinition) {
+    fn is_this_way_gate(condition: &AbilityCondition) -> bool {
+        match condition {
+            AbilityCondition::ZoneChangedThisWay { .. } => true,
+            AbilityCondition::Not { condition } => is_this_way_gate(condition),
+            _ => false,
+        }
+    }
+    fn walk(def: &mut AbilityDefinition) {
+        let gate = def
+            .condition
+            .clone()
+            .filter(|condition| def.else_ability.is_none() && is_this_way_gate(condition));
+        if let Some(sub) = def.sub_ability.as_deref_mut() {
+            if let Some(gate) = gate {
+                let repeats_gate = sub.sub_link == SubAbilityLink::ContinuationStep
+                    && sub.else_ability.is_none()
+                    && sub.condition.as_ref() == Some(&gate);
+                if repeats_gate {
+                    // Clear every consecutive copy down the list: once a step
+                    // loses its copy, the recursion below no longer sees the gate.
+                    sub.condition = None;
+                    let mut node = sub.sub_ability.as_deref_mut();
+                    while let Some(step) = node {
+                        if step.sub_link != SubAbilityLink::ContinuationStep
+                            || step.else_ability.is_some()
+                            || step.condition.as_ref() != Some(&gate)
+                        {
+                            break;
+                        }
+                        step.condition = None;
+                        node = step.sub_ability.as_deref_mut();
+                    }
+                }
+            }
+            walk(sub);
+        }
+        if let Some(els) = def.else_ability.as_deref_mut() {
+            walk(els);
+        }
+    }
+    walk(def);
+}
+
 /// CR 603.7a: Strip temporal suffix indicating a delayed trigger condition.
 /// Parallel to `strip_trailing_duration()` but for one-shot deferred effects.
 /// Duration = "effect is active during this period"; DelayedTriggerCondition = "fire once at this
@@ -10514,6 +10626,20 @@ pub(super) fn strip_temporal_suffix(text: &str) -> (&str, Option<DelayedTriggerC
         // The retained antecedent (`kept`) stays in the instruction text.
         let end = text.len() - (lower.len() - (offset + kept));
         return (text[..end].trim_end_matches(',').trim(), Some(condition));
+    }
+    // CR 505.1 + CR 603.7b: "add {R} at the beginning of your next main phase
+    // this turn" (Conduit of Storms).
+    if let Some((offset, (), _)) = nom_primitives::scan_at_word_boundaries_with_offset(
+        &lower,
+        parse_next_main_phase_this_turn_tail,
+    )
+    .filter(|(offset, ..)| *offset > 0)
+    {
+        let end = text.len() - (lower.len() - offset);
+        return (
+            text[..end].trim_end_matches(',').trim(),
+            Some(next_main_phase_this_turn_condition()),
+        );
     }
     for (suffix, condition) in [
         (
@@ -10827,21 +10953,7 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
             // whichever main phase begins first, and lapses at cleanup. It was
             // read as a recurring "at the beginning of every phase" trigger.
             value(
-                DelayedTriggerCondition::WhenNextEvent {
-                    trigger: Box::new(
-                        crate::types::ability::TriggerDefinition::new(
-                            crate::types::triggers::TriggerMode::Phase,
-                        )
-                        .phase(Phase::PostCombatMain),
-                    ),
-                    or_trigger: Some(Box::new(
-                        crate::types::ability::TriggerDefinition::new(
-                            crate::types::triggers::TriggerMode::Phase,
-                        )
-                        .phase(Phase::PreCombatMain),
-                    )),
-                    lifetime: crate::types::ability::DelayedTriggerLifetime::ThisTurn,
-                },
+                next_main_phase_this_turn_condition(),
                 tag("at the beginning of the next main phase this turn, "),
             ),
             // CR 511.2 + CR 603.7a: bare "at end of combat, …" prefix — the
@@ -15955,9 +16067,15 @@ pub(super) fn apply_where_x_effect_expression(effect: &mut Effect, where_x: Wher
             // CR 608.2c: "its power" in the where-clause of "target creature gets
             // +X/…" names the clause subject, the announced target, not the source.
             TargetReferent::DemonstrativeManaValue(_) => false,
-            TargetReferent::SubjectPronoun => {
-                matches!(effect, Effect::Pump { target, .. } if target_filter_names_creature(target))
-            }
+            // A bare "it gets …" subject (`ParentTarget`, Blood Lust's
+            // "Otherwise, it gets +4/-X …, where X is its toughness minus 1")
+            // names the same announced target.
+            TargetReferent::SubjectPronoun => matches!(
+                effect,
+                Effect::Pump { target, .. }
+                    if target_filter_names_creature(target)
+                        || matches!(target, TargetFilter::ParentTarget)
+            ),
         })
         .and_then(|referent| referent.provisional_pt_scope(where_x));
     // CR 608.2c + CR 105.1: "<population> get +X/+X …, where X is the number of
@@ -15990,8 +16108,15 @@ pub(super) fn apply_where_x_effect_expression(effect: &mut Effect, where_x: Wher
     match effect {
         Effect::ReduceNextSpellCost { amount, .. } => {
             bind_where_x_quantity(amount, where_x, &mut unbound_where_x);
-            if matches!(amount, QuantityExpr::Ref { qty: QuantityRef::Variable { name } } if name.eq_ignore_ascii_case("X")) {
-                unbound_where_x = Some(where_x.expression.unwrap_or("missing definition").to_string());
+            // CR 107.3a: with no printed where-X definition, X is the value
+            // announced for the spell's or ability's own {X} cost (Draconic
+            // Debut) and stays a variable. A printed definition that left X
+            // unbound is a gap.
+            if let Some(expression) = where_x.expression {
+                if matches!(amount, QuantityExpr::Ref { qty: QuantityRef::Variable { name } } if name.eq_ignore_ascii_case("X"))
+                {
+                    unbound_where_x = Some(expression.to_string());
+                }
             }
         }
         Effect::DealDamage { amount, .. }
@@ -16673,9 +16798,15 @@ fn where_x_target_referent(where_x: WhereXBinding<'_>) -> Option<TargetReferent>
         None => {}
     }
     let expression = expression.trim().trim_end_matches('.').to_ascii_lowercase();
-    let parsed = all_consuming(|i| {
-        nom_quantity::parse_pronoun_characteristic_ref_with_scope(i, ObjectScope::Source)
-    })
+    // CR 608.2c: an arithmetic tail ("its toughness minus 1", Blood Lust)
+    // keeps the same antecedent as the bare characteristic.
+    let parsed = all_consuming(terminated(
+        |i| nom_quantity::parse_pronoun_characteristic_ref_with_scope(i, ObjectScope::Source),
+        opt((
+            alt((tag(" plus "), tag(" minus "))),
+            nom_primitives::parse_number,
+        )),
+    ))
     .parse(expression.as_str())
     .ok()
     .map(|(_, qty)| qty);
@@ -17378,6 +17509,22 @@ pub(super) fn apply_where_x_ability_expression(
         {
             *qty = legacy;
         }
+    }
+    // CR 107.3a: an undefined X in a "costs {X} less" reduction is the X
+    // announced for the spell's own mana cost (Draconic Debut). An activated
+    // or triggered ability here carries no such announced X (Elminster's
+    // ability defines X with a where-clause), so a bare X is a gap there.
+    if where_x.expression.is_none()
+        && def.kind != AbilityKind::Spell
+        && matches!(
+            def.effect.as_ref(),
+            Effect::ReduceNextSpellCost {
+                amount: QuantityExpr::Ref { qty: QuantityRef::Variable { name } },
+                ..
+            } if name.eq_ignore_ascii_case("X")
+        )
+    {
+        unbound_where_x = Some("missing definition".to_string());
     }
     // CR 107.3c: the clause defines X, but we cannot represent that definition.
     // Report the gap instead of keeping a raw-text placeholder that resolves to
@@ -21141,6 +21288,27 @@ mod where_x_tests {
                     target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 },
             })
+        );
+    }
+
+    /// CR 505.1 + CR 603.7b: "… at the beginning of your next main phase this
+    /// turn" (Conduit of Storms) is a one-shot delayed trigger bounded to the
+    /// turn; its "this turn" is not an effect duration.
+    #[test]
+    fn next_main_phase_this_turn_is_a_delayed_trigger_not_a_duration() {
+        use super::{
+            next_main_phase_this_turn_condition, strip_temporal_suffix, strip_trailing_duration,
+        };
+
+        let text = "add {R} at the beginning of your next main phase this turn";
+        assert_eq!(strip_trailing_duration(text), (text, None));
+        assert_eq!(
+            strip_temporal_suffix(text),
+            ("add {R}", Some(next_main_phase_this_turn_condition()))
+        );
+        assert_eq!(
+            strip_temporal_suffix("draw a card at the beginning of the next main phase this turn"),
+            ("draw a card", Some(next_main_phase_this_turn_condition()))
         );
     }
 

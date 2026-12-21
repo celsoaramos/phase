@@ -807,7 +807,7 @@ impl CostBearingKeywordKind {
             Self::Disturb => Keyword::Disturb(cost),
             Self::Mayhem => Keyword::Mayhem(cost),
             Self::Dash => Keyword::Dash(cost),
-            Self::Unearth => Keyword::Unearth(cost),
+            Self::Unearth => Keyword::Unearth(AbilityCost::Mana { cost }),
         }
     }
 
@@ -1258,6 +1258,11 @@ pub enum WardCost {
     /// CR 702.21a: Compound ward cost — multiple costs that must all be paid.
     /// Used for "Ward—{2}, Pay 2 life" where comma-separated sub-costs are conjoined.
     Compound(Vec<WardCost>),
+    /// CR 702.21a + CR 118.12a: Alternative ward cost — the paying player
+    /// chooses ONE of the legs ("Ward—Discard a card or pay {2}."). The
+    /// disjunctive sibling of `Compound`, mirroring `AbilityCost::OneOf` beside
+    /// `AbilityCost::Composite`.
+    OneOf(Vec<WardCost>),
     /// CR 702.21a + CR 122.1 + CR 104.3d: Ward cost paid by giving the paying
     /// player counters of a kind (The Serpent Society: "Ward—Get five poison
     /// counters."). Parameterized over `PlayerCounterKind` rather than a
@@ -1403,7 +1408,9 @@ pub enum Keyword {
     Frenzy(u32),
     Tribute(u32),
     Soulbond,
-    Unearth(ManaCost),
+    /// CR 702.84a: Unearth [cost]. The cost is usually mana, but can be any cost
+    /// ("Unearth—Pay eight {E}." on Salvation Colossus).
+    Unearth(AbilityCost),
 
     // Cost reduction / alternative costs
     Convoke,
@@ -1798,10 +1805,11 @@ pub enum Keyword {
     /// CR 702.120a: Escalate [cost] — additional cost for each mode chosen beyond the first
     /// on a modal spell.
     Escalate(AbilityCost),
-    /// CR 702.59a: Recover {cost} — triggered ability: when a creature is put into your
-    /// graveyard from the battlefield, you may pay {cost} to return this card from your
-    /// graveyard to your hand; otherwise exile it.
-    Recover(ManaCost),
+    /// CR 702.59a: Recover [cost] — triggered ability: when a creature is put into your
+    /// graveyard from the battlefield, you may pay [cost] to return this card from your
+    /// graveyard to your hand; otherwise exile it. The cost is usually mana, but may be
+    /// any cost ("Recover—Pay half your life, rounded up." on Garza's Assassin).
+    Recover(AbilityCost),
     /// CR 702.148a: Cleave — alternative cost that removes bracketed text from Oracle text.
     Cleave(ManaCost),
     /// CR 702.125a: Undaunted — costs {1} less for each opponent.
@@ -3493,7 +3501,11 @@ impl FromStr for Keyword {
                         parse_keyword_mana_cost(p),
                     )))
                 }
-                "unearth" => return Ok(Keyword::Unearth(parse_keyword_mana_cost(p))),
+                "unearth" => {
+                    return Ok(Keyword::Unearth(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 "prowl" => return Ok(Keyword::Prowl(parse_keyword_mana_cost(p))),
                 "morph" => return Ok(Keyword::Morph(MorphCost::Mana(parse_keyword_mana_cost(p)))),
                 "megamorph" => return Ok(Keyword::Megamorph(parse_keyword_mana_cost(p))),
@@ -3734,7 +3746,11 @@ impl FromStr for Keyword {
                     }))
                 }
                 // CR 702.59a: Recover {cost}
-                "recover" => return Ok(Keyword::Recover(parse_keyword_mana_cost(p))),
+                "recover" => {
+                    return Ok(Keyword::Recover(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 // CR 702.148a: Cleave {cost}
                 "cleave" => return Ok(Keyword::Cleave(parse_keyword_mana_cost(p))),
                 // CR 702.75a; the 4 default is CR 702.75b's errata for pre-errata
@@ -4564,7 +4580,14 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
                 Ok(Keyword::Eternalize(EternalizeCost::Mana(mana(data)?)))
             }
         }
-        "Unearth" => Ok(Keyword::Unearth(mana(data)?)),
+        // CR 702.84a: accept both the legacy ManaCost payload and the AbilityCost one.
+        "Unearth" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Unearth(cost))
+            } else {
+                Ok(Keyword::Unearth(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         "Prowl" => Ok(Keyword::Prowl(mana(data)?)),
         "Morph" => {
             if let Ok(morph_cost) = serde_json::from_value::<MorphCost>(data.clone()) {
@@ -4632,7 +4655,14 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
         "Freerunning" => Ok(Keyword::Freerunning(mana(data)?)),
         "Surge" => Ok(Keyword::Surge(mana(data)?)),
         // CR 702.59a: Recover {cost}
-        "Recover" => Ok(Keyword::Recover(mana(data)?)),
+        // CR 702.59a: accept both the legacy ManaCost payload and the AbilityCost one.
+        "Recover" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Recover(cost))
+            } else {
+                Ok(Keyword::Recover(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         "Encore" => Ok(Keyword::Encore(mana(data)?)),
         "Buyback" => {
             // Accept both legacy ManaCost format and new BuybackCost tagged format.
@@ -5016,7 +5046,9 @@ pub mod test_helpers {
             Keyword::Bushido(3),
             Keyword::Frenzy(3),
             Keyword::Tribute(3),
-            Keyword::Unearth(mc("{2}{R}")),
+            Keyword::Unearth(AbilityCost::PayEnergy {
+                amount: QuantityExpr::Fixed { value: 8 },
+            }),
             Keyword::Afterlife(3),
             Keyword::Enchant(TargetFilter::SelfRef),
             Keyword::EtbCounter {
@@ -5163,7 +5195,7 @@ pub mod test_helpers {
             Keyword::Transmute(mc("{2}{R}")),
             Keyword::Transfigure(mc("{2}{R}")),
             Keyword::Escalate(pay_life_cost()),
-            Keyword::Recover(mc("{2}{R}")),
+            Keyword::Recover(pay_life_cost()),
             Keyword::Cleave(mc("{2}{R}")),
             Keyword::Replicate(ReplicateCost::Mana(mc("{2}{R}"))),
             Keyword::Awaken {
@@ -7054,7 +7086,9 @@ mod tests {
     #[test]
     fn recover_from_str_parses_cost() {
         let parsed = Keyword::from_str("recover:{2}{B}").unwrap();
-        let expected_cost = parse_keyword_mana_cost("{2}{B}");
+        let expected_cost = AbilityCost::Mana {
+            cost: parse_keyword_mana_cost("{2}{B}"),
+        };
         match parsed {
             Keyword::Recover(cost) => {
                 assert_eq!(cost, expected_cost, "Recover cost mismatch");
@@ -7066,11 +7100,22 @@ mod tests {
     /// CR 702.59a: Recover keyword discriminant and serde round-trip.
     #[test]
     fn recover_kind_and_round_trip() {
-        let kw = Keyword::Recover(parse_keyword_mana_cost("{2}{B}"));
+        let kw = Keyword::Recover(AbilityCost::Mana {
+            cost: parse_keyword_mana_cost("{2}{B}"),
+        });
         assert_eq!(kw.kind(), KeywordKind::Recover);
         let json = serde_json::to_value(&kw).unwrap();
         let deserialized: Keyword = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(kw, deserialized, "round-trip failed for {json}");
+        // Legacy payloads stored the bare ManaCost.
+        let legacy = serde_json::json!({
+            "Recover": serde_json::to_value(parse_keyword_mana_cost("{2}{B}")).unwrap(),
+        });
+        assert_eq!(
+            serde_json::from_value::<Keyword>(legacy).unwrap(),
+            kw,
+            "a legacy mana payload still loads"
+        );
     }
 
     /// CR 702.59a: Recover keyword_from_tagged deserialization.

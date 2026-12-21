@@ -3863,7 +3863,7 @@ fn legacy_effect(x: &Effect) -> bool {
         Effect::LoseTheGame { target } | Effect::WinTheGame { target } => otf(target),
         Effect::GameIsDraw => false,
         Effect::ChooseFromZone { filter, .. } => otf(filter),
-        Effect::ReduceNextSpellCost { amount, spell_filter } => {
+        Effect::ReduceNextSpellCost { amount, spell_filter, .. } => {
             legacy_quantity_expr(amount) || otf(spell_filter)
         }
         Effect::GrantNextSpellAbility { spell_filter, .. } => otf(spell_filter),
@@ -6849,6 +6849,7 @@ fn rw_effect(
             amount,
             // The cast pipeline evaluates this filter against a later spell.
             spell_filter: _,
+            window: _,
         } => {
             let mut profile = ext_write(StateKind::Other);
             // Resolution reads and stores the amount before any later cast.

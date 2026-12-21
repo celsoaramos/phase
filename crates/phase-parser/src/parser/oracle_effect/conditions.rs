@@ -893,8 +893,9 @@ fn parse_revealed_card_is_chosen_type(i: &str) -> OracleResult<'_, ()> {
 }
 
 /// CR 205.3m + CR 607.2d + CR 608.2h: A leading-if that DECLARES the ability's
-/// target and gates it on the source's chosen creature type — "If target
-/// <filter> is the chosen type, <body>" (A Killer Among Us). This grammar is
+/// target and gates it on one of its characteristics — "If target <filter> is
+/// the chosen type, <body>" (A Killer Among Us), "If target creature has
+/// toughness 5 or greater, <body>" (Blood Lust). This grammar is
 /// novel: the target is introduced INSIDE the condition, not by the body. If the
 /// gate were emitted with `subject_slot: None` and the target left in the
 /// condition, the body would declare no object target and the buff would land on
@@ -904,7 +905,7 @@ fn parse_revealed_card_is_chosen_type(i: &str) -> OracleResult<'_, ()> {
 ///
 /// Returns `(TargetMatchesFilter{ IsChosenCreatureType, subject_slot: Some(0) },
 /// rewritten_body)` or `None` when the leading clause is not this shape.
-pub(super) fn strip_target_declaring_chosen_type_conditional(
+pub(super) fn strip_target_declaring_property_conditional(
     text: &str,
 ) -> Option<(AbilityCondition, String)> {
     let lower = text.to_lowercase();
@@ -918,19 +919,16 @@ pub(super) fn strip_target_declaring_chosen_type_conditional(
     let TargetFilter::Typed(mut typed) = filter else {
         return None;
     };
-    // The copula must be exactly " is the chosen type, " — the present-tense
-    // creature-type gate, distinct from the "of the chosen type" adjectival
-    // suffix — with a trailing comma separating it from the body.
+    // The predicate tests one characteristic of the declared target, with a
+    // trailing comma separating it from the body.
     let rem_lower = remainder.to_lowercase();
-    let ((), body) = nom_on_lower(remainder, &rem_lower, |i| {
-        value((), tag::<_, _, OracleError<'_>>(" is the chosen type, ")).parse(i)
+    let (prop, body) = nom_on_lower(remainder, &rem_lower, |i| {
+        terminated(parse_target_declaring_predicate, tag(", ")).parse(i)
     })?;
     // The literal target phrase consumed by `parse_target` (original case).
     let target_phrase = &after_if[..after_if.len() - remainder.len()];
     let rewritten_body = super::replace_first_object_pronoun(body, target_phrase)?;
-    // CR 205.3e + CR 205.3m + CR 702.73a: gate the declared target on the
-    // source's chosen creature type.
-    typed.properties.push(FilterProp::IsChosenCreatureType);
+    typed.properties.push(prop);
     Some((
         referent_condition(
             TargetFilter::Typed(typed),
@@ -940,6 +938,41 @@ pub(super) fn strip_target_declaring_chosen_type_conditional(
         ),
         rewritten_body,
     ))
+}
+
+/// CR 608.2c: the predicate of a target-declaring leading-if — one branch per
+/// characteristic of the declared target.
+fn parse_target_declaring_predicate(input: &str) -> OracleResult<'_, FilterProp> {
+    alt((
+        // CR 205.3e + CR 205.3m + CR 702.73a: the present-tense creature-type
+        // gate on the source's chosen type, distinct from the "of the chosen
+        // type" adjectival suffix (A Killer Among Us).
+        value(FilterProp::IsChosenCreatureType, tag(" is the chosen type")),
+        // CR 208.1 + CR 202.3: "has toughness 5 or greater" (Blood Lust) — the
+        // same power/toughness/mana-value thresholds as the reflexive leaves.
+        preceded(
+            tag(" has "),
+            alt((
+                map(
+                    preceded(tag("mana value "), parse_or_threshold),
+                    |(comparator, value)| FilterProp::Cmc {
+                        comparator,
+                        value: QuantityExpr::Fixed { value },
+                    },
+                ),
+                map(
+                    (parse_reflexive_pt_stat, parse_or_threshold),
+                    |(stat, (comparator, value))| FilterProp::PtComparison {
+                        stat,
+                        scope: PtValueScope::Current,
+                        comparator,
+                        value: QuantityExpr::Fixed { value },
+                    },
+                ),
+            )),
+        ),
+    ))
+    .parse(input)
 }
 
 /// CR 602.2a + CR 608.2c + CR 113.7a + CR 400.7: An activated ability that opens
@@ -2316,7 +2349,29 @@ pub(super) fn anaphoric_entry_counter_gate(
         ))
         .parse(i)
     })?;
-    card_type_condition_as_entry_this_way(cond)
+    card_type_condition_as_entry_this_way(cond).or_else(|| referent_filter_as_entry_this_way(cond))
+}
+
+/// CR 614.1c + CR 614.12: a present-tense referent predicate on the moved object
+/// ("If its mana cost contains {X}, it enters with …") gates the entry rider on
+/// that object's characteristics as it would exist on the battlefield — the same
+/// "enters this way" gate a type predicate becomes. Past-tense (LKI) and
+/// slot-bound or non-target referents stay later gates.
+fn referent_filter_as_entry_this_way(cond: &AbilityCondition) -> Option<AbilityCondition> {
+    let AbilityCondition::TargetMatchesFilter {
+        filter,
+        use_lki: false,
+        subject_slot: None,
+        subject: ObjectScope::Target,
+    } = cond
+    else {
+        return None;
+    };
+    Some(AbilityCondition::ZoneChangedThisWay {
+        filter: filter.clone(),
+        arrival_controller: None,
+        destination: Some(Zone::Battlefield),
+    })
 }
 
 /// CR 701.20a: `"If a[n] <types> card [<property>] is revealed this way, …"` —
@@ -3047,18 +3102,15 @@ fn parse_its_a_card_type_gate_body<'a>(
                 &mut ctx.clone_player_antecedents(),
             );
         if !matches!(filter, TargetFilter::Any) && leftover.trim().is_empty() {
-            let (after_type, chosen_type) = if let Ok((rest_after_chosen, _)) =
-                tag::<_, _, OracleError<'_>>(" of the chosen type").parse(after_type)
-            {
-                (rest_after_chosen, true)
-            } else {
-                (after_type, false)
-            };
-            if chosen_type {
+            // CR 110.4a + CR 202.3: the same property suffixes as the card-type
+            // arms ("permanent card with mana value 3 or less" — Matter
+            // Reshaper; "of the chosen type").
+            let (after_type, suffix) = parse_revealed_card_gate_suffix(after_type, ctx);
+            if let Some(prop) = suffix {
                 let TargetFilter::Typed(typed) = &mut filter else {
                     return None;
                 };
-                typed.properties.push(FilterProp::IsChosenCreatureType);
+                typed.properties.push(prop);
             }
             return Some((
                 maybe_negate(
@@ -4290,6 +4342,9 @@ enum ReferentSurface {
     /// `parse_inner_condition` route (a `QuantityCheck`, not this surface's
     /// `TargetMatchesFilter`), so claiming it here would reroute existing parses.
     ManaValueDynamic,
+    /// CR 107.3a + CR 202.1: "its mana cost contains {x}" — the referent's printed
+    /// mana cost carries an {X} symbol (The First Tyrannic War).
+    ManaCostContainsX,
     /// `it['s]|is [not] <supertype>` / `that creature|permanent|card is [not] <supertype>`.
     Supertype,
     /// "that <divergent noun> was|wasn't|was not <quality>" (Molten Rain "that land was
@@ -4455,6 +4510,20 @@ fn parse_referent_predicate(
                     mana_value_filter(comparator, QuantityExpr::Fixed { value: threshold }),
                     ReferentPolarity::Affirmative,
                     tense,
+                ),
+            ))
+        }
+        ReferentSurface::ManaCostContainsX => {
+            // The closing brace of "{x}" is its own word boundary.
+            let (rest, _) = tag("its mana cost contains {x}").parse(input)?;
+            Ok((
+                rest,
+                ReferentClause::filter(
+                    TargetFilter::Typed(
+                        TypedFilter::default().properties(vec![FilterProp::HasXInManaCost]),
+                    ),
+                    ReferentPolarity::Affirmative,
+                    ReferentTense::Present,
                 ),
             ))
         }
@@ -4629,8 +4698,13 @@ fn parse_referent_predicate(
             ))
         }
         ReferentSurface::ItsStat => {
-            let (rest, stat) =
-                delimited(tag("its "), parse_reflexive_pt_stat, tag("is ")).parse(input)?;
+            // CR 208.1: "its power is 4 or greater" and the subject-verb
+            // sibling "it has power 4 or greater" (Hog-Monkey Rampage).
+            let (rest, stat) = alt((
+                delimited(tag("its "), parse_reflexive_pt_stat, tag("is ")),
+                preceded(tag("it has "), parse_reflexive_pt_stat),
+            ))
+            .parse(input)?;
             let threshold = rest.trim_end_matches('.');
             // Fork: CR 208.1 + CR 608.2h — against a counted quantity ("less than
             // or equal to the number of cards in your graveyard": Ghastly Demise,
@@ -6186,6 +6260,7 @@ pub(super) fn strip_mana_value_conditional(text: &str) -> (Option<AbilityConditi
             .is_ok();
         if let Some((rest, clause)) = [
             ReferentSurface::ManaValueFixed,
+            ReferentSurface::ManaCostContainsX,
             ReferentSurface::ManaValueDynamic,
         ]
         .into_iter()
@@ -22924,6 +22999,7 @@ mod referent_owner_tests {
                 ReferentSurface::Supertype => parse_target_supertype_condition_text(clause),
                 ReferentSurface::ManaValueFixed
                 | ReferentSurface::ManaValueDynamic
+                | ReferentSurface::ManaCostContainsX
                 | ReferentSurface::PastNounQuality
                 | ReferentSurface::ItsStat
                 | ReferentSurface::NounManaValue

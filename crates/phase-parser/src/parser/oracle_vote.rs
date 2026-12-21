@@ -20,10 +20,13 @@
 //!   free to fall back to the standard chain parser.
 
 use crate::parser::oracle_nom::error::{OracleError, OracleResult};
-use crate::parser::oracle_nom::primitives::{parse_number, scan_preceded, scan_split_at_phrase};
+use crate::parser::oracle_nom::primitives::{
+    parse_number, scan_at_word_boundaries, scan_preceded, scan_split_at_phrase,
+};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_while1};
-use nom::combinator::{map, opt, success, value};
+use nom::combinator::{all_consuming, map, opt, recognize, success, value, verify};
+use nom::multi::separated_list1;
 use nom::Parser;
 
 use crate::types::ability::{
@@ -63,6 +66,35 @@ pub(crate) fn parse_vote_block_ir(
     kind: AbilityKind,
     ctx: &ParseContext,
 ) -> Option<VoteIr> {
+    match parse_vote_target_preamble(text) {
+        Some((rest, target)) => parse_vote_block_body_ir(rest, kind, ctx)
+            .map(|vote| vote.with_target_preamble(target).with_source(text)),
+        None => parse_vote_block_body_ir(text, kind, ctx),
+    }
+}
+
+/// CR 115.1 + CR 601.2c: a "Choose target <spell or ability>." sentence ahead
+/// of the vote opener (Split Decision: "Choose target instant or sorcery
+/// spell. Starting with you, each player votes for denial or duplication.").
+/// The target is chosen as the spell is cast, and the vote's outcomes refer
+/// back to it ("counter the spell", "copy the spell"). Returns the text after
+/// the sentence and the target.
+#[inline(never)]
+fn parse_vote_target_preamble(text: &str) -> Option<(&str, TargetFilter)> {
+    tag_no_case::<_, _, OracleError<'_>>("choose target ")
+        .parse(text)
+        .ok()?;
+    let (sentence, rest) = read_sentence(text);
+    // The effect parser owns "Choose target <object>" (stack spells via the
+    // spell-type restriction, abilities via the stack-object disjunction).
+    match super::oracle_effect::parse_effect(sentence) {
+        Effect::TargetOnly { target } => Some((rest, target)),
+        _ => None,
+    }
+}
+
+/// [`parse_vote_block_ir`] over the text from the vote opener on.
+fn parse_vote_block_body_ir(text: &str, kind: AbilityKind, ctx: &ParseContext) -> Option<VoteIr> {
     // Case-insensitive nom tags (`tag_no_case`) match directly against the
     // original-case input, so the entire vote-detection pipeline operates on
     // `text` without an upfront `to_lowercase()` allocation. On the failure
@@ -105,17 +137,20 @@ pub(crate) fn parse_vote_block_ir(
                 return None;
             }
         }
-        _ => {
-            return parse_object_vote_block(
-                i,
-                choice_text,
-                kind,
-                starting_with,
-                voter_scope,
-                visibility,
-            )
-            .map(|vote| vote.with_source(text).with_context(ctx))
-        }
+        _ => match split_named_phrase_choices(choice_text, i) {
+            Some(named) => named,
+            None => {
+                return parse_object_vote_block(
+                    i,
+                    choice_text,
+                    kind,
+                    starting_with,
+                    voter_scope,
+                    visibility,
+                )
+                .map(|vote| vote.with_source(text).with_context(ctx))
+            }
+        },
     };
     // CR 701.38a: Will-of-the-council threshold votes. Shape:
     //   "If <a> gets more votes, <effect-a>. If <b> gets more votes or the
@@ -678,14 +713,17 @@ fn parse_conjoined_suffix_clauses<'a>(
     kind: AbilityKind,
 ) -> Option<(&'a str, Vec<VoteChoiceSlot>)> {
     let (sentence, rest) = read_sentence(input);
-    // Peel the shared subject prefix.
-    let subj_res: nom::IResult<&str, &str, OracleError<'_>> = alt((
+    // Peel the shared subject prefix. With none, the controller performs every
+    // conjunct ("Put a +1/+1 counter on ~ for each strength vote and create a
+    // 1/1 white Soldier creature token for each numbers vote").
+    let subj_res: nom::IResult<&str, Option<&str>, OracleError<'_>> = opt(alt((
         tag_no_case("each opponent "),
         tag_no_case("each other player "),
         tag_no_case("each player "),
-    ))
+    )))
     .parse(sentence);
     let (after_subject, subject) = subj_res.ok()?;
+    let subject = subject.unwrap_or_default();
 
     let mut pairs: Vec<VoteChoiceSlot> = Vec::new();
     let mut remaining = after_subject;
@@ -736,20 +774,37 @@ fn parse_for_each_vote_suffix<'a>(
     choices: &[String],
 ) -> nom::IResult<&'a str, usize, OracleError<'a>> {
     let (i, _) = tag_no_case("for each ").parse(i)?;
-    let (i, choice) =
-        take_while1(|c: char| c.is_alphanumeric() || c == '\'' || c == '-').parse(i)?;
-    let idx = match choices.iter().position(|c| c.eq_ignore_ascii_case(choice)) {
-        Some(idx) => idx,
-        None => {
-            return Err(nom::Err::Error(nom::error::Error::new(
-                i,
-                nom::error::ErrorKind::Verify,
-            )))
-        }
-    };
+    let (i, idx) = parse_choice_name(i, choices)?;
     let (i, _) = tag_no_case(" vote").parse(i)?;
     let (i, _) = opt(tag_no_case("s")).parse(i)?;
     Ok((i, idx))
+}
+
+/// CR 701.38b: One of the vote's named choices at the head of `i`, read whole
+/// and case-insensitively, ending at a word boundary. The longest matching
+/// choice wins, so a multi-word choice ("Redhorn Pass", "Mines of Moria") is
+/// never cut to its first word. Returns the choice's index.
+fn parse_choice_name<'a>(
+    i: &'a str,
+    choices: &[String],
+) -> nom::IResult<&'a str, usize, OracleError<'a>> {
+    let mut best: Option<(usize, &'a str)> = None;
+    for (idx, choice) in choices.iter().enumerate() {
+        let Ok((rest, _)) = tag_no_case::<_, _, OracleError<'a>>(choice.as_str()).parse(i) else {
+            continue;
+        };
+        let at_boundary = rest.chars().next().is_none_or(|c| !c.is_alphanumeric());
+        if at_boundary && best.is_none_or(|(prev, _)| choices[prev].len() < choice.len()) {
+            best = Some((idx, rest));
+        }
+    }
+    match best {
+        Some((idx, rest)) => Ok((rest, idx)),
+        None => Err(nom::Err::Error(nom::error::Error::new(
+            i,
+            nom::error::ErrorKind::Verify,
+        ))),
+    }
 }
 
 /// CR 608.2c: Bind a parsed effect's count slot to
@@ -1096,14 +1151,10 @@ fn parse_for_each_vote_clause<'a>(
         return Some((rest, (choice_lower, effect_text, true)));
     }
 
-    // Fallback: classic "<choice> vote, <effect>" shape.
-    // Read the choice token (case-insensitive); choices are whitespace-free
-    // single words in canonical Council's-dilemma cards.
-    let (choice, after_choice) = read_word(rest_after_for)?;
-    let choice_lower = choice.to_lowercase();
-    if !choices.iter().any(|c| c == &choice_lower) {
-        return None;
-    }
+    // Fallback: classic "<choice> vote, <effect>" shape. The choice is read
+    // whole, so a multi-word choice ("For each Redhorn Pass vote, …") matches.
+    let (after_choice, idx) = parse_choice_name(rest_after_for, choices).ok()?;
+    let choice_lower = choices[idx].clone();
     // Consume " vote, " (singular) — plural "votes" would imply the resolver
     // re-tally pattern that Council's dilemma never uses; reject to keep the
     // detector tight.
@@ -1571,6 +1622,53 @@ fn parse_vote_ref_word(i: &str) -> nom::IResult<&str, &str, OracleError<'_>> {
     let (i, _) = tag_no_case(" vote").parse(i)?;
     let (i, _) = opt(tag_no_case("s")).parse(i)?;
     Ok((i, word))
+}
+
+/// CR 701.38b: Split a list of multi-word named choices ("Redhorn Pass or
+/// Mines of Moria") into lowercase choices. A phrase list is also how an
+/// object vote's candidate pool reads ("an artifact or creature"), so the
+/// list counts as named choices only when the vote body refers to every one of
+/// them as a "<choice> vote" — the per-vote tally that only named choices have.
+fn split_named_phrase_choices(input: &str, body: &str) -> Option<Vec<String>> {
+    let lower = input.trim().to_lowercase();
+    let (_, choices) = all_consuming(separated_list1(choice_separator, choice_phrase))
+        .parse(lower.as_str())
+        .ok()?;
+    if choices.len() < 2 {
+        return None;
+    }
+    let referenced = |choice: &str| {
+        scan_at_word_boundaries(body, |i| {
+            (
+                tag_no_case::<_, _, OracleError<'_>>(choice),
+                tag_no_case(" vote"),
+            )
+                .parse(i)
+        })
+        .is_some()
+    };
+    choices
+        .iter()
+        .all(|choice| referenced(choice))
+        .then(|| choices.iter().map(|choice| choice.to_string()).collect())
+}
+
+/// A named choice: words joined by single spaces, none of them "or".
+fn choice_phrase(i: &str) -> OracleResult<'_, &str> {
+    recognize(separated_list1(tag(" "), choice_word)).parse(i)
+}
+
+fn choice_word(i: &str) -> OracleResult<'_, &str> {
+    verify(
+        take_while1(|c: char| c.is_alphanumeric() || c == '\'' || c == '-'),
+        |w: &str| w != "or",
+    )
+    .parse(i)
+}
+
+/// The separators of a choice list: "a or b", "a, b, or c", "a, b".
+fn choice_separator(i: &str) -> OracleResult<'_, &str> {
+    alt((tag(", or "), tag(" or "), tag(", "))).parse(i)
 }
 
 /// Split a list like "evidence or bribery" or "guards, hounds, or dragons"
@@ -2976,6 +3074,117 @@ mod tests {
                 assert!(matches!(subject, VoteSubject::Objects { .. }));
             }
             other => panic!("expected Vote, got {other:?}"),
+        }
+    }
+
+    /// CR 701.38a + CR 608.2c: a conjoined dual suffix with no subject is
+    /// performed by the controller ("Put a +1/+1 counter on ~ for each strength
+    /// vote and create a 1/1 white Soldier creature token for each numbers
+    /// vote"): each conjunct fills its own choice slot, unscoped, with the
+    /// choice's vote count.
+    #[test]
+    fn subjectless_conjoined_suffix_is_controller_performed() {
+        let text = "Starting with you, each player votes for a or b. \
+                    Draw a card for each a vote and gain 1 life for each b vote.";
+        let def = parse_vote_block(text, AbilityKind::Spell).expect("subject-less suffix parses");
+        let Effect::Vote {
+            per_choice_effect, ..
+        } = &*def.effect
+        else {
+            panic!("expected Vote, got {:?}", def.effect);
+        };
+        assert_eq!(per_choice_effect.len(), 2);
+        for (index, slot) in per_choice_effect.iter().enumerate() {
+            assert_eq!(
+                slot.player_scope, None,
+                "slot {index} is controller-performed"
+            );
+            assert_eq!(
+                slot.effect.count_expr(),
+                Some(&QuantityExpr::Ref {
+                    qty: QuantityRef::VoteCount {
+                        choice_index: index as u32
+                    }
+                })
+            );
+        }
+        assert!(matches!(&*per_choice_effect[0].effect, Effect::Draw { .. }));
+        assert!(matches!(
+            &*per_choice_effect[1].effect,
+            Effect::GainLife { .. }
+        ));
+    }
+
+    /// CR 115.1 + CR 601.2c + CR 701.38a: a "Choose target <spell>." sentence
+    /// ahead of the opener becomes a `TargetOnly` root the vote hangs from, so
+    /// "counter the spell" resolves against that target. Without the vote
+    /// opener after it, the preamble is not a vote.
+    #[test]
+    fn target_preamble_roots_the_vote() {
+        let text = "Choose target instant or sorcery spell. Starting with you, each player \
+                    votes for denial or duplication. If denial gets more votes, counter the \
+                    spell. If duplication gets more votes or the vote is tied, draw a card.";
+        let def = parse_vote_block(text, AbilityKind::Spell).expect("preamble vote parses");
+        let Effect::TargetOnly { target } = &*def.effect else {
+            panic!("expected TargetOnly root, got {:?}", def.effect);
+        };
+        assert!(!matches!(target, TargetFilter::Any), "a typed stack target");
+        let vote = def
+            .sub_ability
+            .as_deref()
+            .expect("the vote hangs from the target");
+        let Effect::Vote {
+            per_choice_effect, ..
+        } = &*vote.effect
+        else {
+            panic!("expected Vote, got {:?}", vote.effect);
+        };
+        assert!(matches!(
+            &*per_choice_effect[0].effect,
+            Effect::Counter {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ));
+        assert!(parse_vote_block(
+            "Choose target instant or sorcery spell. Draw a card.",
+            AbilityKind::Spell
+        )
+        .is_none());
+    }
+
+    /// CR 701.38b: a named choice is read whole, so multi-word choices fill
+    /// their own slots, in both the leading "For each <choice> vote, …" form and
+    /// the trailing "… for each <choice> vote" form, and the longer of two
+    /// choices sharing a first word wins.
+    #[test]
+    fn multi_word_choices_are_read_whole() {
+        let leading = "Starting with you, each player votes for Red Pass or Red Pass Ford. \
+                       For each Red Pass vote, draw a card. For each Red Pass Ford vote, gain 1 life.";
+        let trailing = "Starting with you, each player votes for Red Pass or Red Pass Ford. \
+                        Draw a card for each Red Pass vote and gain 1 life for each Red Pass Ford vote.";
+        for text in [leading, trailing] {
+            let def = parse_vote_block(text, AbilityKind::Spell).expect(text);
+            let Effect::Vote {
+                choices,
+                per_choice_effect,
+                ..
+            } = &*def.effect
+            else {
+                panic!("expected Vote, got {:?}", def.effect);
+            };
+            assert_eq!(
+                choices,
+                &["red pass".to_string(), "red pass ford".to_string()]
+            );
+            assert!(
+                matches!(&*per_choice_effect[0].effect, Effect::Draw { .. }),
+                "{text}"
+            );
+            assert!(
+                matches!(&*per_choice_effect[1].effect, Effect::GainLife { .. }),
+                "{text}"
+            );
         }
     }
 }

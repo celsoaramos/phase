@@ -5050,7 +5050,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
             }
         }
-        Effect::ReduceNextSpellCost { amount, spell_filter } => {
+        Effect::ReduceNextSpellCost { amount, spell_filter, .. } => {
             d.push(("amount".into(), fmt_quantity(amount)));
             if let Some(spell_filter) = spell_filter {
                 d.push(("spell filter".into(), fmt_target(spell_filter)));

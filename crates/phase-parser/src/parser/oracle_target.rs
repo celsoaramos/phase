@@ -11531,6 +11531,26 @@ pub(crate) fn parse_cost_paid_object_reference<'a>(
                 ),
             ),
             |i| parse_exile_cost_paid_object(i, ctx),
+            // CR 601.2h + CR 608.2k: "the creature tapped to pay this spell's
+            // additional cost" (Swallow Whole) names the permanent tapped as
+            // part of the cost — the single object the tap-cost payment
+            // records as the cost-paid referent.
+            value(
+                (),
+                (
+                    tag("the "),
+                    parse_cost_paid_object_noun,
+                    tag(" tapped to pay "),
+                    alt((
+                        tag("this spell's "),
+                        tag("this spell’s "),
+                        tag("this ability's "),
+                        tag("this ability’s "),
+                    )),
+                    opt(tag("additional ")),
+                    tag("cost"),
+                ),
+            ),
             // CR 701.68c: "the blighted creature" is the object chosen when blighting.
             // A possessive ("the blighted creature's controller") names something else.
             value(
@@ -21703,6 +21723,20 @@ mod tests {
         let (filter, rest) = parse_target("the sacrificed creature");
         assert_eq!(filter, TargetFilter::CostPaidObject);
         assert!(rest.is_empty(), "remainder: {rest:?}");
+    }
+
+    #[test]
+    fn the_creature_tapped_to_pay_the_cost_is_the_cost_paid_object() {
+        // CR 601.2h + CR 608.2k: Swallow Whole's "the creature tapped to pay
+        // this spell's additional cost" names the tapped cost payment.
+        for text in [
+            "the creature tapped to pay this spell's additional cost",
+            "the creature tapped to pay this ability's cost",
+        ] {
+            let (filter, rest) = parse_target(text);
+            assert_eq!(filter, TargetFilter::CostPaidObject, "{text}");
+            assert!(rest.is_empty(), "{text}: remainder {rest:?}");
+        }
     }
 
     #[test]

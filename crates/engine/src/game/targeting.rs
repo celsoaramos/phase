@@ -4511,6 +4511,10 @@ pub fn extract_player_from_event(
         GameEvent::Milled { player_id, .. } => Some(*player_id),
         GameEvent::LandPlayed { player_id, .. } => Some(*player_id),
         GameEvent::SpellCast { controller, .. } => Some(*controller),
+        // CR 707.10: a copy of a spell is controlled by the player under whose
+        // control it was put on the stack — the player who copied it ("…or
+        // copies a spell, ~ deals 2 damage to them": Curse of Shaken Faith).
+        GameEvent::SpellCopied { controller, .. } => Some(*controller),
         // CR 602.2a: "Its controller is the player who activated the ability."
         // For "Whenever a player activates an ability, … deals 1 damage to that
         // player" triggers (Burning-Tree Shaman, Flamescroll Celebrant),

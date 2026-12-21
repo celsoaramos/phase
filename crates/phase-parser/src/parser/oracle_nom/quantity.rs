@@ -6681,6 +6681,7 @@ fn parse_event_context_refs(input: &str) -> OracleResult<'_, QuantityRef> {
             },
             tag("that creature's toughness"),
         ),
+        parse_that_noncreature_permanent_pt_ref,
         // CR 608.2k + CR 700.4: of-genitive form of the dies-trigger referent's
         // P/T ("the power of the creature that died" — Death's Presence). The
         // property axis is composed from the object phrase rather than enumerated
@@ -6810,6 +6811,37 @@ fn parse_died_creature_property_ref(input: &str) -> OracleResult<'_, QuantityRef
     let (rest, _) = tag(" of the creature that died").parse(rest)?;
     let (rest, _) = opt(tag(" this turn")).parse(rest)?;
     Ok((rest, qty))
+}
+
+/// CR 608.2c + CR 115.1: "that land's power" / "that permanent's toughness" —
+/// the permanent an earlier instruction of the same spell targeted (Earthshape:
+/// "Earthbend 3. Then each creature you control with power less than or equal
+/// to that land's power …"). The object is the resolving ability's target, the
+/// same `ObjectScope::Target` the possessive table binds "that permanent's" to.
+fn parse_that_noncreature_permanent_pt_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    preceded(
+        (
+            tag("that "),
+            alt((tag("land"), tag("permanent"))),
+            tag("'s "),
+        ),
+        alt((
+            value(
+                QuantityRef::Power {
+                    scope: ObjectScope::Target,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                },
+                tag("power"),
+            ),
+            value(
+                QuantityRef::Toughness {
+                    scope: ObjectScope::Target,
+                },
+                tag("toughness"),
+            ),
+        )),
+    )
+    .parse(input)
 }
 
 /// The reference callers keep their existing target-phrase boundaries.
@@ -15577,6 +15609,31 @@ mod tests {
             }
         );
         assert_eq!(rest, "");
+    }
+
+    /// CR 608.2c + CR 115.1: "that land's power" (Earthshape) and "that
+    /// permanent's toughness" read the earlier instruction's target.
+    #[test]
+    fn test_parse_that_land_power_reads_the_target() {
+        assert_eq!(
+            parse_quantity_ref("that land's power"),
+            Ok((
+                "",
+                QuantityRef::Power {
+                    scope: ObjectScope::Target,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                }
+            ))
+        );
+        assert_eq!(
+            parse_quantity_ref("that permanent's toughness"),
+            Ok((
+                "",
+                QuantityRef::Toughness {
+                    scope: ObjectScope::Target,
+                }
+            ))
+        );
     }
 
     /// CR 117.1 + CR 202.3: Burnt Offering / Metamorphosis — additional

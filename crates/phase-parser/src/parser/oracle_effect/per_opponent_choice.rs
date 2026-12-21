@@ -1451,7 +1451,7 @@ mod revealed_choice_tests {
         assert!(!is_controller_library_reveal(&dig(Some(
             ChooseFromZoneConstraint::TotalManaValue {
                 comparator: Comparator::LE,
-                value: 4,
+                value: Box::new(QuantityExpr::Fixed { value: 4 }),
             }
         ))));
     }

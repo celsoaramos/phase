@@ -445,6 +445,23 @@ pub(crate) fn parse_quantity_ref_with_context(
                 ));
             }
         }
+        // CR 608.2c + CR 701.8a: "the total mana value of permanents destroyed
+        // this way" (Convert to Slime) aggregates over the chain tracked set,
+        // narrowed to the members the named keyword action produced.
+        if let Some((filter, cause)) = parse_destroyed_or_sacrificed_this_way_filter(rest) {
+            return Some(QuantityRef::PropertyAggregate(
+                crate::types::ability::PropertyAggregate::new(
+                    func,
+                    prop,
+                    crate::types::ability::CardTypeSetSource::TrackedSet {
+                        set: TrackedAnaphorSource::ChainSet,
+                        caused_by: Some(cause),
+                        filter,
+                    },
+                )
+                .expect("statically valid property aggregate"),
+            ));
+        }
         // CR 608.2c + CR 603.2c + CR 603.10a: batched-dies-trigger anaphor. In a
         // batched "whenever one or more creatures … die" trigger, "those
         // creatures" references the triggering event batch (its dying subjects),
@@ -7750,6 +7767,35 @@ mod tests {
         // The "the exiled cards" anaphor variant maps to the same set.
         let qty2 = parse_cda_quantity("the total mana value of the exiled cards").unwrap();
         assert!(is_chain_mana_sum(&qty2), "unexpected quantity: {qty2:?}");
+    }
+
+    #[test]
+    fn total_mana_value_of_permanents_destroyed_this_way_reads_the_destroyed_set() {
+        // CR 608.2c + CR 701.8a: Convert to Slime's "the total mana value of
+        // permanents destroyed this way" sums over the chain tracked set,
+        // narrowed to the permanents the destroy instructions moved.
+        let qty =
+            parse_cda_quantity("the total mana value of permanents destroyed this way").unwrap();
+        let QuantityExpr::Ref {
+            qty: QuantityRef::PropertyAggregate(aggregate),
+        } = &qty
+        else {
+            panic!("unexpected quantity: {qty:?}");
+        };
+        assert_eq!(aggregate.function(), AggregateFunction::Sum);
+        assert_eq!(aggregate.property(), ObjectProperty::ManaValue);
+        assert!(
+            matches!(
+                aggregate.source(),
+                CardTypeSetSource::TrackedSet {
+                    set: TrackedAnaphorSource::ChainSet,
+                    caused_by: Some(ThisWayCause::Destroyed),
+                    filter: Some(_),
+                }
+            ),
+            "unexpected source: {:?}",
+            aggregate.source()
+        );
     }
 
     #[test]

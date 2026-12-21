@@ -51,6 +51,7 @@ fn filtered_reduction_discounts_only_the_first_matching_cast() {
             player: P0,
             amount: 1,
             spell_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
+            window: Default::default(),
         });
 
     // Cast 1: {2} - {1} = {1} spent, and the reduction is consumed.

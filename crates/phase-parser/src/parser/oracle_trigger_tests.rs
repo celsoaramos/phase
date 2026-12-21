@@ -18426,6 +18426,14 @@ fn other_than_first_classifier_preserves_not_candidate_and_rejected_states() {
         parse_other_than_first_spell_trigger(
             "enchanted player casts a spell other than the first spell they cast each turn or copies a spell"
         ),
+        OtherThanFirstSpellParse::Accepted(_)
+    ));
+    // A qualified cast branch cannot share one `valid_card` with the bare copy
+    // branch, so it stays rejected.
+    assert!(matches!(
+        parse_other_than_first_spell_trigger(
+            "enchanted player casts an instant spell other than the first instant spell they cast each turn or copies a spell"
+        ),
         OtherThanFirstSpellParse::Rejected
     ));
 }
@@ -18483,15 +18491,34 @@ fn trigger_other_than_first_supports_you_and_any_player_actors() {
     );
 }
 
+/// CR 603.2 + CR 707.10: Curse of Shaken Faith's "casts a spell other than the
+/// first spell they cast each turn or copies a spell" is a cast-or-copy trigger
+/// on the enchanted player; the ordinal narrows only the cast branch (a copy
+/// isn't cast).
 #[test]
-fn trigger_nonfirst_curse_with_or_copies_tail_fails_closed() {
+fn trigger_nonfirst_curse_with_or_copies_tail_is_cast_or_copy() {
     let def = parse_trigger_line(
         "Whenever enchanted player casts a spell other than the first spell they cast each turn or copies a spell, Curse of Shaken Faith deals 2 damage to that player.",
         "Curse of Shaken Faith",
     );
-    assert!(
-        matches!(def.mode, TriggerMode::Unknown(_)),
-        "a marker-present unsupported disjunction must not become SpellCast: {def:?}"
+    assert_eq!(def.mode, TriggerMode::SpellCastOrCopy);
+    assert_eq!(def.valid_target, Some(TargetFilter::AttachedTo));
+    // CR 120.1a: "deals 2 damage to them" names the caster, not the spell.
+    assert!(matches!(
+        &*def.execute.as_deref().expect("damage body").effect,
+        Effect::DealDamage {
+            target: TargetFilter::TriggeringPlayer,
+            ..
+        }
+    ));
+    assert_eq!(def.valid_card, None);
+    assert_eq!(
+        def.constraint,
+        Some(TriggerConstraint::NthSpellThisTurn {
+            n: 1,
+            comparator: Comparator::GT,
+            filter: None,
+        })
     );
 }
 
@@ -27894,7 +27921,8 @@ fn gideon_the_oathless_full_oracle_shape() {
 // whose text the grammar cannot fully read must fail closed — no Ward keyword
 // and an honest Unimplemented marker — never a free Ward {0} or a plain
 // one-card discard. Full pipeline, with the MTGJSON "Ward" keyword that
-// production passes (Titania, Rugged Rumbler: "Ward—Discard a card or pay {2}.").
+// production passes. CR 118.12a: Titania, Rugged Rumbler's "Ward—Discard a card
+// or pay {2}." is an alternative cost whose legs are both read, so it is modeled.
 #[test]
 fn unmodeled_ward_discard_line_fails_closed_through_parse_oracle_text() {
     use crate::types::keywords::WardCost;
@@ -27941,12 +27969,33 @@ fn unmodeled_ward_discard_line_fails_closed_through_parse_oracle_text() {
     );
     assert_eq!(
         ward_keywords(&titania),
+        vec![Keyword::Ward(WardCost::OneOf(vec![
+            WardCost::Discard {
+                count: 1,
+                filter: None,
+                selection: crate::types::ability::CardSelectionMode::Chosen,
+            },
+            WardCost::Mana(crate::types::mana::ManaCost::generic(2)),
+        ]))],
+        "the alternative ward cost is extracted: {titania:?}"
+    );
+    assert!(!titania.abilities.iter().any(has_unimplemented));
+
+    let unmodeled = parse_oracle_text(
+        "Ward—Discard a creature card at random.",
+        "Test Warded Creature",
+        &mtgjson_keywords,
+        &creature,
+        &[],
+    );
+    assert_eq!(
+        ward_keywords(&unmodeled),
         Vec::<Keyword>::new(),
-        "an unmodeled ward discard yields no Ward keyword: {titania:?}"
+        "an unmodeled ward discard yields no Ward keyword: {unmodeled:?}"
     );
     assert!(
-        titania.abilities.iter().any(has_unimplemented),
-        "the unmodeled ward line stays an honest Unimplemented: {titania:?}"
+        unmodeled.abilities.iter().any(has_unimplemented),
+        "the unmodeled ward line stays an honest Unimplemented: {unmodeled:?}"
     );
 }
 
@@ -52682,6 +52731,91 @@ fn wrathful_triggers_parse_subtype_exclusion_and_damage_source() {
             parsed.parse_warnings
         );
     }
+}
+
+/// CR 608.2c: "If that player can't, they discard a card, they lose 2 life, …,
+/// then you sacrifice this enchantment" (Doom Foretold) reads its "this way"
+/// gate once, on the first gated clause. The later clauses of the list are that
+/// clause's resolution steps and carry no copy of the gate: a copy would re-read
+/// the discard's zone change and skip the rest of the list.
+#[test]
+fn this_way_gate_heading_a_list_is_read_once() {
+    let parsed = parse_oracle_text(
+        "At the beginning of each player's upkeep, that player sacrifices a nonland, nontoken permanent of their choice. If that player can't, they discard a card, they lose 2 life, you draw a card, you gain 2 life, you create a 2/2 white Knight creature token with vigilance, then you sacrifice this enchantment.",
+        "Doom Foretold",
+        &[],
+        &["Enchantment".into()],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("upkeep body");
+    let discard = execute.sub_ability.as_deref().expect("gated discard");
+    assert!(matches!(&*discard.effect, Effect::Discard { .. }));
+    assert!(matches!(
+        discard.condition,
+        Some(AbilityCondition::Not { ref condition })
+            if matches!(**condition, AbilityCondition::ZoneChangedThisWay { .. })
+    ));
+    let mut steps = 0;
+    let mut node = discard.sub_ability.as_deref();
+    while let Some(step) = node {
+        assert_eq!(step.sub_link, SubAbilityLink::ContinuationStep);
+        assert_eq!(step.condition, None, "{:?} repeats the gate", step.effect);
+        steps += 1;
+        node = step.sub_ability.as_deref();
+    }
+    assert_eq!(steps, 5, "lose life, draw, gain life, Knight, sacrifice");
+}
+
+/// CR 303.4b + CR 608.2c: in an Aura's "upkeep of enchanted creature's
+/// controller" trigger whose head reveals a library card, "destroy that
+/// creature" and "it gets +3/+3" name the enchanted creature (Paroxysm), while
+/// a head that acts on "that creature" itself keeps its `ParentTarget`
+/// (Slow Motion).
+#[test]
+fn aura_upkeep_host_anaphor_after_a_reveal_binds_the_enchanted_creature() {
+    let parsed = parse_oracle_text(
+        "Enchant creature\nAt the beginning of the upkeep of enchanted creature's controller, that player reveals the top card of their library. If that card is a land card, destroy that creature. Otherwise, it gets +3/+3 until end of turn.",
+        "Paroxysm",
+        &[],
+        &["Enchantment".into()],
+        &["Aura".into()],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("upkeep body");
+    let destroy = execute.sub_ability.as_deref().expect("destroy branch");
+    assert!(matches!(
+        &*destroy.effect,
+        Effect::Destroy {
+            target: TargetFilter::AttachedTo,
+            ..
+        }
+    ));
+    let pump = destroy.else_ability.as_deref().expect("otherwise branch");
+    assert!(matches!(
+        &*pump.effect,
+        Effect::Pump {
+            target: TargetFilter::AttachedTo,
+            ..
+        }
+    ));
+
+    let slow_motion = parse_oracle_text(
+        "Enchant creature\nAt the beginning of the upkeep of enchanted creature's controller, that player sacrifices that creature unless they pay {2}.",
+        "Slow Motion",
+        &[],
+        &["Enchantment".into()],
+        &["Aura".into()],
+    );
+    let head = slow_motion.triggers[0]
+        .execute
+        .as_deref()
+        .expect("upkeep body");
+    assert!(matches!(
+        &*head.effect,
+        Effect::Sacrifice {
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
 }
 
 #[test]

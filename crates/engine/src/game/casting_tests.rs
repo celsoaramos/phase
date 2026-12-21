@@ -14599,6 +14599,7 @@ fn x_cost_accounts_for_pending_cost_reduction_in_max() {
             player: PlayerId(0),
             amount: 1,
             spell_filter: None,
+            window: Default::default(),
         });
 
     apply_as_current(
@@ -14898,6 +14899,7 @@ fn x_cost_strive_surcharge_and_reduction_both_applied_in_concrete_cost() {
             player: PlayerId(0),
             amount: 1,
             spell_filter: None,
+            window: Default::default(),
         });
 
     // Two targets chosen (CR 601.2c), so Strive adds {2} once.
@@ -14992,6 +14994,7 @@ fn x_cost_strive_reduction_then_floor_ordering() {
             player: PlayerId(0),
             amount: 2,
             spell_filter: None,
+            window: Default::default(),
         });
 
     let ability = ResolvedAbility::new(
@@ -32414,6 +32417,7 @@ fn consume_filtered_pending_cost_reduction_removes_the_matching_entry() {
             player: PlayerId(0),
             amount: 2,
             spell_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
+            window: Default::default(),
         });
     consume_pending_spell_cost_reduction(&mut state, PlayerId(0), spell);
     assert!(
@@ -32429,6 +32433,7 @@ fn consume_filtered_pending_cost_reduction_removes_the_matching_entry() {
             player: PlayerId(0),
             amount: 1,
             spell_filter: None,
+            window: Default::default(),
         });
     consume_pending_spell_cost_reduction(&mut state, PlayerId(0), spell);
     assert!(
@@ -32444,6 +32449,7 @@ fn consume_filtered_pending_cost_reduction_removes_the_matching_entry() {
             player: PlayerId(1),
             amount: 2,
             spell_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
+            window: Default::default(),
         });
     consume_pending_spell_cost_reduction(&mut state, PlayerId(0), spell);
     assert_eq!(

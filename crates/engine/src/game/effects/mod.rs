@@ -14002,7 +14002,7 @@ fn ward_cost_reads_filter_population(
         WardCost::Discard { filter, .. } => filter
             .as_ref()
             .is_some_and(|f| filter::filter_operands_contain(f, leaf)),
-        WardCost::Compound(costs) => costs
+        WardCost::Compound(costs) | WardCost::OneOf(costs) => costs
             .iter()
             .any(|cost| ward_cost_reads_filter_population(cost, leaf)),
         WardCost::Mana(_)
@@ -23631,6 +23631,11 @@ fn optional_instruction_is_infeasible(
         // "When you do" rider still fires (Cornered Crook with only a Treasure
         // token Quark bars). Suppress the prompt so it resolves as the no-op.
         Effect::Sacrifice { .. } => sacrifice::optional_sacrifice_is_infeasible(state, ability),
+        // CR 608.2d + CR 701.20a: "you may reveal a <filter> card from your
+        // hand" with no matching card is an impossible option.
+        Effect::RevealHand { .. } => {
+            reveal_hand::optional_reveal_from_hand_is_infeasible(state, ability)
+        }
         // CR 608.2d + CR 122.1: an optional exact counter-removal selection
         // cannot be accepted unless every required permanent is selectable.
         Effect::ChooseObjectsIntoTrackedSet { .. } => {
@@ -40448,6 +40453,7 @@ fn resolve_reduce_next_spell_cost(
     let Effect::ReduceNextSpellCost {
         amount,
         spell_filter,
+        window,
     } = &ability.effect
     else {
         return Err(crate::types::ability::EffectError::MissingParam(
@@ -40463,6 +40469,7 @@ fn resolve_reduce_next_spell_cost(
                 player: ability.controller,
                 amount,
                 spell_filter: spell_filter.clone(),
+                window: *window,
             },
         );
     }
@@ -78991,12 +78998,10 @@ mod tests {
     /// CR 109.5 + CR 608.2c: the search guard is the PRINTED controller's guard inside a scoped
     /// iteration.
     ///
-    /// SYNTHETIC row: no printed card parses to this shape today — Travel Through Caradhras's
-    /// "vote for Redhorn Pass or Mines of Moria" head is `Effect::Unimplemented`, so its
-    /// per-ballot body never reaches the parser. The row pins the shape the vote driver WOULD
-    /// produce (`scoped_player = Some(voter)`, `original_controller = Some(controller)`) and
-    /// the two readings it must distinguish: the controller's own search is true, the voter's
-    /// search alone is false.
+    /// The shape Travel Through Caradhras's Redhorn Pass ballots take: the vote driver binds
+    /// `scoped_player = Some(voter)` and `original_controller = Some(controller)`. The row pins
+    /// the two readings the guard must distinguish: the controller's own search is true, the
+    /// voter's search alone is false.
     #[test]
     fn search_guard_reads_the_printed_controller_inside_a_scoped_iteration() {
         use crate::types::events::PlayerActionKind;

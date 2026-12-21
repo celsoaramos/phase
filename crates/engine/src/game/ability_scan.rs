@@ -2190,6 +2190,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::ReduceNextSpellCost {
             spell_filter,
             amount,
+            window: _,
         } => {
             let mut acc = scan_quantity_expr(amount, mode);
             if let Some(x) = spell_filter {
@@ -8627,7 +8628,7 @@ fn scan_ward_cost(cost: &WardCost, mode: ScanMode) -> Axes<'_> {
         | WardCost::Sacrifice { count: _, filter } => {
             scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode)
         }
-        WardCost::Compound(costs) => costs
+        WardCost::Compound(costs) | WardCost::OneOf(costs) => costs
             .iter()
             .fold(Axes::NONE, |acc, cost| acc.or(scan_ward_cost(cost, mode))),
         WardCost::ManaDynamic { quantity } => scan_quantity_expr(quantity, mode),

@@ -70,7 +70,8 @@ use super::lower::{
     parse_controlled_by_same_player_target_constraint, parse_distinct_category_target_constraint,
     parse_same_zone_owner_target_constraint, parse_total_target_constraint,
     patch_choose_from_zone_counter_continuation_target, patch_population_head_tap_anaphor,
-    patch_self_ref_head_tap_anaphor, rebind_revealed_card_type_pronoun_to_moved_object,
+    patch_self_ref_head_tap_anaphor, read_this_way_list_gate_once,
+    rebind_revealed_card_type_pronoun_to_moved_object,
     rebind_zone_changed_this_way_pronoun_to_moved_object, relink_gated_token_referent_consumers,
     relink_gated_tracked_set_consumers, resolve_populated_token_anaphors,
     resolve_populated_unsuspect_anaphors, resolve_those_tokens_anaphors,
@@ -5897,6 +5898,10 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2c + CR 120.1: "<target creature> deals damage … Then sacrifice it"
     // sacrifices the subject (slot 0), not the damage recipient (Burn Together).
     rewrite_target_subject_damage_sacrifice_anaphor(&mut result);
+    // CR 608.2c: a "this way" gate heading a coordinated list is read once
+    // (Doom Foretold's "If that player can't, they discard …, then you
+    // sacrifice …"), not re-read after the first gated clause moves a card.
+    read_this_way_list_gate_once(&mut result);
     // CR 608.2c + CR 608.2b: resolve a chained tap/untap anaphor against a
     // SelfRef-subject head (The Incredible Hulk's "untap him") — rewrite its
     // ParentTarget to SelfRef so it binds the source, while a real/optional

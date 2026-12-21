@@ -120,7 +120,11 @@ pub fn resolve(
                 up_to: obligation.is_may(),
                 // CR 707.12a + CR 202.3: "with total mana value N or less" bounds
                 // the chosen SET of copies (Uldaros Theorix).
-                constraint: constraint.clone(),
+                constraint: super::choose_from_zone::fix_choice_constraint_bound(
+                    state,
+                    ability,
+                    constraint.as_ref(),
+                ),
                 source_id: ability.source_id,
                 reciprocal_role: None,
             };

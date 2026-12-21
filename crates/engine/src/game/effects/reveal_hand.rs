@@ -462,6 +462,39 @@ pub(crate) fn reveal_selected_hand_cards(
     });
 }
 
+/// CR 608.2d + CR 701.20a: "you may reveal a <filter> card from your hand"
+/// can't be chosen when no card in the controller's hand matches — accepting
+/// would reveal nothing and still satisfy an "if you do" gate (Dragon's
+/// Disciple). An any-number reveal is excluded: there the empty selection is
+/// itself a legal answer.
+pub(crate) fn optional_reveal_from_hand_is_infeasible(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> bool {
+    let Effect::RevealHand {
+        card_filter,
+        target: TargetFilter::Controller,
+        reveal: true,
+        cardinality,
+        ..
+    } = &ability.effect
+    else {
+        return false;
+    };
+    if matches!(card_filter, TargetFilter::Any | TargetFilter::None)
+        || *cardinality == ObjectSelectionCardinality::AnyNumber
+    {
+        return false;
+    }
+    let hand = state
+        .players
+        .iter()
+        .find(|p| p.id == ability.controller)
+        .map(|p| p.hand.iter().copied().collect())
+        .unwrap_or_default();
+    matching_hand_cards(state, ability, hand, card_filter).is_empty()
+}
+
 /// CR 107.3a + CR 601.2b: the hand cards a reveal's card choice may select,
 /// evaluated in the resolving ability's context (dynamic thresholds).
 fn matching_hand_cards(

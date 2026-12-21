@@ -52,8 +52,8 @@ use super::events::{
 };
 use super::format::{FormatConfig, GameFormat, SeatStartingLife, ZoneScope};
 pub use super::game_state_kinds::{
-    CastingVariant, DayNight, DistributionUnit, NextSpellModifier, RetargetScope, SneakPlacement,
-    TargetSelectionConstraint,
+    CastingVariant, DayNight, DistributionUnit, NextSpellModifier, NextSpellWindow, RetargetScope,
+    SneakPlacement, TargetSelectionConstraint,
 };
 use super::identifiers::{
     CardId, DamageDeliveryOwnerId, DelayedInstallIdentity, DelayedTriggerOrigin, EpicEffectId,
@@ -2322,6 +2322,10 @@ pub struct PendingSpellCostReduction {
     /// Optional filter for which spells this applies to (None = any spell).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spell_filter: Option<TargetFilter>,
+    /// CR 611.2a: whether an unused reduction ends with the turn or waits
+    /// for its spell.
+    #[serde(default, skip_serializing_if = "NextSpellWindow::is_this_turn")]
+    pub window: NextSpellWindow,
 }
 
 /// CR 601.2f: Describes a one-shot modification applied to the next qualifying spell a player
@@ -9141,6 +9145,25 @@ pub struct PendingVoteBallotIteration {
     /// for in-flight states serialized before this field existed.
     #[serde(default)]
     pub chain_root_targets: Vec<super::ability::TargetRef>,
+    /// CR 701.38a + CR 608.2c: the per-choice outcomes after this one that the
+    /// tally still owes, in choice order. A ballot that parks a player's choice
+    /// ("For each Redhorn Pass vote, search your library …") must not drop the
+    /// later choices' outcomes ("For each Mines of Moria vote, return a card
+    /// …"). `#[serde(default)]` for in-flight states serialized before this
+    /// field existed.
+    #[serde(default)]
+    pub later_choices: Vec<PendingVoteChoice>,
+}
+
+/// CR 701.38a + CR 608.2c: one per-choice outcome of a "For each <choice>
+/// vote, <effect>" tally that has yet to resolve: the choice's body and the
+/// voter of each ballot cast for it, in ballot order.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PendingVoteChoice {
+    /// The choice's per-choice body.
+    pub template: Box<AbilityDefinition>,
+    /// The voter of each ballot cast for this choice.
+    pub voters: Vec<PlayerId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

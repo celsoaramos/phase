@@ -79,7 +79,12 @@ pub fn resolve(
                 *source,
                 enter_with_counters.clone(),
                 second_keep.clone(),
-                constraint.clone(),
+                // CR 608.2h: a game-state budget is fixed as the keep is offered.
+                super::choose_from_zone::fix_choice_constraint_bound(
+                    state,
+                    ability,
+                    constraint.as_ref(),
+                ),
             )
         }
         _ => (
@@ -875,7 +880,7 @@ pub(crate) mod constrained_dig_fixture {
     pub(crate) fn budget_le_4() -> ChooseFromZoneConstraint {
         ChooseFromZoneConstraint::TotalManaValue {
             comparator: Comparator::LE,
-            value: 4,
+            value: Box::new(QuantityExpr::Fixed { value: 4 }),
         }
     }
 

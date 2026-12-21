@@ -16,6 +16,7 @@ use nom::{Offset, Parser};
 
 use super::oracle_classifier::has_enters_with_counter_tokens;
 use super::oracle_effect::become_copy_except::parse_except_clause;
+use super::oracle_effect::conditions::static_condition_to_ability_condition;
 use super::oracle_effect::lower::{
     apply_where_x_quantity_expression, parse_where_x_quantity_core, WhereXBinding,
 };
@@ -1795,7 +1796,7 @@ fn parse_as_enters_sacrifice_for_counters(
 }
 
 /// CR 614.1c + CR 614.12a + CR 608.2c: "As ~ enters, you may <action>. If you
-/// do, it enters with N <kind> counters on it." — an optional one-shot action
+/// do [or if <condition>], it enters with N <kind> counters on it." — an optional one-shot action
 /// performed as the permanent enters, whose performance (not its count) adds a
 /// fixed number of counters (Ulamog's Despoiler: "put two cards your opponents
 /// own from exile into their owners' graveyards"; "discard a card",
@@ -1825,11 +1826,30 @@ fn parse_as_enters_optional_action_for_counters(
     )
         .parse(norm_lower)
         .ok()?;
-    let (_, (action_text, continuation)) =
-        nom_primitives::split_once_on(rest, ". if you do, ").ok()?;
+    let (_, (action_text, after_if_you_do)) =
+        nom_primitives::split_once_on(rest, ". if you do").ok()?;
     tag::<_, _, OracleError<'_>>("you may ")
         .parse(action_text)
         .ok()?;
+    // CR 608.2c: "If you do or if <condition>, …" (Dragon's Disciple: "If you
+    // do or if you control a Dragon") widens the performance gate to a
+    // disjunction with a game-state condition.
+    let (continuation, alternative) = alt((
+        value(None, tag::<_, _, OracleError<'_>>(", ")),
+        map(delimited(tag(" or if "), take_until(", "), tag(", ")), Some),
+    ))
+    .parse(after_if_you_do)
+    .ok()?;
+    let alternative = match alternative {
+        Some(text) => {
+            let (_, condition) = all_consuming(parse_inner_condition).parse(text).ok()?;
+            Some(static_condition_to_ability_condition(
+                &condition,
+                &mut ParseContext::default(),
+            )?)
+        }
+        None => None,
+    };
 
     // The counter sentence: a fixed count of one counter kind on this object.
     let (_, (count, counter_type)) = all_consuming(delimited(
@@ -1898,8 +1918,14 @@ fn parse_as_enters_optional_action_for_counters(
             target: TargetFilter::SelfRef,
         },
     );
-    counters.condition = Some(AbilityCondition::EffectOutcome {
+    let performed = AbilityCondition::EffectOutcome {
         signal: crate::types::ability::EffectOutcomeSignal::OptionalEffectPerformed,
+    };
+    counters.condition = Some(match alternative {
+        Some(condition) => AbilityCondition::Or {
+            conditions: vec![performed, condition],
+        },
+        None => performed,
     });
     counters.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
 

@@ -14318,6 +14318,35 @@ fn static_indestructible_as_long_as_it_attacked_this_turn() {
     assert_eq!(generic.condition, Some(expected_condition));
 }
 
+/// CR 702.1 + CR 611.3a: Manor Gargoyle — "This creature has indestructible as
+/// long as it has defender." On the SelfRef path the bound "it" is the source,
+/// so the gate reads the source's current keywords (`SourceMatchesFilter` over
+/// `WithKeyword`), not `Unrecognized` (always true, so the Gargoyle kept
+/// indestructible after losing defender). An attached subject keeps "it"
+/// unbound.
+#[test]
+fn static_indestructible_as_long_as_it_has_a_keyword() {
+    let def = parse_static_line("This creature has indestructible as long as it has defender.")
+        .expect("the keyword gate must parse");
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        def.condition,
+        Some(StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
+                FilterProp::WithKeyword {
+                    value: Keyword::Defender,
+                },
+            ])),
+        })
+    );
+    let attached =
+        parse_static_line("Enchanted creature has indestructible as long as it has defender.");
+    assert!(!attached.is_some_and(|def| matches!(
+        def.condition,
+        Some(StaticCondition::SourceMatchesFilter { .. })
+    )));
+}
+
 /// CR 611.3a (P5, attached-subject NEGATIVE regression): for an Aura/Equipment
 /// static the "it" in "as long as it attacked this turn" binds the
 /// ENCHANTED/EQUIPPED creature, NOT the Aura/Equipment source. The SelfRef
@@ -44489,20 +44518,23 @@ fn unparsed_as_long_as_gate_policy_has_one_authority() {
         "the two polarities are deliberately asymmetric; collapsing them reds here"
     );
 
-    // Parse-shape witness for a real corpus line whose gate this parser cannot
-    // type. The inherited fallback is always true, even after defender is lost;
-    // this assertion records that limitation without judging runtime correctness.
-    let gargoyle =
-        parse_static_line("This creature has indestructible as long as it has defender.")
-            .expect("the gated static still parses");
+    // Parse-shape witness for a gated static whose gate this parser cannot type.
+    // The inherited fallback is always true; this assertion records that
+    // limitation without judging runtime correctness. (Manor Gargoyle's "as long
+    // as it has defender" used to be this witness; it is typed now — see
+    // `static_indestructible_as_long_as_it_has_a_keyword`.)
+    let untyped = parse_static_line(
+        "This creature has indestructible as long as some clause we cannot type.",
+    )
+    .expect("the gated static still parses");
     assert!(
         matches!(
-            gargoyle.condition,
+            untyped.condition,
             Some(StaticCondition::Unrecognized { .. })
         ),
         "an untypeable positive gate stays a bare Unrecognized so the static applies; \
          got {:?}",
-        gargoyle.condition
+        untyped.condition
     );
 }
 
