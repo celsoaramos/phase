@@ -33,7 +33,7 @@ use super::{
 };
 use crate::parser::oracle_cost::parse_fixed_blight;
 use crate::parser::oracle_ir::ast::*;
-use crate::parser::oracle_ir::context::bind_controller_phrase;
+use crate::parser::oracle_ir::context::{bind_controller_phrase, SpellAnaphorBinding};
 use crate::parser::oracle_ir::diagnostic::OracleDiagnostic;
 use crate::parser::oracle_ir::effect_chain::ChosenReturnSpec;
 use crate::parser::oracle_nom::bridge::{nom_on_lower, nom_parse_lower, split_once_on_lower};
@@ -19838,6 +19838,7 @@ pub(super) fn parse_imperative_family_ast(
         "you" => nom_on_lower(text, lower, |input| value((), tag("you may ")).parse(input)).map(
             |(_, stripped)| ImperativeFamilyAst::YouMay {
                 text: stripped.to_string(),
+                spell_anaphor_binding: ctx.effective_spell_anaphor_binding(),
             },
         ),
 
@@ -19846,6 +19847,7 @@ pub(super) fn parse_imperative_family_ast(
         "may" => nom_on_lower(text, lower, |input| value((), tag("may ")).parse(input)).map(
             |(_, stripped)| ImperativeFamilyAst::YouMay {
                 text: stripped.to_string(),
+                spell_anaphor_binding: ctx.effective_spell_anaphor_binding(),
             },
         ),
 
@@ -21192,6 +21194,22 @@ pub(super) fn lower_imperative_family_ast(ast: ImperativeFamilyAst) -> ParsedEff
     clause
 }
 
+/// CR 603.5 + CR 608.2k: lower the body of a "you may" / "each player may"
+/// clause. The body is re-parsed from text after the AST is built, so the
+/// enclosing body's "that spell" binding rides the AST: inside a triggered
+/// ability ("Whenever enchanted player casts …, each other player may copy
+/// that spell", Curse of Echoes) the anaphor still names the triggering spell.
+fn parse_you_may_body(text: &str, spell_anaphor_binding: SpellAnaphorBinding) -> Effect {
+    super::parse_effect_clause(
+        text,
+        &mut ParseContext {
+            spell_anaphor_binding,
+            ..ParseContext::default()
+        },
+    )
+    .effect
+}
+
 fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClause {
     match ast {
         ImperativeFamilyAst::SourcePrevention { effect, subject } => {
@@ -21950,8 +21968,11 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
         // bare `lower_imperative_family_effect` path drops the "may" entirely,
         // making the effect mandatory — e.g. Mog, Moogle Warrior's "each player
         // may discard a card" became a forced discard (issue #2901).
-        ImperativeFamilyAst::YouMay { text } => {
-            let mut clause = parsed_clause(super::parse_effect(&text));
+        ImperativeFamilyAst::YouMay {
+            text,
+            spell_anaphor_binding,
+        } => {
+            let mut clause = parsed_clause(parse_you_may_body(&text, spell_anaphor_binding));
             clause.optional = true;
             clause
         }
@@ -22639,7 +22660,10 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
             }
         }
         ImperativeFamilyAst::Put(ast) => lower_put_ast(ast),
-        ImperativeFamilyAst::YouMay { text } => super::parse_effect(&text),
+        ImperativeFamilyAst::YouMay {
+            text,
+            spell_anaphor_binding,
+        } => parse_you_may_body(&text, spell_anaphor_binding),
         // CR 122.1: Player counter manipulation. Target is set by subject injection.
         ImperativeFamilyAst::GivePlayerCounter {
             counter_kind,
