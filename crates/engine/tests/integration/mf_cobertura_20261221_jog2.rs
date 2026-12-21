@@ -147,3 +147,98 @@ fn tempt_with_mayhem_opponent_retargets_its_copy() {
     assert_eq!(life(P1), 14, "o Shock original e as duas cópias de P0");
     assert_eq!(life(P2), 20);
 }
+
+// ---------------------------------------------------------------------------
+// Starving Revenant
+// ---------------------------------------------------------------------------
+
+const STARVING_REVENANT: &str = "When this creature enters, surveil 2. Then for each card you put on top of your library, you draw a card and you lose 3 life.\nDescend 8 — Whenever you draw a card, if there are eight or more permanent cards in your graveyard, target opponent loses 1 life and you gain 1 life.";
+
+/// Casts Starving Revenant with `library` (top first) and keeps on top the
+/// looked-at cards named in `keep` when the surveil asks. Returns the names of
+/// the cards drawn by the ability, P0's life and P0's graveyard size.
+fn starving_revenant(library: &[&str], keep: &[&str]) -> (Vec<String>, i32, usize) {
+    use engine::types::identifiers::ObjectId;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, library);
+    scenario.with_library_top(P1, &["Fundo C", "Fundo D"]);
+    let revenant = scenario
+        .add_creature_to_hand_from_oracle(P0, "Starving Revenant", 4, 4, STARVING_REVENANT)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    let hand_before: Vec<ObjectId> = runner.state().players[0].hand.iter().copied().collect();
+    runner.cast(revenant).commit();
+    let mut surveilled = false;
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::SurveilChoice { cards, .. } => {
+                surveilled = true;
+                let kept: Vec<ObjectId> = cards
+                    .iter()
+                    .copied()
+                    .filter(|id| keep.contains(&runner.state().objects[id].name.as_str()))
+                    .collect();
+                GameAction::SelectCards { cards: kept }
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert!(surveilled, "a vidência pediu a escolha");
+    let state = runner.state();
+    let drawn = state.players[0]
+        .hand
+        .iter()
+        .filter(|id| !hand_before.contains(id) && **id != revenant)
+        .map(|id| state.objects[id].name.clone())
+        .collect();
+    (
+        drawn,
+        state.players[0].life,
+        state.players[0].graveyard.len(),
+    )
+}
+
+/// CR 701.25a + CR 608.2c: both looked-at cards stay on top, so P0 draws
+/// both and loses 3 life twice.
+#[test]
+fn starving_revenant_keeps_both_on_top_draws_two() {
+    let (drawn, life, graveyard) = starving_revenant(&["A", "B", "C", "D"], &["A", "B"]);
+    assert_eq!(drawn.len(), 2, "{drawn:?}");
+    assert!(drawn.contains(&"A".to_string()) && drawn.contains(&"B".to_string()));
+    assert_eq!(life, 14);
+    assert_eq!(graveyard, 0);
+}
+
+/// One card to the graveyard, one on top: one draw (the kept card), 3 life.
+#[test]
+fn starving_revenant_keeps_one_on_top_draws_one() {
+    let (drawn, life, graveyard) = starving_revenant(&["A", "B", "C", "D"], &["B"]);
+    assert_eq!(drawn, vec!["B".to_string()]);
+    assert_eq!(life, 17);
+    assert_eq!(graveyard, 1);
+}
+
+/// Control: both cards to the graveyard — nothing was put on top, so no draw
+/// and no life loss.
+#[test]
+fn starving_revenant_keeps_none_draws_nothing() {
+    let (drawn, life, graveyard) = starving_revenant(&["A", "B", "C", "D"], &[]);
+    assert!(drawn.is_empty(), "{drawn:?}");
+    assert_eq!(life, 20);
+    assert_eq!(graveyard, 2);
+}
+
+/// CR 701.25a: with one card in the library only one is looked at; keeping it
+/// is one card put on top (not the instructed 2).
+#[test]
+fn starving_revenant_short_library_counts_the_card_actually_kept() {
+    let (drawn, life, _) = starving_revenant(&["A"], &["A"]);
+    assert_eq!(drawn, vec!["A".to_string()]);
+    assert_eq!(life, 17);
+}

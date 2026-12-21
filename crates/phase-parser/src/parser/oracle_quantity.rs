@@ -3670,6 +3670,26 @@ fn parse_tracked_set_possessor_this_way(
     Ok((input, (relation, possession, filter, caused_by)))
 }
 
+/// CR 701.25a + CR 608.2c: "card[s] you put on top of your library [this way]"
+/// — the number of looked-at cards the immediately preceding surveil kept on
+/// top (Starving Revenant: "surveil 2. Then for each card you put on top of your
+/// library, you draw a card and you lose 3 life"). The surveil's completion
+/// publishes that number as its instruction result, so the count reads
+/// [`QuantityRef::PreviousEffectCount`] rather than a fixed look count, which
+/// would overcount when some cards went to the graveyard or the library was
+/// short.
+fn parse_cards_put_on_top_of_your_library(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            alt((tag("cards"), tag("card"))),
+            tag(" you put on top of your library"),
+            opt(tag(" this way")),
+        ),
+    )
+    .parse(input)
+}
+
 /// "opponent who does" / "players who do" → accepted the optional offer.
 fn parse_optional_offer_accepted_clause(
     input: &str,
@@ -4339,6 +4359,13 @@ fn parse_for_each_clause_with_they_controller(
                 filter: PlayerFilter::PerformedActionThisWay { relation, action },
             });
         }
+    }
+
+    if all_consuming(parse_cards_put_on_top_of_your_library)
+        .parse(clause)
+        .is_ok()
+    {
+        return Some(QuantityRef::PreviousEffectCount);
     }
 
     // CR 120.1 + CR 603.2c + CR 608.2c: "opponent(s) dealt damage this way"
@@ -9135,6 +9162,27 @@ mod tests {
                     action: PlayerActionKind::SearchedLibrary,
                 },
             }
+        );
+    }
+
+    /// CR 701.25a + CR 608.2c: "card(s) you put on top of your library" reads
+    /// the preceding look instruction's published count; a trailing rider or a
+    /// different destination is not this population.
+    #[test]
+    fn for_each_card_put_on_top_of_your_library_is_previous_effect_count() {
+        for clause in [
+            "card you put on top of your library",
+            "cards you put on top of your library this way",
+        ] {
+            assert_eq!(
+                parse_for_each_clause(clause),
+                Some(QuantityRef::PreviousEffectCount),
+                "{clause:?}"
+            );
+        }
+        assert_ne!(
+            parse_for_each_clause("card you put on the bottom of your library"),
+            Some(QuantityRef::PreviousEffectCount)
         );
     }
 
