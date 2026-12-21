@@ -678,14 +678,17 @@ fn parse_conjoined_suffix_clauses<'a>(
     kind: AbilityKind,
 ) -> Option<(&'a str, Vec<VoteChoiceSlot>)> {
     let (sentence, rest) = read_sentence(input);
-    // Peel the shared subject prefix.
-    let subj_res: nom::IResult<&str, &str, OracleError<'_>> = alt((
+    // Peel the shared subject prefix. With none, the controller performs every
+    // conjunct ("Put a +1/+1 counter on ~ for each strength vote and create a
+    // 1/1 white Soldier creature token for each numbers vote").
+    let subj_res: nom::IResult<&str, Option<&str>, OracleError<'_>> = opt(alt((
         tag_no_case("each opponent "),
         tag_no_case("each other player "),
         tag_no_case("each player "),
-    ))
+    )))
     .parse(sentence);
     let (after_subject, subject) = subj_res.ok()?;
+    let subject = subject.unwrap_or_default();
 
     let mut pairs: Vec<VoteChoiceSlot> = Vec::new();
     let mut remaining = after_subject;
@@ -2977,6 +2980,44 @@ mod tests {
             }
             other => panic!("expected Vote, got {other:?}"),
         }
+    }
+
+    /// CR 701.38a + CR 608.2c: a conjoined dual suffix with no subject is
+    /// performed by the controller ("Put a +1/+1 counter on ~ for each strength
+    /// vote and create a 1/1 white Soldier creature token for each numbers
+    /// vote"): each conjunct fills its own choice slot, unscoped, with the
+    /// choice's vote count.
+    #[test]
+    fn subjectless_conjoined_suffix_is_controller_performed() {
+        let text = "Starting with you, each player votes for a or b. \
+                    Draw a card for each a vote and gain 1 life for each b vote.";
+        let def = parse_vote_block(text, AbilityKind::Spell).expect("subject-less suffix parses");
+        let Effect::Vote {
+            per_choice_effect, ..
+        } = &*def.effect
+        else {
+            panic!("expected Vote, got {:?}", def.effect);
+        };
+        assert_eq!(per_choice_effect.len(), 2);
+        for (index, slot) in per_choice_effect.iter().enumerate() {
+            assert_eq!(
+                slot.player_scope, None,
+                "slot {index} is controller-performed"
+            );
+            assert_eq!(
+                slot.effect.count_expr(),
+                Some(&QuantityExpr::Ref {
+                    qty: QuantityRef::VoteCount {
+                        choice_index: index as u32
+                    }
+                })
+            );
+        }
+        assert!(matches!(&*per_choice_effect[0].effect, Effect::Draw { .. }));
+        assert!(matches!(
+            &*per_choice_effect[1].effect,
+            Effect::GainLife { .. }
+        ));
     }
 }
 
