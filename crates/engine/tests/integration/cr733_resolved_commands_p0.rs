@@ -113,6 +113,24 @@ fn authority_matrix() -> Value {
             "classification": "out_of_reachable_closure",
             "reason": "Written by a player's own SetAutoPass install or CancelAutoPass (which keeps the record for a held window, surviving deliberate actions) and otherwise cleared with the request it rides on (cancel, finish, turn start, elimination, a deliberate action, probe clear) or by a step or stop-list change, and the action boundary marks the held entry when the seat starts a mana ability, which the seat's pass clears; a pass records the opposing trigger it passed, which a deliberate action from a priority window, a pass over a spell or ability, a land play or a new step forgets, and a cancel at a held window keeps the record for that window; no writer inside ability-cost, mana-ability or replacement resolution."
         }));
+    // The compressed P0 snapshot also predates the previous turn's entry ledger.
+    // Its one reachable writer is the turn boundary that latches this turn's
+    // ledger (`begin_next_turn`); the redaction pass rewrites only hidden
+    // identities, as it does for this turn's ledger.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "battlefield_entries_last_turn",
+            "classification": "proposed_authority",
+            "final_authority": "crate::game::turns::apply_resolved_turn_transition (P2, new)",
+            "command_family": "Turn/combat/game outcome",
+            "command_scopes": [{
+                "family": "Turn/combat/game outcome",
+                "scope": "the turn boundary latches the ending turn's entry ledger as the previous turn's, replacing it whole."
+            }],
+            "composition_policy": "semantic transition at the turn boundary; never edited row by row."
+        }));
     matrix
 }
 

@@ -2730,6 +2730,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CantPayCost { .. }
         | StaticMode::CantGainLife
         | StaticMode::CantLoseLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::PlayerProtection(..)
         | StaticMode::MustAttackDefender { .. }
         | StaticMode::MustBlock
