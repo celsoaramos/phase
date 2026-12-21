@@ -1,0 +1,1094 @@
+{
+ "sobre": "Divisão das cartas bloqueadas em faixas disjuntas, uma por sessão de cobertura (21/12/2026). Cada sessão só pega cartas da sua faixa; carta fora de qualquer faixa não é pega. Dentro da faixa, peças na ordem do arquivo (esforço P antes de M antes de G). Antes de pegar uma carta, confira na fila.json que ela segue 'bloqueada' ou 'parcial'.",
+ "gerada_em": "2026-12-21",
+ "regras": [
+  "Branch: card/mf-cobertura-<AAAAMMDD>-<sufixo da faixa><n>; nunca -11, -16 ou -21.",
+  "Antes da validação final: mesclar na sua branch a última branch publicada de cada uma das outras duas faixas (ver branches.json) e validar essa combinação, inclusive o teste de pilha distribute_cardinality_clause_parses_within_a_bounded_stack.",
+  "Código novo dentro de parse_effect_chain_ir_body vai para função auxiliar #[inline(never)].",
+  "Build do fork vermelho: quem quebrou conserta antes de pegar carta nova; as outras faixas não publicam até ele voltar ao verde.",
+  "Ao publicar: mesclar origin/magicfinder-ci na ci/ antes do PR; marcar na fila.json; tirar as cartas do grupos.json.",
+  "Não mexer neste arquivo, a não ser para corrigir a própria faixa (ex.: carta que caiu na faixa errada vai para a certa num PR à parte)."
+ ],
+ "totais": {
+  "A": 194,
+  "B": 200,
+  "C": 193
+ },
+ "faixas": [
+  {
+   "faixa": "A",
+   "sufixo": "jog",
+   "nome": "jogadores e escolhas",
+   "area": "resolução por jogador, escolhas, votação, pilhas, dados/moedas, controle entre jogadores (game/effects: choose, vote, flip/roll, gain_control; parser de 'each player/opponent')",
+   "pecas": [
+    {
+     "peca": "quantidade dinâmica não lida (Swallow:DynamicQty)",
+     "esforco": "P",
+     "descricao": "QuantityRef novos: contar palavras-chave, pares de cor, marcadores de todos os tipos, poder total destruído, maior MV revelado, energia atual, diferenças, valor escolhido.",
+     "cartas": [
+      "Akroma, Vision of Ixidor",
+      "Spry and Mighty",
+      "Alexander, Ship's Fool",
+      "Niv-Mizzet, Guildpact",
+      "Lumbering Megasloth",
+      "Obsidian Charmaw",
+      "Angrath, Minotaur Pirate",
+      "Rith, the Awakener",
+      "Tablet of the Guilds",
+      "Brightflame",
+      "Starving Revenant",
+      "Anowon, the Ruin Thief",
+      "Diligent Zookeeper",
+      "Simic Manipulator",
+      "Isildur's Fateful Strike",
+      "Razorfield Ripper",
+      "Jace, Architect of Thought",
+      "Tempt with Mayhem",
+      "Volcano Hellion",
+      "Equipoise",
+      "Happily Ever After"
+     ]
+    },
+    {
+     "peca": "casos únicos — efeito isolado (parte A)",
+     "esforco": "M",
+     "descricao": "Efeito ou estado novo que só esta(s) carta(s) usa(m).",
+     "cartas": [
+      "Savage Punch",
+      "Mirror of Fate",
+      "Overwhelming Splendor",
+      "Ertai's Meddling",
+      "Karn's Sylex",
+      "Thran Portal",
+      "Assemble the Team",
+      "Vault 112: Sadistic Simulation",
+      "Skybreen",
+      "Baba Lysaga, Night Witch",
+      "Soldevi Digger",
+      "Death Spark",
+      "Obeka, Brute Chronologist",
+      "Urza Assembles the Titans",
+      "Averna, the Chaos Bloom",
+      "Vision Charm",
+      "Cerebral Eruption",
+      "Chandra, Bold Pyromancer",
+      "Pygmy Hippo",
+      "Mana Short",
+      "Minamo's Meddling",
+      "Elvish Refueler",
+      "Keen-Eared Sentry",
+      "Undercellar Sweep",
+      "Monument to Perfection",
+      "Outmaneuver",
+      "Cruel Entertainment",
+      "Change of Plans",
+      "Leonin Arbiter",
+      "Lost in Thought"
+     ]
+    },
+    {
+     "peca": "escolha com restrição sobre o conjunto",
+     "esforco": "M",
+     "descricao": "Escolher objetos com regra de conjunto: um de cada tipo/cor/subtipo, poderes/valores/nomes distintos.",
+     "cartas": [
+      "Noxious Vapors",
+      "Stick Together",
+      "Revival Experiment",
+      "Guided Passage",
+      "Niv-Mizzet Reborn",
+      "Sigarda's Vanguard",
+      "Sigardian Zealot",
+      "Queen Kayla bin-Kroog",
+      "Distended Mindbender",
+      "Throne of the Grim Captain",
+      "Mythos of Snapdax",
+      "Signal the Clans",
+      "Transmutation Font"
+     ]
+    },
+    {
+     "peca": "escolha feita por outro jogador",
+     "esforco": "M",
+     "descricao": "O escolhedor de uma escolha sem alvo é o oponente-alvo/jogador da manutenção/dono do grimório (fateseal, Forgotten Lore).",
+     "cartas": [
+      "Burning of Xinye",
+      "Forgotten Lore",
+      "Shrouded Lore",
+      "The Wedding of River Song",
+      "Mirkwood Trapper",
+      "Neyam Shai Murad",
+      "Tangle Wire",
+      "Callous Oppressor",
+      "Extract Brain",
+      "Dimir Machinations",
+      "Mesmeric Sliver",
+      "Ecological Appreciation"
+     ]
+    },
+    {
+     "peca": "dado: resultado natural, modificar e resultado como valor",
+     "esforco": "M",
+     "descricao": "Evento de rolagem com resultado natural, rerrolar/somar/ignorar, substituição de rolagem e resultado que fixa P/T, X ou condição.",
+     "cartas": [
+      "Bamboozling Beeble",
+      "Vedalken Squirrel-Whacker",
+      "Ebony Fly",
+      "Monitor Monitor",
+      "Night Shift of the Living Dead",
+      "Priority Boarding",
+      "Critical Hit",
+      "Netherese Puzzle-Ward",
+      "Farideh, Devil's Chosen",
+      "Wand of Wonder",
+      "Revivify"
+     ]
+    },
+    {
+     "peca": "vários jogadores-alvo / jogador escolhido como referência",
+     "esforco": "M",
+     "descricao": "Quantidades e controle lidos de um 2º jogador-alvo, de todos os alvos jogadores ou de um par de jogadores escolhidos.",
+     "cartas": [
+      "Biomantic Mastery",
+      "Officious Interrogation",
+      "Profane Transfusion",
+      "Call the Coppercoats",
+      "The Beamtown Bullies",
+      "Endless Whispers",
+      "Ravener",
+      "Waking the Trolls",
+      "Commander's Insight",
+      "Sower of Discord",
+      "Curse of Surveillance"
+     ]
+    },
+    {
+     "peca": "moeda/dado por jogador ou por objeto",
+     "esforco": "M",
+     "descricao": "Lançar moeda/rolar dado por jogador ou por objeto, com resultado ligado a quem lançou, comparação entre jogadores e laço até perder.",
+     "cartas": [
+      "Mana Clash",
+      "Rakdos, the Showstopper",
+      "Game of Chaos",
+      "Goblin Assassin",
+      "Squee's Revenge",
+      "Mutalith Vortex Beast",
+      "Chaos Dragon",
+      "Danse Macabre"
+     ]
+    },
+    {
+     "peca": "escolha/busca em várias zonas",
+     "esforco": "M",
+     "descricao": "Escolher/revelar/buscar numa união de zonas (mão + topo, mão + cemitério, cemitério+mão+grimório).",
+     "cartas": [
+      "Psychotic Episode",
+      "Eladamri, Korvecdal",
+      "Anrakyr the Traveller",
+      "Bruna, Light of Alabaster",
+      "Pick the Brain",
+      "Kotose, the Silent Spider",
+      "Dreams of Steel and Oil"
+     ]
+    },
+    {
+     "peca": "anotar/nomear (nome, tipo, vida anotada)",
+     "esforco": "M",
+     "descricao": "Guardar anotações (tipos, nome de carta com restrição de tipo, vida anotada por fonte).",
+     "cartas": [
+      "Volo, Itinerant Scholar",
+      "Magar of the Magic Strings",
+      "Council of the Absolute",
+      "Sigarda's Splendor"
+     ]
+    },
+    {
+     "peca": "escolha aleatória",
+     "esforco": "M",
+     "descricao": "Escolher ao acaso entre objetos do campo/grimório e reselecionar alvos ao acaso.",
+     "cartas": [
+      "Fear of Ridicule",
+      "Last One Standing",
+      "Chef's Kiss"
+     ]
+    },
+    {
+     "peca": "laço de pagamentos entre jogadores (leilão/join forces)",
+     "esforco": "M",
+     "descricao": "Cada jogador paga em sequência até ninguém pagar, com lances.",
+     "cartas": [
+      "Mages' Contest",
+      "Plague of Vermin",
+      "Mana-Charged Dragon"
+     ]
+    },
+    {
+     "peca": "'for each player/opponent' com vínculo por jogador",
+     "esforco": "G",
+     "descricao": "Iteração por jogador em que 'that player', a carta dele, a escolha e o pagamento ficam ligados a cada jogador (APNAP).",
+     "cartas": [
+      "Mohiam, Imperial Truthsayer",
+      "Wheel of Potential",
+      "Vaevictis Asmadi, the Dire",
+      "Hollow Marauder",
+      "Protection Racket",
+      "Warp World",
+      "Olórin's Searing Light",
+      "Sivriss, Nightmare Speaker",
+      "Turtle Tracks",
+      "Sudden Salvation",
+      "Unstable Glyphbridge",
+      "Guff Rewrites History",
+      "Creeping Dread",
+      "Scythe Specter",
+      "Collision of Realms",
+      "Eye of Doom",
+      "Selective Obliteration",
+      "Conundrum Sphinx",
+      "Augusta, Order Returned",
+      "Furygale Flocking",
+      "Kefka, Dancing Mad",
+      "The Ur-Sphinx",
+      "Shredder, Shadow Master",
+      "Breeches, Brazen Plunderer",
+      "Archangel of Strife",
+      "Fortunate Few",
+      "Sculpted Sunburst",
+      "Cait, Cage Brawler",
+      "Eumidian Wastewaker",
+      "Worldpurge",
+      "Watchers of the Dead"
+     ]
+    },
+    {
+     "peca": "votação (CR 701.38)",
+     "esforco": "G",
+     "descricao": "Votação aberta/secreta por jogador, contagem de votos, voto extra opcional e gatilho de fim de votação.",
+     "cartas": [
+      "Selvala's Stampede",
+      "Travel Through Caradhras",
+      "Trap the Trespassers",
+      "Elrond of the White Council",
+      "Círdan the Shipwright",
+      "Erestor of the Council",
+      "Model of Unity",
+      "Fateful Tempest",
+      "Mob Verdict",
+      "Split Decision",
+      "Lieutenants of the Guard",
+      "Tivit, Seller of Secrets",
+      "The Valeyard",
+      "Trial of a Time Lord"
+     ]
+    },
+    {
+     "peca": "troca/distribuição de controle entre jogadores",
+     "esforco": "G",
+     "descricao": "Dar/trocar controle distribuído por jogador (vizinho, escolha de cada um, aleatório), troca por tipo compartilhado e aceite opcional.",
+     "cartas": [
+      "Seize the Spotlight",
+      "Inniaz, the Gale Force",
+      "Dack Fayden, Helping Hand",
+      "Aminatou, the Fateshifter",
+      "Scrambleverse",
+      "Cultural Exchange",
+      "Gauntlets of Chaos",
+      "Juxtapose",
+      "Confusion in the Ranks",
+      "Stardew Valley"
+     ]
+    },
+    {
+     "peca": "separar em pilhas (CR 700.3)",
+     "esforco": "G",
+     "descricao": "Primitivo de dividir cartas/permanentes em pilhas com escolha de pilha por outro jogador e destino/permissão por pilha.",
+     "cartas": [
+      "Riddles in the Dark",
+      "Bend or Break",
+      "Hostile Negotiations",
+      "Abstract Performance",
+      "Split the Spoils",
+      "Whims of the Fates",
+      "Brilliant Ultimatum",
+      "The Celestial Toymaker"
+     ]
+    },
+    {
+     "peca": "controlar declarações de combate de outro jogador",
+     "esforco": "G",
+     "descricao": "Um jogador declara ataques/bloqueios no lugar de outro (Odric, Master Warcraft, Invasion Plans).",
+     "cartas": [
+      "Brutal Hordechief",
+      "Invasion Plans",
+      "Master Warcraft",
+      "Berserker's Frenzy",
+      "Odric, Master Tactician"
+     ]
+    },
+    {
+     "peca": "escolha secreta",
+     "esforco": "G",
+     "descricao": "Escolhas secretas simultâneas reveladas depois.",
+     "cartas": [
+      "Guardian Archon",
+      "Prisoner's Dilemma",
+      "Speedbrood Stalker"
+     ]
+    }
+   ]
+  },
+  {
+   "faixa": "B",
+   "sufixo": "cel",
+   "nome": "gatilhos, eventos, histórico e lotes",
+   "area": "oracle_trigger, eventos do motor, histórico do turno, gatilhos atrasados/reflexivos, referência a 'this way'/LKI, iteração por lote, gramática isolada",
+   "pecas": [
+    {
+     "peca": "casos únicos — gramática do parser",
+     "esforco": "P",
+     "descricao": "Frases isoladas que o parser não lê ou lê errado; correção pontual no parser.",
+     "cartas": [
+      "Green Sun's Twilight",
+      "Arcanum Wings",
+      "Helm of Kaldra",
+      "Loot, the Anomaly",
+      "Matoc, Lavamancer",
+      "Circle of the Moon Druid",
+      "Cairn Wanderer",
+      "Caravan Vigil",
+      "Out of Time",
+      "Lightning Runner",
+      "Wand of Orcus",
+      "Town-Razer Tyrant",
+      "Lucy MacLean, Positively Armed",
+      "See the Unwritten",
+      "Rose Room Treasurer",
+      "Gimli, Mournful Avenger",
+      "Sahir, Visitor in Darkness",
+      "Quakebringer",
+      "Multiple Choice"
+     ]
+    },
+    {
+     "peca": "gatilho reflexivo ('when you do', 'this way')",
+     "esforco": "P",
+     "descricao": "Reflexo com alvo próprio depois de produtor condicional, compra intermediária ou 'if you do' perdido.",
+     "cartas": [
+      "Yes Man, Personal Securitron",
+      "Narset of the Ancient Way",
+      "Ravenous Rotbelly",
+      "Summon: Kujata",
+      "Hans Eriksson",
+      "Saruman of Many Colors",
+      "Barrowgoyf",
+      "Three Dog, Galaxy News DJ"
+     ]
+    },
+    {
+     "peca": "destino dividido por carta",
+     "esforco": "P",
+     "descricao": "Uma instrução mandar cartas diferentes a destinos diferentes (campo/mão/resto condicional, entrar virado só o terreno).",
+     "cartas": [
+      "Verdant Mastery",
+      "Boreas Charger",
+      "Avatar Destiny",
+      "Druid of the Emerald Grove",
+      "Nine-Fingers Keene",
+      "Silver Surfer, Cosmic Voyager"
+     ]
+    },
+    {
+     "peca": "dano excedente no gatilho",
+     "esforco": "P",
+     "descricao": "Ler o excesso do evento de dano que disparou o gatilho.",
+     "cartas": [
+      "Overclocked Electromancer",
+      "Fall of Cair Andros",
+      "Toralf, God of Fury"
+     ]
+    },
+    {
+     "peca": "casos únicos — efeito isolado (parte B)",
+     "esforco": "M",
+     "descricao": "Efeito ou estado novo que só esta(s) carta(s) usa(m).",
+     "cartas": [
+      "Enhanced Surveillance",
+      "Feroz, Ulgrotha's Warden",
+      "Worzel, the Protector",
+      "Mordenkainen",
+      "Aegar, the Freezing Flame",
+      "Boxing Ring",
+      "Gale, Waterdeep Prodigy",
+      "Altar of the Pantheon",
+      "Gruesome Discovery",
+      "Nissa, Steward of Elements",
+      "Bloodthirsty Adversary",
+      "Spectral Adversary",
+      "Southport Keep",
+      "Plasma Caster",
+      "Regna, the Redeemer",
+      "Open the Way",
+      "Sanctum Lurker",
+      "Karn Liberated",
+      "Commander Spock",
+      "Avacyn's Judgment",
+      "Scriv, the Obligator",
+      "Octomancer"
+     ]
+    },
+    {
+     "peca": "histórico do turno/jogo não registrado",
+     "esforco": "M",
+     "descricao": "Registrar o que aconteceu (dano por controlador, ordem de conjuração, ataques a batalha, tripulantes, descartes, mana virada, estado no momento da conjuração).",
+     "cartas": [
+      "Grothama, All-Devouring",
+      "Sentinel Tower",
+      "Impact Resonance",
+      "Churning Reservoir",
+      "Spiny Starfish",
+      "Laboratory Drudge",
+      "Arboria",
+      "War Historian",
+      "Rampaging Geoderm",
+      "Ramses, Assassin Lord",
+      "Firkraag, Cunning Instigator",
+      "Jin Sakai, Ghost of Tsushima",
+      "Aradesh, the Founder",
+      "Adrestia",
+      "Norn's Decree",
+      "Desolation",
+      "Azula, Ruthless Firebender",
+      "Lethal Exploit",
+      "Orator of Ojutai",
+      "Cut Short",
+      "Necromancy"
+     ]
+    },
+    {
+     "peca": "referência a objeto/conjunto de instrução anterior",
+     "esforco": "M",
+     "descricao": "Instruções publicarem o que moveram/compraram/viram ('this way', 'that card', LKI de objeto que saiu) para a cadeia ler depois.",
+     "cartas": [
+      "Back for Seconds",
+      "Auratouched Mage",
+      "Flickerform",
+      "Suppression Ray",
+      "Discerning Taste",
+      "Jace, Mirror Mage",
+      "Apple of Eden, Isu Relic",
+      "Demonlord Belzenlok",
+      "Isperia the Inscrutable",
+      "Gandalf, Westward Voyager",
+      "Tunnel Vision",
+      "Arbiter of the Ideal",
+      "Pendant of Prosperity",
+      "Argentum Masticore",
+      "Soulgorger Orgg",
+      "Dauntless Bodyguard",
+      "Ib Halfheart, Goblin Tactician",
+      "Duplicant",
+      "Dino DNA",
+      "Azra Oddsmaker",
+      "Aurelia's Fury"
+     ]
+    },
+    {
+     "peca": "iteração por membro de lote ou alvo ('for each of those')",
+     "esforco": "M",
+     "descricao": "Laço sobre cada objeto do lote do gatilho/alvos/fichas criadas com 'it/that' ligado ao membro (cópias, anexar, escolher um do lote).",
+     "cartas": [
+      "Mythweaver Poq",
+      "Hunted by The Family",
+      "Soulfire Eruption",
+      "Divergent Transformations",
+      "Feather, Radiant Arbiter",
+      "Reckless Crew",
+      "Smoke Spirits' Aid",
+      "Goldwardens' Gambit",
+      "Hate Mirage",
+      "Soul of Emancipation",
+      "Kambal, Profiteering Mayor",
+      "Exotic Pets",
+      "Arna Kennerüd, Skycaptain",
+      "Hurkyl, Master Wizard",
+      "Kaito, Dancing Shadow",
+      "Frantic Scapegoat",
+      "Season's Beatings",
+      "Whirlwind Denial",
+      "Bounding Felidar",
+      "Mysterious Stranger"
+     ]
+    },
+    {
+     "peca": "gatilho atrasado ou duração específica",
+     "esforco": "M",
+     "descricao": "Gatilhos atrasados novos e durações ligadas a jogador/anexo/face/marcador ('até o próximo turno daquele jogador', 'enquanto tiver marcador', retorno de conjunto rastreado).",
+     "cartas": [
+      "Titania's Song",
+      "Touch of Moonglove",
+      "Undiscovered Paradise",
+      "Rescue from the Underworld",
+      "Explosion of Riches",
+      "Hazezon Tamar",
+      "Ochre Jelly",
+      "Nuka-Nuke Launcher",
+      "Chronomantic Escape",
+      "Graceful Reprieve",
+      "T'Pring, Never Parted",
+      "Fortune, Loyal Steed",
+      "Conqueror's Galleon",
+      "Teferi's Reproach",
+      "Blade of Shared Souls",
+      "Vesuvan Shapeshifter",
+      "Quicksilver Fountain",
+      "Suncleanser",
+      "Rumbling Ruin",
+      "Storyweave"
+     ]
+    },
+    {
+     "peca": "evento/gatilho novo não emitido",
+     "esforco": "M",
+     "descricao": "Eventos com causa (quem pôs no campo, causa do virar, zona da ativação, pagar vida, presente, treino, regeneração, habilidade que mira) e seus gatilhos.",
+     "cartas": [
+      "Overburden",
+      "Sacred Ground",
+      "Verity Circle",
+      "Rhoda, Geist Avenger",
+      "Neerdiv, Devious Diver",
+      "Matopi Golem",
+      "Debt of Loyalty",
+      "Font of Agonies",
+      "Jolly Gerbils",
+      "Savior of Ollenbock",
+      "Foul Emissary",
+      "Mistbind Clique",
+      "Firesong and Sunspeaker",
+      "Ertha Jo, Frontier Mentor",
+      "Bill Potts",
+      "Skophos Maze-Warden",
+      "Search the City",
+      "The Fourth Doctor",
+      "The Red Terror",
+      "Reyhan, Last of the Abzan"
+     ]
+    },
+    {
+     "peca": "primeira compra/mágica/ativação do turno",
+     "esforco": "M",
+     "descricao": "Rastrear a primeira compra (revelada), primeira mágica/ativação/presságio do turno e cartas compradas neste turno, inclusive como substituição.",
+     "cartas": [
+      "Keranos, God of Storms",
+      "God-Eternal Kefnet",
+      "Inquisitor Eisenhorn",
+      "Scion of Halaster",
+      "Mirrormind Crown",
+      "Weftwalking",
+      "Medomai's Prophecy",
+      "Captain Eberhart",
+      "Tezzeret, Betrayer of Flesh",
+      "Ranar the Ever-Watchful"
+     ]
+    },
+    {
+     "peca": "copiar habilidade ativada/disparada",
+     "esforco": "M",
+     "descricao": "Copiar a próxima habilidade (lealdade), habilidade com custo pago (sacrifício/vida), habilidade disparada, e escolha de novos alvos na cópia extra.",
+     "cartas": [
+      "Jaya's Phoenix",
+      "Frontline Heroism",
+      "Ashnod the Uncaring",
+      "Verrak, Warped Sengir",
+      "Eye of the Storm",
+      "Twinning Staff",
+      "Firebender Ascension"
+     ]
+    },
+    {
+     "peca": "laço/repetição de processo",
+     "esforco": "M",
+     "descricao": "Repetir um bloco de várias frases (por tipo, até parar, controlado pelo jogador, rodadas de escolha).",
+     "cartas": [
+      "Helm of Obedience",
+      "Dance with Calamity",
+      "Firemind's Foresight",
+      "Calamity, Galloping Inferno",
+      "Invoke Despair",
+      "Lim-Dûl's Vault",
+      "Thieves' Auction"
+     ]
+    },
+    {
+     "peca": "marcadores distribuídos entre vários permanentes",
+     "esforco": "M",
+     "descricao": "Mover/remover/distribuir marcadores entre várias permanentes na resolução, sem alvo.",
+     "cartas": [
+      "Slippery Bogbonder",
+      "Eventide's Shadow",
+      "Goldberry, River-Daughter",
+      "Galloping Lizrog",
+      "Sensational Spider-Man",
+      "Vastwood Hydra"
+     ]
+    },
+    {
+     "peca": "cópia por alvo possível ('could target')",
+     "esforco": "M",
+     "descricao": "Copiar a mágica uma vez por permanente/jogador que ela poderia mirar, cada cópia com alvo distinto.",
+     "cartas": [
+      "Radiate",
+      "Exterminator Magmarch",
+      "Beamsplitter Mage",
+      "Radiant Performer"
+     ]
+    },
+    {
+     "peca": "ganhar/copiar habilidades de outro objeto",
+     "esforco": "M",
+     "descricao": "Permanente que ganha ou bloqueia as habilidades ativadas de outro card/permanente escolhido.",
+     "cartas": [
+      "Havengul Lich",
+      "Scheming Fence",
+      "Leori, Sparktouched Hunter"
+     ]
+    },
+    {
+     "peca": "virado para baixo (cloak, olhar, anexar ao virar)",
+     "esforco": "M",
+     "descricao": "Entrar virado por cloak, olhar permanente virada, anexar Aura ao virar.",
+     "cartas": [
+      "Become Anonymous",
+      "Gift of Doom",
+      "Aven Soulgazer"
+     ]
+    }
+   ]
+  },
+  {
+   "faixa": "C",
+   "sufixo": "mec",
+   "nome": "estáticas, custos, substituições e combate",
+   "area": "oracle_static, custos (adicional/alternativo/modificador/cumulativa/unless), mana restrita, substituição/prevenção/proteção, permissão de jogar, restrições de alvo e de combate",
+   "pecas": [
+    {
+     "peca": "filtro de objeto novo",
+     "esforco": "P",
+     "descricao": "FilterProp novos: controlador da criatura encantada, hospedeiro do hospedeiro, emparelhada, anexo lendário, tipo não-básico, tem habilidade ativada, 'os alvos que são X'.",
+     "cartas": [
+      "Favorable Destiny",
+      "Artificer's Hex",
+      "Joint Assault",
+      "Kassandra, Eagle Bearer",
+      "Wonderscape Sage",
+      "The Enigma Jewel",
+      "Blow Your House Down"
+     ]
+    },
+    {
+     "peca": "emblema com substituição ou habilidade ativada",
+     "esforco": "P",
+     "descricao": "Emblemas que carregam substituições e habilidades ativadas.",
+     "cartas": [
+      "Ajani Steadfast",
+      "Serra the Benevolent",
+      "Karn, Living Legacy",
+      "Ob Nixilis of the Black Oath"
+     ]
+    },
+    {
+     "peca": "permissão de jogar com restrição nova",
+     "esforco": "M",
+     "descricao": "Permissões de jogar/conjurar com duração adormecida ou até o combate, teto de quantidade/MV, zona alheia, uma vez por turno com contador, condição.",
+     "cartas": [
+      "Galvanic Relay",
+      "Brazen Cannonade",
+      "Casey & Raph, Hotheads",
+      "March of Reckless Joy",
+      "Arcade Gannon",
+      "Sanwell, Avenger Ace",
+      "Coram, the Undertaker",
+      "Raul, Trouble Shooter",
+      "Eye of Duskmantle",
+      "Serra Paragon",
+      "Ninja Teen",
+      "Oscorp Industries",
+      "Glimpse the Cosmos",
+      "Ian Malcolm, Chaotician",
+      "Share the Spoils",
+      "Shaman's Trance",
+      "Sen Triplets",
+      "Robber of the Rich",
+      "Nathan Drake, Treasure Hunter",
+      "Aminatou's Augury",
+      "Panglacial Wurm",
+      "Brokkos, Apex of Forever"
+     ]
+    },
+    {
+     "peca": "substituição nova",
+     "esforco": "M",
+     "descricao": "Efeitos de substituição ainda inexistentes (compra, ganho de vida, veneno, redirecionar dano, contramágica com destino, toque de mana inteiro, wither global, próxima vez).",
+     "cartas": [
+      "Soulfire Grand Master",
+      "Deification",
+      "Zabaz, the Glimmerwasp",
+      "Guile",
+      "Melira, the Living Cure",
+      "Ashiok, Wicked Manipulator",
+      "Wheel of Sun and Moon",
+      "Flames of the Blood Hand",
+      "Enduring Angel",
+      "Blood of the Martyr",
+      "Strong, the Brutish Thespian",
+      "Selenia, the Cursed Heart",
+      "Equal Treatment",
+      "Damping Sphere",
+      "Everlasting Torment",
+      "Biomancer's Familiar",
+      "Desertion",
+      "Hinder",
+      "Island Sanctuary",
+      "Shared Fate"
+     ]
+    },
+    {
+     "peca": "custo adicional/alternativo de tipo novo",
+     "esforco": "M",
+     "descricao": "Custos de mágica/ativação dinâmicos ou novos: qualquer quantia de mana, descartar X, sacrificar metade, virar N criaturas, convoke em ativação, custo alternativo de pagar vida, custo calculado após alvos.",
+     "cartas": [
+      "Chorus of the Conclave",
+      "Close Encounter",
+      "Hierophant Bio-Titan",
+      "Nahiri's Wrath",
+      "Urgent Necropsy",
+      "Tectonic Split",
+      "Burn at the Stake",
+      "Marshland Bloodcaster",
+      "Heirloom Epic",
+      "Risen Executioner",
+      "Mavinda, Students' Advocate",
+      "Hama, the Bloodbender",
+      "Ethereal Valkyrie"
+     ]
+    },
+    {
+     "peca": "substituição/escolha ao entrar",
+     "esforco": "M",
+     "descricao": "'As ~ enters' e 'enters with' novos: virar outros para baixo, entrar anexado, marcadores condicionados a estado/gasto/resultado anterior, exilar N ao entrar.",
+     "cartas": [
+      "Ixidron",
+      "Grifter's Blade",
+      "Phylactery Lich",
+      "Venser, Visionary Traveler",
+      "Gluttonous Hellkite",
+      "Master Chef",
+      "Vigor Mortis",
+      "Necromantic Summons",
+      "Turntimber Symbiosis",
+      "Sin, Unending Cataclysm",
+      "Sutured Ghoul",
+      "Desert Cenote",
+      "Naya Soulbeast"
+     ]
+    },
+    {
+     "peca": "modificador de custo novo",
+     "esforco": "M",
+     "descricao": "Redução/aumento de custo por alvo, temporário por jogador, de mana colorida, com teto, em lealdade, enquanto na pilha, por comandante.",
+     "cartas": [
+      "Henzie \"Toolbox\" Torre",
+      "Wayta, Trainer Prodigy",
+      "Battlefield Thaumaturge",
+      "Hinata, Dawn-Crowned",
+      "Carth the Lion",
+      "Kaervek's Torch",
+      "Commander Liara Portyr",
+      "Valiant Changeling",
+      "Academy Loremaster",
+      "Flying Drone",
+      "Myth Unbound",
+      "Cosmos Charger"
+     ]
+    },
+    {
+     "peca": "prevenção de dano com forma nova",
+     "esforco": "M",
+     "descricao": "Prevenção com fonte filtrada/negada, por jogador dono das fontes, 'a e por' o mesmo alvo, metade, e gatilho reflexivo da prevenção.",
+     "cartas": [
+      "Ria Ivor, Bane of Bladehold",
+      "Terrifying Presence",
+      "Judgment of Alexander",
+      "Serene Sunset",
+      "Encircling Fissure",
+      "Soul Parry",
+      "Phyrexian Vindicator",
+      "Kiora, the Crashing Wave",
+      "Old Fat Spider Can't See Me",
+      "Dovin, Hand of Control",
+      "Dark Sphere",
+      "Sokrates, Athenian Teacher"
+     ]
+    },
+    {
+     "peca": "mana: restrição ou condição de gasto",
+     "esforco": "M",
+     "descricao": "Restrições de gasto novas (fonte da mana, 'ou' entre usos, não pagar genérico), gastar como qualquer cor por fonte, gatilho no gasto e mágica que sabe o que foi pago.",
+     "cartas": [
+      "C.A.M.P.",
+      "Drain Life",
+      "Qarsi Deceiver",
+      "Forger's Foundry",
+      "Draugr Necromancer",
+      "Myr Superion",
+      "Cultivator Drone",
+      "Abstruse Appropriation",
+      "Sorcerer Class",
+      "Jegantha, the Wellspring",
+      "Volshe Tideturner"
+     ]
+    },
+    {
+     "peca": "restrição de alvo, bypass e redirecionamento",
+     "esforco": "M",
+     "descricao": "Restrições na escolha de alvos (Flagbearer, não pode escolher desvirada), bypass de hexproof com sujeito, filtro no jogador-alvo, redirecionar/trocar alvo.",
+     "cartas": [
+      "Coalition Flag",
+      "Coalition Honor Guard",
+      "Enthralling Hold",
+      "Kaya, Bane of the Dead",
+      "Detection Tower",
+      "The Lord of Pain",
+      "Hope of Ghirapur",
+      "Crown of Doom",
+      "Captured by the Consulate",
+      "Psychic Battle"
+     ]
+    },
+    {
+     "peca": "restrição ou exigência de ataque/bloqueio",
+     "esforco": "M",
+     "descricao": "Exigências por jogador com contagem mínima, teto por jogador neste combate, 'como se tivesse ímpeto/alcance' filtrado, ataque obrigatório com duração.",
+     "cartas": [
+      "Trove of Temptation",
+      "Seeker of Slaanesh",
+      "Gorm the Great",
+      "Mirri, Weatherlight Duelist",
+      "Frenzied Saddlebrute",
+      "Dragon Hunter",
+      "Illusionist's Gambit",
+      "Rowan Kenrith",
+      "Nemesis Phoenix"
+     ]
+    },
+    {
+     "peca": "palavra-chave com custo não-mana ou variável",
+     "esforco": "M",
+     "descricao": "Madness/Warp/Freerunning/Squad/Ward com custo composto (vida, devolver, exilar, coletar evidência) e Suspend X.",
+     "cartas": [
+      "Escape Detection",
+      "Timeline Culler",
+      "Shadowgrange Archfiend",
+      "Benalish Commander",
+      "Detritivore",
+      "Fungal Behemoth",
+      "Axebane Ferox",
+      "Ruthless Radrat"
+     ]
+    },
+    {
+     "peca": "pagamento 'a menos que' / imposto não-mana",
+     "esforco": "M",
+     "descricao": "Unless e imposto de ataque pagos com custo não-mana (exilar cemitério, sacrificar o alvo, pagar vida, waterbend, sacrificar Ilhas).",
+     "cartas": [
+      "Grip of Amnesia",
+      "Anurid Scavenger",
+      "Enchanter's Bane",
+      "Archfiend of Spite",
+      "Waterbending Lesson",
+      "Leviathan",
+      "Sivitri, Dragon Master"
+     ]
+    },
+    {
+     "peca": "proteção nova (pilha, escolha)",
+     "esforco": "M",
+     "descricao": "Proteção que olha a pilha (de mágicas, conjuradas neste turno) e proteção ligada a tipo/número/cor escolhida.",
+     "cartas": [
+      "Emrakul, the Aeons Torn",
+      "Devoted Caretaker",
+      "Emrakul, the World Anew",
+      "Riders of Gavony",
+      "Haktos the Unscarred",
+      "Sanctuary Blade",
+      "Wall of Shadows"
+     ]
+    },
+    {
+     "peca": "entrar atacando / reatribuir alvo de ataque",
+     "esforco": "M",
+     "descricao": "Pôr criatura atacando um jogador específico sem declaração e reselecionar o defensor de um ou vários atacantes.",
+     "cartas": [
+      "Capricopian",
+      "Windshaper Planetar",
+      "Tuvok, Chief Tactical Officer",
+      "Tahngarth, First Mate",
+      "Nick Fury, Spymaster",
+      "Ghired, Conclave Exile",
+      "Midnight Crusader Shuttle"
+     ]
+    },
+    {
+     "peca": "custo de manutenção cumulativa não-mana",
+     "esforco": "M",
+     "descricao": "Pagamento de cumulative upkeep com custo-efeito (moeda, ganhar controle, marcador no oponente, mover cartas) e evento de recusa.",
+     "cartas": [
+      "Varchild's War-Riders",
+      "Sheltering Ancient",
+      "Herald of Leshrac",
+      "Jötun Grunt",
+      "Karplusan Minotaur",
+      "Thought Lash"
+     ]
+    },
+    {
+     "peca": "palavra-chave/gatilho concedido fora do campo",
+     "esforco": "M",
+     "descricao": "Conceder palavra-chave ou gatilho a mágicas na pilha e cartas na mão/exílio (cascata, emerge, afinidade, loucura).",
+     "cartas": [
+      "Yidris, Maelstrom Wielder",
+      "Herigast, Erupting Nullkite",
+      "Chiss-Goria, Forge Tyrant",
+      "Falkenrath Gorger",
+      "Alaundo the Seer",
+      "Uvilda, Dean of Perfection"
+     ]
+    },
+    {
+     "peca": "habilidade concedida que referencia o concedente",
+     "esforco": "M",
+     "descricao": "Referência ao objeto que concedeu a habilidade (fonte do dano, custo de sacrifício, ativador, 'other than').",
+     "cartas": [
+      "Blazing Torch",
+      "Ninja's Kunai",
+      "Martyrdom",
+      "Animal Friend",
+      "Shackles of Treachery"
+     ]
+    },
+    {
+     "peca": "zona fora do jogo (wish)",
+     "esforco": "M",
+     "descricao": "Buscar/revelar/jogar cartas 'from outside the game' (sideboard).",
+     "cartas": [
+      "The Holodeck",
+      "Turtles Forever",
+      "Legion Angel",
+      "Invasion of Arcavios",
+      "Extrapolate the Impossible"
+     ]
+    },
+    {
+     "peca": "substituição da derrota ('if you would lose the game')",
+     "esforco": "M",
+     "descricao": "Ligar a substituição GameLoss (hoje stub) às checagens de derrota.",
+     "cartas": [
+      "Exquisite Archangel",
+      "The Golden Throne",
+      "Stunning Reversal"
+     ]
+    },
+    {
+     "peca": "pré-jogo (antes da partida, mão inicial)",
+     "esforco": "M",
+     "descricao": "Escolhas antes de começar e revelar da mão inicial.",
+     "cartas": [
+      "Faceless One",
+      "Clara Oswald",
+      "Chancellor of the Annex"
+     ]
+    },
+    {
+     "peca": "troca/mudança de texto",
+     "esforco": "G",
+     "descricao": "Camada de troca de caixa de texto entre criaturas e troca de tipo de criatura no texto.",
+     "cartas": [
+      "Exchange of Words",
+      "Deadpool, Trading Card",
+      "New Blood"
+     ]
+    }
+   ]
+  }
+ ],
+ "fora_de_escopo": [
+  {
+   "peca": "FORA: Un/humor/ação física/playtest",
+   "cartas": [
+    "Sex Appeal",
+    "Entirely Normal Armchair",
+    "Space Beleren",
+    "Urza's Fun House",
+    "Nightmare Moon",
+    "Goblin Game",
+    "Animate Library",
+    "Acornelia, Fashionable Filcher",
+    "Rarity",
+    "Earl of Squirrel",
+    "Wicker Picker",
+    "Three-Headed Goblin",
+    "Unknown Event",
+    "Fluttershy",
+    "Discord, Lord of Disharmony",
+    "Pinkie Pie",
+    "Rainbow Dash",
+    "Applejack",
+    "Some Disassembly Required",
+    "Eggnogger's 'Stache",
+    "Heroes of Bloomburrow",
+    "Stocking Tiger",
+    "Last-Minute Chopping",
+    "Topdeck the Halls",
+    "Thopter Pie Network",
+    "Yule Ooze",
+    "Cheer",
+    "Bog Humbugs",
+    "Seasonal Sequels",
+    "Evil Presents",
+    "Mishra's Toy Workshop",
+    "Goblin Sleigh Ride",
+    "Feldon's Candy Cane",
+    "Myra the Magnificent",
+    "Motion Sickness",
+    "B.O.B. (Bevy of Beebles)"
+   ]
+  },
+  {
+   "peca": "FORA: mecânicas digitais (perpetual/conjure)",
+   "cartas": [
+    "Nantuko Slicer",
+    "Valgavoth, the Lifeline",
+    "Hydroponics Architect",
+    "Ambassador of Evendo",
+    "Naktamun Shines Again",
+    "Cosmic Sovereign",
+    "Consumed by History",
+    "Bramblearmor Brawler",
+    "Housemeld"
+   ]
+  },
+  {
+   "peca": "FORA: Planechase",
+   "cartas": [
+    "Fractured Powerstone",
+    "Missy",
+    "Ichor Elixir"
+   ]
+  },
+  {
+   "peca": "FORA: construção de deck",
+   "cartas": [
+    "Cryptic Spires",
+    "Ormacar, Relic Wraith"
+   ]
+  }
+ ]
+}
