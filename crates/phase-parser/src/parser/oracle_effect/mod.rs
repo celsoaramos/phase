@@ -50462,6 +50462,12 @@ fn nearest_self_move_destination(defs: &[AbilityDefinition]) -> Option<Zone> {
 fn publishes_aggregate_set_from_resolution(effect: &Effect) -> bool {
     publishes_tracked_set_from_resolution(effect)
         || matches!(effect, Effect::Sacrifice { .. })
+        // CR 608.2c + CR 701.8a: a destroy records the permanents it destroyed
+        // as the chain set, the antecedent of "their total power" in the next
+        // instruction (Angrath, Minotaur Pirate: "Destroy all creatures target
+        // opponent controls. Angrath deals damage to that player equal to their
+        // total power.").
+        || matches!(effect, Effect::Destroy { .. } | Effect::DestroyAll { .. })
         || matches!(effect, Effect::RevealTop { .. })
         || matches!(
             effect,
@@ -50658,18 +50664,15 @@ pub(crate) fn rebind_tracked_aggregate_to_chain_set(def: &mut AbilityDefinition)
 /// the card still rendered as fully supported. That is strictly worse than a
 /// gap, because a confident 0 is indistinguishable from a correct answer.
 ///
-/// This is a live shape, not a hypothetical. Angrath, Minotaur Pirate's
-/// "−11: Destroy all creatures target opponent controls. Angrath deals damage to
-/// that player equal to their total power." carries the possessive anaphor in a
-/// LOYALTY ability. Its true antecedent is the creatures the preceding clause
-/// destroyed — a CHAIN set — but the clause ALSO needs "that player" to bind to
-/// the targeted opponent, which is a separate (player-anaphor) binding gap. With
-/// only half the clause representable, the honest answer is a gap, not a
-/// confident 0. The `Unimplemented` marker is the single authority for that
+/// A possessive anaphor in a LOYALTY ability or a spell with no earlier
+/// publisher lands here. (Angrath, Minotaur Pirate's −11 no longer does: its
+/// "Destroy all creatures …" publishes the destroyed creatures as the chain set,
+/// which `rebind_tracked_aggregate_to_chain_set` binds first.) The
+/// `Unimplemented` marker is the single authority for the gap
 /// (`Effect::unimplemented`), never a hand-rolled sentinel.
 ///
 /// Demotes exactly the node that carries the unbindable anaphor, so sibling
-/// clauses that DID parse (Angrath's `DestroyAll`) are preserved.
+/// clauses that DID parse are preserved.
 pub(crate) fn demote_unbindable_batch_aggregate(def: &mut AbilityDefinition, fragment: &str) {
     if def_slots_reference_triggering_batch(def) {
         *def.effect = Effect::unimplemented("tracked_set_anaphor", fragment);

@@ -155,3 +155,55 @@ fn lumbering_megasloth_without_energy_costs_too_much() {
     assert_eq!(megasloth_cast_with(false), (false, false));
 }
 
+// ---------------------------------------------------------------------------
+// Angrath, Minotaur Pirate
+// ---------------------------------------------------------------------------
+
+const ANGRATH: &str = "+2: Angrath deals 1 damage to target opponent or planeswalker and each creature that player or that planeswalker's controller controls.\n−3: Return target Pirate card from your graveyard to the battlefield.\n−11: Destroy all creatures target opponent controls. Angrath deals damage to that player equal to their total power.";
+
+/// P0 activates Angrath's −11 at P1, who controls the creatures of
+/// `p1_creatures` (power, toughness); P0 keeps a 4/4. Returns (P1's life,
+/// P1's creatures left, P0's creatures left, P0's life).
+fn angrath_ultimate(p1_creatures: &[(i32, i32)]) -> (i32, usize, usize, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let angrath = s
+        .add_planeswalker_from_oracle(P0, "Angrath, Minotaur Pirate", "Angrath", 11, ANGRATH)
+        .id();
+    for (i, (p, t)) in p1_creatures.iter().enumerate() {
+        s.add_creature(P1, &format!("Criatura {i}"), *p, *t);
+    }
+    s.add_creature(P0, "Minha", 4, 4);
+    let mut runner = s.build();
+    runner
+        .activate(angrath, 2)
+        .target_players(&[P1])
+        .try_resolve()
+        .expect("ativa o −11");
+    runner.advance_until_stack_empty();
+    let st = runner.state();
+    let creatures = |player| {
+        st.battlefield
+            .iter()
+            .filter(|id| {
+                let o = &st.objects[*id];
+                o.controller == player && o.power.is_some()
+            })
+            .count()
+    };
+    (st.players[1].life, creatures(P1), creatures(P0), st.players[0].life)
+}
+
+/// CR 608.2c + CR 701.8a: o −11 destrói as criaturas de P1 (3/3 e 2/2) e
+/// causa a P1 o poder total delas (5); a criatura de P0 fica.
+#[test]
+fn angrath_ultimate_deals_total_power_of_destroyed_creatures_to_that_player() {
+    assert_eq!(angrath_ultimate(&[(3, 3), (2, 2)]), (15, 0, 1, 20));
+}
+
+/// Controle: sem criaturas de P1, nada é destruído e o dano é 0.
+#[test]
+fn angrath_ultimate_with_no_creatures_deals_no_damage() {
+    assert_eq!(angrath_ultimate(&[]), (20, 0, 1, 20));
+}
+

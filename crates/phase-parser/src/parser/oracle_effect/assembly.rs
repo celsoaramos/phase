@@ -2580,6 +2580,18 @@ fn is_delayed_source_zone_condition(condition: &StaticCondition) -> bool {
     }
 }
 
+/// CR 608.2c + CR 115.1: rewrite a `TriggeringPlayer` damage recipient to the
+/// announced target player (`ParentTargetController` resolves a player target
+/// to that player). Only the clause's own node: its sub-abilities are separate
+/// clauses and take their own pass.
+fn bind_that_player_damage_to_announced_target(def: &mut AbilityDefinition) {
+    if let Effect::DealDamage { target, .. } = def.effect.as_mut() {
+        if matches!(target, TargetFilter::TriggeringPlayer) {
+            *target = TargetFilter::ParentTargetController;
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn assemble_effect_chain(ir: &EffectChainIr) -> AbilityDefinition {
     assemble_effect_chain_with_provenance(ir).value
@@ -5169,9 +5181,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // CR 603.2c: An anaphor left on the TRIGGERING-BATCH reading in a
             // chain that has NO trigger event has nothing to refer to — the
             // aggregate would reduce an empty set to a confident 0. Fail
-            // honestly instead. (Angrath, Minotaur Pirate's loyalty ability:
-            // "Destroy all creatures target opponent controls. Angrath deals
-            // damage to that player equal to their total power.")
+            // honestly instead — unless an earlier clause published a set, which
+            // the chain-set rebind above already bound.
             if !ir.in_trigger {
                 let fragment = clause_ir
                     .where_x_expression
@@ -5180,6 +5191,20 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                     .unwrap_or_else(|| clause_ir.source.fragment().unwrap_or_default().to_string());
                 for current in &mut current_defs {
                     demote_unbindable_batch_aggregate(current, &fragment);
+                }
+                // CR 608.2c + CR 115.1: with no trigger event, a "that player"
+                // damage recipient names the player an earlier instruction
+                // announced as a target (Angrath, Minotaur Pirate −11: "Destroy
+                // all creatures target opponent controls. Angrath deals damage to
+                // that player …"). The leaf grammar reads it as the triggering
+                // player, which a loyalty ability or spell does not have.
+                if defs
+                    .iter()
+                    .any(|d| crate::types::ability::effect_references_target_player(&d.effect))
+                {
+                    for current in &mut current_defs {
+                        bind_that_player_damage_to_announced_target(current);
+                    }
                 }
             }
 
