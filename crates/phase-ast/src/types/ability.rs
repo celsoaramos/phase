@@ -28889,7 +28889,10 @@ pub enum Effect {
         /// `OneOpportunity`, "\[until end of turn,\] all damage that would be
         /// dealt … is dealt to `<recipient>` instead" is `Continuous` — because
         /// the two forms are indistinguishable from the shield's other fields.
-        /// Meaningless for the `modification` form, which is always one-shot.
+        /// The `modification` form reads the same axis: "the next time …" is a
+        /// one-shot shield, while "If any source would deal … this turn, it deals
+        /// 2 damage … instead" (Equal Treatment) is a continuous modification
+        /// for its stated window.
         #[serde(
             default,
             skip_serializing_if = "RedirectionLifetime::is_one_opportunity"

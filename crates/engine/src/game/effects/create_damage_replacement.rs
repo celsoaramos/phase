@@ -6,7 +6,7 @@ use crate::game::targeting;
 use crate::types::ability::{
     damage_replacement_target_roles, DamageRedirectTarget, DamageReplacementTargetRole, Effect,
     EffectError, EffectKind, PreventionAmount, RedirectionLifetime, ReplacementDefinition,
-    ResolvedAbility, TargetFilter, TargetRef,
+    ResolvedAbility, RestrictionExpiry, TargetFilter, TargetRef,
 };
 use crate::types::card_type::CoreType;
 use crate::types::events::GameEvent;
@@ -303,9 +303,15 @@ pub fn resolve(
             // double that damage instead"). The amount formula reuses the
             // existing `DamageModification` axis; the shield kind classifies it
             // as one-shot so `damage_done_applier` consumes it after one use.
-            shield = shield
-                .damage_modification(modification)
-                .damage_replacement_oneshot_shield();
+            shield = shield.damage_modification(modification);
+            shield = match redirect_lifetime {
+                RedirectionLifetime::OneOpportunity => shield.damage_replacement_oneshot_shield(),
+                // CR 611.2a + CR 514.2: "... this turn, it deals 2 damage ...
+                // instead" (Equal Treatment) applies to every matching damage
+                // event in its stated window and ends at cleanup. It is not a
+                // shield, so it is never spent (CR 614.5 is per event).
+                RedirectionLifetime::Continuous => shield.expiry(RestrictionExpiry::EndOfTurn),
+            };
         }
         (None, Some(recipient)) => {
             // CR 614.9: redirection shield (Soltari Guerrillas, Beacon of

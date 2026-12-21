@@ -10588,53 +10588,118 @@ fn parse_fixed_damage_threshold_antecedent(
     Ok((rest, (source, threshold, combat_scope)))
 }
 
+/// CR 614.1a: the spine of a fixed-output damage threshold replacement —
+/// ```text
+/// "if " ("a" | "an" | "any") [<type phrase>] "source would deal " N " or more "
+///   ["noncombat " | "combat "] "damage " <recipient> [" this turn"] ", "
+///   ("it" | "that source") " deals " M " damage " <that recipient> " instead" ["."]
+/// ```
+/// The result must refer back to the original recipient rather than introduce a
+/// different one. The window is returned rather than judged here: a printed
+/// static carries none (Gisela-class statics, CR 604.2), while a resolving spell
+/// states "this turn" (CR 611.2a — Equal Treatment).
+struct FixedDamageThreshold {
+    source_filter: Option<TargetFilter>,
+    threshold: u32,
+    recipient: DamageTargetFilter,
+    output: u32,
+    window: Option<Duration>,
+}
+
+fn parse_fixed_damage_threshold_clause(input: &str) -> OracleResult<'_, FixedDamageThreshold> {
+    let (rest, (source, threshold, combat_scope)) = parse_fixed_damage_threshold_antecedent(input)?;
+    if combat_scope.is_some() {
+        return Err(oracle_err(input));
+    }
+    let (_, source_filter) = all_consuming(preceded(
+        alt((nom_primitives::parse_article, value((), tag("any ")))),
+        alt((
+            value(None, tag("source")),
+            terminated(parse_type_phrase, tag(" source")).map(Some),
+        )),
+    ))
+    .parse(source)?;
+    let (_, threshold) = all_consuming(nom_primitives::parse_number).parse(threshold)?;
+    let (rest, recipient) = parse_damage_target_phrase(rest)?;
+    let (rest, window) = opt(value(Duration::UntilEndOfTurn, tag(" this turn"))).parse(rest)?;
+    let (rest, _) = tag(", ").parse(rest)?;
+    let (rest, _) = alt((tag("it deals "), tag("that source deals "))).parse(rest)?;
+    let (rest, output) = nom_primitives::parse_number(rest)?;
+    let (rest, _) = tag(" damage ").parse(rest)?;
+    let (rest, _) = peek(alt((tag("to you"), tag("to that ")))).parse(rest)?;
+    let (rest, result_recipient) = parse_damage_target_phrase(rest)?;
+    if recipient != result_recipient {
+        return Err(oracle_err(input));
+    }
+    let (rest, _) = (tag(" instead"), opt(char('.')), multispace0).parse(rest)?;
+    Ok((
+        rest,
+        FixedDamageThreshold {
+            source_filter,
+            threshold,
+            recipient,
+            output,
+            window,
+        },
+    ))
+}
+
 /// CR 614.1a: A fixed-output threshold replaces this same source's damage to
 /// this same recipient. Only the complete, duration-free production is claimed.
 fn parse_fixed_damage_threshold_replacement(
     norm_lower: &str,
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
-    fn parse_clause(input: &str) -> OracleResult<'_, ReplacementDefinition> {
-        let (rest, (source, threshold, combat_scope)) =
-            parse_fixed_damage_threshold_antecedent(input)?;
-        if combat_scope.is_some() {
-            return Err(oracle_err(input));
-        }
-        let (_, source_filter) = all_consuming(preceded(
-            nom_primitives::parse_article,
-            alt((
-                value(None, tag("source")),
-                terminated(parse_type_phrase, tag(" source")).map(Some),
-            )),
-        ))
-        .parse(source)?;
-        let (_, threshold) = all_consuming(nom_primitives::parse_number).parse(threshold)?;
-        let (rest, recipient) = parse_damage_target_phrase(rest)?;
-        let (rest, _) = tag(", ").parse(rest)?;
-        let (rest, _) = alt((tag("it deals "), tag("that source deals "))).parse(rest)?;
-        let (rest, output) = nom_primitives::parse_number(rest)?;
-        let (rest, _) = tag(" damage ").parse(rest)?;
-        // A matching domain alone is insufficient: the result must refer back
-        // to the original recipient, rather than introduce a different one.
-        let (rest, _) = peek(alt((tag("to you"), tag("to that ")))).parse(rest)?;
-        let (rest, result_recipient) = parse_damage_target_phrase(rest)?;
-        if recipient != result_recipient {
-            return Err(oracle_err(input));
-        }
-        let (rest, _) = (tag(" instead"), opt(char('.')), multispace0).parse(rest)?;
-        let mut definition = ReplacementDefinition::new(ReplacementEvent::DamageDone)
-            .damage_modification(DamageModification::SetTo { value: output })
-            .damage_target_filter(recipient);
-        if let Some(source_filter) = source_filter {
-            definition = definition.damage_source_filter(source_filter);
-        }
-        let definition =
-            with_event_amount_threshold(definition, threshold).ok_or_else(|| oracle_err(input))?;
-        Ok((rest, definition))
+    let (_, clause) = all_consuming(parse_fixed_damage_threshold_clause)
+        .parse(norm_lower)
+        .ok()?;
+    if clause.window.is_some() {
+        return None;
     }
-
-    let (_, definition) = all_consuming(parse_clause).parse(norm_lower).ok()?;
+    let mut definition = ReplacementDefinition::new(ReplacementEvent::DamageDone)
+        .damage_modification(DamageModification::SetTo {
+            value: clause.output,
+        })
+        .damage_target_filter(clause.recipient);
+    if let Some(source_filter) = clause.source_filter {
+        definition = definition.damage_source_filter(source_filter);
+    }
+    let definition = with_event_amount_threshold(definition, clause.threshold)?;
     Some(definition.description(original_text.to_string()))
+}
+
+/// CR 611.2a + CR 614.1a: the resolving-spell form of the fixed-output threshold
+/// — "If any source would deal 1 or more damage to a permanent or player this
+/// turn, it deals 2 damage to that permanent or player instead" (Equal
+/// Treatment). The effect lasts for its stated window and applies to every
+/// matching damage event in it, so it is a continuous modification, not a
+/// CR 614.5 one-opportunity shield.
+///
+/// Only the "1 or more" threshold is claimed: CR 120.8 makes it hold for every
+/// damage event (a source that would deal 0 damage deals none), so it needs no
+/// event-amount gate. A higher threshold needs a gate the created shield cannot
+/// carry yet and falls through.
+#[inline(never)]
+fn parse_continuous_fixed_damage_threshold(norm_lower: &str) -> Option<Effect> {
+    let (_, clause) = all_consuming(parse_fixed_damage_threshold_clause)
+        .parse(norm_lower)
+        .ok()?;
+    if clause.window != Some(Duration::UntilEndOfTurn) || clause.threshold != 1 {
+        return None;
+    }
+    Some(Effect::CreateDamageReplacement {
+        source_filter: clause.source_filter,
+        combat_scope: None,
+        target_filter: Some(clause.recipient),
+        modification: Some(DamageModification::SetTo {
+            value: clause.output,
+        }),
+        redirect_to: None,
+        redirect_amount: None,
+        redirect_object_filter: None,
+        recipient_object_filter: None,
+        redirect_lifetime: RedirectionLifetime::Continuous,
+    })
 }
 
 /// CR 614.1a: Extract a typed object recipient from a damage-modification
@@ -11165,6 +11230,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
     if let Some(effect) = parse_continuous_source_damage_redirect(norm_lower)
         .or_else(|| parse_continuous_chosen_source_target_redirect(norm_lower))
         .or_else(|| parse_continuous_all_damage_redirect(norm_lower))
+        .or_else(|| parse_continuous_fixed_damage_threshold(norm_lower))
     {
         return Some(effect);
     }
