@@ -480,10 +480,9 @@
   },
   {
    "carta": "Garza's Assassin",
-   "estado": "bloqueada",
-   "grupo": 37,
-   "motivo": "Recover com custo que não é mana ('Pay half your life, rounded up'): Keyword::Recover só leva ManaCost",
-   "branch": "card/mf-cobertura-20261219-11"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec15",
+   "grupo": 37
   },
   {
    "carta": "Capricopian",
@@ -2469,10 +2468,9 @@
   },
   {
    "carta": "The First Tyrannic War",
-   "estado": "bloqueada",
-   "grupo": 333,
-   "motivo": "capítulo I: \"If its mana cost contains {X}, it enters with … +1/+1 counters\" fica Unimplemented; a entrada com marcadores condicionada à carta posta não existe",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec15",
+   "grupo": 333
   },
   {
    "carta": "Consumed by History",
@@ -4569,9 +4567,9 @@
   },
   {
    "carta": "Salvation Colossus",
-   "estado": "bloqueada",
-   "grupo": 79,
-   "motivo": "\"Unearth—Pay eight {E}\": Keyword::Unearth só guarda custo de mana; desenterrar pagando energia pede o custo de palavra-chave generalizado."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec15",
+   "grupo": 79
   },
   {
    "carta": "Kang, Suspicious Captain",
@@ -5643,9 +5641,9 @@
   },
   {
    "carta": "Titania, Rugged Rumbler",
-   "estado": "bloqueada",
-   "grupo": 682,
-   "motivo": "\"Ward—Discard a card or pay {2}\": o custo de ward não tem forma de escolha entre dois custos"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec15",
+   "grupo": 682
   },
   {
    "carta": "Floodgate",
