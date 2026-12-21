@@ -105171,7 +105171,6 @@ fn prevent_unsupported_target_placements_fail_closed() {
     );
     for text in [
         "Prevent all damage that would be dealt to this creature by target creature this turn.",
-        "Prevent all combat damage that would be dealt by creatures other than target creature this turn.",
         "Prevent the next 1 damage that would be dealt to target creature and each other creature that shares a color with it this turn.",
     ] {
         let ability = parse_effect_chain(text, AbilityKind::Spell);

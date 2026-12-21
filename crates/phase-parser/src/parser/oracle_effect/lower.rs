@@ -13357,12 +13357,13 @@ pub(super) fn try_parse_counted_source_prevent(text: &str) -> Option<ParsedEffec
         .ok()?;
     let (before_would_deal, after_would_deal) = split_once_on_lower(text, &lower, " would deal")?;
     // CR 615.1a: only the "this turn" window may follow the source phrase.
+    let trailing = after_would_deal.to_lowercase();
     all_consuming((
         multispace0::<_, OracleError<'_>>,
         opt(tag("this turn")),
         opt(tag(".")),
     ))
-    .parse(after_would_deal.to_lowercase().as_str())
+    .parse(trailing.as_str())
     .ok()?;
     let region_lower = before_would_deal.to_lowercase();
     let (_, after_damage) = split_once_on_lower(before_would_deal, &region_lower, "damage ")?;
@@ -13433,12 +13434,13 @@ pub(super) fn try_parse_excluded_target_source_prevent(text: &str) -> Option<Par
     let (excluded_filter, remainder) =
         parse_target(&excluded[excluded.len() - descriptor_lower.len()..]);
     // CR 615.1a: only the "this turn" window may follow the excluded object.
+    let trailing = remainder.to_lowercase();
     all_consuming((
         multispace0::<_, OracleError<'_>>,
         opt(tag("this turn")),
         opt(tag(".")),
     ))
-    .parse(remainder.to_lowercase().as_str())
+    .parse(trailing.as_str())
     .ok()?;
     if matches!(excluded_filter, TargetFilter::Any) {
         return None;
@@ -13498,7 +13500,7 @@ pub(super) fn try_parse_target_player_source_prevent(text: &str) -> Option<Parse
         .parse(lower.as_str())
         .ok()?;
     let (_, after_dealt) = split_once_on_lower(text, &lower, " dealt ")?;
-    let (sources, _) = nom_on_lower(after_dealt, &after_dealt.to_lowercase(), |i| {
+    let (_, sources) = nom_on_lower(after_dealt, &after_dealt.to_lowercase(), |i| {
         value((), (opt(tag("this turn ")), tag("by "))).parse(i)
     })?;
     let sources_lower = sources.to_lowercase();
