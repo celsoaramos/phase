@@ -16079,3 +16079,43 @@ fn primitive_etchings_land_first_draw_reveals_only() {
         (0, 0, 1)
     );
 }
+
+const FONT_OF_AGONIES: &str = "Whenever you pay life, put that many blood counters on this enchantment.\n{1}{B}, Remove four blood counters from this enchantment: Destroy target creature.";
+
+/// P0 controls Font of Agonies and an artifact whose ability is `artifact_text`
+/// (activated once, at no mana cost). Returns (blood counters on the Font, P0's
+/// life change).
+fn font_of_agonies(artifact_text: &str) -> (u32, i32) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let font = s
+        .add_enchantment_from_oracle(P0, "Font of Agonies", FONT_OF_AGONIES)
+        .id();
+    let artifact = s
+        .add_artifact_from_oracle(P0, "Relicário", artifact_text)
+        .id();
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    let mut runner = s.build();
+    let before = life(&runner, P0);
+    assert!(activate(&mut runner, artifact, 0), "ativa o artefato");
+    resolve_stack(&mut runner);
+    let counters = runner.state().objects[&font]
+        .counters
+        .get(&CounterType::Generic("blood".to_string()))
+        .copied()
+        .unwrap_or(0);
+    (counters, life(&runner, P0) - before)
+}
+
+/// CR 119.4: paying 3 life as a cost puts three blood counters on the Font.
+#[test]
+fn font_of_agonies_counts_the_life_you_pay() {
+    assert_eq!(font_of_agonies("Pay 3 life: Draw a card."), (3, -3));
+}
+
+/// Controle: losing life without paying it is no payment.
+#[test]
+fn font_of_agonies_ignores_life_lost_without_paying() {
+    assert_eq!(font_of_agonies("{0}: You lose 3 life."), (0, -3));
+}

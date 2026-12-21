@@ -123818,3 +123818,42 @@ fn reveal_first_draw_line_is_a_static_and_one_drawn_trigger_per_sentence() {
         .iter()
         .all(|s| s.mode != StaticMode::RevealFirstDraw));
 }
+
+#[test]
+fn pay_life_trigger_scopes_its_player_and_reads_that_many() {
+    use crate::types::triggers::TriggerMode;
+    // CR 119.4: "Whenever <player> pay(s) life" names the paying player; the
+    // body's "that many" is the life paid (event-context amount).
+    for (text, scope) in [
+        (
+            "Whenever you pay life, put that many blood counters on this enchantment.",
+            TargetFilter::Controller,
+        ),
+        (
+            "Whenever a player pays life, put that many blood counters on this enchantment.",
+            TargetFilter::Player,
+        ),
+        (
+            "Whenever an opponent pays life, put that many blood counters on this enchantment.",
+            TargetFilter::Opponent,
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, "Font of Agonies", &[], &["Enchantment".into()], &[]);
+        assert_eq!(parsed.triggers.len(), 1, "{text}: {:#?}", parsed.triggers);
+        let trigger = &parsed.triggers[0];
+        assert_eq!(trigger.mode, TriggerMode::PayLife, "{text}");
+        assert_eq!(trigger.valid_target, Some(scope), "{text}");
+        assert!(
+            matches!(
+                trigger.execute.as_deref().map(|def| def.effect.as_ref()),
+                Some(Effect::PutCounter {
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount
+                    },
+                    ..
+                })
+            ),
+            "{text}: {trigger:#?}"
+        );
+    }
+}

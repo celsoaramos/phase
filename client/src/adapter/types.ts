@@ -4294,6 +4294,7 @@ export type GameEvent =
   | { type: "DungeonCompleted"; data: { player_id: PlayerId; dungeon: DungeonId } }
   | { type: "InitiativeTaken"; data: { player_id: PlayerId } }
   | { type: "GiftGiven"; data: { player_id: PlayerId } }
+  | { type: "LifePaid"; data: { player_id: PlayerId; amount: number } }
   | { type: "CardPredicateGuessMade"; data: { player_id: PlayerId; source_id: ObjectId | null; choice: string } }
   | { type: "FaceDilemmaPlaced"; data: { player_id: PlayerId } }
   | { type: "CardNamed"; data: { player_id: PlayerId; source_id: ObjectId | null; name: string } }

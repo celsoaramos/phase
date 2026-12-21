@@ -25069,9 +25069,20 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((TriggerMode::GiveGift, def));
     }
 
+    // CR 119.4: "Whenever you pay life" / "Whenever a player pays life" /
+    // "Whenever an opponent pays life" — fires each time that player pays life.
+    if let Ok((after, valid_target)) = parse_pay_life_trigger(lower) {
+        if !after.trim().is_empty() {
+            return None;
+        }
+        let mut def = make_base();
+        def.mode = TriggerMode::PayLife;
+        def.valid_target = Some(valid_target);
+        return Some((TriggerMode::PayLife, def));
+    }
+
     // CR 309.4c + CR 701.49: "Whenever you venture into the dungeon" — fires each
     // time the controller's venture marker enters a dungeon room.
-    if let Some(after) = parse_venture_into_dungeon_trigger(lower) {
         if !after.trim().is_empty() {
             return None;
         }
@@ -30452,6 +30463,21 @@ fn parse_give_gift_trigger(lower: &str) -> Option<(Option<TargetFilter>, &str)> 
         .parse(after_subject)
         .ok()?;
     Some((valid_target, after_gift))
+}
+
+/// CR 119.4: Parse "when/whenever <player> pay(s) life", returning the paying
+/// player's scope.
+fn parse_pay_life_trigger(lower: &str) -> OracleResult<'_, TargetFilter> {
+    delimited(
+        alt((tag("whenever "), tag("when "))),
+        alt((
+            value(TargetFilter::Controller, tag("you pay ")),
+            value(TargetFilter::Player, tag("a player pays ")),
+            value(TargetFilter::Opponent, tag("an opponent pays ")),
+        )),
+        tag("life"),
+    )
+    .parse(lower)
 }
 
 /// CR 309.4c + CR 701.49: Parse "when/whenever you venture into the dungeon"

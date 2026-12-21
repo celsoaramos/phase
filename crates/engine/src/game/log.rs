@@ -524,6 +524,7 @@ fn importance(event: &GameEvent) -> LogImportance {
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
         | GameEvent::GiftGiven { .. }
+        | GameEvent::LifePaid { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -576,6 +577,7 @@ fn tone(event: &GameEvent) -> LogTone {
         GameEvent::LifeChanged { amount, .. } if *amount < 0 => LogTone::Negative,
         // Mana burn only ever costs life.
         GameEvent::ManaBurn { .. } => LogTone::Negative,
+        GameEvent::LifePaid { .. } => LogTone::Negative,
         GameEvent::SpellCast { .. }
         | GameEvent::SpellCopied { .. }
         | GameEvent::AbilityActivated { .. }
@@ -1145,6 +1147,7 @@ fn categorize(event: &GameEvent) -> LogCategory {
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
         | GameEvent::GiftGiven { .. }
+        | GameEvent::LifePaid { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -2347,6 +2350,7 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
         }
         GameEvent::InitiativeTaken { .. } => vec![text("Initiative taken")],
         GameEvent::GiftGiven { .. } => vec![text("Gift given")],
+        GameEvent::LifePaid { amount, .. } => vec![text(&format!("Paid {amount} life"))],
         GameEvent::AttractionOpened { object_id, .. } => {
             vec![text("Opened Attraction "), card_seg(state, *object_id)]
         }

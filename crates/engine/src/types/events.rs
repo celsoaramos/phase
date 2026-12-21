@@ -2519,6 +2519,13 @@ pub enum GameEvent {
     GiftGiven {
         player_id: PlayerId,
     },
+    /// CR 119.4 + CR 118.3b: A player paid life — `amount` life paid as a cost
+    /// (paying life is losing that much life). Paying 0 life emits nothing
+    /// (CR 119.4b).
+    LifePaid {
+        player_id: PlayerId,
+        amount: u32,
+    },
     /// CR 701.51c: An Attraction was opened onto the battlefield.
     AttractionOpened {
         player_id: PlayerId,

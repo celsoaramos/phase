@@ -4434,6 +4434,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
         | GameEvent::GiftGiven { .. }
+        | GameEvent::LifePaid { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::ContraptionAssembled { .. }
         | GameEvent::StickerPlaced { .. }
@@ -4628,6 +4629,10 @@ pub(crate) fn extract_amount_from_event(event: &crate::types::events::GameEvent)
         // post-replacement follow-up resolves.
         GameEvent::DamagePrevented { amount, .. } => Some(*amount as i32),
         GameEvent::LifeChanged { amount, .. } => Some(amount.abs()),
+        // CR 119.4: "that many" after "Whenever you pay life" is the life paid.
+        GameEvent::LifePaid { amount, .. } => {
+            Some(crate::game::arithmetic::u32_to_i32_saturating(*amount))
+        }
         GameEvent::CardsDrawn { count, .. } => Some(*count as i32),
         // CR 122.1 + CR 107.1: counter counts are `u32` with no rules maximum;
         // the event keeps the true count and "that many" saturates at

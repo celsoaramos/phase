@@ -752,6 +752,8 @@ pub(crate) fn keys_from_event(event: &GameEvent, state: &GameState) -> Keys {
         GameEvent::InitiativeTaken { .. } => push(TriggerEventKey::MonarchOrInitiative),
         // CR 702.174c: `GiveGift` triggers route unclassified, so no key.
         GameEvent::GiftGiven { .. } => {}
+        // CR 119.4: `PayLife` triggers route unclassified, so no key.
+        GameEvent::LifePaid { .. } => {}
         GameEvent::AttractionOpened { .. }
         | GameEvent::AttractionsRolledToVisit { .. }
         | GameEvent::ContraptionAssembled { .. }
