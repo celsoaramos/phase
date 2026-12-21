@@ -33876,8 +33876,8 @@ fn parsed_delayed_conditions(
 fn inline_delayed_this_turn_head_states_this_turn_lifetime() {
     for (oracle, name, types, expect_kind) in [
         (
-            "Put a -1/-1 counter on target creature. When that creature dies this turn, its controller gets a poison counter.",
-            "Virulent Wound",
+            "Target creature you control perpetually gets +2/+0. When that creature dies this turn, return it to the battlefield tapped under its owner's control.",
+            "Scintillating Encore",
             &["Instant"][..],
             "WhenDies",
         ),

@@ -11277,7 +11277,7 @@ const SANDSTALKER_MOLOCH: &str = "Flash\nWhen this creature enters, if an oppone
 /// P1 conjura um instantâneo (azul com `blue`, incolor sem) e P0 responde com
 /// o Moloch (flash). Devolve (a escolha do topo foi oferecida, zona do Urso que
 /// estava entre as quatro cartas do topo).
-fn sandstalker_moloch(blue: bool) -> (bool, Zone) {
+fn sandstalker_moloch(blue: bool) -> (bool, Zone, bool) {
     use engine::types::mana::ManaCostShard;
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
@@ -11298,13 +11298,19 @@ fn sandstalker_moloch(blue: bool) -> (bool, Zone) {
         .add_creature_to_hand_from_oracle(P0, "Sandstalker Moloch", 4, 2, SANDSTALKER_MOLOCH)
         .with_mana_cost(free())
         .id();
+    let mut fundo = Vec::new();
     for i in 0..3 {
-        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        fundo.push(s.add_card_to_library_top(P0, &format!("Fundo {i}")));
         s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
     }
+    fundo.reverse();
     let bear = s.add_creature_to_library_top(P0, "Urso", 2, 2).id();
+    let mut instants = Vec::new();
     for i in 0..3 {
-        s.add_spell_to_library_top(P0, &format!("Instante {i}"), true);
+        instants.push(
+            s.add_spell_to_library_top(P0, &format!("Instante {i}"), true)
+                .id(),
+        );
     }
     let mut runner = s.build();
     runner.act(GameAction::PassPriority).expect("P0 passa");
@@ -11326,6 +11332,10 @@ fn sandstalker_moloch(blue: bool) -> (bool, Zone) {
                     selectable_cards.contains(&bear),
                     "o Urso é uma carta de permanente"
                 );
+                assert!(
+                    instants.iter().all(|i| !selectable_cards.contains(i)),
+                    "uma mágica instantânea não é carta de permanente"
+                );
                 GameAction::SelectCards { cards: vec![bear] }
             }
             WaitingFor::Priority { .. } if st.stack.is_empty() => break,
@@ -11337,20 +11347,27 @@ fn sandstalker_moloch(blue: bool) -> (bool, Zone) {
         };
         runner.act(action).expect("ação aceita");
     }
-    (offered, runner.state().objects[&bear].zone)
+    // "Put the rest on the bottom of your library": as três instantâneas olhadas
+    // ficam abaixo das cartas que não foram olhadas.
+    let library: Vec<ObjectId> = runner.state().players[0].library.iter().copied().collect();
+    let rest_on_bottom = library.len() == 6
+        && library[..3] == fundo[..]
+        && instants.iter().all(|i| library[3..].contains(i));
+    let bear_zone = runner.state().objects[&bear].zone;
+    (offered, bear_zone, rest_on_bottom || !offered)
 }
 
 /// CR 105.2 + CR 603.4: o oponente conjurou uma mágica azul neste turno, então
 /// o Moloch olha o topo e o Urso vai para a mão.
 #[test]
 fn sandstalker_moloch_digs_after_an_opponents_blue_spell() {
-    assert_eq!(sandstalker_moloch(true), (true, Zone::Hand));
+    assert_eq!(sandstalker_moloch(true), (true, Zone::Hand, true));
 }
 
 /// Controle: a mágica do oponente é incolor, a condição falha e nada acontece.
 #[test]
 fn sandstalker_moloch_does_nothing_after_a_colorless_spell() {
-    assert_eq!(sandstalker_moloch(false), (false, Zone::Library));
+    assert_eq!(sandstalker_moloch(false), (false, Zone::Library, true));
 }
 
 // ---------------------------------------------------------------------------
@@ -11404,4 +11421,59 @@ fn tevesh_szat_draws_another_card_for_a_sacrificed_commander() {
 #[test]
 fn tevesh_szat_draws_two_for_an_ordinary_creature() {
     assert_eq!(tevesh_szat_plus_one(false), (Zone::Graveyard, 2));
+}
+
+// ---------------------------------------------------------------------------
+// Virulent Wound — "Put a -1/-1 counter on target creature. When that creature
+// dies this turn, its controller gets a poison counter." O contador -1/-1 agora
+// entra no registro de alvos declarados (Outmuscle), então "that creature" liga
+// ao alvo 0; este teste garante que a carta continua jogando certo.
+// ---------------------------------------------------------------------------
+
+const VIRULENT_WOUND: &str = "Put a -1/-1 counter on target creature. When that creature dies this turn, its controller gets a poison counter.";
+
+/// P0 conjura Virulent Wound numa criatura de P1 com resistência `toughness`.
+/// Devolve (a criatura morreu, contadores de veneno de P1).
+fn virulent_wound(toughness: i32) -> (bool, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Virulent Wound", true, VIRULENT_WOUND)
+        .with_mana_cost(free())
+        .id();
+    let victim = s.add_creature(P1, "Vítima", 1, toughness).id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(victim)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (
+        st.objects[&victim].zone != Zone::Battlefield,
+        st.players[1].poison_counters,
+    )
+}
+
+/// CR 603.7a + CR 704.5f: a criatura 1/1 morre com o contador -1/-1 e o gatilho
+/// atrasado dá um contador de veneno ao controlador dela.
+#[test]
+fn virulent_wound_poisons_the_controller_of_the_creature_that_died() {
+    assert_eq!(virulent_wound(1), (true, 1));
+}
+
+/// Controle: a criatura 1/2 sobrevive, o gatilho não dispara.
+#[test]
+fn virulent_wound_does_nothing_when_the_creature_survives() {
+    assert_eq!(virulent_wound(2), (false, 0));
 }

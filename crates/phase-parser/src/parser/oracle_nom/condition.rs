@@ -31523,18 +31523,6 @@ mod intervening_if_state_condition_tests {
         ));
     }
 
-    /// Sandstalker Moloch ("a blue and/or black spell") is deliberately not parsed
-    /// here: its resolution is not yet correct (the shared dig path, ticket 359),
-    /// so the gate stays unparsed and the trigger fails closed rather than
-    /// resolving wrongly.
-    #[test]
-    fn unclaimed_history_gates_stay_unparsed() {
-        assert!(
-            parse_inner_condition("an opponent cast a blue and/or black spell this turn")
-                .map_or(true, |(rest, _)| !rest.is_empty())
-        );
-    }
-
     /// Fork (MagicFinder): Sarevok, Deathbringer's "no permanents left the
     /// battlefield this turn" counts every battlefield departure (`Any`), so a
     /// typeless permanent leaving is not missed.
