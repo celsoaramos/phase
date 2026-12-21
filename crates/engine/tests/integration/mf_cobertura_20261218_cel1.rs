@@ -14316,3 +14316,79 @@ fn stone_haven_outfitter_ignores_unequipped_and_opponent_creatures() {
     assert_eq!(stone_haven_outfitter(P0, false), 0);
     assert_eq!(stone_haven_outfitter(P1, true), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Gyome, Master Chef — "At the beginning of your end step, create a number of
+// Food tokens equal to the number of nontoken creatures you had enter the
+// battlefield under your control this turn." (CR 111.1 + CR 403.3)
+// ---------------------------------------------------------------------------
+
+const GYOME_MASTER_CHEF: &str = "Trample\nAt the beginning of your end step, create a number of Food tokens equal to the number of nontoken creatures you had enter the battlefield under your control this turn.\n{1}, Sacrifice a Food: Target creature gains indestructible until end of turn. Tap it.";
+
+/// P0 tem Gyome; conjura `creatures` criaturas (não fichas) e uma mágica que
+/// cria `tokens` fichas de criatura 1/1, depois vai à etapa final. Devolve
+/// quantas Comidas P0 controla.
+fn gyome_master_chef(creatures: usize, tokens: usize) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Gyome, Master Chef", 5, 3, GYOME_MASTER_CHEF);
+    let bodies: Vec<_> = (0..creatures)
+        .map(|i| {
+            s.add_creature_to_hand(P0, &format!("Cozinheiro {i}"), 1, 1)
+                .with_mana_cost(free())
+                .id()
+        })
+        .collect();
+    let maker = s
+        .add_spell_to_hand(P0, "Brigada", false)
+        .with_mana_cost(free())
+        .from_oracle_text(&format!(
+            "Create {tokens} 1/1 white Soldier creature tokens."
+        ))
+        .id();
+    let mut runner = s.build();
+    for body in bodies {
+        assert!(try_cast(&mut runner, body), "conjura a criatura");
+        resolve_stack(&mut runner);
+    }
+    if tokens > 0 {
+        assert!(try_cast(&mut runner, maker), "conjura a Brigada");
+        resolve_stack(&mut runner);
+    }
+    for _ in 0..40 {
+        if runner.state().phase == Phase::End {
+            break;
+        }
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
+            runner.declare_attackers(&[]).expect("sem atacantes");
+        } else {
+            runner.act(GameAction::PassPriority).expect("passa");
+        }
+    }
+    resolve_stack(&mut runner);
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let o = &runner.state().objects[id];
+            o.controller == P0 && o.card_types.subtypes.iter().any(|t| t == "Food")
+        })
+        .count()
+}
+
+/// CR 111.1 + CR 403.3: duas criaturas conjuradas e duas fichas entraram;
+/// só as duas que não são fichas contam.
+#[test]
+fn gyome_counts_only_nontoken_creatures_that_entered() {
+    assert_eq!(gyome_master_chef(2, 2), 2);
+}
+
+/// Controle: só fichas entraram — nenhuma Comida.
+#[test]
+fn gyome_makes_no_food_for_tokens_alone() {
+    assert_eq!(gyome_master_chef(0, 2), 0);
+}
