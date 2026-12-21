@@ -10105,6 +10105,42 @@ fn extract_if_condition_with_card_name(
         );
     }
 
+    // CR 702.122c + CR 603.4: "if it was crewed by exactly N creatures" counts
+    // the creatures tapped to pay the crew cost whose resolution is the
+    // triggering crew event (Mighty Servant of Leuk-o). The event amount of a
+    // `VehicleCrewed` event is that crewer count, so the guard reads the event
+    // it triggered on, on trigger and again on resolution.
+    let crewed_by_count = map(
+        delimited(
+            tag("if it was crewed by "),
+            alt((
+                map(
+                    preceded(tag("exactly "), nom_primitives::parse_number),
+                    |n| (Comparator::EQ, n),
+                ),
+                map(parse_ge_threshold, |n| (Comparator::GE, n)),
+            )),
+            (alt((tag(" creatures"), tag(" creature"))), peek(tag(", "))),
+        ),
+        |(comparator, n)| TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount,
+            },
+            comparator,
+            rhs: QuantityExpr::Fixed {
+                value: i32::try_from(n).unwrap_or(i32::MAX),
+            },
+        },
+    )
+    .parse(&lower[leading_if_start..]);
+    if let Ok((rest, condition)) = crewed_by_count {
+        let consumed = lower.len() - leading_if_start - rest.len();
+        return IfExtraction::hoisted(
+            strip_condition_clause(text, leading_if_start, consumed),
+            condition,
+        );
+    }
+
     // CR 603.4: Only a true intervening-if is hoisted to the trigger-level condition.
     // A trigger-level `if` is one that IMMEDIATELY follows the trigger condition
     // clause ("When X, if Y, Z"). When the `if` is introduced by "then"

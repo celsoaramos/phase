@@ -4650,6 +4650,14 @@ pub(crate) fn extract_amount_from_event(event: &crate::types::events::GameEvent)
         // produced — "the amount of mana this creature produced" (Tyvar the
         // Bellicose).
         GameEvent::ManaAbilityProduced { produced, .. } => Some(produced.len() as i32),
+        // CR 702.122c + CR 702.122e: a crew event's amount is the number of
+        // creatures tapped to pay that crew cost — "if it was crewed by exactly
+        // two creatures" (Mighty Servant of Leuk-o).
+        GameEvent::VehicleCrewed { creatures, .. } => {
+            Some(crate::game::arithmetic::u32_to_i32_saturating(
+                u32::try_from(creatures.len()).unwrap_or(u32::MAX),
+            ))
+        }
         _ => None,
     }
 }

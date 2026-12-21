@@ -12733,3 +12733,93 @@ fn scalpelexis_stops_when_the_exiled_names_are_distinct() {
         4
     );
 }
+
+// ---------------------------------------------------------------------------
+// Mighty Servant of Leuk-o — {3} Artifact — Vehicle 6/6
+// Trample / Ward—Discard a card.
+// Whenever this Vehicle becomes crewed for the first time each turn, if it was
+// crewed by exactly two creatures, it gains "Whenever this creature deals
+// combat damage to a player, draw two cards" until end of turn.
+// Crew 4
+// ---------------------------------------------------------------------------
+
+const MIGHTY_SERVANT: &str = "Trample\nWard—Discard a card.\nWhenever this Vehicle becomes crewed for the first time each turn, if it was crewed by exactly two creatures, it gains \"Whenever this creature deals combat damage to a player, draw two cards\" until end of turn.\nCrew 4";
+
+/// Tripula o Mighty Servant com os criaturas de `crew_powers`, ataca P1 sem
+/// bloqueio e devolve quantos cards P0 comprou durante o combate.
+fn mighty_servant(crew_powers: &[i32]) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["C1", "C2", "C3"]);
+    let servant = s
+        .add_creature(P0, "Mighty Servant of Leuk-o", 6, 6)
+        .as_artifact()
+        .with_subtypes(vec!["Vehicle"])
+        .from_oracle_text(MIGHTY_SERVANT)
+        .id();
+    let crew: Vec<ObjectId> = crew_powers
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| s.add_creature(P0, &format!("Tripulante {i}"), p, p).id())
+        .collect();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: servant,
+            creature_ids: vec![],
+        })
+        .expect("abre a tripulação");
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: servant,
+            creature_ids: crew,
+        })
+        .expect("paga a tripulação");
+    runner.advance_until_stack_empty();
+    let hand_before = hand_size(&runner, P0);
+    runner.advance_to_combat();
+    let mut declared = false;
+    for _ in 0..80 {
+        let st = runner.state();
+        if declared
+            && matches!(st.phase, Phase::EndCombat | Phase::PostCombatMain)
+            && st.stack.is_empty()
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                declared = true;
+                GameAction::DeclareAttackers {
+                    attacks: vec![(servant, engine::game::combat::AttackTarget::Player(P1))],
+                    bands: vec![],
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert_eq!(
+        life(&runner, P1),
+        14,
+        "o Vehicle causa 6 de dano de combate"
+    );
+    hand_size(&runner, P0) - hand_before
+}
+
+/// CR 702.122c + CR 603.4: dois 2/2 tripularam (exatamente duas criaturas), o
+/// Vehicle ganha o gatilho e P0 compra dois cards pelo dano de combate.
+#[test]
+fn mighty_servant_crewed_by_exactly_two_draws_two_on_combat_damage() {
+    assert_eq!(mighty_servant(&[2, 2]), 2);
+}
+
+/// Controle: um 4/4 sozinho tripulou — não ganha o gatilho, não compra.
+#[test]
+fn mighty_servant_crewed_by_one_creature_draws_nothing() {
+    assert_eq!(mighty_servant(&[4]), 0);
+}

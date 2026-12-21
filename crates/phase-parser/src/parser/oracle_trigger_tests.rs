@@ -52935,3 +52935,36 @@ fn end_of_turn_trigger_wording_is_the_end_step() {
         assert_eq!(trigger.constraint, constraint, "{text}");
     }
 }
+
+/// CR 702.122c + CR 603.4: "if it was crewed by exactly two creatures" hoists to
+/// an intervening-if over the crew event's crewer count, and the granted
+/// trigger stays the body.
+#[test]
+fn crewed_by_exactly_n_creatures_hoists_to_event_amount_check() {
+    let face = parse_oracle_text(
+        "Whenever this Vehicle becomes crewed for the first time each turn, if it was crewed by exactly two creatures, it gains \"Whenever this creature deals combat damage to a player, draw two cards\" until end of turn.",
+        "Mighty Servant of Leuk-o",
+        &[],
+        &["Artifact".to_string()],
+        &["Vehicle".to_string()],
+    );
+    let [trigger] = face.triggers.as_slice() else {
+        panic!("expected one trigger, got {:?}", face.triggers);
+    };
+    assert_eq!(trigger.mode, TriggerMode::BecomesCrewed);
+    assert_eq!(
+        trigger.condition,
+        Some(TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount,
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 2 },
+        })
+    );
+    let body = trigger.execute.as_ref().expect("grant body");
+    assert!(
+        !matches!(*body.effect, Effect::Unimplemented { .. }),
+        "the grant must parse: {body:?}"
+    );
+}
