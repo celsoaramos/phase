@@ -478,8 +478,15 @@ pub(crate) fn parse_subject_continuous_static(text: &str) -> Option<StaticDefini
     // CR 613.4c / CR 611.3a: Route "for each" and "as long as" predicates through
     // parse_continuous_gets_has which handles dynamic P/T and condition splitting.
     let pred_lower = predicate.to_lowercase();
+    // CR 611.3a: a trailing " if <condition>" gate outside a quoted granted
+    // ability ("~ has flying and trample if it devoured a creature" — Hellkite
+    // Hatchling) is peeled by the same authority. The lenient modification
+    // reader below would otherwise keep the first keyword and drop both the
+    // rest of the list and the gate.
+    let pred_tp = TextPair::new(predicate, &pred_lower);
     if nom_primitives::scan_contains(&pred_lower, "for each")
         || nom_primitives::scan_contains(&pred_lower, "as long as")
+        || pred_tp.split_around_outside_quotes(" if ").is_some()
     {
         return parse_continuous_gets_has(predicate, affected, text, printed_subject(&tp));
     }

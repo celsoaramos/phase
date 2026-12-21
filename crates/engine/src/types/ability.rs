@@ -182,7 +182,8 @@ impl ChosenAttribute {
             | Self::Counter(_)
             | Self::Direction(_)
             | Self::CopiableSnapshot(_)
-            | Self::NotedManaSpent(_) => None,
+            | Self::NotedManaSpent(_)
+            | Self::Devoured(_) => None,
         }
     }
 
@@ -234,8 +235,9 @@ impl ChosenAttribute {
             // from a tracked set, not via `from_choice`). `choice_type()` has no
             // callers for this variant; the empty `Labeled` template mirrors the
             // `Keyword`/`TributeOutcome` placeholder idiom rather than inventing a
-            // spurious object-choice category.
-            Self::Card(_) => ChoiceType::Labeled {
+            // spurious object-choice category. `Devoured` is engine-set the same
+            // way (by the devour replacement, CR 702.82a).
+            Self::Card(_) | Self::Devoured(_) => ChoiceType::Labeled {
                 options: Vec::new(),
             },
             // CR 608.2d + CR 122.1: A category template — the concrete counter-kind

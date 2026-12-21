@@ -47692,3 +47692,41 @@ fn inverted_attached_controller_gate_splits_head_and_otherwise() {
         }));
     assert!(matches!(umbra.condition, Some(StaticCondition::Not { .. })));
 }
+
+/// CR 611.3a: a trailing " if <condition>" gate on a subject's continuous
+/// predicate gates every modification in it — a keyword list (Hellkite
+/// Hatchling) and a P/T bonus joined to a keyword alike — instead of the
+/// lenient modification reader keeping the first item and dropping the gate.
+#[test]
+fn subject_continuous_trailing_if_gates_every_modification() {
+    for (line, expected) in [
+        (
+            "~ has flying and trample if it devoured a creature.",
+            vec![
+                ContinuousModification::AddKeyword {
+                    keyword: Keyword::Flying,
+                },
+                ContinuousModification::AddKeyword {
+                    keyword: Keyword::Trample,
+                },
+            ],
+        ),
+        (
+            "~ gets +1/+1 and has trample if you control a Goblin.",
+            vec![
+                ContinuousModification::AddPower { value: 1 },
+                ContinuousModification::AddToughness { value: 1 },
+                ContinuousModification::AddKeyword {
+                    keyword: Keyword::Trample,
+                },
+            ],
+        ),
+    ] {
+        let def = parse_static_line(line).expect("the gated line is a static");
+        assert_eq!(def.modifications, expected, "{line}");
+        assert!(
+            def.condition.is_some(),
+            "{line}: the trailing if-gate must be kept"
+        );
+    }
+}

@@ -11584,7 +11584,10 @@ const DEVOUR_2: &str = "Devour 2 (As this creature enters, you may sacrifice any
 /// Conjura `spell`, sacrifica `devoured` na escolha do devorar e resolve a
 /// pilha; nas outras perguntas prefere a ação que cita `prefer`.
 fn cast_devouring(runner: &mut GameRunner, spell: ObjectId, devoured: &[ObjectId], prefer: &str) {
-    assert!(try_cast(runner, spell), "a criatura com devorar é conjurável");
+    assert!(
+        try_cast(runner, spell),
+        "a criatura com devorar é conjurável"
+    );
     for _ in 0..80 {
         match runner.state().waiting_for.clone() {
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
@@ -11634,13 +11637,17 @@ fn skullmulcher(n: usize) -> (usize, u32) {
         "{DEVOUR_1}\nWhen this creature enters, draw a card for each creature it devoured."
     );
     let spell = s
-        .add_creature_to_hand_from_oracle(P0, "Skullmulcher", 3, 3, &text)
+        .add_creature_to_hand(P0, "Skullmulcher", 3, 3)
+        .from_oracle_text_with_keywords(&["Devour"], &text)
         .with_mana_cost(free())
         .id();
     let mut runner = s.build();
     let before = hand_size(&runner, P0);
     cast_devouring(&mut runner, spell, &fodder[..n], "PlayerId(1)");
-    (hand_size(&runner, P0) + 1 - before, plus_counters(&runner, spell))
+    (
+        hand_size(&runner, P0) + 1 - before,
+        plus_counters(&runner, spell),
+    )
 }
 
 #[test]
@@ -11665,7 +11672,8 @@ fn marrow_chomper(n: usize) -> (i32, u32) {
         "{DEVOUR_2}\nWhen this creature enters, you gain 2 life for each creature it devoured."
     );
     let spell = s
-        .add_creature_to_hand_from_oracle(P0, "Marrow Chomper", 3, 3, &text)
+        .add_creature_to_hand(P0, "Marrow Chomper", 3, 3)
+        .from_oracle_text_with_keywords(&["Devour"], &text)
         .with_mana_cost(free())
         .id();
     let mut runner = s.build();
@@ -11696,7 +11704,8 @@ fn tar_fiend(n: usize) -> usize {
         "{DEVOUR_2}\nWhen this creature enters, target player discards a card for each creature it devoured."
     );
     let spell = s
-        .add_creature_to_hand_from_oracle(P0, "Tar Fiend", 4, 4, &text)
+        .add_creature_to_hand(P0, "Tar Fiend", 4, 4)
+        .from_oracle_text_with_keywords(&["Devour"], &text)
         .with_mana_cost(free())
         .id();
     let mut runner = s.build();
@@ -11732,11 +11741,17 @@ fn voracious_dragon(devour_goblin: bool) -> (i32, u32) {
         "Flying\n{DEVOUR_1}\nWhen this creature enters, it deals damage to any target equal to twice the number of Goblins it devoured."
     );
     let spell = s
-        .add_creature_to_hand_from_oracle(P0, "Voracious Dragon", 4, 4, &text)
+        .add_creature_to_hand(P0, "Voracious Dragon", 4, 4)
+        .from_oracle_text_with_keywords(&["Flying", "Devour"], &text)
         .with_mana_cost(free())
         .id();
     let mut runner = s.build();
-    runner.state_mut().objects.get_mut(&goblin).unwrap().is_token = true;
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&goblin)
+        .unwrap()
+        .is_token = true;
     let devoured: Vec<ObjectId> = if devour_goblin {
         vec![goblin, elf]
     } else {
@@ -11762,11 +11777,11 @@ fn hellkite_hatchling(devour: bool) -> (bool, bool) {
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
     let fodder = s.add_creature(P0, "Lacaio", 1, 1).id();
-    let text = format!(
-        "{DEVOUR_1}\nThis creature has flying and trample if it devoured a creature."
-    );
+    let text =
+        format!("{DEVOUR_1}\nThis creature has flying and trample if it devoured a creature.");
     let spell = s
-        .add_creature_to_hand_from_oracle(P0, "Hellkite Hatchling", 2, 2, &text)
+        .add_creature_to_hand(P0, "Hellkite Hatchling", 2, 2)
+        .from_oracle_text_with_keywords(&["Devour"], &text)
         .with_mana_cost(free())
         .id();
     let mut runner = s.build();
