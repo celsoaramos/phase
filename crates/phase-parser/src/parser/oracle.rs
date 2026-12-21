@@ -975,6 +975,20 @@ fn try_parse_opening_hand_reveal_delayed_trigger(
                 },
                 tag("at the beginning of the first upkeep, "),
             ),
+            // CR 505.1 + CR 505.1a: "your first main phase of the game" is the
+            // controller's first precombat main phase. The delayed trigger is
+            // created before the first turn (CR 603.7a), so the controller's
+            // next precombat main phase is their first one (Chancellor of the
+            // Tangle).
+            value(
+                DelayedTriggerCondition::AtNextPhaseForPlayer {
+                    phase: Phase::PreCombatMain,
+                    player: PlayerId(0),
+                    gate: crate::types::ability::TurnGate::None,
+                    binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
+                },
+                tag("at the beginning of your first main phase of the game, "),
+            ),
         ))
         .parse(input)?;
         Ok((input, condition))

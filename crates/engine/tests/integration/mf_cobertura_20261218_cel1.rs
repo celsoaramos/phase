@@ -12887,3 +12887,73 @@ fn hypergenesis_repeats_while_someone_puts_a_card() {
 fn hypergenesis_stops_when_no_one_puts_a_card() {
     assert_eq!(hypergenesis(false), (0, true));
 }
+
+// ---------------------------------------------------------------------------
+// Chancellor of the Tangle — "You may reveal this card from your opening hand.
+// If you do, at the beginning of your first main phase of the game, add {G}."
+// ---------------------------------------------------------------------------
+
+const CHANCELLOR_OF_THE_TANGLE: &str = "You may reveal this card from your opening hand. If you do, at the beginning of your first main phase of the game, add {G}.\nReach, vigilance";
+
+/// P0 começa o jogo com a Chancellor e seis Florestas como grimório inteiro
+/// (todas vão para a mão inicial), mantém a mão e aceita ou recusa revelar.
+/// Devolve o {G} no reservatório de P0 com a pilha vazia na primeira fase
+/// principal do jogo.
+fn chancellor_of_the_tangle(reveal: bool) -> usize {
+    let mut s = GameScenario::new();
+    s.add_creature_to_library_top(P0, "Chancellor of the Tangle", 6, 7)
+        .from_oracle_text_with_keywords(&["Reach", "Vigilance"], CHANCELLOR_OF_THE_TANGLE);
+    for _ in 0..6 {
+        s.add_land_to_library_top(P0, "Floresta");
+    }
+    for _ in 0..8 {
+        s.add_land_to_library_top(P1, "Ilha");
+    }
+    let mut runner = s.build();
+    let result = engine::game::start_game_with_starting_player(runner.state_mut(), P0);
+    runner.state_mut().waiting_for = result.waiting_for;
+    let mut revealed = false;
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.turn_number == 1
+            && st.phase == Phase::PreCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::MulliganDecision { .. } => GameAction::MulliganDecision {
+                choice: engine::types::actions::MulliganChoice::Keep,
+            },
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                assert_eq!(*player, P0, "só a dona da Chancellor decide revelar");
+                revealed = true;
+                GameAction::DecideOptionalEffect { accept: reveal }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert!(revealed, "a revelação da mão inicial tem que ser oferecida");
+    assert_eq!((st.turn_number, st.phase), (1, Phase::PreCombatMain));
+    st.players[0].mana_pool.count_color(ManaType::Green)
+}
+
+/// CR 505.1a + CR 603.7a: revelada, a Chancellor dá {G} no começo da primeira
+/// fase principal de P0.
+#[test]
+fn chancellor_of_the_tangle_revealed_adds_green_in_first_main_phase() {
+    assert_eq!(chancellor_of_the_tangle(true), 1);
+}
+
+/// Controle: sem revelar, nenhum mana aparece.
+#[test]
+fn chancellor_of_the_tangle_kept_hidden_adds_nothing() {
+    assert_eq!(chancellor_of_the_tangle(false), 0);
+}
