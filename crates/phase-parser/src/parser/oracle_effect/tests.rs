@@ -101889,6 +101889,40 @@ fn excluded_target_source_prevention_subtracts_the_declared_object() {
     );
 }
 
+/// CR 109.4 + CR 115.1a: "dealt by ⟨sources⟩ target opponent controls" declares
+/// the opponent on a `TargetOnly` player head; the shield's source filter keeps
+/// the `TargetOpponent` controller the shield pins at creation.
+#[test]
+fn target_player_source_prevention_declares_the_controlling_player() {
+    let def = parse_effect_chain(
+        "Prevent all combat damage that would be dealt this turn by creatures target opponent controls.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::TargetOnly { target: TargetFilter::Typed(tf) }
+            if tf.controller == Some(ControllerRef::Opponent) && tf.type_filters.is_empty()),
+        "expected a target-opponent head, got {:#?}",
+        def.effect
+    );
+    let sub = def
+        .sub_ability
+        .as_deref()
+        .expect("the shield follows the head");
+    assert!(
+        matches!(
+            &*sub.effect,
+            Effect::PreventDamage {
+                scope: PreventionScope::CombatDamage,
+                damage_source_filter: Some(TargetFilter::Typed(tf)),
+                ..
+            } if tf.type_filters == vec![TypeFilter::Creature]
+                && tf.controller == Some(ControllerRef::TargetOpponent)
+        ),
+        "expected creatures the targeted opponent controls, got {:#?}",
+        sub.effect
+    );
+}
+
 /// CR 615 + CR 609.7: through the full spell-line router, the "dealt by target
 /// creature" line stays a spell ability with its source-scoped shield. It must
 /// not fall through to the replacement priority, which reads it as a blanket

@@ -2,9 +2,9 @@ use crate::game::effects::choose_damage_source;
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::types::ability::{prevention_shield_is_refused, ReplacementDurationExpiry};
 use crate::types::ability::{
-    CombatDamageScope, DamageTargetFilter, DamageTargetPlayerScope, Effect, EffectError,
-    EffectKind, EffectScope, FilterProp, PreventionAmount, PreventionScope, ReplacementDefinition,
-    ResolvedAbility, SubAbilityLink, TargetFilter, TargetRef,
+    CombatDamageScope, ControllerRef, DamageTargetFilter, DamageTargetPlayerScope, Effect,
+    EffectError, EffectKind, EffectScope, FilterProp, PreventionAmount, PreventionScope,
+    ReplacementDefinition, ResolvedAbility, SubAbilityLink, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, PendingContinuation, WaitingFor};
@@ -103,6 +103,25 @@ pub(crate) fn resolve_source_filter(
                 1 => pruned.into_iter().next().unwrap(),
                 _ => TargetFilter::And { filters: pruned },
             }
+        }
+        // CR 109.4 + CR 115.1a: "creatures target opponent controls" — the shield
+        // outlives the resolving ability, so the targeted player is pinned now;
+        // which creatures that player controls is still read as damage is dealt.
+        TargetFilter::Typed(tf)
+            if matches!(
+                tf.controller,
+                Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)
+            ) =>
+        {
+            let Some(id) = ability_targets.iter().find_map(|target| match target {
+                TargetRef::Player(id) => Some(*id),
+                TargetRef::Object(_) => None,
+            }) else {
+                return TargetFilter::None;
+            };
+            let mut pinned = tf.clone();
+            pinned.controller = Some(ControllerRef::SpecificPlayer { id });
+            resolve_source_filter(&TargetFilter::Typed(pinned), state, ability)
         }
         TargetFilter::Typed(tf) => {
             let has_chosen_ref = tf

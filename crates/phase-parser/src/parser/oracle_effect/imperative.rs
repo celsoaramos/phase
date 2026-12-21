@@ -22044,6 +22044,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             if let Some(clause) = super::lower::try_parse_prevent_distribute(text)
                 .or_else(|| super::lower::try_parse_counted_source_prevent(text))
                 .or_else(|| super::lower::try_parse_excluded_target_source_prevent(text))
+                .or_else(|| super::lower::try_parse_target_player_source_prevent(text))
             {
                 return clause;
             }

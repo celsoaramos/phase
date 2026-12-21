@@ -471,3 +471,173 @@ fn unshielded_brute_hits_on_its_turn() {
     play_until_turn_of(&mut runner, P0, &[brute]);
     assert_eq!(life(&runner, P0), 17);
 }
+
+// ---------------------------------------------------------------------------
+// Encircling Fissure — "Prevent all combat damage that would be dealt this turn
+// by creatures target opponent controls." + Awaken 2—{4}{W}
+// ---------------------------------------------------------------------------
+
+const ENCIRCLING_FISSURE: &str = "Prevent all combat damage that would be dealt this turn by creatures target opponent controls.\nAwaken 2—{4}{W} (If you cast this spell for {4}{W}, also put two +1/+1 counters on target land you control and it becomes a 0/0 Elemental creature with haste. It's still a land.)";
+
+struct FissureBoard {
+    runner: GameRunner,
+    fissure: ObjectId,
+    /// P0's 2/2 attacker.
+    striker: ObjectId,
+    /// P1's 3/3 blocker.
+    wall: ObjectId,
+    /// P0's land, the awaken target.
+    land: ObjectId,
+}
+
+fn fissure_board() -> FissureBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B", "Filler C"]);
+    sc.with_library_top(P1, &["Filler D", "Filler E", "Filler F"]);
+    let striker = sc.add_creature(P0, "Two Striker", 2, 2).id();
+    let wall = sc.add_creature(P1, "Brute Wall", 3, 3).id();
+    let land = sc.add_land(P0, "Quiet Field").id();
+    let fissure = sc
+        .add_spell_to_hand(P0, "Encircling Fissure", true)
+        .from_oracle_text_with_keywords(&["Awaken"], ENCIRCLING_FISSURE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 2,
+        })
+        .id();
+    FissureBoard {
+        runner: sc.build(),
+        fissure,
+        striker,
+        wall,
+        land,
+    }
+}
+
+/// P0 attacks P1 with `attacker`; P1 blocks it with `blocker`. Plays out to
+/// the second main phase.
+fn attack_into_block(runner: &mut GameRunner, attacker: ObjectId, blocker: ObjectId) {
+    for _ in 0..60 {
+        let state = runner.state();
+        if state.phase == Phase::PostCombatMain {
+            return;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![(attacker, AttackTarget::Player(P1))],
+                bands: Vec::new(),
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![(blocker, attacker)],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(state)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("no action for {other:?}")),
+        };
+        runner.act(action).expect("combat action");
+    }
+    panic!("combat never ended");
+}
+
+fn damage_on(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id].damage_marked
+}
+
+#[test]
+fn encircling_fissure_plays() {
+    let FissureBoard {
+        mut runner,
+        fissure,
+        striker,
+        wall,
+        ..
+    } = fissure_board();
+    give_mana(
+        &mut runner,
+        &[ManaType::White, ManaType::Colorless, ManaType::Colorless],
+    );
+    // CR 109.4: the opponent is the target; its creatures are the sources.
+    cast_at(&mut runner, fissure, &[TargetRef::Player(P1)], 0);
+    attack_into_block(&mut runner, striker, wall);
+    assert!(
+        on_battlefield(&runner, striker),
+        "the blocker's combat damage is prevented"
+    );
+    assert_eq!(
+        damage_on(&runner, wall),
+        2,
+        "P0's own attacker still deals damage"
+    );
+}
+
+#[test]
+fn encircling_fissure_with_awaken_animates_the_land_too() {
+    use engine::types::actions::AlternativeCastDecision;
+    let FissureBoard {
+        mut runner,
+        fissure,
+        striker,
+        wall,
+        land,
+    } = fissure_board();
+    give_mana(
+        &mut runner,
+        &[
+            ManaType::White,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    let card_id = runner.state().objects[&fissure].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: fissure,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("the spell is cast");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::AlternativeCastChoice { .. }
+    ));
+    runner
+        .act(GameAction::ChooseAlternativeCast {
+            choice: AlternativeCastDecision::Alternative,
+        })
+        .expect("cast for the awaken cost");
+    settle(
+        &mut runner,
+        &[TargetRef::Player(P1), TargetRef::Object(land)],
+        0,
+    );
+    // CR 702.113a: the land becomes a 0/0 Elemental with two +1/+1 counters.
+    let awakened = &runner.state().objects[&land];
+    assert_eq!(
+        (awakened.power, awakened.toughness),
+        (Some(2), Some(2)),
+        "the awakened land is a 2/2"
+    );
+    attack_into_block(&mut runner, striker, wall);
+    assert!(
+        on_battlefield(&runner, striker),
+        "the prevention still applies"
+    );
+}
+
+#[test]
+fn unshielded_block_kills_the_attacker() {
+    let FissureBoard {
+        mut runner,
+        striker,
+        wall,
+        ..
+    } = fissure_board();
+    attack_into_block(&mut runner, striker, wall);
+    assert!(!on_battlefield(&runner, striker));
+}

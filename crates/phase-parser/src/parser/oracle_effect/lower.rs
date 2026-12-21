@@ -13485,6 +13485,72 @@ pub(super) fn try_parse_excluded_target_source_prevent(text: &str) -> Option<Par
     Some(clause)
 }
 
+/// CR 109.4 + CR 115.1a + CR 615.1a: "prevent all [combat] damage that would be
+/// dealt [this turn] by ⟨sources⟩ target player/opponent controls [this turn]"
+/// (Encircling Fissure). The target is the player whose permanents form the
+/// source set, so it is declared on a `TargetOnly` player head and the shield's
+/// source filter keeps the `TargetPlayer`/`TargetOpponent` controller, which the
+/// shield pins to the chosen player when it is created.
+#[inline(never)]
+pub(super) fn try_parse_target_player_source_prevent(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    let (rest, _) = tag::<_, _, OracleError<'_>>("prevent ")
+        .parse(lower.as_str())
+        .ok()?;
+    let (_, after_dealt) = split_once_on_lower(text, &lower, " dealt ")?;
+    let (sources, _) = nom_on_lower(after_dealt, &after_dealt.to_lowercase(), |i| {
+        value((), (opt(tag("this turn ")), tag("by "))).parse(i)
+    })?;
+    let sources_lower = sources.to_lowercase();
+    let sources_lower = sources_lower.trim().trim_end_matches('.');
+    let sources_lower = nom_primitives::split_once_on(sources_lower, " this turn")
+        .map_or(sources_lower, |(_, (source, _))| source.trim());
+    let source_filter =
+        crate::parser::oracle_replacement::parse_damage_source_subject_filter(sources_lower)?;
+    let TargetFilter::Typed(TypedFilter {
+        controller: Some(controller @ (ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)),
+        ..
+    }) = &source_filter
+    else {
+        return None;
+    };
+    // CR 109.4 + CR 102.2: "target opponent controls" offers only opponents.
+    let player = match controller {
+        ControllerRef::TargetOpponent => {
+            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent))
+        }
+        _ => TargetFilter::Player,
+    };
+    let scope = if nom_primitives::scan_contains(rest, "combat damage") {
+        PreventionScope::CombatDamage
+    } else {
+        PreventionScope::AllDamage
+    };
+    let prevention_duration =
+        nom_primitives::scan_preceded(rest, parse_duration).map(|(_, d, _)| d);
+    let Some((amount, amount_dynamic)) = super::imperative::parse_prevention_amount(rest) else {
+        return Some(parsed_clause(Effect::unimplemented(
+            super::imperative::PREVENT_UNCONSUMED_QUANTITY_GAP,
+            text,
+        )));
+    };
+    let prevent = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::PreventDamage {
+            amount,
+            amount_dynamic,
+            target: TargetFilter::Any,
+            recipient_scope: EffectScope::Single,
+            scope,
+            damage_source_filter: Some(source_filter),
+            prevention_duration,
+        },
+    );
+    let mut clause = parsed_clause(Effect::TargetOnly { target: player });
+    clause.sub_ability = Some(Box::new(prevent));
+    Some(clause)
+}
+
 /// CR 601.2c + CR 115.3: the announced count in front of a declared target
 /// article — bounded ("one or two"), exact ("two", "X") or optional ("up to N",
 /// "any number of"). The remainder starts at the article, original case kept;
