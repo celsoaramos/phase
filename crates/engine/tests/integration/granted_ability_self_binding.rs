@@ -597,8 +597,6 @@ lose 2 life.\"";
 /// `(oracle text, printed name, core types, subtypes)` for the exported class
 /// members.
 const CLASS_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
-    // CR 701.3d + CR 201.5a: "Unattach <granter>" is the granter-bound unattach cost.
-    (HEARTSEEKER, "Heartseeker", &["Artifact"], &["Equipment"]),
     (
         CITIZENS_CROWBAR,
         "Citizen's Crowbar",
@@ -714,6 +712,7 @@ const REFUSED_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
         &["Artifact"],
         &["Equipment"],
     ),
+    (HEARTSEEKER, "Heartseeker", &["Artifact"], &["Equipment"]),
     (
         MEANDERED_TOWERSHELL,
         "Meandered Towershell",
@@ -920,21 +919,28 @@ fn meandered_towershell_refused_operand_demotes_its_grant() {
     );
 }
 
-/// CR 201.5a: Necromancy's ETB makes the card ITSELF an Aura with "enchant creature put
-/// onto the battlefield with Necromancy." The quoted name is the object that becomes the
-/// Aura, so it reads as "this enchantment": the masker refuses nothing and the line no
-/// longer demotes to a granter residual.
+/// CR 201.5a: Necromancy's ETB makes the card ITSELF an Aura with "enchant creature put onto
+/// the battlefield with Necromancy." The quoted name is the object that becomes the Aura, so
+/// the normalizer rewrites it to "this enchantment" instead of refusing it, and the ETB line
+/// is no longer demoted to the `granter_reference_unreached` residual (relato de 21/12).
 #[test]
-fn necromancy_self_enchant_restriction_names_the_card_itself() {
-    let name = "Necromancy";
+fn necromancy_self_enchant_grant_is_rewritten_not_demoted() {
+    let refused = normalize_card_name_refs_reporting(NECROMANCY, "Necromancy").1;
     assert!(
-        normalize_card_name_refs_reporting(NECROMANCY, name)
-            .1
-            .is_empty(),
-        "the quoted name is the card itself, so no line is refused"
+        refused.is_empty(),
+        "Necromancy's quoted self-name is rewritten, not refused: {refused:?}"
     );
-    let parsed = parse_oracle_text(NECROMANCY, name, &[], &["Enchantment".to_string()], &[]);
-    assert!(granter_residuals(&parsed).is_empty(), "{parsed:#?}");
+    let parsed = parse_oracle_text(
+        NECROMANCY,
+        "Necromancy",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert!(
+        granter_residuals(&parsed).is_empty(),
+        "Necromancy: {parsed:#?}"
+    );
 }
 
 /// CR 201.5a: a card granting the quoted ability to ITSELF names the host wherever its name
@@ -3452,8 +3458,6 @@ mod concretizer_seams {
             statics: vec![StaticDefinition::new(StaticMode::CantBlock)
                 .affected(TargetFilter::GrantingObject { bound: None })],
             triggers: vec![],
-            abilities: Vec::new(),
-            replacements: Vec::new(),
         };
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
@@ -4990,7 +4994,6 @@ mod granter_stamp {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
-                starts: engine::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -7014,28 +7017,15 @@ mod toggo_rock {
         assert_resolved(out.final_waiting_for(), state.stack.is_empty());
     }
 
-    /// CR 201.5a: "Unattach Rock: It …" leaves "it" open between the Rock and the
-    /// host (the Razor Boomerang shape), so the granter masker refuses the body; the
-    /// token clause does not lower (honest red).
+    /// CR 201.5a: "Unattach Rock" is a position the granter masker refuses, so the name
+    /// would read the host; the token clause does not lower (honest red).
     #[test]
     fn token_body_refused_granter_name_does_not_lower() {
-        let refused = TOGGO.replace(
-            "{1}, {T}, Sacrifice Rock: This creature",
-            "{T}, Unattach Rock: It",
-        );
+        let refused = TOGGO.replace("{1}, {T}, Sacrifice Rock", "{T}, Unattach Rock");
         let parsed = parse_creator(&refused, "Foo Smith");
         assert!(!trigger_lowers_token(&parsed), "{parsed:#?}");
         let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
         assert!(json.contains("\"type\":\"Unimplemented\""), "{json}");
-
-        // CR 701.3d + CR 201.5a: "Unattach Rock" names the granting Equipment, so
-        // the same frame lowers with an unattach-from-granter cost.
-        let unattach = TOGGO.replace("{1}, {T}, Sacrifice Rock", "{T}, Unattach Rock");
-        let parsed = parse_creator(&unattach, "Foo Smith");
-        assert!(trigger_lowers_token(&parsed), "{parsed:#?}");
-        let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
-        assert!(json.contains("\"type\":\"UnattachFrom"), "{json}");
-        assert!(json.contains("\"type\":\"GrantingObject"), "{json}");
 
         // Paired positive: the same frame with "Sacrifice Rock" lowers with the granter.
         let accepted = TOGGO.replace("{1}, {T}, Sacrifice Rock", "{T}, Sacrifice Rock");
