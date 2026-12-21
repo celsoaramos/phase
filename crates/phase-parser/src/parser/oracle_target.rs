@@ -4717,6 +4717,20 @@ fn parse_type_phrase_folding_unbound<'a>(
                     // "basic Plains card").
                     || nom_target::parse_supertype_prefix(after_trimmed)
                         .is_ok_and(|(rest, _)| starts_with_type_phrase_lead(rest))
+                    // CR 110.5 + CR 115.1a: a status-led right disjunct after a
+                    // typed left one is a second object class, not an adjective
+                    // conjunction: "target artifact or tapped creature" (Radiant
+                    // Strike). Gated on "or", on a type word right after the status
+                    // word, and on a typed left disjunct, so a conjoined status
+                    // ("tapped and attacking") and a status-only list ("attacking
+                    // or blocking creature") keep their own readings.
+                    || (*separator == "or "
+                        && (card_type.is_some() || subtype.is_some())
+                        && parse_combat_status_prefix(after_trimmed).is_some_and(
+                            |(_, consumed)| {
+                                starts_with_type_word(after_trimmed[consumed..].trim_start())
+                            },
+                        ))
                     || (left_card_suffix
                         && !right_is_bare_card
                         && starts_with_or_article_type_segment(after_trimmed))

@@ -8174,6 +8174,14 @@ pub(super) fn apply_clause_continuation(
                 // `resolve_all` would default to scanning the battlefield and move
                 // nothing.
                 let mill_destination = *mill_destination;
+                // CR 608.2c: "you may mill that many cards. If you do, you may put
+                // a creature card from among them into your hand" (Barrowgoyf) —
+                // the selection is gated on the mill having happened. The pushed
+                // selection carries the clause's own gate instead of dropping it.
+                let gated = |mut def: AbilityDefinition| {
+                    def.condition = gated_by.cloned();
+                    def
+                };
                 // CR 608.2d: the milled-set selection has no budget carrier.
                 if budget.is_some() {
                     defs.push(AbilityDefinition::new(
@@ -8186,7 +8194,7 @@ pub(super) fn apply_clause_continuation(
                     PutCount::All => {
                         // CR 701.17c: "put ALL <filter> milled this way ..." moves
                         // the entire matching set → `ChangeZoneAll`.
-                        defs.push(AbilityDefinition::new(
+                        defs.push(gated(AbilityDefinition::new(
                             kind,
                             Effect::ChangeZoneAll {
                                 actor: crate::types::ability::LibraryInstructionActor::Controller,
@@ -8214,7 +8222,7 @@ pub(super) fn apply_clause_continuation(
                                 random_order: false,
                                 host_restriction: None,
                             },
-                        ));
+                        )));
                     }
                     // CR 701.17c + CR 401.4: "put a <filter> card from among the
                     // milled cards on top of your library" (Lluwen, Imperfect
@@ -8227,7 +8235,7 @@ pub(super) fn apply_clause_continuation(
                             && face_down_profile.is_none()
                             && enters_under.is_none() =>
                     {
-                        defs.push(AbilityDefinition::new(
+                        defs.push(gated(AbilityDefinition::new(
                             kind,
                             Effect::PutAtLibraryPosition {
                                 target: TargetFilter::TrackedSetFiltered {
@@ -8247,7 +8255,7 @@ pub(super) fn apply_clause_continuation(
                                 position: crate::types::ability::LibraryPosition::Top,
                                 arranger: None,
                             },
-                        ));
+                        )));
                     }
                     PutCount::AnyNumber | PutCount::Up(_) | PutCount::Exactly(_) => {
                         let is_any_number = matches!(quantity, PutCount::AnyNumber);
@@ -8304,7 +8312,7 @@ pub(super) fn apply_clause_continuation(
                                     .target_choice_timing(TargetChoiceTiming::Resolution);
                             }
                         }
-                        defs.push(def);
+                        defs.push(gated(def));
                     }
                 }
             }

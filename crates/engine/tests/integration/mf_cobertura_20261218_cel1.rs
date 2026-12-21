@@ -14736,3 +14736,535 @@ fn circle_of_the_moon_druid_keeps_its_own_form_on_an_opponents_turn() {
     assert_eq!((power, toughness), (2, 4));
     assert_eq!(subtypes, vec!["Human", "Elf", "Druid"]);
 }
+
+// ---------------------------------------------------------------------------
+// Quakebringer — "At the beginning of your upkeep, Quakebringer deals 2 damage
+// to each opponent. This ability triggers only if Quakebringer is on the
+// battlefield or if Quakebringer is in your graveyard and you control a Giant."
+// ---------------------------------------------------------------------------
+
+const QUAKEBRINGER: &str = "Your opponents can't gain life.\nAt the beginning of your upkeep, Quakebringer deals 2 damage to each opponent. This ability triggers only if Quakebringer is on the battlefield or if Quakebringer is in your graveyard and you control a Giant.\nForetell {2}{R}{R}";
+
+/// Passa a prioridade (sem atacar nem bloquear) até a próxima manutenção de P0,
+/// parando com a prioridade na manutenção, antes de resolver os gatilhos dela.
+fn to_next_own_upkeep(runner: &mut GameRunner) {
+    let start = runner.state().turn_number;
+    for _ in 0..400 {
+        let st = runner.state();
+        if st.turn_number > start
+            && st.active_player == P0
+            && st.phase == Phase::Upkeep
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            return;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {other:?}")),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!("não chegou à manutenção de P0");
+}
+
+/// Leva o jogo até a próxima manutenção de P0 e devolve (se o gatilho foi para
+/// a pilha, vida de P1 depois de resolvê-lo). Com `giant_leaves`, o Gigante sai
+/// do campo com o gatilho já na pilha.
+fn quakebringer(on_battlefield: bool, with_giant: bool, giant_leaves: bool) -> (bool, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    if on_battlefield {
+        s.add_creature(P0, "Quakebringer", 5, 4)
+            .with_subtypes(vec!["Giant", "Berserker"])
+            .from_oracle_text(QUAKEBRINGER);
+    } else {
+        s.add_creature_to_graveyard(P0, "Quakebringer", 5, 4)
+            .with_subtypes(vec!["Giant", "Berserker"])
+            .from_oracle_text(QUAKEBRINGER);
+    }
+    let giant = with_giant.then(|| {
+        s.add_creature(P0, "Gigante", 3, 3)
+            .with_subtypes(vec!["Giant"])
+            .id()
+    });
+    for i in 0..4 {
+        s.add_card_to_library_top(P0, &format!("Fundo P0 {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    to_next_own_upkeep(&mut runner);
+    let triggered = !runner.state().stack.is_empty();
+    if giant_leaves {
+        let giant = giant.expect("há um Gigante");
+        engine::game::zones::move_to_zone(
+            runner.state_mut(),
+            giant,
+            Zone::Graveyard,
+            &mut Vec::new(),
+        );
+    }
+    resolve_stack(&mut runner);
+    (triggered, life(&runner, P1))
+}
+
+/// CR 113.6b: no cemitério, com um Gigante em campo, o gatilho dispara e causa
+/// 2 de dano ao oponente.
+#[test]
+fn quakebringer_triggers_from_the_graveyard_with_a_giant() {
+    assert_eq!(quakebringer(false, true, false), (true, 18));
+}
+
+/// Controle: no cemitério sem Gigante a habilidade não dispara.
+#[test]
+fn quakebringer_in_the_graveyard_without_a_giant_does_not_trigger() {
+    assert_eq!(quakebringer(false, false, false), (false, 20));
+}
+
+/// CR 113.6b: no campo de batalha dispara mesmo sem outro Gigante.
+#[test]
+fn quakebringer_triggers_on_the_battlefield() {
+    assert_eq!(quakebringer(true, false, false), (true, 18));
+}
+
+/// CR 603.4: a frase "triggers only if" não é um "if" interveniente; o Gigante
+/// sair com o gatilho na pilha não impede o dano.
+#[test]
+fn quakebringer_resolves_after_the_giant_leaves() {
+    assert_eq!(quakebringer(false, true, true), (true, 18));
+}
+
+// ---------------------------------------------------------------------------
+// Out of Time — "When this enchantment enters, untap all creatures, then those
+// creatures phase out until this enchantment leaves the battlefield. Put a time
+// counter on this enchantment for each creature that phased out this way.
+// Vanishing"
+// ---------------------------------------------------------------------------
+
+const OUT_OF_TIME: &str = "When this enchantment enters, untap all creatures, then those creatures phase out until this enchantment leaves the battlefield. Put a time counter on this enchantment for each creature that phased out this way.\nVanishing (At the beginning of your upkeep, remove a time counter from this enchantment. When the last is removed, sacrifice it.)";
+
+/// Conjura Out of Time com `creatures` criaturas em campo e devolve (marcadores
+/// depois da entrada, marcadores depois da próxima manutenção de P0, zona do
+/// encantamento depois dela).
+fn out_of_time(creatures: usize) -> (u32, u32, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let enchantment = s
+        .add_enchantment_to_hand_from_oracle(P0, "Out of Time", OUT_OF_TIME)
+        // A lista de palavras-chave do MTGJSON traz "Vanishing" sem número.
+        .from_oracle_text_with_keywords(&["Vanishing"], OUT_OF_TIME)
+        .id();
+    for i in 0..creatures {
+        let owner = if i % 2 == 0 { P0 } else { P1 };
+        s.add_creature(owner, &format!("Criatura {i}"), 2, 2);
+    }
+    for i in 0..4 {
+        s.add_card_to_library_top(P0, &format!("Fundo P0 {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&enchantment)
+        .unwrap()
+        .mana_cost = free();
+    assert!(try_cast(&mut runner, enchantment), "conjura Out of Time");
+    resolve_stack(&mut runner);
+    let after_entry = time_counters(&runner, enchantment);
+    to_next_own_upkeep(&mut runner);
+    resolve_stack(&mut runner);
+    let after_upkeep = time_counters(&runner, enchantment);
+    (
+        after_entry,
+        after_upkeep,
+        runner.state().objects[&enchantment].zone,
+    )
+}
+
+/// CR 702.63b: Vanishing sem número tira um marcador de tempo na manutenção; os
+/// marcadores vêm da habilidade de entrada (um por criatura que sumiu).
+#[test]
+fn out_of_time_vanishing_removes_a_counter_each_upkeep() {
+    assert_eq!(out_of_time(3), (3, 2, Zone::Battlefield));
+}
+
+/// CR 702.63b: com um marcador só, a manutenção tira o último e o encantamento
+/// é sacrificado.
+#[test]
+fn out_of_time_is_sacrificed_when_the_last_counter_goes() {
+    let (entry, upkeep, zone) = out_of_time(1);
+    assert_eq!((entry, upkeep, zone), (1, 0, Zone::Graveyard));
+}
+
+/// Controle (CR 702.63b): sem criaturas não entra marcador nenhum (o Vanishing
+/// sem número não põe marcadores) e o encantamento continua em campo.
+#[test]
+fn out_of_time_without_creatures_gets_no_time_counters() {
+    assert_eq!(out_of_time(0), (0, 0, Zone::Battlefield));
+}
+
+// ---------------------------------------------------------------------------
+// Barrowgoyf — "Whenever this creature deals combat damage to a player, you may
+// mill that many cards. If you do, you may put a creature card from among them
+// into your hand."
+// ---------------------------------------------------------------------------
+
+const BARROWGOYF_TRIGGER: &str = "Whenever this creature deals combat damage to a player, you may mill that many cards. If you do, you may put a creature card from among them into your hand.";
+
+/// Um 2/3 com o gatilho do Barrowgoyf ataca sem bloqueio. O topo do grimório
+/// tem uma criatura e um terreno. Com `mill`, aceita moer e escolhe a criatura;
+/// sem, recusa. Devolve (zona da criatura do topo, zona do terreno).
+fn barrowgoyf(mill: bool) -> (Zone, Zone) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    let land = s.add_land_to_library_top(P0, "Terreno do topo").id();
+    let creature = s
+        .add_creature_to_library_top(P0, "Criatura do topo", 3, 3)
+        .id();
+    let goyf = s
+        .add_creature_from_oracle(P0, "Barrowgoyf", 2, 3, BARROWGOYF_TRIGGER)
+        .id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(goyf, AttackTarget::Player(P1))])
+        .expect("ataca");
+    // Sem bloqueadores possíveis, o jogo segue até o dano de combate e o
+    // gatilho pergunta se mói.
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => break,
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada no combate: {other:?}"),
+        }
+    }
+    if mill {
+        drive_preferring(&mut runner, creature);
+    } else {
+        for _ in 0..40 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                WaitingFor::OptionalEffectChoice { .. } => {
+                    runner
+                        .act(GameAction::DecideOptionalEffect { accept: false })
+                        .expect("recusa moer");
+                }
+                other => panic!("pergunta inesperada ao recusar: {other:?}"),
+            }
+        }
+    }
+    let st = runner.state();
+    (st.objects[&creature].zone, st.objects[&land].zone)
+}
+
+/// CR 701.17a + CR 608.2c: mói as 2 cartas do dano e a criatura moída vai para
+/// a mão; o terreno fica no cemitério.
+#[test]
+fn barrowgoyf_mills_and_returns_a_milled_creature() {
+    assert_eq!(barrowgoyf(true), (Zone::Hand, Zone::Graveyard));
+}
+
+/// Controle (CR 608.2c): sem moer, nada sai do grimório e nada vai para a mão.
+#[test]
+fn barrowgoyf_declining_the_mill_puts_nothing_into_hand() {
+    assert_eq!(barrowgoyf(false), (Zone::Library, Zone::Library));
+}
+
+// ---------------------------------------------------------------------------
+// Yes Man, Personal Securitron — "{T}: Target opponent gains control of Yes
+// Man. When they do, you draw two cards and put a quest counter on Yes Man.
+// Activate only during your turn."
+// ---------------------------------------------------------------------------
+
+const YES_MAN: &str = "{T}: Target opponent gains control of Yes Man. When they do, you draw two cards and put a quest counter on Yes Man. Activate only during your turn.\nWild Card — When Yes Man leaves the battlefield, its owner creates a tapped 1/1 white Soldier creature token for each quest counter on it.";
+
+/// Ativa a habilidade de {T} do Yes Man de P0 mirando P1. Devolve (controlador
+/// do Yes Man, cartas compradas por P0, marcadores de missão nele).
+fn yes_man() -> (PlayerId, usize, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let yes_man = s
+        .add_creature_from_oracle(P0, "Yes Man", 2, 2, YES_MAN)
+        .id();
+    s.with_library_top(P0, &["C1", "C2", "C3", "C4"]);
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: yes_man,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Player(P1)),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let quest = st.objects[&yes_man]
+        .counters
+        .iter()
+        .filter(|(kind, _)| {
+            matches!(kind, engine::types::counter::CounterType::Generic(name) if name == "quest")
+        })
+        .map(|(_, n)| *n)
+        .sum();
+    (
+        st.objects[&yes_man].controller,
+        hand_size(&runner, P0) - before,
+        quest,
+    )
+}
+
+/// CR 603.12: "When they do" é o gatilho reflexivo da troca de controle: P1
+/// passa a controlar o Yes Man, P0 compra duas cartas e põe um marcador de
+/// missão nele.
+#[test]
+fn yes_man_changes_control_then_draws_two_and_adds_a_quest_counter() {
+    assert_eq!(yes_man(), (P1, 2, 1));
+}
+
+/// Controle: no turno do oponente a habilidade não pode ser ativada.
+#[test]
+fn yes_man_cannot_be_activated_on_an_opponents_turn() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let yes_man = s
+        .add_creature_from_oracle(P0, "Yes Man", 2, 2, YES_MAN)
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P0;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P0 };
+    assert!(runner
+        .act(GameAction::ActivateAbility {
+            source_id: yes_man,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Summon: Kujata — capítulo III: descarta, compra duas e, se descartou, causa
+// dano igual ao valor de mana da carta descartada a cada oponente.
+// ---------------------------------------------------------------------------
+
+const SUMMON_KUJATA: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Lightning — This creature deals 3 damage to each of up to two target creatures.\nII — Ice — Up to three target creatures can't block this turn.\nIII — Fire — Discard a card, then draw two cards. When you discard a card this way, this creature deals damage equal to that card's mana value to each opponent.\nTrample, haste";
+
+/// Coloca a saga com dois marcadores de saber, leva P0 da manutenção à fase
+/// principal (o capítulo III dispara) e descarta `discard_ogre` → o Ogro de
+/// valor de mana 4, senão a carta comprada na etapa de compra (valor 0).
+/// Devolve (vida de P1, tamanho da mão de P0, Ogro no cemitério).
+fn summon_kujata(discard_ogre: bool) -> (i32, usize, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let saga = s
+        .add_creature(P0, "Summon: Kujata", 7, 5)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga", "Ox"])
+        .from_oracle_text_with_keywords(&["Trample", "Haste"], SUMMON_KUJATA)
+        .id();
+    let ogre = s
+        .add_creature_to_hand(P0, "Ogro", 4, 4)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 4,
+        })
+        .id();
+    for i in 0..4 {
+        s.add_card_to_library_top(P0, &format!("Fundo P0 {i}"));
+    }
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state
+            .objects
+            .get_mut(&saga)
+            .unwrap()
+            .counters
+            .insert(engine::types::counter::CounterType::Lore, 2);
+        state.turn_number = 2;
+        state.active_player = P0;
+        state.phase = Phase::Upkeep;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    runner.advance_to_phase_collecting_events(Phase::PreCombatMain);
+    let drawn = *runner.state().players[0]
+        .hand
+        .iter()
+        .find(|&&id| id != ogre)
+        .expect("a carta da etapa de compra");
+    drive_preferring(&mut runner, if discard_ogre { ogre } else { drawn });
+    let in_graveyard = runner.state().players[0].graveyard.contains(&ogre);
+    (life(&runner, P1), hand_size(&runner, P0), in_graveyard)
+}
+
+/// CR 608.2c + CR 603.12: a compra entre o descarte e o "this way" não apaga o
+/// descarte; o Ogro (valor de mana 4) causa 4 de dano a P1.
+#[test]
+fn summon_kujata_chapter_three_deals_the_discarded_cards_mana_value() {
+    assert_eq!(summon_kujata(true), (16, 3, true));
+}
+
+/// Controle: descartar uma carta de valor de mana 0 não causa dano, e o Ogro
+/// fica na mão.
+#[test]
+fn summon_kujata_discarding_a_zero_mana_value_card_deals_no_damage() {
+    assert_eq!(summon_kujata(false), (20, 3, false));
+}
+
+// ---------------------------------------------------------------------------
+// Azula, Ruthless Firebender — "an experience counter for each player who
+// discarded a card this turn".
+// ---------------------------------------------------------------------------
+
+const AZULA: &str = "Firebending 1 (Whenever this creature attacks, add {R}. This mana lasts until end of combat.)\nWhenever Azula attacks, you may discard a card. Then you get an experience counter for each player who discarded a card this turn.\n{2}{B}: Until end of turn, Azula gets +1/+1 for each experience counter you have and gains menace.";
+
+/// Azula ataca; `discard` aceita o descarte opcional e `opponent_discarded`
+/// marca que P1 já descartou uma carta neste turno. Devolve os marcadores de
+/// experiência de P0.
+fn azula(discard: bool, opponent_discarded: bool) -> u32 {
+    use engine::game::combat::AttackTarget;
+    use engine::types::player::PlayerCounterKind;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let azula = s
+        .add_creature_from_oracle(P0, "Azula, Ruthless Firebender", 3, 3, AZULA)
+        .id();
+    s.add_card_to_hand(P0, "Carta na mão");
+    let mut runner = s.build();
+    if opponent_discarded {
+        runner
+            .state_mut()
+            .cards_discarded_this_turn_by_player
+            .insert(P1, 1);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(azula, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: discard })
+                    .expect("decide o descarte");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    runner.state().players[0].player_counter(&PlayerCounterKind::Experience)
+}
+
+/// CR 701.9a + CR 102.1: P0 descarta e P1 já tinha descartado → dois jogadores
+/// descartaram, dois marcadores de experiência.
+#[test]
+fn azula_counts_every_player_who_discarded_this_turn() {
+    assert_eq!(azula(true, true), 2);
+}
+
+/// Só P0 descarta → um marcador.
+#[test]
+fn azula_counts_its_controllers_own_discard() {
+    assert_eq!(azula(true, false), 1);
+}
+
+/// Controle: ninguém descartou → nenhum marcador.
+#[test]
+fn azula_without_any_discard_gives_no_experience() {
+    assert_eq!(azula(false, false), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Radiant Strike: "target artifact or tapped creature" admits both classes.
+// ---------------------------------------------------------------------------
+
+const RADIANT_STRIKE: &str = "Destroy target artifact or tapped creature. You gain 3 life.";
+
+/// Casts Radiant Strike with one opposing creature, tapped or not. Returns whether the cast
+/// was accepted, the creature's zone and the caster's life once the stack is empty.
+fn radiant_strike(creature_tapped: bool) -> (bool, Zone, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P1, "Bear", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Radiant Strike", true, RADIANT_STRIKE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().objects.get_mut(&bear).unwrap().tapped = creature_tapped;
+    let cast = try_cast(&mut runner, spell);
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (cast, runner.state().objects[&bear].zone, life(&runner, P0))
+}
+
+/// CR 115.1a + CR 110.5: "artifact or tapped creature" is two object classes; a tapped
+/// creature is a legal target, gets destroyed, and the caster gains 3 life.
+#[test]
+fn radiant_strike_destroys_a_tapped_creature_and_gains_three() {
+    assert_eq!(radiant_strike(true), (true, Zone::Graveyard, 23));
+}
+
+/// Controle: with only an untapped creature there is no legal target, so the spell can't be
+/// cast, the creature stays and no life is gained.
+#[test]
+fn radiant_strike_cannot_target_an_untapped_creature() {
+    assert_eq!(radiant_strike(false), (false, Zone::Battlefield, 20));
+}
