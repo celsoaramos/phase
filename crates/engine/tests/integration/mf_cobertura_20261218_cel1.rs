@@ -13615,3 +13615,68 @@ fn knights_of_the_black_rose_drains_when_you_were_the_monarch_as_the_turn_began(
 fn knights_of_the_black_rose_does_nothing_when_you_were_not_the_monarch() {
     assert_eq!(knights_of_the_black_rose(false), (20, 20));
 }
+
+// ---------------------------------------------------------------------------
+// Might Makes Right — "At the beginning of combat on your turn, if you control
+// each creature on the battlefield with the greatest power, gain control of
+// target creature an opponent controls until end of turn. Untap that creature.
+// It gains haste until end of turn." (CR 109.4 + CR 603.4)
+// ---------------------------------------------------------------------------
+
+const MIGHT_MAKES_RIGHT: &str = "At the beginning of combat on your turn, if you control each creature on the battlefield with the greatest power, gain control of target creature an opponent controls until end of turn. Untap that creature. It gains haste until end of turn.";
+
+/// P0 tem Might Makes Right e um 5/5; P1 tem um 2/2 virado (o alvo) e um rival
+/// de poder `rival_power`. Devolve (controlador do 2/2, se está desvirado, se
+/// tem ímpeto) depois do gatilho do começo do combate de P0.
+fn might_makes_right(rival_power: i32) -> (PlayerId, bool, bool) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Might Makes Right", MIGHT_MAKES_RIGHT);
+    s.add_creature(P0, "Brutamontes", 5, 5);
+    let target = s.add_creature(P1, "Alvo", 2, 2).id();
+    s.add_creature(P1, "Rival", rival_power, rival_power);
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&target)
+        .expect("alvo existe")
+        .tapped = true;
+    runner.advance_to_phase(Phase::BeginCombat);
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(engine::types::ability::TargetRef::Object(target)),
+                    })
+                    .expect("o 2/2 de P1 é alvo legal");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    let alvo = &runner.state().objects[&target];
+    (
+        alvo.controller,
+        !alvo.tapped,
+        alvo.has_keyword(&Keyword::Haste),
+    )
+}
+
+/// CR 109.4: o 5/5 de P0 é a única criatura de maior poder; P0 toma o 2/2,
+/// que desvira e ganha ímpeto.
+#[test]
+fn might_makes_right_steals_when_you_control_every_greatest_power_creature() {
+    assert_eq!(might_makes_right(3), (P0, true, true));
+}
+
+/// Controle: o rival empata no maior poder (5), então P0 não controla cada
+/// criatura de maior poder e nada acontece.
+#[test]
+fn might_makes_right_does_nothing_when_an_opponent_ties_for_greatest_power() {
+    assert_eq!(might_makes_right(5), (P1, false, false));
+}

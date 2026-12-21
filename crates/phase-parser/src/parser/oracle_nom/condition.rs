@@ -4687,7 +4687,15 @@ fn parse_you_control_superlative_object_condition(
     input: &str,
 ) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = tag("you control ").parse(input)?;
-    let (rest, _) = alt((value((), tag("the ")), parse_article)).parse(rest)?;
+    // CR 109.2 + CR 109.4: "you control a/the <noun> with the greatest …" asks
+    // for at least one controlled candidate; "you control each <noun> with the
+    // greatest …" (Might Makes Right) asks that every candidate be yours.
+    let (rest, quantifier) = alt((
+        value(ControlledSuperlativeQuantifier::Each, tag("each ")),
+        value(ControlledSuperlativeQuantifier::Some, tag("the ")),
+        value(ControlledSuperlativeQuantifier::Some, parse_article),
+    ))
+    .parse(rest)?;
     let (rest, candidate_text) = terminated(
         verify(take_until(" with the "), |candidate: &&str| {
             !candidate.is_empty()
@@ -4751,16 +4759,40 @@ fn parse_you_control_superlative_object_condition(
     .parse(rest)?;
     let (rest, _) = opt(tag(".")).parse(rest)?;
 
-    let controlled_filter = add_filter_property(
-        inject_controller_you(object_filter),
+    let candidate_filter = add_filter_property(
+        object_filter,
         superlative_property_filter_prop(aggregate, property, population_filter),
     );
-    Ok((
-        rest,
-        StaticCondition::IsPresent {
+    let controlled_filter = inject_controller_you(candidate_filter.clone());
+    let condition = match quantifier {
+        ControlledSuperlativeQuantifier::Some => StaticCondition::IsPresent {
             filter: Some(controlled_filter),
         },
-    ))
+        // CR 109.4: every candidate is controlled by you exactly when the
+        // candidates you control are all of the candidates.
+        ControlledSuperlativeQuantifier::Each => StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: controlled_filter,
+                },
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: candidate_filter,
+                },
+            },
+        },
+    };
+    Ok((rest, condition))
+}
+
+/// CR 109.4: how many of a superlative's candidates a "you control …" gate
+/// requires — at least one ("a"/"the") or all of them ("each").
+#[derive(Clone, Copy)]
+enum ControlledSuperlativeQuantifier {
+    Some,
+    Each,
 }
 
 /// Build the `StaticCondition::QuantityComparison` for a superlative-comparison
@@ -29986,6 +30018,42 @@ mod tests {
                 value: Keyword::Flying
             }
         )));
+    }
+
+    /// CR 109.4: "you control each <noun> with the greatest <property>" holds
+    /// when the controlled candidates are all of the candidates (Might Makes
+    /// Right), unlike the "a"/"the" form that needs only one of them.
+    #[test]
+    fn parse_inner_condition_you_control_each_superlative_compares_counts() {
+        let (rest, condition) = parse_inner_condition(
+            "you control each creature on the battlefield with the greatest power, gain control",
+        )
+        .unwrap();
+        assert_eq!(rest, ", gain control");
+        let StaticCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::ObjectCount {
+                            filter: TargetFilter::Typed(controlled),
+                        },
+                },
+            comparator: Comparator::EQ,
+            rhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::ObjectCount {
+                            filter: TargetFilter::Typed(candidates),
+                        },
+                },
+        } = condition
+        else {
+            panic!("expected controlled-vs-all candidate counts, got {condition:?}");
+        };
+        assert_eq!(controlled.controller, Some(ControllerRef::You));
+        assert!(candidates.controller.is_none());
+        assert_eq!(controlled.properties, candidates.properties);
+        assert_eq!(candidates.type_filters, vec![TypeFilter::Creature]);
     }
 
     /// CR 109.2: an explicit battlefield candidate remains a permanent, and
