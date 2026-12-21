@@ -205,3 +205,79 @@ fn equal_treatment_control_prints_damage() {
         Zone::Hand
     );
 }
+
+const DARK_SPHERE: &str = "{T}, Sacrifice this artifact: The next time a source of your choice would deal damage to you this turn, prevent half that damage, rounded down.";
+
+/// P0 burns itself for 5 twice. With `sphere`, P0 activates Dark Sphere while
+/// the first burn is on the stack and chooses that burn as the source.
+/// Returns P0's life after each burn.
+fn dark_sphere(sphere: bool) -> (i32, i32) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let sphere_id = sc
+        .add_artifact_from_oracle(P0, "Dark Sphere", DARK_SPHERE)
+        .id();
+    let first = sc
+        .add_spell_to_hand(P0, "First Burn", true)
+        .from_oracle_text("~ deals 5 damage to target player.")
+        .with_mana_cost(free())
+        .id();
+    let second = sc
+        .add_spell_to_hand(P0, "Second Burn", true)
+        .from_oracle_text("~ deals 5 damage to target player.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = sc.build();
+
+    let card_id = runner.state().objects[&first].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: first,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("the first burn is cast");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::SelectTargets {
+                targets: vec![TargetRef::Player(P0)],
+            })
+            .expect("P0 targets itself");
+    }
+    if sphere {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: sphere_id,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("Dark Sphere is activated");
+    }
+    settle(
+        &mut runner,
+        &[TargetRef::Player(P0), TargetRef::Object(first)],
+    );
+    let after_first = life(&runner, P0);
+    cast_at(&mut runner, second, &[TargetRef::Player(P0)]);
+    (after_first, life(&runner, P0))
+}
+
+/// CR 615.1a + CR 614.5 + CR 609.7a: Dark Sphere prevents half of the next
+/// damage from the chosen source, rounded down (2 of 5), once; the next burn
+/// deals its full 5.
+#[test]
+fn dark_sphere_plays() {
+    assert_eq!(dark_sphere(true), (17, 12));
+}
+
+/// Control: without Dark Sphere both burns deal 5.
+#[test]
+fn dark_sphere_control_without_the_sphere() {
+    assert_eq!(dark_sphere(false), (15, 10));
+}

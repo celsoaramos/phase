@@ -11370,7 +11370,26 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
     // route the source-scoped one-shot prevention through it rather than
     // duplicating the shield-creation flow.
     if has_event_relative_prevention_amount(result_clause) {
-        return Some(Effect::unimplemented("prevent", result_clause));
+        // CR 615.1a + CR 615.8: "the next time a source of your choice would deal
+        // damage to you this turn, prevent half that damage, rounded down" (Dark
+        // Sphere) — a one-opportunity shield whose prevented amount is read from
+        // the damage event it applies to. An unbound amount stays an honest gap.
+        return Some(
+            match parse_oneshot_prevention_formula_result(result_clause) {
+                Some(value) => Effect::CreateDamageReplacement {
+                    source_filter,
+                    combat_scope,
+                    target_filter,
+                    modification: Some(DamageModification::PreventionMinus { value }),
+                    redirect_to: None,
+                    redirect_amount: None,
+                    redirect_object_filter: None,
+                    recipient_object_filter,
+                    redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                },
+                None => Effect::unimplemented("prevent", result_clause),
+            },
+        );
     }
 
     if is_complete_oneshot_prevention_result(result_clause) {
@@ -11432,6 +11451,21 @@ fn is_complete_oneshot_prevention_result(input: &str) -> bool {
     ))
     .parse(input.trim())
     .is_ok()
+}
+
+/// CR 615.1a: the event-relative result of a one-shot prevention — "prevent
+/// half that damage, rounded down" — through the shared prevention-formula
+/// grammar. The whole result clause must be consumed.
+#[inline(never)]
+fn parse_oneshot_prevention_formula_result(input: &str) -> Option<PreventionFormula> {
+    all_consuming(delimited(
+        (multispace0, tag::<_, _, OracleError<'_>>("prevent ")),
+        parse_damage_prevention_formula,
+        (opt(char('.')), multispace0),
+    ))
+    .parse(input)
+    .ok()
+    .map(|(_, formula)| formula)
 }
 
 /// CR 510.2 + CR 120.1: Parse the scope/recipient tail of a source-scoped
