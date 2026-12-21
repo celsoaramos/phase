@@ -10017,6 +10017,15 @@ pub(super) fn parse_utility_imperative_ast(
                         parse_target_with_ctx(rest, ctx)
                     }
                 };
+                // CR 608.2c: outside a triggered ability, a bare "that spell"
+                // names the spell the instruction sequence announced as its
+                // target ("Choose target instant or sorcery spell. … You copy
+                // that spell", Tempt with Mayhem), not an event source — by the
+                // time a later copy resolves, an earlier sibling may have put
+                // another copy of it on the stack, which an event-source lookup
+                // would copy instead. Trigger bodies keep the event-source reading.
+                let target =
+                    crate::parser::oracle_target::bind_spell_anaphor_to_context(ctx, target);
                 let retarget = if super::sequence::recognize_copy_retarget_clause(_rem.trim()) {
                     // CR 707.10c: "copy that spell and may choose new targets for the
                     // copy" — same-chunk compound when bare-`and` splitting did not run.

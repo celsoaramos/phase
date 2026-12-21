@@ -3682,8 +3682,29 @@ fn parse_optional_offer_accepted_clause(
     ))
     .parse(input)?;
     let (input, _) = tag("who ").parse(input)?;
-    let (input, _) = alt((tag("does"), tag("do"), tag("did"))).parse(input)?;
+    let (input, _) = alt((
+        tag("does"),
+        tag("do"),
+        tag("did"),
+        parse_copied_offer_restatement,
+    ))
+    .parse(input)?;
     Ok((input, (relation, PlayerActionKind::AcceptedOptionalEffect)))
+}
+
+/// CR 707.10 + CR 608.2c: "copied the spell this way" restates the offered
+/// optional copy ("Each opponent may copy that spell", Tempt with Mayhem): the
+/// copy is the instruction the opponent accepted, so the population is the
+/// opponents who accepted the offer — the same ledger "who does" reads. The
+/// object is the spell the offer names ("the spell" / "that spell" / "it"),
+/// never a fresh population, so no filter is carried.
+fn parse_copied_offer_restatement(input: &str) -> nom::IResult<&str, &str, OracleError<'_>> {
+    recognize((
+        tag("copied "),
+        alt((tag("the spell"), tag("that spell"), tag("it"))),
+        tag(" this way"),
+    ))
+    .parse(input)
 }
 
 /// CR 702.62b: A suspended card is a card in the exile zone that has suspend and
@@ -9115,6 +9136,32 @@ mod tests {
                 },
             }
         );
+    }
+
+    /// CR 707.10 + CR 608.2c: "who copied the spell this way" restates the
+    /// offered copy, so it reads the accepted-offer ledger like "who does".
+    #[test]
+    fn for_each_opponent_who_copied_the_spell_this_way_counts_accepted_offer() {
+        for clause in [
+            "opponent who copied the spell this way",
+            "opponent who copied that spell this way",
+            "player who copied it this way",
+        ] {
+            let qty = parse_for_each_clause(clause).unwrap_or_else(|| panic!("{clause:?}"));
+            assert!(
+                matches!(
+                    qty,
+                    QuantityRef::PlayerCount {
+                        filter: PlayerFilter::PerformedActionThisWay {
+                            action: PlayerActionKind::AcceptedOptionalEffect,
+                            ..
+                        },
+                    }
+                ),
+                "{clause:?}: {qty:?}"
+            );
+        }
+        assert!(parse_for_each_clause("opponent who copied the spell").is_none());
     }
 
     #[test]
