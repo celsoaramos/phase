@@ -623,8 +623,8 @@
    "carta": "Sentinel Tower",
    "estado": "bloqueada",
    "grupo": 57,
-   "motivo": "Quantidade '1 plus the number of instant and sorcery spells cast before that spell this turn' (ordem de conjuração) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "O dano conta as mágicas instantâneas e feitiços conjurados ANTES da mágica que disparou o gatilho, por qualquer jogador. O motor guarda o histórico de conjuração por jogador, sem a ordem entre jogadores, então não sabe quais mágicas do oponente vieram antes; falta um índice de ordem global no registro de conjuração.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Q, Stacking the Deck",
@@ -861,8 +861,8 @@
    "carta": "Galvanic Relay",
    "estado": "bloqueada",
    "grupo": 95,
-   "motivo": "\"Durante o seu próximo turno, você pode jogar aquele card\" pede uma permissão que só começa no próximo turno; o motor só tem janelas que valem desde já (até o fim do próximo turno)",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "\"Durante seu próximo turno, você pode jogar aquele card\": o motor só tem permissões que valem desde já; falta uma permissão que fica adormecida e só começa no próximo turno do jogador.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Undiscovered Paradise",
@@ -973,8 +973,8 @@
    "carta": "Verity Circle",
    "estado": "bloqueada",
    "grupo": 111,
-   "motivo": "a condição \"if it isn't being declared as an attacker\" precisa de uma marca de declaração de ataque no evento de virar, que o motor não tem",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "a condição \"if it isn't being declared as an attacker\" precisa saber se o virar veio da declaração de ataque (CR 508.1f), e o evento de virar não registra essa causa. Além disso, o casador de \"a creature an opponent controls becomes tapped\" hoje exige que você tenha causado o virar (forma de \"whenever you tap\"), o que recusa os viros por qualquer outro motivo.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Ashnod the Uncaring",
@@ -2368,8 +2368,8 @@
    "carta": "Rhoda, Geist Avenger",
    "estado": "bloqueada",
    "grupo": 317,
-   "motivo": "\"if it isn't being declared as an attacker\": o evento de virar permanente não registra se o virar veio da declaração de ataque, então a condição não tem o que ler.",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "a condição \"if it isn't being declared as an attacker\" precisa saber se o virar veio da declaração de ataque (CR 508.1f), e o evento de virar não registra essa causa. Além disso, o casador de \"a creature an opponent controls becomes tapped\" hoje exige que você tenha causado o virar (forma de \"whenever you tap\"), o que recusa os viros por qualquer outro motivo.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Mighty Servant of Leuk-o",
@@ -2387,10 +2387,10 @@
   },
   {
    "carta": "Jason Bright, Glowing Prophet",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 320,
-   "motivo": "a condição \"if its power was different from its base power\" não tem representação (não há comparação entre poder e poder base)",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "motivo": "Quando um Zumbi ou Mutante seu morre com o poder diferente do poder base (por exemplo, com marcador +1/+1), você compra um card; o motor agora compara os dois valores da criatura como ela estava ao morrer.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Flames of the Blood Hand",
@@ -2466,8 +2466,8 @@
    "carta": "Silver Surfer, Cosmic Voyager",
    "estado": "bloqueada",
    "grupo": 332,
-   "motivo": "'If a land enters this way, it enters tapped' teria de alterar o retorno dentro do gatilho atrasado criado no mesmo efeito; o motor não tem continuação 'entra virado' condicionada ao tipo do card devolvido.",
-   "branch": "card/mf-cobertura-20261219-cel8"
+   "motivo": "O exílio e a volta no fim do turno já funcionam; falta o \"se um terreno entrar assim, entra virado\". O ChangeZone só tem \"entra virado\" para tudo ou nada, sem filtro por tipo do objeto (só os marcadores têm versão condicionada), então os terrenos voltariam desvirados.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "The First Tyrannic War",
@@ -4214,8 +4214,8 @@
    "carta": "Favorable Destiny",
    "estado": "bloqueada",
    "grupo": 444,
-   "motivo": "a condição 'its controller controls another creature' fica sem referente no caminho de estáticos (lacuna explícita do parser), então a concessão de shroud vale sempre",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "motivo": "\"as long as its controller controls another creature\": falta no motor uma referência ao controlador da criatura encantada (o \"its\" é a criatura, não a Aura) para contar as outras criaturas dele.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Vantress Gargoyle",
@@ -5378,9 +5378,10 @@
   },
   {
    "carta": "Tevesh Szat, Doom of Fools",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 194,
-   "motivo": "\"if the sacrificed permanent was a commander\" lê o registro do sacrifício, e o registro de mudança de zona não guarda se o objeto era comandante"
+   "motivo": "O +1 compra o card extra quando a permanente sacrificada era um comandante: o parser lê \"a commander\", o registro de troca de zona responde pela designação do card (CR 903.3) e a compra de dois cards não apaga mais o registro do sacrifício antes da condição.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Elder Brain",
@@ -5570,9 +5571,10 @@
   },
   {
    "carta": "Sandstalker Moloch",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 531,
-   "motivo": "a condição \"if an opponent cast a blue and/or black spell this turn\" fica sem leitura de propósito enquanto o \"look at the top four … reveal a permanent card\" não resolve certo (o caminho compartilhado de olhar o topo)"
+   "motivo": "A condição \"if an opponent cast a blue and/or black spell this turn\" agora é lida (o \"and/or\" entre cores): depois de uma mágica azul do oponente, o Moloch olha o topo e põe uma permanente na mão.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Equal Treatment",
@@ -5588,9 +5590,10 @@
   },
   {
    "carta": "Face of Divinity",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 564,
-   "motivo": "\"another Aura is attached to enchanted creature\" foi lida como contagem de Auras presas ao hospedeiro (AttachedTo), mas na avaliação da condição estática a contagem dá 0 mesmo com a outra Aura presa"
+   "motivo": "Com outra Aura presa na criatura encantada, ela ganha iniciativa e vínculo com a vida; o motor agora aplica isso na criatura (não na Aura) e não conta a própria Face of Divinity como \"outra Aura\".",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Chandra, Bold Pyromancer",
@@ -5938,9 +5941,10 @@
   },
   {
    "carta": "Outmuscle",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 78,
-   "motivo": "'the creature you control gains indestructible' sem 'gets' não é lido (a forma 'gets +N/+N and gains' é); falta o braço do sujeito definido no caminho de 'gains'"
+   "motivo": "a criatura sua ganha o marcador e luta; com três manas verdes gastas (adamant), é ela (e não a criatura lutada) que ganha indestrutível até o fim do turno.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Warrior's Blades",
@@ -6062,9 +6066,10 @@
   },
   {
    "carta": "Fruitcake Elemental",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 12,
-   "motivo": "carta de humor com redação que nenhuma carta de verdade usa (\"~ is indestructible\", \"At the end of your turn\"); não vale gramática nova só para ela."
+   "motivo": "É indestrutível e, no começo da etapa final do turno do controlador, causa 7 de dano a ele; o motor agora lê \"is indestructible\" e o gatilho \"At the end of your turn\" (regra 513.1a).",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Last-Minute Chopping",
@@ -6614,10 +6619,10 @@
   },
   {
    "carta": "Savage Summoning",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 173,
-   "motivo": "\"That spell can't be countered\" vira um efeito sobre um alvo pai inexistente em vez de valer para a próxima mágica de criatura, e \"That creature enters with an additional +1/+1 counter on it\" não tem modificador de próxima mágica (NextSpellModifier só tem não-pode-ser-anulada, palavra-chave, lampejo e sem pagar custo).",
-   "branch": "card/mf-cobertura-20261220-cel13"
+   "motivo": "a próxima mágica de criatura do turno pode ser conjurada como se tivesse lampejo, não pode ser anulada e a criatura entra com um marcador +1/+1 adicional; as três modificações valem para a mesma mágica.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Vigor Mortis",
@@ -7047,7 +7052,8 @@
    "carta": "Hellkite Hatchling",
    "estado": "bloqueada",
    "grupo": 5,
-   "motivo": "\"if it devoured a creature\": o motor não registra quantas criaturas cada permanente devorou"
+   "motivo": "\"has flying and trample if it devoured a creature\": o motor não guarda quantas criaturas o objeto devorou, e hoje a linha vira só voar, sem condição.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Kaya, Intangible Slayer",
@@ -7090,9 +7096,10 @@
   },
   {
    "carta": "Dog Umbra",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 35,
-   "motivo": "a forma \"As long as <cond>, X. Otherwise, Y\" monta o Otherwise com a condição trocada e perde a primeira metade quando a condição é lida; corrigir a montagem antes de ler \"another player controls enchanted creature\""
+   "motivo": "na criatura de outro jogador ela não pode atacar nem bloquear; na criatura do controlador da aura, a aura tem umbra armor (destruir a criatura destrói a aura no lugar).",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Bonds of Faith",
@@ -7135,10 +7142,10 @@
   },
   {
    "carta": "Nature's Chosen",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 221,
-   "motivo": "\"Activate only if enchanted creature is white and untapped\": a conjunção de duas qualidades da criatura encantada não é lida",
-   "branch": "card/mf-cobertura-20261215-04"
+   "motivo": "A habilidade só ativa se a criatura encantada for branca e estiver desvirada; o motor agora lê as duas condições juntas.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Dreadlight Monstrosity",
@@ -7177,9 +7184,10 @@
   },
   {
    "carta": "Mishra's Domination",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 310,
-   "motivo": "mesmo motivo do Dog Umbra (\"you control enchanted creature\" + Otherwise na forma com \"As long as\" no começo)"
+   "motivo": "enquanto você controla a criatura encantada ela recebe +2/+2; se outro jogador a controla, ela não pode bloquear (o \"Otherwise\" virou a estática complementar).",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Cabal Therapist",
@@ -7211,10 +7219,10 @@
   },
   {
    "carta": "Marcus, Mutant Mayor",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 566,
-   "motivo": "o \"If it doesn't,\" depois de uma condição no fim não vira o ramo do contrário; ler só a condição faria comprar e pôr marcador juntos (erro calado)",
-   "branch": "card/mf-cobertura-20261215-04"
+   "motivo": "quando uma criatura sua causa dano de combate a um jogador, você compra uma carta se ela tem marcador +1/+1; se não tem, ela ganha um marcador +1/+1 (o \"If it doesn't\" virou o ramo senão da checagem).",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Kumena's Awakening",
@@ -7970,8 +7978,9 @@
   },
   {
    "carta": "Flywheel Racer",
-   "estado": "bloqueada",
-   "motivo": "\"activate only if ~ is a creature\" é lido como SourceMatchesFilter, que a restrição de ativação recusa de propósito até alinhar os dois vocabulários"
+   "estado": "corrigida",
+   "motivo": "A restrição \"Activate only if this permanent is a creature\" virou a condição de fonte-criatura: tripulado, o veículo gera mana; sem tripular, não.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Font of Agonies",
@@ -8783,8 +8792,9 @@
   },
   {
    "carta": "Shadow Urchin",
-   "estado": "bloqueada",
-   "motivo": "'with one or more counters on it' não é lido no gatilho de morte; ao lê-lo, o 'exile that many cards' vira EventContextAmount e exila 0 — precisa ler os marcadores da criatura que morreu (LKI) antes de fechar a lacuna."
+   "estado": "corrigida",
+   "motivo": "Quando uma criatura sua com marcadores morre, exila do topo tantos cards quantos marcadores ela tinha, e você pode jogá-los; o motor agora lê o \"one or more counters\", dispara uma vez por criatura e conta os marcadores dela.",
+   "branch": "card/mf-cobertura-20261220-cel14"
   },
   {
    "carta": "Talon of Pain",
