@@ -1492,10 +1492,9 @@
   },
   {
    "carta": "Dark Sphere",
-   "estado": "bloqueada",
-   "grupo": 190,
-   "motivo": "'prevent half that damage, rounded down' não existe como quantidade de escudo de prevenção (só 'Next N', 'All' e 'AllBut N'); exigiria um valor novo tratado em todo o motor de substituição de dano.",
-   "branch": "card/mf-cobertura-20261219-cel8"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec19",
+   "grupo": 190
   },
   {
    "carta": "Sivriss, Nightmare Speaker",
@@ -5569,9 +5568,9 @@
   },
   {
    "carta": "Equal Treatment",
-   "estado": "bloqueada",
-   "grupo": 533,
-   "motivo": "substituição de dano criada por mágica até o fim do turno com valor FIXO (\"it deals 2 damage … instead\"); não há modificação de dano que defina o valor"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec19",
+   "grupo": 533
   },
   {
    "carta": "Urdnan, Dromoka Warrior",
@@ -5624,9 +5623,9 @@
   },
   {
    "carta": "Ghired, Conclave Exile",
-   "estado": "bloqueada",
-   "grupo": 665,
-   "motivo": "\"The token enters tapped and attacking\" depois de populate: o efeito Populate não tem como dizer que a ficha entra virada e atacando"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec19",
+   "grupo": 665
   },
   {
    "carta": "Invasion of Tarkir",
