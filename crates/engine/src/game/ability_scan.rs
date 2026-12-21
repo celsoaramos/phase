@@ -9494,6 +9494,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::CantLoseLife
         | StaticMode::CantSetSchemeInMotion
         | StaticMode::MustAttack

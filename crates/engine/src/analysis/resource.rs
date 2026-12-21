@@ -3883,6 +3883,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::CantPayCost { .. }
         | StaticMode::CantSacrifice { .. }
         | StaticMode::CantGainLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::CantLoseLife
         | StaticMode::PlayerProtection(..)
         | StaticMode::MustAttack
@@ -8068,6 +8069,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::CantPayCost { .. }
         | StaticMode::CantSacrifice { .. }
         | StaticMode::CantGainLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::CantLoseLife
         | StaticMode::PlayerProtection(..)
         | StaticMode::MustAttack

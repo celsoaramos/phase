@@ -14652,6 +14652,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
         | StaticMode::CantLoseLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::MustAttack
         | StaticMode::MustBlock
         | StaticMode::MustBlockAttacker { .. }

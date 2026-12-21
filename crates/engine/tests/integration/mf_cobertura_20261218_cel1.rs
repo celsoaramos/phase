@@ -13680,3 +13680,73 @@ fn might_makes_right_steals_when_you_control_every_greatest_power_creature() {
 fn might_makes_right_does_nothing_when_an_opponent_ties_for_greatest_power() {
     assert_eq!(might_makes_right(5), (P1, false, false));
 }
+
+// ---------------------------------------------------------------------------
+// Jared Carthalion, True Heir — "When Jared Carthalion enters, target opponent
+// becomes the monarch. You can't become the monarch this turn." (CR 725.1 +
+// CR 101.2)
+// ---------------------------------------------------------------------------
+
+const JARED_CARTHALION: &str = "When Jared Carthalion enters, target opponent becomes the monarch. You can't become the monarch this turn.\nIf damage would be dealt to Jared Carthalion while you're the monarch, prevent that damage and put that many +1/+1 counters on it.";
+
+/// Resolve tudo o que estiver na pilha, escolhendo P1 quando um alvo de
+/// jogador for pedido.
+fn settle_choosing_p1(runner: &mut GameRunner) {
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(engine::types::ability::TargetRef::Player(P1)),
+                    })
+                    .expect("P1 é alvo legal");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+}
+
+/// P0 conjura Jared (se `with_jared`) e depois uma feitiçaria "You become the
+/// monarch.". Devolve o monarca no fim.
+fn jared_carthalion(with_jared: bool) -> Option<PlayerId> {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let jared = s
+        .add_creature_to_hand_from_oracle(P0, "Jared Carthalion", 3, 3, JARED_CARTHALION)
+        .with_mana_cost(free())
+        .id();
+    let crown = s
+        .add_spell_to_hand_from_oracle(P0, "Coroação", false, "You become the monarch.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if with_jared {
+        assert!(try_cast(&mut runner, jared), "conjura Jared");
+        settle_choosing_p1(&mut runner);
+        assert_eq!(runner.state().objects[&jared].zone, Zone::Battlefield);
+        assert_eq!(
+            runner.state().monarch,
+            Some(P1),
+            "o oponente alvo vira monarca"
+        );
+    }
+    assert!(try_cast(&mut runner, crown), "conjura a coroação");
+    settle_choosing_p1(&mut runner);
+    runner.state().monarch
+}
+
+/// CR 101.2: depois do Jared, P0 não pode virar monarca neste turno; P1 segue
+/// monarca.
+#[test]
+fn jared_carthalion_keeps_you_from_becoming_the_monarch_this_turn() {
+    assert_eq!(jared_carthalion(true), Some(P1));
+}
+
+/// Controle: sem Jared, a feitiçaria faz de P0 o monarca.
+#[test]
+fn jared_carthalion_absent_lets_you_become_the_monarch() {
+    assert_eq!(jared_carthalion(false), Some(P0));
+}

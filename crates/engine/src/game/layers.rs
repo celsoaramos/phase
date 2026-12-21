@@ -12721,6 +12721,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantPayCost { .. }
         | StaticMode::CantGainLife
         | StaticMode::CantLoseLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::PlayerProtection(..)
         | StaticMode::MustAttack
         | StaticMode::MustAttackDefender { .. }

@@ -15217,6 +15217,11 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     || effective_lower.contains("can't lose the game")
             }
             StaticMode::CantWinTheGame => effective_lower.contains("can't win the game"),
+            // CR 725.1 + CR 101.2: "can't become the monarch" (Jared Carthalion).
+            StaticMode::CantBecomeMonarch => {
+                effective_lower.contains("can't become the monarch")
+                    || effective_lower.contains("cannot become the monarch")
+            }
             // CR 704.5j: Mirror Gallery / Sakashima class — legend-rule exemption.
             StaticMode::LegendRuleDoesntApply => {
                 effective_lower.contains("legend rule") && effective_lower.contains("doesn't apply")

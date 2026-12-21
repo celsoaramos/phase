@@ -1659,6 +1659,10 @@ pub enum StaticMode {
     },
     CantGainLife,
     CantLoseLife,
+    /// CR 725.1 + CR 101.2: the affected player can't become the monarch
+    /// (Jared Carthalion, True Heir: "You can't become the monarch this
+    /// turn."). An instruction to become the monarch does nothing for them.
+    CantBecomeMonarch,
     /// CR 702.16: The scoped player(s) have protection from a quality —
     /// e.g. Serra's Emissary's "You ... have protection from the chosen card
     /// type." Player scope rides on `StaticDefinition::affected` (identical to
@@ -2818,6 +2822,10 @@ pub enum StaticModeKind {
     CantSacrifice,
     CantGainLife,
     CantLoseLife,
+    /// CR 725.1 + CR 101.2: the affected player can't become the monarch
+    /// (Jared Carthalion, True Heir: "You can't become the monarch this
+    /// turn."). An instruction to become the monarch does nothing for them.
+    CantBecomeMonarch,
     PlayerProtection,
     MustAttack,
     MustAttackDefender,
@@ -2991,6 +2999,7 @@ impl StaticMode {
             StaticMode::CantSacrifice { .. } => StaticModeKind::CantSacrifice,
             StaticMode::CantGainLife => StaticModeKind::CantGainLife,
             StaticMode::CantLoseLife => StaticModeKind::CantLoseLife,
+            StaticMode::CantBecomeMonarch => StaticModeKind::CantBecomeMonarch,
             StaticMode::PlayerProtection(..) => StaticModeKind::PlayerProtection,
             StaticMode::MustAttack => StaticModeKind::MustAttack,
             StaticMode::MustAttackDefender { .. } => StaticModeKind::MustAttackDefender,
@@ -3174,6 +3183,7 @@ impl StaticMode {
             | StaticMode::CantSacrifice { .. }
             | StaticMode::CantGainLife
             | StaticMode::CantLoseLife
+            | StaticMode::CantBecomeMonarch
             | StaticMode::PlayerProtection(_)
             | StaticMode::MustAttack
             | StaticMode::MustAttackDefender { .. }
@@ -3572,6 +3582,7 @@ impl StaticMode {
             | StaticMode::CantSacrifice { .. }
             | StaticMode::CantGainLife
             | StaticMode::CantLoseLife
+            | StaticMode::CantBecomeMonarch
             | StaticMode::PlayerProtection(_)
             | StaticMode::MustAttack
             | StaticMode::MustAttackDefender { .. }
@@ -3803,6 +3814,7 @@ impl fmt::Display for StaticMode {
             StaticMode::CantSacrifice { who, filter: _ } => write!(f, "CantSacrifice({who})"),
             StaticMode::CantGainLife => write!(f, "CantGainLife"),
             StaticMode::CantLoseLife => write!(f, "CantLoseLife"),
+            StaticMode::CantBecomeMonarch => write!(f, "CantBecomeMonarch"),
             StaticMode::PlayerProtection(target) => {
                 write!(f, "PlayerProtection({target:?})")
             }
@@ -4384,6 +4396,7 @@ impl FromStr for StaticMode {
             },
             "CantGainLife" => StaticMode::CantGainLife,
             "CantLoseLife" => StaticMode::CantLoseLife,
+            "CantBecomeMonarch" => StaticMode::CantBecomeMonarch,
             "MustAttack" => StaticMode::MustAttack,
             "MustBlock" => StaticMode::MustBlock,
             // CR 603.2d: Legacy name for backward-compat with any already-serialized

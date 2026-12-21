@@ -4747,6 +4747,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CantPayCost { .. }
         | StaticMode::CantSacrifice { .. }
         | StaticMode::CantGainLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::CantLoseLife
         | StaticMode::PlayerProtection(_)
         | StaticMode::MustAttack
