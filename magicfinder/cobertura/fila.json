@@ -4284,10 +4284,9 @@
   },
   {
    "carta": "Ion Storm",
-   "estado": "bloqueada",
-   "grupo": 486,
-   "motivo": "o custo 'Remove a +1/+1 counter or a charge counter from a permanent you control' (dois tipos de marcador alternativos) não é reconhecido e a ativação falha",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec14",
+   "grupo": 486
   },
   {
    "carta": "Consuming Tide",
@@ -6936,9 +6935,9 @@
   },
   {
    "carta": "Draconic Debut",
-   "estado": "bloqueada",
-   "grupo": 753,
-   "motivo": "a redução sem \"neste turno\" precisa durar além do turno; o motor limpa toda redução de próxima mágica na limpeza do turno (falta um modo persistente em PendingSpellCostReduction)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec14",
+   "grupo": 753
   },
   {
    "carta": "Garruk Relentless",
@@ -7091,10 +7090,9 @@
   },
   {
    "carta": "Katilda, Dawnhart Prime",
-   "estado": "bloqueada",
-   "grupo": 31,
-   "motivo": "\"one mana of any of this creature's colors\" precisa de mana limitada às cores da própria criatura; o motor só tem qualquer cor",
-   "branch": "card/mf-cobertura-20261215-04"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec14",
+   "grupo": 31
   },
   {
    "carta": "Dog Umbra",
@@ -7242,10 +7240,9 @@
   },
   {
    "carta": "Swallow Whole",
-   "estado": "bloqueada",
-   "grupo": 718,
-   "motivo": "o custo de virar não guarda a criatura virada como objeto pago (só sacrifício, descarte e exílio guardam)",
-   "branch": "card/mf-cobertura-20261215-04"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec14",
+   "grupo": 718
   },
   {
    "carta": "The Elder Dragon War",
