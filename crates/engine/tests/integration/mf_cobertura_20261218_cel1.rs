@@ -15146,3 +15146,75 @@ fn summon_kujata_chapter_three_deals_the_discarded_cards_mana_value() {
 fn summon_kujata_discarding_a_zero_mana_value_card_deals_no_damage() {
     assert_eq!(summon_kujata(false), (20, 3, false));
 }
+
+// ---------------------------------------------------------------------------
+// Azula, Ruthless Firebender — "an experience counter for each player who
+// discarded a card this turn".
+// ---------------------------------------------------------------------------
+
+const AZULA: &str = "Firebending 1 (Whenever this creature attacks, add {R}. This mana lasts until end of combat.)\nWhenever Azula attacks, you may discard a card. Then you get an experience counter for each player who discarded a card this turn.\n{2}{B}: Until end of turn, Azula gets +1/+1 for each experience counter you have and gains menace.";
+
+/// Azula ataca; `discard` aceita o descarte opcional e `opponent_discarded`
+/// marca que P1 já descartou uma carta neste turno. Devolve os marcadores de
+/// experiência de P0.
+fn azula(discard: bool, opponent_discarded: bool) -> u32 {
+    use engine::game::combat::AttackTarget;
+    use engine::types::player::PlayerCounterKind;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let azula = s
+        .add_creature_from_oracle(P0, "Azula, Ruthless Firebender", 3, 3, AZULA)
+        .id();
+    s.add_card_to_hand(P0, "Carta na mão");
+    let mut runner = s.build();
+    if opponent_discarded {
+        runner
+            .state_mut()
+            .cards_discarded_this_turn_by_player
+            .insert(P1, 1);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(azula, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: discard })
+                    .expect("decide o descarte");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    runner.state().players[0].player_counter(&PlayerCounterKind::Experience)
+}
+
+/// CR 701.9a + CR 102.1: P0 descarta e P1 já tinha descartado → dois jogadores
+/// descartaram, dois marcadores de experiência.
+#[test]
+fn azula_counts_every_player_who_discarded_this_turn() {
+    assert_eq!(azula(true, true), 2);
+}
+
+/// Só P0 descarta → um marcador.
+#[test]
+fn azula_counts_its_controllers_own_discard() {
+    assert_eq!(azula(true, false), 1);
+}
+
+/// Controle: ninguém descartou → nenhum marcador.
+#[test]
+fn azula_without_any_discard_gives_no_experience() {
+    assert_eq!(azula(false, false), 0);
+}

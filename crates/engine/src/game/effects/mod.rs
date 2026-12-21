@@ -965,6 +965,17 @@ pub(crate) fn candidate_player_scalar_with_state(
             };
             Some(crate::game::arithmetic::usize_to_i32_saturating(len))
         }
+        // CR 701.9a: cards the candidate discarded this turn, read from the
+        // per-player discard ledger ("each player who discarded a card this turn").
+        QuantityRef::CardsDiscardedThisTurn { .. } => {
+            Some(crate::game::arithmetic::u32_to_i32_saturating(
+                state
+                    .cards_discarded_this_turn_by_player
+                    .get(&candidate.id)
+                    .copied()
+                    .unwrap_or_default(),
+            ))
+        }
         QuantityRef::BattlefieldEntriesThisTurn { filter, .. } => {
             Some(crate::game::arithmetic::usize_to_i32_saturating(
                 state

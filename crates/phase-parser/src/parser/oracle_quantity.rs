@@ -1801,8 +1801,9 @@ fn parse_opponents_attacked_clause(input: &str) -> nom::IResult<&str, (), Oracle
     .map(|(rest, _)| (rest, ()))
 }
 
-/// CR 109.5: "opponent who [scalar predicate]" → `PlayerCount` over opponents
-/// matching the per-candidate attribute threshold. The comparator is carried per
+/// CR 109.5 + CR 102.1: "opponent who [scalar predicate]" / "player who [scalar
+/// predicate]" → `PlayerCount` over opponents (or every player) matching the
+/// per-candidate attribute threshold. The comparator is carried per
 /// attribute clause: hand-size accepts both "N or fewer" (LE) and "N or more"
 /// (GE); the count-style predicates (cards drawn, battlefield entries) are always
 /// "N or more" (GE), so a `map` adapter tags them with `Comparator::GE`.
@@ -1817,6 +1818,9 @@ fn parse_for_each_opponent_player_attribute_clause(clause: &str) -> Option<Quant
             parse_comparative_hand_size_who_clause,
             parse_comparative_life_who_clause,
             map(parse_cards_drawn_attr_clause, |(a, n)| {
+                (a, Comparator::GE, QuantityExpr::Fixed { value: n })
+            }),
+            map(parse_cards_discarded_attr_clause, |(a, n)| {
                 (a, Comparator::GE, QuantityExpr::Fixed { value: n })
             }),
             map(parse_battlefield_entries_attr_clause, |(a, n)| {
@@ -1836,7 +1840,9 @@ fn parse_for_each_opponent_player_attribute_clause(clause: &str) -> Option<Quant
         let (input, _) = opt(tag(" as you cast this spell")).parse(input)?;
         Ok((input, (relation, attr, comparator, value_expr)))
     })?;
-    if !rest.is_empty() || relation != PlayerRelation::Opponent {
+    // CR 102.1: "player" counts every player in the game, the controller
+    // included; "opponent" excludes the controller (CR 109.5 reads "you").
+    if !rest.is_empty() {
         return None;
     }
     Some(QuantityRef::PlayerCount {
@@ -2108,6 +2114,28 @@ fn parse_cards_drawn_attr_clause(input: &str) -> OracleResult<'_, (QuantityRef, 
         input,
         (
             QuantityRef::CardsDrawnThisTurn {
+                player: PlayerScope::ScopedPlayer,
+            },
+            n as i32,
+        ),
+    ))
+}
+
+/// CR 701.9a: "who discarded a card this turn" / "who discarded N or more cards
+/// this turn" → the candidate's discard count this turn (Azula, Ruthless
+/// Firebender: "for each player who discarded a card this turn").
+fn parse_cards_discarded_attr_clause(input: &str) -> OracleResult<'_, (QuantityRef, i32)> {
+    let (input, _) = tag("who discarded ").parse(input)?;
+    let (input, n) = alt((
+        value(1, alt((tag("a card"), tag("one or more cards")))),
+        terminated(nom_primitives::parse_number, tag(" or more cards")),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(" this turn").parse(input)?;
+    Ok((
+        input,
+        (
+            QuantityRef::CardsDiscardedThisTurn {
                 player: PlayerScope::ScopedPlayer,
             },
             n as i32,
@@ -5991,6 +6019,35 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    /// CR 701.9a + CR 102.1: "player who discarded …" counts every player
+    /// (the controller included) whose discard count this turn meets the
+    /// threshold; "opponent who …" keeps the opponent relation.
+    #[test]
+    fn for_each_player_who_discarded_this_turn_counts_the_population() {
+        let discarded = |relation, n| QuantityRef::PlayerCount {
+            filter: PlayerFilter::PlayerAttribute {
+                relation,
+                attr: Box::new(QuantityRef::CardsDiscardedThisTurn {
+                    player: PlayerScope::ScopedPlayer,
+                }),
+                comparator: Comparator::GE,
+                value: Box::new(QuantityExpr::Fixed { value: n }),
+            },
+        };
+        assert_eq!(
+            parse_for_each_clause("player who discarded a card this turn"),
+            Some(discarded(PlayerRelation::All, 1))
+        );
+        assert_eq!(
+            parse_for_each_clause("opponent who discarded one or more cards this turn"),
+            Some(discarded(PlayerRelation::Opponent, 1))
+        );
+        assert_eq!(
+            parse_for_each_clause("opponent who discarded two or more cards this turn"),
+            Some(discarded(PlayerRelation::Opponent, 2))
+        );
     }
 
     #[test]
