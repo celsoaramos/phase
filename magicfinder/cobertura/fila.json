@@ -2008,10 +2008,10 @@
   },
   {
    "carta": "Mindstorm Crown",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 265,
-   "motivo": "a condição \"if you had no cards in hand at the beginning of this turn\" exige registrar a mão no início do turno, o que o motor não faz",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "motivo": "o motor registra o tamanho da mão no início do turno; sem cards na mão naquele momento, compra; com cards, causa 1 de dano a você (teste: mão vazia = compra sem dano; um card = 1 de dano).",
+   "branch": "card/mf-cobertura-20261220-cel16"
   },
   {
    "carta": "Laboratory Drudge",
@@ -2022,10 +2022,10 @@
   },
   {
    "carta": "Goliath Hatchery",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 267,
-   "motivo": "'total toxic value' de uma criatura não tem referência.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"its total toxic value\" soma os valores de tóxico da criatura escolhida (CR 702.164b) e a compra usa esse total (teste: com corrompido, compra 3 a mais que sem; sem corrompido, nada).",
+   "branch": "card/mf-cobertura-20261220-cel16"
   },
   {
    "carta": "Coram, the Undertaker",
@@ -3195,10 +3195,10 @@
   },
   {
    "carta": "Power Surge",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 454,
-   "motivo": "o trecho \"where X is the number of untapped lands they controlled at the beginning of this turn\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o motor registra os terrenos desvirados de cada jogador no início do turno, antes da etapa de desvirar, e Power Surge causa esse número de dano (teste: 3 terrenos, 1 virado = 2 de dano; todos virados = 0).",
+   "branch": "card/mf-cobertura-20261220-cel16"
   },
   {
    "carta": "Panglacial Wurm",
@@ -3890,10 +3890,10 @@
   },
   {
    "carta": "Knights of the Black Rose",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 168,
-   "motivo": "\"if that player was the monarch as the turn began\" precisa guardar quem era o monarca no começo do turno; o motor não tem esse estado",
-   "branch": "card/mf-cobertura-20261219-cel3"
+   "motivo": "o motor registra quem era o monarca no início do turno; quando um oponente vira monarca e você era o monarca então, ele perde 2 e você ganha 2 (teste: 22/18; sem ser monarca no início do turno, nada muda).",
+   "branch": "card/mf-cobertura-20261220-cel16"
   },
   {
    "carta": "Kaervek's Torch",
@@ -4538,9 +4538,10 @@
   },
   {
    "carta": "Takeno, Samurai General",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 6,
-   "motivo": "\"+1/+1 for each point of bushido it has\": falta uma quantidade por destinatário que leia a magnitude do bushido de cada Samurai; hoje vira +1/+1 fixo (QuantityRef novo, ~60 pontos de match exaustivo)."
+   "motivo": "cada outro Samurai que você controla ganha +1/+1 por ponto de bushido que tem; a quantidade soma a magnitude de todas as instâncias de bushido de cada criatura afetada (teste: Samurai 2/2 com bushido 1 e bushido 2 vira 5/5; Samurai sem bushido e Ninja com bushido 3 ficam 2/2; sem Takeno, ninguém cresce).",
+   "branch": "card/mf-cobertura-20261220-cel16"
   },
   {
    "carta": "Diligent Zookeeper",
@@ -5332,10 +5333,10 @@
   },
   {
    "carta": "Horn of Deafening",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 144,
-   "motivo": "\"prevenir todo dano de combate que seria causado pela criatura alvo neste turno\" tem o mesmo formato interno do escudo de uso único \"da próxima vez\" (Awe Strike); o motor distingue os dois só pela forma do filtro, e o parser recusa a linha para não virar escudo de um uso. Precisa de um campo explícito (uso único x contínuo) no efeito de prevenção.",
-   "branch": "card/mf-cobertura-20261220-cel13"
+   "motivo": "\"prevent all combat damage that would be dealt by target creature this turn\" vira um escudo contínuo do turno ligado à criatura alvo, distinto do escudo de uso único \"da próxima vez\" (teste: criatura com golpe duplo ativada não causa dano; sem ativar, causa 6).",
+   "branch": "card/mf-cobertura-20261220-cel16"
   },
   {
    "carta": "General Tazri",
@@ -6893,9 +6894,10 @@
   },
   {
    "carta": "Welcome to the Fold",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 642,
-   "motivo": "com a loucura reconhecida no \"instead\" a carta joga errado: a condição de base (\"if its toughness is 2 or less\") fica na raiz e barra o ramo da loucura (X=3 não toma a criatura de resistência 3); precisa a troca do \"instead\" antes da condição da raiz"
+   "motivo": "com a loucura paga, a troca do \"instead\" lê a resistência do alvo e substitui a condição de base (teste: X=3 toma a criatura de resistência 3; X=1 não toma a de resistência 2; conjurada normalmente, toma só resistência 2 ou menos).",
+   "branch": "card/mf-cobertura-20261220-cel16"
   },
   {
    "carta": "Kianne, Corrupted Memory",
@@ -6998,9 +7000,10 @@
   },
   {
    "carta": "Tithe",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 5,
-   "motivo": "a 2ª busca sai sem filtro e sem a condição (\"if target opponent controls more lands than you\") — busca qualquer carta; refazer a cadeia de busca + alvo de oponente + comparação de terrenos"
+   "motivo": "o oponente alvo nomeado só na condição passa a ser declarado como alvo, e a 2ª busca exige mais terrenos dele que seus (teste: oponente com 3 terrenos = duas Planícies na mão; com 1 terreno = uma).",
+   "branch": "card/mf-cobertura-20261220-cel16"
   },
   {
    "carta": "Joint Assault",
@@ -7779,8 +7782,9 @@
   },
   {
    "carta": "Sengir, the Dark Baron",
-   "estado": "bloqueada",
-   "motivo": "o motor não guarda a vida de cada jogador no início do turno (\"as much life as that player had\")"
+   "estado": "corrigida",
+   "motivo": "o motor registra a vida de cada jogador no início do turno; quando outro jogador perde o jogo, você ganha a vida que ele tinha naquele momento (teste: perdedor começou o turno com 6 = você vai a 26; com 9 = 29).",
+   "branch": "card/mf-cobertura-20261220-cel16"
   },
   {
    "carta": "Victory Chimes",
