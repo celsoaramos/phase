@@ -6901,6 +6901,7 @@ fn detect_duration_this_turn(
                 | QuantityRef::CrimesCommittedThisTurn
                 | QuantityRef::RingTemptCount
                 | QuantityRef::EnergyPaidOrLostThisTurn
+                | QuantityRef::ControllerEnergy
                 | QuantityRef::BendTypesThisTurn
                 | QuantityRef::LifeGainedThisTurn { .. }
                 | QuantityRef::CardsDrawnThisTurn { .. }

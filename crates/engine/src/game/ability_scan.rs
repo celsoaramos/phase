@@ -3962,7 +3962,9 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         QuantityRef::CrimesCommittedThisTurn | QuantityRef::RingTemptCount => Axes::NONE,
         // CR 107.14 + CR 122.1: controller energy-spent journal; a projected
         // per-turn resource tracker like `LifeLost`.
-        QuantityRef::EnergyPaidOrLostThisTurn => Axes {
+        // CR 107.14 + CR 122.1: the controller's current energy — a projected
+        // player resource like `PlayerCounter`.
+        QuantityRef::EnergyPaidOrLostThisTurn | QuantityRef::ControllerEnergy => Axes {
             event: false,
             sibling: SiblingReads::None,
             projected: true,
