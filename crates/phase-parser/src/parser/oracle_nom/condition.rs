@@ -201,36 +201,10 @@ pub fn parse_inner_condition(input: &str) -> OracleResult<'_, StaticCondition> {
     alt((
         parse_named_game_cycling_condition,
         parse_current_turn_cycling_condition,
-        parse_condition_serial_list,
         parse_condition_connective,
         parse_single_inner_condition,
     ))
     .parse(input)
-}
-
-/// CR 603.4 + CR 608.2c: a serial-comma list of three or more conditions —
-/// "if A, B, and C" (Happily Ever After: "if there are five colors among
-/// permanents you control, there are six or more card types among permanents
-/// you control and/or cards in your graveyard, and your life total is greater
-/// than or equal to your starting life total"). Every item must parse as a
-/// complete condition, exactly as in [`parse_condition_connective`], and the
-/// final ", and" / ", or" connector selects the combinator for the whole list.
-/// A two-item list has no serial comma and stays with the binary connective.
-fn parse_condition_serial_list(input: &str) -> OracleResult<'_, StaticCondition> {
-    let (rest, first) = parse_single_inner_condition(input)?;
-    let (rest, middle) =
-        nom::multi::many1(preceded(tag(", "), parse_single_inner_condition)).parse(rest)?;
-    let (rest, connective) = alt((
-        value(ConditionConnective::And, tag(", and ")),
-        value(ConditionConnective::Or, tag(", or ")),
-    ))
-    .parse(rest)?;
-    let (rest, last) = parse_single_inner_condition(rest)?;
-    let mut conditions = Vec::with_capacity(middle.len() + 2);
-    conditions.push(first);
-    conditions.extend(middle);
-    conditions.push(last);
-    Ok((rest, connective.build(conditions)))
 }
 
 fn parse_cycling_history_prefix(input: &str) -> OracleResult<'_, &str> {
@@ -16611,49 +16585,6 @@ mod tests {
             assert_eq!(rest, ", do", "remainder for {input:?}");
             assert_eq!(c, expected, "condition for {input:?}");
         }
-    }
-
-    /// CR 603.4 + CR 608.2c: a serial-comma list "A, B, and C" is one `And`
-    /// over its three items, and stops at the clause comma that follows it
-    /// (Happily Ever After). A colors-among population ends at that comma.
-    #[test]
-    fn parse_inner_condition_serial_comma_list() {
-        let (rest, c) = parse_inner_condition(
-            "there are five colors among permanents you control, there are six or more \
-             card types among permanents you control and/or cards in your graveyard, and \
-             your life total is greater than or equal to your starting life total, you win",
-        )
-        .unwrap();
-        assert_eq!(rest, ", you win");
-        let StaticCondition::And { conditions } = c else {
-            panic!("expected And, got {c:?}");
-        };
-        assert_eq!(conditions.len(), 3);
-        assert!(matches!(
-            &conditions[0],
-            StaticCondition::QuantityComparison {
-                lhs: QuantityExpr::Ref {
-                    qty: QuantityRef::DistinctColorsAmong { .. }
-                },
-                ..
-            }
-        ));
-        // Two items keep the binary connective; a serial ", or" builds `Or`.
-        let (_, c) = parse_inner_condition(
-            "you have no cards in hand, you control an artifact, or you control an enchantment",
-        )
-        .unwrap();
-        assert!(matches!(c, StaticCondition::Or { ref conditions } if conditions.len() == 3));
-    }
-
-    /// A comma that continues a type list is not a clause boundary: the
-    /// population is not cut short at "artifacts".
-    #[test]
-    fn colors_among_population_does_not_stop_inside_a_type_list() {
-        assert!(parse_inner_condition(
-            "there are five colors among artifacts, creatures, and lands you control, you win"
-        )
-        .map_or(true, |(rest, _)| !rest.starts_with(", creatures")));
     }
 
     #[test]
