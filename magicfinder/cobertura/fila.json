@@ -3550,10 +3550,10 @@
   },
   {
    "carta": "Sanctuary Blade",
-   "estado": "bloqueada",
-   "grupo": 13,
-   "motivo": "\"protection from the last chosen color\" precisa da cor escolhida mais recente; a escolha de cor acumula a cada novo equipar e a proteção lê a mais antiga",
-   "branch": "card/mf-cobertura-20261219-cel3"
+   "estado": "corrigida",
+   "motivo": "\"protection from the last chosen color\" vira filtro com a escolha de cor MAIS RECENTE do Equipamento, resolvida ao aplicar a concessão (CR 607.2d, CR 702.16a); teste reequipa escolhendo outra cor e a proteção acompanha a última escolha, com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec26",
+   "grupo": 13
   },
   {
    "carta": "Spectra Ward",
