@@ -3985,6 +3985,11 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // not the spell that caused a SpellCast trigger.
     rebind_source_counter_condition_recipient(&mut def);
 
+    // CR 603.4 + CR 120.10: "if that creature was dealt excess damage this
+    // turn, you get X {E}, where X is that excess damage" — the demonstrative
+    // names the excess the intervening-if counted.
+    rebind_excess_demonstrative_to_condition(&mut def);
+
     // CR 120.3 + CR 608.2c + CR 603.2: "~ deals 2 damage to it. If a Dinosaur is
     // dealt damage this way, …" — the damage recipient is the triggering object,
     // not a chosen target, so the rider's object-target guard must not suppress it.
@@ -4851,6 +4856,58 @@ fn drop_object_target_guard_after_event_source_damage(ability: &mut AbilityDefin
             }
         }
         drop_object_target_guard_after_event_source_damage(sub);
+    }
+}
+
+/// The excess-damage history quantity an intervening-if counts ("if that
+/// creature was dealt excess damage this turn"), if any.
+fn condition_excess_damage_quantity(condition: &TriggerCondition) -> Option<QuantityRef> {
+    match condition {
+        TriggerCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        qty @ QuantityRef::DamageDealtThisTurn {
+                            channel: DamageChannel::Excess,
+                            ..
+                        },
+                },
+            ..
+        } => Some(qty.clone()),
+        TriggerCondition::And { conditions } => {
+            conditions.iter().find_map(condition_excess_damage_quantity)
+        }
+        _ => None,
+    }
+}
+
+/// CR 603.4 + CR 120.10 + CR 608.2c: when an intervening-if counts the excess
+/// damage an object was dealt this turn, the instruction's bare demonstrative
+/// "that excess damage" (`AntecedentExcessDamage`) names that same excess — the
+/// nearest antecedent — not only the triggering event's share of it
+/// (Overclocked Electromancer). Only the instruction the condition gates is
+/// rebound.
+fn rebind_excess_demonstrative_to_condition(def: &mut TriggerDefinition) {
+    let Some(excess) = def
+        .condition
+        .as_ref()
+        .and_then(condition_excess_damage_quantity)
+    else {
+        return;
+    };
+    let Some(execute) = def.execute.as_deref_mut() else {
+        return;
+    };
+    let mut rebind = |expr: &mut QuantityExpr| {
+        expr.each_ref_mut(&mut |qty: &mut QuantityRef| {
+            if matches!(qty, QuantityRef::AntecedentExcessDamage) {
+                *qty = excess.clone();
+            }
+        });
+    };
+    match execute.effect.as_mut() {
+        Effect::GainEnergy { amount } => rebind(amount),
+        effect => super::oracle_effect::each_quantity_expr_mut(effect, &mut rebind),
     }
 }
 

@@ -53248,3 +53248,60 @@ fn closing_triggers_only_if_sentence_gates_the_trigger_at_event_time() {
         "the gate sentence stays out of the body: {execute:?}"
     );
 }
+
+#[test]
+fn that_excess_damage_reads_the_excess_its_intervening_if_counted() {
+    // CR 603.4 + CR 120.10: Overclocked Electromancer — X is the excess the
+    // creature was dealt this turn, the condition's own quantity.
+    let def = parse_trigger_line(
+        "Whenever ~ deals combat damage to a creature, if that creature was dealt excess damage this turn, you get X {E}, where X is that excess damage.",
+        "Overclocked Electromancer",
+    );
+    let Some(TriggerCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref { qty: counted },
+        ..
+    }) = &def.condition
+    else {
+        panic!(
+            "expected the excess intervening-if, got {:?}",
+            def.condition
+        );
+    };
+    assert!(matches!(
+        counted,
+        QuantityRef::DamageDealtThisTurn {
+            channel: DamageChannel::Excess,
+            ..
+        }
+    ));
+    let execute = def.execute.as_deref().expect("effect body");
+    let Effect::GainEnergy {
+        amount: QuantityExpr::Ref { qty },
+    } = &*execute.effect
+    else {
+        panic!("expected GainEnergy, got {:?}", execute.effect);
+    };
+    assert_eq!(qty, counted);
+}
+
+#[test]
+fn that_excess_damage_without_an_excess_condition_reads_the_event() {
+    // Fall of Cair Andros: no intervening-if, so the triggering event's excess.
+    let def = parse_trigger_line(
+        "Whenever a creature an opponent controls is dealt excess noncombat damage, amass Orcs X, where X is that excess damage.",
+        "Fall of Cair Andros",
+    );
+    let execute = def.execute.as_deref().expect("effect body");
+    assert!(
+        matches!(
+            &*execute.effect,
+            Effect::Amass {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::AntecedentExcessDamage
+                },
+                ..
+            }
+        ),
+        "{execute:?}"
+    );
+}

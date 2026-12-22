@@ -26351,6 +26351,22 @@ fn try_parse_gain_energy(
     if rest.is_empty() || rest == "." {
         return Some(clause);
     }
+    // CR 107.3c: "get X {E}, where X is <quantity>" — the trailing definition
+    // belongs to the chain, which binds X at lowering from the clause text
+    // (`apply_where_x_ability_expression`), as for "gain X life, where X is …".
+    if matches!(
+        &clause.effect,
+        Effect::GainEnergy {
+            amount: QuantityExpr::Ref {
+                qty: QuantityRef::Variable { .. }
+            }
+        }
+    ) && tag::<_, _, OracleError<'_>>(", where x is ")
+        .parse(rest)
+        .is_ok()
+    {
+        return Some(clause);
+    }
     if let Some(continuation) = parse_energy_gain_continuation(rest) {
         let lowered = {
             let ir = parse_effect_chain_ir_with_damage_context(

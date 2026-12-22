@@ -8795,14 +8795,16 @@ pub(crate) fn damage_record_matches_kind(
 fn aggregate_per_group<'a, K: Eq + std::hash::Hash>(
     matching: impl Iterator<Item = &'a DamageRecord>,
     key_of: impl Fn(&DamageRecord) -> K,
+    counted: impl Fn(&DamageRecord) -> u32,
     aggregate: AggregateFunction,
 ) -> i32 {
     let mut totals: HashMap<K, u32> = HashMap::new();
     for record in matching {
+        let amount = counted(record);
         totals
             .entry(key_of(record))
-            .and_modify(|total| *total = total.saturating_add(record.amount))
-            .or_insert(record.amount);
+            .and_modify(|total| *total = total.saturating_add(amount))
+            .or_insert(amount);
     }
     let aggregated: Option<u32> = match aggregate {
         AggregateFunction::Max | AggregateFunction::DistinctCardTypes => {
@@ -8842,10 +8844,11 @@ fn resolve_damage_dealt_this_turn(
     aggregate: AggregateFunction,
     group_by: Option<crate::types::ability::DamageGroupKey>,
     damage_kind: crate::types::ability::DamageKindFilter,
-    // CR 120.6 / CR 120.10: `Total` counts every matching record; `Excess` only
-    // counts records where excess > 0 — i.e. overkill damage beyond
-    // lethal/loyalty/defense. Used by the "was dealt excess damage this turn"
-    // intervening-if condition class (Maarika, Rith, etc.).
+    // CR 120.6 / CR 120.10: `Total` counts every matching record's damage;
+    // `Excess` counts only the excess (damage beyond lethal/loyalty/defense) of
+    // records that had any. Used by the "was dealt excess damage this turn"
+    // intervening-if condition class (Maarika, Rith, etc.) and by "that excess
+    // damage" read back from such a condition (Overclocked Electromancer).
     channel: DamageChannel,
 ) -> i32 {
     use crate::types::ability::DamageGroupKey;
@@ -8879,15 +8882,23 @@ fn resolve_damage_dealt_this_turn(
             )
     });
 
+    // CR 120.10: the Excess channel counts the excess itself ("you get X {E},
+    // where X is that excess damage" — Overclocked Electromancer), never the
+    // whole hit. A "was dealt excess damage" threshold of 1 reads the same
+    // either way, since only records with excess match.
+    let counted = |record: &DamageRecord| match channel {
+        DamageChannel::Total => record.amount,
+        DamageChannel::Excess => record.excess,
+    };
     match group_by {
         // No grouping: every matching record is a single bucket, so `aggregate`
         // collapses to a sum (Max/Min/Sum over a one-element set all coincide
         // with the total sum).
-        None => u32_to_i32_saturating(matching.map(|record| record.amount).sum()),
+        None => u32_to_i32_saturating(matching.map(counted).sum()),
         // CR 120.9: per-source partitioning — "the most damage dealt by any
         // single source".
         Some(DamageGroupKey::SourceId) => {
-            aggregate_per_group(matching, |record| record.source_id, aggregate)
+            aggregate_per_group(matching, |record| record.source_id, counted, aggregate)
         }
         // CR 603.4: per-recipient partitioning — the existential reading of
         // "a player / an opponent was dealt N or more damage this turn". The
@@ -8895,7 +8906,7 @@ fn resolve_damage_dealt_this_turn(
         // much; summing across recipients (the ungrouped arm above) would let
         // two recipients' separate hits satisfy a threshold neither met alone.
         Some(DamageGroupKey::Target) => {
-            aggregate_per_group(matching, |record| record.target.clone(), aggregate)
+            aggregate_per_group(matching, |record| record.target.clone(), counted, aggregate)
         }
     }
 }

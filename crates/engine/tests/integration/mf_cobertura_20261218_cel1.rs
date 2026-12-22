@@ -16832,3 +16832,46 @@ fn hate_mirage_copies_each_chosen_creature_until_end_step() {
 fn hate_mirage_with_one_target_copies_only_that_creature() {
     assert_eq!(hate_mirage(1), (1, 0, 2));
 }
+
+const OVERCLOCKED_EXCESS: &str = "Whenever this creature deals combat damage to a creature, if that creature was dealt excess damage this turn, you get X {E}, where X is that excess damage.";
+
+/// P0's 5/5 with Overclocked Electromancer's third ability attacks and P1
+/// blocks with a creature of `blocker_toughness`. Returns P0's energy.
+fn overclocked_electromancer(blocker_toughness: i32) -> u32 {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let lizard = s
+        .add_creature_from_oracle(P0, "Overclocked Electromancer", 5, 5, OVERCLOCKED_EXCESS)
+        .id();
+    let blocker = s.add_creature(P1, "Bloqueador", 1, blocker_toughness).id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(lizard, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if runner.waiting_for_kind() == "DeclareBlockers" {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner
+        .declare_blockers(&[(blocker, lizard)])
+        .expect("bloqueia");
+    runner.combat_damage();
+    resolve_stack(&mut runner);
+    runner.state().players[0].energy
+}
+
+/// CR 120.10: 5 damage to a 2-toughness blocker is 3 excess, so P0 gets 3 {E}.
+#[test]
+fn overclocked_electromancer_gets_energy_equal_to_the_excess() {
+    assert_eq!(overclocked_electromancer(2), 3);
+}
+
+/// Controle: 5 damage to a 6-toughness blocker has no excess, so no energy.
+#[test]
+fn overclocked_electromancer_without_excess_gets_nothing() {
+    assert_eq!(overclocked_electromancer(6), 0);
+}
