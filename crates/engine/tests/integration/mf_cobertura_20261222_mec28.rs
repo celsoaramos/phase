@@ -9,6 +9,10 @@
 //!   daquele comandante (CR 601.2f, CR 903.8), e "Whenever your commander is
 //!   put into the command zone from anywhere, draw a card" dispara na volta
 //!   para a zona de comando (CR 903.9a, CR 603.2).
+//! - **Selenia, the Cursed Heart**: a Maldição criada quando ela morre encanta
+//!   o oponente, e "If enchanted player would lose life, they lose twice that
+//!   much life instead" dobra só a perda de vida desse jogador (CR 303.4m,
+//!   CR 614.1a).
 //! - **Blazing Torch** e **Ninja's Kunai**: na habilidade concedida "Sacrifice
 //!   <equipamento>: <equipamento> deals N damage to any target", o equipamento
 //!   sacrificado é a fonte do dano, lida pela última informação conhecida
@@ -361,4 +365,124 @@ fn ninjas_kunai_needs_its_mana() {
         engine::types::zones::Zone::Battlefield
     );
     assert!(!runner.state().objects[&host].tapped);
+}
+
+const SELENIA: &str = "Flying, lifelink\nIf you would gain life, you gain twice that much life instead.\nWhen Selenia dies, create a legendary black Aura Curse enchantment token named Selenia's Curse attached to target opponent. The token has enchant player and \"If enchanted player would lose life, they lose twice that much life instead.\"";
+
+/// Passa a prioridade até a pilha esvaziar, mirando P1 em todo alvo pedido.
+fn drain_stack_targeting_p1(runner: &mut GameRunner) {
+    for _ in 0..20 {
+        let st = runner.state();
+        match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(engine::types::TargetRef::Player(P1)),
+                    })
+                    .expect("alvo P1");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    panic!("a pilha não esvaziou");
+}
+
+/// P0 controla a Selenia e tem na mão uma remoção e um "Target player loses 3
+/// life."; a Selenia morre e a Maldição entra encantando P1. Devolve o jogo, a
+/// mágica de perda de vida e a Maldição.
+fn selenia_after_death() -> (GameRunner, ObjectId, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1] {
+        s.with_library_top(p, &["Island"; 5]);
+    }
+    let selenia = s
+        .add_creature_from_oracle(P0, "Selenia, the Cursed Heart", 2, 5, SELENIA)
+        .id();
+    let kill = s
+        .add_spell_to_hand_from_oracle(P0, "Remoção", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let drain = s
+        .add_spell_to_hand_from_oracle(P0, "Dreno", true, "Target player loses 3 life.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&kill].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: kill,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("conjura a remoção");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(engine::types::TargetRef::Object(selenia)),
+            })
+            .expect("mira a Selenia");
+    }
+    drain_stack_targeting_p1(&mut runner);
+    let curse = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].name == "Selenia's Curse")
+        .expect("a Maldição foi criada");
+    (runner, drain, curse)
+}
+
+fn cast_drain(runner: &mut GameRunner, drain: ObjectId, target: engine::types::player::PlayerId) {
+    let card_id = runner.state().objects[&drain].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: drain,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("conjura o dreno");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(engine::types::TargetRef::Player(target)),
+            })
+            .expect("mira o jogador");
+    }
+    drain_stack_targeting_p1(runner);
+}
+
+/// A Maldição encanta P1, e a perda de vida de P1 dobra: 3 vira 6
+/// (CR 303.4m, CR 614.1a).
+#[test]
+fn selenias_curse_doubles_the_enchanted_players_life_loss() {
+    let (mut runner, drain, curse) = selenia_after_death();
+    assert_eq!(
+        runner.state().objects[&curse].attached_to,
+        Some(engine::game::game_object::AttachTarget::Player(P1))
+    );
+    cast_drain(&mut runner, drain, P1);
+    assert_eq!(runner.life(P1), 14);
+}
+
+/// Controle: a Maldição não encanta P0, então a perda de vida dele não dobra.
+#[test]
+fn selenias_curse_leaves_other_players_life_loss_alone() {
+    let (mut runner, drain, _curse) = selenia_after_death();
+    cast_drain(&mut runner, drain, P0);
+    assert_eq!(runner.life(P0), 17);
+    assert_eq!(runner.life(P1), 20);
 }

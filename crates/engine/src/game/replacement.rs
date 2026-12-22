@@ -160,6 +160,15 @@ pub(crate) fn replacement_source_player(obj: &GameObject) -> PlayerId {
     obj.controller_or_owner()
 }
 
+/// CR 303.4b + CR 303.4m: the "enchanted player" of a replacement hosted on
+/// `obj` — the player that permanent is attached to, if any.
+fn replacement_enchanted_player(obj: &GameObject) -> Option<PlayerId> {
+    match obj.attached_to {
+        Some(crate::game::game_object::AttachTarget::Player(player)) => Some(player),
+        _ => None,
+    }
+}
+
 /// CR 109.5: the player "you" and "your" refer to inside a replacement effect's
 /// `execute` / `decline` chain — the controller of the object whose ability is
 /// doing the replacing, never the controller of the object the replaced event
@@ -10516,6 +10525,7 @@ fn counter_replacement_scope_matches(
     event: &ProposedEvent,
     state: &GameState,
     reference_player: PlayerId,
+    enchanted_player: Option<PlayerId>,
 ) -> bool {
     if let ProposedEvent::AddCounter { placement, .. } = event {
         // CR 109.2 + CR 110.1 (issue #8795): a counter replacement that carries
@@ -10565,6 +10575,9 @@ fn counter_replacement_scope_matches(
                     scope_player == reference_player
                 }
                 crate::types::ability::ReplacementPlayerScope::AnyPlayer => true,
+                crate::types::ability::ReplacementPlayerScope::EnchantedPlayer => {
+                    enchanted_player == Some(scope_player)
+                }
             };
             if !player_ok {
                 return false;
@@ -10610,6 +10623,9 @@ fn counter_replacement_scope_matches(
                     scope_player == reference_player
                 }
                 crate::types::ability::ReplacementPlayerScope::AnyPlayer => true,
+                crate::types::ability::ReplacementPlayerScope::EnchantedPlayer => {
+                    enchanted_player == Some(scope_player)
+                }
             };
             if !player_ok {
                 return false;
@@ -11201,6 +11217,9 @@ fn object_replacement_candidate_applies_on_entry_board(
                 *player_id == replacement_player
             }
             Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
+            Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer) => {
+                replacement_enchanted_player(obj) == Some(*player_id)
+            }
             None => *player_id == replacement_player,
         };
         if !player_ok {
@@ -11218,6 +11237,9 @@ fn object_replacement_candidate_applies_on_entry_board(
                 *searcher == replacement_player
             }
             Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
+            Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer) => {
+                replacement_enchanted_player(obj) == Some(*searcher)
+            }
             None => *searcher == replacement_player,
         };
         if !player_ok {
@@ -11229,7 +11251,13 @@ fn object_replacement_candidate_applies_on_entry_board(
     }
     // CR 614.1a + CR 122.1: counter-placement scope and kind gates, shared
     // with the floating-replacement scan.
-    if !counter_replacement_scope_matches(repl_def, event, state, obj.controller) {
+    if !counter_replacement_scope_matches(
+        repl_def,
+        event,
+        state,
+        obj.controller,
+        replacement_enchanted_player(obj),
+    ) {
         return false;
     }
     if replacement_mode_is_optional(&repl_def.mode)
@@ -12781,6 +12809,11 @@ fn find_applicable_replacements_for_batch(
                                 *player_id == source_controller
                             }
                             Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
+                            // CR 303.4m: a pending-state replacement has no
+                            // host permanent, so it has no enchanted player.
+                            Some(
+                                crate::types::ability::ReplacementPlayerScope::EnchantedPlayer,
+                            ) => false,
                             None => *player_id == source_controller,
                         };
                         if !player_ok {
@@ -12809,6 +12842,11 @@ fn find_applicable_replacements_for_batch(
                                 *player_id == source_controller
                             }
                             Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
+                            // CR 303.4m: a pending-state replacement has no
+                            // host permanent, so it has no enchanted player.
+                            Some(
+                                crate::types::ability::ReplacementPlayerScope::EnchantedPlayer,
+                            ) => false,
                             None => *player_id == source_controller,
                         };
                         if !player_ok {
@@ -12827,8 +12865,15 @@ fn find_applicable_replacements_for_batch(
                     // CR 614.1a + CR 122.6: a floating counter replacement
                     // reads the same scope and kind gates as an object's,
                     // relative to its installing player.
-                    if !counter_replacement_scope_matches(repl_def, event, state, source_controller)
-                    {
+                    // CR 303.4m: a floating replacement has no host
+                    // permanent, so it has no enchanted player.
+                    if !counter_replacement_scope_matches(
+                        repl_def,
+                        event,
+                        state,
+                        source_controller,
+                        None,
+                    ) {
                         continue;
                     }
                 }

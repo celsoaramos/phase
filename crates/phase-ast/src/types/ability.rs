@@ -49499,6 +49499,11 @@ pub enum ReplacementPlayerScope {
     Opponent,
     /// Every player in the game, regardless of who controls the source.
     AnyPlayer,
+    /// CR 303.4b + CR 303.4m: the player the replacement's host permanent is
+    /// attached to ("If enchanted player would lose life" — Selenia's Curse).
+    /// A host attached to no player, or a replacement with no host, matches no
+    /// one.
+    EnchantedPlayer,
 }
 
 /// CR 614.1a: For `AddCounter` replacements, which player `valid_player` refers
