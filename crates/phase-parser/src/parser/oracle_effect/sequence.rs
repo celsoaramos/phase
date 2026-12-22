@@ -11960,7 +11960,8 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
     match previous_effect {
         Effect::ChooseAndSacrificeRest { .. } => parse_choose_and_sacrifice_rest_followup(&lower),
         Effect::SearchLibrary { split: Some(_), .. }
-            if super::search::is_zone_pair_search_split_clause(&lower) =>
+            if super::search::is_zone_pair_search_split_clause(&lower)
+                || super::search::is_battlefield_search_split_clause(&lower) =>
         {
             Some(ContinuationAst::SearchResultClauseHandled)
         }

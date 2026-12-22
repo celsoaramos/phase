@@ -18901,3 +18901,84 @@ fn hunted_by_the_family_same_branch_twice_shrinks_both() {
     assert_eq!(pt, [(1, 1), (1, 1)]);
     assert_eq!(tokens, 0);
 }
+
+const VIEWPOINT_SYNCHRONIZATION: &str = "Freerunning {2}{G} (You may cast this spell for its freerunning cost if you dealt combat damage to a player this turn with an Assassin or commander.)\nSearch your library for up to three basic land cards and reveal them. Put two of them onto the battlefield tapped and the other into your hand, then shuffle.";
+
+const CULTIVATE: &str = "Search your library for up to two basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand, then shuffle.";
+
+/// P0 conjura `text` com `lands` terrenos básicos no grimório, acha todos e
+/// manda para o campo os primeiros que a partição pedir. Devolve, para cada
+/// terreno, (zona, virado).
+fn search_split(name: &str, text: &str, lands: usize) -> Vec<(Zone, bool)> {
+    use engine::types::card_type::Supertype;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, name, false, text)
+        .with_mana_cost(free())
+        .id();
+    s.add_card_to_library_top(P0, "Fundo");
+    let found: Vec<ObjectId> = (0..lands)
+        .map(|i| s.add_land_to_library_top(P0, &format!("Floresta {i}")).id())
+        .collect();
+    let mut runner = s.build();
+    for id in &found {
+        let obj = runner.state_mut().objects.get_mut(id).unwrap();
+        obj.card_types.supertypes.push(Supertype::Basic);
+        obj.base_card_types = obj.card_types.clone();
+    }
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::SearchChoice { .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: found.clone(),
+                    })
+                    .expect("acha todos os terrenos");
+            }
+            WaitingFor::SearchPartitionChoice { primary_count, .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: found[..primary_count as usize].to_vec(),
+                    })
+                    .expect("escolhe os do campo");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    found
+        .iter()
+        .map(|id| {
+            let obj = &runner.state().objects[id];
+            (obj.zone, obj.tapped)
+        })
+        .collect()
+}
+
+/// CR 701.23a + CR 608.2c: "Put two of them onto the battlefield tapped and
+/// the other into your hand" em frase separada da busca divide os achados.
+#[test]
+fn viewpoint_synchronization_puts_two_lands_tapped_and_one_in_hand() {
+    assert_eq!(
+        search_split("Viewpoint Synchronization", VIEWPOINT_SYNCHRONIZATION, 3),
+        [
+            (Zone::Battlefield, true),
+            (Zone::Battlefield, true),
+            (Zone::Hand, false)
+        ]
+    );
+}
+
+/// Controle: o Cultivate, com a divisão na mesma frase, segue igual.
+#[test]
+fn cultivate_still_splits_one_tapped_and_one_in_hand() {
+    assert_eq!(
+        search_split("Cultivate", CULTIVATE, 2),
+        [(Zone::Battlefield, true), (Zone::Hand, false)]
+    );
+}
