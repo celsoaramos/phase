@@ -888,7 +888,9 @@ pub(crate) fn emit_keyword_ability_event_if_tagged(
     };
     if let Some(ability_tag) = def.ability_tag {
         // CR 702.29c + CR 702.29f: Cycling uses the dedicated placement event.
-        if ability_tag == AbilityTag::Cycling {
+        // CR 716.2a: gaining a Class level is announced by its own
+        // `ClassLevelGained` event when the ability resolves.
+        if matches!(ability_tag, AbilityTag::Cycling | AbilityTag::ClassLevel) {
             return;
         }
         // CR 702.177a + CR 605.1a + CR 605.3b: Keep the mana route's Exhaust

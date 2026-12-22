@@ -2004,6 +2004,10 @@ pub fn parse_mana_spend_restriction(
         return Some((vec![restriction], vec![]));
     }
 
+    if let Some(restriction) = parse_cast_clause_or_to_use(base, &base_lower) {
+        return Some((vec![restriction], vec![]));
+    }
+
     let (_, rest) = nom_on_lower(base, &base_lower, |i| value((), tag("to cast ")).parse(i))?;
     let rest = rest.trim();
 
@@ -2044,6 +2048,36 @@ pub fn parse_mana_spend_restriction(
     }
 
     None
+}
+
+/// CR 106.6 + CR 716.2c: "to cast ⟨spell⟩ or to ⟨non-cast use⟩" — a cast
+/// clause and a second, non-cast way to spend the mana, each with its own "to"
+/// (Sorcerer Class: "to cast an instant or sorcery spell or to gain a Class
+/// level"). The cast clause keeps its own type union, so it is read whole by the
+/// single-clause grammar before the disjunction is built; the generic splitter
+/// would cut it at "instant or sorcery".
+#[inline(never)]
+fn parse_cast_clause_or_to_use(base: &str, base_lower: &str) -> Option<ManaSpendRestriction> {
+    let (_, after_cast) = nom_on_lower(base, base_lower, |i| value((), tag("to cast ")).parse(i))?;
+    let after_cast_lower = after_cast.to_lowercase();
+    const OR_TO: &str = " or to ";
+    let (_, use_text) = nom_on_lower(after_cast, &after_cast_lower, |i| {
+        value((), (take_until(OR_TO), tag(OR_TO))).parse(i)
+    })?;
+    let cast_text = &after_cast[..after_cast.len() - use_text.len() - OR_TO.len()];
+    // CR 716.2c: "to gain a Class level" is activating a class level bar.
+    let use_lower = use_text.to_lowercase();
+    let (_, use_leaf) = all_consuming(value(
+        ManaSpendRestriction::ActivateTagged(AbilityTag::ClassLevel),
+        tag::<_, _, OracleError<'_>>("gain a class level"),
+    ))
+    .parse(use_lower.as_str())
+    .ok()?;
+    let mut cast = parse_single_cast_clause(cast_text.trim())?;
+    if cast.len() != 1 {
+        return None;
+    }
+    Some(ManaSpendRestriction::Any(vec![cast.remove(0), use_leaf]))
 }
 
 /// CR 105.2a + CR 106.6: Pure, terminal grammar for "monocolored spell(s) of

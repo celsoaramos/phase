@@ -41291,6 +41291,10 @@ pub enum AbilityTag {
     Equip,
     /// Unstable Augment hand-activated combine ability.
     Augment,
+    /// CR 716.2 + CR 716.2a: This ability is the activated half of a class level
+    /// bar ("[Cost]: Level N"). CR 716.2c: "to gain a Class level" means to
+    /// activate such an ability.
+    ClassLevel,
 }
 
 impl AbilityTag {
@@ -41309,6 +41313,7 @@ impl AbilityTag {
             AbilityTag::PowerUp => "power-up",
             AbilityTag::Equip => "equip",
             AbilityTag::Augment => "augment",
+            AbilityTag::ClassLevel => "class level",
         }
     }
 
@@ -41325,6 +41330,7 @@ impl AbilityTag {
             "power-up" => Some(AbilityTag::PowerUp),
             "equip" => Some(AbilityTag::Equip),
             "augment" => Some(AbilityTag::Augment),
+            "class level" => Some(AbilityTag::ClassLevel),
             _ => None,
         }
     }
