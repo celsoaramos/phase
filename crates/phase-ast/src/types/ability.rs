@@ -1552,6 +1552,8 @@ pub enum ChoiceType {
     },
     /// "Choose a land type" — includes basic + common nonbasic land types.
     LandType,
+    /// CR 205.3j: "choose a planeswalker type" (Leori, Sparktouched Hunter).
+    PlaneswalkerType,
     /// Choose a card predicate for resolution-scoped comparisons such as
     /// "card of the chosen kind". Unlike `Color`, this is not a persisted
     /// source choice; it classifies the card currently being revealed/checked.
@@ -2041,6 +2043,9 @@ impl Serialize for ChoiceType {
                 variant.end()
             }
             Self::LandType => serializer.serialize_unit_variant("ChoiceType", 8, "LandType"),
+            Self::PlaneswalkerType => {
+                serializer.serialize_unit_variant("ChoiceType", 18, "PlaneswalkerType")
+            }
             Self::CardPredicate { options } => {
                 let mut variant =
                     serializer.serialize_struct_variant("ChoiceType", 15, "CardPredicate", 1)?;
@@ -2240,6 +2245,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 "CardType" => Ok(Self::card_type()),
                 "CardName" => Ok(Self::card_name()),
                 "LandType" => Ok(Self::LandType),
+                "PlaneswalkerType" => Ok(Self::PlaneswalkerType),
                 "Opponent" => Ok(Self::opponent()),
                 "Player" => Ok(Self::player()),
                 "TwoColors" => Ok(Self::TwoColors),
@@ -2256,6 +2262,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                         "CardType",
                         "CardName",
                         "LandType",
+                        "PlaneswalkerType",
                         "Opponent",
                         "Player",
                         "TwoColors",
@@ -3638,6 +3645,8 @@ pub enum ChoiceValue {
     Label(String),
     CardPredicate(CardPredicateChoice),
     LandType(String),
+    /// CR 205.3j: a chosen planeswalker type.
+    PlaneswalkerType(String),
     Player(PlayerId),
     TwoColors([ManaColor; 2]),
     /// CR 608.2d: typed-keyword choice from a `ChoiceType::Keyword` option
@@ -3679,6 +3688,9 @@ impl ChoiceValue {
                     .then_some(Self::CardPredicate(predicate))
             }
             ChoiceType::LandType => Some(Self::LandType(value.to_string())),
+            ChoiceType::PlaneswalkerType => crate::types::card_type::PLANESWALKER_SUBTYPES
+                .contains(&value)
+                .then(|| Self::PlaneswalkerType(value.to_string())),
             ChoiceType::Opponent { .. } | ChoiceType::Player { .. } => value
                 .parse::<u8>()
                 .ok()
@@ -4834,6 +4846,10 @@ pub enum ManaSpendRestriction {
     /// "Spend this mana only to cast a creature spell of the chosen type."
     /// Resolved at runtime from the source's `chosen_creature_type()`.
     ChosenCreatureType,
+    /// CR 106.6: "Spend this mana only to cast a creature spell of the chosen type or
+    /// activate an ability of a creature source of the chosen type" (Secluded Courtyard).
+    /// Without `creatures_only`, any spell or source of the type (Eclipsed Realms).
+    ChosenTypeSpellOrAbility { creatures_only: bool },
     /// CR 106.6: Allows spells of `spell_type` and non-spell payments described
     /// by `ability`. `AnyNonSpellPayment` represents a prohibition affecting casts only.
     SpellTypeOrAbilityActivation {
@@ -4992,6 +5008,7 @@ impl ManaSpendRestriction {
             | ManaSpendRestriction::SpellOnly
             | ManaSpendRestriction::SpellType(_)
             | ManaSpendRestriction::ChosenCreatureType
+            | ManaSpendRestriction::ChosenTypeSpellOrAbility { .. }
             | ManaSpendRestriction::SpellTypeOrAbilityActivation { .. }
             | ManaSpendRestriction::ActivateOnly
             | ManaSpendRestriction::ActivateTagged(_)
@@ -8857,6 +8874,11 @@ pub enum FilterProp {
     /// Matches objects whose subtypes include the source object's chosen creature type.
     /// Used for "of the chosen type" patterns (Cavern of Souls, Metallic Mimic).
     IsChosenCreatureType,
+    /// CR 205.3j + CR 608.2c: "of that type" after "choose a planeswalker type"
+    /// (Leori, Sparktouched Hunter): objects of the planeswalker type chosen during
+    /// this resolution. A delayed trigger replaces it with the concrete subtype as it
+    /// is created (CR 603.7c), so a later choice doesn't change it.
+    IsChosenPlaneswalkerType,
     /// CR 205.3m + CR 608.2c: Matches objects whose subtypes include ANY
     /// creature type the source object recorded — "of a type chosen this way"
     /// after "Each player chooses a creature type" (Patriarch's Bidding), where
@@ -9203,6 +9225,18 @@ pub enum FilterProp {
     /// mana ability by the engine's authoritative mana-ability classifier.
     /// Used for library filters such as "artifact card with a mana ability".
     HasManaAbility,
+    /// CR 106.7: Matches a permanent that could produce mana of `mana` right
+    /// now — any type its mana abilities could generate, ignoring whether
+    /// their costs could be paid. Obsidian Charmaw: "for each land your
+    /// opponents control that could produce {C}".
+    CouldProduceMana {
+        mana: ManaType,
+    },
+    /// CR 401.2 + CR 401.5: Matches the top card of its owner's library —
+    /// the reference of "the top card of a library" (Skybreen: "Spells that
+    /// share a card type with the top card of a library can't be cast").
+    /// Compose with `Owned` to name one player's library.
+    TopOfLibrary,
     /// CR 602.1 + CR 113.3b: Matches objects that have at least one activated
     /// ability ("nonlands with activated abilities", The Enigma Jewel's Craft
     /// materials). `kind: Some(k)` narrows to activated abilities of that
@@ -9397,6 +9431,7 @@ impl FilterProp {
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
@@ -9438,6 +9473,8 @@ impl FilterProp {
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::CouldProduceMana { .. }
+            | FilterProp::TopOfLibrary
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -10703,6 +10740,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -10750,6 +10788,8 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -10978,6 +11018,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -11020,6 +11061,8 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11292,6 +11335,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
@@ -11334,6 +11378,8 @@ pub fn filter_prop_grammar_any(
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::CouldProduceMana { .. }
+            | FilterProp::TopOfLibrary
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -11470,7 +11516,8 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
         | QuantityRef::AttackedThisTurn { filter, .. }
-        | QuantityRef::SpellsCastThisGame { filter, .. } => filter
+        | QuantityRef::SpellsCastThisGame { filter, .. }
+        | QuantityRef::TargetCount { filter } => filter
             .as_ref()
             .is_some_and(|inner| filter_grammar_any(inner, visit)),
         QuantityRef::DamageDealtThisTurn { source, target, .. } => {
@@ -11993,6 +12040,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -12035,6 +12083,8 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -12341,19 +12391,18 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
         | QuantityRef::AttackedThisTurn { filter, .. }
-        | QuantityRef::SpellsCastThisGame { filter, .. } => {
-            filter.as_mut().into_iter().for_each(|inner| {
-                rewrite_filter_props(
-                    inner,
-                    rewrite_node,
-                    rewrite,
-                    post_property,
-                    complete,
-                    object_information_available,
-                    slot_context,
-                )
-            })
-        }
+        | QuantityRef::SpellsCastThisGame { filter, .. }
+        | QuantityRef::TargetCount { filter } => filter.as_mut().into_iter().for_each(|inner| {
+            rewrite_filter_props(
+                inner,
+                rewrite_node,
+                rewrite,
+                post_property,
+                complete,
+                object_information_available,
+                slot_context,
+            )
+        }),
         QuantityRef::DamageDealtThisTurn { source, target, .. } => {
             rewrite_filter_props(
                 source,
@@ -13931,6 +13980,11 @@ pub enum PlayerScope {
     /// CR 109.4 + CR 113.6 + CR 115.1: The first player target of the
     /// resolving ability (read from `ability.targets`).
     Target,
+    /// CR 115.1 + CR 608.2c: Every player target of the resolving ability,
+    /// aggregated by `aggregate` — the plural anaphor "those players" after a
+    /// multi-player target ("Two target players exchange life totals … the
+    /// difference between those players' life totals": `Max` minus `Min`).
+    TargetPlayers { aggregate: AggregateFunction },
     /// CR 102.2 + CR 102.3: All opponents of the controller, aggregated by
     /// `aggregate`. Existing `OpponentLifeTotal` / `OpponentHandSize`
     /// semantics correspond to `aggregate = Max`.
@@ -14730,6 +14784,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -14770,6 +14825,8 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -14880,6 +14937,7 @@ fn controller_ref_is_selected_dependent(reference: &ControllerRef, direct_member
 fn player_scope_is_selected_dependent(scope: &PlayerScope) -> bool {
     match scope {
         PlayerScope::Target
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::RecipientController
         | PlayerScope::ParentObjectTarget { .. } => true,
         PlayerScope::Controller
@@ -14974,6 +15032,8 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::TargetControllerCounter { .. }
+        // CR 601.2c: counts the chosen targets, none in a bare context.
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::CostXPaid => true,
         QuantityRef::PropertyAggregate(aggregate) => {
             source_has_unsupported_selected_ref_nested(&aggregate.source)
@@ -16160,6 +16220,17 @@ pub enum QuantityRef {
         #[serde(default, skip_serializing_if = "ColorCountPool::is_all_colors")]
         among: ColorCountPool,
     },
+    /// CR 115.1 + CR 601.2c: the number of distinct objects and players chosen
+    /// as targets of the spell or ability being cast or activated, restricted to
+    /// those matching `filter` when present — "if it targets two creatures you
+    /// control" (Wayta, Trainer Prodigy), "for each target" (Hinata,
+    /// Dawn-Crowned), "for each creature it targets" (Battlefield Thaumaturge).
+    /// A target chosen for two instances of "target" counts once. It reads the
+    /// chosen targets only and opens no target slot of its own.
+    TargetCount {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<TargetFilter>,
+    },
     /// CR 201.1 + CR 201.2: Number of words in an object's current name,
     /// scoped via ObjectScope. `Recipient` preserves Aura/Equipment
     /// "enchanted/equipped creature gets +N/+N for each word in its name" by
@@ -17228,6 +17299,7 @@ impl QuantityRef {
             | QuantityRef::ObjectManaValue { .. }
             | QuantityRef::TargetObjectManaValue { .. }
             | QuantityRef::ObjectColorCount { .. }
+            | QuantityRef::TargetCount { .. }
             | QuantityRef::ObjectNameWordCount { .. }
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
@@ -17360,6 +17432,7 @@ impl QuantityRef {
             | QuantityRef::AttackedThisTurn { filter, .. }
             | QuantityRef::SpellsCast { filter, .. }
             | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
+            | QuantityRef::TargetCount { filter }
             | QuantityRef::SpellsCastThisGame { filter, .. } => filter
                 .as_ref()
                 .is_some_and(TargetFilter::references_cost_paid_object),
@@ -17529,6 +17602,7 @@ impl QuantityRef {
             | QuantityRef::ObjectManaValue { .. }
             | QuantityRef::TargetObjectManaValue { .. }
             | QuantityRef::ObjectColorCount { .. }
+            | QuantityRef::TargetCount { .. }
             | QuantityRef::ObjectNameWordCount { .. }
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
@@ -17920,6 +17994,12 @@ pub enum CombatHistoryScope {
     /// Read through `GameState::creature_attacked_player_last_combat` /
     /// `player_attacked_player_last_combat`.
     LastCombat,
+    /// CR 508.6: the live relation — "is attacking", not "has attacked": a
+    /// creature the subject controls is attacking that player right now
+    /// ("only if you're attacking two or more opponents", Nemesis Phoenix). A
+    /// creature removed from combat no longer counts; a planeswalker or battle
+    /// attack attacks no player.
+    Now,
 }
 
 /// A filter matching players by game-state conditions.
@@ -18475,6 +18555,8 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         // (`quantity_ref_target_slot_spec`), `CastManaObjectScope`, the
         // `resolve_quantity` source, an exile index, leaving-object LKI, a commander.
         QuantityRef::TargetObjectManaValue { .. }
+        // CR 601.2c: counts the chosen targets, not one scoped object.
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
@@ -19896,6 +19978,7 @@ impl StaticMode {
             | PlayerScope::Target
             | PlayerScope::Opponent { .. }
             | PlayerScope::AllPlayers { .. }
+            | PlayerScope::TargetPlayers { .. }
             | PlayerScope::ParentObjectTarget { .. }
             | PlayerScope::SourceChosenPlayer
             | PlayerScope::AnyTurn
@@ -32780,6 +32863,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::SpellsCastThisGame { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::TargetObjectManaValue { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::EventContextPlayerCount { .. }
         // Remaining leaves have no recipient-bearing payload.
         | QuantityRef::AttachmentsOnLeavingObject { .. }
@@ -32865,6 +32949,7 @@ fn player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         PlayerScope::Controller
         | PlayerScope::ScopedPlayer
         | PlayerScope::Target
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::Opponent { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
@@ -32879,6 +32964,7 @@ fn single_player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         PlayerScope::RecipientController => RecipientRead::Characteristics,
         // resolve_single_player_scope does not descend into aggregate exclusions.
         PlayerScope::AllPlayers { .. }
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::Opponent { .. }
         | PlayerScope::Controller
         | PlayerScope::ScopedPlayer
@@ -33078,6 +33164,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -33120,6 +33207,8 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -33359,6 +33448,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::PowerGTSource
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::PowerEqualsToughness
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
@@ -33405,6 +33495,8 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

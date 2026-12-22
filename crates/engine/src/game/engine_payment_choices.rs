@@ -1441,8 +1441,13 @@ fn handle_player_scope_token_unless_payment(
     let pending_effect = Box::new(crate::types::game_state::PendingUnlessEffect::from(
         pending_effect,
     ));
-    let eligible =
-        eligible_unless_sacrifice_permanents(state, player, pending_effect.source_id, target);
+    let eligible = eligible_unless_sacrifice_permanents(
+        state,
+        player,
+        pending_effect.source_id,
+        Some(&pending_effect.ability),
+        target,
+    );
     if eligible.is_empty() {
         return finish_player_scope_token_unless_payment(state, player, false, events);
     }
@@ -4315,6 +4320,7 @@ pub(crate) fn prepare_unless_selection_payment(
                     state,
                     player,
                     pending_effect.source_id,
+                    Some(&pending_effect.ability),
                     &sac_cost.target,
                 );
                 if eligible.len() < *count as usize {
@@ -4341,6 +4347,7 @@ pub(crate) fn prepare_unless_selection_payment(
                     state,
                     player,
                     pending_effect.source_id,
+                    Some(&pending_effect.ability),
                     &sac_cost.target,
                 );
                 if !sacrifice_pool_meets_aggregate_constraint(
@@ -4421,9 +4428,28 @@ pub(crate) fn eligible_unless_sacrifice_permanents(
     state: &GameState,
     player: PlayerId,
     sac_source: ObjectId,
+    ability: Option<&ResolvedAbility>,
     filter: &TargetFilter,
 ) -> Vec<ObjectId> {
     let ctx = crate::game::filter::FilterContext::from_source_with_controller(sac_source, player);
+    // CR 118.12a + CR 115.1: a cost that names the guarded ability's declared
+    // target ("unless that player sacrifices it", Enchanter's Bane) offers
+    // exactly that target, read through the shared referent authority.
+    let referent = matches!(
+        filter,
+        TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. }
+    );
+    let referenced: Vec<ObjectId> = if referent {
+        crate::game::filter::referenced_targets_for_filter(state, filter, ability)
+            .into_iter()
+            .filter_map(|target| match target {
+                TargetRef::Object(id) => Some(id),
+                TargetRef::Player(_) => None,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     state
         .battlefield
         .iter()
@@ -4439,7 +4465,11 @@ pub(crate) fn eligible_unless_sacrifice_permanents(
                             **id,
                             "CantBeSacrificed",
                         )
-                        && crate::game::filter::matches_target_filter(state, **id, filter, &ctx)
+                        && if referent {
+                            referenced.contains(id)
+                        } else {
+                            crate::game::filter::matches_target_filter(state, **id, filter, &ctx)
+                        }
                         // CR 118.3 + CR 701.21a: an object its payer is barred
                         // from sacrificing (Call for Aid's "you can't sacrifice
                         // those creatures", a printed bar) is not a legal

@@ -287,6 +287,10 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         // CR 701.15b: A functioning printed source elsewhere on the board can
         // designate an existing permanent, so entry/exit can change this prop.
         FilterProp::Goaded => true,
+        // CR 106.7: what a permanent could produce can read other permanents
+        // (Reflecting Pool); CR 401.2: a permanent put on top of a library
+        // changes which card is on top. Conservatively escalate both.
+        FilterProp::CouldProduceMana { .. } | FilterProp::TopOfLibrary => true,
         // CR 603.4: "shares a quality with" a reference set is population
         // dependent ONLY when a reference filter is present — the reference set
         // is battlefield-derived. The multi-target group-share form
@@ -372,6 +376,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::PowerGTSource
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -845,6 +850,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::WithoutKeywordKind { .. }
         // CR 605.1 + CR 113.1: both read the live ability set.
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         // CR 602.1: activation costs live on the object's abilities.
@@ -883,6 +889,8 @@ fn filter_prop_characteristic_reads_at(
         },
         // CR 205.3m + CR 702.73a: creature-type reads see through Changeling, so
         // they read layer 6 as well as layer 4.
+        // CR 205.3j: planeswalker types are subtypes; Changeling doesn't grant them.
+        FilterProp::IsChosenPlaneswalkerType => CharacteristicKinds::SUBTYPES,
         FilterProp::IsChosenCreatureType | FilterProp::IsAnyChosenCreatureType => {
             CharacteristicKinds::SUBTYPES.union(CharacteristicKinds::ABILITIES)
         }
@@ -1063,6 +1071,8 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::WasKicked
+        // CR 401.2: library position, not a characteristic.
+        | FilterProp::TopOfLibrary
         | FilterProp::InZone { .. }
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
         | FilterProp::AttachedTo { to: AttachmentReferent::Recipient }
@@ -1225,6 +1235,13 @@ fn entered_object_perturbs_filter_prop(
         // CR 701.15b: An entering printed source can goad a pre-existing
         // creature; conservatively refresh the live designation query.
         FilterProp::Goaded => true,
+        // CR 106.7: what a permanent could produce can depend on other
+        // permanents (Reflecting Pool, Exotic Orchard), so any entry can flip a
+        // pre-existing land's membership.
+        FilterProp::CouldProduceMana { .. } => true,
+        // CR 401.2: an object entering the battlefield never joins a library
+        // and leaves none of them, so the top cards are unchanged.
+        FilterProp::TopOfLibrary => false,
         // The entered object's name joins the comparison set, so any entry
         // matching the inner filter changes the "different name than each X"
         // membership for pre-existing objects. No inner filter ⇒ conservatively
@@ -1328,6 +1345,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::PowerGTSource
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -3428,6 +3446,7 @@ fn filter_prop_contains_input(
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
@@ -3470,6 +3489,8 @@ fn filter_prop_contains_input(
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::CouldProduceMana { .. }
+            | FilterProp::TopOfLibrary
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -3777,6 +3798,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
         | QuantityRef::AttackedThisTurn { filter, .. }
+        | QuantityRef::TargetCount { filter }
         | QuantityRef::SpellsCastThisGame { filter, .. } => filter.as_ref().is_some_and(|inner| {
             scalar_filter(inner, object_information_available, slot_context)
                 || filter_contains_input(
@@ -4247,6 +4269,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -4294,6 +4317,8 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -4855,6 +4880,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -4903,6 +4929,8 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -5261,6 +5289,34 @@ pub fn last_revealed_ids_matching(
                 .is_some_and(|_obj| matches_target_filter(state, *id, &looked_filter, ctx))
         })
         .collect()
+}
+
+/// CR 115.1 + CR 601.2c: whether a chosen target — an object (on the stack or
+/// elsewhere) or a player — matches `filter`, read from `source_id` controlled
+/// by `controller` (so "you control" and `SelfRef` name that source's side).
+/// The single authority for "does this announced target fit this class", shared
+/// by target-gated cost modifiers and target-count quantities.
+pub(crate) fn chosen_target_matches_filter(
+    state: &GameState,
+    target: &TargetRef,
+    filter: &TargetFilter,
+    source_id: ObjectId,
+    controller: PlayerId,
+) -> bool {
+    match target {
+        TargetRef::Object(object_id) => {
+            let ctx = FilterContext::from_source_with_controller(source_id, controller);
+            matches_stack_target_filter(state, *object_id, filter, &ctx)
+                || matches_target_filter(state, *object_id, filter, &ctx)
+        }
+        TargetRef::Player(player_id) => player_matches_target_filter_in_state(
+            state,
+            filter,
+            *player_id,
+            Some(controller),
+            Some(source_id),
+        ),
+    }
 }
 
 /// CR 405.1 + CR 115.9b: Match filters against a spell or ability on the
@@ -7645,6 +7701,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -7691,6 +7748,8 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -10084,6 +10143,20 @@ fn any_chosen_creature_type_matches(
         .any(|value| subtype_matches_with_changeling(value, subtypes, keywords, all_creature_types))
 }
 
+/// CR 205.3j + CR 608.2c: whether the planeswalker type chosen during this
+/// resolution is among `subtypes`. Changeling grants no planeswalker type.
+fn is_last_chosen_planeswalker_type(
+    choice: &Option<crate::types::ability::ChoiceValue>,
+    subtypes: &[String],
+) -> bool {
+    match choice {
+        Some(crate::types::ability::ChoiceValue::PlaneswalkerType(chosen)) => {
+            subtypes.iter().any(|subtype| subtype == chosen)
+        }
+        _ => false,
+    }
+}
+
 /// CR 702.73a: Changeling subtype matching for snapshots that may read
 /// unlayered characteristics.
 ///
@@ -10990,6 +11063,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
             | FilterProp::IsChosenCardType
@@ -11034,6 +11108,8 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::CouldProduceMana { .. }
+            | FilterProp::TopOfLibrary
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -11205,6 +11281,9 @@ fn spell_object_matches_property(
                 .and_then(|source| chosen_parity(&source.chosen_attributes));
             mana_value_matches_parity_source(record.mana_value, parity, choice, source_choice)
         }
+        FilterProp::IsChosenPlaneswalkerType => context.is_some_and(|context| {
+            is_last_chosen_planeswalker_type(&context.state.last_named_choice, &record.subtypes)
+        }),
         FilterProp::IsChosenCreatureType => context.is_some_and(|context| {
             context
                 .state
@@ -11516,6 +11595,8 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         // CR 605.1: Spell-cast records snapshot the spell object, not the
         // object's ability list. Fail closed for history predicates.
         FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Spell-cast records snapshot keywords but not
         // all ability lists, so "no abilities" cannot be proven here.
@@ -11610,6 +11691,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::PtComparison { .. }
         | FilterProp::PowerGTSource
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -13502,6 +13584,15 @@ fn matches_filter_prop(
                     )
                 })
         }
+        // CR 106.7: the mana types the permanent could produce right now,
+        // whatever the payability of its mana abilities' costs.
+        FilterProp::CouldProduceMana { mana } => {
+            crate::game::could_produce::could_produce(state, object_id).contains(mana)
+        }
+        // CR 401.2: the top card of its owner's library.
+        FilterProp::TopOfLibrary => {
+            obj.zone == Zone::Library && state.library_of(obj.owner).front() == Some(&object_id)
+        }
         // CR 113.1 + CR 113.3: "no abilities" means no keyword abilities and
         // no activated, triggered, replacement, or static abilities.
         FilterProp::HasNoAbilities => object_has_no_abilities(obj),
@@ -13879,6 +13970,9 @@ fn matches_filter_prop(
             &state.all_creature_types,
         ),
         // CR 205.3e + CR 205.3m + CR 702.73a: Match the candidate's live subtype.
+        FilterProp::IsChosenPlaneswalkerType => {
+            is_last_chosen_planeswalker_type(&state.last_named_choice, &obj.card_types.subtypes)
+        }
         FilterProp::IsChosenCreatureType => source
             .chosen_creature_type
             .as_ref()
@@ -14657,6 +14751,9 @@ fn zone_change_record_matches_property(
             &record.keywords,
             &state.all_creature_types,
         ),
+        FilterProp::IsChosenPlaneswalkerType => {
+            is_last_chosen_planeswalker_type(&state.last_named_choice, &record.subtypes)
+        }
         FilterProp::IsChosenCreatureType => source.chosen_creature_type.as_ref().is_some_and(|chosen| {
             subtype_matches_with_changeling(
                 chosen,
@@ -15152,6 +15249,8 @@ fn zone_change_record_matches_property(
         | FilterProp::HasXInActivationCost
         // CR 605.1: Zone-change records do not snapshot ability lists.
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Zone-change records do not snapshot all
         // ability lists, so "no abilities" cannot be proven here.
@@ -31964,6 +32063,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::IsChosenColor
             | FilterProp::IsChosenCardType
@@ -32012,6 +32112,8 @@ mod characteristic_read_classification_tests {
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::CouldProduceMana { .. }
+            | FilterProp::TopOfLibrary
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }

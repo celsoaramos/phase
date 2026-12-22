@@ -10688,6 +10688,7 @@ fn declined_search_player_scope_dependency(
         | PlayerScope::ScopedPlayer
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
@@ -12049,6 +12050,7 @@ fn duration_outlives_declined_gate(duration: &Duration) -> bool {
                 aggregate: _,
                 exclude: _,
             }
+            | PlayerScope::TargetPlayers { .. }
             | PlayerScope::RecipientController
             | PlayerScope::DefendingPlayer { .. }
             | PlayerScope::ParentObjectTarget { .. }
@@ -13915,6 +13917,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::NumberRange { .. }
         | ChoiceType::Labeled { .. }
         | ChoiceType::LandType
+        | ChoiceType::PlaneswalkerType
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
         | ChoiceType::Player { .. }
@@ -14805,6 +14808,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -40797,6 +40801,7 @@ fn resolve_grant_next_spell_ability(
         | PlayerScope::ScopedPlayer
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::RecipientController
         | PlayerScope::AnyTurn
         // CR 611.2 + CR 514.2: duration-timing-only, like `AnyTurn` — never reached

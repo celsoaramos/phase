@@ -6795,6 +6795,38 @@ fn static_this_spell_cant_be_copied() {
 }
 
 #[test]
+fn static_cant_choose_as_cast_target() {
+    // CR 113.6e + CR 601.2c: Enthralling Hold / Dream Leash.
+    for (line, core) in [
+        (
+            "You can't choose an untapped creature as this spell's target as you cast it.",
+            TypeFilter::Creature,
+        ),
+        (
+            "You can't choose an untapped permanent as this spell's target as you cast it.",
+            TypeFilter::Permanent,
+        ),
+    ] {
+        let def = parse_static_line(line).expect(line);
+        assert_eq!(def.affected, Some(TargetFilter::SelfRef), "{line}");
+        let StaticMode::CantChooseAsCastTarget {
+            filter: TargetFilter::Typed(tf),
+        } = &def.mode
+        else {
+            panic!("{line}: {:?}", def.mode);
+        };
+        assert_eq!(tf.type_filters, vec![core], "{line}");
+        assert!(tf.properties.contains(&FilterProp::Untapped), "{line}");
+    }
+    // Without the cast-time anchor the line is a different restriction.
+    assert!(!matches!(
+        parse_static_line("You can't choose an untapped creature as this spell's target.")
+            .map(|def| def.mode),
+        Some(StaticMode::CantChooseAsCastTarget { .. })
+    ));
+}
+
+#[test]
 fn static_cant_be_countered_typed_subject() {
     // Allosaurus Shepherd: "Green spells you control can't be countered."
     let def = parse_static_line("Green spells you control can't be countered.").unwrap();
@@ -6837,6 +6869,66 @@ fn static_this_spell_cost_less_self_scoped_in_castable_zones() {
         def.active_zones,
         crate::types::zones::self_spell_cost_mod_active_zones()
     );
+}
+
+/// CR 115.1 + CR 601.2c + CR 601.2f: "for each <type> it targets" counts the
+/// spell's distinct targets of that type (Battlefield Thaumaturge); a bare
+/// "for each target" counts every target (Hinata, Dawn-Crowned).
+#[test]
+fn static_spell_cost_per_chosen_target() {
+    let thaumaturge = parse_static_line(
+        "Each instant and sorcery spell you cast costs {1} less to cast for each creature it targets.",
+    )
+    .expect("Battlefield Thaumaturge should parse");
+    let StaticMode::ModifyCost {
+        mode: CostModifyMode::Reduce,
+        dynamic_count:
+            Some(QuantityRef::TargetCount {
+                filter: Some(TargetFilter::Typed(typed)),
+            }),
+        ..
+    } = &thaumaturge.mode
+    else {
+        panic!(
+            "expected a per-creature-target reduction, got {:?}",
+            thaumaturge.mode
+        );
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+
+    for (line, mode) in [
+        (
+            "Spells you cast cost {1} less to cast for each target.",
+            CostModifyMode::Reduce,
+        ),
+        (
+            "Spells your opponents cast cost {1} more to cast for each target.",
+            CostModifyMode::Raise,
+        ),
+    ] {
+        let def = parse_static_line(line).expect("Hinata line should parse");
+        assert!(
+            matches!(
+                &def.mode,
+                StaticMode::ModifyCost {
+                    mode: m,
+                    dynamic_count: Some(QuantityRef::TargetCount { filter: None }),
+                    ..
+                } if *m == mode
+            ),
+            "{line}: {:?}",
+            def.mode
+        );
+    }
+    // "for each target beyond the first" (Strive) is not this count.
+    assert!(!matches!(
+        parse_static_line("This spell costs {1} more to cast for each target beyond the first.")
+            .map(|def| def.mode),
+        Some(StaticMode::ModifyCost {
+            dynamic_count: Some(QuantityRef::TargetCount { .. }),
+            ..
+        })
+    ));
 }
 
 /// CR 601.2f + CR 715.2: Hearth Elemental's variable reduction must retain the
@@ -26710,6 +26802,63 @@ fn cant_cast_opponents_same_name() {
         StaticMode::CantBeCast {
             who: ProhibitionScope::Opponents,
         }
+    );
+}
+
+/// CR 101.2 + CR 401.2: "[type] spells that share a card type with the top
+/// card of a library / of your library can't be cast" — the shared-quality
+/// clause as a casting-prohibition subject, its reference the library top.
+#[test]
+fn cant_cast_spells_sharing_a_quality_with_a_library_top() {
+    let top = |owner: Option<ControllerRef>| {
+        let mut properties = vec![
+            FilterProp::InZone {
+                zone: Zone::Library,
+            },
+            FilterProp::TopOfLibrary,
+        ];
+        if let Some(controller) = owner {
+            properties.push(FilterProp::Owned { controller });
+        }
+        TargetFilter::Typed(TypedFilter::default().properties(properties))
+    };
+    let shares = |reference: TargetFilter| FilterProp::SharesQuality {
+        quality: SharedQuality::CardType,
+        reference: Some(Box::new(reference)),
+        relation: SharedQualityRelation::Shares,
+    };
+    let def = parse_static_line(
+        "Spells that share a card type with the top card of a library can't be cast.",
+    )
+    .unwrap();
+    assert_eq!(
+        def.mode,
+        StaticMode::CantBeCast {
+            who: ProhibitionScope::AllPlayers
+        }
+    );
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![shares(top(None))])
+        ))
+    );
+    let def = parse_static_line(
+        "Noncreature spells that share a card type with the top card of your library can't be cast.",
+    )
+    .unwrap();
+    let Some(TargetFilter::Typed(tf)) = def.affected else {
+        panic!("typed spell filter expected");
+    };
+    assert_eq!(tf.properties, vec![shares(top(Some(ControllerRef::You)))]);
+    assert!(
+        !tf.type_filters.is_empty(),
+        "the noncreature prefix is kept"
+    );
+    // Without a reference the clause names no prohibition.
+    assert!(
+        parse_static_line("Spells that share a card type can't be cast.")
+            .is_none_or(|def| !matches!(def.mode, StaticMode::CantBeCast { .. }))
     );
 }
 

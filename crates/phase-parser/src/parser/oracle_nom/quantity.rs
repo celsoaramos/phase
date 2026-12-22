@@ -364,6 +364,29 @@ fn parse_same_object_pt_difference(
     .parse(input)
 }
 
+/// CR 115.1 + CR 608.2c + CR 119.1: "the difference between those players'
+/// life totals" after a two-player target (Profane Transfusion) — the unsigned
+/// spread of the target players' life totals, their maximum minus their
+/// minimum.
+pub(crate) fn parse_target_players_life_difference(input: &str) -> OracleResult<'_, QuantityExpr> {
+    let life = |aggregate| QuantityExpr::Ref {
+        qty: QuantityRef::LifeTotal {
+            player: PlayerScope::TargetPlayers { aggregate },
+        },
+    };
+    value(
+        QuantityExpr::Difference {
+            left: Box::new(life(AggregateFunction::Max)),
+            right: Box::new(life(AggregateFunction::Min)),
+        },
+        (
+            tag("the difference between "),
+            tag("those players' life totals"),
+        ),
+    )
+    .parse(input)
+}
+
 pub(crate) fn parse_recipient_pt_difference(input: &str) -> OracleResult<'_, QuantityExpr> {
     parse_same_object_pt_difference(input, SameObjectReferent::Recipient)
 }
@@ -4199,6 +4222,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::CardTypeCount { .. }
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -4244,6 +4268,8 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -14390,6 +14416,34 @@ mod tests {
             "planeswalker types among planeswalkers you control"
         )
         .is_err());
+    }
+
+    /// CR 115.1 + CR 119.1: "the difference between those players' life
+    /// totals" is the spread of the target players' life totals; "their"
+    /// (which can name a scoped player) is not read this way.
+    #[test]
+    fn target_players_life_difference_is_max_minus_min() {
+        let life = |aggregate| QuantityExpr::Ref {
+            qty: QuantityRef::LifeTotal {
+                player: PlayerScope::TargetPlayers { aggregate },
+            },
+        };
+        let (rest, expr) = parse_target_players_life_difference(
+            "the difference between those players' life totals",
+        )
+        .unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(
+            expr,
+            QuantityExpr::Difference {
+                left: Box::new(life(AggregateFunction::Max)),
+                right: Box::new(life(AggregateFunction::Min)),
+            }
+        );
+        assert!(
+            parse_target_players_life_difference("the difference between their life totals")
+                .is_err()
+        );
     }
 
     #[test]

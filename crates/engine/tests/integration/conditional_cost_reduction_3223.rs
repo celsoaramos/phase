@@ -269,12 +269,20 @@ fn whtz_present_tense_starting_deck_stays_gapped() {
 }
 
 #[test]
-fn wayta_trainer_prodigy_cost_reduction_stays_gapped() {
-    // Unmodeled condition: "if it targets two creatures you control."
+fn wayta_trainer_prodigy_cost_reduction_carries_target_count_condition() {
+    // Promoted out of the coverage-honesty negatives: "if it targets two
+    // creatures you control" is a count of the chosen targets (CR 115.1 +
+    // CR 601.2c), played in `mf_cobertura_20261222_mec27`.
     let card = "Wayta, Trainer Prodigy";
     let oracle = "Haste\n\
 {2}{G}, {T}: Target creature you control fights another target creature. \
 This ability costs {2} less to activate if it targets two creatures you control.\n\
 If a creature you control being dealt damage causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.";
-    assert_cost_reduction_stays_gapped(oracle, card);
+    let ability = ability_with_cost_reduction(oracle, card);
+    let reduction = find_cost_reduction(&ability).unwrap();
+    assert_flat_conditional(reduction, 2, card);
+    assert!(
+        !has_surviving_cost_reduction_gap(&ability),
+        "{card}: no Unimplemented 'less to activate' node should survive"
+    );
 }

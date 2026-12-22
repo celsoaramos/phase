@@ -3287,6 +3287,7 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::NumberRange { .. }
         | ChoiceType::Labeled { options: _ }
         | ChoiceType::LandType
+        | ChoiceType::PlaneswalkerType
         | ChoiceType::CardPredicate { options: _ }
         | ChoiceType::CardPredicateGuess { options: _ }
         | ChoiceType::Player {
@@ -4252,6 +4253,24 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
                 }
                 crate::types::ability::CyclingHistoryWindow::ThisGame => acc,
             }
+        }
+        QuantityRef::TargetCount { filter } => {
+            let mut acc = Axes {
+                event: false,
+                sibling: SiblingReads::None,
+                projected: false,
+                source_counters: false,
+                history: HistoryReads::NONE,
+                that_player: false,
+            };
+            if let Some(x) = filter {
+                acc = acc.or(scan_target_filter(
+                    x,
+                    FilterReadContext::SnapshotOrEvent,
+                    mode,
+                ));
+            }
+            acc
         }
         QuantityRef::SpellsCastThisGame { scope, filter } => {
             let mut acc = Axes {
@@ -6838,6 +6857,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -6874,6 +6894,8 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -7426,6 +7448,7 @@ fn scan_player_scope(x: &PlayerScope) -> Axes<'_> {
         PlayerScope::Controller => Axes::NONE,
         PlayerScope::ScopedPlayer => Axes::THAT_PLAYER,
         PlayerScope::Target => Axes::NONE,
+        PlayerScope::TargetPlayers { .. } => Axes::NONE,
         PlayerScope::Opponent { aggregate: _ } => Axes::NONE,
         PlayerScope::AllPlayers { exclude, .. } => {
             let mut acc = Axes::NONE;
@@ -9567,6 +9590,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }

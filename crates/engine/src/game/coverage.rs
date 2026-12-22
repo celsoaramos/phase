@@ -1244,6 +1244,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 parts.push(format!("{value}").to_lowercase());
             }
             FilterProp::IsChosenCreatureType => parts.push("chosen creature type".into()),
+            FilterProp::IsChosenPlaneswalkerType => parts.push("chosen planeswalker type".into()),
             FilterProp::IsAnyChosenCreatureType => {
                 parts.push("a creature type chosen this way".into())
             }
@@ -1449,6 +1450,10 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::WasKicked => parts.push("kicked".into()),
             FilterProp::HasXInActivationCost => parts.push("with {X} in activation cost".into()),
             FilterProp::HasManaAbility => parts.push("with a mana ability".into()),
+            FilterProp::CouldProduceMana { mana } => {
+                parts.push(format!("that could produce {mana:?} mana"))
+            }
+            FilterProp::TopOfLibrary => parts.push("on top of a library".into()),
             FilterProp::HasActivatedAbility { kind } => match kind {
                 None => parts.push("with an activated ability".into()),
                 Some(kind) => parts.push(format!("with a {kind:?} activated ability")),
@@ -1712,6 +1717,9 @@ fn fmt_player_scope(scope: &PlayerScope) -> String {
         PlayerScope::Controller => "you".to_string(),
         PlayerScope::ScopedPlayer => "scoped player".to_string(),
         PlayerScope::Target => "target player".to_string(),
+        PlayerScope::TargetPlayers { aggregate } => {
+            format!("{} of target players", fmt_aggregate_function(*aggregate))
+        }
         PlayerScope::RecipientController => "recipient's controller".to_string(),
         PlayerScope::DefendingPlayer {
             reading: AttackRelationReading::Current,
@@ -1757,6 +1765,7 @@ fn fmt_player_is_poisoned(player: &PlayerScope) -> String {
             "that player is poisoned".into()
         }
         PlayerScope::Target
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
@@ -1974,6 +1983,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::SpecificObject { .. } => "bound object's mana value".into(),
         },
         QuantityRef::TargetObjectManaValue { .. } => "target object's mana value".into(),
+        QuantityRef::TargetCount { .. } => "number of chosen targets".into(),
         QuantityRef::ObjectColorCount { scope, .. } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 "self colors".into()
@@ -2646,6 +2656,10 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
             (AttackSubject::Source, CombatHistoryScope::LastCombat) => {
                 "each opponent this source attacked during your last combat"
             }
+            (AttackSubject::You, CombatHistoryScope::Now) => "each opponent you're attacking",
+            (AttackSubject::Source, CombatHistoryScope::Now) => {
+                "each opponent this source is attacking"
+            }
             (AttackSubject::EventAttackers, _) => "each player those attackers attacked",
         },
         PlayerFilter::OpponentAttackingEnchantedPlayer => {
@@ -2935,6 +2949,7 @@ fn fmt_choice_type(ct: &ChoiceType) -> String {
         }
         ChoiceType::Labeled { options } => return format!("one of: {}", options.join(", ")),
         ChoiceType::LandType => "land type",
+        ChoiceType::PlaneswalkerType => "planeswalker type",
         ChoiceType::DieResult => "result",
         ChoiceType::CardPredicate { .. } => "card predicate",
         ChoiceType::CardPredicateGuess { .. } => "card predicate guess",
@@ -13117,6 +13132,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::VoteCount { .. } => Handled,
     }
 }
@@ -13448,6 +13464,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::SpecificObject { .. } => ("SpecificObjectManaValue", Handled),
         },
         QuantityRef::TargetObjectManaValue { .. } => ("TargetObjectManaValue", Handled),
+        QuantityRef::TargetCount { .. } => ("TargetCount", Handled),
         QuantityRef::ObjectColorCount { scope, .. } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 ("SourceObjectColorCount", Handled)
@@ -15402,6 +15419,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             },
             StaticMode::CantBeCountered => effective_lower.contains("can't be countered"),
             StaticMode::CantBeCopied => effective_lower.contains("can't be copied"),
+            // CR 113.6e + CR 601.2c: "you can't choose … as this spell's target".
+            StaticMode::CantChooseAsCastTarget { .. } => {
+                effective_lower.contains("as this spell's target")
+            }
             // CR 615.12: "the damage can't be prevented" (Banefire, Demonfire).
             StaticMode::DamageCantBePrevented => effective_lower.contains("can't be prevented"),
             // CR 701.32a + CR 904.9: "Schemes can't be set in motion"

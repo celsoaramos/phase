@@ -1203,6 +1203,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::SharesQuality { .. }
         | FilterProp::CanEnchant { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -1225,6 +1226,11 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         // own fingerprint — POISON for memoization.
         | FilterProp::InTrackedSet { .. }
         | FilterProp::CouldBeTargetedByTriggeringSpell
+        // CR 106.7: what a permanent could produce can depend on other
+        // permanents (Reflecting Pool). CR 401.2: library order is not part of
+        // the candidate's fingerprint.
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::Other { .. } => false,
     }
 }

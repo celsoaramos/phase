@@ -481,6 +481,9 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     "can't block",
     "can't be countered",
     "can't be copied",
+    // CR 113.6e + CR 601.2c: "You can't choose … as this spell's target as
+    // you cast it" (Enthralling Hold, Dream Leash) — a casting restriction.
+    "as this spell's target",
     "can't be the target",
     "can't be sacrificed",
     // CR 116.2b + CR 708.7: "Permanents your opponents control can't be turned

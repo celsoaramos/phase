@@ -929,6 +929,7 @@ impl EventObjectSnapshot {
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::SharesQuality { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::IsChosenCardType => Supported,
 
@@ -1012,6 +1013,8 @@ impl EventObjectSnapshot {
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::CouldProduceMana { .. }
+            | FilterProp::TopOfLibrary
             | FilterProp::HasActivatedAbility { .. }
             // CR 903.3: needs the live deck-pool commander registry (owner-scoped),
             // not the subject snapshot. Parsed only inside mana-spend SPELL filters

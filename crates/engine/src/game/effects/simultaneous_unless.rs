@@ -508,7 +508,7 @@ fn live_pool(
                 })
                 .collect();
             crate::game::engine_payment_choices::eligible_unless_sacrifice_permanents(
-                state, seat, source, target,
+                state, seat, source, None, target,
             )
             .into_iter()
             .filter(|id| !pinned.iter().any(|pin| pins(state, pin, *id)))

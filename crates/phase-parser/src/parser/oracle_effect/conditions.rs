@@ -9910,6 +9910,7 @@ fn ability_condition_from_poisoned_player(player: &PlayerScope) -> Option<Abilit
         // Trigger-specific scopes not supported in static abilities
         PlayerScope::DefendingPlayer { .. }
         | PlayerScope::Target
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::RecipientController
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SourceChosenPlayer

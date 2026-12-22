@@ -2111,6 +2111,7 @@ pub(crate) fn player_scope_is_source_context_previewable(scope: &PlayerScope) ->
             .is_none_or(player_scope_is_source_context_previewable),
         PlayerScope::ScopedPlayer
         | PlayerScope::Target
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::RecipientController
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SpecificPlayer { .. }
@@ -2775,8 +2776,39 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::CommanderManaValue { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
+}
+
+/// CR 115.1 + CR 115.3 + CR 601.2c: how many distinct objects and players among
+/// `targets` match `filter` (every one when `None`). A target chosen for two
+/// instances of "target" counts once (Hinata, Dawn-Crowned ruling). Shared by
+/// `QuantityRef::TargetCount` and the spell-cost modifiers that price "for each
+/// target".
+pub(crate) fn count_distinct_chosen_targets<'a>(
+    state: &GameState,
+    targets: impl IntoIterator<Item = &'a TargetRef>,
+    filter: Option<&TargetFilter>,
+    source_id: ObjectId,
+    controller: PlayerId,
+) -> i32 {
+    let mut distinct: Vec<&TargetRef> = Vec::new();
+    for target in targets {
+        if !distinct.contains(&target) {
+            distinct.push(target);
+        }
+    }
+    distinct
+        .into_iter()
+        .filter(|target| {
+            filter.is_none_or(|filter| {
+                super::filter::chosen_target_matches_filter(
+                    state, target, filter, source_id, controller,
+                )
+            })
+        })
+        .count() as i32
 }
 
 /// Single authority extracting the dynamic `QuantityExpr` magnitude carried by
@@ -3139,6 +3171,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
@@ -3493,6 +3526,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         // CR 903.4: color identity is fixed by the printed card.
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::VoteCount { .. } => CharacteristicKinds::EMPTY,
     }
 }
@@ -3804,6 +3838,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
@@ -6510,6 +6545,15 @@ fn resolve_ref(
             };
             resolve_object_color_count(state, *scope, ctx, targets, ability, pool.as_deref())
         }
+        // CR 115.1 + CR 601.2c: the distinct chosen targets — one chosen for two
+        // instances of "target" counts once — restricted to `filter`'s class.
+        QuantityRef::TargetCount { filter } => count_distinct_chosen_targets(
+            state,
+            targets,
+            filter.as_ref(),
+            ctx.source,
+            ctx.controller.unwrap_or(controller),
+        ),
         QuantityRef::ObjectNameWordCount { scope } => {
             resolve_object_name_word_count(state, *scope, ctx, targets, ability)
         }
@@ -11225,7 +11269,9 @@ pub(crate) fn resolve_single_player_scope(
         // choose a player" replacement (Entropic Specter, Sewer Nemesis).
         PlayerScope::SourceChosenPlayer => source_chosen_player_for_context(state, &ctx),
         // Aggregate scopes have no single-player reading.
-        PlayerScope::Opponent { .. } | PlayerScope::AllPlayers { .. } => None,
+        PlayerScope::Opponent { .. }
+        | PlayerScope::AllPlayers { .. }
+        | PlayerScope::TargetPlayers { .. } => None,
         PlayerScope::AnyTurn => {
             unreachable!(
                 "PlayerScope::AnyTurn is duration-timing-only; never reached via QuantityRef"
@@ -11390,6 +11436,20 @@ where
                 &mut extract,
             )
         }
+        // CR 115.1 + CR 608.2c: aggregate over the ability's player targets
+        // ("those players"), each still in the game.
+        PlayerScope::TargetPlayers { aggregate } => aggregate_over_players(
+            distinct_zone_holders(
+                state,
+                zone,
+                state
+                    .players
+                    .iter()
+                    .filter(|p| is_target_player(targets, p.id) && !p.is_eliminated),
+            ),
+            *aggregate,
+            &mut extract,
+        ),
         PlayerScope::AnyTurn => {
             unreachable!(
                 "PlayerScope::AnyTurn is duration-timing-only; never reached via QuantityRef"
@@ -11444,6 +11504,15 @@ where
                 &mut extract,
             )
         }
+        // CR 115.1 + CR 608.2c: the ability's player targets.
+        PlayerScope::TargetPlayers { aggregate } => aggregate_over_players(
+            state
+                .players
+                .iter()
+                .filter(|p| is_target_player(targets, p.id)),
+            *aggregate,
+            &mut extract,
+        ),
         // Single-player scopes name one player; whether that player is still
         // in the game is `resolve_per_player_scalar`'s question.
         PlayerScope::Controller
@@ -11542,8 +11611,17 @@ where
                 &mut extract,
             )
         }
+        // CR 115.1 + CR 608.2c: the ability's player targets still in the game.
+        PlayerScope::TargetPlayers { aggregate } => aggregate_over_present_players(
+            state
+                .players
+                .iter()
+                .filter(|p| is_target_player(targets, p.id) && !p.is_eliminated),
+            *aggregate,
+            &mut extract,
+        ),
         // Single-player scopes: delegate to the shared resolver so the "which
-        // player does this scope name" logic lives in exactly one place. The two
+        // player does this scope name" logic lives in exactly one place. The
         // arms above are the ONLY aggregate scopes; a future aggregate variant
         // must be added there as well, or it would fold non-participants in as
         // zeroes through this delegation.
@@ -11666,8 +11744,25 @@ fn resolve_per_team_life(
                 *aggregate,
             )
         }
+        // CR 115.1 + CR 608.2c: the teams of the ability's player targets.
+        PlayerScope::TargetPlayers { aggregate } => crate::game::players::aggregate_over_teams(
+            state,
+            state
+                .players
+                .iter()
+                .filter(|p| is_target_player(targets, p.id) && !p.is_eliminated)
+                .map(|p| p.id),
+            *aggregate,
+        ),
         _ => 0,
     }
+}
+
+/// CR 115.1: whether `player` is one of the resolving ability's player targets.
+fn is_target_player(targets: &[TargetRef], player: PlayerId) -> bool {
+    targets
+        .iter()
+        .any(|target| matches!(target, TargetRef::Player(id) if *id == player))
 }
 
 /// CR 107.3e: Reduce a player iterator to a single i32 by aggregate function.

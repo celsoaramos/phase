@@ -3282,6 +3282,13 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // --- "<subject> can't activate abilities that aren't mana abilities[ or loyalty abilities]" ---
+    // CR 602.5 + CR 605.1a + CR 606.2: Overwhelming Splendor — every non-mana
+    // activation, optionally sparing loyalty abilities, is prohibited for the subject.
+    if let Some(def) = parse_subject_cant_activate_nonmana(&tp, &text) {
+        return Some(def);
+    }
+
     // --- "~ can be attached only to {filter}" ---
     // CR 301.5 + CR 303.4 + CR 701.3a: Positive attachment restriction on an
     // Aura/Equipment — the source can only attach to a host matching the parsed
@@ -3369,6 +3376,10 @@ pub(crate) fn parse_static_line_inner(
             // deferred rather than accepted (see `attach_gated_condition`).
             attach_gated_condition(&mut def, condition, tp.original);
         }
+        return Some(def);
+    }
+
+    if let Some(def) = parse_cant_choose_as_cast_target(tp.lower, &text) {
         return Some(def);
     }
 
@@ -4985,4 +4996,36 @@ mod structural_marker_tests {
             );
         }
     }
+}
+
+/// CR 113.6e + CR 601.2c: "You can't choose <type phrase> as this spell's
+/// target as you cast it" (Enthralling Hold: "an untapped creature"; Dream
+/// Leash: "an untapped permanent"). A restriction on how the spell is cast:
+/// the phrase's objects are not legal choices when its target is announced.
+#[inline(never)]
+fn parse_cant_choose_as_cast_target(lower: &str, text: &str) -> Option<StaticDefinition> {
+    let (after, phrase) = nom::sequence::delimited(
+        tag::<_, _, OracleError<'_>>("you can't choose "),
+        take_until(" as this spell's target"),
+        tag(" as this spell's target"),
+    )
+    .parse(lower)
+    .ok()?;
+    let (after, ()) =
+        crate::parser::oracle_nom::duration::parse_cast_snapshot_suffix(after).ok()?;
+    all_consuming(opt(tag::<_, _, OracleError<'_>>(".")))
+        .parse(after)
+        .ok()?;
+    let (phrase, _) = opt(alt((tag::<_, _, OracleError<'_>>("an "), tag("a "))))
+        .parse(phrase)
+        .ok()?;
+    let (filter, remainder) = parse_type_phrase_folding(phrase);
+    if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    Some(
+        StaticDefinition::new(StaticMode::CantChooseAsCastTarget { filter })
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string()),
+    )
 }
