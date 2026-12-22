@@ -168,6 +168,7 @@ fn player_filter_has_x_mana_value_constraint(player: &PlayerFilter) -> bool {
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering

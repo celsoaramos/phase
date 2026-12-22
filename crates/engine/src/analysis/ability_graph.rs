@@ -396,6 +396,7 @@ fn scoped_players(scope: &PlayerFilter) -> Option<&'static [PlayerId]> {
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering

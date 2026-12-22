@@ -4364,7 +4364,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_controller_ref(owner));
             acc
         }
-        QuantityRef::DistinctColorsAmong { source } => match source {
+        QuantityRef::DistinctColorsAmong { source, .. } => match source {
             // CR 105.1 + CR 109.2: unchanged classification for the live board
             // census — the only population this head could name before it was
             // parameterized onto the shared axis.
@@ -6998,6 +6998,8 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
 fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
     match x {
         PlayerFilter::Controller => Axes::NONE,
+        // CR 108.3: ownership is fixed; no projected resource is read.
+        PlayerFilter::SourceOwner => Axes::NONE,
         PlayerFilter::Opponent => Axes::NONE,
         PlayerFilter::DefendingPlayer => Axes::NONE,
         PlayerFilter::OpponentLostLife => Axes {
@@ -9155,7 +9157,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::AddColor { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         // CR 613.1b + CR 725.5: designation-anchored control reads a scalar
@@ -9593,6 +9595,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
         | StaticMode::MustAttackIfControllerAttacks
+        | StaticMode::MustAttackWithAtLeastOneCreature { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
@@ -9618,6 +9621,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
         | StaticMode::CanBlockShadow
+        | StaticMode::CanBlockAsThoughReach { .. }
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep

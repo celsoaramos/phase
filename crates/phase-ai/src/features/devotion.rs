@@ -437,7 +437,7 @@ fn continuous_modification_quantity(
         | CM::GrantStaticAbility { .. }
         | CM::SwitchPowerToughness
         | CM::AssignDamageFromToughness
-        | CM::AssignDamageAsThoughUnblocked
+        | CM::AssignDamageAsThoughUnblocked { .. }
         | CM::AssignNoCombatDamage
         | CM::ChangeController
         // Designation-anchored control (Fealty): no devotion characteristic.

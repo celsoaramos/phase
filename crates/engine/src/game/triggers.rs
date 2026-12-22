@@ -20761,7 +20761,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },
@@ -20833,7 +20833,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             card_type_set_source_binding_diverges(source, reader)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -21840,7 +21840,10 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         },
         // CR 109.5 + CR 102.3: controller-derived seats, global player state,
         // and per-turn history every reader reads the same way.
+        // CR 108.3: a card's owner never changes, so every reader reads the
+        // source's owner the same way.
         PlayerFilter::Controller
+        | PlayerFilter::SourceOwner
         | PlayerFilter::Opponent
         | PlayerFilter::All
         | PlayerFilter::HasLostTheGame
@@ -25619,6 +25622,7 @@ fn evaluate_trigger_condition_with_source(
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::VotedFor { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
+            | PlayerFilter::SourceOwner
             | PlayerFilter::ParentObjectTargetController
             // CR 108.3 + CR 601.2a + CR 608.2c + CR 115.1: parent-target-owner,
             // granter-caster, resolution-scoped chosen-player and declared-player-
@@ -36200,6 +36204,7 @@ pub mod tests {
         for qty in [
             QuantityRef::DistinctColorsAmong {
                 source: objects(TargetFilter::CostPaidObject),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
             QuantityRef::DistinctCardTypes {
                 source: objects(TargetFilter::CostPaidObject),

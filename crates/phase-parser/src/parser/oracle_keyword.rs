@@ -5762,11 +5762,14 @@ mod tests {
             &["protection".to_string()],
         )
         .unwrap();
-        assert!(
-            keywords.contains(&Keyword::Protection(ProtectionTarget::CardType(
-                "spells".to_string()
-            )))
-        );
+        // Fork (MagicFinder) — CR 112.1: "spells" lowers to the stack filter.
+        assert!(keywords.iter().any(|kw| matches!(
+            kw,
+            Keyword::Protection(ProtectionTarget::Filter(crate::types::ability::TargetFilter::Typed(t)))
+                if t.properties == vec![crate::types::ability::FilterProp::InZone {
+                    zone: crate::types::zones::Zone::Stack,
+                }]
+        )));
         assert!(
             keywords.contains(&Keyword::Protection(ProtectionTarget::CardType(
                 "permanents that were cast this turn".to_string()

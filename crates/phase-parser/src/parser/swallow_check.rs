@@ -1719,7 +1719,7 @@ fn def_tree_has_target_replacement(def: &AbilityDefinition) -> bool {
 ///     it is NOT included here.
 fn static_carries_optional_modification(s: &StaticDefinition) -> bool {
     s.modifications.iter().any(|m| match m {
-        ContinuousModification::AssignDamageAsThoughUnblocked => true,
+        ContinuousModification::AssignDamageAsThoughUnblocked { .. } => true,
         ContinuousModification::GrantTrigger { trigger } => trigger_tree_has_optional(trigger),
         ContinuousModification::GrantAbility { definition } => def_tree_has_optional(definition),
         // CR 113.3d + CR 613.1f: GrantStaticAbility conveys a static as if printed on the
@@ -4116,7 +4116,7 @@ fn detect_dynamic_qty(
             m,
             ContinuousModification::AddKeywordWithDerivedCost { .. }
                 | ContinuousModification::AssignDamageFromToughness
-                | ContinuousModification::AssignDamageAsThoughUnblocked
+                | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         )
     }) {
         return;
@@ -6556,6 +6556,7 @@ fn detect_condition_if(
             StaticMode::MustAttack
                 | StaticMode::MustAttackDefender { .. }
                 | StaticMode::MustAttackIfControllerAttacks
+                | StaticMode::MustAttackWithAtLeastOneCreature { .. }
                 | StaticMode::MustBlock
                 | StaticMode::MustBeBlocked { .. }
                 | StaticMode::TopOfLibraryCastPermission { .. }
@@ -7896,7 +7897,10 @@ fn detect_optional_may_have(
     // weren't blocked" — a continuous modification whose optionality is the per-combat
     // player decision.
     if evidence.any::<ContinuousModification>(|m| {
-        matches!(m, ContinuousModification::AssignDamageAsThoughUnblocked)
+        matches!(
+            m,
+            ContinuousModification::AssignDamageAsThoughUnblocked { .. }
+        )
     }) {
         return;
     }
@@ -11620,10 +11624,11 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         // must be detected by static_carries_optional_modification via recursion.
         use crate::types::ability::{ContinuousModification, StaticDefinition};
 
-        let inner_def = Box::new(
-            StaticDefinition::continuous()
-                .modifications(vec![ContinuousModification::AssignDamageAsThoughUnblocked]),
-        );
+        let inner_def = Box::new(StaticDefinition::continuous().modifications(vec![
+            ContinuousModification::AssignDamageAsThoughUnblocked {
+                assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+            },
+        ]));
         let outer_static = StaticDefinition::continuous().modifications(vec![
             ContinuousModification::GrantStaticAbility {
                 definition: inner_def,
@@ -11709,7 +11714,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
                     s.modifications.iter().any(|m| {
                         matches!(
                             m,
-                            ContinuousModification::AssignDamageAsThoughUnblocked
+                            ContinuousModification::AssignDamageAsThoughUnblocked { .. }
                                 | ContinuousModification::GrantStaticAbility { .. }
                         )
                     })
@@ -16581,9 +16586,11 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             &["Creature"],
         );
         assert!(
-            parsed.statics.iter().any(|d| d
-                .modifications
-                .contains(&ContinuousModification::AssignDamageAsThoughUnblocked)),
+            parsed.statics.iter().any(|d| d.modifications.contains(
+                &ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose
+                }
+            )),
             "reach guard: typed grant missing: {:?}",
             parsed.statics
         );

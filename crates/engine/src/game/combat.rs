@@ -68,6 +68,8 @@ struct CombatStaticGates {
     has_must_attack: bool,
     /// CR 508.1d: any functioning `StaticMode::MustAttackIfControllerAttacks`.
     has_must_attack_if_controller_attacks: bool,
+    /// CR 508.1d: any functioning `StaticMode::MustAttackWithAtLeastOneCreature`.
+    has_must_attack_with_at_least_one: bool,
     has_goad: bool,
     /// CR 508.1c: any functioning `StaticMode::AttackOnlyNeighbor` present.
     has_attack_only_neighbor: bool,
@@ -122,6 +124,10 @@ impl CombatStaticGates {
             has_must_attack_if_controller_attacks: static_kind_present(
                 state,
                 StaticModeKind::MustAttackIfControllerAttacks,
+            ),
+            has_must_attack_with_at_least_one: static_kind_present(
+                state,
+                StaticModeKind::MustAttackWithAtLeastOneCreature,
             ),
             has_goad: static_kind_present(state, StaticModeKind::Goaded),
             has_attack_only_neighbor: static_kind_present(
@@ -3131,6 +3137,41 @@ fn blocker_filter_context(
     )
 }
 
+/// CR 509.1b + CR 609.4 + CR 702.9b + CR 702.17b: whether a functioning
+/// `CanBlockAsThoughReach` static lets `blocker` block the flying `attacker`
+/// ("can block Dragons as though it had reach" — Dragon Hunter). Only this
+/// "as though" permission applies (CR 609.4): the blocker gains no reach.
+/// The attacker filter is read from the carrier's point of view. Gated on the
+/// static's presence so boards without one never sweep.
+fn blocker_can_block_as_though_reach(
+    state: &GameState,
+    blocker: &GameObject,
+    attacker: &GameObject,
+) -> bool {
+    if !static_kind_present(state, StaticModeKind::CanBlockAsThoughReach) {
+        return false;
+    }
+    let context = crate::game::static_abilities::StaticCheckContext {
+        target_id: Some(blocker.id),
+        ..Default::default()
+    };
+    super::functioning_abilities::game_functioning_statics(state).any(|(carrier, def)| {
+        let StaticMode::CanBlockAsThoughReach { attackers } = &def.mode else {
+            return false;
+        };
+        crate::game::static_abilities::static_ability_match_applies(
+            state, &def.mode, &context, carrier, def,
+        ) && attackers.as_ref().is_none_or(|filter| {
+            matches_target_filter(
+                state,
+                attacker.id,
+                filter,
+                &FilterContext::from_source(state, carrier.id),
+            )
+        })
+    })
+}
+
 /// CR 509.1b + CR 609.4 + CR 702.28b: A creature without shadow normally can't
 /// block a creature with shadow. This returns `true` when the blocker has a
 /// functioning `CanBlockShadow` static — "~ can block creatures with shadow as
@@ -4264,6 +4305,7 @@ fn validate_blockers_core(
         if attacker.has_keyword(&Keyword::Flying)
             && !blocker.has_keyword(&Keyword::Flying)
             && !blocker.has_keyword(&Keyword::Reach)
+            && !blocker_can_block_as_though_reach(state, blocker, attacker)
         {
             return Err(format!(
                 "{:?} cannot block {:?} (flying, no flying/reach)",
@@ -6036,6 +6078,20 @@ enum AttackRequirement {
         creature: ObjectId,
         cohort: Vec<ObjectId>,
     },
+    /// CR 508.1d: a PLAYER-level requirement — the attacking player attacks
+    /// with at least one creature if able (Seeker of Slaanesh), optionally only
+    /// against `defenders` (Trove of Temptation: the carrier's controller or a
+    /// planeswalker they control; `None` = any defender). `cohort` is every
+    /// candidate that player controls, sorted ascending. Obeyed iff some
+    /// `cohort` member attacks a qualifying defender. One per carrier.
+    ///
+    /// Not separable per creature (any ONE member obeys it), so it couples the
+    /// solver: the scenario-3 DP tracks which of these requirements its prefix
+    /// already obeys ([`at_least_one_bits`]).
+    AtLeastOneAttacks {
+        cohort: Vec<ObjectId>,
+        defenders: Option<Vec<AttackTarget>>,
+    },
 }
 
 /// CR 508.1a–d: the single live engine model of attacker-declaration legality,
@@ -6743,6 +6799,10 @@ impl AttackDeclarationConstraints {
                 }
             }
         }
+        // CR 508.1d: player-level "attack with at least one creature" requirements.
+        if gates.has_must_attack_with_at_least_one {
+            push_player_attack_requirements(state, &candidates, &all_targets, &mut requirements);
+        }
 
         AttackDeclarationConstraints {
             candidates,
@@ -6920,6 +6980,11 @@ impl AttackDeclarationConstraints {
             || !self.must_be_sole.is_empty()
             // CR 508.1d: a conditional requirement couples its whole cohort.
             || !conditional_cohorts(self).is_empty()
+            // CR 508.1d: a player-level requirement couples the whole declaration.
+            || self
+                .requirements
+                .iter()
+                .any(|req| matches!(req, AttackRequirement::AtLeastOneAttacks { .. }))
     }
 
     fn separable_precondition(&self, state: &GameState) -> bool {
@@ -7189,6 +7254,94 @@ fn requirement_obeyed(req: &AttackRequirement, attacks: &[(ObjectId, AttackTarge
             !attacks.iter().any(|(c, _)| cohort.contains(c))
                 || attacks.iter().any(|(c, _)| c == creature)
         }
+        // CR 508.1d: any one qualifying attacker from the player's creatures.
+        AttackRequirement::AtLeastOneAttacks { cohort, defenders } => attacks
+            .iter()
+            .any(|(c, t)| cohort.contains(c) && defenders.as_ref().is_none_or(|d| d.contains(t))),
+    }
+}
+
+/// CR 508.1d: the set of [`AttackRequirement::AtLeastOneAttacks`] requirements
+/// (bit `i` = the `i`-th such requirement in `constraints.requirements`) that
+/// `attacks` obeys. The scenario-3 DP carries this set in its state, because
+/// one of these requirements is obeyed by the whole declaration, not by any
+/// single attacker.
+fn at_least_one_bits(
+    constraints: &AttackDeclarationConstraints,
+    attacks: &[(ObjectId, AttackTarget)],
+) -> u64 {
+    constraints
+        .requirements
+        .iter()
+        .filter(|req| matches!(req, AttackRequirement::AtLeastOneAttacks { .. }))
+        .enumerate()
+        .filter(|(_, req)| requirement_obeyed(req, attacks))
+        .fold(0, |bits, (i, _)| bits | (1 << i))
+}
+
+/// CR 508.1d: emits one [`AttackRequirement::AtLeastOneAttacks`] per functioning
+/// `MustAttackWithAtLeastOneCreature` static that applies to a player whose
+/// creatures are candidates (CR 109.5: the static's `affected` names the
+/// players, e.g. "each opponent"). `defended` is read relative to the carrier's
+/// controller (CR 508.5: attacking a planeswalker that player controls counts
+/// for "you or a planeswalker you control").
+fn push_player_attack_requirements(
+    state: &GameState,
+    candidates: &[ObjectId],
+    all_targets: &[AttackTarget],
+    requirements: &mut Vec<AttackRequirement>,
+) {
+    let mut players: Vec<PlayerId> = candidates
+        .iter()
+        .filter_map(|id| state.objects.get(id).map(|obj| obj.controller))
+        .collect();
+    players.sort_unstable_by_key(|player| player.0);
+    players.dedup();
+    for player in players {
+        let cohort: Vec<ObjectId> = candidates
+            .iter()
+            .copied()
+            .filter(|id| {
+                state
+                    .objects
+                    .get(id)
+                    .is_some_and(|obj| obj.controller == player)
+            })
+            .collect();
+        let context = crate::game::static_abilities::StaticCheckContext {
+            player_id: Some(player),
+            ..Default::default()
+        };
+        for (carrier, def) in super::functioning_abilities::game_functioning_statics(state) {
+            let StaticMode::MustAttackWithAtLeastOneCreature { defended } = &def.mode else {
+                continue;
+            };
+            if !crate::game::static_abilities::static_ability_match_applies(
+                state, &def.mode, &context, carrier, def,
+            ) {
+                continue;
+            }
+            let defenders = defended.as_ref().map(|filter| {
+                all_targets
+                    .iter()
+                    .copied()
+                    .filter(|target| {
+                        crate::game::restrictions::attack_target_matches_defended_scope(
+                            state,
+                            carrier.id,
+                            Some(target),
+                            filter,
+                            carrier.controller,
+                            carrier.owner,
+                        )
+                    })
+                    .collect()
+            });
+            requirements.push(AttackRequirement::AtLeastOneAttacks {
+                cohort: cohort.clone(),
+                defenders,
+            });
+        }
     }
 }
 
@@ -7219,6 +7372,8 @@ fn separable_score(
             AttackRequirement::MustAttackIfCohortAttacks { creature, .. } => {
                 attacks.iter().any(|(c, _)| c == creature)
             }
+            // Scored by the DP through `at_least_one_bits`, never per creature.
+            AttackRequirement::AtLeastOneAttacks { .. } => false,
             AttackRequirement::MustAttackGeneric { .. }
             | AttackRequirement::MustAttackDefender { .. }
             | AttackRequirement::MustAttackAnyOf { .. }
@@ -7327,7 +7482,9 @@ enum AttackTargetUniverse {
 /// `(candidate index, attackers-used clamped, per-capped-defender counts,
 /// per-capped-permanent counts)`, storing the best target-universe suffix
 /// (`None` when no valid ≥2-attacker terminal is reachable from that state).
-type DpSuffixMemo = HashMap<(usize, u32, Vec<u32>, Vec<u32>), Option<AttackAssignment>>;
+/// The last key member is the [`at_least_one_bits`] set the prefix already
+/// obeys (CR 508.1d player-level requirements).
+type DpSuffixMemo = HashMap<(usize, u32, Vec<u32>, Vec<u32>, u64), Option<AttackAssignment>>;
 
 fn best_free_declaration(
     constraints: &AttackDeclarationConstraints,
@@ -7547,6 +7704,7 @@ fn best_declaration_in_variant(
                 0,
                 vec![0; capped.len()],
                 vec![0; capped_permanents.len()],
+                0,
                 forced_pair,
                 &mut memo,
             ) {
@@ -7609,6 +7767,7 @@ fn dp_best_suffix(
     used: u32,
     defender_counts: Vec<u32>,
     permanent_counts: Vec<u32>,
+    satisfied: u64,
     forced_pair: Option<(ObjectId, AttackTarget)>,
     memo: &mut DpSuffixMemo,
 ) -> Option<AttackAssignment> {
@@ -7616,7 +7775,13 @@ fn dp_best_suffix(
         // Valid terminal iff the whole declaration has ≥2 attackers.
         return (used >= 2).then(Vec::new);
     }
-    let key = (idx, used, defender_counts.clone(), permanent_counts.clone());
+    let key = (
+        idx,
+        used,
+        defender_counts.clone(),
+        permanent_counts.clone(),
+        satisfied,
+    );
     if let Some(cached) = memo.get(&key) {
         return cached.clone();
     }
@@ -7638,10 +7803,11 @@ fn dp_best_suffix(
             used,
             defender_counts.clone(),
             permanent_counts.clone(),
+            satisfied,
             forced_pair,
             memo,
         ) {
-            consider_suffix(constraints, &mut best_suffix, sub);
+            consider_suffix(constraints, &mut best_suffix, sub, satisfied);
         }
     }
 
@@ -7680,6 +7846,7 @@ fn dp_best_suffix(
             }
         }
         let new_used = (used + 1).min(clamp);
+        let new_satisfied = satisfied | at_least_one_bits(constraints, &[(*cid, t)]);
         if let Some(mut sub) = dp_best_suffix(
             constraints,
             dp_targets,
@@ -7691,13 +7858,14 @@ fn dp_best_suffix(
             new_used,
             new_counts,
             new_permanent_counts,
+            new_satisfied,
             forced_pair,
             memo,
         ) {
             let mut cand = Vec::with_capacity(sub.len() + 1);
             cand.push((*cid, t));
             cand.append(&mut sub);
-            consider_suffix(constraints, &mut best_suffix, cand);
+            consider_suffix(constraints, &mut best_suffix, cand, satisfied);
         }
     }
 
@@ -7710,17 +7878,24 @@ fn dp_best_suffix(
 /// `(ObjectId, AttackTarget)` sequence. Suffix scores are comparable directly
 /// because [`separable_score`] is separable (the shared prefix contributes
 /// equally); [`best_declaration_with_table`]'s cohort variants recover the exact
-/// score of conditional requirements.
+/// score of conditional requirements. A CR 508.1d player-level requirement
+/// scores for a suffix only when the suffix obeys it and the prefix (whose set
+/// is `satisfied`) did not, so suffixes from one DP state stay comparable.
 fn consider_suffix(
     constraints: &AttackDeclarationConstraints,
     best: &mut Option<AttackAssignment>,
     cand: AttackAssignment,
+    satisfied: u64,
 ) {
+    let suffix_score = |decl: &AttackAssignment| {
+        separable_score(constraints, decl)
+            + (at_least_one_bits(constraints, decl) & !satisfied).count_ones()
+    };
     let replace = match best {
         None => true,
         Some(b) => {
-            let sc = separable_score(constraints, &cand);
-            let sb = separable_score(constraints, b);
+            let sc = suffix_score(&cand);
+            let sb = suffix_score(b);
             sc > sb || (sc == sb && (cand.len() < b.len() || (cand.len() == b.len() && cand < *b)))
         }
     };
@@ -9244,6 +9419,7 @@ pub fn can_block_pair_with_precomputed(
     if attacker.has_keyword(&Keyword::Flying)
         && !blocker.has_keyword(&Keyword::Flying)
         && !blocker.has_keyword(&Keyword::Reach)
+        && !blocker_can_block_as_though_reach(state, blocker, attacker)
     {
         return false;
     }

@@ -231,7 +231,7 @@ fn dynamic_power_value(modification: &ContinuousModification) -> Option<&Quantit
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         | ContinuousModification::ChangeControllerToDesignation { .. }
@@ -21198,6 +21198,7 @@ fn equipped_creature_gets_dynamic_pt_for_each_color_among_permanents() {
                     properties: Vec::new(),
                 }),
             },
+            unit: crate::types::ability::ColorTallyUnit::Colors,
         },
     };
     assert!(
@@ -22372,6 +22373,7 @@ fn static_for_each_of_its_colors_emits_recipient_color_count() {
         &QuantityExpr::Ref {
             qty: QuantityRef::ObjectColorCount {
                 scope: ObjectScope::Recipient,
+                among: crate::types::ability::ColorCountPool::AllColors,
             },
         }
     );
@@ -22380,7 +22382,8 @@ fn static_for_each_of_its_colors_emits_recipient_color_count() {
         ContinuousModification::AddDynamicToughness {
             value: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectColorCount {
-                    scope: ObjectScope::Recipient
+                    scope: ObjectScope::Recipient,
+                    ..
                 }
             }
         }
@@ -26613,7 +26616,9 @@ fn static_assign_damage_as_though_unblocked_self() {
     assert_eq!(def.affected, Some(TargetFilter::SelfRef));
     assert!(def
         .modifications
-        .contains(&ContinuousModification::AssignDamageAsThoughUnblocked));
+        .contains(&ContinuousModification::AssignDamageAsThoughUnblocked {
+            assignment: crate::types::ability::UnblockedAssignment::MayChoose
+        }));
 }
 
 #[test]
@@ -26631,7 +26636,9 @@ fn static_assign_damage_as_though_unblocked_enchanted_controller() {
     );
     assert!(def
         .modifications
-        .contains(&ContinuousModification::AssignDamageAsThoughUnblocked));
+        .contains(&ContinuousModification::AssignDamageAsThoughUnblocked {
+            assignment: crate::types::ability::UnblockedAssignment::MayChoose
+        }));
 }
 
 // --- Group C: Casting prohibition variants ---
@@ -45199,7 +45206,9 @@ fn for_each_creature_assign_damage_as_though_unblocked_class_grant() {
     assert_eq!(behemoth.affected, Some(creature_you.clone()));
     assert_eq!(
         behemoth.modifications,
-        vec![ContinuousModification::AssignDamageAsThoughUnblocked]
+        vec![ContinuousModification::AssignDamageAsThoughUnblocked {
+            assignment: crate::types::ability::UnblockedAssignment::MayChoose
+        }]
     );
     assert_eq!(behemoth.condition, Some(StaticCondition::SourceIsAttacking));
 
@@ -45216,7 +45225,9 @@ fn for_each_creature_assign_damage_as_though_unblocked_class_grant() {
         .iter()
         .find(|d| {
             d.modifications
-                .contains(&ContinuousModification::AssignDamageAsThoughUnblocked)
+                .contains(&ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+                })
         })
         .unwrap_or_else(|| panic!("card path produced no grant: {:?}", parsed.statics));
     assert_eq!(grant.affected, Some(creature_you.clone()));
@@ -45230,7 +45241,9 @@ fn for_each_creature_assign_damage_as_though_unblocked_class_grant() {
     assert_eq!(zilortha.condition, None);
     assert_eq!(
         zilortha.modifications,
-        vec![ContinuousModification::AssignDamageAsThoughUnblocked]
+        vec![ContinuousModification::AssignDamageAsThoughUnblocked {
+            assignment: crate::types::ability::UnblockedAssignment::MayChoose
+        }]
     );
     let Some(TargetFilter::Typed(tf)) = &zilortha.affected else {
         panic!(
@@ -45308,7 +45321,9 @@ fn for_each_creature_assign_damage_as_though_unblocked_declines_unmodeled_forms(
     let grants_unblocked = |text: &str| {
         parse_static_line(text).is_some_and(|d| {
             d.modifications
-                .contains(&ContinuousModification::AssignDamageAsThoughUnblocked)
+                .contains(&ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+                })
         })
     };
     for text in [
@@ -47923,4 +47938,80 @@ fn drawn_cards_spell_cost_modifier_reads_the_drawer() {
             action: ThisTurnCardAction::Drawn,
         })
     ));
+}
+
+/// CR 508.1d: the player-level attack requirement — "each opponent" is the
+/// affected player population; the optional defender phrase narrows which
+/// attacks obey it.
+#[test]
+fn player_attack_requirement_reads_population_and_defenders() {
+    let opponents = Some(TargetFilter::Typed(
+        TypedFilter::default().controller(ControllerRef::Opponent),
+    ));
+    let any = super::evasion::parse_player_attack_requirement_static(
+        "Each opponent must attack with at least one creature each combat if able.",
+    )
+    .expect("Seeker of Slaanesh parses");
+    assert_eq!(
+        any.mode,
+        StaticMode::MustAttackWithAtLeastOneCreature { defended: None }
+    );
+    assert_eq!(any.affected, opponents);
+
+    let narrowed = super::evasion::parse_player_attack_requirement_static(
+        "Each opponent must attack you or a planeswalker you control with at least one creature each combat if able.",
+    )
+    .expect("Trove of Temptation parses");
+    assert_eq!(
+        narrowed.mode,
+        StaticMode::MustAttackWithAtLeastOneCreature {
+            defended: Some(crate::types::triggers::AttackTargetFilter::PlayerOrPlaneswalker),
+        }
+    );
+
+    // A trailing rider is not consumed.
+    assert!(super::evasion::parse_player_attack_requirement_static(
+        "Each opponent must attack with at least one creature each combat if able this turn.",
+    )
+    .is_none());
+}
+
+/// CR 509.1b + CR 609.4 + CR 702.9b: "<subject> can block <attackers> as
+/// though it had reach" — the attacker class rides the shared block-object
+/// grammar; "creatures with flying" names every flier.
+#[test]
+fn block_as_though_reach_reads_attacker_class() {
+    let tp = TextPair::new(
+        "~ can block Dragons as though it had reach.",
+        "~ can block dragons as though it had reach.",
+    );
+    let def = super::evasion::parse_block_as_though_reach(&tp, "d").expect("Dragon Hunter");
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    let StaticMode::CanBlockAsThoughReach {
+        attackers: Some(TargetFilter::Typed(attackers)),
+    } = &def.mode
+    else {
+        panic!("expected a Dragon attacker filter, got {:?}", def.mode);
+    };
+    assert_eq!(
+        attackers.type_filters,
+        vec![TypeFilter::Subtype("Dragon".to_string())]
+    );
+
+    let tp = TextPair::new(
+        "~ can block creatures with flying as though it had reach.",
+        "~ can block creatures with flying as though it had reach.",
+    );
+    let any = super::evasion::parse_block_as_though_reach(&tp, "d").expect("any flier");
+    assert_eq!(
+        any.mode,
+        StaticMode::CanBlockAsThoughReach { attackers: None }
+    );
+
+    // Any other "as though" tail is not this permission.
+    let tp = TextPair::new(
+        "~ can block Dragons as though it had flying.",
+        "~ can block dragons as though it had flying.",
+    );
+    assert!(super::evasion::parse_block_as_though_reach(&tp, "d").is_none());
 }

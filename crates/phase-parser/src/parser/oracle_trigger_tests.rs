@@ -14635,7 +14635,8 @@ fn trigger_mana_cannons_uses_triggering_spell_color_count() {
                 *amount,
                 QuantityExpr::Ref {
                     qty: QuantityRef::ObjectColorCount {
-                        scope: ObjectScope::EventSource
+                        scope: ObjectScope::EventSource,
+                        among: crate::types::ability::ColorCountPool::AllColors,
                     }
                 }
             );

@@ -672,6 +672,10 @@ pub fn matches_player_scope(
                     PlayerFilter::OwnersOfCardsExiledBySource => {
                         crate::game::players::owns_card_exiled_by_source(state, p.id, source_id)
                     }
+                    // CR 108.3: the owner of the ability's source.
+                    PlayerFilter::SourceOwner => {
+                        object_owner_with_lki(state, source_id) == Some(p.id)
+                    }
                     // CR 603.7c: Match only the triggering player extracted from
                     // `state.current_trigger_event`.
                     PlayerFilter::TriggeringPlayer => state
@@ -10526,7 +10530,7 @@ fn declined_search_quantity_dependency(
             QuantityRef::DistinctCardTypes { source }
             | QuantityRef::SharedCardTypes { source }
             | QuantityRef::DistinctSubtypes { source, .. }
-            | QuantityRef::DistinctColorsAmong { source } => {
+            | QuantityRef::DistinctColorsAmong { source, .. } => {
                 declined_search_population_dependency(state, source, information, context)
             }
             QuantityRef::PropertyAggregate(aggregate) => declined_search_population_dependency(
@@ -10720,7 +10724,7 @@ fn declined_search_quantity_ref_dependency(
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
         | QuantityRef::KeywordMagnitude { scope, .. }
@@ -14830,6 +14834,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
         | StaticMode::MustAttackIfControllerAttacks
+        | StaticMode::MustAttackWithAtLeastOneCreature { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
@@ -14856,6 +14861,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
         | StaticMode::CanBlockShadow
+        | StaticMode::CanBlockAsThoughReach { .. }
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -14936,7 +14942,7 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         | ContinuousModification::ChangeControllerToDesignation { .. }
@@ -16375,6 +16381,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
         | PlayerFilter::TrackedSetPossessor { .. }
         | PlayerFilter::VotedFor { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         // Per-candidate board / scalar comparisons.
         | PlayerFilter::ControlsCount { .. }
         | PlayerFilter::PlayerAttribute { .. } => true,
@@ -16532,7 +16539,7 @@ fn quantity_ref_references_demonstrative(qty: &QuantityRef) -> bool {
         | QuantityRef::Power { scope, .. }
         | QuantityRef::Toughness { scope }
         | QuantityRef::CountersOn { scope, .. }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },
@@ -19684,7 +19691,7 @@ fn quantity_ref_references_tracked_set(qty: &QuantityRef) -> bool {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             card_type_set_source_references_tracked_set(source)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -19779,6 +19786,7 @@ fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         // Plain relations, turn/combat ledgers, event-context anchors, vote
         // ballots, linked-exile piles — none consults `tracked_object_sets`.
         | PlayerFilter::Controller
+        | PlayerFilter::SourceOwner
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
         | PlayerFilter::OpponentLostLife
@@ -25195,11 +25203,17 @@ pub(crate) fn controller_for_relative_filter(
 /// Reads the live object first, then its LKI snapshot. Used by the source-owner
 /// shuffle and the third-person reveal/owner anaphors that follow it.
 pub(crate) fn source_owner(state: &GameState, ability: &ResolvedAbility) -> Option<PlayerId> {
+    object_owner_with_lki(state, ability.source_id)
+}
+
+/// CR 108.3 + CR 608.2h: the owner of `object_id` — the live object, else its
+/// last known information.
+pub(crate) fn object_owner_with_lki(state: &GameState, object_id: ObjectId) -> Option<PlayerId> {
     state
         .objects
-        .get(&ability.source_id)
+        .get(&object_id)
         .map(|object| object.owner)
-        .or_else(|| state.lki_cache.get(&ability.source_id).map(|lki| lki.owner))
+        .or_else(|| state.lki_cache.get(&object_id).map(|lki| lki.owner))
 }
 
 /// CR 508.5 + CR 508.7a: whether `filter` is a `DefendingPlayer { reading }`
@@ -40200,6 +40214,8 @@ fn scoped_player_matches_filter(
     let controller = ability.original_controller.unwrap_or(ability.controller);
     match filter {
         PlayerFilter::Controller => candidate == controller,
+        // CR 108.3: the owner of the ability's source.
+        PlayerFilter::SourceOwner => source_owner(state, ability) == Some(candidate),
         // CR 102.2 / CR 102.3: "opponent" is a game-topology relation, not raw
         // player-ID inequality. In team multiplayer, a teammate is neither the
         // controller nor an opponent.
@@ -42773,7 +42789,10 @@ mod tests {
                         exclude: crate::types::ability::SubtypeExclusion::None,
                         restrict: None,
                     },
-                    QuantityRef::DistinctColorsAmong { source: journal },
+                    QuantityRef::DistinctColorsAmong {
+                        source: journal,
+                        unit: crate::types::ability::ColorTallyUnit::Colors,
+                    },
                     QuantityRef::ZoneCardCount {
                         filter: Some(filter.clone()),
                         zone: crate::types::ability::ZoneRef::Hand,
@@ -44874,6 +44893,7 @@ mod tests {
             },
             QuantityRef::DistinctColorsAmong {
                 source: source.clone(),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
             QuantityRef::PropertyAggregate(
                 crate::types::ability::PropertyAggregate::new(
@@ -44907,7 +44927,7 @@ mod tests {
                 QuantityRef::DistinctCardTypes { source }
                 | QuantityRef::SharedCardTypes { source }
                 | QuantityRef::DistinctSubtypes { source, .. }
-                | QuantityRef::DistinctColorsAmong { source } => source,
+                | QuantityRef::DistinctColorsAmong { source, .. } => source,
                 QuantityRef::PropertyAggregate(aggregate) => aggregate.source(),
                 _ => unreachable!(),
             };
@@ -45232,6 +45252,7 @@ mod tests {
                     },
                     QuantityRef::DistinctColorsAmong {
                         source: population.clone(),
+                        unit: crate::types::ability::ColorTallyUnit::Colors,
                     },
                 ] {
                     let mut independent = declined_search_test_ability(Effect::GainLife {
@@ -52438,6 +52459,7 @@ mod tests {
                     caused_by: None,
                     filter: None,
                 },
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(
@@ -52458,6 +52480,7 @@ mod tests {
                     ])
                     .expect("two-member union is valid"),
                 },
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(
@@ -52468,6 +52491,7 @@ mod tests {
         let unrelated = QuantityExpr::Ref {
             qty: QuantityRef::DistinctColorsAmong {
                 source: crate::types::ability::CardTypeSetSource::ExiledBySource,
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(
