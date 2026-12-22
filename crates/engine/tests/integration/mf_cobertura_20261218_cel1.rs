@@ -18982,3 +18982,75 @@ fn cultivate_still_splits_one_tapped_and_one_in_hand() {
         [(Zone::Battlefield, true), (Zone::Hand, false)]
     );
 }
+
+const SPECTRAL_ADVERSARY: &str = "Flash\nFlying\nWhen this creature enters, you may pay {1}{U} any number of times. When you pay this cost one or more times, put that many +1/+1 counters on this creature, then up to that many other target artifacts, creatures, and/or enchantments phase out.";
+
+/// P0 conjura o Spectral Adversary (custo zerado) com {U}x4 na reserva, paga
+/// {1}{U} `times` vezes e escolhe como alvo as criaturas de P1 de `picks`.
+/// Devolve (marcadores +1/+1 no Adversary, se o Adversary saiu de fase, se cada
+/// uma das três criaturas de P1 saiu de fase).
+fn spectral_adversary(times: u32, picks: usize) -> (u32, bool, Vec<bool>) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let foes: Vec<ObjectId> = (0..3)
+        .map(|i| s.add_creature(P1, &format!("Alvo {i}"), 2, 2).id())
+        .collect();
+    let adversary = s
+        .add_creature_to_hand_from_oracle(P0, "Spectral Adversary", 2, 1, SPECTRAL_ADVERSARY)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Blue; 4]);
+    assert!(try_cast(&mut runner, adversary), "conjura");
+    let mut chosen = foes.iter().copied().take(picks);
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: times > 0 }
+            }
+            WaitingFor::PayAmountChoice { .. } => GameAction::SubmitPayAmount { amount: times },
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: chosen.next().map(engine::types::ability::TargetRef::Object),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    let st = runner.state();
+    let counters = st.objects[&adversary]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    let phased = |id: &ObjectId| st.objects[id].is_phased_out();
+    (
+        counters,
+        phased(&adversary),
+        foes.iter().map(phased).collect(),
+    )
+}
+
+/// CR 603.12 + CR 702.26b: pago duas vezes, o Adversary ganha dois marcadores e
+/// as duas criaturas escolhidas saem de fase; a terceira e o próprio Adversary
+/// ficam.
+#[test]
+fn spectral_adversary_paid_twice_phases_out_two_others() {
+    let (counters, self_phased, foes) = spectral_adversary(2, 2);
+    assert_eq!(counters, 2);
+    assert!(!self_phased, "o Adversary não sai de fase");
+    assert_eq!(foes, [true, true, false]);
+}
+
+/// Controle: sem pagar, nada acontece.
+#[test]
+fn spectral_adversary_unpaid_does_nothing() {
+    let (counters, self_phased, foes) = spectral_adversary(0, 2);
+    assert_eq!(counters, 0);
+    assert!(!self_phased);
+    assert_eq!(foes, [false, false, false]);
+}

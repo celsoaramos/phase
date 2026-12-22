@@ -4024,15 +4024,27 @@ fn starts_you_control_subject_predicate(s: &str) -> bool {
 /// continuation of the prior conjunct. The count is read by the shared target-count
 /// grammar, so a variable count splits too (Primal Adversary: "…, then up to that many
 /// target lands you control become 3/3 Wolf creatures …").
+///
+/// CR 115.1 + CR 608.2c: the same holds for an "other" target subject ("…, then
+/// up to that many other target artifacts, creatures, and/or enchantments phase
+/// out" — Spectral Adversary; "…, then another target creature …"): "other"
+/// excludes the source from the candidates without changing the clause shape.
 fn starts_up_to_n_target_clause(s: &str) -> bool {
-    (
-        tag::<_, _, OracleError<'_>>("up to "),
-        super::lower::parse_multi_target_count_expr,
-        multispace0,
-        tag("target "),
-    )
-        .parse(s)
-        .is_ok()
+    alt((
+        value(
+            (),
+            (
+                tag::<_, _, OracleError<'_>>("up to "),
+                super::lower::parse_multi_target_count_expr,
+                multispace0,
+                opt(tag("other ")),
+                tag("target "),
+            ),
+        ),
+        value((), tag("another target ")),
+    ))
+    .parse(s)
+    .is_ok()
 }
 
 /// CR 115.1d + CR 608.2c: True when `s` is a distributive "any number of target
@@ -23046,6 +23058,21 @@ mod loyalty_symbol_clause_start_tests {
         assert!(!starts_up_to_n_target_clause(
             "up to that many lands you control"
         ));
+    }
+
+    /// CR 115.1 + CR 608.2c: an "other" target subject after ", then" starts its
+    /// own clause too (Spectral Adversary); an "other" noun phrase with no
+    /// target article does not.
+    #[test]
+    fn then_other_target_subject_is_its_own_chunk() {
+        for tail in [
+            "up to that many other target artifacts, creatures, and/or enchantments phase out",
+            "another target creature phases out",
+        ] {
+            let text = format!("put that many +1/+1 counters on ~, then {tail}.");
+            assert_eq!(split_clause_sequence(&text).len(), 2, "{tail}");
+        }
+        assert!(!starts_up_to_n_target_clause("up to two other creatures"));
     }
 
     #[test]
