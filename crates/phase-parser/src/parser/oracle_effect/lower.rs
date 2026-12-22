@@ -8039,10 +8039,47 @@ pub(crate) fn strip_repeat_count_suffix(text: &str) -> (Option<QuantityExpr>, St
 /// match that a later end check would reject.
 fn parse_repeat_count_tail(input: &str) -> OracleResult<'_, QuantityExpr> {
     alt((
+        parse_repeat_count_plus_each_tail,
         terminated(parse_count_expr_combinator, (tag("times"), eof)),
         value(QuantityExpr::Fixed { value: 2 }, (tag("twice"), eof)),
     ))
     .parse(input)
+}
+
+/// CR 608.2c + CR 107.1: `<base> plus an additional time for each <population>`
+/// — a fixed base repeat count raised by one per member of a counted population
+/// ("You copy that spell once plus an additional time for each opponent who
+/// copied the spell this way", Tempt with Mayhem). The base is the same count
+/// grammar as the bare tail ("once" / "twice" / "<count> times"); the population
+/// is whatever [`parse_for_each_clause`] reads, so the arm composes the existing
+/// for-each authority rather than restating any population. Anchored at end of
+/// input like its siblings, and it fails closed when the population is
+/// unreadable, so the clause keeps its honest gap.
+fn parse_repeat_count_plus_each_tail(input: &str) -> OracleResult<'_, QuantityExpr> {
+    let (input, base) = alt((
+        value(1, tag("once")),
+        value(2, tag("twice")),
+        map_opt(
+            terminated(parse_count_expr_combinator, tag("times")),
+            |count| match count {
+                QuantityExpr::Fixed { value } => Some(value),
+                _ => None,
+            },
+        ),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(" plus an additional time for each ").parse(input)?;
+    let (input, qty) = map_opt(rest, |population: &str| {
+        parse_for_each_clause(population.trim_end_matches('.'))
+    })
+    .parse(input)?;
+    Ok((
+        input,
+        QuantityExpr::Offset {
+            inner: Box::new(QuantityExpr::Ref { qty }),
+            offset: base,
+        },
+    ))
 }
 
 /// Strip "each player/opponent [verb]s" subject prefix.
@@ -18625,6 +18662,52 @@ mod tests {
                 "{text:?} must not peel a repeat count",
             );
         }
+    }
+
+    /// CR 608.2c + CR 107.1: "<base> plus an additional time for each
+    /// <population>" peels as `base + count(population)`, for every base count
+    /// spelling; an unreadable population keeps the clause whole.
+    #[test]
+    fn strip_repeat_count_suffix_base_plus_additional_time_for_each() {
+        let accepted = QuantityExpr::Ref {
+            qty: QuantityRef::PlayerCount {
+                filter: crate::types::ability::PlayerFilter::PerformedActionThisWay {
+                    relation: crate::types::ability::PlayerRelation::Opponent,
+                    action: crate::types::event_kinds::PlayerActionKind::AcceptedOptionalEffect,
+                },
+            },
+        };
+        for (text, base) in [
+            (
+                "copy that spell once plus an additional time for each opponent who copied the spell this way",
+                1,
+            ),
+            (
+                "copy that spell twice plus an additional time for each opponent who does",
+                2,
+            ),
+            (
+                "copy that spell three times plus an additional time for each opponent who does",
+                3,
+            ),
+        ] {
+            assert_eq!(
+                strip_repeat_count_suffix(text),
+                (
+                    Some(QuantityExpr::Offset {
+                        inner: Box::new(accepted.clone()),
+                        offset: base,
+                    }),
+                    "copy that spell".to_string(),
+                ),
+                "{text:?}",
+            );
+        }
+        let unreadable = "copy that spell once plus an additional time for each frobnicated widget";
+        assert_eq!(
+            strip_repeat_count_suffix(unreadable),
+            (None, unreadable.to_string()),
+        );
     }
 
     #[test]

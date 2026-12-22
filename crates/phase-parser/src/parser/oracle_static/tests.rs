@@ -7362,22 +7362,20 @@ fn static_this_spell_cost_less_for_each_energy_paid_or_lost_this_turn() {
 /// CR 601.2f: a "for each" count the parser cannot read must leave the cost
 /// modifier unparsed. It must not fall back to an `ObjectCount` over an empty
 /// filter (every object in the game), which made these spells nearly free
-/// (issue #7899 class: Lumbering Megasloth, Astral Confrontation).
+/// (issue #7899 class: Astral Confrontation). Lumbering Megasloth's "counter
+/// among players and permanents" is now read (see
+/// `megasloth_counts_counters_among_players_and_permanents`).
 #[test]
 fn static_cost_reduction_with_unreadable_for_each_count_fails_closed() {
-    for line in [
-        "This spell costs {1} less to cast for each counter among players and permanents.",
-        "This spell costs {1} less to cast for each opponent you're attacking.",
-    ] {
-        let def = parse_static_line(line);
-        assert!(
-            !matches!(
-                def.as_ref().map(|def| &def.mode),
-                Some(StaticMode::ModifyCost { .. })
-            ),
-            "{line}: unreadable count must not yield a cost modifier, got {def:?}"
-        );
-    }
+    let line = "This spell costs {1} less to cast for each opponent you're attacking.";
+    let def = parse_static_line(line);
+    assert!(
+        !matches!(
+            def.as_ref().map(|def| &def.mode),
+            Some(StaticMode::ModifyCost { .. })
+        ),
+        "{line}: unreadable count must not yield a cost modifier, got {def:?}"
+    );
     // Reach guard: a readable count through the same "for each" path still
     // lowers to a dynamic cost modifier.
     let readable = parse_static_line(
@@ -7392,6 +7390,26 @@ fn static_cost_reduction_with_unreadable_for_each_count_fails_closed() {
             })
         ),
         "readable count must still parse, got {readable:?}"
+    );
+}
+
+/// CR 122.1 + CR 601.2f: Lumbering Megasloth — "for each counter among players
+/// and permanents" counts every counter on players (energy included) and on
+/// permanents.
+#[test]
+fn megasloth_counts_counters_among_players_and_permanents() {
+    let def = parse_static_line(
+        "This spell costs {1} less to cast for each counter among players and permanents.",
+    );
+    assert!(
+        matches!(
+            def.as_ref().map(|def| &def.mode),
+            Some(StaticMode::ModifyCost {
+                dynamic_count: Some(QuantityRef::CountersAmongPlayersAndPermanents),
+                ..
+            })
+        ),
+        "got {def:?}"
     );
 }
 

@@ -3572,6 +3572,21 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_count_scope(scope));
             acc
         }
+        // CR 107.14: energy is a player counter kept apart; same axes.
+        QuantityRef::PlayerEnergy { scope } => {
+            let mut acc = Axes {
+                event: false,
+                sibling: SiblingReads::None,
+                projected: true,
+                source_counters: false,
+                history: HistoryReads::NONE,
+                that_player: false,
+            };
+            acc = acc.or(scan_count_scope(scope));
+            acc
+        }
+        // CR 122.1: every counter on every player and permanent — board-wide.
+        QuantityRef::CountersAmongPlayersAndPermanents => Axes::CONSERVATIVE,
         // CR 122.1f + CR 115.1: the target's controller's player-counter total.
         // Target-relative (the chosen object target) and player-counter-
         // projected; conservatively depends on all axes (over-approximation is

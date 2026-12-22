@@ -2504,6 +2504,21 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             };
             format!("# of {kind} counters {scope_s}")
         }
+        QuantityRef::PlayerEnergy { scope } => {
+            let scope_s = match scope {
+                CountScope::Controller | CountScope::Owner => "you have",
+                CountScope::ScopedPlayer => "the scoped player has",
+                CountScope::SourceChosenPlayer => "the chosen player has",
+                CountScope::RecipientController => "its controller has",
+                CountScope::DefendingPlayer { .. } => "defending player has",
+                CountScope::Opponents => "each opponent has",
+                CountScope::All => "each player has",
+            };
+            format!("# of {{E}} {scope_s}")
+        }
+        QuantityRef::CountersAmongPlayersAndPermanents => {
+            "# of counters among players and permanents".to_string()
+        }
         QuantityRef::TargetControllerCounter { kind } => {
             format!("# of {kind} counters its controller has")
         }
@@ -12953,6 +12968,8 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::CountersOn { .. }
         | QuantityRef::CountersOnObjects { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::PlayerEnergy { .. }
+        | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power { .. }
@@ -13692,6 +13709,10 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::CommanderManaValue { .. } => ("CommanderManaValue", Handled),
         QuantityRef::AttachmentsOnLeavingObject { .. } => ("AttachmentsOnLeavingObject", Handled),
         QuantityRef::PlayerCounter { .. } => ("PlayerCounter", Handled),
+        QuantityRef::PlayerEnergy { .. } => ("PlayerEnergy", Handled),
+        QuantityRef::CountersAmongPlayersAndPermanents => {
+            ("CountersAmongPlayersAndPermanents", Handled)
+        }
         QuantityRef::TargetControllerCounter { .. } => ("TargetControllerCounter", Handled),
         QuantityRef::PartySize { .. } => ("PartySize", Handled),
         QuantityRef::ControlledByEachPlayer { .. } => ("ControlledByEachPlayer", Handled),

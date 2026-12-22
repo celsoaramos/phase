@@ -197,21 +197,44 @@ fn skullspore_nexus_dies_batch_aggregate_is_unchanged() {
     );
 }
 
-/// CR 603.2c: HONEST-RED CONTROL. A triggering-batch anaphor in an ability with
-/// NO trigger event has no antecedent — there is no batch. Angrath, Minotaur
-/// Pirate carries "their total power" in a LOYALTY ability, so binding it to the
-/// batch would reduce an empty set to a confident 0 while the card rendered as
-/// fully supported. It must stay an honest gap.
+/// CR 603.2c + CR 608.2c + CR 701.8a: a triggering-batch anaphor in an ability
+/// with NO trigger event has no batch to name. Angrath, Minotaur Pirate carries
+/// "their total power" in a LOYALTY ability, right after "Destroy all creatures
+/// target opponent controls" — the destroy publishes the destroyed creatures as
+/// the chain set, so "their" binds there (never to a batch, which would be a
+/// confident 0). The runtime witness is `mf_cobertura_20261221_jog1`.
 #[test]
-fn angrath_batch_anaphor_in_a_non_trigger_ability_stays_an_honest_red() {
+fn angrath_anaphor_in_a_non_trigger_ability_binds_the_destroyed_chain_set() {
     let bound = aggregates("Angrath, Minotaur Pirate", ANGRATH);
+    assert_eq!(
+        bound,
+        vec![(
+            AggregateFunction::Sum,
+            ObjectProperty::Power,
+            TrackedAnaphorSource::ChainSet
+        )],
+        "the destroyed creatures are the antecedent — never the (absent) batch"
+    );
+    assert!(
+        !has_unimplemented("Angrath, Minotaur Pirate", ANGRATH),
+        "with the chain set bound, nothing is left unimplemented"
+    );
+}
+
+/// CR 603.2c: HONEST-RED CONTROL. With no earlier publisher, the batch anaphor
+/// of a non-trigger ability still has no antecedent and fails honestly.
+#[test]
+fn batch_anaphor_without_publisher_in_a_non_trigger_ability_stays_an_honest_red() {
+    const NO_PUBLISHER: &str =
+        "Target opponent loses 2 life. Angrath deals damage to that player equal to their total power.";
+    let bound = aggregates("Angrath, Minotaur Pirate", NO_PUBLISHER);
     assert!(
         bound.is_empty(),
         "a TriggeringBatch aggregate in a chain with no trigger event is unbindable \
          — it must not be emitted. Got {bound:?}"
     );
     assert!(
-        has_unimplemented("Angrath, Minotaur Pirate", ANGRATH),
+        has_unimplemented("Angrath, Minotaur Pirate", NO_PUBLISHER),
         "the unbindable anaphor must fail honestly (Effect::unimplemented), not \
          resolve to a silent 0"
     );

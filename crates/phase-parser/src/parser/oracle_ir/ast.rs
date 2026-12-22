@@ -1317,6 +1317,9 @@ pub(crate) enum ImperativeFamilyAst {
     Put(PutImperativeAst),
     YouMay {
         text: String,
+        /// CR 608.2k: what a bare "that spell" in the body names, taken from
+        /// the enclosing body when the clause was recognized.
+        spell_anaphor_binding: super::context::SpellAnaphorBinding,
     },
     /// CR 122.1: Give a player counters of a named type (poison, experience, rad, ticket, etc.).
     GivePlayerCounter {

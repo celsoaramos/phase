@@ -6641,6 +6641,13 @@ fn collect_all_damage(
     // CR 120.3: Collect matching player IDs when the effect also targets players.
     // The player set is part of the same damage event as the object set.
     let matching_players: Vec<PlayerId> = match player_filter {
+        // CR 115.1 + CR 608.2c: an audience anchored to this resolving chain —
+        // the announced player target, or the players an earlier instruction
+        // declared ("that player and each creature that player controls") — is
+        // read from the ability itself, not from a global predicate.
+        Some(pf @ (PlayerFilter::TargetPlayer | PlayerFilter::DeclaredPlayers { .. })) => {
+            crate::game::effects::speed_effects::players_for_filter(state, &pf, ability)
+        }
         Some(pf) => collect_matching_players(
             state,
             pf,
