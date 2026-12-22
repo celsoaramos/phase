@@ -739,8 +739,7 @@ pub struct ParseContext {
     /// rejects the "that creature" anaphor inside a trigger body: there "that
     /// creature" is an event-context anaphor resolved by the trigger machinery,
     /// not a target-source capture (Impulsive Maneuvers keeps its fall-through).
-    /// A declared "target creature" subject inside a trigger body fails closed
-    /// to `Unimplemented` (Ria Ivor's shield is not yet supported).
+    /// A declared "target creature" subject is admitted in either body.
     pub in_trigger: bool,
     /// What a bare "that spell" anaphor in this effect body names when the body
     /// is not itself an `in_trigger` body (CR 608.2c + CR 608.2k).

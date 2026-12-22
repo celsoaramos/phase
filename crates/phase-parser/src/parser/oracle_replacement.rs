@@ -11527,9 +11527,8 @@ fn parse_oneshot_source_anaphor(input: &str) -> OracleResult<'_, &str> {
 ///
 /// The subject of the "would deal" clause is a DECLARED TARGET ("target
 /// creature", "another target creature", "other target creature") or the
-/// non-trigger anaphor "that creature". Inside a trigger body (Ria Ivor) a
-/// proven declared-target prevention fails closed to `Effect::unimplemented`
-/// (see decline outcome 3). The prevention is source-scoped: the
+/// non-trigger anaphor "that creature". The declared-target form is admitted
+/// inside a trigger body too (Ria Ivor). The prevention is source-scoped: the
 /// chosen creature is captured as the damage source (CR 609.7a `ParentTargetSlot`
 /// sentinel, concretized to `SpecificObject` at resolution) with a typed
 /// CR 609.7b recheck leaf (`Typed(creature)`; CR 115.1: the target slot is
@@ -11553,10 +11552,6 @@ fn parse_oneshot_source_anaphor(input: &str) -> OracleResult<'_, &str> {
 ///    but the scope/recipient tail does not parse or names an unsupported
 ///    recipient: returns `Some(Effect::unimplemented(..))`, an honest gap that
 ///    never falls through to the generic branch's unscoped, source-less shield.
-/// 3. Trigger body, subject and result proven — returns
-///    `Some(Effect::unimplemented(..))`: the combat-damage pipeline cannot yet
-///    keep a one-shot shield bound to a whole redirected/split combat damage
-///    instance or pause for its replacement-ordering choice.
 #[cfg(test)]
 fn parse_oneshot_target_source_prevent(norm_lower: &str, ctx: &ParseContext) -> Option<Effect> {
     parse_oneshot_target_source_prevent_with_subject(norm_lower, ctx).map(|(effect, _)| effect)
@@ -11650,16 +11645,6 @@ fn parse_oneshot_target_source_prevent_with_subject(
     let (tail, result_clause) = split_would_deal_clause(post_would);
     if !is_complete_oneshot_prevention_result(result_clause) {
         return None;
-    }
-
-    // Trigger-body declared-target source prevention (Ria Ivor, Bane of
-    // Bladehold) stays an honest gap: the combat-damage pipeline does not yet
-    // preserve a replacement-ordering choice or treat a redirected/split combat
-    // damage instance as one instance for a one-shot shield, so a lowered shield
-    // could prevent only part of the instance or none of it. Fail closed rather
-    // than fall through to the generic branch's unscoped, source-less shield.
-    if ctx.in_trigger {
-        return Some((Effect::unimplemented("prevent", norm_lower), None));
     }
 
     // CR 511.2: "this turn" → UntilEndOfTurn (expires at cleanup, CR 514.2);
@@ -41517,14 +41502,10 @@ mod snapshot_tests {
     /// TRIGGER body ("At the beginning of combat on your turn, the next time
     /// target creature would deal combat damage to one or more players this
     /// combat, prevent that damage. If damage is prevented this way, create ...").
-    /// The sentence stays an honest `Unimplemented` gap: the combat-damage
-    /// pipeline cannot yet keep a one-shot shield bound to a whole
-    /// redirected/split combat damage instance or pause for its
-    /// replacement-ordering choice, so lowering the shield would be wrong for
-    /// part of the class. It must never fall through to the generic branch's
-    /// source-less `PreventDamage`.
+    /// CR 609.7a + CR 615.8: it lowers to the source-scoped one-shot shield,
+    /// never to the generic branch's source-less `PreventDamage`.
     #[test]
-    fn ria_ivor_trigger_body_target_source_prevention_stays_a_gap() {
+    fn ria_ivor_trigger_body_lowers_the_target_source_prevention() {
         use crate::types::triggers::TriggerMode;
 
         let parsed = parse_oracle_text(
@@ -41541,22 +41522,30 @@ mod snapshot_tests {
             .expect("reach guard: the beginning-of-combat trigger must exist");
         let body = trigger.execute.as_deref().expect("trigger body");
         assert!(
-            matches!(&*body.effect, Effect::Unimplemented { .. }),
-            "the trigger-body prevention must stay an honest Unimplemented gap, got {:?}",
+            matches!(
+                &*body.effect,
+                Effect::PreventDamage {
+                    amount: PreventionAmount::NextInstance,
+                    damage_source_filter: Some(TargetFilter::And { .. }),
+                    prevention_duration: Some(Duration::UntilEndOfCombat),
+                    ..
+                }
+            ),
+            "the trigger-body prevention is a source-scoped one-shot shield, got {:?}",
             body.effect
         );
     }
 
     /// CR 608.2c: inside a trigger body the "that creature" anaphor DECLINES
     /// (`None`, subject mismatch — Impulsive Maneuvers falls through to the
-    /// generic branch), while a proven declared "target creature" subject FAILS
-    /// CLOSED to `Unimplemented` (Ria Ivor's shield is not yet supported). The
+    /// generic branch), while a proven declared "target creature" subject
+    /// lowers to the source-scoped shield (Ria Ivor). The
     /// same "that creature" text outside a trigger lowers as the anaphor (reach
     /// guard). The `None` row discriminates the `!ctx.in_trigger` gate on
     /// `cond`: without it the trigger-body anaphor would lower as a
     /// target-source capture instead of declining.
     #[test]
-    fn trigger_context_declines_anaphor_and_fails_closed_on_declared_target() {
+    fn trigger_context_declines_anaphor_and_lowers_declared_target() {
         let source_scoped = Some(TargetFilter::And {
             filters: vec![
                 TargetFilter::ParentTargetSlot { index: 0 },
@@ -41573,8 +41562,12 @@ mod snapshot_tests {
             &trigger_ctx,
         );
         assert!(
-            matches!(&declared, Some(Effect::Unimplemented { .. })),
-            "a declared target subject inside a trigger body must fail closed, got {declared:?}"
+            matches!(
+                &declared,
+                Some(Effect::PreventDamage { damage_source_filter, .. })
+                    if *damage_source_filter == source_scoped
+            ),
+            "a declared target subject inside a trigger body is the damage source, got {declared:?}"
         );
 
         const IMPULSIVE: &str =
