@@ -124625,6 +124625,52 @@ fn for_each_of_those_chosen_targets_keeps_a_non_copy_body_unclaimed() {
     }
 }
 
+#[test]
+fn for_each_of_the_chosen_targets_villainous_choice_repeats_per_target() {
+    // CR 701.55a + CR 608.2c: Hunted by The Family — each chosen target's
+    // controller faces its own villainous choice.
+    let def = parse_effect_chain(
+        "Choose up to four target creatures you don't control. For each of them, that creature's controller faces a villainous choice — That creature becomes a 1/1 white Human creature and loses all abilities, or you create a token that's a copy of it.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::TargetOnly { .. }),
+        "{def:#?}"
+    );
+    let choice = def.sub_ability.as_deref().expect("villainous clause");
+    assert!(
+        matches!(
+            &*choice.effect,
+            Effect::ChooseOneOf {
+                chooser: PlayerFilter::ParentObjectTargetController,
+                ..
+            }
+        ),
+        "{def:#?}"
+    );
+    assert!(
+        matches!(
+            choice.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget
+                }
+            })
+        ),
+        "{def:#?}"
+    );
+    // Control: a non-villainous body over chosen targets keeps its prior parse.
+    let def = parse_effect_chain(
+        "Choose two target attacking creatures. For each of those creatures, its controller may pay {1} or {2}.",
+        AbilityKind::Spell,
+    );
+    let body = def.sub_ability.as_deref().expect("second clause");
+    assert!(
+        !matches!(&*body.effect, Effect::ChooseOneOf { .. }),
+        "{def:#?}"
+    );
+}
+
 /// CR 608.2d + CR 611.2a: a causative "you may have ~ become …" behind a
 /// leading duration (Ebony Fly) is an optional animation with that duration,
 /// not an unparsed "have" clause; X reads the roll's result.

@@ -1981,6 +1981,62 @@ fn strip_for_each_chosen_target_copy_prefix(
     .then_some(body)
 }
 
+/// CR 701.55a + CR 608.2c: "For each of them, that creature's controller faces
+/// a villainous choice — …" directly after a "Choose <N> target <noun>" head
+/// (Hunted by The Family). Each chosen target gets its own villainous choice,
+/// made by that target's controller and applied to that target alone, so the
+/// body repeats once per chosen target. Only a villainous-choice body is
+/// claimed: it is the one per-target body here whose every object reference
+/// ("that creature", "it") names the iteration's member. Other bodies keep
+/// their prior parse.
+#[inline(never)]
+fn strip_for_each_chosen_target_villainous_prefix(
+    text: &str,
+    clauses: &[ClauseIr],
+    ctx: &ParseContext,
+) -> Option<String> {
+    let (anaphor, body) = lower::strip_for_each_population_prefix(text)?;
+    let head = clauses.last()?;
+    if !matches!(head.disposition, ClauseDisposition::Emit { .. })
+        || (head.multi_target.is_none() && head.parsed.multi_target.is_none())
+    {
+        return None;
+    }
+    let Effect::TargetOnly {
+        target: TargetFilter::Typed(typed),
+    } = &head.parsed.effect
+    else {
+        return None;
+    };
+    let restated = match &anaphor {
+        nom_quantity::PopulationAnaphor::Pronoun => true,
+        nom_quantity::PopulationAnaphor::Restated(TypeFilter::Subtype(subtype)) => {
+            typed.get_subtype() == Some(subtype.as_str())
+        }
+        // non-dispatch: membership in the typed filter's Vec<TypeFilter>
+        nom_quantity::PopulationAnaphor::Restated(type_filter) => {
+            typed.type_filters.contains(type_filter)
+        }
+        nom_quantity::PopulationAnaphor::Tokens => false,
+    };
+    if !restated {
+        return None;
+    }
+    let mut body_ctx = ctx.clone_throwaway();
+    body_ctx.iterated_member_ref = Some(TargetFilter::ParentTarget);
+    let parsed =
+        parse_effect_chain_with_context_and_provenance(&body, AbilityKind::Spell, &mut body_ctx)
+            .value;
+    matches!(
+        &*parsed.effect,
+        Effect::ChooseOneOf {
+            chooser: PlayerFilter::ParentObjectTargetController,
+            ..
+        }
+    )
+    .then_some(body)
+}
+
 /// Classify one emitted clause for [`admitted_population_producer`].
 /// `patches` are the later continuations that patch this clause's definition
 /// (latest first); `intrinsic` is the clause's own self-patch. Fail-closed.
@@ -63039,6 +63095,22 @@ fn parse_effect_chain_ir_body(
             strip_for_each_chosen_target_copy_prefix(&text, builder.clauses(), ctx)
         {
             (None, body, None, None, None)
+        } else if let Some(body) =
+            strip_for_each_chosen_target_villainous_prefix(&text, builder.clauses(), ctx)
+        {
+            // CR 701.55a + CR 608.2c: one villainous choice per chosen target —
+            // the repeat driver binds each target in turn as `ParentTarget`.
+            (
+                Some(RepeatCount::for_each_prefix(QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCount {
+                        filter: TargetFilter::ParentTarget,
+                    },
+                })),
+                body,
+                None,
+                None,
+                Some(TargetFilter::ParentTarget),
+            )
         } else if let Some((producer, body)) = lower::strip_for_each_population_prefix(&text)
             // CR 608.2c: each iteration binds ONE member; a plural object
             // anaphor in the body names a set, not that member, so the clause is

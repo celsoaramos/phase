@@ -22804,6 +22804,20 @@ fn copies_each_parent_target(effect: &Effect, qty: &QuantityExpr) -> bool {
     )
 }
 
+/// CR 608.2c + CR 115.1: "for each of them" over the targets an earlier
+/// "choose … targets" instruction declared (Hunted by The Family): a repeat
+/// whose population is the parent's own object targets.
+fn is_parent_target_population(qty: &QuantityExpr) -> bool {
+    matches!(
+        qty,
+        QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::ParentTarget,
+            },
+        }
+    )
+}
+
 fn stack_copy_population(qty: &QuantityExpr) -> Option<&TargetFilter> {
     match qty {
         QuantityExpr::Ref {
@@ -22827,6 +22841,21 @@ fn effect_iterates_over_parent_target(effect: &Effect) -> bool {
         .iter()
         .any(|f| filter_refs_parent_target(f))
     {
+        return true;
+    }
+    // CR 701.55a + CR 608.2c: a villainous choice faced by the parent object's
+    // controller or owner (Hunted by The Family's "For each of them, that
+    // creature's controller faces a villainous choice") is slot-less, but its
+    // chooser and its branches name the parent object, so a per-member loop
+    // binds each member in turn.
+    if matches!(
+        effect,
+        Effect::ChooseOneOf {
+            chooser: PlayerFilter::ParentObjectTargetController
+                | PlayerFilter::ParentObjectTargetOwner,
+            ..
+        }
+    ) {
         return true;
     }
     // CR 608.2c: Doubling Chant — `repeat_for: ObjectCount` over creatures you
@@ -33833,7 +33862,36 @@ fn resolve_chain_body(
                     // the same `effective` ability, so members and count match
                     // (including `OtherThanTriggerObject` handling).
                     let ctx = filter::FilterContext::from_ability(effective);
-                    if let Some(candidate_ids) =
+                    if matches!(filter, TargetFilter::ParentTarget) {
+                        // CR 608.2c + CR 115.1: "for each of them" over the
+                        // targets an earlier "choose … targets" instruction
+                        // declared (Hunted by The Family): the members are
+                        // the stamped parent targets (else this instruction's
+                        // own inherited object targets), in declaration
+                        // order, each one still the object that was targeted
+                        // (CR 400.7).
+                        let candidates = effective
+                            .context
+                            .parent_target_iteration_members
+                            .clone()
+                            .unwrap_or_else(|| {
+                                effective
+                                    .targets
+                                    .iter()
+                                    .filter_map(|target| match target {
+                                        TargetRef::Object(id) => Some(*id),
+                                        TargetRef::Player(_) => None,
+                                    })
+                                    .collect()
+                            });
+                        let mut seen = HashSet::new();
+                        candidates
+                            .into_iter()
+                            .filter(|id| {
+                                seen.insert(*id) && effective.target_pin_is_current(*id, state)
+                            })
+                            .collect()
+                    } else if let Some(candidate_ids) =
                         effective.context.parent_target_iteration_members.clone()
                     {
                         crate::game::quantity::object_count_matching_candidate_ids(
@@ -36989,11 +37047,10 @@ fn resolve_chain_body(
             );
             // CR 608.2b: the cast pipeline may have cached the first parent
             // target on this child. The copy batch uses the entire legal slot.
-            if sub_with_targets
-                .repeat_for
-                .as_ref()
-                .is_some_and(|qty| copies_each_parent_target(&sub_with_targets.effect, qty))
-            {
+            if sub_with_targets.repeat_for.as_ref().is_some_and(|qty| {
+                copies_each_parent_target(&sub_with_targets.effect, qty)
+                    || is_parent_target_population(qty)
+            }) {
                 stamp_parent_target_iteration_members(&mut sub_with_targets);
             }
             progress = resolve_ability_chain_step(state, &sub_with_targets, events, depth + 1)?;

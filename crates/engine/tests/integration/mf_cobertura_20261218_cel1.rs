@@ -18817,3 +18817,87 @@ fn rescue_from_the_underworld_returns_both_cards_at_the_next_upkeep() {
     assert_eq!(after, [(Zone::Battlefield, P0), (Zone::Battlefield, P0)]);
     assert_eq!(rescue_zone, Zone::Exile);
 }
+
+const HUNTED_BY_THE_FAMILY: &str = "Choose up to four target creatures you don't control. For each of them, that creature's controller faces a villainous choice — That creature becomes a 1/1 white Human creature and loses all abilities, or you create a token that's a copy of it.";
+
+/// P0 conjura Hunted by The Family mirando as duas criaturas de P1. P1
+/// responde a cada escolha vilanesca com o ramo de `branches`, na ordem em que
+/// é perguntado. Devolve quantas perguntas houve, (força, resistência) de cada
+/// criatura de P1 e quantas fichas P0 criou.
+fn hunted_by_the_family(branches: &[usize]) -> (usize, [(i32, i32); 2], usize) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let hunted = s
+        .add_spell_to_hand_from_oracle(P0, "Hunted by The Family", false, HUNTED_BY_THE_FAMILY)
+        .with_mana_cost(free())
+        .id();
+    let first = s.add_creature(P1, "Urso", 4, 4).id();
+    let second = s.add_creature(P1, "Lobo", 5, 5).id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, hunted), "conjura");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(first), TargetRef::Object(second)],
+            })
+            .expect("escolhe as duas criaturas");
+    }
+    let mut asked = 0;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::ChooseOneOfBranch { player, .. } => {
+                assert_eq!(player, P1, "quem escolhe é o controlador da criatura");
+                let index = branches.get(asked).copied().unwrap_or(0);
+                asked += 1;
+                runner
+                    .act(GameAction::ChooseBranch { index })
+                    .expect("escolhe o ramo");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let st = runner.state();
+    let pt = [first, second].map(|id| {
+        let obj = &st.objects[&id];
+        (obj.power.unwrap_or(0), obj.toughness.unwrap_or(0))
+    });
+    let tokens = st
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &st.objects[id];
+            obj.is_token && obj.controller == P0
+        })
+        .count();
+    (asked, pt, tokens)
+}
+
+/// CR 701.55a + CR 608.2c: "For each of them" faz uma escolha vilanesca por
+/// criatura alvo; cada resposta vale só para a sua criatura.
+#[test]
+fn hunted_by_the_family_asks_one_villainous_choice_per_target() {
+    let (asked, pt, tokens) = hunted_by_the_family(&[0, 1]);
+    assert_eq!(asked, 2, "uma escolha para cada alvo");
+    assert_eq!(pt[0], (1, 1), "a primeira virou 1/1");
+    assert_eq!(pt[1], (5, 5), "a segunda ficou como era");
+    assert_eq!(tokens, 1, "P0 copiou só a segunda");
+}
+
+/// Controle: escolhendo o mesmo ramo duas vezes, as duas viram 1/1 e ninguém
+/// é copiado.
+#[test]
+fn hunted_by_the_family_same_branch_twice_shrinks_both() {
+    let (asked, pt, tokens) = hunted_by_the_family(&[0, 0]);
+    assert_eq!(asked, 2);
+    assert_eq!(pt, [(1, 1), (1, 1)]);
+    assert_eq!(tokens, 0);
+}
