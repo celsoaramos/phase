@@ -46553,6 +46553,12 @@ fn try_parse_cast_copies_with_count(lower: &str) -> Option<Effect> {
 /// the captured `count` (`None` when no count prefix is present). Word and digit
 /// numbers are accepted (`nom_primitives::parse_number`: "three" → 3).
 fn parse_cast_copies_count_prefix(input: &str) -> (&str, Option<QuantityExpr>) {
+    // CR 707.12a: "any number of the copies" (Bloodthirsty Adversary) names no
+    // cap — the controller already chooses copy by copy whether to cast it — so
+    // it is the uncapped form with its quantifier consumed.
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("any number of ").parse(input) {
+        return (rest, None);
+    }
     let after_upto = opt(tag::<_, _, OracleError<'_>>("up to "))
         .parse(input)
         .map(|(r, _)| r)
