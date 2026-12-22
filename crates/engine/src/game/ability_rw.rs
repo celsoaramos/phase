@@ -2562,6 +2562,7 @@ fn legacy_player_filter(x: &PlayerFilter) -> bool {
         | PlayerFilter::TargetPlayer
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::Controller
+        | PlayerFilter::SourceOwner
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
         | PlayerFilter::HasLostTheGame
@@ -8637,6 +8638,7 @@ fn rw_player_filter(x: &PlayerFilter) -> RwProfile {
             p
         }
         PlayerFilter::Controller
+        | PlayerFilter::SourceOwner
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
         | PlayerFilter::HasLostTheGame

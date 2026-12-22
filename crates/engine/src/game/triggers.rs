@@ -21761,7 +21761,10 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         },
         // CR 109.5 + CR 102.3: controller-derived seats, global player state,
         // and per-turn history every reader reads the same way.
+        // CR 108.3: a card's owner never changes, so every reader reads the
+        // source's owner the same way.
         PlayerFilter::Controller
+        | PlayerFilter::SourceOwner
         | PlayerFilter::Opponent
         | PlayerFilter::All
         | PlayerFilter::HasLostTheGame
@@ -25540,6 +25543,7 @@ fn evaluate_trigger_condition_with_source(
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::VotedFor { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
+            | PlayerFilter::SourceOwner
             | PlayerFilter::ParentObjectTargetController
             // CR 108.3 + CR 601.2a + CR 608.2c + CR 115.1: parent-target-owner,
             // granter-caster, resolution-scoped chosen-player and declared-player-

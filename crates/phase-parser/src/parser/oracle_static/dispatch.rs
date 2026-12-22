@@ -1334,7 +1334,11 @@ pub(crate) fn parse_static_line_inner(
     // CR 509.1b + CR 609.4 + CR 702.28b: "<subject> can block creatures with shadow
     // as though they didn't have shadow" / "... as though it had shadow" — per-source
     // permission to block shadow attackers (Heartwood Dryad, Wall of Diffusion).
-    if let Some(def) = parse_block_shadow_as_though(&tp, &text) {
+    // CR 702.9b + CR 702.17b: the flying sibling "<subject> can block <attackers>
+    // as though it had reach" (Dragon Hunter) shares the arm.
+    if let Some(def) =
+        parse_block_shadow_as_though(&tp, &text).or_else(|| parse_block_as_though_reach(&tp, &text))
+    {
         return Some(def);
     }
 
@@ -4521,6 +4525,7 @@ pub(crate) fn parse_static_line_inner(
     // (War's Toll) shares this arm so the hot dispatch frame gains no binding. ---
     if let Some(def) = parse_forced_block_static(&text)
         .or_else(|| parse_conditional_attack_requirement_static(&text))
+        .or_else(|| parse_player_attack_requirement_static(&text))
     {
         return Some(def);
     }

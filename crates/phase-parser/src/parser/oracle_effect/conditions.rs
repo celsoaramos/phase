@@ -1986,6 +1986,16 @@ fn try_nom_condition_as_unless(
         });
     }
 
+    // CR 205.3i + CR 608.2k: "unless that land had a nonbasic land type"
+    // (Wonderscape Sage) — a land-type class of the object paid as the cost.
+    if let Ok((_, paid)) =
+        all_consuming(|i| parse_cost_paid_land_type_condition(i, ctx)).parse(condition_text.trim())
+    {
+        return Some(AbilityCondition::Not {
+            condition: Box::new(paid),
+        });
+    }
+
     let (rest, inner) = parse_inner_condition(condition_text).ok()?;
     if !rest.trim().is_empty() {
         return None;
@@ -12419,6 +12429,64 @@ pub(super) fn strip_inverse_control_otherwise_connector(text: &str) -> Option<St
         Ok((input, ()))
     })
     .map(|((), rest)| rest.to_string())
+}
+
+/// CR 205.3i: the land types of one class — the five basic land types, or
+/// every other land type (Cave, Desert, Gate, …). Lowered to a disjunction of
+/// subtypes, the way "outlaw" names its creature types.
+fn land_types_of_class(basic: bool) -> TypeFilter {
+    TypeFilter::AnyOf(
+        crate::types::card_type::LAND_SUBTYPES
+            .iter()
+            .filter(|name| name.parse::<crate::types::ability::BasicLandType>().is_ok() == basic)
+            .map(|name| TypeFilter::Subtype((*name).to_string()))
+            .collect(),
+    )
+}
+
+/// CR 205.3i + CR 608.2k: "that land had a [non]basic land type" — the land
+/// paid as this ability's cost (Wonderscape Sage: "Return a land you control
+/// to its owner's hand: … unless that land had a nonbasic land type"), read
+/// from its cost-payment-time characteristics. "that land" names the cost
+/// only when the ability has exactly one cost payment that can bind the
+/// cost-paid object; a triggered ability has no cost, so the form is declined
+/// there, and any other shape stays an honest unsupported clause.
+fn parse_cost_paid_land_type_condition<'a>(
+    input: &'a str,
+    ctx: &ParseContext,
+) -> OracleResult<'a, AbilityCondition> {
+    if ctx.in_trigger || !has_sole_slot_binding_cost(ctx) {
+        return Err(oracle_err(input));
+    }
+    let (input, _) = (
+        tag("that land "),
+        alt((tag("had "), tag("has "))),
+        alt((tag("a "), tag("an "))),
+    )
+        .parse(input)?;
+    let (input, basic) =
+        alt((value(false, tag("nonbasic")), value(true, tag("basic")))).parse(input)?;
+    let (input, _) = (tag(" land type"), opt(char('.'))).parse(input)?;
+    Ok((
+        input,
+        AbilityCondition::CostPaidObjectMatchesFilter {
+            filter: TargetFilter::Typed(TypedFilter::land().with_type(land_types_of_class(basic))),
+        },
+    ))
+}
+
+/// CR 608.2k: whether exactly one cost payment of this ability can bind the
+/// cost-paid object, so a demonstrative naming the cost has one referent.
+fn has_sole_slot_binding_cost(ctx: &ParseContext) -> bool {
+    ctx.current_ability_cost_components
+        .iter()
+        .filter(|component| {
+            component
+                .iter()
+                .any(|category| cost_category_binds_cost_paid_object(*category))
+        })
+        .count()
+        == 1
 }
 
 fn parse_cost_paid_object_matches_filter_condition(lower: &str) -> Option<AbilityCondition> {

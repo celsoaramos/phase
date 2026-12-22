@@ -979,6 +979,50 @@ pub(crate) fn is_conditional_attack_requirement_static_candidate(lower: &str) ->
     parse_conditional_attack_requirement_static(lower).is_some()
 }
 
+/// CR 508.1d: the PLAYER-level attack requirement "Each opponent must attack
+/// [you or a planeswalker you control] with at least one creature each combat
+/// if able" (Seeker of Slaanesh, Trove of Temptation). The subject names the
+/// affected players (the `CantGainLife` player-population shape); the optional
+/// defender phrase narrows which attacks obey it, read relative to the
+/// carrier's controller.
+#[inline(never)]
+pub(crate) fn parse_player_attack_requirement_static(text: &str) -> Option<StaticDefinition> {
+    let lower = text.to_lowercase();
+    let (_, (players, defended)) = all_consuming((
+        alt((
+            value(
+                ControllerRef::Opponent,
+                tag::<_, _, OracleError<'_>>("each opponent"),
+            ),
+            value(ControllerRef::Opponent, tag("your opponents")),
+        )),
+        preceded(
+            tag(" must attack"),
+            opt(value(
+                crate::types::triggers::AttackTargetFilter::PlayerOrPlaneswalker,
+                tag(" you or a planeswalker you control"),
+            )),
+        ),
+        tag(" with at least one creature each combat if able"),
+        opt(tag(".")),
+        space0,
+    ))
+    .map(|(players, defended, ..)| (players, defended))
+    .parse(lower.as_str())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::MustAttackWithAtLeastOneCreature { defended })
+            .affected(TargetFilter::Typed(
+                TypedFilter::default().controller(players),
+            ))
+            .description(text.to_string()),
+    )
+}
+
+pub(crate) fn is_player_attack_requirement_static_candidate(lower: &str) -> bool {
+    parse_player_attack_requirement_static(lower).is_some()
+}
+
 /// CR 702.3b + CR 611.3a + CR 613: Decompose `"<predicate_1> and can attack
 /// [<segment>] as though <pronoun> didn't have defender[ as long as <cond>]"`
 /// into two independent `StaticDefinition`s sharing the same `affected`.
@@ -3678,6 +3722,54 @@ pub(crate) fn parse_block_shadow_as_though(
 
     Some(
         StaticDefinition::new(StaticMode::CanBlockShadow)
+            .affected(affected)
+            .description(description.to_string()),
+    )
+}
+
+/// CR 509.1b + CR 609.4 + CR 702.9b + CR 702.17b: parse "<subject> can block
+/// <attackers> as though <it|they> had reach" (Dragon Hunter: "This creature
+/// can block Dragons as though it had reach.") into a
+/// `StaticMode::CanBlockAsThoughReach` on `affected`. The attacker class goes
+/// through the shared block-object grammar; `creatures with flying` names every
+/// flier and lowers to `attackers: None`. Declines (graceful fall-through) when
+/// the tail is not exactly the reach permission.
+#[inline(never)]
+pub(crate) fn parse_block_as_though_reach(
+    tp: &TextPair<'_>,
+    description: &str,
+) -> Option<StaticDefinition> {
+    type VE<'a> = OracleError<'a>;
+
+    let (subject_prefix, after_block) =
+        nom_primitives::scan_split_at_phrase(tp.lower, |i| tag::<_, _, VE>("can block ").parse(i))?;
+    let (rest, attackers) = preceded(
+        tag::<_, _, VE>("can block "),
+        alt((
+            value(None, tag("creatures with flying")),
+            map(super::shared::parse_block_object_filter, Some),
+        )),
+    )
+    .parse(after_block)
+    .ok()?;
+    let (rest, _) = (
+        tag::<_, _, VE>(" as though "),
+        alt((tag("it"), tag("they"))),
+        tag(" had reach"),
+        opt(tag(".")),
+        space0,
+    )
+        .parse(rest)
+        .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+
+    let subject_original = tp.original[..subject_prefix.len()].trim();
+    let affected = parse_continuous_subject_filter(subject_original)?;
+
+    Some(
+        StaticDefinition::new(StaticMode::CanBlockAsThoughReach { attackers })
             .affected(affected)
             .description(description.to_string()),
     )

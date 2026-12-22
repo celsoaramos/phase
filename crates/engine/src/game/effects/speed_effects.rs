@@ -176,6 +176,16 @@ pub(crate) fn players_for_filter(
             })
             .map(|player| player.id)
             .collect(),
+        // CR 108.3: the owner of the ability's source.
+        PlayerFilter::SourceOwner => super::object_owner_with_lki(state, source_id)
+            .into_iter()
+            .filter(|owner| {
+                state
+                    .players
+                    .iter()
+                    .any(|player| player.id == *owner && !player.is_eliminated)
+            })
+            .collect(),
         PlayerFilter::OwnersOfCardsExiledBySource => state
             .players
             .iter()
