@@ -188,10 +188,10 @@
   },
   {
    "carta": "Mythweaver Poq",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 4,
-   "motivo": "\"para cada um deles, conjure uma cópia\" sobre o lote de terrenos do gatilho vira uma única cópia; o motor não itera os objetos de um gatilho em lote",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "\"for each of them, conjure a duplicate of it onto the battlefield\" no gatilho em lote lê cada terreno do lote e conjura uma duplicata de cada um (CR 603.2c + CR 707.2) (teste: uma feitiçaria devolve dois terrenos do cemitério e cada um ganha uma duplicata; um terceiro terreno jogado no mesmo turno não é duplicado, porque a habilidade só dispara uma vez por turno).",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Overencumbered",
@@ -1217,8 +1217,8 @@
    "carta": "Tezzeret, Betrayer of Flesh",
    "estado": "bloqueada",
    "grupo": 153,
-   "motivo": "o trecho \"The first activated ability of an artifact you activate each turn costs {2} less to activate\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a redução \"a primeira habilidade ativada de um artefato que você ativa a cada turno custa {2} a menos\" também vale para habilidades de mana (ruling da carta), e o caminho das habilidades de mana não aplica redução de custo: o upstream recusa a linha de propósito até esse caminho cobrar ativações",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Weftwalking",
@@ -1229,10 +1229,10 @@
   },
   {
    "carta": "Storyweave",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 155,
-   "motivo": "o trecho \"The next time one or more enchantment creatures you control enter this turn, each…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"the next time one or more enchantment creatures you control enter this turn, each enters with two additional +1/+1 counters on it\" instala um escudo de entrada de uso único (CR 614.1c + CR 614.12) (teste: duas criaturas-encantamento que entram juntas ganham dois marcadores cada e a seguinte nenhum; uma criatura que não é encantamento não gasta o escudo; controle: o primeiro modo não instala escudo)",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Rescue from the Underworld",
@@ -1364,8 +1364,8 @@
    "carta": "Inquisitor Eisenhorn",
    "estado": "bloqueada",
    "grupo": 174,
-   "motivo": "o trecho \"You may reveal the first card you draw each turn as you draw it\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a revelação opcional \"You may reveal the first card you draw each turn as you draw it\" precisa de uma pergunta no meio da compra (como a oferta de milagre) e de gatilhos que só disparam se a carta foi de fato revelada; hoje só a forma obrigatória (Primitive Etchings) é modelada",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Priority Boarding",
@@ -2307,10 +2307,10 @@
   },
   {
    "carta": "Matoc, Lavamancer",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 309,
-   "motivo": "o trecho \"if at least one permanent or player was dealt exactly 2 of that damage, exile the top…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"if at least one permanent or player was dealt exactly 2 of that damage\" vira um limite sobre a parte de cada fonte no evento de dano (CR 603.4 + CR 120.4b) (teste: 2 de dano a várias criaturas e ao oponente exila uma carta; controle: 3 de dano não exila nada)",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Bloatfly Swarm",
@@ -3042,10 +3042,10 @@
   },
   {
    "carta": "Matopi Golem",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 432,
-   "motivo": "não existe gatilho para 'when it regenerates this way': a regeneração não publica um evento que um efeito posterior possa ler para colocar o marcador -1/-1.",
-   "branch": "card/mf-cobertura-20261219-cel8"
+   "motivo": "\"When it regenerates this way, put a -1/-1 counter on it\" vira o efeito extra do escudo de regeneração, inclusive quando a destruição vem de dano letal (ação baseada em estado) (CR 701.19a + CR 704.5g) (teste: dois escudos e duas destruições dão dois marcadores -1/-1; 3 de dano letal regenera e dá um marcador; controle: sem escudo o Golem morre)",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Uvilda, Dean of Perfection",
@@ -3149,8 +3149,8 @@
    "carta": "Skophos Maze-Warden",
    "estado": "bloqueada",
    "grupo": 448,
-   "motivo": "o gatilho \"Whenever another creature becomes the target of an ability of a land y\" não é reconhecido pelo parser.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o gatilho só vale para habilidades de um terreno seu chamado Labyrinth of Skophos; o filtro de habilidade na pilha não tem filtro do objeto de origem, e o upstream recusa a linha de propósito para não disparar com qualquer habilidade",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Neerdiv, Devious Diver",
@@ -4873,9 +4873,10 @@
   },
   {
    "carta": "The Red Terror",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 258,
-   "motivo": "\"Whenever a red source you control deals damage to one or more permanents and/or players\": precisa de um gatilho por fonte por evento de dano (todos os recebedores juntos); o DamageDone dispara por recebedor — com dano dividido daria marcadores a mais"
+   "motivo": "\"deals damage to one or more permanents and/or players\" dispara uma vez por fonte em cada evento de dano (CR 120.4b + CR 603.2c) (teste: uma feitiçaria vermelha que causa dano a duas criaturas e ao oponente dá um marcador, e dois atacantes vermelhos dão mais dois; controle: a mesma feitiçaria verde não dá nenhum)",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Mikey & Don, Party Planners",
@@ -6316,9 +6317,10 @@
   },
   {
    "carta": "Jace, Mirror Mage",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 317,
-   "motivo": "\"Draw a card and reveal it. Remove a number of loyalty counters equal to that card's mana value\": o Draw não publica a carta comprada, então \"that card\" fica sem referência (medido: o valor de mana lê 0 e \"reveal it\" revela a carta seguinte do grimório). Falta o Draw publicar as cartas compradas para a cadeia; a forma \"remove a number of … equal to\" em si é fácil."
+   "motivo": "em \"Draw a card and reveal it\", o \"reveal it\" revela a carta comprada (não o novo topo do grimório) e \"Remove a number of loyalty counters equal to that card's mana value from Jace\" tira de Jace o valor de mana dela (CR 701.20a + CR 122.1) (teste: com um card de valor 2 no topo e um de valor 4 embaixo, Jace vai de 5 para 3 de lealdade; controle: comprando um card de valor 0, a lealdade fica em 5)",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Void Stalker",
@@ -6460,15 +6462,17 @@
   },
   {
    "carta": "Fortune, Loyal Steed",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 7,
-   "motivo": "mesmo defeito do retorno atrasado de conjunto rastreado (structural:tracked_set_return_after_battlefield_exit): \"return those cards\" varre o campo em vez do exílio."
+   "motivo": "no gatilho atrasado, \"exile it and up to one creature that saddled it this turn\" junta Fortune e o montador escolhido num só conjunto, e \"return those cards\" devolve o conjunto inteiro, do exílio (CR 603.7a + CR 608.2c) (teste: Fortune selada por um montador ataca; no fim do combate os dois são exilados e voltam ao campo; sem montador escolhido, só Fortune pisca e volta).",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Conqueror's Galleon",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 7,
-   "motivo": "o retorno atrasado (\"then return it … transformed\") é um ChangeZone singular sobre o conjunto rastreado e varre o campo, não o exílio; o ChangeZoneAll que acertaria a zona não carrega enter_transformed."
+   "motivo": "o retorno \"then return it … transformed\" lê o conjunto que o exílio do mesmo gatilho atrasado publicou (CR 603.7a + CR 608.2c), então a cobertura deixa de marcá-lo como conjunto perdido; a carta já jogava certo (teste: conquerors_galleon_returns_transformed_after_end_of_combat_exile, o Galeão ataca, é exilado no fim do combate e volta transformado; controle: um gatilho atrasado que só devolve um conjunto anterior continua marcado).",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Blood Lust",
@@ -7085,10 +7089,10 @@
   },
   {
    "carta": "Debt of Loyalty",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 5,
-   "motivo": "o ganho de controle não espera a regeneração: \"if it regenerates this way\" precisa ligar o escudo de regeneração ao efeito de controle",
-   "branch": "card/mf-cobertura-20261215-04"
+   "motivo": "\"You gain control of that creature if it regenerates this way\" vira o efeito extra do escudo de regeneração e só acontece quando o escudo regenera a criatura, sob o controle de quem conjurou (CR 701.19a + CR 614.1a) (teste: Debt of Loyalty na criatura do oponente e depois \"destrua a criatura alvo\": ela fica virada e passa ao seu controle; controle: sem destruição, o controle não muda)",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Hellkite Hatchling",
@@ -8677,8 +8681,9 @@
   },
   {
    "carta": "Captain Eberhart",
-   "estado": "bloqueada",
-   "motivo": "precisa de peça de motor: filtro por carta 'comprada neste turno' (por você / por um oponente); hoje as duas reduções de custo valem para qualquer mágica."
+   "estado": "corrigida",
+   "motivo": "a carta comprada no turno leva essa marca da mão até a pilha, e \"spells cast from among cards you drew / your opponents drew this turn\" vira filtro de mágica comprada pelo dono (CR 121.1 + CR 601.2f) (teste: a instantânea comprada custa {1} a menos para você e {1} a mais para o oponente; controle: a cópia que já estava na mão mantém o custo)",
+   "branch": "card/mf-cobertura-20261222-cel27"
   },
   {
    "carta": "Chandra's Flame Wave",
