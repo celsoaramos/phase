@@ -1611,6 +1611,26 @@ pub fn resolve_granted_protection(
             .into_iter()
             .map(ProtectionTarget::Color)
             .collect(),
+        // CR 702.16a + CR 607.2d: a quality that names the GRANTING source's
+        // choice ("creatures of the chosen type" — Riders of Gavony; "each mana
+        // value other than the chosen number" — Haktos the Unscarred) becomes
+        // concrete when the grant is applied; no choice, no protection.
+        ProtectionTarget::Filter(crate::types::ability::TargetFilter::Typed(typed))
+            if typed
+                .properties
+                .iter()
+                .any(is_grant_resolved_protection_prop) =>
+        {
+            state
+                .objects
+                .get(&source_id)
+                .and_then(|source| resolve_grant_relative_protection(typed, source))
+                .map(|typed| {
+                    ProtectionTarget::Filter(crate::types::ability::TargetFilter::Typed(typed))
+                })
+                .into_iter()
+                .collect()
+        }
         // "The chosen player" and "the chosen card name" stay unresolved: they
         // are read off the protected permanent's own persisted choice, not the
         // granting source.
@@ -1625,6 +1645,55 @@ pub fn resolve_granted_protection(
         | ProtectionTarget::FromPlayer(_)
         | ProtectionTarget::RingBearers => vec![quality.clone()],
     }
+}
+
+/// CR 607.2d: a protection-filter part that reads the granting source's choice
+/// rather than the protection source's characteristics.
+fn is_grant_resolved_protection_prop(prop: &crate::types::ability::FilterProp) -> bool {
+    use crate::types::ability::{FilterProp, QuantityExpr, QuantityRef};
+    matches!(
+        prop,
+        FilterProp::IsChosenCreatureType
+            | FilterProp::Cmc {
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::ChosenNumber
+                },
+                ..
+            }
+    )
+}
+
+/// CR 607.2d + CR 702.16a: substitute the granting `source`'s choices into a
+/// protection filter — the chosen creature type becomes a subtype, the chosen
+/// number a fixed mana-value threshold. `None` when a needed choice is absent.
+fn resolve_grant_relative_protection(
+    typed: &crate::types::ability::TypedFilter,
+    source: &GameObject,
+) -> Option<crate::types::ability::TypedFilter> {
+    use crate::types::ability::{FilterProp, QuantityExpr, QuantityRef, TypeFilter};
+    let mut resolved = typed.clone();
+    resolved.properties.clear();
+    for prop in &typed.properties {
+        match prop {
+            FilterProp::IsChosenCreatureType => resolved.type_filters.push(TypeFilter::Subtype(
+                source.chosen_creature_type()?.to_string(),
+            )),
+            FilterProp::Cmc {
+                comparator,
+                value:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::ChosenNumber,
+                    },
+            } => resolved.properties.push(FilterProp::Cmc {
+                comparator: *comparator,
+                value: QuantityExpr::Fixed {
+                    value: i32::try_from(source.chosen_number()?).ok()?,
+                },
+            }),
+            other => resolved.properties.push(other.clone()),
+        }
+    }
+    Some(resolved)
 }
 
 pub fn source_matches_card_type(source: &GameObject, type_name: &str) -> bool {

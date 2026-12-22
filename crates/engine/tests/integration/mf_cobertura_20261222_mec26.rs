@@ -16,6 +16,10 @@
 //! - **Devoted Caretaker** / **Emrakul, the Aeons Torn**: proteção contra
 //!   mágicas ("instant spells", "spells that are one or more colors"): a fonte
 //!   tem de estar na pilha (CR 112.1, CR 702.16a).
+//! - **Riders of Gavony**: "protection from creatures of the chosen type" lê o
+//!   tipo escolhido pela fonte da concessão (CR 607.2d, CR 702.16a).
+//! - **Haktos the Unscarred**: "protection from each mana value other than the
+//!   chosen number" (CR 607.2d, CR 702.16i, CR 202.3).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -416,8 +420,11 @@ fn offered_targets(
         let next = match &st.waiting_for {
             WaitingFor::Priority { .. } if st.stack.is_empty() => return offered,
             WaitingFor::Priority { .. } => {
+                // Uma mágica sem alvo (a criatura) não tem habilidade a ler.
                 if offered.is_empty() {
-                    offered = st.stack[0].ability().expect("habilidade").targets.clone();
+                    if let Some(ability) = st.stack[0].ability() {
+                        offered = ability.targets.clone();
+                    }
                 }
                 GameAction::PassPriority
             }
@@ -571,4 +578,161 @@ fn emrakul_ignores_colored_spells_but_not_colorless_ones() {
     let action = cast(&runner, colorless_bolt);
     let offered = offered_targets(&mut runner, action, TargetRef::Player(P1));
     assert!(offered.contains(&TargetRef::Object(emrakul)), "{offered:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Riders of Gavony: "As this creature enters, choose a creature type. Human
+// creatures you control have protection from creatures of the chosen type."
+// (CR 607.2d + CR 702.16a). O tipo escolhido pela fonte da concessão vira um
+// subtipo concreto.
+// ---------------------------------------------------------------------------
+
+const RIDERS_OF_GAVONY: &str = "Vigilance\nAs this creature enters, choose a creature type.\nHuman creatures you control have protection from creatures of the chosen type.";
+
+/// P0 conjura Riders escolhendo "Goblin"; P0 tem um Humano e um Elfo; P1 tem
+/// um Goblin e um Ogro.
+fn riders_board() -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island"; 4]);
+    s.with_library_top(P1, &["Island"; 4]);
+    let riders = {
+        let mut b =
+            s.add_creature_to_hand_from_oracle(P0, "Riders of Gavony", 3, 3, RIDERS_OF_GAVONY);
+        b.with_subtypes(vec!["Human", "Knight"]);
+        b.id()
+    };
+    let human = {
+        let mut b = s.add_creature(P0, "Test Human", 2, 2);
+        b.with_subtypes(vec!["Human"]);
+        b.id()
+    };
+    let elf = {
+        let mut b = s.add_creature(P0, "Test Elf", 2, 2);
+        b.with_subtypes(vec!["Elf"]);
+        b.id()
+    };
+    let goblin = {
+        let mut b = s.add_creature(P1, "Test Goblin", 2, 2);
+        b.with_subtypes(vec!["Goblin"]);
+        b.id()
+    };
+    let ogre = {
+        let mut b = s.add_creature(P1, "Test Ogre", 3, 3);
+        b.with_subtypes(vec!["Ogre"]);
+        b.id()
+    };
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&riders].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: riders,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("conjura Riders");
+    for _ in 0..20 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::NamedChoice { .. } => GameAction::ChooseOption {
+                choice: "Goblin".to_string(),
+            },
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert_eq!(
+        runner.state().objects[&riders].zone,
+        engine::types::zones::Zone::Battlefield
+    );
+    (runner, human, elf, goblin, ogre)
+}
+
+#[test]
+fn riders_of_gavony_protects_humans_from_the_chosen_type() {
+    use engine::game::combat::can_block_pair;
+    let (runner, human, _elf, goblin, ogre) = riders_board();
+    let state = runner.state();
+    // CR 702.16f: o Humano protegido não pode ser bloqueado pelo Goblin.
+    assert!(!can_block_pair(state, goblin, human));
+    // O Ogro não é do tipo escolhido.
+    assert!(can_block_pair(state, ogre, human));
+}
+
+/// Controle: o Elfo não é Humano e não recebe a proteção.
+#[test]
+fn riders_of_gavony_leaves_non_humans_unprotected() {
+    use engine::game::combat::can_block_pair;
+    let (runner, _human, elf, goblin, _ogre) = riders_board();
+    assert!(can_block_pair(runner.state(), goblin, elf));
+}
+
+// ---------------------------------------------------------------------------
+// Haktos the Unscarred: "As Haktos enters, choose 2, 3, or 4 at random. Haktos
+// has protection from each mana value other than the chosen number."
+// (CR 607.2d + CR 702.16i + CR 202.3).
+// ---------------------------------------------------------------------------
+
+const HAKTOS: &str = "Haktos attacks each combat if able.\nAs Haktos enters, choose 2, 3, or 4 at random.\nHaktos has protection from each mana value other than the chosen number.";
+
+/// Bolt com custo genérico `mv` (valor de mana `mv`).
+fn generic_bolt(s: &mut GameScenario, mv: u32) -> ObjectId {
+    let mut b = s.add_spell_to_hand_from_oracle(P0, "Lightning Bolt", true, BOLT);
+    b.with_mana_cost(engine::types::mana::ManaCost::Cost {
+        shards: vec![],
+        generic: mv,
+    });
+    b.id()
+}
+
+#[test]
+fn haktos_is_targetable_only_by_its_chosen_mana_value() {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island"; 4]);
+    s.with_library_top(P1, &["Island"; 4]);
+    let haktos = s
+        .add_creature_to_hand_from_oracle(P1, "Haktos the Unscarred", 6, 1, HAKTOS)
+        .id();
+    let bolts: Vec<(u32, ObjectId)> = (1..=4).map(|mv| (mv, generic_bolt(&mut s, mv))).collect();
+    s.with_mana_pool(P0, colorless(10));
+    let mut runner = s.build();
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    let card_id = runner.state().objects[&haktos].card_id;
+    let offered = offered_targets(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: haktos,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+        TargetRef::Player(P0),
+    );
+    assert!(offered.is_empty());
+    let chosen = runner.state().objects[&haktos]
+        .chosen_number()
+        .expect("Haktos escolheu um número ao entrar");
+    assert!((2..=4).contains(&chosen), "{chosen}");
+
+    // P0 recebe a prioridade para conjurar no turno de P1.
+    runner.state_mut().priority_player = P0;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P0 };
+    for (mv, bolt) in bolts {
+        let action = cast(&runner, bolt);
+        let offered = offered_targets(&mut runner, action, TargetRef::Player(P1));
+        assert_eq!(
+            offered.contains(&TargetRef::Object(haktos)),
+            mv == chosen,
+            "MV {mv} com número escolhido {chosen}: {offered:?}"
+        );
+        runner.state_mut().priority_player = P0;
+        runner.state_mut().waiting_for = WaitingFor::Priority { player: P0 };
+    }
 }

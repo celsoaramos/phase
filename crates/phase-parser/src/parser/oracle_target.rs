@@ -3276,6 +3276,9 @@ pub(crate) fn lower_protection_card_type(raw: &str) -> Option<ProtectionTarget> 
     if protection_card_type_is_satisfiable(raw) {
         return None;
     }
+    if let Some(lowered) = lower_chosen_number_mana_value_protection(raw) {
+        return Some(lowered);
+    }
     // CR 205.4a: a bare supertype ("snow") has no noun for the grammar to head.
     if let Ok((rest, supertype)) = parse_supertype_word(raw) {
         if rest.is_empty() {
@@ -3297,8 +3300,47 @@ pub(crate) fn lower_protection_card_type(raw: &str) -> Option<ProtectionTarget> 
     if protection_quality_is_hidden_zone_fragile(&typed) {
         return None;
     }
-    (typed.protection_source_read() == ProtectionSourceRead::SourceIntrinsic)
+    grant_resolved_protection_filter(typed)
+}
+
+/// CR 702.16a + CR 607.2d: a typed protection quality whose parts are read
+/// from the source, except the parts that name the GRANTING source's choice
+/// ("of the chosen type", "the chosen number"), which
+/// `resolve_granted_protection` substitutes when the grant is applied.
+fn grant_resolved_protection_filter(typed: TypedFilter) -> Option<ProtectionTarget> {
+    let mut intrinsic = typed.clone();
+    intrinsic.properties.retain(|prop| {
+        !matches!(
+            prop,
+            FilterProp::IsChosenCreatureType
+                | FilterProp::Cmc {
+                    value: QuantityExpr::Ref {
+                        qty: QuantityRef::ChosenNumber
+                    },
+                    ..
+                }
+        )
+    });
+    (intrinsic.protection_source_read() == ProtectionSourceRead::SourceIntrinsic)
         .then_some(ProtectionTarget::Filter(TargetFilter::Typed(typed)))
+}
+
+/// CR 702.16i + CR 202.3: "each mana value other than the chosen number"
+/// (Haktos the Unscarred) is one protection per other mana value, i.e. from
+/// every source whose mana value is not the granting source's chosen number.
+fn lower_chosen_number_mana_value_protection(raw: &str) -> Option<ProtectionTarget> {
+    let lower = raw.to_ascii_lowercase();
+    all_consuming(tag::<_, _, OracleError<'_>>(
+        "each mana value other than the chosen number",
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    grant_resolved_protection_filter(TypedFilter::default().properties(vec![FilterProp::Cmc {
+        comparator: Comparator::NE,
+        value: QuantityExpr::Ref {
+            qty: QuantityRef::ChosenNumber,
+        },
+    }]))
 }
 
 /// CR 702.16a + CR 112.1: a spell-scoped protection quality — "[<type phrase>]
@@ -32463,6 +32505,25 @@ mod protection_quality_tests {
             ]
         );
 
+        // CR 607.2d: the granting source's chosen creature type rides as
+        // `IsChosenCreatureType`, resolved when the grant is applied.
+        let chosen = lowered("creatures of the chosen type");
+        assert_eq!(chosen.type_filters, vec![TypeFilter::Creature]);
+        assert_eq!(chosen.properties, vec![FilterProp::IsChosenCreatureType]);
+
+        // CR 702.16i: one protection per other mana value, against the
+        // granting source's chosen number.
+        let haktos = lowered("each mana value other than the chosen number");
+        assert_eq!(
+            haktos.properties,
+            vec![FilterProp::Cmc {
+                comparator: Comparator::NE,
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::ChosenNumber,
+                },
+            }]
+        );
+
         let noncreature = lowered("noncreature spells");
         assert_eq!(
             noncreature.type_filters,
@@ -32485,8 +32546,6 @@ mod protection_quality_tests {
             "legendary creatures",
             // the grammar keeps the plural in a negated subtype
             "non-squirrels",
-            // reads the granting source's choice
-            "creatures of the chosen type",
             // Fork: "creatures your opponents control" (Crypsis) is read against
             // the bearer, the same relation `ProtectionTarget::FromPlayer` uses
             // — see `opponent_controlled_quality_is_a_bearer_relative_filter`.
