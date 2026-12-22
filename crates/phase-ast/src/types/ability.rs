@@ -14906,7 +14906,8 @@ fn cast_mana_object_scope_is_selected_dependent(scope: &CastManaObjectScope) -> 
         CastManaObjectScope::AbilityTarget | CastManaObjectScope::ResolvingActivation => true,
         CastManaObjectScope::SelfObject
         | CastManaObjectScope::TriggeringSpell
-        | CastManaObjectScope::TriggeringActivation => false,
+        | CastManaObjectScope::TriggeringActivation
+        | CastManaObjectScope::CastingSpell => false,
     }
 }
 
@@ -15550,6 +15551,12 @@ pub enum CastManaObjectScope {
     /// more mana to activate it" (Dynaheir, Invoker Adept). The payment record
     /// rides on that activation's stack object.
     TriggeringActivation,
+    /// CR 601.2f: the spell whose cost is being determined — "it" in a cost
+    /// modifier whose subject names that spell (Myth Unbound: "Your commander
+    /// costs {1} less to cast for each time it's been cast from the command
+    /// zone this game"). Only cost determination carries that spell; any other
+    /// reader finds nothing.
+    CastingSpell,
 }
 
 /// CR 106.3 + CR 601.2h: What to measure about mana spent to cast a spell.

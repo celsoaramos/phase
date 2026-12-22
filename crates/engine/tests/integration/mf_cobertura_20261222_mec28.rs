@@ -4,6 +4,11 @@
 //!   that player may draw an additional card. If they do, spells they cast
 //!   this turn cost {2} more to cast." O aumento vale para as mágicas do
 //!   jogador da etapa, pelo turno (CR 601.2f, CR 608.2c, CR 611.2a).
+//! - **Myth Unbound**: "Your commander costs {1} less to cast for each time
+//!   it's been cast from the command zone this game" conta só as conjurações
+//!   daquele comandante (CR 601.2f, CR 903.8), e "Whenever your commander is
+//!   put into the command zone from anywhere, draw a card" dispara na volta
+//!   para a zona de comando (CR 903.9a, CR 603.2).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -99,4 +104,128 @@ fn academy_loremaster_no_tax_when_the_draw_is_declined() {
     let (mut runner, spark, lands) = loremaster_board(false);
     cast(&mut runner, spark);
     assert_eq!(tapped(&runner, &lands), 1, "pagou só {{R}}");
+}
+
+const MYTH_UNBOUND: &str = "Your commander costs {1} less to cast for each time it's been cast from the command zone this game.\nWhenever your commander is put into the command zone from anywhere, draw a card.";
+
+/// P0 tem Myth Unbound, sete Florestas e dois comandantes {3} na zona de
+/// comando; o primeiro já foi conjurado de lá duas vezes. Conjura `which`
+/// (0 = o já conjurado, 1 = o novo) e devolve quantas Florestas virou.
+fn myth_unbound_lands_for(which: usize) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1] {
+        s.with_library_top(p, &["Island"; 5]);
+    }
+    s.add_enchantment_from_oracle(P0, "Myth Unbound", MYTH_UNBOUND);
+    let lands: Vec<ObjectId> = (0..7)
+        .map(|_| s.add_basic_land(P0, ManaColor::Green))
+        .collect();
+    let commanders: Vec<ObjectId> = ["Veteran Warden", "Fresh Warden"]
+        .into_iter()
+        .map(|name| {
+            let id = {
+                let mut card = s.add_creature_to_hand(P0, name, 3, 3);
+                card.with_mana_cost(ManaCost::Cost {
+                    shards: vec![],
+                    generic: 3,
+                });
+                card.id()
+            };
+            s.with_commander(id);
+            id
+        })
+        .collect();
+    let mut runner = s.build();
+    runner.state_mut().format_config.command_zone = true;
+    runner
+        .state_mut()
+        .commander_cast_count
+        .insert(commanders[0], 2);
+    cast(&mut runner, commanders[which]);
+    assert!(
+        !matches!(
+            runner.state().objects[&commanders[which]].zone,
+            engine::types::zones::Zone::Command
+        ),
+        "o comandante foi conjurado"
+    );
+    tapped(&runner, &lands)
+}
+
+/// Já conjurado duas vezes: {3} + taxa {4} − {2} = 5 manas.
+#[test]
+fn myth_unbound_discounts_each_previous_command_zone_cast() {
+    assert_eq!(myth_unbound_lands_for(0), 5);
+}
+
+/// Controle: o outro comandante nunca saiu da zona de comando; as conjurações
+/// do primeiro não o barateiam (custa {3}).
+#[test]
+fn myth_unbound_counts_only_that_commanders_casts() {
+    assert_eq!(myth_unbound_lands_for(1), 3);
+}
+
+/// O comandante de P0 em campo é destruído; P0 responde à escolha de zona de
+/// comando com `to_command` e devolve quantas cartas a mão ganhou.
+fn myth_unbound_cards_drawn(to_command: bool) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1] {
+        s.with_library_top(p, &["Island"; 5]);
+    }
+    s.add_enchantment_from_oracle(P0, "Myth Unbound", MYTH_UNBOUND);
+    let commander = s.add_creature(P0, "Veteran Warden", 3, 3).commander().id();
+    let removal = {
+        let mut card = s.add_spell_to_hand(P0, "Clean Cut", false);
+        card.from_oracle_text("Destroy target creature.")
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: 0,
+            });
+        card.id()
+    };
+    let mut runner = s.build();
+    runner.state_mut().format_config.command_zone = true;
+    let card_id = runner.state().objects[&removal].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: removal,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("conjura");
+    let hand_before = runner.state().players[0].hand.len();
+    let mut answered = false;
+    for _ in 0..20 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(commander)),
+            },
+            WaitingFor::CommanderZoneChoice { .. } => {
+                answered = true;
+                GameAction::DecideOptionalEffect { accept: to_command }
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() && answered => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("avança");
+    }
+    assert!(answered, "a escolha da zona de comando foi oferecida");
+    runner.state().players[0].hand.len() - hand_before
+}
+
+/// O comandante volta para a zona de comando: Myth Unbound compra uma carta.
+#[test]
+fn myth_unbound_draws_when_commander_returns_to_command_zone() {
+    assert_eq!(myth_unbound_cards_drawn(true), 1);
+}
+
+/// Controle: P0 deixa o comandante no cemitério; nada dispara.
+#[test]
+fn myth_unbound_no_draw_when_commander_stays_in_graveyard() {
+    assert_eq!(myth_unbound_cards_drawn(false), 0);
 }
