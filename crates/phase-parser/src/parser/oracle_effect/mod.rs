@@ -1910,6 +1910,62 @@ fn admitted_population_producer(clauses: &[ClauseIr]) -> Option<AdmittedPopulati
     None
 }
 
+/// CR 115.1a + CR 601.2c + CR 707.2: "For each of those <noun>, create a token
+/// that's a copy of that <noun>" directly after a "Choose <N> target <noun>"
+/// head (Hate Mirage). The chosen targets are the population, and the
+/// `CopyTokenOf` resolver already creates one copy of each chosen target of its
+/// `ParentTarget` source (the same reading as Twinflame's "for each of them"),
+/// so the prefix is a rhetorical distributor: it is peeled and the body kept.
+/// Only a copy body is claimed. Any other body over chosen targets ("its
+/// controller may pay {1} or {2}" — Winter's Chill) needs a per-target
+/// iteration the resolver does not perform and keeps its prior parse, as does
+/// a noun the target filter does not restate.
+#[inline(never)]
+fn strip_for_each_chosen_target_copy_prefix(
+    text: &str,
+    clauses: &[ClauseIr],
+    ctx: &ParseContext,
+) -> Option<String> {
+    let (anaphor, body) = lower::strip_for_each_population_prefix(text)?;
+    let head = clauses.last()?;
+    if !matches!(head.disposition, ClauseDisposition::Emit { .. })
+        || (head.multi_target.is_none() && head.parsed.multi_target.is_none())
+    {
+        return None;
+    }
+    let Effect::TargetOnly {
+        target: TargetFilter::Typed(typed),
+    } = &head.parsed.effect
+    else {
+        return None;
+    };
+    let restated = match &anaphor {
+        nom_quantity::PopulationAnaphor::Pronoun => true,
+        nom_quantity::PopulationAnaphor::Restated(TypeFilter::Subtype(subtype)) => {
+            typed.get_subtype() == Some(subtype.as_str())
+        }
+        // non-dispatch: membership in the typed filter's Vec<TypeFilter>
+        nom_quantity::PopulationAnaphor::Restated(type_filter) => {
+            typed.type_filters.contains(type_filter)
+        }
+        nom_quantity::PopulationAnaphor::Tokens => false,
+    };
+    if !restated {
+        return None;
+    }
+    let body_lower = body.to_lowercase();
+    let mut body_ctx = ctx.clone_throwaway();
+    matches!(
+        token::try_parse_token(&body_lower, &body, &mut body_ctx),
+        Some(Effect::CopyTokenOf {
+            target: TargetFilter::ParentTarget | TargetFilter::TriggeringSource,
+            source_filter: None,
+            ..
+        })
+    )
+    .then_some(body)
+}
+
 /// Classify one emitted clause for [`admitted_population_producer`].
 /// `patches` are the later continuations that patch this clause's definition
 /// (latest first); `intrinsic` is the clause's own self-patch. Fail-closed.
@@ -62644,6 +62700,10 @@ fn parse_effect_chain_ir_body(
             // copy clause reaches `CopyTokenOf` instead of an `Unimplemented` "for"
             // fallback (#5966).
             (None, stripped, None, None, None)
+        } else if let Some(body) =
+            strip_for_each_chosen_target_copy_prefix(&text, builder.clauses(), ctx)
+        {
+            (None, body, None, None, None)
         } else if let Some((producer, body)) = lower::strip_for_each_population_prefix(&text)
             // CR 608.2c: each iteration binds ONE member; a plural object
             // anaphor in the body names a set, not that member, so the clause is

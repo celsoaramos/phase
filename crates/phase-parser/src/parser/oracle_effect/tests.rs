@@ -124417,3 +124417,48 @@ fn delayed_death_of_a_creature_dealt_damage_by_that_creature_binds_the_target() 
         effect.effect
     );
 }
+
+#[test]
+fn for_each_of_those_chosen_targets_copy_reads_as_one_copy_per_target() {
+    // CR 115.1a + CR 707.2: Hate Mirage — "those creatures" restates the
+    // chosen targets, so the copy body reads each chosen target.
+    let def = parse_effect_chain(
+        "Choose up to two target creatures you don't control. For each of those creatures, create a token that's a copy of that creature. Those tokens gain haste.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::TargetOnly { .. }),
+        "{def:#?}"
+    );
+    let copy = def.sub_ability.as_deref().expect("copy clause");
+    assert!(
+        matches!(
+            &*copy.effect,
+            Effect::CopyTokenOf {
+                target: TargetFilter::ParentTarget,
+                source_filter: None,
+                ..
+            }
+        ),
+        "{def:#?}"
+    );
+    assert!(copy.repeat_for.is_none(), "{def:#?}");
+}
+
+#[test]
+fn for_each_of_those_chosen_targets_keeps_a_non_copy_body_unclaimed() {
+    // A body the copy resolver does not iterate per target stays a gap
+    // (Winter's Chill), and so does a noun the target filter does not restate.
+    for text in [
+        "Choose two target attacking creatures. For each of those creatures, its controller may pay {1} or {2}.",
+        "Choose up to two target creatures you don't control. For each of those artifacts, create a token that's a copy of that artifact.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let body = def.sub_ability.as_deref().expect("second clause");
+        assert!(
+            !matches!(&*body.effect, Effect::CopyTokenOf { .. })
+                || body.repeat_for.is_some(),
+            "{text}: {def:#?}"
+        );
+    }
+}

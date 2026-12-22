@@ -11225,7 +11225,7 @@ fn flywheel_racer_mana(crewed: bool) -> (bool, usize) {
             runner.state().objects[&racer]
                 .card_types
                 .core_types
-                .contains(&engine::types::card_type::CoreType::Creature),
+                .contains(&engine::types::CoreType::Creature),
             "tripulado, o Vehicle é uma criatura"
         );
     }
@@ -16735,4 +16735,100 @@ fn invoke_despair_repeats_the_process_for_each_permanent_type() {
 #[test]
 fn invoke_despair_with_every_type_only_sacrifices() {
     assert_eq!(invoke_despair(true), (20, 0, 0));
+}
+
+const HATE_MIRAGE: &str = "Choose up to two target creatures you don't control. For each of those creatures, create a token that's a copy of that creature. Those tokens gain haste. Exile them at the beginning of the next end step.";
+
+/// P0 casts Hate Mirage at `targets` of P1's two creatures (a 2/2 and a 3/3).
+/// Returns (P0's hasty copies after resolution, P0's creatures left after the
+/// end step, P1's creatures left after the end step).
+fn hate_mirage(targets: usize) -> (usize, usize, usize) {
+    use engine::types::ability::TargetRef;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let ogre = s.add_creature(P1, "Ogro", 3, 3).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Hate Mirage", false, HATE_MIRAGE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    let chosen: Vec<TargetRef> = [bear, ogre]
+        .into_iter()
+        .take(targets)
+        .map(TargetRef::Object)
+        .collect();
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: chosen.clone(),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let creatures_of = |runner: &GameRunner, player: PlayerId| -> Vec<ObjectId> {
+        let st = runner.state();
+        st.battlefield
+            .iter()
+            .copied()
+            .filter(|id| {
+                let o = &st.objects[id];
+                o.controller == player
+                    && o.card_types
+                        .core_types
+                        .contains(&engine::types::CoreType::Creature)
+            })
+            .collect()
+    };
+    let hasty = creatures_of(&runner, P0)
+        .iter()
+        .filter(|id| runner.state().objects[*id].has_keyword(&Keyword::Haste))
+        .count();
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.phase == Phase::End && st.stack.is_empty() && st.delayed_triggers.is_empty() {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueios");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let a = engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(a).expect("ação aceita");
+            }
+        }
+    }
+    (
+        hasty,
+        creatures_of(&runner, P0).len(),
+        creatures_of(&runner, P1).len(),
+    )
+}
+
+/// CR 707.2 + CR 603.7: one hasty copy per chosen creature; the delayed
+/// trigger exiles the two copies, never P1's originals.
+#[test]
+fn hate_mirage_copies_each_chosen_creature_until_end_step() {
+    assert_eq!(hate_mirage(2), (2, 0, 2));
+}
+
+/// Controle: one chosen creature makes one copy.
+#[test]
+fn hate_mirage_with_one_target_copies_only_that_creature() {
+    assert_eq!(hate_mirage(1), (1, 0, 2));
 }
