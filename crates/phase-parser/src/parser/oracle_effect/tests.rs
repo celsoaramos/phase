@@ -78186,6 +78186,57 @@ fn slimefoot_reanimate_self_and_up_to_one_creature_shape() {
     );
 }
 
+/// CR 608.2c + CR 400.7j (SHAPE): the anaphoric pair "Return that card and the
+/// sacrificed card to the battlefield under your control at the beginning of
+/// your next upkeep" (Rescue from the Underworld) — the first conjunct is the
+/// card an earlier instruction chose (`ParentTarget`), the second the card the
+/// additional cost sacrificed (`CostPaidObject`), and both go to the
+/// battlefield from the delayed trigger. Without the anaphoric first conjunct
+/// the second stayed an `Unimplemented` "the sacrificed card".
+#[test]
+fn rescue_from_the_underworld_returns_that_card_and_the_sacrificed_card() {
+    let parsed = parse_oracle_text(
+        "As an additional cost to cast this spell, sacrifice a creature.\n\
+         Choose target creature card in your graveyard. Return that card and the sacrificed card to the battlefield under your control at the beginning of your next upkeep. Exile Rescue from the Underworld.",
+        "Rescue from the Underworld",
+        &[],
+        &["Instant".to_string()],
+        &[],
+    );
+    let spell = &parsed.abilities[0];
+    assert!(
+        !reanimate_subtree_has_unimplemented(spell),
+        "no Unimplemented node: {spell:#?}"
+    );
+    let mut returned = Vec::new();
+    let mut node = spell.sub_ability.as_deref();
+    while let Some(def) = node {
+        if let Effect::CreateDelayedTrigger { effect, .. } = &*def.effect {
+            let mut inner = Some(effect.as_ref());
+            while let Some(body) = inner {
+                if let Effect::ChangeZone {
+                    destination: Zone::Battlefield,
+                    target,
+                    ..
+                } = &*body.effect
+                {
+                    returned.push(target.clone());
+                }
+                inner = body.sub_ability.as_deref();
+            }
+        }
+        node = def.sub_ability.as_deref();
+    }
+    assert!(
+        returned.contains(&TargetFilter::ParentTarget),
+        "the chosen card returns, got {returned:?}"
+    );
+    assert!(
+        returned.contains(&TargetFilter::CostPaidObject),
+        "the sacrificed card returns, got {returned:?}"
+    );
+}
+
 fn type_filter_tree_contains(filter: &TypeFilter, needle: &TypeFilter) -> bool {
     match filter {
         TypeFilter::AnyOf(filters) => filters

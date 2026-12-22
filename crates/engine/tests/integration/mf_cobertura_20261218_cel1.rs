@@ -18752,3 +18752,68 @@ fn hazezon_tamar_leaving_exiles_all_sand_warriors() {
         "as fichas foram para o exílio"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Rescue from the Underworld
+// ---------------------------------------------------------------------------
+
+const RESCUE_FROM_THE_UNDERWORLD: &str = "As an additional cost to cast this spell, sacrifice a creature.\nChoose target creature card in your graveyard. Return that card and the sacrificed card to the battlefield under your control at the beginning of your next upkeep. Exile Rescue from the Underworld.";
+
+/// P0 conjura Rescue from the Underworld sacrificando a única criatura que
+/// controla e escolhendo a criatura do seu cemitério.
+/// Devolve (zona e controlador da escolhida, zona e controlador da
+/// sacrificada) na manutenção de P1 e depois na manutenção seguinte de P0, e
+/// a zona final da mágica.
+#[allow(clippy::type_complexity)]
+fn rescue_from_the_underworld() -> ([(Zone, PlayerId); 2], [(Zone, PlayerId); 2], Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for i in 0..4 {
+        s.add_card_to_library_top(P0, &format!("Fundo P0 {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let rescue = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Rescue from the Underworld",
+            true,
+            RESCUE_FROM_THE_UNDERWORLD,
+        )
+        .with_mana_cost(free())
+        .id();
+    let chosen = s.add_creature_to_graveyard(P0, "Defunto", 3, 3).id();
+    let victim = s.add_creature(P0, "Vítima", 2, 2).id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, rescue), "conjura");
+    resolve_stack(&mut runner);
+    let place = |runner: &GameRunner| {
+        [chosen, victim].map(|id| {
+            let obj = &runner.state().objects[&id];
+            (obj.zone, obj.controller)
+        })
+    };
+    pass_until_upkeep_settles(&mut runner, P1);
+    let at_opponent_upkeep = place(&runner);
+    to_next_own_upkeep(&mut runner);
+    resolve_stack(&mut runner);
+    let at_own_upkeep = place(&runner);
+    (
+        at_opponent_upkeep,
+        at_own_upkeep,
+        runner.state().objects[&rescue].zone,
+    )
+}
+
+/// CR 601.2h + CR 603.7a: a criatura escolhida e a sacrificada voltam juntas
+/// na próxima manutenção de quem conjurou; a mágica vai para o exílio.
+#[test]
+fn rescue_from_the_underworld_returns_both_cards_at_the_next_upkeep() {
+    let (before, after, rescue_zone) = rescue_from_the_underworld();
+    assert_eq!(
+        before,
+        [(Zone::Graveyard, P0), (Zone::Graveyard, P0)],
+        "nada volta na manutenção do oponente"
+    );
+    assert_eq!(after, [(Zone::Battlefield, P0), (Zone::Battlefield, P0)]);
+    assert_eq!(rescue_zone, Zone::Exile);
+}

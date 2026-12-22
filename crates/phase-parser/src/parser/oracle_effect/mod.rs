@@ -29694,7 +29694,9 @@ fn try_parse_verb_and_target<'a>(
 /// CR 400.7 + CR 608.2c: Leaf recognizer for the two-object self-and-target
 /// reanimation idiom — "Return this card and <target> card from your graveyard
 /// to the battlefield[ tapped]" (Sandman, Shifting Scoundrel) and its
-/// "up to one other target creature card" variant (Slimefoot and Squee).
+/// "up to one other target creature card" variant (Slimefoot and Squee), and
+/// the anaphoric pair "Return that card and the sacrificed card to the
+/// battlefield" (Rescue from the Underworld).
 ///
 /// Mirrors the shipped Coastal Wizard / Lady Sun two-chained idiom (a primary
 /// self-move plus a targeted sub_ability), but for a battlefield destination.
@@ -29730,10 +29732,16 @@ fn try_parse_reanimate_self_and_target(
     // "return " head.
     let (_, after_return) = nom_on_lower(text, &lower, |i| value((), tag("return ")).parse(i))?;
 
-    // CR 400.7: the first conjunct must be the source object itself.
+    // CR 400.7: the first conjunct is the source object itself, or — CR 608.2c
+    // — an object an earlier instruction of the same ability named ("Choose
+    // target creature card in your graveyard. Return that card and the
+    // sacrificed card to the battlefield", Rescue from the Underworld).
     let (first_filter, after_first) =
         parse_target_with_ctx(after_return, &mut ctx.clone_player_antecedents());
-    if first_filter != TargetFilter::SelfRef {
+    if !matches!(
+        first_filter,
+        TargetFilter::SelfRef | TargetFilter::ParentTarget
+    ) {
         return None;
     }
 
@@ -29752,23 +29760,30 @@ fn try_parse_reanimate_self_and_target(
 
     // Self-validating gate: only fire when the second conjunct lowered to a
     // non-battlefield-origin → battlefield ChangeZone (the reanimation shape).
+    // CR 608.2c: a cost-paid referent ("the sacrificed card", CR 601.2h) names
+    // the card wherever the cost put it, so it carries no printed origin.
     let Effect::ChangeZone {
-        origin: Some(origin),
+        origin,
         destination: Zone::Battlefield,
+        target: second_filter,
         ..
     } = &sub_clause.effect
     else {
         return None;
     };
-    if *origin == Zone::Battlefield {
-        return None;
+    match origin {
+        Some(Zone::Battlefield) => return None,
+        Some(_) => {}
+        None if matches!(second_filter, TargetFilter::CostPaidObject) => {}
+        None => return None,
     }
 
-    // Primary = the self-move: clone the sub's ChangeZone (carrying its origin,
-    // destination, and entry riders) and retarget it at the source.
+    // Primary = the first conjunct's move: clone the sub's ChangeZone (carrying
+    // its origin, destination, and entry riders) and retarget it at the first
+    // object.
     let mut primary = sub_clause.effect.clone();
     if let Effect::ChangeZone { target, up_to, .. } = &mut primary {
-        *target = TargetFilter::SelfRef;
+        *target = first_filter;
         *up_to = false;
     }
 
