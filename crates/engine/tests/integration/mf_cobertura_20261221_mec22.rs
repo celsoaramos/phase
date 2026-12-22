@@ -13,6 +13,7 @@ use engine::types::zones::Zone;
 
 const BENALISH_COMMANDER: &str = "Benalish Commander's power and toughness are each equal to the number of Soldiers you control.\nSuspend X\u{2014}{X}{W}{W}. X can't be 0.\nWhenever a time counter is removed from this card while it's exiled, create a 1/1 white Soldier creature token.";
 const DETRITIVORE: &str = "Detritivore's power and toughness are each equal to the number of nonbasic land cards in your opponents' graveyards.\nSuspend X\u{2014}{X}{3}{R}. X can't be 0. (Rather than cast this card from your hand, you may pay {X}{3}{R} and exile it with X time counters on it. At the beginning of your upkeep, remove a time counter. When the last is removed, you may cast it without paying its mana cost. It has haste.)\nWhenever a time counter is removed from this card while it's exiled, destroy target nonbasic land.";
+const FUNGAL_BEHEMOTH: &str = "Fungal Behemoth's power and toughness are each equal to the number of +1/+1 counters on creatures you control.\nSuspend X\u{2014}{X}{G}{G}. X can't be 0. (Rather than cast this card from your hand, you may pay {X}{G}{G} and exile it with X time counters on it. At the beginning of your upkeep, remove a time counter. When the last is removed, you may cast it without paying its mana cost. It has haste.)\nWhenever a time counter is removed from this card while it's exiled, you may put a +1/+1 counter on target creature.";
 
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
@@ -248,5 +249,35 @@ fn detritivore_suspended_destroys_a_nonbasic_land_each_upkeep() {
         runner.state().objects[&wasteland].zone,
         Zone::Graveyard,
         "the counter removal destroys the nonbasic land"
+    );
+}
+
+#[test]
+fn fungal_behemoth_suspended_grows_a_creature_each_upkeep() {
+    let (mut scenario, behemoth) = suspend_board("Fungal Behemoth", FUNGAL_BEHEMOTH);
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    give_mana(
+        &mut runner,
+        &[
+            ManaType::Green,
+            ManaType::Green,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    suspend_for(&mut runner, behemoth, 3);
+    assert_eq!(time_counters(&runner, behemoth), 3);
+
+    next_upkeep(&mut runner, &[TargetRef::Object(bear)], true);
+    assert_eq!(time_counters(&runner, behemoth), 2);
+    assert_eq!(
+        runner.state().objects[&bear]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(1),
+        "the counter removal puts a +1/+1 counter on the target"
     );
 }
