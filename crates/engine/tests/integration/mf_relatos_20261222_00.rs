@@ -110,3 +110,54 @@ fn a_counter_trigger_waits_while_the_reflexive_chooses_its_target() {
     // One damage for the quest counter, one for the +1/+1 counter.
     assert_eq!(runner.life(P1), life - 2);
 }
+
+const SPIRES: &str = "As you create your deck, circle two of the colors below.\nThis land enters tapped.\n{T}: Add one mana of either of the circled colors.";
+
+/// Cryptic Spires (relato 2a3aebfd): no colors were ever circled and the land gave
+/// no mana. CR 207.5: the two colors are asked for as it enters, and its ability
+/// adds one mana of either of them — not of a third.
+#[test]
+fn cryptic_spires_adds_either_circled_color() {
+    for (color, castable) in [
+        (ManaColor::Blue, true),
+        (ManaColor::White, true),
+        (ManaColor::Red, false),
+    ] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let spires = {
+            let mut card = scenario.add_land_to_hand(P0, "Cryptic Spires");
+            card.from_oracle_text(SPIRES);
+            card.id()
+        };
+        let mut runner = scenario.build();
+        play_land(&mut runner, spires);
+        let WaitingFor::NamedChoice { options, .. } = runner.state().waiting_for.clone() else {
+            panic!(
+                "the two colors are asked for: {:?}",
+                runner.state().waiting_for
+            );
+        };
+        let choice = options
+            .iter()
+            .find(|option| option.contains("White") && option.contains("Blue"))
+            .expect("white and blue are offered")
+            .clone();
+        runner
+            .act(GameAction::ChooseOption { choice })
+            .expect("the colors are circled");
+        let object = runner.state_mut().objects.get_mut(&spires).unwrap();
+        assert!(object.tapped, "it still enters tapped");
+        object.tapped = false;
+
+        let offered =
+            engine::game::mana_sources::activatable_land_mana_options(runner.state(), spires, P0);
+        assert_eq!(
+            offered
+                .iter()
+                .any(|option| option.mana_type == ManaType::from(color)),
+            castable,
+            "{color:?}: {offered:?}"
+        );
+    }
+}

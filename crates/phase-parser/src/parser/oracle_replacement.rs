@@ -244,6 +244,11 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- "As you create your deck, circle two of the colors below." (CR 207.5) ---
+    if is_circled_colors_instruction(&norm_lower) {
+        return parse_as_enters_choose("as ~ enters, choose two colors", &text);
+    }
+
     // --- "As ~ enters, pay any amount of life" → Moved replacement whose
     //     execute is the life payment (Phyrexian Processor class). CR 614.1c +
     //     CR 614.12a: the payment is made before the permanent enters; the
@@ -2844,6 +2849,19 @@ fn front_opponent_choice_for_nontargeted_look(reveal: &Effect) -> Option<(Effect
         selection: crate::types::ability::TargetSelectionMode::Chosen,
     };
     Some((choose_opponent, rewritten_reveal))
+}
+
+/// CR 207.5: "As you create your deck, circle two of the colors below." The
+/// circled symbols become part of the card's rules text. The engine has no
+/// deck-construction choice, so the two colors are asked for once, as the
+/// permanent enters, and kept as its circled colors.
+pub(crate) fn is_circled_colors_instruction(lower: &str) -> bool {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("as you create your deck, circle two of the colors below"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .is_ok()
 }
 
 /// Parse "As ~ enters, choose a [type]" into a Moved replacement with persisted Choose.
