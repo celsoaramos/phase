@@ -10021,17 +10021,20 @@ fn check_replacements(
     missing: &mut Vec<String>,
 ) {
     for def in replacements {
-        // CR 104.3 + CR 614.1a: "If you would lose the game, instead …" (Lich's
-        // Mirror, Exquisite Archangel, The Golden Throne). The replacement
-        // registry keeps `GameLoss`/`GameWin` as a stub (see
-        // `build_replacement_registry`): no loss path consults it and the
-        // `instead` body is never run, so the card neither prevents the loss nor
-        // does what it says. Report it instead of counting the card as playable.
-        if matches!(
-            def.event,
-            ReplacementEvent::GameLoss | ReplacementEvent::GameWin
-        ) && !missing.iter().any(|gap| gap == GAME_END_REPLACEMENT_GAP)
-        {
+        // CR 104.3 + CR 614.1a: "If you would lose the game, instead …". A
+        // GameLoss replacement with an `execute` body (Exquisite Archangel,
+        // The Golden Throne) is applied by `elimination::replace_game_losses`;
+        // its body is checked like any other payload below. One without a body
+        // (Lich's Mirror's unread shuffle chain, Platinum Angel's static
+        // reading) never applies, and `GameWin` is still a registry stub: the
+        // card neither changes the game's end nor does what it says. Report it
+        // instead of counting the card as playable.
+        let game_end_stub = match def.event {
+            ReplacementEvent::GameLoss => def.execute.is_none(),
+            ReplacementEvent::GameWin => true,
+            _ => false,
+        };
+        if game_end_stub && !missing.iter().any(|gap| gap == GAME_END_REPLACEMENT_GAP) {
             missing.push(GAME_END_REPLACEMENT_GAP.to_string());
         }
         visit_replacement_ability_payloads(def, |token_static_traversal, payload| {

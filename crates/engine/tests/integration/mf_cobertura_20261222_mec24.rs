@@ -7,6 +7,9 @@
 //! - **Ruthless Radrat**: "Squad—Exile four cards from your graveyard." O
 //!   Squad passa a guardar `AbilityCost`; cada pagamento exila quatro cartas
 //!   do cemitério e cria uma cópia (CR 702.157a, CR 601.2f).
+//! - **Exquisite Archangel**: "If you would lose the game, instead …". A
+//!   derrota passa pelo pipeline de substituição; a substituição troca a
+//!   derrota pelo efeito (CR 104.3, CR 614.1a, CR 614.6).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -221,4 +224,60 @@ fn ruthless_radrat_squad_exiles_four_cards_per_copy() {
 #[test]
 fn ruthless_radrat_squad_needs_four_cards() {
     assert_eq!(radrat_paying_every_squad(3), (1, 0, 3));
+}
+
+const EXQUISITE_ARCHANGEL: &str = "Flying\nIf you would lose the game, instead exile this creature and your life total becomes equal to your starting life total.";
+fn add_archangel(sc: &mut GameScenario, controller: engine::types::player::PlayerId) -> ObjectId {
+    sc.add_creature(controller, "Exquisite Archangel", 5, 5)
+        .with_subtypes(vec!["Angel"])
+        .with_mana_cost(parse_mtgjson_mana_cost("{5}{W}{W}"))
+        .from_oracle_text_with_keywords(&["Flying"], EXQUISITE_ARCHANGEL)
+        .id()
+}
+
+fn loss_board() -> GameScenario {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Swamp", "Swamp", "Swamp"]);
+    sc.with_library_top(P1, &["Swamp", "Swamp", "Swamp"]);
+    sc
+}
+
+fn run_sba(r: &mut GameRunner) {
+    let mut events = Vec::new();
+    engine::game::sba::check_state_based_actions(r.state_mut(), &mut events);
+}
+
+/// CR 104.3b + CR 614.6: at 0 life its controller would lose; instead the
+/// Archangel is exiled and the life total becomes the starting life total.
+#[test]
+fn exquisite_archangel_replaces_a_zero_life_loss() {
+    let mut sc = loss_board();
+    let angel = add_archangel(&mut sc, P0);
+    let mut r = sc.build();
+    let starting = r.state().format_config.starting_life;
+    r.state_mut().players[0].life = 0;
+    run_sba(&mut r);
+
+    assert!(!r.state().players[0].is_eliminated, "the loss is replaced");
+    assert_eq!(r.state().players[0].life, starting);
+    assert_eq!(r.state().objects[&angel].zone, Zone::Exile);
+    assert!(!matches!(
+        r.state().waiting_for,
+        WaitingFor::GameOver { .. }
+    ));
+}
+
+/// Control (CR 614.1a, "If YOU would lose"): the opponent's Archangel doesn't
+/// save P0, and it stays on the battlefield.
+#[test]
+fn exquisite_archangel_only_replaces_its_controllers_loss() {
+    let mut sc = loss_board();
+    let angel = add_archangel(&mut sc, P1);
+    let mut r = sc.build();
+    r.state_mut().players[0].life = 0;
+    run_sba(&mut r);
+
+    assert!(r.state().players[0].is_eliminated, "P0 still loses");
+    assert_eq!(r.state().objects[&angel].zone, Zone::Battlefield);
 }

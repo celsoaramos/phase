@@ -8806,6 +8806,7 @@ fn migrate_legacy_counter_removal_replacement_pause(state: &mut GameState) {
                 | ProposedEvent::ProduceMana { .. }
                 | ProposedEvent::EmptyManaPool { .. }
                 | ProposedEvent::Planeswalk { .. }
+                | ProposedEvent::GameLoss { .. }
                 | ProposedEvent::Attach { .. } => None,
             })
     else {

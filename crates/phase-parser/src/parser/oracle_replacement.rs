@@ -19073,6 +19073,13 @@ fn parse_event_substitution_replacement(
         );
     }
 
+    // CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]"
+    // (Exquisite Archangel, The Golden Throne) — the loss is replaced by the
+    // effect after "instead".
+    if let Some(def) = parse_you_would_lose_the_game_instead(norm_lower, original_text) {
+        return Some(def);
+    }
+
     // "would lose the game" — Platinum Angel, Lich's Mastery
     if nom_primitives::scan_contains(norm_lower, "would lose the game") {
         return Some(
@@ -19090,6 +19097,48 @@ fn parse_event_substitution_replacement(
     }
 
     None
+}
+
+/// CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]." The
+/// loss of the source's controller is replaced by the effect chain after
+/// "instead" (Exquisite Archangel: "instead exile this creature and your life
+/// total becomes equal to your starting life total"; The Golden Throne:
+/// "instead exile The Golden Throne and your life total becomes 1"). A leading
+/// ability word ("Arcane Life-support — ") is skipped by the word-boundary
+/// scan. Forms with a duration ("The next time you would lose the game this
+/// turn") don't match: the clause must open with "if".
+#[inline(never)]
+fn parse_you_would_lose_the_game_instead(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, (), rest) = nom_primitives::scan_at_word_boundaries_with_offset(norm_lower, |i| {
+        let (i, _) =
+            tag::<_, _, OracleError<'_>>("if you would lose the game, instead ").parse(i)?;
+        Ok((i, ()))
+    })?;
+    // Pull the effect from the original line (same normalization, original
+    // case) so card-name casing survives into the effect parser.
+    let body = original_text
+        .get(original_text.len().checked_sub(rest.len())?..)?
+        .trim()
+        .trim_end_matches('.');
+    if body.is_empty() {
+        return None;
+    }
+    let execute = super::oracle_effect::parse_effect_chain(body, AbilityKind::Spell);
+    // CR 614.6: the loss is replaced only by the whole effect. A body the
+    // parser can't read in full (Lich's Mirror's shuffle-everything chain)
+    // stays an executeless stub, which the engine never applies and coverage
+    // reports, instead of a replacement that stops the loss and does nothing.
+    if super::oracle::has_unimplemented(&execute) {
+        return None;
+    }
+    let mut def = ReplacementDefinition::new(ReplacementEvent::GameLoss)
+        .execute(execute)
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    Some(def)
 }
 
 /// CR 614.1a: Land Equilibrium — "If an opponent who controls at least as many

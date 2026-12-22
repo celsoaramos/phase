@@ -309,7 +309,20 @@ fn run_state_based_action_iterations(
         }
         // CR 704.5a-c + CR 704.6c: collect every player-loss SBA from this
         // check before applying any of them.
-        let losses = player_losses(state);
+        let mut losses = player_losses(state);
+        // CR 104.3 + CR 614.1a: "If you would lose the game, instead …"
+        // replaces a loss before it happens; the replacement's effect is
+        // itself an action this check performed.
+        if !losses.is_empty() {
+            let proposed = losses.len();
+            let proposal = super::elimination::replace_game_losses(state, &mut losses, events);
+            if losses.len() != proposed {
+                any_performed = true;
+            }
+            if proposal == super::elimination::GameLossProposal::AwaitingChoice {
+                return (DepartureResume::Settled, true);
+            }
+        }
         if !losses.is_empty() {
             any_performed = true;
             let outcome = super::elimination::eliminate_players(state, &losses, departures, events);

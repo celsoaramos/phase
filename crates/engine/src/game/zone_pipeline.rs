@@ -2580,6 +2580,7 @@ fn standalone_batch_record(state: &mut GameState, destination: Zone) -> PendingB
             | ProposedEvent::ProduceMana { .. }
             | ProposedEvent::EmptyManaPool { .. }
             | ProposedEvent::Planeswalk { .. }
+            | ProposedEvent::GameLoss { .. }
             | ProposedEvent::Attach { .. } => None,
         })
         .collect::<Vec<_>>();

@@ -78,6 +78,17 @@ pub fn resolve_lose(
         if crate::game::sba::player_has_cant_lose(state, pid) {
             continue;
         }
+        // CR 104.3e + CR 614.1a: an effect-stated loss is a loss an "If you
+        // would lose the game, instead …" replacement can replace.
+        let mut pending = std::collections::BTreeMap::from([(
+            pid,
+            std::collections::BTreeSet::from([crate::types::events::LossReason::EffectStatedLoss]),
+        )]);
+        match crate::game::elimination::replace_game_losses(state, &mut pending, events) {
+            crate::game::elimination::GameLossProposal::AwaitingChoice => return Ok(()),
+            crate::game::elimination::GameLossProposal::Settled if pending.is_empty() => continue,
+            crate::game::elimination::GameLossProposal::Settled => {}
+        }
         // CR 104.3e: A player who loses the game leaves the game.
         lose_by_effect(state, &[pid], events);
     }
