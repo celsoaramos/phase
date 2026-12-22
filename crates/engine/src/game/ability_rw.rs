@@ -2491,6 +2491,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::TimesCostPaidThisResolution
         // CR 120.10: newer than the frozen 12 — classified with the event-live
         // twins above → false.
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::AntecedentExcessDamage => false,
     }
 }
@@ -7571,6 +7572,8 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
             read_object_scope(scope, StateKind::ObjectPt)
         }
         QuantityRef::TargetObjectManaValue { filter: _ } => reads_board_of(StateKind::ObjectPt),
+        // CR 601.2c: the chosen targets' characteristics, read off the board.
+        QuantityRef::TargetCount { filter: _ } => reads_board_of(StateKind::ObjectPt),
         QuantityRef::PlayerCounter { scope: _, kind: _ } => reads_player_of(StateKind::PlayerLife),
         // CR 107.14: energy rides the same player-state proxy as the named kinds.
         QuantityRef::PlayerEnergy { scope: _ } => reads_player_of(StateKind::PlayerLife),

@@ -15834,28 +15834,16 @@ fn target_ref_matches_cost_filter(
     target: &TargetRef,
     filter: &TargetFilter,
 ) -> bool {
-    match target {
-        TargetRef::Object(object_id) => {
-            // CR 601.2f: Target-referenced cost filters ("that target this creature")
-            // resolve SelfRef against the static's source permanent, not the spell
-            // being cast.
-            let ctx = super::filter::FilterContext::from_source_with_controller(
-                static_source_id,
-                source_controller,
-            );
-            if super::filter::matches_stack_target_filter(state, *object_id, filter, &ctx) {
-                return true;
-            }
-            super::filter::matches_target_filter(state, *object_id, filter, &ctx)
-        }
-        TargetRef::Player(player_id) => super::filter::player_matches_target_filter_in_state(
-            state,
-            filter,
-            *player_id,
-            Some(source_controller),
-            Some(static_source_id),
-        ),
-    }
+    // CR 601.2f: Target-referenced cost filters ("that target this creature")
+    // resolve SelfRef against the static's source permanent, not the spell
+    // being cast.
+    super::filter::chosen_target_matches_filter(
+        state,
+        target,
+        filter,
+        static_source_id,
+        source_controller,
+    )
 }
 
 fn selected_targets_match_filter(
@@ -39537,6 +39525,9 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             object_scope_reads_chosen_target(scope, read)
         }
+        // CR 115.1 + CR 601.2c: counts the chosen targets themselves — a read
+        // target settlement binds.
+        QuantityRef::TargetCount { .. } => read.includes_bindable(),
         // Player-relative: reads a target iff the player is the chosen target.
         QuantityRef::HandSize { player }
         | QuantityRef::LifeTotal { player }

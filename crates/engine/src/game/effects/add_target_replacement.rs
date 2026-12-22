@@ -554,6 +554,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderManaValue { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::VoteCount { .. } => false,
         // Mirrors `ManaSpentToCast`: a `SelfObject` scope names the entrant.
         QuantityRef::CommanderCastFromCommandZoneCount { commander, .. } => {

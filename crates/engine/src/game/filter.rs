@@ -3773,6 +3773,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
         | QuantityRef::AttackedThisTurn { filter, .. }
+        | QuantityRef::TargetCount { filter }
         | QuantityRef::SpellsCastThisGame { filter, .. } => filter.as_ref().is_some_and(|inner| {
             scalar_filter(inner, object_information_available, slot_context)
                 || filter_contains_input(
@@ -5255,6 +5256,34 @@ pub fn last_revealed_ids_matching(
                 .is_some_and(|_obj| matches_target_filter(state, *id, &looked_filter, ctx))
         })
         .collect()
+}
+
+/// CR 115.1 + CR 601.2c: whether a chosen target — an object (on the stack or
+/// elsewhere) or a player — matches `filter`, read from `source_id` controlled
+/// by `controller` (so "you control" and `SelfRef` name that source's side).
+/// The single authority for "does this announced target fit this class", shared
+/// by target-gated cost modifiers and target-count quantities.
+pub(crate) fn chosen_target_matches_filter(
+    state: &GameState,
+    target: &TargetRef,
+    filter: &TargetFilter,
+    source_id: ObjectId,
+    controller: PlayerId,
+) -> bool {
+    match target {
+        TargetRef::Object(object_id) => {
+            let ctx = FilterContext::from_source_with_controller(source_id, controller);
+            matches_stack_target_filter(state, *object_id, filter, &ctx)
+                || matches_target_filter(state, *object_id, filter, &ctx)
+        }
+        TargetRef::Player(player_id) => player_matches_target_filter_in_state(
+            state,
+            filter,
+            *player_id,
+            Some(controller),
+            Some(source_id),
+        ),
+    }
 }
 
 /// CR 405.1 + CR 115.9b: Match filters against a spell or ability on the

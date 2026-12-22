@@ -1969,6 +1969,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::SpecificObject { .. } => "bound object's mana value".into(),
         },
         QuantityRef::TargetObjectManaValue { .. } => "target object's mana value".into(),
+        QuantityRef::TargetCount { .. } => "number of chosen targets".into(),
         QuantityRef::ObjectColorCount { scope } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 "self colors".into()
@@ -13083,6 +13084,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::VoteCount { .. } => Handled,
     }
 }
@@ -13414,6 +13416,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::SpecificObject { .. } => ("SpecificObjectManaValue", Handled),
         },
         QuantityRef::TargetObjectManaValue { .. } => ("TargetObjectManaValue", Handled),
+        QuantityRef::TargetCount { .. } => ("TargetCount", Handled),
         QuantityRef::ObjectColorCount { scope } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 ("SourceObjectColorCount", Handled)

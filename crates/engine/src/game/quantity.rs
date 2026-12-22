@@ -2775,6 +2775,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::CommanderManaValue { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
@@ -3139,6 +3140,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
@@ -3493,6 +3495,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         // CR 903.4: color identity is fixed by the printed card.
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::VoteCount { .. } => CharacteristicKinds::EMPTY,
     }
 }
@@ -3804,6 +3807,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
@@ -6499,6 +6503,31 @@ fn resolve_ref(
         // see color-changing effects correctly when this resolves in layer 7c.
         QuantityRef::ObjectColorCount { scope } => {
             resolve_object_color_count(state, *scope, ctx, targets, ability)
+        }
+        // CR 115.1 + CR 601.2c: the distinct chosen targets — one chosen for two
+        // instances of "target" counts once — restricted to `filter`'s class.
+        QuantityRef::TargetCount { filter } => {
+            let source_controller = ctx.controller.unwrap_or(controller);
+            let mut distinct: Vec<&TargetRef> = Vec::with_capacity(targets.len());
+            for target in targets {
+                if !distinct.contains(&target) {
+                    distinct.push(target);
+                }
+            }
+            distinct
+                .into_iter()
+                .filter(|target| {
+                    filter.as_ref().is_none_or(|filter| {
+                        super::filter::chosen_target_matches_filter(
+                            state,
+                            target,
+                            filter,
+                            ctx.source,
+                            source_controller,
+                        )
+                    })
+                })
+                .count() as i32
         }
         QuantityRef::ObjectNameWordCount { scope } => {
             resolve_object_name_word_count(state, *scope, ctx, targets, ability)

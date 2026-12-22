@@ -2253,6 +2253,39 @@ fn the_kingpin_of_crime_full_card_has_no_unimplemented() {
 /// at its "and", leaving `Effect::unimplemented("target", "target creature you
 /// don't control")`. Both target slots must survive AND the buff must bind slot 0
 /// (the you-control creature), not the whole board.
+/// CR 115.3 + CR 701.14a: "another target creature" after a declared-target
+/// fighter sets the second fighter apart from the first target only — the
+/// source stays legal (Ulvenwald Tracker ruling). A source-subject fight keeps
+/// `Another`, which excludes the source.
+#[test]
+fn fight_another_target_after_a_target_subject_excludes_only_earlier_targets() {
+    fn second_fighter(text: &str, ty: &str) -> TargetFilter {
+        let parsed = parse_oracle_text(text, "Fight Card", &[], &[ty.to_string()], &[]);
+        match &*parsed.abilities[0].effect {
+            Effect::Fight { target, .. } => target.clone(),
+            other => panic!("expected Fight for {text}, got {other:?}"),
+        }
+    }
+    let props = |filter: TargetFilter| match filter {
+        TargetFilter::Typed(typed) => typed.properties,
+        other => panic!("expected typed fighter, got {other:?}"),
+    };
+    assert_eq!(
+        props(second_fighter(
+            "{1}{G}, {T}: Target creature you control fights another target creature.",
+            "Creature",
+        )),
+        vec![FilterProp::OtherThanEarlierTargets]
+    );
+    assert_eq!(
+        props(second_fighter(
+            "{1}{B}{G}: Fight Card fights another target creature.",
+            "Creature",
+        )),
+        vec![FilterProp::Another]
+    );
+}
+
 #[test]
 fn two_target_fight_pump_keeps_both_slots_and_buffs_slot_zero() {
     fn collect(ability: &AbilityDefinition, out: &mut Vec<Effect>) {

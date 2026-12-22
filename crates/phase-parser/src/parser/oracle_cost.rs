@@ -7093,6 +7093,44 @@ mod tests {
         );
     }
 
+    /// CR 115.1 + CR 601.2c + CR 602.2b: "if it targets two creatures you
+    /// control" (Wayta, Trainer Prodigy) gates the discount on at least two
+    /// distinct chosen targets of that class; a singular "a" keeps the
+    /// existential form.
+    #[test]
+    fn cost_reduction_gated_on_a_count_of_chosen_targets() {
+        use crate::types::ability::{
+            Comparator, ControllerRef, ParsedCondition, QuantityRef, TargetFilter, TypedFilter,
+        };
+        let reduction = try_parse_cost_reduction(
+            "this ability costs {2} less to activate if it targets two creatures you control",
+        )
+        .expect("target-count discount should parse");
+        assert_eq!(reduction.amount_per, 2);
+        assert_eq!(
+            reduction.condition,
+            Some(ParsedCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::TargetCount {
+                        filter: Some(TargetFilter::Typed(
+                            TypedFilter::creature().controller(ControllerRef::You)
+                        )),
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 2 },
+            })
+        );
+        let single = try_parse_cost_reduction(
+            "this ability costs {2} less to activate if it targets a creature you control",
+        )
+        .expect("existential discount should parse");
+        assert!(matches!(
+            single.condition,
+            Some(ParsedCondition::SpellTargetsFilter { .. })
+        ));
+    }
+
     #[test]
     fn cost_reduction_conditional_opponent_nonbasic_lands() {
         let reduction = try_parse_cost_reduction(

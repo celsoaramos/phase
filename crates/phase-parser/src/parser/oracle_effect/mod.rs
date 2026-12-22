@@ -20704,6 +20704,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::ObjectManaValue { .. }
         | QuantityRef::TargetObjectManaValue { .. }
         | QuantityRef::ObjectColorCount { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::KeywordMagnitude { .. }
@@ -31133,6 +31134,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::ObjectManaValue { .. }
             | QuantityRef::TargetObjectManaValue { .. }
             | QuantityRef::ObjectColorCount { .. }
+            | QuantityRef::TargetCount { .. }
             | QuantityRef::ObjectNameWordCount { .. }
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
@@ -43695,7 +43697,32 @@ fn bind_source_for_unanchored_gain_control_pronoun(effect: &mut Effect, ctx: &Pa
     }
 }
 
+/// CR 115.3 + CR 701.14a: "Target creature you control fights another target
+/// creature" — with a declared-target first fighter, "another" sets the second
+/// fighter apart from that earlier target, not from the source: the source may
+/// be either fighter (Ulvenwald Tracker ruling, Wayta, Trainer Prodigy). A
+/// source-subject fight ("~ fights another target creature") keeps `Another`.
+#[inline(never)]
+fn rebind_fight_another_to_earlier_targets(effect: &mut Effect, subject: &SubjectPhraseAst) {
+    if subject.target.is_none() {
+        return;
+    }
+    let Effect::Fight {
+        target: TargetFilter::Typed(second),
+        ..
+    } = effect
+    else {
+        return;
+    };
+    for prop in &mut second.properties {
+        if matches!(prop, FilterProp::Another) {
+            *prop = FilterProp::OtherThanEarlierTargets;
+        }
+    }
+}
+
 fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, original_clause: &str) {
+    rebind_fight_another_to_earlier_targets(effect, subject);
     // Issue #6965: no bound subject and no target means there is nothing to
     // rebind — return rather than fabricate a filter.
     let Some(subject_filter) = subject.target.clone().or_else(|| subject.affected.clone()) else {
