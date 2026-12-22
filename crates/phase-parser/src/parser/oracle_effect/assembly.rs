@@ -2502,6 +2502,51 @@ fn bind_those_cards_bottom_to_prior_look(
     true
 }
 
+/// CR 701.20a + CR 608.2c: a bare "reveal it" / "reveal them" reads the object
+/// the instruction before it named. The clause-level parse has no antecedent
+/// and reads the top of the library (right after a look at it), but after a
+/// draw the antecedent is the card drawn, now in its drawer's hand ("Draw a card
+/// and reveal it. If it isn't a land card, discard it." — Sindbad; "…Remove a
+/// number of loyalty counters equal to that card's mana value" — Jace, Mirror
+/// Mage). Binds the reveal to the draw's published cards.
+///
+/// Only a draw by the ability's controller binds: `Effect::Reveal` reveals on
+/// its controller's behalf, so "instead they draw a card and reveal it"
+/// (Breathstealer's Crypt, the drawer being another player) keeps its reading.
+fn bind_reveal_it_to_prior_draw(
+    current: &mut AbilityDefinition,
+    defs: &[AbilityDefinition],
+    clause_text_lower: &str,
+) {
+    if !matches!(&*current.effect, Effect::RevealTop { count: 1, .. })
+        || !defs.last().is_some_and(|prev| {
+            matches!(
+                &*prev.effect,
+                Effect::Draw {
+                    target: TargetFilter::Controller,
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
+    let bare_reveal = (
+        alt((tag::<_, _, OracleError<'_>>("reveal "), tag("reveals "))),
+        alt((tag("it"), tag("them"))),
+        nom::combinator::opt(tag(".")),
+        nom::combinator::eof,
+    )
+        .parse(clause_text_lower.trim());
+    if bare_reveal.is_ok() {
+        *current.effect = Effect::Reveal {
+            target: TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
+        };
+    }
+}
+
 /// CR 608.2c: whether the clause after `prev_boundary` is a coordinated predicate
 /// of the SAME printed sentence. A `Comma`/`Then` boundary continues it; a
 /// `Sentence` boundary, or none at all (the chain root), starts a new one. The
@@ -5155,6 +5200,12 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                         rewrite_grant_parent_to_filter(&mut current.effect, &filter);
                     }
                 }
+            }
+
+            // CR 701.20a + CR 608.2c: "Draw a card and reveal it" reveals the
+            // card that instruction drew, not the new top of the library.
+            for current in &mut current_defs {
+                bind_reveal_it_to_prior_draw(current, &defs, &source_text_lower);
             }
 
             // CR 701.20e + CR 608.2c: bind "those cards" in "you may put those

@@ -18092,3 +18092,94 @@ fn soldevi_sentry_lets_the_chosen_opponent_draw_when_it_regenerates() {
 fn soldevi_sentry_shield_alone_draws_nothing() {
     assert_eq!(soldevi_sentry(false), (Zone::Battlefield, 0));
 }
+
+const SINDBAD_CEL: &str = "{T}: Draw a card and reveal it. If it isn't a land card, discard it.";
+
+/// Sindbad: "{T}: Draw a card and reveal it. If it isn't a land card, discard
+/// it." The revealed card is the one drawn (CR 701.20a + CR 608.2c), not the
+/// new top of the library. Returns (zone of the drawn card, zone of the card
+/// under it).
+fn sindbad(top_is_land: bool) -> (Zone, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sindbad = s
+        .add_creature_from_oracle(P0, "Sindbad", 1, 1, SINDBAD_CEL)
+        .id();
+    // Library top first: the drawn card, then a card of the other kind.
+    let (first, second) = if top_is_land {
+        let second = s.add_card_to_library_top(P0, "Livro");
+        let first = s.add_land_to_library_top(P0, "Ilha").id();
+        (first, second)
+    } else {
+        let second = s.add_land_to_library_top(P0, "Ilha").id();
+        let first = s.add_card_to_library_top(P0, "Livro");
+        (first, second)
+    };
+    let mut runner = s.build();
+    runner.activate(sindbad, 0).resolve();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (st.objects[&first].zone, st.objects[&second].zone)
+}
+
+/// CR 701.20a: a drawn nonland card is revealed and discarded; the land under
+/// it stays in the library.
+#[test]
+fn sindbad_discards_the_drawn_nonland_card() {
+    assert_eq!(sindbad(false), (Zone::Graveyard, Zone::Library));
+}
+
+/// Control: a drawn land is kept, even with a nonland card under it.
+#[test]
+fn sindbad_keeps_the_drawn_land() {
+    assert_eq!(sindbad(true), (Zone::Hand, Zone::Library));
+}
+
+const JACE_MIRROR_MAGE_CEL: &str = "Kicker {2}\nWhen Jace enters, if Jace was kicked, create a token that's a copy of Jace, except it's not legendary and its starting loyalty is 1.\n[+1]: Scry 2.\n[0]: Draw a card and reveal it. Remove a number of loyalty counters equal to that card's mana value from Jace.";
+
+/// Jace, Mirror Mage [0]: "Draw a card and reveal it. Remove a number of
+/// loyalty counters equal to that card's mana value from Jace." The drawn card
+/// is revealed and its mana value comes off Jace (CR 701.20a + CR 122.1); the
+/// card under it does not count. Returns (Jace's loyalty, zone of the drawn
+/// card).
+fn jace_mirror_mage_zero(drawn_mana_value: u32) -> (u32, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let jace = s
+        .add_planeswalker_from_oracle(P0, "Jace, Mirror Mage", "Jace", 5, JACE_MIRROR_MAGE_CEL)
+        .id();
+    // The card under the drawn one has mana value 4.
+    s.add_spell_to_library_top(P0, "Funda", true)
+        .with_mana_cost(ManaCost::generic(4));
+    let drawn = s
+        .add_spell_to_library_top(P0, "Topo", true)
+        .with_mana_cost(ManaCost::generic(drawn_mana_value))
+        .id();
+    let mut runner = s.build();
+    let zero = runner.state().objects[&jace]
+        .abilities
+        .iter()
+        .position(|ability| format!("{:?}", ability.effect).contains("Draw"))
+        .expect("[0] ability");
+    runner.activate(jace, zero).resolve();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let loyalty = st.objects[&jace]
+        .counters
+        .get(&engine::types::counter::CounterType::Loyalty)
+        .copied()
+        .unwrap_or(0);
+    (loyalty, st.objects[&drawn].zone)
+}
+
+/// CR 122.1: drawing a 2-drop takes two loyalty off Jace.
+#[test]
+fn jace_mirror_mage_loses_the_drawn_cards_mana_value() {
+    assert_eq!(jace_mirror_mage_zero(2), (3, Zone::Hand));
+}
+
+/// Control: a 0-drop takes nothing off, even with a 4-drop under it.
+#[test]
+fn jace_mirror_mage_drawing_a_zero_drop_keeps_its_loyalty() {
+    assert_eq!(jace_mirror_mage_zero(0), (5, Zone::Hand));
+}
