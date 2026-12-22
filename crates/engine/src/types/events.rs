@@ -2401,6 +2401,12 @@ pub enum GameEvent {
         player_id: PlayerId,
         sides: u8,
         result: Option<u8>,
+        /// CR 706.2: the natural result — the face the die showed before any
+        /// modifier. `None` for the symbolic planar die (CR 706.7) and for rolls
+        /// recorded without one; readers that need it ("a natural 20", "a die's
+        /// highest natural result") then decline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        natural: Option<u8>,
         /// CR 614.1c + CR 614.12 + CR 113.6 + CR 603.10: the entrant whose as-enters
         /// replacement made this roll before its entry happened. Its abilities do not
         /// function yet, so it alone is not an observer of this event. `None` for

@@ -9,7 +9,7 @@ use nom::character::complete::{char, multispace0, satisfy};
 use nom::combinator::{
     all_consuming, eof, map, map_opt, map_res, opt, peek, recognize, value, verify,
 };
-use nom::sequence::{delimited, preceded, separated_pair, terminated};
+use nom::sequence::{delimited, pair, preceded, separated_pair, terminated};
 use nom::Parser;
 
 use super::super::oracle_nom::bridge::{nom_on_lower, nom_parse_lower};
@@ -48,11 +48,11 @@ use crate::types::ability::{
     effect_stack_target_declaration_matching, payer_is_declared_target, AbilityCondition,
     AbilityDefinition, AbilityKind, AbilityUseTally, AdditionalCostOrigin, AttachCardinality,
     AttachSelection, CastManaObjectScope, CastManaSpentMetric, CastVariantPaid, CoinFlipResult,
-    Comparator, ControllerRef, CostCategory, CountScope, DamageChannel, DieResultCount, DigSource,
-    Duration, Effect, EffectOutcomeSignal, FilterProp, GuessOutcome, LibraryPosition, ObjectScope,
-    ParsedCondition, PlayerScope, PtStat, PtValueScope, QuantityExpr, QuantityRef, SharedQuality,
-    SpentColor, StaticCondition, TargetChoiceTiming, TargetFilter, TargetSelectionMode, TypeFilter,
-    TypedFilter,
+    Comparator, ControllerRef, CostCategory, CountScope, DamageChannel, DieResultCount, DieRollSet,
+    DigSource, Duration, Effect, EffectOutcomeSignal, FilterProp, GuessOutcome, LibraryPosition,
+    ObjectScope, ParsedCondition, PlayerScope, PtStat, PtValueScope, QuantityExpr, QuantityRef,
+    SharedQuality, SpentColor, StaticCondition, TargetChoiceTiming, TargetFilter,
+    TargetSelectionMode, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::{CounterMatch, CounterType};
@@ -13029,7 +13029,10 @@ fn parse_objects_share_quality_reference<'a>(
 /// (Luck Bobblehead).
 fn parse_rolled_results_condition(lower: &str) -> Option<AbilityCondition> {
     let results = |count| QuantityExpr::Ref {
-        qty: QuantityRef::DieRollResults { count },
+        qty: QuantityRef::DieRollResults {
+            count,
+            rolls: DieRollSet::ThisResolution,
+        },
     };
     let (_, condition) = all_consuming(preceded(
         tag::<_, _, OracleError<'_>>("you rolled "),
@@ -13113,6 +13116,35 @@ fn parse_coin_flip_tally_condition(lower: &str) -> Option<AbilityCondition> {
     Some(condition)
 }
 
+/// CR 603.2c + CR 706.2: "any of those results was N or higher" in the body of
+/// a "whenever you roll one or more dice" trigger — at least one of the rolls
+/// the trigger fired on reached N (Farideh, Devil's Chosen).
+#[inline(never)]
+fn parse_triggering_results_threshold_condition(lower: &str) -> Option<AbilityCondition> {
+    let (_, threshold) = all_consuming(delimited(
+        pair(
+            tag::<_, _, OracleError<'_>>("any of those results "),
+            alt((tag("was "), tag("is "))),
+        ),
+        nom_primitives::parse_number,
+        alt((tag(" or higher"), tag(" or more"))),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::DieRollResults {
+                count: DieResultCount::AtLeast {
+                    value: u8::try_from(threshold).ok()?,
+                },
+                rolls: DieRollSet::TriggeringEvents,
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    })
+}
+
 fn parse_die_result_condition(lower: &str) -> Option<AbilityCondition> {
     // CR 706.2 + CR 608.2c: "the roll" a die-roll ability's body names is the
     // roll it is resolving for — the triggering DieRolled event's result, which
@@ -13138,6 +13170,9 @@ fn parse_die_result_condition(lower: &str) -> Option<AbilityCondition> {
         });
     }
     if let Some(condition) = parse_rolled_results_condition(lower) {
+        return Some(condition);
+    }
+    if let Some(condition) = parse_triggering_results_threshold_condition(lower) {
         return Some(condition);
     }
     let rest = tag::<_, _, OracleError<'_>>("the result is ")

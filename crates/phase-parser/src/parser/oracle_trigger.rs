@@ -101,14 +101,14 @@ use crate::types::ability::{
     CounterTriggerFilter, DamageAmountScope, DamageAmountThreshold, DamageChannel,
     DamageKindFilter, DamageReceivedGrouping, DelayedTriggerCondition, DestinationConstraint,
     DieResultFilter, Duration, Effect, EffectScope, FilterProp, GameRestriction,
-    IllegalTargetsDisposition, LibraryInstructionActor, ManaAbilityProducedFilter, ObjectScope,
-    OriginConstraint, ParsedCondition, PermissionGrantee, PlayOriginQualifier, PlayerFilter,
-    PlayerRelation, PlayerScope, ProhibitedActivity, PropertyAggregate, PtStat, PtValueScope,
-    QuantityExpr, QuantityRef, RenownSubject, RestrictionExpiry, RestrictionPlayerScope,
-    SacrificeAggregateStat, SacrificeCost, SacrificeRequirement, SharedQuality, SourceExclusion,
-    SpentColor, StaticCondition, TapCreaturesRequirement, TapStateChange, TargetFilter,
-    TriggerCondition, TriggerConstraint, TriggerDefinition, TriggerLimitSpend, TypeFilter,
-    TypedFilter, UnlessPayModifier, ZoneChangeClause, ZoneRef,
+    IllegalTargetsDisposition, LibraryInstructionActor, ManaAbilityProducedFilter, NaturalDieFace,
+    ObjectScope, OriginConstraint, ParsedCondition, PermissionGrantee, PlayOriginQualifier,
+    PlayerFilter, PlayerRelation, PlayerScope, ProhibitedActivity, PropertyAggregate, PtStat,
+    PtValueScope, QuantityExpr, QuantityRef, RenownSubject, RestrictionExpiry,
+    RestrictionPlayerScope, SacrificeAggregateStat, SacrificeCost, SacrificeRequirement,
+    SharedQuality, SourceExclusion, SpentColor, StaticCondition, TapCreaturesRequirement,
+    TapStateChange, TargetFilter, TriggerCondition, TriggerConstraint, TriggerDefinition,
+    TriggerLimitSpend, TypeFilter, TypedFilter, UnlessPayModifier, ZoneChangeClause, ZoneRef,
 };
 use crate::types::card_type::{is_land_subtype, CoreType};
 use crate::types::counter::CounterType;
@@ -22013,6 +22013,17 @@ fn parse_die_roll_object(input: &str) -> OracleResult<'_, DieRollObject> {
             (TriggerMode::RolledDieOnce, false, Some(20), None),
             tag("a d20"),
         ),
+        // CR 706.2: a natural-result face ("a natural 20", "a die's highest
+        // natural result"). Precedes the bare "a die" arm, which would claim the
+        // "a die" of "a die's highest natural result".
+        map(parse_natural_die_face, |face| {
+            (
+                TriggerMode::RolledDieOnce,
+                false,
+                None,
+                Some(DieResultFilter::Natural(face)),
+            )
+        }),
         value(
             (TriggerMode::RolledDieOnce, false, None, None),
             tag("a die"),
@@ -22023,6 +22034,23 @@ fn parse_die_roll_object(input: &str) -> OracleResult<'_, DieRollObject> {
         map(parse_die_roll_result, |filter| {
             (TriggerMode::RolledDieOnce, false, None, Some(filter))
         }),
+    ))
+    .parse(input)
+}
+
+/// CR 706.2: the natural result a die-roll trigger requires — "a natural N"
+/// (Critical Hit) or "a die's highest natural result" (Netherese Puzzle-Ward;
+/// CR 706.1a: the highest face of an N-sided die is N).
+fn parse_natural_die_face(input: &str) -> OracleResult<'_, NaturalDieFace> {
+    alt((
+        map_opt(
+            preceded(tag("a natural "), nom_primitives::parse_number),
+            |face| u8::try_from(face).ok().map(NaturalDieFace::Value),
+        ),
+        value(
+            NaturalDieFace::Highest,
+            tag("a die's highest natural result"),
+        ),
     ))
     .parse(input)
 }
