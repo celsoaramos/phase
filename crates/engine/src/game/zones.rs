@@ -359,6 +359,12 @@ pub(crate) fn apply_zone_exit_cleanup(
         obj.discarded_turn = None;
         // CR 400.7 + CR 701.17a: the same for the "milled this turn" mark.
         obj.milled_turn = None;
+        // CR 121.1 + CR 601.2a: the "drawn this turn" mark follows a card from
+        // the hand it was drawn into onto the stack as the spell cast from it,
+        // and nowhere else.
+        if !(from == Zone::Hand && to == Zone::Stack) {
+            obj.drawn_turn = None;
+        }
         // CR 400.7 + CR 601.2i: A cast occurrence belongs to the spell object
         // represented on the stack, never to the new object after it leaves.
         if from == Zone::Stack && to != Zone::Stack {

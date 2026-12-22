@@ -9830,14 +9830,18 @@ pub enum ChoiceAssignmentSide {
     PlayerForObject,
 }
 
-/// CR 701.17a + CR 701.9a: a keyword action that puts a card into a zone and
-/// that a "this turn" card selection can name.
+/// CR 701.17a + CR 701.9a + CR 121.1: a keyword action that puts a card into a
+/// zone and that a "this turn" card selection can name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThisTurnCardAction {
     /// CR 701.17a: the card was milled.
     Milled,
     /// CR 701.9a: the card was discarded.
     Discarded,
+    /// CR 121.1: the card was drawn — it is in the hand it was drawn into, or
+    /// it is the spell cast from that hand ("spells cast from among cards you
+    /// drew this turn", Captain Eberhart).
+    Drawn,
 }
 
 /// CR 608.2c: Producer-action provenance for a tracked-set member — the keyword

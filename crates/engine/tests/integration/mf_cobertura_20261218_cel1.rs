@@ -17840,3 +17840,60 @@ fn storyweave_first_mode_installs_no_entry_shield() {
         ]
     );
 }
+
+const CAPTAIN_EBERHART_CEL: &str = "Double strike\nSpells cast from among cards you drew this turn cost {1} less to cast.\nSpells cast from among cards your opponents drew this turn cost {1} more to cast.";
+
+/// On `caster`'s turn, under P0's Captain Eberhart, `caster` draws a {2}
+/// instant with a free "Draw a card." and then tries to cast `which` (the
+/// drawn instant, or an identical one that was already in hand) with `mana`
+/// red mana. Returns whether the spell made it onto the stack.
+fn eberhart_cast(caster: PlayerId, cast_drawn: bool, mana: usize) -> bool {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Captain Eberhart", 1, 2, CAPTAIN_EBERHART_CEL);
+    let drawn = s
+        .add_spell_to_library_top(caster, "Faísca", true)
+        .with_mana_cost(ManaCost::generic(2))
+        .from_oracle_text("You gain 1 life.")
+        .id();
+    let kept = s
+        .add_spell_to_hand_from_oracle(caster, "Faísca Velha", true, "You gain 1 life.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let draw = s
+        .add_spell_to_hand_from_oracle(caster, "Leitura", false, "Draw a card.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = caster;
+        st.priority_player = caster;
+        st.waiting_for = WaitingFor::Priority { player: caster };
+    }
+    assert!(try_cast(&mut runner, draw), "conjura Leitura");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&drawn].zone, Zone::Hand, "comprou");
+    give_mana(&mut runner, caster.0 as usize, &vec![ManaType::Red; mana]);
+    let spell = if cast_drawn { drawn } else { kept };
+    let _ = try_cast(&mut runner, spell);
+    runner.state().stack.iter().any(|entry| entry.id == spell)
+}
+
+/// CR 601.2f + CR 121.1: a card you drew this turn costs {1} less; one that
+/// was already in your hand does not.
+#[test]
+fn captain_eberhart_discounts_only_spells_from_cards_you_drew() {
+    assert!(eberhart_cast(P0, true, 1));
+    assert!(!eberhart_cast(P0, false, 1));
+    assert!(eberhart_cast(P0, false, 2));
+}
+
+/// CR 601.2f + CR 121.1: a card an opponent drew this turn costs {1} more for
+/// them; one already in their hand keeps its cost.
+#[test]
+fn captain_eberhart_taxes_spells_from_cards_opponents_drew() {
+    assert!(!eberhart_cast(P1, true, 2));
+    assert!(eberhart_cast(P1, true, 3));
+    assert!(eberhart_cast(P1, false, 2));
+}

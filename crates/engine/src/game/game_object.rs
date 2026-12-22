@@ -1388,6 +1388,12 @@ pub struct GameObject {
     // object changes zones (CR 400.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub milled_turn: Option<u32>,
+    // CR 121.1: Global turn on which this card was drawn into the hand it is
+    // in. Reset on every zone change but the cast from that hand (CR 601.2a),
+    // so "spells cast from among cards you drew this turn" still read it on
+    // the stack; compared against the current turn at query time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn_turn: Option<u32>,
 
     /// CR 302.6: Summoning-sickness state flag. True when this permanent has
     /// NOT been continuously under its controller's control since that player's
@@ -2264,6 +2270,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         turned_face_up_turn: _,
         discarded_turn: _,
         milled_turn: _,
+        drawn_turn: _,
         summoning_sick: _,
         echo_due: _,
         cast_variant_paid: _,
@@ -3699,6 +3706,7 @@ impl GameObject {
             turned_face_up_turn: None,
             discarded_turn: None,
             milled_turn: None,
+            drawn_turn: None,
             summoning_sick: false,
             echo_due: false,
             cast_variant_paid: None,
