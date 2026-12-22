@@ -32917,6 +32917,7 @@ fn bridge_source_is_equipped_to_has_attachment() {
                 kind: AttachmentKind::Equipment,
                 controller: None,
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             }
         )),
         "expected HasAttachment(Equipment, None, Include); got {:?}",
@@ -32944,6 +32945,7 @@ fn bridge_source_is_enchanted_to_has_attachment() {
                 kind: AttachmentKind::Aura,
                 controller: None,
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             }
         )),
         "expected HasAttachment(Aura, None, Include); got {:?}",
@@ -32996,6 +32998,7 @@ fn bridge_source_is_enchanted_no_creature_type() {
                 kind: AttachmentKind::Aura,
                 controller: None,
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             }
         )),
         "expected HasAttachment(Aura, None, Include); got {:?}",
@@ -33031,6 +33034,7 @@ fn bridge_source_is_equipped_no_creature_type() {
                 kind: AttachmentKind::Equipment,
                 controller: None,
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             }
         )),
         "expected HasAttachment(Equipment, None, Include); got {:?}",

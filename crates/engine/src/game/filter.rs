@@ -13666,15 +13666,19 @@ fn matches_filter_prop(
         // at least one attachment of the given kind whose controller satisfies
         // the optional `ControllerRef`. `exclude_source` preserves "another
         // Aura/Equipment" legality after the source becomes attached.
+        // CR 205.4a: a supertype qualifier ("a legendary Equipment") is read
+        // from the attachment's current type line.
         FilterProp::HasAttachment {
             kind,
             controller,
             exclude_source,
+            supertype,
         } => phased_in_attachment_of_kinds(state, obj, std::slice::from_ref(kind)).any(|att| {
             if exclude_source.is_exclude() && att.id == source.id {
                 return false;
             }
-            attachment_controller_matches(controller.as_ref(), att.controller, state, source)
+            supertype.is_none_or(|supertype| att.card_types.supertypes.contains(&supertype))
+                && attachment_controller_matches(controller.as_ref(), att.controller, state, source)
         }),
         // CR 303.4 + CR 301.5: Disjunctive attachment predicate — matches when the
         // object has at least one attachment whose kind is in `kinds` and whose
@@ -14725,12 +14729,17 @@ fn zone_change_record_matches_property(
         // zone change, captured by `capture_combat_status` before combat removal.
         FilterProp::AttackingAlone => record.combat_status.attacking_alone,
         FilterProp::BlockingAlone => record.combat_status.blocking_alone,
+        // CR 603.10a: the attachment snapshot records kind and controller
+        // only, so a supertype-qualified predicate is not decided from the
+        // look-back record and fails closed.
         FilterProp::HasAttachment {
             kind,
             controller,
             exclude_source,
+            supertype,
         } => record.attachments.iter().any(|att| {
-            (exclude_source.is_include() || att.object_id != source.id)
+            supertype.is_none()
+                && (exclude_source.is_include() || att.object_id != source.id)
                 && att.kind == *kind
                 && attachment_controller_matches(
                     controller.as_ref(),
@@ -28338,6 +28347,7 @@ mod tests {
                 kind: AttachmentKind::Aura,
                 controller: Some(ControllerRef::You),
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
         ]));
         assert!(
@@ -29800,6 +29810,7 @@ mod tests {
                 kind: AttachmentKind::Aura,
                 controller: Some(ControllerRef::You),
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
             &state,
             &enchanted_record,
@@ -29810,6 +29821,7 @@ mod tests {
                 kind: AttachmentKind::Equipment,
                 controller: None,
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
             &state,
             &enchanted_record,
@@ -31999,6 +32011,7 @@ mod characteristic_read_classification_tests {
                 kind: AttachmentKind::Aura,
                 controller: Some(ControllerRef::You),
                 exclude_source: SourceExclusion::Include,
+                supertype: None,
             },
             FilterProp::HasAnyAttachmentOf {
                 kinds: vec![AttachmentKind::Aura],
@@ -32333,6 +32346,7 @@ mod declared_group_binder_tests {
                 kind: AttachmentKind::Aura,
                 controller: Some(with.clone()),
                 exclude_source: SourceExclusion::Include,
+                supertype: None,
             },
             FilterProp::HasAnyAttachmentOf {
                 kinds: vec![AttachmentKind::Aura],

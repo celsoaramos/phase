@@ -43538,7 +43538,7 @@ fn attachment_relative_clause_static_boundaries() {
                 FilterProp::HasAttachment {
                     kind: AttachmentKind::Aura,
                     controller: Some(ControllerRef::You),
-                    exclude_source: SourceExclusion::Include,
+                    exclude_source: SourceExclusion::Include, supertype: None,
                 },
                 FilterProp::Another,
             ],
@@ -43601,6 +43601,7 @@ fn attachment_relative_clause_qualified_body_preserves_predicate_remainder() {
                     kind: AttachmentKind::Aura,
                     controller: Some(ControllerRef::You),
                     exclude_source: SourceExclusion::Include,
+                    supertype: None,
                 }],
                 clause.len(),
             )),
@@ -43660,6 +43661,7 @@ fn attachment_relative_clause_kaima_preserves_both_controllers() {
             kind: AttachmentKind::Aura,
             controller: Some(ControllerRef::You),
             exclude_source: SourceExclusion::Include,
+            supertype: None,
         }],
         "Aura predicate"
     );

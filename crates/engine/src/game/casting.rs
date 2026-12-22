@@ -45146,6 +45146,7 @@ mod sacrifice_cost_context_identity_tests {
                     kind: AttachmentKind::Aura,
                     controller: Some(controller),
                     exclude_source: SourceExclusion::Include,
+                    supertype: None,
                 }])
                 .into()
         };

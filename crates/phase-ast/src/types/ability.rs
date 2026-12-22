@@ -8699,6 +8699,11 @@ pub enum FilterProp {
             skip_serializing_if = "SourceExclusion::is_include"
         )]
         exclude_source: SourceExclusion,
+        /// CR 205.4a: a supertype the attachment must have — "with a legendary
+        /// Equipment attached to it" (Kassandra, Eagle Bearer). `None` admits
+        /// any attachment of `kind`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        supertype: Option<crate::types::card_type::Supertype>,
     },
     /// CR 303.4 + CR 301.5: Disjunctive attachment predicate — matches objects that
     /// have at least one attachment whose subtype is in `kinds` and whose controller
@@ -55132,6 +55137,7 @@ mod tests {
                         kind: AttachmentKind::Aura,
                         controller: None,
                         exclude_source: SourceExclusion::Include,
+                        supertype: None,
                     },
                 ])),
                 TargetFilter::Typed(TypedFilter::creature()),
@@ -55148,6 +55154,7 @@ mod tests {
                     kind: AttachmentKind::Aura,
                     controller: None,
                     exclude_source: SourceExclusion::Include,
+                    supertype: None,
                 }],
             })
         );

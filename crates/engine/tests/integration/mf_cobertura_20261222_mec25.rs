@@ -5,6 +5,10 @@
 //!   counter that spell unless that player pays {1}." A revelação cria um
 //!   gatilho atrasado que vale o jogo todo e só olha a primeira mágica de cada
 //!   oponente na partida (CR 103.6, CR 603.7b, CR 603.2, CR 118.12).
+//! - **Kassandra, Eagle Bearer**: "Whenever a creature you control with a
+//!   legendary Equipment attached to it deals combat damage to a player, draw a
+//!   card." O supertipo qualifica o Equipamento, não a criatura (CR 205.4a,
+//!   CR 301.5, CR 510.3a).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -146,4 +150,74 @@ fn chancellor_of_the_annex_counters_each_opponents_first_spell_of_the_game() {
 #[test]
 fn chancellor_of_the_annex_kept_hidden_taxes_nothing() {
     assert_eq!(chancellor_of_the_annex(false), [(false, 19), (false, 18)]);
+}
+
+// ------------------------------------------------------------ Kassandra
+
+const KASSANDRA: &str = "Haste\nWhen Kassandra enters, search your graveyard, hand, and library for a card named The Spear of Leonidas, put it onto the battlefield, then shuffle.\nWhenever a creature you control with a legendary Equipment attached to it deals combat damage to a player, draw a card.";
+
+/// P0 controls Kassandra and a 2/2 carrying an Equipment, and attacks P1 with
+/// the 2/2 alone. Returns how many cards P0 drew from combat damage and P1's
+/// life afterwards.
+fn kassandra_attack(legendary_equipment: bool, legendary_bearer: bool) -> (usize, i32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::card_type::Supertype;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B", "Filler C"]);
+    sc.with_library_top(P1, &["Filler D", "Filler E"]);
+    sc.add_creature(P0, "Kassandra, Eagle Bearer", 2, 2)
+        .from_oracle_text(KASSANDRA);
+    let bearer = sc.add_creature(P0, "Bearer", 2, 2).id();
+    let gear = sc
+        .add_artifact_from_oracle(P0, "Gear", "")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&bearer).unwrap().summoning_sick = false;
+        if legendary_equipment {
+            let gear = st.objects.get_mut(&gear).unwrap();
+            gear.card_types.supertypes.push(Supertype::Legendary);
+            gear.base_card_types.supertypes.push(Supertype::Legendary);
+        }
+        if legendary_bearer {
+            let bearer = st.objects.get_mut(&bearer).unwrap();
+            bearer.card_types.supertypes.push(Supertype::Legendary);
+            bearer.base_card_types.supertypes.push(Supertype::Legendary);
+        }
+    }
+    engine::game::effects::attach::attach_to(runner.state_mut(), gear, bearer);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let hand_before = runner.state().players[0].hand.len();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bearer, AttackTarget::Player(P1))])
+        .expect("declara o ataque");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        runner
+            .act(GameAction::PassPriority)
+            .expect("passa a prioridade");
+    }
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    let st = runner.state();
+    (st.players[0].hand.len() - hand_before, st.players[1].life)
+}
+
+#[test]
+fn kassandra_draws_when_a_creature_with_a_legendary_equipment_connects() {
+    assert_eq!(kassandra_attack(true, false), (1, 18));
+}
+
+/// Controle: o Equipamento não é lendário. Uma criatura lendária carregando
+/// um Equipamento comum também não conta — o "legendary" é do Equipamento.
+#[test]
+fn kassandra_ignores_a_nonlegendary_equipment() {
+    assert_eq!(kassandra_attack(false, false), (0, 18));
+    assert_eq!(kassandra_attack(false, true), (0, 18));
 }

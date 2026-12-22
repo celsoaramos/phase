@@ -6851,6 +6851,7 @@ pub(crate) fn attachment_creatures_you_control_filter(kind: AttachmentKind) -> T
                 kind,
                 controller: None,
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             }]),
     )
 }

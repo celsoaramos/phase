@@ -3845,6 +3845,7 @@ mod tests {
                     kind: AttachmentKind::Aura,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Exclude,
+                    supertype: None,
                 }]),
             )));
             aura.attached_to = Some(host.into());

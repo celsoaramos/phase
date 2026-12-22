@@ -2440,6 +2440,7 @@ pub(crate) fn parse_attached_subject_has_other_attachment_filter(
         kind,
         controller: None,
         exclude_source: SourceExclusion::Exclude,
+        supertype: None,
     });
     Ok((rest, TargetFilter::Typed(filter)))
 }
@@ -2612,6 +2613,7 @@ fn parse_enchanted_status_filter(input: &str) -> OracleResult<'_, TargetFilter> 
                 kind: crate::types::ability::AttachmentKind::Aura,
                 controller: None,
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             }]),
         ),
         tag("enchanted"),
@@ -22268,6 +22270,7 @@ mod tests {
                         kind,
                         controller: None,
                         exclude_source: SourceExclusion::Exclude,
+                        supertype: None,
                     },
                 ],
                 "{text}"
@@ -22454,6 +22457,7 @@ mod tests {
                     kind: crate::types::ability::AttachmentKind::Aura,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 },
             ])),
         };

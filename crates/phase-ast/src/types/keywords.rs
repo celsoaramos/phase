@@ -6483,9 +6483,9 @@ mod tests {
             tf.properties.contains(&FilterProp::HasAttachment {
                 kind: AttachmentKind::Aura,
                 controller: None,
-                exclude_source: crate::types::ability::SourceExclusion::Exclude,
+                exclude_source: crate::types::ability::SourceExclusion::Exclude, supertype: None,
             }),
-            "expected FilterProp::HasAttachment {{ Aura, exclude_source }}; got {:?}",
+            "expected FilterProp::HasAttachment {{ Aura, exclude_source }, supertype: None,}; got {:?}",
             tf.properties
         );
     }

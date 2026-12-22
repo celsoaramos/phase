@@ -9289,7 +9289,7 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
                 FilterProp::HasAttachment {
                     kind: AttachmentKind::Equipment,
                     controller: None,
-                    exclude_source: crate::types::ability::SourceExclusion::Include,
+                    exclude_source: crate::types::ability::SourceExclusion::Include, supertype: None,
                 },
             ])),
         }),
@@ -9304,7 +9304,7 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
                 FilterProp::HasAttachment {
                     kind: AttachmentKind::Aura,
                     controller: None,
-                    exclude_source: crate::types::ability::SourceExclusion::Include,
+                    exclude_source: crate::types::ability::SourceExclusion::Include, supertype: None,
                 },
             ])),
         }),
@@ -23275,6 +23275,7 @@ fn strip_attachment_relative_clause(subject: &str) -> (&str, Option<FilterProp>)
                 kind: AttachmentKind::Aura,
                 controller: Some(ControllerRef::You),
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
         ),
         (
@@ -23283,6 +23284,7 @@ fn strip_attachment_relative_clause(subject: &str) -> (&str, Option<FilterProp>)
                 kind: AttachmentKind::Aura,
                 controller: Some(ControllerRef::You),
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
         ),
         (
@@ -23291,6 +23293,7 @@ fn strip_attachment_relative_clause(subject: &str) -> (&str, Option<FilterProp>)
                 kind: AttachmentKind::Equipment,
                 controller: Some(ControllerRef::You),
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
         ),
         (
@@ -23299,6 +23302,7 @@ fn strip_attachment_relative_clause(subject: &str) -> (&str, Option<FilterProp>)
                 kind: AttachmentKind::Equipment,
                 controller: Some(ControllerRef::You),
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
         ),
     ];

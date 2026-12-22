@@ -1528,6 +1528,7 @@ pub fn parse_enchant_attachment_qualifier(input: &str) -> OracleResult<'_, Filte
             } else {
                 crate::types::ability::SourceExclusion::Include
             },
+            supertype: None,
         },
     ))
 }

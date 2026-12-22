@@ -1128,8 +1128,16 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 kind,
                 controller,
                 exclude_source,
+                supertype,
             } => {
-                let kind_s = kind.subtype_name().to_lowercase();
+                let kind_s = match supertype {
+                    Some(supertype) => format!(
+                        "{} {}",
+                        format!("{supertype:?}").to_lowercase(),
+                        kind.subtype_name().to_lowercase()
+                    ),
+                    None => kind.subtype_name().to_lowercase(),
+                };
                 let qualifier = if exclude_source.is_exclude() {
                     " another"
                 } else {

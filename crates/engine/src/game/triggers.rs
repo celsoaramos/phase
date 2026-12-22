@@ -48072,6 +48072,7 @@ pub mod tests {
                     kind: crate::types::ability::AttachmentKind::Aura,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 },
             ])),
         };
@@ -48114,6 +48115,7 @@ pub mod tests {
                     kind: crate::types::ability::AttachmentKind::Equipment,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 },
             ])),
         };

@@ -12091,7 +12091,7 @@ fn parse_attachment_presence_suffix(text: &str) -> Option<(FilterProp, usize)> {
 
     let trimmed = text.trim_start();
     let ws = text.len() - trimmed.len();
-    let (rest, kind) = delimited(
+    let (rest, (supertype, kind)) = delimited(
         (
             tag::<_, _, OracleError<'_>>("with "),
             alt((
@@ -12101,7 +12101,15 @@ fn parse_attachment_presence_suffix(text: &str) -> Option<(FilterProp, usize)> {
                 tag("at least one "),
             )),
         ),
-        attachment_noun,
+        // CR 205.4a: an optional supertype on the attachment ("a legendary
+        // Equipment", Kassandra, Eagle Bearer).
+        (
+            opt(terminated(
+                super::oracle_effect::conditions::parse_supertype_word,
+                tag(" "),
+            )),
+            attachment_noun,
+        ),
         terminated(
             preceded(tag(" attached to "), alt((tag("them"), tag("it")))),
             not(satisfy(|c: char| c.is_alphanumeric() || c == '\'')),
@@ -12109,10 +12117,16 @@ fn parse_attachment_presence_suffix(text: &str) -> Option<(FilterProp, usize)> {
     )
     .parse(trimmed)
     .ok()?;
-    Some((
-        attachment_kinds_filter_prop(vec![kind], None),
-        ws + trimmed.len() - rest.len(),
-    ))
+    let prop = match supertype {
+        Some(supertype) => FilterProp::HasAttachment {
+            kind,
+            controller: None,
+            exclude_source: crate::types::ability::SourceExclusion::Include,
+            supertype: Some(supertype),
+        },
+        None => attachment_kinds_filter_prop(vec![kind], None),
+    };
+    Some((prop, ws + trimmed.len() - rest.len()))
 }
 
 pub(crate) fn attachment_kinds_filter_prop(
@@ -12124,6 +12138,7 @@ pub(crate) fn attachment_kinds_filter_prop(
             kind: kind.clone(),
             controller,
             exclude_source: crate::types::ability::SourceExclusion::Include,
+            supertype: None,
         },
         _ => FilterProp::HasAnyAttachmentOf { kinds, controller },
     }
@@ -21904,6 +21919,7 @@ mod tests {
                     kind: kind.clone(),
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 }),
                 "{phrase}: {:?}",
                 tf.properties
@@ -21911,6 +21927,36 @@ mod tests {
         }
         // A creature subtype is not an attachment.
         assert!(parse_attachment_presence_suffix(" with a human attached to it").is_none());
+    }
+
+    /// CR 205.4a: a supertype on the attachment noun ("a legendary Equipment",
+    /// Kassandra, Eagle Bearer) qualifies the attachment, not the host.
+    #[test]
+    fn attachment_presence_suffix_reads_attachment_supertype() {
+        let (f, rest) = parse_type_phrase_folding(
+            "creature you control with a legendary equipment attached to it",
+        );
+        assert!(rest.trim().is_empty(), "leftover {rest:?}");
+        let TargetFilter::Typed(tf) = f else {
+            panic!("expected Typed, got {f:?}");
+        };
+        assert!(
+            tf.properties.contains(&FilterProp::HasAttachment {
+                kind: AttachmentKind::Equipment,
+                controller: None,
+                exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: Some(Supertype::Legendary),
+            }),
+            "{:?}",
+            tf.properties
+        );
+        assert!(
+            !tf.properties
+                .iter()
+                .any(|p| matches!(p, FilterProp::HasSupertype { .. })),
+            "the host is not required to be legendary: {:?}",
+            tf.properties
+        );
     }
 
     #[test]
@@ -27193,6 +27239,7 @@ mod tests {
                     kind: AttachmentKind::Aura,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 }),
             }]
         );
@@ -27210,6 +27257,7 @@ mod tests {
                     kind: AttachmentKind::Equipment,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 }),
             }]
         );
@@ -27248,6 +27296,7 @@ mod tests {
                     kind: AttachmentKind::Aura,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 }),
             }]
         );
@@ -27270,6 +27319,7 @@ mod tests {
                     kind: AttachmentKind::Equipment,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 }),
             }]
         );
