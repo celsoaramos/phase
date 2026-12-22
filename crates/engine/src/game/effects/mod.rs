@@ -22847,12 +22847,17 @@ fn effect_iterates_over_parent_target(effect: &Effect) -> bool {
     // controller or owner (Hunted by The Family's "For each of them, that
     // creature's controller faces a villainous choice") is slot-less, but its
     // chooser and its branches name the parent object, so a per-member loop
-    // binds each member in turn.
+    // binds each member in turn. CR 111.2: so is a token created by the parent
+    // object's controller or owner (Soul of Emancipation's "For each of those
+    // permanents, its controller creates …").
     if matches!(
         effect,
         Effect::ChooseOneOf {
             chooser: PlayerFilter::ParentObjectTargetController
                 | PlayerFilter::ParentObjectTargetOwner,
+            ..
+        } | Effect::Token {
+            owner: TargetFilter::ParentTargetController | TargetFilter::ParentTargetOwner,
             ..
         }
     ) {
@@ -33864,12 +33869,16 @@ fn resolve_chain_body(
                     let ctx = filter::FilterContext::from_ability(effective);
                     if matches!(filter, TargetFilter::ParentTarget) {
                         // CR 608.2c + CR 115.1: "for each of them" over the
-                        // targets an earlier "choose … targets" instruction
-                        // declared (Hunted by The Family): the members are
+                        // targets an earlier instruction declared (Hunted by
+                        // The Family, Soul of Emancipation): the members are
                         // the stamped parent targets (else this instruction's
                         // own inherited object targets), in declaration
-                        // order, each one still the object that was targeted
-                        // (CR 400.7).
+                        // order. CR 608.2b already dropped the targets that
+                        // were illegal as the spell or ability began to
+                        // resolve; a legal target that the earlier
+                        // instruction itself moved (destroyed) is still a
+                        // member, read through last known information
+                        // (CR 608.2h).
                         let candidates = effective
                             .context
                             .parent_target_iteration_members
@@ -33887,9 +33896,7 @@ fn resolve_chain_body(
                         let mut seen = HashSet::new();
                         candidates
                             .into_iter()
-                            .filter(|id| {
-                                seen.insert(*id) && effective.target_pin_is_current(*id, state)
-                            })
+                            .filter(|id| seen.insert(*id))
                             .collect()
                     } else if let Some(candidate_ids) =
                         effective.context.parent_target_iteration_members.clone()

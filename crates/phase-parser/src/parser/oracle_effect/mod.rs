@@ -1981,16 +1981,19 @@ fn strip_for_each_chosen_target_copy_prefix(
     .then_some(body)
 }
 
-/// CR 701.55a + CR 608.2c: "For each of them, that creature's controller faces
-/// a villainous choice — …" directly after a "Choose <N> target <noun>" head
-/// (Hunted by The Family). Each chosen target gets its own villainous choice,
-/// made by that target's controller and applied to that target alone, so the
-/// body repeats once per chosen target. Only a villainous-choice body is
-/// claimed: it is the one per-target body here whose every object reference
-/// ("that creature", "it") names the iteration's member. Other bodies keep
-/// their prior parse.
+/// CR 608.2c + CR 115.1: "For each of them, …" / "For each of those <noun>, …"
+/// directly after an instruction with several chosen targets repeats the body
+/// once per chosen target, binding that target as the body's object referent.
+/// Claimed bodies are the ones whose every reference names that one target's
+/// controller or the target itself:
+/// - CR 701.55a: "that creature's controller faces a villainous choice — …"
+///   (Hunted by The Family) — each target gets its own choice;
+/// - CR 111.2: "its controller creates <token>" (Soul of Emancipation) — one
+///   token for each target, created by that target's controller.
+///
+/// Other bodies keep their prior parse.
 #[inline(never)]
-fn strip_for_each_chosen_target_villainous_prefix(
+fn strip_for_each_chosen_target_prefix(
     text: &str,
     clauses: &[ClauseIr],
     ctx: &ParseContext,
@@ -2002,10 +2005,7 @@ fn strip_for_each_chosen_target_villainous_prefix(
     {
         return None;
     }
-    let Effect::TargetOnly {
-        target: TargetFilter::Typed(typed),
-    } = &head.parsed.effect
-    else {
+    let Some(TargetFilter::Typed(typed)) = head.parsed.effect.target_filter() else {
         return None;
     };
     let restated = match &anaphor {
@@ -2027,14 +2027,15 @@ fn strip_for_each_chosen_target_villainous_prefix(
     let parsed =
         parse_effect_chain_with_context_and_provenance(&body, AbilityKind::Spell, &mut body_ctx)
             .value;
-    matches!(
-        &*parsed.effect,
-        Effect::ChooseOneOf {
-            chooser: PlayerFilter::ParentObjectTargetController,
-            ..
-        }
-    )
-    .then_some(body)
+    let claimed = parsed.sub_ability.is_none()
+        && match &*parsed.effect {
+            Effect::ChooseOneOf { chooser, .. } => {
+                *chooser == PlayerFilter::ParentObjectTargetController
+            }
+            Effect::Token { owner, .. } => *owner == TargetFilter::ParentTargetController,
+            _ => false,
+        };
+    claimed.then_some(body)
 }
 
 /// Classify one emitted clause for [`admitted_population_producer`].
@@ -63096,10 +63097,10 @@ fn parse_effect_chain_ir_body(
         {
             (None, body, None, None, None)
         } else if let Some(body) =
-            strip_for_each_chosen_target_villainous_prefix(&text, builder.clauses(), ctx)
+            strip_for_each_chosen_target_prefix(&text, builder.clauses(), ctx)
         {
-            // CR 701.55a + CR 608.2c: one villainous choice per chosen target —
-            // the repeat driver binds each target in turn as `ParentTarget`.
+            // CR 608.2c + CR 115.1: one repetition per chosen target — the
+            // repeat driver binds each target in turn as `ParentTarget`.
             (
                 Some(RepeatCount::for_each_prefix(QuantityExpr::Ref {
                     qty: QuantityRef::ObjectCount {

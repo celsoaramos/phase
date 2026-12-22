@@ -19054,3 +19054,77 @@ fn spectral_adversary_unpaid_does_nothing() {
     assert!(!self_phased);
     assert_eq!(foes, [false, false, false]);
 }
+
+const SOUL_OF_EMANCIPATION: &str = "When this creature enters, destroy up to three other target nonland permanents. For each of those permanents, its controller creates a 3/3 white Angel creature token with flying.";
+
+/// P0 conjura o Soul of Emancipation (custo zerado) e mira as criaturas de
+/// `picks`: duas de P1 (a segunda com marcador de escudo) e uma de P0. Devolve
+/// (zona de cada uma das três, Anjos 3/3 de P0, Anjos 3/3 de P1).
+fn soul_of_emancipation(picks: &[usize]) -> ([Zone; 3], usize, usize) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let first = s.add_creature(P1, "Urso", 2, 2).id();
+    let shielded = s.add_creature(P1, "Escudado", 2, 2).id();
+    let own = s.add_creature(P0, "Meu", 1, 1).id();
+    s.with_counter(shielded, CounterType::Shield, 1);
+    let soul = s
+        .add_creature_to_hand_from_oracle(P0, "Soul of Emancipation", 6, 6, SOUL_OF_EMANCIPATION)
+        .with_mana_cost(free())
+        .id();
+    let candidates = [first, shielded, own];
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, soul), "conjura");
+    let mut chosen = picks.iter().map(|&i| candidates[i]);
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: chosen.next().map(engine::types::ability::TargetRef::Object),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    let st = runner.state();
+    let angels = |player: PlayerId| {
+        st.battlefield
+            .iter()
+            .filter(|id| {
+                let obj = &st.objects[id];
+                obj.is_token
+                    && obj.controller == player
+                    && obj.name == "Angel"
+                    && obj.power == Some(3)
+                    && obj.toughness == Some(3)
+            })
+            .count()
+    };
+    (
+        candidates.map(|id| st.objects[&id].zone),
+        angels(P0),
+        angels(P1),
+    )
+}
+
+/// CR 608.2c + CR 111.2: um Anjo para cada alvo, criado pelo controlador
+/// daquele alvo — também para o que o escudo salvou (ruling da carta).
+#[test]
+fn soul_of_emancipation_gives_each_targets_controller_an_angel() {
+    let (zones, p0_angels, p1_angels) = soul_of_emancipation(&[0, 1, 2]);
+    assert_eq!(zones, [Zone::Graveyard, Zone::Battlefield, Zone::Graveyard]);
+    assert_eq!(p1_angels, 2, "um por criatura de P1, destruída ou não");
+    assert_eq!(p0_angels, 1, "um pela criatura de P0");
+}
+
+/// Controle: com um alvo só, sai um Anjo só.
+#[test]
+fn soul_of_emancipation_one_target_one_angel() {
+    let (zones, p0_angels, p1_angels) = soul_of_emancipation(&[0]);
+    assert_eq!(zones[0], Zone::Graveyard);
+    assert_eq!(zones[2], Zone::Battlefield);
+    assert_eq!((p0_angels, p1_angels), (0, 1));
+}

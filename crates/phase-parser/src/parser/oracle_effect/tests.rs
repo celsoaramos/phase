@@ -124659,6 +124659,34 @@ fn for_each_of_the_chosen_targets_villainous_choice_repeats_per_target() {
         ),
         "{def:#?}"
     );
+    // CR 111.2: Soul of Emancipation — each destroyed target's controller
+    // creates its own Angel.
+    let def = parse_effect_chain(
+        "Destroy up to three other target nonland permanents. For each of those permanents, its controller creates a 3/3 white Angel creature token with flying.",
+        AbilityKind::Spell,
+    );
+    let angel = def.sub_ability.as_deref().expect("token clause");
+    assert!(
+        matches!(
+            &*angel.effect,
+            Effect::Token {
+                owner: TargetFilter::ParentTargetController,
+                ..
+            }
+        ),
+        "{def:#?}"
+    );
+    assert!(
+        matches!(
+            angel.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget
+                }
+            })
+        ),
+        "{def:#?}"
+    );
     // Control: a non-villainous body over chosen targets keeps its prior parse.
     let def = parse_effect_chain(
         "Choose two target attacking creatures. For each of those creatures, its controller may pay {1} or {2}.",
