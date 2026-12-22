@@ -1267,6 +1267,7 @@ fn fold_defending_player_intervening_if(condition: &str, effect: &str) -> Option
 fn strip_first_time_each_turn_qualifier(condition: &str) -> (String, Option<FirstTimeLimit>) {
     const PHRASE: &str = "for the first time each turn";
     const PHRASE_PER_OPPONENT: &str = "for the first time during each of their turns";
+    const PHRASE_YOUR_TURNS: &str = "for the first time during each of your turns";
     let lower = condition.to_lowercase();
     let Some((before_lower, matched_phrase, rest_lower)) = scan_preceded(&lower, |i| {
         alt((
@@ -1274,6 +1275,7 @@ fn strip_first_time_each_turn_qualifier(condition: &str) -> (String, Option<Firs
                 FirstTimeLimit::EachOpponentTurn,
                 tag::<_, _, OracleError<'_>>(PHRASE_PER_OPPONENT),
             ),
+            value(FirstTimeLimit::EachControllerTurn, tag(PHRASE_YOUR_TURNS)),
             value(FirstTimeLimit::EachTurn, tag(PHRASE)),
         ))
         .parse(i)
@@ -4177,6 +4179,19 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     def.attack_declaration_ordinal =
         attack_declaration_ordinal(modifiers, &def.mode).or(def.attack_declaration_ordinal);
     def.constraint = lowered_trigger_constraint(modifiers, &def);
+    // CR 603.2: "for the first time during each of your turns" — only events on the
+    // controller's own turns count (Cat Collector).
+    if modifiers.first_time_limit == Some(FirstTimeLimit::EachControllerTurn) {
+        let your_turn = TriggerCondition::DuringPlayersTurn {
+            player: PlayerFilter::Controller,
+        };
+        def.condition = Some(match def.condition.take() {
+            None => your_turn,
+            Some(existing) => TriggerCondition::And {
+                conditions: vec![your_turn, existing],
+            },
+        });
+    }
     // CR 603.2h + CR 608.2d: the engine observes the indicated action as the controller
     // accepting the ability's single non-iterated "you may" instruction. Any other body
     // names an action the engine cannot observe — strict failure, not a limit that never
@@ -6424,9 +6439,12 @@ fn lowered_trigger_constraint(
             }
             // CR 603.2: Apply trigger-event frequency limits as a fallback.
             modifiers.first_time_limit.map(|limit| match limit {
-                FirstTimeLimit::EachTurn => TriggerConstraint::OncePerTurn {
-                    spent_by: TriggerLimitSpend::Triggering,
-                },
+                // The "your turns" half is the condition `lower_trigger_ir` adds.
+                FirstTimeLimit::EachTurn | FirstTimeLimit::EachControllerTurn => {
+                    TriggerConstraint::OncePerTurn {
+                        spent_by: TriggerLimitSpend::Triggering,
+                    }
+                }
                 FirstTimeLimit::EachOpponentTurn => TriggerConstraint::OncePerOpponentPerTurn,
             })
         })
@@ -13565,6 +13583,19 @@ fn try_parse_ability_activation_trigger(lower: &str) -> Option<(TriggerMode, Tri
         person: SubjectPerson,
     ) -> OracleResult<'_, Option<TargetFilter>> {
         let (rest, _) = (tag("an "), opt(tag("activated ")), tag("ability")).parse(input)?;
+        // CR 608.2c: "of a planeswalker of that type" names the type the same
+        // ability just chose (Leori, Sparktouched Hunter).
+        if let Ok((rest, _)) =
+            tag::<_, _, OracleError<'_>>(" of a planeswalker of that type").parse(rest)
+        {
+            return Ok((
+                rest,
+                Some(TargetFilter::Typed(
+                    TypedFilter::new(TypeFilter::Planeswalker)
+                        .properties(vec![FilterProp::IsChosenPlaneswalkerType]),
+                )),
+            ));
+        }
         // CR 602.1a + CR 113.7: Optional source-object filter narrows the
         // trigger to abilities whose source matches a type filter ("of an
         // artifact or creature", "of a creature or land", "of a permanent").
@@ -13716,7 +13747,8 @@ fn try_parse_ability_activation_trigger(lower: &str) -> Option<(TriggerMode, Tri
             Option<TriggerCondition>,
         ),
     > {
-        let (rest, _) = alt((tag("whenever "), tag("when "))).parse(input)?;
+        // A delayed trigger's condition arrives without its "whenever" (CR 603.7b).
+        let (rest, _) = opt(alt((tag("whenever "), tag("when ")))).parse(input)?;
         let (rest, (subject, person)) = parse_subject_and_verb(rest)?;
         let (rest, source_filter) = parse_ability_object(rest, person)?;
         let (rest, qualifier) = parse_qualifier(rest)?;

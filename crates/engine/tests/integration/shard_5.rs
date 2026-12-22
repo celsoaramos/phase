@@ -604,4 +604,5 @@ mod zilortha_lethal_damage_by_power;
 mod zimone_all_questioning;
 mod zone_change_reflexive_this_way;
 
+mod mf_relatos_20261222_14;
 mod x_tap_restore;

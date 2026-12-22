@@ -1207,6 +1207,8 @@ pub(crate) fn compute_options(
         }
         // CR 205.3i: Land types include the basic land types plus Cave, Desert, Gate, etc.
         ChoiceType::LandType => to_strings(LAND_TYPES),
+        // CR 205.3j: the planeswalker types.
+        ChoiceType::PlaneswalkerType => to_strings(crate::types::card_type::PLANESWALKER_SUBTYPES),
         // CR 102.3: An opponent is any player not on the choosing player's team
         // (in a free-for-all game, every other player). `players::opponents`
         // already drops eliminated players (CR 104.3a — a player who loses

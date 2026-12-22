@@ -830,6 +830,26 @@ pub(crate) fn resolve_restrictions(
                 .get(&source_id)
                 .and_then(|obj| obj.chosen_creature_type())
                 .map(|ct| ManaRestriction::OnlyForCreatureType(ct.to_string())),
+            // CR 106.6: the spell half and the activation half of one printed permission.
+            ManaSpendRestriction::ChosenTypeSpellOrAbility { creatures_only } => state
+                .objects
+                .get(&source_id)
+                .and_then(|obj| obj.chosen_creature_type())
+                .map(|ct| {
+                    let of_type =
+                        |spell_type: String| ManaRestriction::OnlyForTypeSpellsOrAbilities {
+                            spell_type,
+                            ability: crate::types::mana::AbilityActivationScope::OfSpellType,
+                        };
+                    if *creatures_only {
+                        ManaRestriction::OnlyForAny(vec![
+                            ManaRestriction::OnlyForCreatureType(ct.to_string()),
+                            of_type(format!("Creature {ct}")),
+                        ])
+                    } else {
+                        of_type(ct.to_string())
+                    }
+                }),
             // CR 105.2 + CR 106.6: The spell's color must equal the mana
             // source's live chosen color. A missing source/choice is not an
             // omitted restriction; it makes this produced mana unspendable.

@@ -1239,6 +1239,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 parts.push(format!("{value}").to_lowercase());
             }
             FilterProp::IsChosenCreatureType => parts.push("chosen creature type".into()),
+            FilterProp::IsChosenPlaneswalkerType => parts.push("chosen planeswalker type".into()),
             FilterProp::IsAnyChosenCreatureType => {
                 parts.push("a creature type chosen this way".into())
             }
@@ -2943,6 +2944,7 @@ fn fmt_choice_type(ct: &ChoiceType) -> String {
         }
         ChoiceType::Labeled { options } => return format!("one of: {}", options.join(", ")),
         ChoiceType::LandType => "land type",
+        ChoiceType::PlaneswalkerType => "planeswalker type",
         ChoiceType::DieResult => "result",
         ChoiceType::CardPredicate { .. } => "card predicate",
         ChoiceType::CardPredicateGuess { .. } => "card predicate guess",
