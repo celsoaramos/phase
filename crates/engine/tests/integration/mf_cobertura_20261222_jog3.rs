@@ -1,8 +1,10 @@
 //! Cobertura (faixa A, bloco jog3): cartas da fila jogadas pelo motor.
 
+use engine::game::keywords::has_keyword;
 use engine::game::scenario::{GameScenario, P0, P1};
 use engine::types::events::GameEvent;
 use engine::types::game_state::GameRng;
+use engine::types::keywords::Keyword;
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -191,4 +193,104 @@ fn puzzle_ward_highest_face_follows_the_die() {
     assert_eq!(roll(seed, D20, false, true).drawn, 0);
     let seed = seed_for(D20, 20);
     assert_eq!(roll(seed, D20, false, true).drawn, 1);
+}
+
+// ---------------------------------------------------------------------------
+// Farideh, Devil's Chosen
+// ---------------------------------------------------------------------------
+
+const FARIDEH: &str = "Dark One's Own Luck — Whenever you roll one or more dice, Farideh gains flying and menace until end of turn. If any of those results was 10 or higher, draw a card.";
+
+/// What one roll did with Farideh on the battlefield.
+struct FaridehRoll {
+    results: Vec<u8>,
+    drawn: usize,
+    flying_and_menace: bool,
+}
+
+/// P0 controls Farideh and casts a constructed sorcery reading `text`, with the
+/// RNG reset to `seed` right before it resolves.
+fn farideh_roll(seed: u64, text: &str) -> FaridehRoll {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Top A", "Top B", "Top C"]);
+    scenario.with_library_top(P1, &["Other A", "Other B"]);
+    let farideh = scenario
+        .add_creature_from_oracle(P0, "Farideh, Devil's Chosen", 3, 3, FARIDEH)
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Dice Probe", false, text)
+        .id();
+    let mut runner = scenario.build();
+    let hand_before = runner.state().players[0].hand.len();
+    let mut committed = runner.cast(spell).commit();
+    let state = committed.state_mut();
+    state.rng_seed = seed;
+    state.rng_word_pos = 0;
+    state.rng = GameRng::seed_from_u64(seed);
+    let outcome = committed.resolve();
+    let results = outcome
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::DieRolled {
+                result: Some(result),
+                ..
+            } => Some(*result),
+            _ => None,
+        })
+        .collect();
+    assert!(runner.state().stack.is_empty(), "everything resolved");
+    let state = runner.state();
+    let farideh = &state.objects[&farideh];
+    FaridehRoll {
+        results,
+        drawn: state.players[0].hand.len() + 1 - hand_before,
+        flying_and_menace: has_keyword(farideh, &Keyword::Flying)
+            && has_keyword(farideh, &Keyword::Menace),
+    }
+}
+
+/// The first seed whose roll of `text` gives results satisfying `wanted`.
+fn farideh_seed(text: &str, wanted: impl Fn(&[u8]) -> bool) -> u64 {
+    (0..2000)
+        .find(|&seed| wanted(&farideh_roll(seed, text).results))
+        .expect("a seed with the wanted results")
+}
+
+/// CR 706.2: one die showing 10 or more — Farideh gains flying and menace and
+/// her controller draws.
+#[test]
+fn farideh_draws_when_a_result_reaches_ten() {
+    let seed = farideh_seed("Roll a d20.", |r| r == [14]);
+    let roll = farideh_roll(seed, "Roll a d20.");
+    assert!(roll.flying_and_menace);
+    assert_eq!(roll.drawn, 1);
+}
+
+/// Control: a result under 10 still grants flying and menace, but draws
+/// nothing.
+#[test]
+fn farideh_does_not_draw_under_ten() {
+    let seed = farideh_seed("Roll a d20.", |r| r == [9]);
+    let roll = farideh_roll(seed, "Roll a d20.");
+    assert!(roll.flying_and_menace);
+    assert_eq!(roll.drawn, 0);
+}
+
+/// CR 603.2c: two dice rolled at once are one trigger; "any of those results"
+/// is satisfied by either of them, and the draw happens once.
+#[test]
+fn farideh_reads_every_die_of_the_batch() {
+    const TWO: &str = "Roll two d20.";
+    let seed = farideh_seed(TWO, |r| {
+        r.len() == 2 && r.iter().filter(|&&x| x >= 10).count() == 1
+    });
+    let roll = farideh_roll(seed, TWO);
+    assert_eq!(roll.drawn, 1, "results {:?}", roll.results);
+
+    let seed = farideh_seed(TWO, |r| r.len() == 2 && r.iter().all(|&x| x < 10));
+    let roll = farideh_roll(seed, TWO);
+    assert_eq!(roll.drawn, 0, "results {:?}", roll.results);
+    assert!(roll.flying_and_menace);
 }

@@ -2632,6 +2632,27 @@ pub enum DieResultCount {
     Equal { value: u8 },
     /// "for each even result" / "for each odd result".
     Parity { parity: Parity },
+    /// "if any of those results was N or higher": how many results reached N.
+    AtLeast { value: u8 },
+}
+
+/// CR 706.4 + CR 603.2c: whose die results a [`QuantityRef::DieRollResults`]
+/// count reads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DieRollSet {
+    /// The die-roll instruction this resolution most recently completed.
+    #[default]
+    ThisResolution,
+    /// CR 603.2c: the rolls in the event batch the resolving trigger fired on —
+    /// "those results" of "whenever you roll one or more dice" (Farideh,
+    /// Devil's Chosen).
+    TriggeringEvents,
+}
+
+impl DieRollSet {
+    pub fn is_this_resolution(&self) -> bool {
+        *self == DieRollSet::ThisResolution
+    }
 }
 
 impl DieResultCount {
@@ -2651,6 +2672,7 @@ impl DieResultCount {
             }
             DieResultCount::Equal { value } => matching(&|r| r == i32::from(value)),
             DieResultCount::Parity { parity } => matching(&|r| parity.matches(i64::from(r))),
+            DieResultCount::AtLeast { value } => matching(&|r| r >= i32::from(value)),
         };
         i32::try_from(n).unwrap_or(i32::MAX)
     }
@@ -16397,8 +16419,14 @@ pub enum QuantityRef {
     /// die-roll instruction this resolution most recently completed — "for each
     /// different result" (Circuits Act), "for each even result" and "if you
     /// rolled 6 exactly seven times" (Luck Bobblehead), and the CR 706.5
-    /// "rolled doubles" test (Celebr-8000).
-    DieRollResults { count: DieResultCount },
+    /// "rolled doubles" test (Celebr-8000). `rolls` names whose results are
+    /// counted: this resolution's roll, or the rolls a "whenever you roll one or
+    /// more dice" trigger fired on ("if any of those results was 10 or higher").
+    DieRollResults {
+        count: DieResultCount,
+        #[serde(default, skip_serializing_if = "DieRollSet::is_this_resolution")]
+        rolls: DieRollSet,
+    },
     /// CR 705.2: the coin flips the controller has won during this resolution —
     /// "if you win two or more flips" (Fiery Gambit) after a flip run.
     CoinFlipsWon,

@@ -23285,6 +23285,36 @@ fn trigger_rolled_die_highest_natural_result() {
     );
 }
 
+/// CR 603.2c + CR 706.2: "any of those results" in a batched die-roll trigger
+/// counts the rolls the trigger fired on (Farideh, Devil's Chosen); the draw is
+/// gated, the keyword grant is not.
+#[test]
+fn trigger_rolled_dice_any_of_those_results_threshold() {
+    let def = parse_trigger_line(
+        "Whenever you roll one or more dice, ~ gains flying and menace until end of turn. If any of those results was 10 or higher, draw a card.",
+        "Farideh, Devil's Chosen",
+    );
+    assert_eq!(def.mode, TriggerMode::RolledDie);
+    assert!(def.batched);
+    let chain = trigger_chain_abilities(&def);
+    assert_eq!(chain.len(), 2);
+    assert!(chain[0].condition.is_none());
+    assert!(matches!(*chain[1].effect, Effect::Draw { .. }));
+    assert_eq!(
+        chain[1].condition,
+        Some(AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::DieRollResults {
+                    count: crate::types::ability::DieResultCount::AtLeast { value: 10 },
+                    rolls: crate::types::ability::DieRollSet::TriggeringEvents,
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        })
+    );
+}
+
 #[test]
 fn trigger_rolled_die_no_result_filter_is_none() {
     // Regression: the bare "a die" form classifies as RolledDieOnce with no
