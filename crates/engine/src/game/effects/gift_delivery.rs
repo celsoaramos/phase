@@ -315,6 +315,10 @@ mod tests {
         assert_eq!(
             events,
             vec![
+                // CR 702.174c: the controller gave the gift.
+                GameEvent::GiftGiven {
+                    player_id: PlayerId(0),
+                },
                 GameEvent::ExtraTurnCreated {
                     player_id: PlayerId(1),
                     anchor: state.active_player,
@@ -327,7 +331,7 @@ mod tests {
             ]
         );
         let turn = &state.extra_turns[0];
-        let GameEvent::ExtraTurnCreated { player_id, anchor } = &events[0] else {
+        let GameEvent::ExtraTurnCreated { player_id, anchor } = &events[1] else {
             unreachable!();
         };
         assert_eq!((*player_id, *anchor), (turn.player, turn.anchor));
