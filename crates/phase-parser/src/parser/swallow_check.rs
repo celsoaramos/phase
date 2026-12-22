@@ -6122,6 +6122,21 @@ fn detect_condition_if(
     if any_ability_has_conditional_mana_spell_grant(parsed) {
         return;
     }
+    // CR 603.4 + CR 120.4b: "if at least one permanent or player was dealt
+    // exactly N of that damage" (Matoc, Lavamancer) is the trigger's per-source
+    // damage-share threshold, carried as `damage_amount` with
+    // `DamageAmountScope::PerSource` on a `PerSource`-grouped trigger.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(" of that damage")
+        && parsed.triggers.iter().any(|t| {
+            t.damage_received_grouping == crate::types::ability::DamageReceivedGrouping::PerSource
+                && t.damage_amount.as_ref().is_some_and(|threshold| {
+                    threshold.scope == crate::types::ability::DamageAmountScope::PerSource
+                })
+        })
+    {
+        return;
+    }
     // CR 101.1 + CR 608.2b: "If both targets are still legal as this ability
     // resolves" (Goblin Welder) is the ability's target-legality override,
     // carried as `IllegalTargetsDisposition::DoesNotResolveIfAnyIllegal`.

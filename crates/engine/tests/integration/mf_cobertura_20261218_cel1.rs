@@ -17577,3 +17577,149 @@ fn fortune_blinks_itself_and_its_rider_at_end_of_combat() {
 fn fortune_blinks_alone_without_a_chosen_rider() {
     assert_eq!(fortune_loyal_steed(false), (true, true, 0));
 }
+
+const RED_TERROR_CEL: &str = "Advanced Species — Whenever a red source you control deals damage to one or more permanents and/or players, put a +1/+1 counter on The Red Terror.";
+
+/// The Red Terror's +1/+1 counters after `spell_color` "Brasas" deals 1
+/// damage to each creature and each opponent (one source, many recipients),
+/// then two red creatures deal combat damage to the opponent (two sources).
+/// Returns (counters after the spell, counters after combat).
+fn the_red_terror(spell_color: engine::types::mana::ManaColor) -> (u32, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::mana::ManaColor;
+    use engine::types::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let terror = s
+        .add_creature_from_oracle(P0, "The Red Terror", 4, 3, RED_TERROR_CEL)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let goblins: Vec<ObjectId> = ["Goblin A", "Goblin B"]
+        .into_iter()
+        .map(|name| {
+            s.add_creature(P0, name, 2, 2)
+                .with_color(vec![ManaColor::Red])
+                .id()
+        })
+        .collect();
+    s.add_creature(P1, "Urso", 3, 3);
+    s.add_creature(P1, "Lobo", 3, 3);
+    let spell = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Brasas",
+            false,
+            "Brasas deals 1 damage to each creature and each opponent.",
+        )
+        .with_mana_cost(ManaCost::zero())
+        .with_color(vec![spell_color])
+        .id();
+    let mut runner = s.build();
+    let counters = |runner: &GameRunner| {
+        runner.state().objects[&terror]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0)
+    };
+    assert!(try_cast(&mut runner, spell), "conjura Brasas");
+    resolve_stack(&mut runner);
+    let after_spell = counters(&runner);
+    for id in &goblins {
+        let turn = runner.state().turn_number;
+        let object = runner.state_mut().objects.get_mut(id).unwrap();
+        object.summoning_sick = false;
+        object.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(
+            &goblins
+                .iter()
+                .map(|id| (*id, AttackTarget::Player(P1)))
+                .collect::<Vec<_>>(),
+        )
+        .expect("ataca");
+    for _ in 0..10 {
+        match runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    let _ = runner.combat_damage();
+    resolve_stack(&mut runner);
+    (after_spell, counters(&runner))
+}
+
+/// CR 120.4b + CR 603.2c: one red source dealing damage to many permanents and
+/// a player is one occurrence; two red attackers are two.
+#[test]
+fn the_red_terror_counts_each_red_source_once_per_damage_event() {
+    assert_eq!(the_red_terror(engine::types::mana::ManaColor::Red), (1, 3));
+}
+
+/// Control: a green spell's damage is not a red source's.
+#[test]
+fn the_red_terror_ignores_a_source_that_is_not_red() {
+    assert_eq!(
+        the_red_terror(engine::types::mana::ManaColor::Green),
+        (0, 2)
+    );
+}
+
+const MATOC_LAVAMANCER_CEL: &str = "Whenever a source you control deals damage, if at least one permanent or player was dealt exactly 2 of that damage, exile the top card of your library. You may play it until the end of your next turn.";
+
+/// Cards P0 has in exile after a zero-cost sorcery with `effect` resolves
+/// under Matoc, Lavamancer, which has `library` cards below it.
+fn matoc_exiles_after(effect: &str) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Matoc, Lavamancer", 3, 3, MATOC_LAVAMANCER_CEL);
+    s.add_creature(P1, "Urso", 2, 2);
+    s.add_creature(P1, "Gigante", 5, 5);
+    for index in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Grimório {index}"));
+    }
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Brasas", false, effect)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Brasas");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    st.objects
+        .values()
+        .filter(|o| o.zone == Zone::Exile && o.owner == P0)
+        .count()
+}
+
+/// CR 603.4 + CR 120.4b: one source dealing exactly 2 to several recipients
+/// triggers once; a share of 3 alongside a share of 2 still meets "at least
+/// one".
+#[test]
+fn matoc_triggers_once_when_a_share_of_the_damage_is_exactly_two() {
+    assert_eq!(
+        matoc_exiles_after(
+            "Brasas deals 2 damage to each creature your opponents control and each opponent."
+        ),
+        1
+    );
+}
+
+/// CR 603.4: no recipient was dealt exactly 2, so the trigger never fires.
+#[test]
+fn matoc_ignores_damage_that_is_never_exactly_two() {
+    assert_eq!(
+        matoc_exiles_after(
+            "Brasas deals 3 damage to each creature your opponents control and each opponent."
+        ),
+        0
+    );
+}

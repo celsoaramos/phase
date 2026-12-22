@@ -2072,7 +2072,9 @@ fn counter_occurrence_scope(trig_def: &TriggerDefinition) -> CounterOccurrenceSc
 fn groups_simultaneous_occurrences(trig_def: &TriggerDefinition) -> bool {
     if trig_def.mode == TriggerMode::DamageReceived {
         return match trig_def.damage_received_grouping {
-            DamageReceivedGrouping::PerEvent | DamageReceivedGrouping::PerRecipient => false,
+            DamageReceivedGrouping::PerEvent
+            | DamageReceivedGrouping::PerRecipient
+            | DamageReceivedGrouping::PerSource => false,
             DamageReceivedGrouping::WholeBatch => true,
         };
     }
@@ -2093,9 +2095,78 @@ fn damage_fires_per_player_recipient(trig_def: &TriggerDefinition) -> bool {
     }
     match trig_def.damage_received_grouping {
         DamageReceivedGrouping::PerRecipient => true,
-        DamageReceivedGrouping::WholeBatch => false,
+        DamageReceivedGrouping::WholeBatch | DamageReceivedGrouping::PerSource => false,
         DamageReceivedGrouping::PerEvent => trig_def.valid_target == Some(TargetFilter::Player),
     }
+}
+
+/// CR 120.4b + CR 603.2c: a source-led batched damage trigger whose occurrence
+/// is one damaging source in one damage event ("Whenever a red source you
+/// control deals damage to one or more permanents and/or players").
+fn damage_fires_per_source(trig_def: &TriggerDefinition) -> bool {
+    trig_def.batched
+        && trig_def.mode == TriggerMode::DamageDone
+        && trig_def.damage_received_grouping == DamageReceivedGrouping::PerSource
+}
+
+/// CR 120.4b + CR 603.2c: group the batch's damage records by damaging source
+/// within each damage event. Every record a source deals in one event — to
+/// any number of permanents and players, combat or not — is one occurrence; a
+/// later damage instruction of the same resolution is a later event, so the
+/// `EffectResolved` that closes each instruction starts new groups. Members
+/// are admitted through the shared per-candidate filter chain, so a source
+/// filter or an amount threshold ("exactly 2 of that damage") keeps only the
+/// records that satisfy it and a source with none forms no group.
+#[allow(clippy::too_many_arguments)] // The shared per-candidate filter chain needs each input.
+fn matching_damage_events_by_source(
+    state: &GameState,
+    event_batch: &[GameEvent],
+    trig_def: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    controller: PlayerId,
+    matcher: TriggerMatcher,
+    active_suppress_triggers: &[ActiveSuppressTriggerStatic],
+    conditions: FiringConditions<'_>,
+) -> Vec<Vec<(usize, GameEvent)>> {
+    let mut damage_event = 0usize;
+    let mut indices: HashMap<(usize, ObjectId, Option<u64>), usize> = HashMap::new();
+    let mut groups: Vec<Vec<(usize, GameEvent)>> = Vec::new();
+    for (index, candidate) in event_batch.iter().enumerate() {
+        let (source_id, source_incarnation) = match candidate {
+            GameEvent::EffectResolved { .. } => {
+                damage_event += 1;
+                continue;
+            }
+            GameEvent::DamageDealt {
+                source_id,
+                source_incarnation,
+                ..
+            } => (*source_id, *source_incarnation),
+            _ => continue,
+        };
+        if !candidate_passes_batched_filters(
+            state,
+            candidate,
+            trig_def,
+            source_context,
+            controller,
+            matcher,
+            active_suppress_triggers,
+            conditions,
+        ) {
+            continue;
+        }
+        let group_index = *indices
+            .entry((damage_event, source_id, source_incarnation))
+            .or_insert(groups.len());
+        let member = (index, candidate.clone());
+        if group_index == groups.len() {
+            groups.push(vec![member]);
+        } else {
+            groups[group_index].push(member);
+        }
+    }
+    groups
 }
 
 /// CR 510.2 + CR 120.4b + CR 603.2c: combat damage is dealt simultaneously,
@@ -2163,7 +2234,9 @@ fn damage_received_fires_per_recipient(trig_def: &TriggerDefinition) -> bool {
     trig_def.mode == TriggerMode::DamageReceived
         && match trig_def.damage_received_grouping {
             DamageReceivedGrouping::PerRecipient => true,
-            DamageReceivedGrouping::PerEvent | DamageReceivedGrouping::WholeBatch => false,
+            DamageReceivedGrouping::PerEvent
+            | DamageReceivedGrouping::WholeBatch
+            | DamageReceivedGrouping::PerSource => false,
         }
         && match trig_def.damage_amount.map(|threshold| threshold.scope) {
             None | Some(DamageAmountScope::WholeEvent) => true,
@@ -2849,6 +2922,17 @@ fn trigger_firing_groups(
             FiringGroup::with_damage_total(state, members, total)
         })
         .collect()
+    } else if damage_fires_per_source(trig_def) {
+        indexed_groups(matching_damage_events_by_source(
+            state,
+            event_batch,
+            trig_def,
+            source_context,
+            controller,
+            matcher,
+            active_suppress_triggers,
+            conditions,
+        ))
     } else if damage_fires_per_player_recipient(trig_def) {
         indexed_groups(matching_damage_events_by_player_recipient(
             state,

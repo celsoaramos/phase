@@ -47106,6 +47106,12 @@ pub enum DamageReceivedGrouping {
     /// player") fires once for each damaged player.
     #[serde(alias = "PerPlayerRecipient")]
     PerRecipient,
+    /// CR 120.4b + CR 603.2c: One occurrence per damaging source in one damage
+    /// event, however many permanents and players it dealt damage to ("Whenever
+    /// a red source you control deals damage to one or more permanents and/or
+    /// players" — The Red Terror). A separate damage instruction is a separate
+    /// event.
+    PerSource,
 }
 
 impl DamageReceivedGrouping {

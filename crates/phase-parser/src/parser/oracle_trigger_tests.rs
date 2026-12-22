@@ -53596,3 +53596,61 @@ fn conjure_duplicate_after_a_target_keeps_its_parent_target() {
         "{cards:?}"
     );
 }
+
+/// CR 120.4b + CR 603.2c: "deals damage to one or more permanents and/or
+/// players" is one occurrence per source per damage event (The Red Terror),
+/// in either recipient order; the bare "to a player" form keeps its grouping.
+#[test]
+fn source_deals_damage_to_one_or_more_recipients_groups_per_source() {
+    for recipients in ["permanents and/or players", "players and/or permanents"] {
+        let triggers = parse_trigger_lines(
+            &format!(
+                "Whenever a red source you control deals damage to one or more {recipients}, put a +1/+1 counter on ~."
+            ),
+            "The Red Terror",
+        );
+        assert_eq!(triggers.len(), 1);
+        assert_eq!(triggers[0].mode, TriggerMode::DamageDone);
+        assert!(triggers[0].batched);
+        assert_eq!(
+            triggers[0].damage_received_grouping,
+            DamageReceivedGrouping::PerSource
+        );
+    }
+    let triggers = parse_trigger_lines(
+        "Whenever a source you control deals damage to a player, you gain 1 life.",
+        "Controle",
+    );
+    assert_ne!(
+        triggers[0].damage_received_grouping,
+        DamageReceivedGrouping::PerSource
+    );
+}
+
+/// CR 603.4 + CR 120.4b: "if at least one permanent or player was dealt
+/// exactly N / N or more of that damage" on a source-led head is a per-source
+/// share threshold (Matoc, Lavamancer).
+#[test]
+fn damage_share_gate_becomes_a_per_source_threshold() {
+    for (amount, comparator) in [("exactly 2", Comparator::EQ), ("3 or more", Comparator::GE)] {
+        let triggers = parse_trigger_lines(
+            &format!(
+                "Whenever a source you control deals damage, if at least one permanent or player was dealt {amount} of that damage, draw a card."
+            ),
+            "Matoc, Lavamancer",
+        );
+        assert_eq!(triggers.len(), 1);
+        let trigger = &triggers[0];
+        assert_eq!(trigger.mode, TriggerMode::DamageDone);
+        assert!(trigger.batched);
+        assert_eq!(
+            trigger.damage_received_grouping,
+            DamageReceivedGrouping::PerSource
+        );
+        let threshold = trigger.damage_amount.expect("limite");
+        assert_eq!(threshold.comparator, comparator);
+        assert_eq!(threshold.scope, DamageAmountScope::PerSource);
+        assert!(trigger.condition.is_none());
+        assert!(!format!("{:?}", trigger.execute).contains("Unimplemented"));
+    }
+}

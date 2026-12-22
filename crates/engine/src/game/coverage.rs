@@ -5324,6 +5324,9 @@ fn trigger_details(trig: &TriggerDefinition) -> Vec<(String, String)> {
         crate::types::ability::DamageReceivedGrouping::WholeBatch => {
             d.push(("damage received grouping".into(), "whole batch".into()));
         }
+        crate::types::ability::DamageReceivedGrouping::PerSource => {
+            d.push(("damage received grouping".into(), "per source".into()));
+        }
     }
     if let Some(vt) = &trig.valid_target {
         d.push(("valid target".into(), fmt_target(vt)));
