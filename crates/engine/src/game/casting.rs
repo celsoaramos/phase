@@ -42095,21 +42095,38 @@ pub(super) fn is_plot_special_action(ability_def: &AbilityDefinition) -> bool {
     effect_is_plot_grant(&ability_def.effect)
 }
 
+/// CR 702.62a: how many time counters a suspend hand action puts on the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SuspendTimeCounters {
+    /// "Suspend N—[cost]".
+    Fixed(u32),
+    /// CR 107.3d: "Suspend X—[cost]" — the X announced as the action is taken.
+    AnnouncedX,
+}
+
 /// CR 702.62a: match the selected hand action against the printed count and cost.
 fn suspend_descriptor_count(
     effect: &Effect,
     cost: &AbilityCost,
     keywords: &[Keyword],
-) -> Option<u32> {
+) -> Option<SuspendTimeCounters> {
     let Effect::PutCounter {
         counter_type: CounterType::Time,
-        count: QuantityExpr::Fixed { value },
+        count,
         target: TargetFilter::SelfRef,
     } = effect
     else {
         return None;
     };
-    let count = u32::try_from(*value).ok().filter(|count| *count > 0)?;
+    let counters = match count {
+        QuantityExpr::Fixed { value } => {
+            SuspendTimeCounters::Fixed(u32::try_from(*value).ok().filter(|count| *count > 0)?)
+        }
+        QuantityExpr::Ref {
+            qty: QuantityRef::Variable { name },
+        } if name == "X" => SuspendTimeCounters::AnnouncedX,
+        _ => return None,
+    };
     let AbilityCost::Composite { costs } = cost else {
         return None;
     };
@@ -42124,11 +42141,21 @@ fn suspend_descriptor_count(
     keywords
         .iter()
         .any(|keyword| {
-            matches!(keyword, Keyword::Suspend { count: printed, cost: mana }
-                if *printed == count && cost == mana
-            )
+            let Keyword::Suspend {
+                count: printed,
+                cost: mana,
+            } = keyword
+            else {
+                return false;
+            };
+            cost == mana
+                && match counters {
+                    SuspendTimeCounters::Fixed(count) => *printed == count,
+                    // The printed X-suspend keeps count 0 and the {X} in its cost.
+                    SuspendTimeCounters::AnnouncedX => *printed == 0 && mana.has_x(),
+                }
         })
-        .then_some(count)
+        .then_some(counters)
 }
 
 fn is_suspend_special_action(source: Option<&GameObject>, ability: &AbilityDefinition) -> bool {
@@ -42149,7 +42176,7 @@ fn announced_suspend(
     ability: &ResolvedAbility,
     snapshot: Option<&ActivationCostSnapshot>,
     player: PlayerId,
-) -> Option<(ObjectIncarnationRef, u32)> {
+) -> Option<(ObjectIncarnationRef, SuspendTimeCounters)> {
     let record = ability.activation_record.as_ref()?;
     if record.source_zone != Zone::Hand
         || record.activator != player
@@ -42222,7 +42249,12 @@ pub(super) fn finish_suspend(
     snapshot: Option<&ActivationCostSnapshot>,
     events: &mut Vec<GameEvent>,
 ) -> Option<WaitingFor> {
-    let (source, count) = announced_suspend(ability, snapshot, player)?;
+    let (source, counters) = announced_suspend(ability, snapshot, player)?;
+    let count = match counters {
+        SuspendTimeCounters::Fixed(count) => count,
+        // CR 107.3d: the X chosen immediately before the suspend cost was paid.
+        SuspendTimeCounters::AnnouncedX => ability.chosen_x?,
+    };
     // CR 116.2f + CR 702.62a: place the counters as part of the special action.
     if suspend_cost_destination(state, source) == Some(Zone::Exile)
         && !super::effects::counters::add_counter_with_replacement(
