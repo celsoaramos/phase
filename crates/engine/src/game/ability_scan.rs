@@ -4253,6 +4253,24 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
                 crate::types::ability::CyclingHistoryWindow::ThisGame => acc,
             }
         }
+        QuantityRef::TargetCount { filter } => {
+            let mut acc = Axes {
+                event: false,
+                sibling: SiblingReads::None,
+                projected: false,
+                source_counters: false,
+                history: HistoryReads::NONE,
+                that_player: false,
+            };
+            if let Some(x) = filter {
+                acc = acc.or(scan_target_filter(
+                    x,
+                    FilterReadContext::SnapshotOrEvent,
+                    mode,
+                ));
+            }
+            acc
+        }
         QuantityRef::SpellsCastThisGame { scope, filter } => {
             let mut acc = Axes {
                 event: false,
@@ -9568,6 +9586,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }

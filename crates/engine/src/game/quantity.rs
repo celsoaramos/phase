@@ -2776,8 +2776,39 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::CommanderManaValue { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
+}
+
+/// CR 115.1 + CR 115.3 + CR 601.2c: how many distinct objects and players among
+/// `targets` match `filter` (every one when `None`). A target chosen for two
+/// instances of "target" counts once (Hinata, Dawn-Crowned ruling). Shared by
+/// `QuantityRef::TargetCount` and the spell-cost modifiers that price "for each
+/// target".
+pub(crate) fn count_distinct_chosen_targets<'a>(
+    state: &GameState,
+    targets: impl IntoIterator<Item = &'a TargetRef>,
+    filter: Option<&TargetFilter>,
+    source_id: ObjectId,
+    controller: PlayerId,
+) -> i32 {
+    let mut distinct: Vec<&TargetRef> = Vec::new();
+    for target in targets {
+        if !distinct.contains(&target) {
+            distinct.push(target);
+        }
+    }
+    distinct
+        .into_iter()
+        .filter(|target| {
+            filter.is_none_or(|filter| {
+                super::filter::chosen_target_matches_filter(
+                    state, target, filter, source_id, controller,
+                )
+            })
+        })
+        .count() as i32
 }
 
 /// Single authority extracting the dynamic `QuantityExpr` magnitude carried by
@@ -3140,6 +3171,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
@@ -3494,6 +3526,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         // CR 903.4: color identity is fixed by the printed card.
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::VoteCount { .. } => CharacteristicKinds::EMPTY,
     }
 }
@@ -3805,6 +3838,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::VoteCount { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
@@ -6511,6 +6545,15 @@ fn resolve_ref(
             };
             resolve_object_color_count(state, *scope, ctx, targets, ability, pool.as_deref())
         }
+        // CR 115.1 + CR 601.2c: the distinct chosen targets — one chosen for two
+        // instances of "target" counts once — restricted to `filter`'s class.
+        QuantityRef::TargetCount { filter } => count_distinct_chosen_targets(
+            state,
+            targets,
+            filter.as_ref(),
+            ctx.source,
+            ctx.controller.unwrap_or(controller),
+        ),
         QuantityRef::ObjectNameWordCount { scope } => {
             resolve_object_name_word_count(state, *scope, ctx, targets, ability)
         }

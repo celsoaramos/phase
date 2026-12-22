@@ -280,6 +280,16 @@ pub(crate) fn static_functions_in_zone(obj: &GameObject, def: &StaticDefinition)
     if def.active_zones.is_empty() && is_self_referential_prohibition(def) {
         return obj.zone == Zone::Stack;
     }
+    // CR 113.6e: an object's ability that restricts how that particular object
+    // can be cast ("you can't choose … as this spell's target as you cast it")
+    // functions in any zone it could be cast from and on the stack; it governs
+    // only its own cast, so it is harmless anywhere else.
+    if def.active_zones.is_empty()
+        && matches!(def.mode, StaticMode::CantChooseAsCastTarget { .. })
+        && matches!(def.affected.as_ref(), None | Some(TargetFilter::SelfRef))
+    {
+        return true;
+    }
     // CR 709.5 + CR 709.5c: on the battlefield a locked Room half doesn't
     // have its rules text — a door-stamped static functions only while its
     // half is unlocked (single authority: `room::door_text_functions`).

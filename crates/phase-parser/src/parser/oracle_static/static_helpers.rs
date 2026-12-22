@@ -592,6 +592,33 @@ pub(crate) fn try_parse_commander_tax_life_replacement(
     )
 }
 
+/// CR 115.1 + CR 601.2c + CR 601.2f: "for each target" (Hinata, Dawn-Crowned)
+/// and "for each <type phrase> it targets" (Battlefield Thaumaturge) count the
+/// distinct targets announced for the spell being cast, restricted to the type
+/// phrase when one is printed.
+#[inline(never)]
+fn parse_for_each_spell_target(count_lower: &str) -> Option<QuantityRef> {
+    if all_consuming(tag::<_, _, OracleError<'_>>("target"))
+        .parse(count_lower)
+        .is_ok()
+    {
+        return Some(QuantityRef::TargetCount { filter: None });
+    }
+    let (_, (phrase, _)) = all_consuming((
+        take_until::<_, _, OracleError<'_>>(" it targets"),
+        tag(" it targets"),
+    ))
+    .parse(count_lower)
+    .ok()?;
+    let (filter, remainder) = parse_type_phrase_folding(phrase);
+    (remainder.trim().is_empty()
+        && !matches!(filter, TargetFilter::Any | TargetFilter::None)
+        && filter != TargetFilter::Typed(TypedFilter::default()))
+    .then_some(QuantityRef::TargetCount {
+        filter: Some(filter),
+    })
+}
+
 /// Dynamic "for each" counts are extracted when present.
 /// CR 601.2f + CR 121.1: "Spells cast from among cards <you|your opponents>
 /// drew this turn cost {N} less|more to cast." (Captain Eberhart). The drawer
@@ -978,7 +1005,8 @@ pub(crate) fn try_parse_cost_modification(
             filter: None,
             window: TurnWindow::ThisTurn,
         });
-        let count = named_like_spell
+        let count = parse_for_each_spell_target(count_lower.as_str())
+            .or(named_like_spell)
             .or(population_union)
             .or(any_player_casts)
             .or_else(|| super::oracle_quantity::parse_for_each_clause(count_text))
@@ -1034,6 +1062,13 @@ pub(crate) fn try_parse_cost_modification(
         let (_, where_x_text) = super::oracle_effect::strip_trailing_where_x(cost_tp);
         if let Some(expression) = where_x_text {
             if let Some(QuantityExpr::Ref { qty }) = parse_cda_quantity(&expression) {
+                dynamic_count = Some(qty);
+            } else if let Some(QuantityExpr::Ref { qty }) =
+                // CR 107.3a + CR 601.2f: the shared where-X authority reads the
+                // combat-scoped counts the CDA grammar lacks ("the number of
+                // players being attacked", Commander Liara Portyr).
+                super::oracle_effect::parse_where_x_quantity_expression(&expression)
+            {
                 dynamic_count = Some(qty);
             } else if is_life_below_starting_difference(original_text, &expression) {
                 // CR 103.4: "If your life total is less than your starting life
