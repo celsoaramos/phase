@@ -11484,7 +11484,8 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
         | QuantityRef::AttackedThisTurn { filter, .. }
-        | QuantityRef::SpellsCastThisGame { filter, .. } => filter
+        | QuantityRef::SpellsCastThisGame { filter, .. }
+        | QuantityRef::TargetCount { filter } => filter
             .as_ref()
             .is_some_and(|inner| filter_grammar_any(inner, visit)),
         QuantityRef::DamageDealtThisTurn { source, target, .. } => {
@@ -12355,19 +12356,18 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
         | QuantityRef::AttackedThisTurn { filter, .. }
-        | QuantityRef::SpellsCastThisGame { filter, .. } => {
-            filter.as_mut().into_iter().for_each(|inner| {
-                rewrite_filter_props(
-                    inner,
-                    rewrite_node,
-                    rewrite,
-                    post_property,
-                    complete,
-                    object_information_available,
-                    slot_context,
-                )
-            })
-        }
+        | QuantityRef::SpellsCastThisGame { filter, .. }
+        | QuantityRef::TargetCount { filter } => filter.as_mut().into_iter().for_each(|inner| {
+            rewrite_filter_props(
+                inner,
+                rewrite_node,
+                rewrite,
+                post_property,
+                complete,
+                object_information_available,
+                slot_context,
+            )
+        }),
         QuantityRef::DamageDealtThisTurn { source, target, .. } => {
             rewrite_filter_props(
                 source,
@@ -14988,6 +14988,8 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::EventContextAmount
         | QuantityRef::AntecedentExcessDamage
         | QuantityRef::TargetControllerCounter { .. }
+        // CR 601.2c: counts the chosen targets, none in a bare context.
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::CostXPaid => true,
         QuantityRef::PropertyAggregate(aggregate) => {
             source_has_unsupported_selected_ref_nested(&aggregate.source)
@@ -16174,6 +16176,17 @@ pub enum QuantityRef {
         #[serde(default, skip_serializing_if = "ColorCountPool::is_all_colors")]
         among: ColorCountPool,
     },
+    /// CR 115.1 + CR 601.2c: the number of distinct objects and players chosen
+    /// as targets of the spell or ability being cast or activated, restricted to
+    /// those matching `filter` when present — "if it targets two creatures you
+    /// control" (Wayta, Trainer Prodigy), "for each target" (Hinata,
+    /// Dawn-Crowned), "for each creature it targets" (Battlefield Thaumaturge).
+    /// A target chosen for two instances of "target" counts once. It reads the
+    /// chosen targets only and opens no target slot of its own.
+    TargetCount {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<TargetFilter>,
+    },
     /// CR 201.1 + CR 201.2: Number of words in an object's current name,
     /// scoped via ObjectScope. `Recipient` preserves Aura/Equipment
     /// "enchanted/equipped creature gets +N/+N for each word in its name" by
@@ -17242,6 +17255,7 @@ impl QuantityRef {
             | QuantityRef::ObjectManaValue { .. }
             | QuantityRef::TargetObjectManaValue { .. }
             | QuantityRef::ObjectColorCount { .. }
+            | QuantityRef::TargetCount { .. }
             | QuantityRef::ObjectNameWordCount { .. }
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
@@ -17374,6 +17388,7 @@ impl QuantityRef {
             | QuantityRef::AttackedThisTurn { filter, .. }
             | QuantityRef::SpellsCast { filter, .. }
             | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
+            | QuantityRef::TargetCount { filter }
             | QuantityRef::SpellsCastThisGame { filter, .. } => filter
                 .as_ref()
                 .is_some_and(TargetFilter::references_cost_paid_object),
@@ -17543,6 +17558,7 @@ impl QuantityRef {
             | QuantityRef::ObjectManaValue { .. }
             | QuantityRef::TargetObjectManaValue { .. }
             | QuantityRef::ObjectColorCount { .. }
+            | QuantityRef::TargetCount { .. }
             | QuantityRef::ObjectNameWordCount { .. }
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
@@ -17934,6 +17950,12 @@ pub enum CombatHistoryScope {
     /// Read through `GameState::creature_attacked_player_last_combat` /
     /// `player_attacked_player_last_combat`.
     LastCombat,
+    /// CR 508.6: the live relation — "is attacking", not "has attacked": a
+    /// creature the subject controls is attacking that player right now
+    /// ("only if you're attacking two or more opponents", Nemesis Phoenix). A
+    /// creature removed from combat no longer counts; a planeswalker or battle
+    /// attack attacks no player.
+    Now,
 }
 
 /// A filter matching players by game-state conditions.
@@ -18489,6 +18511,8 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         // (`quantity_ref_target_slot_spec`), `CastManaObjectScope`, the
         // `resolve_quantity` source, an exile index, leaving-object LKI, a commander.
         QuantityRef::TargetObjectManaValue { .. }
+        // CR 601.2c: counts the chosen targets, not one scoped object.
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
@@ -32794,6 +32818,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::SpellsCastThisGame { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::TargetObjectManaValue { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::EventContextPlayerCount { .. }
         // Remaining leaves have no recipient-bearing payload.
         | QuantityRef::AttachmentsOnLeavingObject { .. }

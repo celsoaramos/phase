@@ -53430,6 +53430,34 @@ fn that_excess_damage_without_an_excess_condition_reads_the_event() {
     );
 }
 
+/// CR 118.12a + CR 701.21a + CR 115.1: Enchanter's Bane — "target enchantment
+/// deals damage … to its controller unless that player sacrifices it": the
+/// payer is the target's controller and the sacrificed permanent the target.
+#[test]
+fn unless_that_player_sacrifices_it_names_the_declared_target() {
+    use crate::types::ability::{AbilityCost, SacrificeCost};
+
+    let def = parse_trigger_line(
+        "At the beginning of your end step, target enchantment deals damage equal to its mana value to its controller unless that player sacrifices it.",
+        "Enchanter's Bane",
+    );
+    let unless = def.unless_pay.as_ref().expect("unless cost on the trigger");
+    assert_eq!(unless.payer, TargetFilter::ParentTargetController);
+    assert_eq!(
+        unless.cost,
+        AbilityCost::Sacrifice(SacrificeCost::count(TargetFilter::ParentTarget, 1))
+    );
+    // Without a declared object target "it" has no target to name.
+    let self_def = parse_trigger_line(
+        "At the beginning of your upkeep, this enchantment deals 2 damage to its controller unless that player sacrifices it.",
+        "Probe",
+    );
+    assert!(!matches!(
+        self_def.unless_pay.as_ref().map(|u| &u.cost),
+        Some(AbilityCost::Sacrifice(cost)) if cost.target == TargetFilter::ParentTarget
+    ));
+}
+
 #[test]
 fn damaged_object_head_hoists_the_damage_history_intervening_if() {
     // CR 603.4 + CR 120.10 + CR 112.1: Aegar, the Freezing Flame — "it" is the

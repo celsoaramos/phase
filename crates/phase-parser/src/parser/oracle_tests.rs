@@ -3163,11 +3163,11 @@ fn food_court_and_ashling_restriction_lists() {
     );
 }
 
-/// CR 602.1b: Nemesis Phoenix's " and only if you're attacking two or more
-/// opponents" leg is unrepresentable; the whole instruction stays red and no
-/// step restriction is committed on its own.
+/// CR 602.1b + CR 508.6: Nemesis Phoenix's " and only if you're attacking two
+/// or more opponents" leg reads the live count of attacked opponents, so both
+/// legs commit as activation restrictions and nothing stays red.
 #[test]
-fn named_step_gate_with_unparsed_and_only_if_leg_stays_red() {
+fn named_step_gate_with_attacking_opponents_leg_commits_both_restrictions() {
     const NEMESIS_PHOENIX: &str = "Flying\n{2}{R}: Return this card from your graveyard to the battlefield tapped and attacking. Activate only during the declare attackers step and only if you're attacking two or more opponents.";
     let r = parse(
         NEMESIS_PHOENIX,
@@ -3181,18 +3181,16 @@ fn named_step_gate_with_unparsed_and_only_if_leg_stays_red() {
         .iter()
         .find(|ability| ability.kind == AbilityKind::Activated)
         .expect("Nemesis Phoenix's activated ability must parse");
-    // Positive reach-guard: the return effect parsed.
     assert!(matches!(ability.effect.as_ref(), Effect::ChangeZone { .. }));
-    assert!(
-        ability.activation_restrictions.is_empty(),
-        "no partial restriction may be committed: {:?}",
+    assert_eq!(
+        ability.activation_restrictions.len(),
+        2,
+        "step gate and attacking-opponents gate: {:?}",
         ability.activation_restrictions
     );
     assert!(
-        def_chain_unimplemented_descriptions(ability)
-            .iter()
-            .any(|d| d.contains("you're attacking two or more opponents")),
-        "the unrepresentable leg must stay visible: {ability:#?}"
+        def_chain_unimplemented_descriptions(ability).is_empty(),
+        "no leg may stay red: {ability:#?}"
     );
 }
 

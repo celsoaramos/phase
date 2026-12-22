@@ -9018,30 +9018,62 @@ fn try_parse_chosen_name_spell_cost_grant(tp: TextPair<'_>) -> Option<ParsedEffe
     }))
 }
 
+/// CR 601.2f + CR 611.2a: "spells you cast from <zone> this turn cost …"
+/// (Commander Liara Portyr: "spells you cast from exile this turn cost {X}
+/// less to cast"). The "this turn" duration sits after the cast-zone phrase;
+/// peel it so the static authority reads the printed "spells you cast from
+/// <zone> cost …" form, which already carries the zone in `spell_filter`.
+#[inline(never)]
+fn spells_cast_from_zone_this_turn_line(tp: TextPair<'_>) -> Option<String> {
+    let (after, subject) = recognize(pair(
+        tag::<_, _, OracleError<'_>>("spells you cast from "),
+        take_until(" this turn "),
+    ))
+    .parse(tp.lower)
+    .ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" this turn")
+        .parse(after)
+        .ok()?;
+    let original = tp.original;
+    let subject_end = subject.len();
+    let rest_start = original.len() - rest.len();
+    Some(format!(
+        "{}{}",
+        &original[..subject_end],
+        &original[rest_start..]
+    ))
+}
+
 fn try_parse_temporary_spell_cost_modification(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
     // The "this turn" subject duration is the structural discriminator that
     // separates this temporary effect from a printed cost-mod static. The
     // subject is "spells you cast this turn ..." (a duration on the affected
     // SET, CR 611.2a), so require the marker on the cost-modify subject before
     // delegating to the static authority.
-    if !scan_contains_phrase(tp.lower, "spells you cast this turn") {
-        return None;
-    }
+    let zoned_line;
+    let static_line = if scan_contains_phrase(tp.lower, "spells you cast this turn") {
+        tp.original
+    } else {
+        zoned_line = spells_cast_from_zone_this_turn_line(tp)?;
+        zoned_line.as_str()
+    };
     if !scan_contains_phrase(tp.lower, "less to cast")
         && !scan_contains_phrase(tp.lower, "more to cast")
     {
         return None;
     }
 
-    let static_def = super::oracle_static::parse_static_line(tp.original)?;
+    let static_def = super::oracle_static::parse_static_line(static_line)?;
     if !matches!(static_def.mode, StaticMode::ModifyCost { .. }) {
         return None;
     }
 
-    // CR 611.2c: Grant the parsed cost-mod static onto the resolving source for
-    // one turn. `affected: SelfRef` anchors the host grant to the source; the
-    // inner static carries its own controller-scoped `affected` (cards you
-    // control) so it functions exactly as if printed on the source.
+    // CR 611.2a + CR 611.2c: the cost change is a rules modification of the
+    // spells its controller casts this turn, installed as a PLAYER-scoped
+    // grant (`affected: Controller`, no object target) so it lasts the turn
+    // whether or not the source is still around — the shape the spell-cost
+    // collector reads off the transient list (as for Tax Collector's tax).
+    // A variable X is fixed once, on resolution (CR 608.2h), by the install.
     Some(ParsedEffectClause {
         history: Vec::new(),
         damage_source_subject: None,
@@ -9051,12 +9083,12 @@ fn try_parse_temporary_spell_cost_modification(tp: TextPair<'_>) -> Option<Parse
         linked_exile_return: None,
         effect: Effect::GenericEffect {
             static_abilities: vec![StaticDefinition::continuous()
-                .affected(TargetFilter::SelfRef)
+                .affected(TargetFilter::Controller)
                 .modifications(vec![ContinuousModification::GrantStaticAbility {
                     definition: Box::new(static_def.resolution_installed()),
                 }])],
             duration: Some(Duration::UntilEndOfTurn),
-            target: Some(TargetFilter::SelfRef),
+            target: None,
             end_cost: None,
         },
         distribute: None,
@@ -20783,6 +20815,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::ObjectManaValue { .. }
         | QuantityRef::TargetObjectManaValue { .. }
         | QuantityRef::ObjectColorCount { .. }
+        | QuantityRef::TargetCount { .. }
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::KeywordMagnitude { .. }
@@ -31212,6 +31245,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::ObjectManaValue { .. }
             | QuantityRef::TargetObjectManaValue { .. }
             | QuantityRef::ObjectColorCount { .. }
+            | QuantityRef::TargetCount { .. }
             | QuantityRef::ObjectNameWordCount { .. }
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
@@ -43784,7 +43818,32 @@ fn bind_source_for_unanchored_gain_control_pronoun(effect: &mut Effect, ctx: &Pa
     }
 }
 
+/// CR 115.3 + CR 701.14a: "Target creature you control fights another target
+/// creature" — with a declared-target first fighter, "another" sets the second
+/// fighter apart from that earlier target, not from the source: the source may
+/// be either fighter (Ulvenwald Tracker ruling, Wayta, Trainer Prodigy). A
+/// source-subject fight ("~ fights another target creature") keeps `Another`.
+#[inline(never)]
+fn rebind_fight_another_to_earlier_targets(effect: &mut Effect, subject: &SubjectPhraseAst) {
+    if subject.target.is_none() {
+        return;
+    }
+    let Effect::Fight {
+        target: TargetFilter::Typed(second),
+        ..
+    } = effect
+    else {
+        return;
+    };
+    for prop in &mut second.properties {
+        if matches!(prop, FilterProp::Another) {
+            *prop = FilterProp::OtherThanEarlierTargets;
+        }
+    }
+}
+
 fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, original_clause: &str) {
+    rebind_fight_another_to_earlier_targets(effect, subject);
     // Issue #6965: no bound subject and no target means there is nothing to
     // rebind — return rather than fabricate a filter.
     let Some(subject_filter) = subject.target.clone().or_else(|| subject.affected.clone()) else {

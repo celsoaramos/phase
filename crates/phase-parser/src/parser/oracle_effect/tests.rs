@@ -2253,6 +2253,39 @@ fn the_kingpin_of_crime_full_card_has_no_unimplemented() {
 /// at its "and", leaving `Effect::unimplemented("target", "target creature you
 /// don't control")`. Both target slots must survive AND the buff must bind slot 0
 /// (the you-control creature), not the whole board.
+/// CR 115.3 + CR 701.14a: "another target creature" after a declared-target
+/// fighter sets the second fighter apart from the first target only — the
+/// source stays legal (Ulvenwald Tracker ruling). A source-subject fight keeps
+/// `Another`, which excludes the source.
+#[test]
+fn fight_another_target_after_a_target_subject_excludes_only_earlier_targets() {
+    fn second_fighter(text: &str, ty: &str) -> TargetFilter {
+        let parsed = parse_oracle_text(text, "Fight Card", &[], &[ty.to_string()], &[]);
+        match &*parsed.abilities[0].effect {
+            Effect::Fight { target, .. } => target.clone(),
+            other => panic!("expected Fight for {text}, got {other:?}"),
+        }
+    }
+    let props = |filter: TargetFilter| match filter {
+        TargetFilter::Typed(typed) => typed.properties,
+        other => panic!("expected typed fighter, got {other:?}"),
+    };
+    assert_eq!(
+        props(second_fighter(
+            "{1}{G}, {T}: Target creature you control fights another target creature.",
+            "Creature",
+        )),
+        vec![FilterProp::OtherThanEarlierTargets]
+    );
+    assert_eq!(
+        props(second_fighter(
+            "{1}{B}{G}: Fight Card fights another target creature.",
+            "Creature",
+        )),
+        vec![FilterProp::Another]
+    );
+}
+
 #[test]
 fn two_target_fight_pump_keeps_both_slots_and_buffs_slot_zero() {
     fn collect(ability: &AbilityDefinition, out: &mut Vec<Effect>) {
@@ -118273,7 +118306,9 @@ fn will_scion_of_peace_grant_has_resolution_origin() {
     assert_eq!(grants.len(), 1);
     for (target, definition) in grants {
         assert!(matches!(definition.mode, StaticMode::ModifyCost { .. }));
-        assert_eq!(*target, Some(TargetFilter::SelfRef));
+        // CR 611.2a: player-scoped grant — no object hosts it, so it
+        // outlives Will leaving the battlefield.
+        assert_eq!(*target, None);
         assert_eq!(definition.origin, DefinitionOrigin::Resolution);
     }
 }
@@ -118291,7 +118326,9 @@ fn legend_of_arena_grant_has_resolution_origin() {
     assert_eq!(grants.len(), 2);
     for (target, definition) in grants {
         assert!(matches!(definition.mode, StaticMode::ModifyCost { .. }));
-        assert_eq!(*target, Some(TargetFilter::LastCreated));
+        // CR 611.2a: player-scoped grant, not hosted by the created token, so
+        // the discount lasts the turn even if the Wizard leaves.
+        assert_eq!(*target, None);
         assert_eq!(definition.origin, DefinitionOrigin::Resolution);
     }
 }
@@ -124755,4 +124792,43 @@ fn remove_a_number_of_counters_reads_the_equal_to_quantity() {
         AbilityKind::Spell,
     );
     assert!(!matches!(&*def.effect, Effect::RemoveCounter { .. }));
+}
+
+/// CR 601.2f + CR 611.2a: "spells you cast from <zone> this turn cost {X} less
+/// to cast, where X is …" — the duration after the cast-zone phrase is peeled
+/// so the static authority keeps the zone in `spell_filter`, and the where-X
+/// reads the combat-scoped count (Commander Liara Portyr).
+#[test]
+fn spells_cast_from_zone_this_turn_cost_reduction_keeps_zone_and_where_x() {
+    use crate::types::ability::{FilterProp, PlayerFilter};
+    let def = parse_effect_chain(
+        "Spells you cast from exile this turn cost {X} less to cast, where X is the number of players being attacked.",
+        AbilityKind::Spell,
+    );
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*def.effect
+    else {
+        panic!("expected a transient static grant, got {:?}", def.effect);
+    };
+    let ContinuousModification::GrantStaticAbility { definition } =
+        &static_abilities[0].modifications[0]
+    else {
+        panic!("expected GrantStaticAbility");
+    };
+    let StaticMode::ModifyCost {
+        spell_filter: Some(TargetFilter::Typed(tf)),
+        dynamic_count: Some(QuantityRef::PlayerCount { filter }),
+        ..
+    } = &definition.mode
+    else {
+        panic!(
+            "expected a zoned dynamic ModifyCost, got {:?}",
+            definition.mode
+        );
+    };
+    assert!(tf
+        .properties
+        .contains(&FilterProp::InZone { zone: Zone::Exile }));
+    assert!(matches!(filter, PlayerFilter::OpponentAttacked { .. }));
 }

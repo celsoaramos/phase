@@ -865,6 +865,11 @@ pub(crate) fn parse_spell_targets_filter(text: &str) -> Option<ParsedCondition> 
             },
         });
     }
+    // CR 115.1 + CR 601.2c: "it targets two creatures you control" (Wayta,
+    // Trainer Prodigy) counts the distinct chosen targets of that class.
+    if let Some(condition) = parse_spell_targets_count(rest) {
+        return Some(condition);
+    }
     // CR 115.9b: "one or more" is redundant with .any() semantics (Orvar — "if it
     // targets one or more other permanents you control").
     let (rest, _) = opt(alt((
@@ -886,6 +891,36 @@ pub(crate) fn parse_spell_targets_filter(text: &str) -> Option<ParsedCondition> 
         return None;
     }
     Some(ParsedCondition::SpellTargetsFilter { filter })
+}
+
+/// CR 115.1 + CR 601.2c: "[N] <type phrase>" after "it targets " with N >= 2 —
+/// at least N distinct chosen targets match the phrase. A singular count ("a",
+/// "one") is the existential `SpellTargetsFilter` form handled by the caller.
+fn parse_spell_targets_count(rest: &str) -> Option<ParsedCondition> {
+    let (after, count) = terminated(
+        nom_primitives::parse_number,
+        tag::<_, _, OracleError<'_>>(" "),
+    )
+    .parse(rest)
+    .ok()?;
+    if count < 2 {
+        return None;
+    }
+    let (filter, remainder) = parse_type_phrase_folding(after);
+    if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any | TargetFilter::None) {
+        return None;
+    }
+    Some(ParsedCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::TargetCount {
+                filter: Some(filter),
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed {
+            value: i32::try_from(count).ok()?,
+        },
+    })
 }
 
 fn capitalize_condition_word(text: &str) -> String {

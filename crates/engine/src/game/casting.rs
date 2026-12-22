@@ -15513,7 +15513,11 @@ fn collect_self_spell_cost_modifiers(
 
         // CR 601.2f: Resolve the dynamic multiplier (e.g., "for each instant or
         // sorcery card in your graveyard"). Static amount with no multiplier = 1.
-        let multiplier = if let Some(ref qty_ref) = dynamic_count {
+        let multiplier = if let Some(count) =
+            target_cost_count(view, dynamic_count.as_ref(), spell_id, caster, targets)
+        {
+            count
+        } else if let Some(ref qty_ref) = dynamic_count {
             let qty_expr = crate::types::ability::QuantityExpr::Ref {
                 qty: qty_ref.clone(),
             };
@@ -15626,6 +15630,82 @@ fn cost_filter_reads_targets(filter: &TargetFilter) -> bool {
         | TargetFilter::Owner
         | TargetFilter::AllPlayers => false,
     }
+}
+
+/// CR 601.2c + CR 601.2f: a spell-cost modifier whose per-unit count reads
+/// the chosen targets ("for each target" — Hinata, Dawn-Crowned; "for each
+/// creature it targets" — Battlefield Thaumaturge) is target dependent through
+/// its count: only the target pass prices it, once the targets are announced,
+/// and its spell filter's other gates still apply.
+fn spell_cost_modifier_admits(
+    view: &SpellCostView<'_>,
+    spell_filter: Option<&TargetFilter>,
+    dynamic_count: Option<&QuantityRef>,
+    source_id: ObjectId,
+    targets: SpellCostTargets<'_>,
+    target_sensitive_only: bool,
+) -> bool {
+    if !matches!(dynamic_count, Some(QuantityRef::TargetCount { .. })) {
+        return spell_cost_filter_admits(
+            view,
+            spell_filter,
+            source_id,
+            targets,
+            target_sensitive_only,
+        );
+    }
+    target_sensitive_only && spell_cost_filter_admits(view, spell_filter, source_id, targets, false)
+}
+
+/// CR 115.3 + CR 601.2c + CR 601.2f: the per-unit count of a target-counting
+/// spell-cost modifier — the distinct announced targets of the whole spell
+/// that match its filter. `SpellCostTargets::Any` asks for a bound: every
+/// object and player the filter admits, the most any assignment can reach.
+/// `None` when the count does not read targets.
+fn target_cost_count(
+    view: &SpellCostView<'_>,
+    dynamic_count: Option<&QuantityRef>,
+    source_id: ObjectId,
+    source_controller: PlayerId,
+    targets: SpellCostTargets<'_>,
+) -> Option<u32> {
+    let Some(QuantityRef::TargetCount { filter }) = dynamic_count else {
+        return None;
+    };
+    let state = view.state;
+    let count = match targets {
+        SpellCostTargets::Unchosen => 0,
+        SpellCostTargets::Chosen(ability) => super::quantity::count_distinct_chosen_targets(
+            state,
+            crate::game::ability_utils::declared_target_entries_in_chain(ability)
+                .iter()
+                .map(|entry| &entry.target),
+            filter.as_ref(),
+            source_id,
+            source_controller,
+        ),
+        SpellCostTargets::Any => {
+            let candidates: Vec<TargetRef> = state
+                .objects
+                .keys()
+                .map(|id| TargetRef::Object(*id))
+                .chain(
+                    state
+                        .players
+                        .iter()
+                        .map(|player| TargetRef::Player(player.id)),
+                )
+                .collect();
+            super::quantity::count_distinct_chosen_targets(
+                state,
+                candidates.iter(),
+                filter.as_ref(),
+                source_id,
+                source_controller,
+            )
+        }
+    };
+    Some(count.max(0) as u32)
 }
 
 /// CR 601.2f: whether a cost modifier with `spell_filter`, printed on
@@ -15831,6 +15911,7 @@ fn self_spell_cost_modifier_applies_on_view(
     let StaticMode::ModifyCost {
         mode: CostModifyMode::Reduce | CostModifyMode::Raise,
         spell_filter,
+        dynamic_count,
         ..
     } = &definition.mode
     else {
@@ -15838,9 +15919,10 @@ fn self_spell_cost_modifier_applies_on_view(
     };
     definition.condition.as_ref().is_none_or(|condition| {
         self_spell_cost_condition_matches(state, condition, caster, spell_id, casting_variant)
-    }) && spell_cost_filter_admits(
+    }) && spell_cost_modifier_admits(
         view,
         spell_filter.as_ref(),
+        dynamic_count.as_ref(),
         spell_id,
         targets,
         target_sensitive_only,
@@ -15854,28 +15936,16 @@ fn target_ref_matches_cost_filter(
     target: &TargetRef,
     filter: &TargetFilter,
 ) -> bool {
-    match target {
-        TargetRef::Object(object_id) => {
-            // CR 601.2f: Target-referenced cost filters ("that target this creature")
-            // resolve SelfRef against the static's source permanent, not the spell
-            // being cast.
-            let ctx = super::filter::FilterContext::from_source_with_controller(
-                static_source_id,
-                source_controller,
-            );
-            if super::filter::matches_stack_target_filter(state, *object_id, filter, &ctx) {
-                return true;
-            }
-            super::filter::matches_target_filter(state, *object_id, filter, &ctx)
-        }
-        TargetRef::Player(player_id) => super::filter::player_matches_target_filter_in_state(
-            state,
-            filter,
-            *player_id,
-            Some(source_controller),
-            Some(static_source_id),
-        ),
-    }
+    // CR 601.2f: Target-referenced cost filters ("that target this creature")
+    // resolve SelfRef against the static's source permanent, not the spell
+    // being cast.
+    super::filter::chosen_target_matches_filter(
+        state,
+        target,
+        filter,
+        static_source_id,
+        source_controller,
+    )
 }
 
 fn selected_targets_match_filter(
@@ -16162,9 +16232,10 @@ fn battlefield_cost_modifier_applies_on_view(
     }) {
         return false;
     }
-    spell_cost_filter_admits(
+    spell_cost_modifier_admits(
         view,
         modifier.spell_filter,
+        modifier.dynamic_count,
         source.id,
         targets,
         target_sensitive_only,
@@ -16300,7 +16371,11 @@ fn collect_battlefield_cost_modifiers(
 
             // CR 601.2f: Calculate the modification amount.
             let base_amount = amount.clone();
-            let multiplier = if let Some(qty_ref) = dynamic_count {
+            let multiplier = if let Some(count) =
+                target_cost_count(view, dynamic_count, bf_id, source_controller, targets)
+            {
+                count
+            } else if let Some(qty_ref) = dynamic_count {
                 let qty_expr = crate::types::ability::QuantityExpr::Ref {
                     qty: qty_ref.clone(),
                 };
@@ -16427,9 +16502,10 @@ fn collect_battlefield_cost_modifiers(
                 // caster — which the caster-scope gate above already bound to
                 // the grantor. So "you" resolves to the right player either
                 // way, with no stale-source dependency.
-                if !spell_cost_filter_admits(
+                if !spell_cost_modifier_admits(
                     view,
                     spell_filter,
+                    dynamic_count,
                     spell_id,
                     targets,
                     target_sensitive_only,
@@ -16437,7 +16513,11 @@ fn collect_battlefield_cost_modifiers(
                     continue;
                 }
                 let base_amount = amount.clone();
-                let multiplier = if let Some(qty_ref) = dynamic_count {
+                let multiplier = if let Some(count) =
+                    target_cost_count(view, dynamic_count, tce.source_id, tce.controller, targets)
+                {
+                    count
+                } else if let Some(qty_ref) = dynamic_count {
                     let qty_expr = crate::types::ability::QuantityExpr::Ref {
                         qty: qty_ref.clone(),
                     };
@@ -24176,6 +24256,43 @@ fn pending_cast_from_prepared(
     pending
 }
 
+/// CR 113.6e + CR 601.2c: the targets `object_id` may be announced with for its
+/// keyword target (the enchant ability of an Aura, CR 303.4a): the legal targets
+/// of `filter`, less those its own "you can't choose … as this spell's target as
+/// you cast it" restriction excludes (Enthralling Hold, Dream Leash). The
+/// restriction functions wherever the object can be cast from and on the stack
+/// (CR 113.6e), so it is read from the object itself, not from the functioning
+/// statics. Retargeting a spell already cast (CR 115.7) does not go through
+/// here: the restriction only governs the choice made as it is cast.
+pub(super) fn cast_keyword_target_pool(
+    state: &GameState,
+    filter: &TargetFilter,
+    controller: PlayerId,
+    object_id: ObjectId,
+) -> Vec<TargetRef> {
+    let mut legal = targeting::find_legal_targets(state, filter, controller, object_id);
+    let Some(obj) = state.objects.get(&object_id) else {
+        return legal;
+    };
+    let excluded: Vec<&TargetFilter> =
+        super::functioning_abilities::active_static_definitions(state, obj)
+            .filter_map(|def| match &def.mode {
+                StaticMode::CantChooseAsCastTarget { filter } => Some(filter),
+                _ => None,
+            })
+            .collect();
+    if !excluded.is_empty() {
+        legal.retain(|target| {
+            !excluded.iter().any(|filter| {
+                super::filter::chosen_target_matches_filter(
+                    state, target, filter, object_id, controller,
+                )
+            })
+        });
+    }
+    legal
+}
+
 /// CR 115.1b + CR 115.1e + CR 601.2c: the selected spell form can require a target
 /// independently of its effect chain. `None` means no keyword declaration;
 /// an empty pool in `Some` means that its required target cannot be chosen.
@@ -24199,7 +24316,7 @@ pub(super) fn keyword_spell_target_slot(
         (mutate_target_filter(obj.owner), EffectKind::NoOp)
     };
     Some(TargetSelectionSlot {
-        legal_targets: targeting::find_legal_targets(state, &filter, controller, object_id),
+        legal_targets: cast_keyword_target_pool(state, &filter, controller, object_id),
         optional: false,
         chooser: None,
         effect_kind,
@@ -25366,7 +25483,7 @@ fn legal_target_slots_for_castable_spell_in_flushed_state(
             .find_map(|keyword| {
                 if let Keyword::Enchant(filter) = keyword {
                     Some(TargetSelectionSlot {
-                        legal_targets: targeting::find_legal_targets(
+                        legal_targets: cast_keyword_target_pool(
                             target_state,
                             filter,
                             player,
@@ -25707,7 +25824,7 @@ fn spell_has_legal_targets_in_flushed_state(
     // Aura spells target via the Enchant keyword rather than the effect's target field.
     if is_aura {
         return spell_enchant_filter(obj).is_some_and(|filter| {
-            !targeting::find_legal_targets(state, filter, player, obj.id).is_empty()
+            !cast_keyword_target_pool(state, filter, player, obj.id).is_empty()
         });
     }
 
@@ -33666,7 +33783,7 @@ fn bestowed_aura_targets(
                 _ => None,
             })
         })
-        .map(|filter| targeting::find_legal_targets(bestowed, &filter, player, object_id))
+        .map(|filter| cast_keyword_target_pool(bestowed, &filter, player, object_id))
         .unwrap_or_default()
 }
 
@@ -39558,6 +39675,9 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             object_scope_reads_chosen_target(scope, read)
         }
+        // CR 115.1 + CR 601.2c: counts the chosen targets themselves — a read
+        // target settlement binds.
+        QuantityRef::TargetCount { .. } => read.includes_bindable(),
         // Player-relative: reads a target iff the player is the chosen target.
         QuantityRef::HandSize { player }
         | QuantityRef::LifeTotal { player }

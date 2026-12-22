@@ -9857,6 +9857,22 @@ pub(crate) fn player_is_attacking_player(
     })
 }
 
+/// CR 508.6: `creature` is attacking `defender` right now — live combat
+/// membership; a planeswalker or battle attack attacks no player.
+pub(crate) fn creature_is_attacking_player(
+    state: &GameState,
+    creature: ObjectId,
+    defender: PlayerId,
+) -> bool {
+    state.combat.as_ref().is_some_and(|combat| {
+        combat.attackers.iter().any(|info| {
+            info.object_id == creature
+                && attacked_player_for_target(info.attack_target) == Some(defender)
+                && is_attacker_in_play(state, info.object_id)
+        })
+    })
+}
+
 /// CR 508.5 + CR 508.5a: Single authority for resolving the defending player a
 /// `ControllerRef::DefendingPlayer` reference points at, given the ability's source
 /// object. Per CR 508.5, when an ability refers to both an attacking creature and a
