@@ -1243,10 +1243,10 @@
   },
   {
    "carta": "Wayta, Trainer Prodigy",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 157,
-   "motivo": "o trecho \"This ability costs {2} less to activate if it targets two creatures you control\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"costs {2} less to activate if it targets two creatures you control\" vira comparação da contagem de alvos escolhidos (QuantityRef::TargetCount, CR 601.2f, CR 602.2b); teste ativa a luta com dois alvos próprios e caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec27"
   },
   {
    "carta": "Candlekeep Inspiration",
@@ -2084,10 +2084,10 @@
   },
   {
    "carta": "Battlefield Thaumaturge",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 277,
-   "motivo": "Redução de custo de {1} por criatura que a mágica tem como alvo não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "redução de {1} por criatura alvo da mágica lê a contagem de alvos distintos escolhidos (QuantityRef::TargetCount, CR 601.2f, CR 115.1); teste conjura com dois alvos e caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec27"
   },
   {
    "carta": "Animate Library",
@@ -2835,10 +2835,10 @@
   },
   {
    "carta": "Hinata, Dawn-Crowned",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 400,
-   "motivo": "\"Spells you cast cost {1} less/more to cast for each target\": não há quantidade para o número de alvos da mágica sendo conjurada, e as duas linhas de custo falham",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"{1} less/more to cast for each target\" lê a contagem de alvos da mágica conjurada, para você e para os oponentes (CR 601.2f, CR 115.1); teste conjura e compara o custo, com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec27"
   },
   {
    "carta": "Wicker Picker",
@@ -3224,10 +3224,10 @@
   },
   {
    "carta": "Enthralling Hold",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 460,
-   "motivo": "o trecho \"You can't choose an untapped creature as this spell's target as you cast it\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"You can't choose an untapped creature as this spell's target as you cast it\" vira StaticMode::CantChooseAsCastTarget (CR 113.6e, CR 601.2c); teste conjura sobre criatura virada e caso de controle com desvirada",
+   "branch": "card/mf-cobertura-20261222-mec27"
   },
   {
    "carta": "Master Warcraft",
@@ -4944,15 +4944,17 @@
   },
   {
    "carta": "Commander Liara Portyr",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 568,
-   "motivo": "\"spells you cast from exile this turn cost {X} less to cast, where X is the number of players being attacked\": não há redução de custo temporária para \"mágicas conjuradas do exílio neste turno\", e o X precisa ser fixado na resolução (depois do combate o número de jogadores atacados volta a zero)"
+   "motivo": "\"spells you cast from exile this turn cost {X} less\" vira concessão de custo por jogador com zona no filtro e X travado na resolução (CR 611.2a, CR 608.2h); testes com dois oponentes, um oponente e a Liara saindo do campo",
+   "branch": "card/mf-cobertura-20261222-mec27"
   },
   {
    "carta": "Enchanter's Bane",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 575,
-   "motivo": "\"unless that player sacrifices it\": o \"a menos que\" só sabe pedir sacrifício de \"uma permanente do tipo X\"; sacrificar o próprio alvo da habilidade (o mesmo do Curse Artifact e do Archfiend of Spite) precisa de um custo que aponte para o alvo"
+   "motivo": "\"unless that player sacrifices it\" vira sacrifício do próprio alvo pago pelo controlador dele (CR 118.12a, CR 701.21a); teste aceita o sacrifício e caso de controle recusando (dano igual ao valor de mana)",
+   "branch": "card/mf-cobertura-20261222-mec27"
   },
   {
    "carta": "Repeated Reverberation",
@@ -5517,9 +5519,10 @@
   },
   {
    "carta": "Nemesis Phoenix",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 390,
-   "motivo": "\"only if you're attacking two or more opponents\" precisa da contagem de oponentes atacados no combate, que o motor não tem"
+   "motivo": "\"only if you're attacking two or more opponents\" lê a contagem viva de oponentes atacados (CombatHistoryScope::Now, CR 508.6, CR 602.1b); teste ativa atacando dois oponentes e caso de controle com um",
+   "branch": "card/mf-cobertura-20261222-mec27"
   },
   {
    "carta": "Spirit of Resistance",
