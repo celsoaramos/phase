@@ -4364,7 +4364,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_controller_ref(owner));
             acc
         }
-        QuantityRef::DistinctColorsAmong { source } => match source {
+        QuantityRef::DistinctColorsAmong { source, .. } => match source {
             // CR 105.1 + CR 109.2: unchanged classification for the live board
             // census — the only population this head could name before it was
             // parameterized onto the shared axis.
@@ -9153,7 +9153,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::AddColor { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         // CR 613.1b + CR 725.5: designation-anchored control reads a scalar

@@ -2505,6 +2505,33 @@ fn tapped_bound_prohibition_duration(lower: &str) -> Option<Duration> {
     })
 }
 
+/// CR 510.1c + CR 608.2d: the causative "[you may] have <subject> assign
+/// <its> combat damage … as though <it> weren't blocked" (Predatory Focus,
+/// Gurzigost) gives the controller the option at combat damage; only the bare
+/// form without a causative head (Outmaneuver) requires that assignment.
+/// `try_parse_have_redirection` strips the "have" before the subject parser
+/// sees the clause, so it hands its lowered clause here to restore the option.
+pub(super) fn causative_have_offers_unblocked_assignment(
+    mut clause: ParsedEffectClause,
+) -> ParsedEffectClause {
+    if let Effect::GenericEffect {
+        static_abilities, ..
+    } = &mut clause.effect
+    {
+        for modification in static_abilities
+            .iter_mut()
+            .flat_map(|definition| definition.modifications.iter_mut())
+        {
+            if let ContinuousModification::AssignDamageAsThoughUnblocked { assignment } =
+                modification
+            {
+                *assignment = crate::types::ability::UnblockedAssignment::MayChoose;
+            }
+        }
+    }
+    clause
+}
+
 fn try_parse_subject_restriction_clause(
     text: &str,
     ctx: &mut ParseContext,
@@ -3062,15 +3089,24 @@ fn try_parse_subject_restriction_clause(
     // engine offers that assignment as the controller's per-creature choice at
     // combat damage (`CombatDamageAssignmentMode::AsThoughUnblocked`), which is
     // exactly the causative "you may have" reading; the upstream optional strip
-    // leaves the bare "have" head. The mandatory form ("X target blocked
-    // creatures assign their combat damage ...", Outmaneuver) has no causative
-    // head and no forced-assignment modification, so it stays unparsed.
+    // leaves the bare "have" head. Without a causative head ("X target blocked
+    // creatures assign their combat damage this turn as though they weren't
+    // blocked", Outmaneuver) the subject must assign that way:
+    // `UnblockedAssignment::Required`.
     if let Some((head, duration, _)) =
         nom_primitives::scan_preceded(&lower, parse_assign_damage_unblocked_duration_predicate)
     {
-        if let Ok((subject_lower, _)) =
-            alt((tag::<_, _, OracleError<'_>>("you may have "), tag("have ")))
-                .parse(head.trim_end())
+        if let Ok((subject_lower, assignment)) = alt((
+            value(
+                crate::types::ability::UnblockedAssignment::MayChoose,
+                alt((tag::<_, _, OracleError<'_>>("you may have "), tag("have "))),
+            ),
+            value(
+                crate::types::ability::UnblockedAssignment::Required,
+                tag(""),
+            ),
+        ))
+        .parse(head.trim_end())
         {
             let subject_start = head.trim_end().len() - subject_lower.len();
             let subject = text[subject_start..head.trim_end().len()].trim();
@@ -3088,7 +3124,7 @@ fn try_parse_subject_restriction_clause(
                     static_abilities: vec![StaticDefinition::continuous()
                         .affected(affected)
                         .modifications(vec![
-                            ContinuousModification::AssignDamageAsThoughUnblocked,
+                            ContinuousModification::AssignDamageAsThoughUnblocked { assignment },
                         ])],
                     duration: Some(duration.clone()),
                     target: application.target,

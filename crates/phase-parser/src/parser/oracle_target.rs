@@ -10244,7 +10244,7 @@ fn rebind_compound_slot_referent_in_quantity(expr: &mut QuantityExpr) {
             | QuantityRef::BasePower { scope }
             | QuantityRef::Toughness { scope }
             | QuantityRef::ObjectManaValue { scope }
-            | QuantityRef::ObjectColorCount { scope }
+            | QuantityRef::ObjectColorCount { scope, .. }
             | QuantityRef::ObjectNameWordCount { scope }
             | QuantityRef::NameStickerLetterCount {
                 stickers: NameStickerSet::OnObject { scope },

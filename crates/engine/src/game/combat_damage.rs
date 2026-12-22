@@ -1390,6 +1390,11 @@ pub(crate) fn needs_interactive_assignment(
             .is_some_and(|loyalty| power > loyalty);
     }
 
+    // CR 510.1c: a required as-though-unblocked assignment has one legal
+    // assignment — all its damage to the player or planeswalker it attacks.
+    if obj.assigns_damage_as_though_unblocked_required && attacker_info.blocked {
+        return false;
+    }
     if obj.assigns_damage_as_though_unblocked && attacker_info.blocked {
         let has_trample = obj.has_keyword(&Keyword::Trample)
             || obj.has_keyword(&Keyword::TrampleOverPlaneswalkers);
@@ -1632,7 +1637,13 @@ fn combat_damage_assignment_modes(
     has_blockers: bool,
     trample: Option<TrampleKind>,
 ) -> Vec<CombatDamageAssignmentMode> {
-    if obj.assigns_damage_as_though_unblocked && blocked && (has_blockers || trample.is_none()) {
+    if obj.assigns_damage_as_though_unblocked_required && blocked {
+        // CR 510.1c: the required assignment is the only mode.
+        vec![CombatDamageAssignmentMode::AsThoughUnblocked]
+    } else if obj.assigns_damage_as_though_unblocked
+        && blocked
+        && (has_blockers || trample.is_none())
+    {
         vec![
             CombatDamageAssignmentMode::Normal,
             CombatDamageAssignmentMode::AsThoughUnblocked,
@@ -1683,6 +1694,18 @@ fn assign_attacker_damage(
     trample: Option<TrampleKind>,
 ) -> Vec<DamageAssignment> {
     let attacker_id = attacker_info.object_id;
+
+    // CR 510.1c: a blocked creature required to assign its combat damage as
+    // though it weren't blocked assigns it all to the player or planeswalker
+    // it is attacking, whether or not creatures still block it.
+    if attacker_info.blocked
+        && state
+            .objects
+            .get(&attacker_id)
+            .is_some_and(|obj| obj.assigns_damage_as_though_unblocked_required)
+    {
+        return assign_damage_as_though_unblocked(state, attacker_info, power, trample);
+    }
 
     let blockers = combat
         .blocker_assignments

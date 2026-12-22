@@ -13598,6 +13598,7 @@ fn for_each_pump_of_its_colors_is_recipient_relative() {
                 inner: Box::new(QuantityExpr::Ref {
                     qty: QuantityRef::ObjectColorCount {
                         scope: crate::types::ability::ObjectScope::Recipient,
+                        among: crate::types::ability::ColorCountPool::AllColors,
                     },
                 }),
             };
@@ -13618,6 +13619,7 @@ fn for_each_gain_life_of_its_colors_uses_dynamic_amount() {
                 QuantityExpr::Ref {
                     qty: QuantityRef::ObjectColorCount {
                         scope: crate::types::ability::ObjectScope::Recipient,
+                        among: crate::types::ability::ColorCountPool::AllColors,
                     },
                 }
             );

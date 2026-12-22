@@ -1630,7 +1630,13 @@ mod object_scope_reads {
             2
         );
         assert_eq!(read(QuantityRef::ObjectManaValue { scope: g0 }), 4);
-        assert_eq!(read(QuantityRef::ObjectColorCount { scope: g0 }), 2);
+        assert_eq!(
+            read(QuantityRef::ObjectColorCount {
+                scope: g0,
+                among: engine::types::ability::ColorCountPool::AllColors
+            }),
+            2
+        );
         assert_eq!(
             read(QuantityRef::ManaSymbolsInManaCost {
                 scope: g0,
@@ -1696,7 +1702,12 @@ mod object_scope_reads {
             .insert(slime(), 5);
         recompute(&mut state);
         let returned = current(&state, granter);
-        let color_count = |scope| qty(QuantityRef::ObjectColorCount { scope });
+        let color_count = |scope| {
+            qty(QuantityRef::ObjectColorCount {
+                scope,
+                among: engine::types::ability::ColorCountPool::AllColors,
+            })
+        };
 
         assert_eq!(resolve_quantity(&state, &counters(returned), P0, host), 5);
         assert_eq!(

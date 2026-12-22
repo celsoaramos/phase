@@ -519,7 +519,7 @@ impl<'a> CopyExceptionOperation<'a> {
             | ContinuousModification::AddStaticMode { .. }
             | ContinuousModification::SwitchPowerToughness
             | ContinuousModification::AssignDamageFromToughness
-            | ContinuousModification::AssignDamageAsThoughUnblocked
+            | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
             | ContinuousModification::AssignNoCombatDamage
             | ContinuousModification::ChangeController
             // CR 613.1b: designation-anchored control is layered (layer 2)

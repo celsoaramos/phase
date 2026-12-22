@@ -3638,6 +3638,21 @@ fn parse_target_color_condition(
 ) -> super::super::oracle_nom::error::OracleResult<'_, AbilityCondition> {
     let (rest, _) = parse_target_anaphoric_subject(input)?;
     let (rest, (polarity, tense)) = parse_target_anaphoric_tense_polarity(rest)?;
+    // CR 105.4 + CR 608.2d: "at least one of the chosen colors" (Tablet of the
+    // Guilds) — the object shares a color with the source's chosen color(s).
+    if let Ok((rest, _)) = (
+        opt(tag("at least ")),
+        tag::<_, _, OracleError<'_>>("one of the chosen colors"),
+    )
+        .parse(rest)
+    {
+        let filter =
+            TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::IsChosenColor]));
+        return Ok((
+            rest,
+            lower_referent_filter(filter, polarity, tense, ObjectScope::Target),
+        ));
+    }
     let (rest, _) = opt(tag("a ")).parse(rest)?;
     let (rest, first_color) = nom_primitives::parse_color(rest)?;
     // CR 105.2: Disjunctive color condition — "white or blue" / "white and/or
@@ -7722,6 +7737,7 @@ fn parse_triggering_spell_all_colors_condition(input: &str) -> OracleResult<'_, 
             lhs: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectColorCount {
                     scope: ObjectScope::EventSource,
+                    among: crate::types::ability::ColorCountPool::AllColors,
                 },
             },
             comparator: Comparator::GE,

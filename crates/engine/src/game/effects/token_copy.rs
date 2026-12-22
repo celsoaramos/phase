@@ -3597,7 +3597,7 @@ fn add_copy_subtype(
                 | GrantStaticAbility { .. }
                 | SwitchPowerToughness
                 | AssignDamageFromToughness
-                | AssignDamageAsThoughUnblocked
+                | AssignDamageAsThoughUnblocked { .. }
                 | AssignNoCombatDamage
                 | ChangeController
                 | ChangeControllerToDesignation { .. }

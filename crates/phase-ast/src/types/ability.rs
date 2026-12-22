@@ -11449,7 +11449,7 @@ pub fn quantity_ref_grammar_any(
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             card_type_set_source_grammar_any(source, visit)
         }
         QuantityRef::ZoneCardCount { filter, .. }
@@ -12310,15 +12310,17 @@ fn rewrite_quantity_ref_filter_props<C>(
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => rewrite_card_type_set_source_filter_props(
-            source,
-            rewrite_node,
-            rewrite,
-            post_property,
-            complete,
-            object_information_available,
-            slot_context,
-        ),
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
+            rewrite_card_type_set_source_filter_props(
+                source,
+                rewrite_node,
+                rewrite,
+                post_property,
+                complete,
+                object_information_available,
+                slot_context,
+            )
+        }
         QuantityRef::ZoneCardCount { filter, .. }
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
@@ -14061,6 +14063,67 @@ impl PlayerScope {
     }
 }
 
+/// CR 510.1c: whether a creature told to assign its combat damage as though it
+/// weren't blocked may choose to (Thorn Elemental, Predatory Focus) or must
+/// (Outmaneuver).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UnblockedAssignment {
+    /// Its controller chooses, at combat damage, between the normal assignment
+    /// and the as-though-unblocked one.
+    #[default]
+    MayChoose,
+    /// The as-though-unblocked assignment is the only one.
+    Required,
+}
+
+impl UnblockedAssignment {
+    /// Skip-serialization predicate: the default is omitted from JSON so
+    /// existing card-data rows stay byte-identical.
+    pub fn is_may_choose(&self) -> bool {
+        matches!(self, Self::MayChoose)
+    }
+}
+
+/// CR 105.1 + CR 105.4: which colors an object-color count reads —
+/// [`QuantityRef::ObjectColorCount`]'s `among` axis.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorCountPool {
+    /// Every color of the object ("for each color it is").
+    #[default]
+    AllColors,
+    /// CR 105.4 + CR 608.2d: only the colors the ability's source chose — a
+    /// chosen color or the chosen pair ("for each of the chosen colors it is").
+    SourceChosenColors,
+}
+
+impl ColorCountPool {
+    /// Skip-serialization predicate: the default pool is omitted from JSON so
+    /// existing card-data rows stay byte-identical.
+    pub fn is_all_colors(&self) -> bool {
+        matches!(self, Self::AllColors)
+    }
+}
+
+/// CR 105.1 + CR 105.2: what [`QuantityRef::DistinctColorsAmong`] tallies.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorTallyUnit {
+    /// Each of W/U/B/R/G among the members, at most once ("colors among").
+    #[default]
+    Colors,
+    /// CR 105.1 + CR 105.2: each distinct pair of colors among the members that
+    /// are exactly two colors ("different color pairs among permanents you
+    /// control that are exactly two colors"); other members add nothing.
+    ColorPairs,
+}
+
+impl ColorTallyUnit {
+    /// Skip-serialization predicate: the default unit is omitted from JSON so
+    /// existing card-data rows stay byte-identical.
+    pub fn is_colors(&self) -> bool {
+        matches!(self, Self::Colors)
+    }
+}
+
 /// Scope selector for object-axis quantities (Round Π-5). Picks WHICH object
 /// to read from when a `QuantityRef` (and future per-object conditions) is
 /// per-object. Mirrors `PlayerScope` for the player axis.
@@ -14980,7 +15043,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
         | QuantityRef::KeywordMagnitude { scope, .. }
@@ -16071,8 +16134,14 @@ pub enum QuantityRef {
     /// ObjectScope. Counts the object's current W/U/B/R/G color set; colorless
     /// objects return 0. `Recipient` preserves "for each of its colors" on
     /// static/layered boosts by binding to the affected object rather than the
-    /// Aura, Equipment, or anthem source.
-    ObjectColorCount { scope: ObjectScope },
+    /// Aura, Equipment, or anthem source. `among` restricts the count to the
+    /// colors the ability's source chose ("for each of the chosen colors it
+    /// is" — Tablet of the Guilds); the default counts every color.
+    ObjectColorCount {
+        scope: ObjectScope,
+        #[serde(default, skip_serializing_if = "ColorCountPool::is_all_colors")]
+        among: ColorCountPool,
+    },
     /// CR 201.1 + CR 201.2: Number of words in an object's current name,
     /// scoped via ObjectScope. `Recipient` preserves Aura/Equipment
     /// "enchanted/equipped creature gets +N/+N for each word in its name" by
@@ -16979,6 +17048,10 @@ pub enum QuantityRef {
     /// which lifts it to `Objects { filter }`) are accepted on load, so an old
     /// snapshot rehydrates instead of failing with unknown-variant / missing-field.
     /// Serialization is unmigrated-only: output always uses the new tag and key.
+    ///
+    /// `unit` picks what is tallied: single colors (the default, omitted from
+    /// JSON) or the distinct two-color pairs among members that are exactly two
+    /// colors (Niv-Mizzet, Guildpact).
     #[serde(alias = "DistinctColorsAmongPermanents")]
     DistinctColorsAmong {
         #[serde(
@@ -16986,6 +17059,8 @@ pub enum QuantityRef {
             deserialize_with = "deserialize_distinct_colors_population"
         )]
         source: CardTypeSetSource,
+        #[serde(default, skip_serializing_if = "ColorTallyUnit::is_colors")]
+        unit: ColorTallyUnit,
     },
     /// CR 122.1: distinct counter kinds among filter-matched permanents
     /// (controller-relative, CR 109.4). Counter-side dual of
@@ -17229,7 +17304,7 @@ impl QuantityRef {
             | QuantityRef::Toughness { scope }
             | QuantityRef::Intensity { scope }
             | QuantityRef::ObjectManaValue { scope }
-            | QuantityRef::ObjectColorCount { scope }
+            | QuantityRef::ObjectColorCount { scope, .. }
             | QuantityRef::ObjectNameWordCount { scope }
             | QuantityRef::NameStickerLetterCount {
                 stickers: NameStickerSet::OnObject { scope },
@@ -17281,7 +17356,7 @@ impl QuantityRef {
             QuantityRef::DistinctCardTypes { source }
             | QuantityRef::SharedCardTypes { source }
             | QuantityRef::DistinctSubtypes { source, .. }
-            | QuantityRef::DistinctColorsAmong { source } => source.references_cost_paid_object(),
+            | QuantityRef::DistinctColorsAmong { source, .. } => source.references_cost_paid_object(),
             QuantityRef::PropertyAggregate(aggregate) => {
                 aggregate.source().references_cost_paid_object()
             }
@@ -18364,7 +18439,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount { stickers: NameStickerSet::OnObject { scope }, letters: _ }
         | QuantityRef::ObjectTypelineComponentCount { scope }
@@ -31931,7 +32006,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         | ContinuousModification::SetBasicLandType { .. }
@@ -32293,7 +32368,7 @@ pub fn quantity_ref_target_slot_spec(qty: &QuantityRef) -> Option<QuantitySlotDe
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             characteristic_source_target_slot_filter(source)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -32587,7 +32662,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
         | QuantityRef::KeywordMagnitude { scope, .. }
@@ -32628,7 +32703,7 @@ fn quantity_ref_recipient_read_with(
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => mode.nested(|| card_type_set_source_recipient_read(source)),
+        | QuantityRef::DistinctColorsAmong { source, .. } => mode.nested(|| card_type_set_source_recipient_read(source)),
         QuantityRef::PlayerCount { filter } => match filter {
             // Only this top-level player filter preserves the quantity context.
             PlayerFilter::PlayerAttribute { value, .. } => quantity_expr_recipient_read_with(value, mode),
@@ -50795,8 +50870,13 @@ pub enum ContinuousModification {
     /// CR 510.1c: This creature assigns combat damage equal to its toughness
     /// rather than its power.
     AssignDamageFromToughness,
-    /// CR 510.1c: This creature assigns combat damage as though it weren't blocked.
-    AssignDamageAsThoughUnblocked,
+    /// CR 510.1c: This creature assigns combat damage as though it weren't
+    /// blocked — at its controller's option ("may", the default, omitted from
+    /// JSON) or as a requirement (Outmaneuver).
+    AssignDamageAsThoughUnblocked {
+        #[serde(default, skip_serializing_if = "UnblockedAssignment::is_may_choose")]
+        assignment: UnblockedAssignment,
+    },
     /// CR 510.1a: This creature assigns no combat damage.
     AssignNoCombatDamage,
     /// CR 613.2 (Layer 2): Change the controller of the affected object to the
@@ -52486,6 +52566,7 @@ mod tests {
                     TypedFilter::permanent().controller(ControllerRef::You),
                 ),
             },
+            unit: ColorTallyUnit::Colors,
         };
 
         let legacy = r#"{"filter":{"controller":"You","properties":[],"type":"Typed","type_filters":["Permanent"]},"type":"DistinctColorsAmongPermanents"}"#;
@@ -52631,6 +52712,7 @@ mod tests {
         ] {
             let node = QuantityRef::DistinctColorsAmong {
                 source: source.clone(),
+                unit: ColorTallyUnit::Colors,
             };
             let json = serde_json::to_string(&node).expect("serializes");
             assert_eq!(
