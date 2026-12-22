@@ -20521,6 +20521,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::TrackedSetSize
         | QuantityRef::FilteredTrackedSetSize { .. } => true,
         QuantityRef::PropertyAggregate(aggregate) => source_reads_chain_set(aggregate.source()),
@@ -30947,6 +30948,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::Speed { .. }
             | QuantityRef::EventContextAmount
+            | QuantityRef::AntecedentExcessDamage
             | QuantityRef::EventContextPlayerCount { .. }
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX

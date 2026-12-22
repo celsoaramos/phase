@@ -7763,6 +7763,8 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // TimesCostPaidThisResolution twin — event-live, NOT a frozen D5 carrier,
         // so no `legacy_batch_prompt` (that would be `legacy_ref()`).
         QuantityRef::EventContextSourceModesChosen => reads_event_live(),
+        // CR 120.10: reads the live triggering damage event, like the amount.
+        QuantityRef::AntecedentExcessDamage => reads_event_live(),
         // D5 carriers.
         QuantityRef::EventContextAmount
         | QuantityRef::EventContextSourceCostX

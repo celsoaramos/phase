@@ -88229,7 +88229,7 @@ fn counter_gate_rebind_reaches_roll_die_branches() {
 /// REJECTED the clause, and leaves the recorded fragment byte-identical.
 ///
 /// This is the fallback's own production entry: `parse_effect_chain` over a clause whose
-/// quantity operand ("the excess", Toralf's shape) every quantity authority refuses. The
+/// quantity operand ("the surplus") every quantity authority refuses. The
 /// name is the verdict (`unparsed_quantity`), never the clause's first word — `deal`
 /// reported only where the leftover text started.
 ///
@@ -88242,10 +88242,10 @@ fn counter_gate_rebind_reaches_roll_die_branches() {
 /// second.
 #[test]
 fn the_imperative_fallback_names_the_gap_by_verdict_and_keeps_the_fragment() {
-    const SENTENCE: &str = "Deal damage equal to the excess to any target.";
+    const SENTENCE: &str = "Deal damage equal to the surplus to any target.";
     // The clause splitter hands the fallback the sentence WITHOUT its terminator, so the
     // recorded fragment is the clause, measured — not the input sentence.
-    const CLAUSE: &str = "Deal damage equal to the excess to any target";
+    const CLAUSE: &str = "Deal damage equal to the surplus to any target";
     let def = super::parse_effect_chain(SENTENCE, AbilityKind::Spell);
 
     // Reach-guard: the clause really did reach the fallback. Without this a routing
@@ -88273,7 +88273,7 @@ fn the_imperative_fallback_names_the_gap_by_verdict_and_keeps_the_fragment() {
     assert!(
         matches!(
             diagnose_clause_gap(recorded.expect("recorded above")),
-            ClauseGap::Quantity { ref operand } if operand == "the excess"
+            ClauseGap::Quantity { ref operand } if operand == "the surplus"
         ),
         "and the phrase re-derives from that same fragment"
     );
@@ -123856,4 +123856,30 @@ fn pay_life_trigger_scopes_its_player_and_reads_that_many() {
             "{text}: {trigger:#?}"
         );
     }
+}
+
+#[test]
+fn excess_damage_trigger_reads_that_excess_damage_from_its_antecedent() {
+    use crate::types::triggers::TriggerMode;
+    // CR 120.10 + CR 608.2c: on an excess-damage trigger, "that excess damage"
+    // names the triggering event's excess (`AntecedentExcessDamage`), not 0.
+    let parsed = parse_oracle_text(
+        "Whenever a creature an opponent controls is dealt excess noncombat damage, amass Orcs X, where X is that excess damage.",
+        "Fall of Cair Andros",
+        &[],
+        &["Enchantment".into()],
+        &[],
+    );
+    assert_eq!(parsed.triggers.len(), 1, "{:#?}", parsed.triggers);
+    let trigger = &parsed.triggers[0];
+    assert_eq!(trigger.mode, TriggerMode::ExcessDamageAll);
+    let execute = trigger.execute.as_deref().expect("body");
+    assert!(
+        !matches!(execute.effect.as_ref(), Effect::Unimplemented { .. }),
+        "{execute:#?}"
+    );
+    assert!(
+        format!("{execute:?}").contains("AntecedentExcessDamage"),
+        "{execute:#?}"
+    );
 }

@@ -20905,6 +20905,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         // event override is consumed only by `ObjectCount`'s
         // `OtherThanTriggerObject` exclusion.
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen

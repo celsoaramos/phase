@@ -16119,3 +16119,50 @@ fn font_of_agonies_counts_the_life_you_pay() {
 fn font_of_agonies_ignores_life_lost_without_paying() {
     assert_eq!(font_of_agonies("{0}: You lose 3 life."), (0, -3));
 }
+
+const FALL_OF_CAIR_ANDROS: &str = "Whenever a creature an opponent controls is dealt excess noncombat damage, amass Orcs X, where X is that excess damage. (Put X +1/+1 counters on an Army you control. It's also an Orc. If you don't control an Army, create a 0/0 black Orc Army creature token first.)\n{7}{R}: This enchantment deals 7 damage to target creature.";
+
+/// P0 controls Fall of Cair Andros and casts "deals `damage` damage to target
+/// creature" at P1's 2/2. Returns the +1/+1 counters on P0's Army (None: no Army).
+fn fall_of_cair_andros(damage: u32) -> Option<u32> {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Fall of Cair Andros", FALL_OF_CAIR_ANDROS);
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Choque",
+            true,
+            &format!("This spell deals {damage} damage to target creature."),
+        )
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    cast_aimed_and_resolve(&mut runner, spell, bear);
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .find(|obj| obj.controller == P0 && obj.card_types.subtypes.iter().any(|t| t == "Army"))
+        .map(|army| {
+            army.counters
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0)
+        })
+}
+
+/// CR 120.10 + CR 701.47a: 5 damage to a 2/2 is 3 excess — amass Orcs 3.
+#[test]
+fn fall_of_cair_andros_amasses_the_excess_damage() {
+    assert_eq!(fall_of_cair_andros(5), Some(3));
+}
+
+/// Controle: exactly lethal damage is no excess, so nothing is amassed.
+#[test]
+fn fall_of_cair_andros_ignores_damage_without_excess() {
+    assert_eq!(fall_of_cair_andros(2), None);
+}

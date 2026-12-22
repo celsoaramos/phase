@@ -3906,7 +3906,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_scope(player));
             acc
         }
-        QuantityRef::EventContextAmount => Axes {
+        QuantityRef::EventContextAmount | QuantityRef::AntecedentExcessDamage => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,

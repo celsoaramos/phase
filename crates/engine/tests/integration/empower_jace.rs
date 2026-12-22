@@ -1119,11 +1119,12 @@ fn a2_13c_existing_jace_token_receives_the_excess_counters() {
     assert!(loyalty_added(outcome.events(), token, 3));
 }
 
-/// A2.12c (synthetic grammar row) — CR 120.10 + CR 107.3c: a trigger-event
-/// antecedent is NOT licensed by a definition-level condition, so the same
-/// demonstrative that binds on Violent Echoes stays an honest gap here.
+/// A2.12c (synthetic grammar row) — CR 120.10 + CR 603.7c: a trigger-event
+/// antecedent is NOT licensed by a definition-level condition, so the
+/// demonstrative binds to `AntecedentExcessDamage` (the triggering damage event's
+/// excess) instead of the resolution-local channel Violent Echoes reads.
 #[test]
-fn a2_12c_trigger_context_excess_binder_stays_honest() {
+fn a2_12c_trigger_context_excess_binder_reads_the_triggering_event() {
     const TRIGGERED_EMPOWER: &str = "Whenever a creature is dealt excess noncombat damage, empower Jace X, where X is that excess damage. (Put that many loyalty counters on a Jace token you control. If you don't control one, first create a blue Jace planeswalker token with \"[−1]: Surveil 1\" and \"[−3]: Draw a card.\")";
     let p = parse(
         TRIGGERED_EMPOWER,
@@ -1132,23 +1133,23 @@ fn a2_12c_trigger_context_excess_binder_stays_honest() {
         &["Enchantment"],
         &[],
     );
-    let mut effects: Vec<&Effect> = all_chains(&p).into_iter().flat_map(chain_effects).collect();
-    effects.extend(
-        p.triggers
-            .iter()
-            .filter_map(|t| t.execute.as_deref())
-            .flat_map(chain_effects),
-    );
-    assert!(
-        effects.iter().any(|e| matches!(
-            e,
-            Effect::Unimplemented { name, .. } if name == "where_x_binding"
-        )),
-        "the unlicensed demonstrative is reported as a where-X gap: {p:#?}"
-    );
-    assert!(
-        !effects.iter().any(|e| is_empower(e)),
-        "no EmpowerJace with an unlicensed demonstrative: {p:#?}"
+    let effects: Vec<&Effect> = p
+        .triggers
+        .iter()
+        .filter_map(|t| t.execute.as_deref())
+        .flat_map(chain_effects)
+        .collect();
+    let count = effects
+        .iter()
+        .find(|e| is_empower(e))
+        .map(|e| empower_count(e))
+        .unwrap_or_else(|| panic!("the trigger body empowers Jace: {p:#?}"));
+    assert_eq!(
+        count,
+        &QuantityExpr::Ref {
+            qty: QuantityRef::AntecedentExcessDamage
+        },
+        "N is the triggering event's excess: {p:#?}"
     );
 }
 

@@ -2724,6 +2724,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::PartySize { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -3090,6 +3091,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -3433,6 +3435,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         // CR 117.1: spell-cast journals store each spell's cast-time
@@ -3749,6 +3752,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -4242,6 +4246,25 @@ fn enclosing_trigger_event_amount(state: &GameState) -> Option<i32> {
                 .as_ref()
                 .and_then(crate::game::targeting::extract_amount_from_event)
         })
+}
+
+/// CR 120.10 + CR 603.7c: the excess damage carried by the triggering damage
+/// event (resolution-time `current_trigger_event`, else the detection-time
+/// event for an intervening-`if` re-check). Suppressed inside a reflexive or
+/// replacement-action scope, like [`enclosing_trigger_event_amount`].
+fn enclosing_trigger_event_excess(state: &GameState) -> Option<i32> {
+    if enclosing_trigger_event_amount_suppressed() {
+        return None;
+    }
+    let excess = |event: &GameEvent| match event {
+        GameEvent::DamageDealt { excess, .. } => Some(u32_to_i32_saturating(*excess)),
+        _ => None,
+    };
+    state
+        .current_trigger_event
+        .as_ref()
+        .and_then(excess)
+        .or_else(|| detection_trigger_event().as_ref().and_then(excess))
 }
 
 /// CR 603.2 + CR 109.4: Resolve the player identified by the current
@@ -7258,6 +7281,12 @@ fn resolve_ref(
         QuantityRef::EventContextAmount => {
             event_context_amount(state, &ctx, chosen_x, ability).unwrap_or(0)
         }
+        // CR 120.10 + CR 608.2c: this resolution's own recorded excess first,
+        // else the triggering damage event's excess (CR 603.7c).
+        QuantityRef::AntecedentExcessDamage => state
+            .last_effect_excess_amount
+            .or_else(|| enclosing_trigger_event_excess(state))
+            .unwrap_or(0),
         // CR 608.2c: If an earlier effect in this same resolution captured an
         // explicit object context, use that object before the original trigger
         // event. This covers "sacrifice another creature. ... that creature's

@@ -17304,10 +17304,9 @@ fn apply_where_x_to_filter_prop(
 /// CR 120.10: the BARE demonstrative "that excess damage" — no subject, no
 /// "dealt this way" tail to anchor it.
 ///
-/// The shared quantity grammar deliberately declines this phrase, because out of
-/// context its antecedent is ambiguous and the two readings resolve from DIFFERENT
-/// state (see [`rebind_context_dependent_where_x`]). Only the def-level licence can
-/// bind it, so it is recognised here rather than in the leaf combinators.
+/// Under the def-level licence (see [`rebind_context_dependent_where_x`]) it is
+/// normalized onto the explicit resolution-local phrase; without it, the shared
+/// grammar's `QuantityRef::AntecedentExcessDamage` reading applies.
 fn parse_bare_excess_demonstrative(input: &str) -> OracleResult<'_, ()> {
     all_consuming(value((), (tag("that "), tag("excess damage")))).parse(input)
 }
@@ -17331,8 +17330,10 @@ fn parse_bare_excess_demonstrative(input: &str) -> OracleResult<'_, ()> {
 ///     antecedent is the TRIGGERING EVENT. The triggered ability resolves as its own
 ///     top-level chain and the depth-0 prelude has already CLEARED
 ///     `last_effect_excess_amount`, so the resolution-local read would silently
-///     amass 0 while rendering as supported. It carries no such condition, so it is
-///     not licensed, and CR 107.3c keeps it an honest gap.
+///     amass 0. It carries no such condition, so it is not licensed here; the tail
+///     falls through to the shared grammar, which binds the bare demonstrative to
+///     `QuantityRef::AntecedentExcessDamage` (resolution excess first, else the
+///     triggering damage event's — CR 603.7c).
 ///
 /// The disambiguator therefore lives exactly one layer above the leaf — on the def,
 /// next to the effect — which is why this runs here and not in `oracle_nom`.
