@@ -53541,3 +53541,58 @@ fn target_player_other_than_needs_a_named_referent() {
         execute.effect
     );
 }
+
+#[test]
+fn batch_for_each_conjure_duplicate_reads_every_member_of_the_trigger_batch() {
+    // CR 603.2c + CR 707.2: Mythweaver Poq — "them" is the trigger's event
+    // batch, so the duplicate's referent is the batch (`TriggeringSource`),
+    // which the resolver iterates one duplicate per member.
+    let def = parse_trigger_line(
+        "Whenever one or more nontoken lands you control enter, for each of them, conjure a duplicate of it onto the battlefield. This ability triggers only once each turn.",
+        "Mythweaver Poq",
+    );
+    assert!(def.batched);
+    let execute = def.execute.as_deref().expect("body");
+    let Effect::Conjure { cards, .. } = &*execute.effect else {
+        panic!("{:?}", execute.effect);
+    };
+    assert!(
+        matches!(
+            &cards[..],
+            [crate::types::ability::ConjureCard {
+                source: crate::types::ability::ConjureSource::Duplicate {
+                    duplicate_of: TargetFilter::TriggeringSource
+                },
+                ..
+            }]
+        ),
+        "{cards:?}"
+    );
+}
+
+#[test]
+fn conjure_duplicate_after_a_target_keeps_its_parent_target() {
+    // Control: with an earlier target the anaphor is that target, not a
+    // trigger batch, so the duplicate keeps `ParentTarget`.
+    let def = parse_trigger_line(
+        "When this creature enters, exile target creature card from a graveyard. Conjure a duplicate of it into your hand.",
+        "Prueba",
+    );
+    let execute = def.execute.as_deref().expect("body");
+    let conjure = execute.sub_ability.as_deref().expect("conjure");
+    let Effect::Conjure { cards, .. } = &*conjure.effect else {
+        panic!("{:?}", conjure.effect);
+    };
+    assert!(
+        matches!(
+            &cards[..],
+            [crate::types::ability::ConjureCard {
+                source: crate::types::ability::ConjureSource::Duplicate {
+                    duplicate_of: TargetFilter::ParentTarget
+                },
+                ..
+            }]
+        ),
+        "{cards:?}"
+    );
+}

@@ -17394,3 +17394,80 @@ fn grothama_each_player_draws_the_damage_their_sources_dealt() {
 fn grothama_draws_nothing_without_damage() {
     assert_eq!(grothama(false), (0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Mythweaver Poq — "Whenever one or more nontoken lands you control enter, for
+// each of them, conjure a duplicate of it onto the battlefield. This ability
+// triggers only once each turn."
+// ---------------------------------------------------------------------------
+
+const MYTHWEAVER_POQ: &str = "Whenever one or more nontoken lands you control enter, for each of them, conjure a duplicate of it onto the battlefield. This ability triggers only once each turn.";
+
+/// P0 controla Poq; uma feitiçaria devolve dois terrenos do cemitério ao campo
+/// (um lote) e, se `play_after`, P0 ainda joga um terceiro terreno da mão no
+/// mesmo turno. Devolve quantos objetos chamados "Ermo A", "Ermo B" e
+/// "Ermo C" P0 tem no campo.
+fn mythweaver_poq(play_after: bool) -> (usize, usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Mythweaver Poq", 3, 3, MYTHWEAVER_POQ);
+    s.add_land_to_graveyard(P0, "Ermo A");
+    s.add_land_to_graveyard(P0, "Ermo B");
+    let third = s.add_land_to_hand(P0, "Ermo C").id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Retorno",
+            false,
+            "Return all land cards from your graveyard to the battlefield.",
+        )
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    s.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = s.build();
+    runner.cast(spell).resolve();
+    runner.advance_until_stack_empty();
+    if play_after {
+        let card_id = runner.state().objects[&third].card_id;
+        runner
+            .act(GameAction::PlayLand {
+                object_id: third,
+                card_id,
+            })
+            .expect("joga o terreno");
+        runner.advance_until_stack_empty();
+    }
+    let st = runner.state();
+    let count = |name: &str| {
+        st.battlefield
+            .iter()
+            .filter(|id| {
+                let o = &st.objects[*id];
+                o.name == name && o.controller == P0
+            })
+            .count()
+    };
+    (count("Ermo A"), count("Ermo B"), count("Ermo C"))
+}
+
+/// CR 603.2c + CR 707.2: os dois terrenos do lote ganham uma duplicata cada.
+#[test]
+fn mythweaver_poq_duplicates_each_land_of_the_batch() {
+    assert_eq!(mythweaver_poq(false), (2, 2, 0));
+}
+
+/// Controle: o terreno jogado depois, no mesmo turno, não é duplicado
+/// ("triggers only once each turn"), e as duplicatas conjuradas não disparam
+/// de novo.
+#[test]
+fn mythweaver_poq_triggers_only_once_each_turn() {
+    assert_eq!(mythweaver_poq(true), (2, 2, 1));
+}

@@ -1801,30 +1801,45 @@ enum PopulationWalkStep {
 }
 
 /// CR 603.2c + CR 707.2: "for each of them, create a token that's a copy of
-/// it" as the FIRST instruction of a trigger body (Kambal, Profiteering
-/// Mayor: "Whenever one or more tokens your opponents control enter, for each
-/// of them, …"). No earlier instruction declared targets, so "them" is the
-/// trigger's event batch, not chosen targets (Twinflame's distributor always
-/// follows a "choose any number of target …" clause). The copy source becomes
-/// the non-targeting `source_filter: TriggeringSource`, which the resolver
-/// reads as every object of the current trigger batch — one copy each.
+/// it" / "for each of them, conjure a duplicate of it" as the FIRST
+/// instruction of a trigger body (Kambal, Profiteering Mayor: "Whenever one
+/// or more tokens your opponents control enter, for each of them, …";
+/// Mythweaver Poq: "Whenever one or more nontoken lands you control enter,
+/// for each of them, conjure a duplicate of it onto the battlefield"). No
+/// earlier instruction declared targets, so "them" is the trigger's event
+/// batch, not chosen targets (Twinflame's distributor always follows a
+/// "choose any number of target …" clause). The copy source becomes the
+/// non-targeting `TriggeringSource` (for a token copy, also its
+/// `source_filter`), which the resolver reads as every object of the current
+/// trigger batch — one copy each.
 fn bind_trigger_batch_copy_distributor(clause: &mut ParsedEffectClause, ctx: &ParseContext) {
     if !ctx.in_trigger || !matches!(ctx.chain_prior_publishers, ChainPriorPublishers::Absent) {
         return;
     }
-    if let Effect::CopyTokenOf {
-        target,
-        source_filter: source_filter @ None,
-        ..
-    } = &mut clause.effect
-    {
-        if matches!(
+    match &mut clause.effect {
+        Effect::CopyTokenOf {
             target,
-            TargetFilter::ParentTarget | TargetFilter::TriggeringSource
-        ) {
-            *target = TargetFilter::TriggeringSource;
-            *source_filter = Some(TargetFilter::TriggeringSource);
+            source_filter: source_filter @ None,
+            ..
+        } => {
+            if matches!(
+                target,
+                TargetFilter::ParentTarget | TargetFilter::TriggeringSource
+            ) {
+                *target = TargetFilter::TriggeringSource;
+                *source_filter = Some(TargetFilter::TriggeringSource);
+            }
         }
+        Effect::Conjure { cards, .. } => {
+            for card in cards.iter_mut() {
+                if let ConjureSource::Duplicate { duplicate_of } = &mut card.source {
+                    if matches!(duplicate_of, TargetFilter::ParentTarget) {
+                        *duplicate_of = TargetFilter::TriggeringSource;
+                    }
+                }
+            }
+        }
+        _ => {}
     }
 }
 
