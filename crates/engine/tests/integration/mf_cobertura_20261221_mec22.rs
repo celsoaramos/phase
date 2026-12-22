@@ -12,6 +12,7 @@ use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 const BENALISH_COMMANDER: &str = "Benalish Commander's power and toughness are each equal to the number of Soldiers you control.\nSuspend X\u{2014}{X}{W}{W}. X can't be 0.\nWhenever a time counter is removed from this card while it's exiled, create a 1/1 white Soldier creature token.";
+const DETRITIVORE: &str = "Detritivore's power and toughness are each equal to the number of nonbasic land cards in your opponents' graveyards.\nSuspend X\u{2014}{X}{3}{R}. X can't be 0. (Rather than cast this card from your hand, you may pay {X}{3}{R} and exile it with X time counters on it. At the beginning of your upkeep, remove a time counter. When the last is removed, you may cast it without paying its mana cost. It has haste.)\nWhenever a time counter is removed from this card while it's exiled, destroy target nonbasic land.";
 
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
@@ -217,4 +218,35 @@ fn suspend_x_cannot_be_zero() {
     );
     assert_eq!(runner.state().objects[&commander].zone, Zone::Hand);
     assert_eq!(time_counters(&runner, commander), 0);
+}
+
+#[test]
+fn detritivore_suspended_destroys_a_nonbasic_land_each_upkeep() {
+    let (mut scenario, detritivore) = suspend_board("Detritivore", DETRITIVORE);
+    let wasteland = scenario
+        .add_land_from_oracle(P1, "Wasteland", "{T}: Add {C}.")
+        .id();
+    let mut runner = scenario.build();
+    give_mana(
+        &mut runner,
+        &[
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    suspend_for(&mut runner, detritivore, 2);
+    assert_eq!(time_counters(&runner, detritivore), 2);
+    assert_eq!(pool_size(&runner), 0, "paid {{X}}{{3}}{{R}} with X = 2");
+
+    next_upkeep(&mut runner, &[TargetRef::Object(wasteland)], true);
+    assert_eq!(time_counters(&runner, detritivore), 1);
+    assert_eq!(
+        runner.state().objects[&wasteland].zone,
+        Zone::Graveyard,
+        "the counter removal destroys the nonbasic land"
+    );
 }
