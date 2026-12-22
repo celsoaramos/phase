@@ -17306,3 +17306,91 @@ fn discerning_taste_gains_the_greatest_power_milled_into_the_graveyard() {
 fn discerning_taste_ignores_the_card_kept_in_hand() {
     assert_eq!(discerning_taste(true), (22, 3));
 }
+
+// ---------------------------------------------------------------------------
+// Grothama, All-Devouring — "When Grothama leaves the battlefield, each player
+// draws cards equal to the amount of damage dealt to Grothama this turn by
+// sources they controlled."
+// ---------------------------------------------------------------------------
+
+const GROTHAMA: &str = "When Grothama leaves the battlefield, each player draws cards equal to the amount of damage dealt to Grothama this turn by sources they controlled.";
+
+/// Grothama (10/8) é de P0. Quando `damaged`, a Ogra (4/4) de P1 luta com
+/// Grothama e uma mágica de P0 causa 2 de dano a Grothama; então P0 exila
+/// Grothama. Devolve as cartas compradas por (P0, P1).
+fn grothama(damaged: bool) -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let grothama = s
+        .add_creature_from_oracle(P0, "Grothama, All-Devouring", 10, 8, GROTHAMA)
+        .id();
+    let ogre = s.add_vanilla(P1, 4, 4);
+    for i in 0..8 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let fight = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Luta",
+            true,
+            "Target creature you control fights target creature you don't control.",
+        )
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    let shock = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Choque",
+            true,
+            "Choque deals 2 damage to target creature.",
+        )
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    let exile = s
+        .add_spell_to_hand_from_oracle(P0, "Exílio", true, "Exile target creature.")
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    s.with_mana_pool(
+        P0,
+        (0..3)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = s.build();
+    let hand0 = hand_size(&runner, P0);
+    let hand1 = hand_size(&runner, P1);
+    let mut cast = 0;
+    if damaged {
+        runner
+            .cast(fight)
+            .target_object(grothama)
+            .target_object(ogre)
+            .resolve();
+        runner.cast(shock).target_object(grothama).resolve();
+        cast += 2;
+    }
+    runner.cast(exile).target_object(grothama).resolve();
+    cast += 1;
+    assert!(
+        !runner.state().battlefield.contains(&grothama),
+        "Grothama deixou o campo"
+    );
+    (
+        hand_size(&runner, P0) + cast - hand0,
+        hand_size(&runner, P1) - hand1,
+    )
+}
+
+/// CR 120.1 + CR 608.2h: cada jogador compra o dano que fontes sob o controle
+/// dele causaram a Grothama neste turno: P0 o Choque (2), P1 a Ogra (4).
+#[test]
+fn grothama_each_player_draws_the_damage_their_sources_dealt() {
+    assert_eq!(grothama(true), (2, 4));
+}
+
+/// Controle: sem dano a Grothama neste turno, ninguém compra.
+#[test]
+fn grothama_draws_nothing_without_damage() {
+    assert_eq!(grothama(false), (0, 0));
+}

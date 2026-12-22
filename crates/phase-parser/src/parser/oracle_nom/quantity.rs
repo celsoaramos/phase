@@ -5964,9 +5964,26 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
         // CR 120.1 + CR 603.10a: "the amount of damage dealt to it this turn"
         // (Tangled Colony's dies trigger) — all damage the source itself was dealt
         // this turn, read from the turn's damage records.
-        value(
-            QuantityRef::DamageDealtThisTurn {
-                source: Box::new(TargetFilter::Any),
+        // CR 120.1 + CR 608.2h: "... by sources they controlled" (Grothama,
+        // All-Devouring: "each player draws cards equal to the amount of damage
+        // dealt to Grothama this turn by sources they controlled") narrows the
+        // records to sources the iterated player controlled when the damage
+        // was dealt; the record's source snapshot answers the past tense.
+        map(
+            (
+                opt(tag("amount of ")),
+                tag("damage dealt to "),
+                alt((tag("it"), tag("~"), tag("this creature"))),
+                opt(tag(" this turn")),
+                opt(value(
+                    TargetFilter::Typed(
+                        TypedFilter::default().controller(ControllerRef::ScopedPlayer),
+                    ),
+                    tag(" by sources they controlled"),
+                )),
+            ),
+            |(_, _, _, _, source)| QuantityRef::DamageDealtThisTurn {
+                source: Box::new(source.unwrap_or(TargetFilter::Any)),
                 target: Box::new(TargetFilter::SelfRef),
                 aggregate: AggregateFunction::Sum,
                 group_by: None,
@@ -5974,12 +5991,6 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
 
                 channel: DamageChannel::Total,
             },
-            (
-                opt(tag("amount of ")),
-                tag("damage dealt to "),
-                alt((tag("it"), tag("~"), tag("this creature"))),
-                opt(tag(" this turn")),
-            ),
         ),
     ))
     .parse(input)
@@ -11852,6 +11863,28 @@ mod tests {
                 if aggregate.function() == AggregateFunction::Max
                     && aggregate.property() == ObjectProperty::Power
         ));
+    }
+
+    /// CR 120.1 + CR 608.2h: "damage dealt to ~ this turn by sources they
+    /// controlled" narrows the records to the iterated player's sources
+    /// (Grothama, All-Devouring); without the suffix every source counts.
+    #[test]
+    fn damage_dealt_to_self_by_sources_they_controlled() {
+        let source_of = |text: &str| match parse_quantity_ref(text).unwrap() {
+            ("", QuantityRef::DamageDealtThisTurn { source, target, .. }) => {
+                assert_eq!(*target, TargetFilter::SelfRef);
+                *source
+            }
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            source_of("the amount of damage dealt to ~ this turn by sources they controlled"),
+            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::ScopedPlayer))
+        );
+        assert_eq!(
+            source_of("the amount of damage dealt to it this turn"),
+            TargetFilter::Any
+        );
     }
 
     /// CR 701.20e + CR 608.2c: an aggregate over the rest pile a look
