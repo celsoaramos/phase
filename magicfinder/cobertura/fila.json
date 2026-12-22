@@ -259,8 +259,8 @@
    "carta": "Spry and Mighty",
    "estado": "bloqueada",
    "grupo": 5,
-   "motivo": "'Choose exactly two creatures you control' vira TargetOnly Any (não há grupo escolhido sem alvo), e X = diferença entre os poderes do grupo escolhido não tem quantidade; draw + pump na mesma frase",
-   "branch": "card/mf-cobertura-20261219-11"
+   "motivo": "\"Choose two creatures you control\" hoje vira alvo (TargetOnly com grupo declarado), não escolha, e \"exactly two\" nem isso; faltam a escolha sem alvo de exatamente duas criaturas lida por \"the chosen creatures\", a frase \"You draw X cards and the chosen creatures get …\" com dois sujeitos, e X = maior poder menos menor poder do grupo escolhido.",
+   "branch": "card/mf-cobertura-20261222-jog5"
   },
   {
    "carta": "Riders of Gavony",
@@ -1320,10 +1320,10 @@
   },
   {
    "carta": "Niv-Mizzet, Guildpact",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 168,
-   "motivo": "o trecho \"where X is the number of different color pairs among permanents you control that are…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a contagem de cores distintas ganha a unidade \"pares de cores\": cada par distinto entre as permanentes de exatamente duas cores conta uma vez (CR 105.1 + CR 105.2), e o X serve às três instruções (teste joga a instrução: Azorius duas vezes, Rakdos, uma permanente tricolor e uma verde dão X = 2, ou seja 2 de dano, 2 cards e 2 de vida; sem permanente bicolor sua, e com a do oponente na mesa, X = 0; a carta inteira é lida sem lacuna).",
+   "branch": "card/mf-cobertura-20261222-jog5"
   },
   {
    "carta": "Mind Spike",
@@ -2231,10 +2231,10 @@
   },
   {
    "carta": "Tablet of the Guilds",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 298,
-   "motivo": "'you gain 1 life for each of the chosen colors it is' não tem quantidade no motor (contar quantas das duas cores escolhidas a mágica conjurada tem), e a condição 'if it's at least one of the chosen colors' é descartada.",
-   "branch": "card/mf-cobertura-20261219-cel8"
+   "motivo": "a contagem de cores de um objeto ganha o eixo \"só as cores escolhidas pela fonte\" e o filtro de cor escolhida aceita o par escolhido (CR 105.4 + CR 608.2d); \"if it's at least one of the chosen colors\" e \"for each of the chosen colors it is\" passam a ser lidos (teste com branco e azul escolhidos: mágica branca e azul dá 2 de vida, branca e vermelha e azul dão 1, vermelha e verde e incolor não dão nada).",
+   "branch": "card/mf-cobertura-20261222-jog5"
   },
   {
    "carta": "Acornelia, Fashionable Filcher",
@@ -2590,10 +2590,10 @@
   },
   {
    "carta": "Outmaneuver",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 357,
-   "motivo": "O motor só tem a versão opcional (escolha de quem controla, na hora do dano) de atribuir dano como se a criatura não estivesse bloqueada; a carta obriga essa atribuição e falta a modificação obrigatória.",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "a modificação \"atribui dano como se não estivesse bloqueada\" ganha o eixo opcional/obrigatório; na forma obrigatória o combate não oferece a atribuição normal e manda todo o dano ao jogador ou planeswalker atacado (CR 510.1c), e a frase sem \"have\" é lida como obrigatória (teste em combate: o 3/3 bloqueado alvo causa 3 ao jogador sem pergunta e nada ao bloqueador; o outro atacante ainda causa dano ao seu bloqueador; sem a mágica os dois bloqueadores levam o dano).",
+   "branch": "card/mf-cobertura-20261222-jog5"
   },
   {
    "carta": "Revivify",
@@ -5227,15 +5227,15 @@
    "carta": "Sigarda's Vanguard",
    "estado": "bloqueada",
    "grupo": 55,
-   "branch": "card/mf-cobertura-20261217-16",
-   "motivo": "\"choose any number of creatures with different powers\": a escolha sem alvo (ChooseObjectsIntoTrackedSet / WaitingFor::ChooseObjectsSelection) não tem restrição de poderes distintos; falta a restrição no prompt, na lista de ações legais e na conferência da resposta"
+   "branch": "card/mf-cobertura-20261222-jog5",
+   "motivo": "mesmo sem a restrição de poderes distintos, \"choose any number of creatures. Each of them …\" não é lido (cai como lacuna \"choose creatures\"): falta a escolha sem alvo de qualquer número de criaturas ligada a \"each of them\"; depois disso, a restrição \"with different powers\" na escolha (o eixo já existe para buscas no grimório) no prompt, nas ações legais e na conferência da resposta."
   },
   {
    "carta": "Sigardian Zealot",
    "estado": "bloqueada",
    "grupo": 55,
-   "branch": "card/mf-cobertura-20261217-16",
-   "motivo": "\"choose any number of creatures with different powers\": a escolha sem alvo (ChooseObjectsIntoTrackedSet / WaitingFor::ChooseObjectsSelection) não tem restrição de poderes distintos; falta a restrição no prompt, na lista de ações legais e na conferência da resposta"
+   "branch": "card/mf-cobertura-20261222-jog5",
+   "motivo": "mesmo sem a restrição de poderes distintos, \"choose any number of creatures. Each of them gets +X/+X …\" não é lido (cai como lacuna \"choose creatures\"): falta a escolha sem alvo de qualquer número de criaturas ligada a \"each of them\"; depois disso, a restrição \"with different powers\" na escolha (o eixo já existe para buscas no grimório) no prompt, nas ações legais e na conferência da resposta."
   },
   {
    "carta": "Burn at the Stake",
@@ -6597,7 +6597,8 @@
    "carta": "Volcano Hellion",
    "estado": "bloqueada",
    "grupo": 497,
-   "motivo": "\"an amount of damage of your choice to you and target creature\": falta a escolha do valor e a forma de dois destinatários com o mesmo valor."
+   "motivo": "duas lacunas: \"echo {X}, where X is your life total\" perde o X (o eco fica {X} sem valor), e \"an amount of damage of your choice to you and target creature\" pede a escolha do valor na resolução e o mesmo valor para dois destinatários.",
+   "branch": "card/mf-cobertura-20261222-jog5"
   },
   {
    "carta": "Septic Rats",
