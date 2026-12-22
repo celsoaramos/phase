@@ -2644,7 +2644,7 @@ fn quantity_ref_reads_other_revealed_card(qty: &QuantityRef) -> bool {
         | QuantityRef::Power { scope, .. }
         | QuantityRef::BasePower { scope }
         | QuantityRef::Toughness { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },

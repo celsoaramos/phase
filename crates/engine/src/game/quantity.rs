@@ -25,15 +25,15 @@ use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
     filter_recipient_read, quantity_ref_object_scope_read, AbilityCondition, AbilityCost,
     AbilityDefinition, AggregateFunction, BasicLandType, CardTypeSetSource, CastManaObjectScope,
-    CastManaSpentMetric, CastPermissionConstraint, CastingPermission, CombatHistoryScope,
-    ContinuousModification, ControllerRef, CountScope, CrewRelation, DamageChannel, DieRollSet,
-    Duration, Effect, FilterProp, ModalSelectionCondition, ModalSelectionConstraint,
-    NameStickerSet, ObjectProperty, ObjectScope, ObjectScopeRead, ParsedCondition, PlayerFilter,
-    PlayerScope, PossessionAxis, QuantityExpr, QuantityRef, RecipientRead, RepeatContinuation,
-    ResolvedAbility, RoundingMode, SpellCastingOption, StaticCondition, StaticDefinition,
-    SubtypeExclusion, TargetDamageSourceBinding, TargetFilter, TargetRef, ThisWayCause,
-    TrackedAnaphorSource, TriggerCondition, TriggerDefinition, TurnJournalKind, TurnWindow,
-    TypeFilter, TypedFilter, ZoneRef,
+    CastManaSpentMetric, CastPermissionConstraint, CastingPermission, ColorCountPool,
+    CombatHistoryScope, ContinuousModification, ControllerRef, CountScope, CrewRelation,
+    DamageChannel, DieRollSet, Duration, Effect, FilterProp, ModalSelectionCondition,
+    ModalSelectionConstraint, NameStickerSet, ObjectProperty, ObjectScope, ObjectScopeRead,
+    ParsedCondition, PlayerFilter, PlayerScope, PossessionAxis, QuantityExpr, QuantityRef,
+    RecipientRead, RepeatContinuation, ResolvedAbility, RoundingMode, SpellCastingOption,
+    StaticCondition, StaticDefinition, SubtypeExclusion, TargetDamageSourceBinding, TargetFilter,
+    TargetRef, ThisWayCause, TrackedAnaphorSource, TriggerCondition, TriggerDefinition,
+    TurnJournalKind, TurnWindow, TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::card_type::{noncreature_subtype_set, CoreType, SubtypeSet};
 use crate::types::counter::{positive_counter_types, CounterType};
@@ -6497,8 +6497,18 @@ fn resolve_ref(
         // CR 105.1 + CR 105.2: Count the object's current colors. The color
         // vector is maintained by layer 5, so recipient-relative static boosts
         // see color-changing effects correctly when this resolves in layer 7c.
-        QuantityRef::ObjectColorCount { scope } => {
-            resolve_object_color_count(state, *scope, ctx, targets, ability)
+        QuantityRef::ObjectColorCount { scope, among } => {
+            // CR 105.4 + CR 608.2d: "for each of the chosen colors it is"
+            // counts only the colors the ability's source chose.
+            let pool = match among {
+                ColorCountPool::AllColors => None,
+                ColorCountPool::SourceChosenColors => Some(
+                    source_object_for_context(state, source_id, ctx.trigger_source.as_ref())
+                        .map(|source| source.current_chosen_colors().to_vec())
+                        .unwrap_or_default(),
+                ),
+            };
+            resolve_object_color_count(state, *scope, ctx, targets, ability, pool.as_deref())
         }
         QuantityRef::ObjectNameWordCount { scope } => {
             resolve_object_name_word_count(state, *scope, ctx, targets, ability)
@@ -9875,33 +9885,51 @@ fn read_counters_on_scope<T>(
     }
 }
 
+/// CR 105.1 + CR 105.4: the number of distinct colors in `colors`, counting
+/// only those in `pool` when the count is restricted to chosen colors.
+fn distinct_color_count(colors: &[ManaColor], pool: Option<&[ManaColor]>) -> i32 {
+    usize_to_i32_saturating(
+        colors
+            .iter()
+            .copied()
+            .filter(|color| pool.is_none_or(|pool| pool.contains(color)))
+            .collect::<HashSet<_>>()
+            .len(),
+    )
+}
+
 fn resolve_object_color_count(
     state: &GameState,
     scope: ObjectScope,
     ctx: QuantityContext,
     targets: &[TargetRef],
     ability: Option<&ResolvedAbility>,
+    pool: Option<&[ManaColor]>,
 ) -> i32 {
     if let Some(context) = departure_context_for_scope(state, scope, ability) {
         return context
-            .map(|context| {
-                usize_to_i32_saturating(
-                    context
-                        .lki
-                        .colors
-                        .iter()
-                        .copied()
-                        .collect::<HashSet<_>>()
-                        .len(),
-                )
-            })
+            .map(|context| distinct_color_count(&context.lki.colors, pool))
             .unwrap_or(0);
+    }
+    // CR 608.2c: an anaphoric "it" reads the object an earlier instruction of
+    // the same ability introduced; without one, it is the trigger-event source
+    // ("whenever you cast a spell, … for each of the chosen colors it is").
+    if scope == ObjectScope::Anaphoric {
+        return match ability.and_then(|a| a.effect_context_object.as_ref()) {
+            Some(snapshot) => distinct_color_count(&snapshot.lki.colors, pool),
+            None => resolve_object_color_count(
+                state,
+                ObjectScope::EventSource,
+                ctx,
+                targets,
+                ability,
+                pool,
+            ),
+        };
     }
     if matches!(scope, ObjectScope::Source) && ctx.trigger_source.is_some() {
         return source_lki_for_context(state, &ctx)
-            .map(|lki| {
-                usize_to_i32_saturating(lki.colors.into_iter().collect::<HashSet<_>>().len())
-            })
+            .map(|lki| distinct_color_count(&lki.colors, pool))
             .unwrap_or(0);
     }
     let Some(object_id) = object_id_for_scope(state, scope, ctx, targets) else {
@@ -9918,7 +9946,7 @@ fn resolve_object_color_count(
                 .map(|lki| lki.colors.as_slice())
         });
     colors
-        .map(|colors| usize_to_i32_saturating(colors.iter().copied().collect::<HashSet<_>>().len()))
+        .map(|colors| distinct_color_count(colors, pool))
         .unwrap_or(0)
 }
 
@@ -23482,6 +23510,7 @@ mod tests {
         let source_expr = QuantityExpr::Ref {
             qty: QuantityRef::ObjectColorCount {
                 scope: ObjectScope::Source,
+                among: crate::types::ability::ColorCountPool::AllColors,
             },
         };
         assert_eq!(
@@ -23492,6 +23521,7 @@ mod tests {
         let target_expr = QuantityExpr::Ref {
             qty: QuantityRef::ObjectColorCount {
                 scope: ObjectScope::Target,
+                among: crate::types::ability::ColorCountPool::AllColors,
             },
         };
         let ability = ResolvedAbility::new(
@@ -23511,6 +23541,7 @@ mod tests {
         let recipient_expr = QuantityExpr::Ref {
             qty: QuantityRef::ObjectColorCount {
                 scope: ObjectScope::Recipient,
+                among: crate::types::ability::ColorCountPool::AllColors,
             },
         };
         assert_eq!(
@@ -23536,6 +23567,7 @@ mod tests {
         let event_source_expr = QuantityExpr::Ref {
             qty: QuantityRef::ObjectColorCount {
                 scope: ObjectScope::EventSource,
+                among: crate::types::ability::ColorCountPool::AllColors,
             },
         };
         assert_eq!(
@@ -28591,6 +28623,7 @@ mod tests {
             }),
             ("ObjectColorCount", |scope| QuantityRef::ObjectColorCount {
                 scope,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }),
             ("ObjectNameWordCount", |scope| {
                 QuantityRef::ObjectNameWordCount { scope }

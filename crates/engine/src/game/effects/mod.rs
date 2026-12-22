@@ -10678,7 +10678,7 @@ fn declined_search_quantity_ref_dependency(
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
         | QuantityRef::KeywordMagnitude { scope, .. }
@@ -16490,7 +16490,7 @@ fn quantity_ref_references_demonstrative(qty: &QuantityRef) -> bool {
         | QuantityRef::Power { scope, .. }
         | QuantityRef::Toughness { scope }
         | QuantityRef::CountersOn { scope, .. }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },

@@ -14057,6 +14057,26 @@ impl PlayerScope {
     }
 }
 
+/// CR 105.1 + CR 105.4: which colors an object-color count reads —
+/// [`QuantityRef::ObjectColorCount`]'s `among` axis.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorCountPool {
+    /// Every color of the object ("for each color it is").
+    #[default]
+    AllColors,
+    /// CR 105.4 + CR 608.2d: only the colors the ability's source chose — a
+    /// chosen color or the chosen pair ("for each of the chosen colors it is").
+    SourceChosenColors,
+}
+
+impl ColorCountPool {
+    /// Skip-serialization predicate: the default pool is omitted from JSON so
+    /// existing card-data rows stay byte-identical.
+    pub fn is_all_colors(&self) -> bool {
+        matches!(self, Self::AllColors)
+    }
+}
+
 /// Scope selector for object-axis quantities (Round Π-5). Picks WHICH object
 /// to read from when a `QuantityRef` (and future per-object conditions) is
 /// per-object. Mirrors `PlayerScope` for the player axis.
@@ -14976,7 +14996,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
         | QuantityRef::KeywordMagnitude { scope, .. }
@@ -16067,8 +16087,14 @@ pub enum QuantityRef {
     /// ObjectScope. Counts the object's current W/U/B/R/G color set; colorless
     /// objects return 0. `Recipient` preserves "for each of its colors" on
     /// static/layered boosts by binding to the affected object rather than the
-    /// Aura, Equipment, or anthem source.
-    ObjectColorCount { scope: ObjectScope },
+    /// Aura, Equipment, or anthem source. `among` restricts the count to the
+    /// colors the ability's source chose ("for each of the chosen colors it
+    /// is" — Tablet of the Guilds); the default counts every color.
+    ObjectColorCount {
+        scope: ObjectScope,
+        #[serde(default, skip_serializing_if = "ColorCountPool::is_all_colors")]
+        among: ColorCountPool,
+    },
     /// CR 201.1 + CR 201.2: Number of words in an object's current name,
     /// scoped via ObjectScope. `Recipient` preserves Aura/Equipment
     /// "enchanted/equipped creature gets +N/+N for each word in its name" by
@@ -17225,7 +17251,7 @@ impl QuantityRef {
             | QuantityRef::Toughness { scope }
             | QuantityRef::Intensity { scope }
             | QuantityRef::ObjectManaValue { scope }
-            | QuantityRef::ObjectColorCount { scope }
+            | QuantityRef::ObjectColorCount { scope, .. }
             | QuantityRef::ObjectNameWordCount { scope }
             | QuantityRef::NameStickerLetterCount {
                 stickers: NameStickerSet::OnObject { scope },
@@ -18360,7 +18386,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount { stickers: NameStickerSet::OnObject { scope }, letters: _ }
         | QuantityRef::ObjectTypelineComponentCount { scope }
@@ -32583,7 +32609,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
         | QuantityRef::KeywordMagnitude { scope, .. }

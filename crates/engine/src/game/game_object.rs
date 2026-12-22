@@ -4858,6 +4858,12 @@ impl GameObject {
         })
     }
 
+    /// CR 105.4 + CR 608.2d: the colors of this object's newest color choice —
+    /// one chosen color or the chosen pair ("choose two colors").
+    pub fn current_chosen_colors(&self) -> &[ManaColor] {
+        crate::types::ability::current_chosen_colors(&self.chosen_attributes)
+    }
+
     /// CR 106.1b: Look up the mana type(s) noted by a past `Effect::NoteManaSpent`
     /// resolution on this permanent's own ability ("this artifact's last noted
     /// type" — Jeweled Amulet). Read by `ManaProduction::NotedType`.

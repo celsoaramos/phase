@@ -22359,6 +22359,7 @@ fn static_for_each_of_its_colors_emits_recipient_color_count() {
         &QuantityExpr::Ref {
             qty: QuantityRef::ObjectColorCount {
                 scope: ObjectScope::Recipient,
+                among: crate::types::ability::ColorCountPool::AllColors,
             },
         }
     );
@@ -22367,7 +22368,8 @@ fn static_for_each_of_its_colors_emits_recipient_color_count() {
         ContinuousModification::AddDynamicToughness {
             value: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectColorCount {
-                    scope: ObjectScope::Recipient
+                    scope: ObjectScope::Recipient,
+                    ..
                 }
             }
         }

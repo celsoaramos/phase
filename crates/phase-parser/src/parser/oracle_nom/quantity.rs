@@ -8065,7 +8065,10 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
                 parse_lost_game_player_count,
             )),
             parse_counter_added_this_turn_for_each,
-            parse_color_of_object_for_each,
+            alt((
+                parse_color_of_object_for_each,
+                parse_chosen_colors_object_is_for_each,
+            )),
             parse_object_colors_for_each,
             parse_object_name_word_count_for_each,
             alt((
@@ -8994,7 +8997,34 @@ fn parse_mana_symbols_in_object_mana_cost_for_each(input: &str) -> OracleResult<
 fn parse_color_of_object_for_each(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, _) = alt((tag("color of "), tag("colors of "))).parse(input)?;
     let (rest, scope) = parse_object_prepositional_scope(rest)?;
-    Ok((rest, QuantityRef::ObjectColorCount { scope }))
+    Ok((
+        rest,
+        QuantityRef::ObjectColorCount {
+            scope,
+            among: crate::types::ability::ColorCountPool::AllColors,
+        },
+    ))
+}
+
+/// CR 105.4 + CR 608.2d: "for each of the chosen colors <object> is" (Tablet of
+/// the Guilds) — the object's colors counted only among those the source chose.
+/// The pronoun "it" stays anaphoric (the triggering spell of a cast trigger);
+/// "that spell" names the trigger-event source directly.
+fn parse_chosen_colors_object_is_for_each(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = tag("of the chosen colors ").parse(input)?;
+    let (rest, scope) = alt((
+        value(ObjectScope::EventSource, tag("that spell")),
+        value(ObjectScope::Anaphoric, tag("it")),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" is").parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::ObjectColorCount {
+            scope,
+            among: crate::types::ability::ColorCountPool::SourceChosenColors,
+        },
+    ))
 }
 
 /// CR 105.1 + CR 105.2: Parse "for each [of] <object>'s colors" into a
@@ -9010,7 +9040,13 @@ fn parse_object_colors_ref_tail(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, scope) = parse_object_possessive_scope(input)?;
     let (rest, _) = tag(" color").parse(rest)?;
     let (rest, _) = opt(tag("s")).parse(rest)?;
-    Ok((rest, QuantityRef::ObjectColorCount { scope }))
+    Ok((
+        rest,
+        QuantityRef::ObjectColorCount {
+            scope,
+            among: crate::types::ability::ColorCountPool::AllColors,
+        },
+    ))
 }
 
 fn parse_number_of_object_name_words_tail(input: &str) -> OracleResult<'_, QuantityRef> {
@@ -9036,7 +9072,13 @@ fn parse_number_of_object_colors_tail(input: &str) -> OracleResult<'_, QuantityR
         },
     ))
     .parse(input)?;
-    Ok((rest, QuantityRef::ObjectColorCount { scope }))
+    Ok((
+        rest,
+        QuantityRef::ObjectColorCount {
+            scope,
+            among: crate::types::ability::ColorCountPool::AllColors,
+        },
+    ))
 }
 
 /// Parse controller-relative combat-class counts:
@@ -13995,7 +14037,8 @@ mod tests {
             assert_eq!(
                 q,
                 QuantityRef::ObjectColorCount {
-                    scope: crate::types::ability::ObjectScope::Recipient
+                    scope: crate::types::ability::ObjectScope::Recipient,
+                    among: crate::types::ability::ColorCountPool::AllColors,
                 },
                 "phrase: {phrase}"
             );
@@ -14006,7 +14049,8 @@ mod tests {
         assert_eq!(
             q,
             QuantityRef::ObjectColorCount {
-                scope: crate::types::ability::ObjectScope::Target
+                scope: crate::types::ability::ObjectScope::Target,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }
         );
         assert_eq!(rest, "");
@@ -14014,12 +14058,37 @@ mod tests {
 
     /// CR 105.1 + CR 601.2f + CR 115.1: generalized "color of <object>" for-each.
     #[test]
+    fn parse_for_each_of_the_chosen_colors_the_object_is() {
+        use crate::types::ability::{ColorCountPool, ObjectScope};
+        let (rest, q) = parse_for_each_clause_ref("of the chosen colors it is").unwrap();
+        assert_eq!(
+            q,
+            QuantityRef::ObjectColorCount {
+                scope: ObjectScope::Anaphoric,
+                among: ColorCountPool::SourceChosenColors,
+            }
+        );
+        assert_eq!(rest, "");
+
+        let (rest, q) = parse_for_each_clause_ref("of the chosen colors that spell is").unwrap();
+        assert_eq!(
+            q,
+            QuantityRef::ObjectColorCount {
+                scope: ObjectScope::EventSource,
+                among: ColorCountPool::SourceChosenColors,
+            }
+        );
+        assert_eq!(rest, "");
+    }
+
+    #[test]
     fn test_parse_for_each_color_of_object() {
         let (rest, q) = parse_for_each_clause_ref("color of the creature it targets").unwrap();
         assert_eq!(
             q,
             QuantityRef::ObjectColorCount {
-                scope: crate::types::ability::ObjectScope::Target
+                scope: crate::types::ability::ObjectScope::Target,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }
         );
         assert_eq!(rest, "");
@@ -14028,7 +14097,8 @@ mod tests {
         assert_eq!(
             q,
             QuantityRef::ObjectColorCount {
-                scope: crate::types::ability::ObjectScope::Target
+                scope: crate::types::ability::ObjectScope::Target,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }
         );
         assert_eq!(rest, "");
@@ -14037,7 +14107,8 @@ mod tests {
         assert_eq!(
             q,
             QuantityRef::ObjectColorCount {
-                scope: crate::types::ability::ObjectScope::Recipient
+                scope: crate::types::ability::ObjectScope::Recipient,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }
         );
         assert_eq!(rest, "");
@@ -14110,7 +14181,8 @@ mod tests {
         assert_eq!(
             q,
             QuantityRef::ObjectColorCount {
-                scope: crate::types::ability::ObjectScope::Target
+                scope: crate::types::ability::ObjectScope::Target,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }
         );
         assert_eq!(rest, "");
@@ -14119,7 +14191,8 @@ mod tests {
         assert_eq!(
             q,
             QuantityRef::ObjectColorCount {
-                scope: crate::types::ability::ObjectScope::EventSource
+                scope: crate::types::ability::ObjectScope::EventSource,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }
         );
         assert_eq!(rest, "");

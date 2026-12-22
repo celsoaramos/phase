@@ -7178,6 +7178,7 @@ mod tests {
             QuantityExpr::Ref {
                 qty: QuantityRef::ObjectColorCount {
                     scope: crate::types::ability::ObjectScope::Target,
+                    among: crate::types::ability::ColorCountPool::AllColors,
                 },
             },
         );
