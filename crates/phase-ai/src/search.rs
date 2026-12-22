@@ -18886,6 +18886,7 @@ mod tests {
             unchosen_pile_effect: None,
             source_id: eligible[0],
             pile_source: engine::types::ability::PileSource::Battlefield,
+            chooser_rule: engine::types::game_state::PileChooser::Fixed,
         };
 
         assert_eq!(

@@ -7873,6 +7873,7 @@ mod tests {
             unchosen_pile_effect: None,
             source_id: ObjectId(1),
             pile_source: crate::types::ability::PileSource::Battlefield,
+            chooser_rule: crate::types::game_state::PileChooser::Fixed,
         };
         candidate_actions(state)
             .into_iter()
