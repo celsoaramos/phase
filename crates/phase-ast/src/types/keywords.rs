@@ -1640,9 +1640,11 @@ pub enum Keyword {
         cost: ManaCost,
     },
     Totem,
-    /// Warp {cost}: alternative casting cost. Cast from hand for warp cost,
-    /// exile at next end step, then may cast from exile later.
-    Warp(ManaCost),
+    /// CR 702.185a: Warp [cost]: alternative casting cost. Cast from hand for
+    /// warp cost, exile at next end step, then may cast from exile later. The
+    /// cost is usually mana, but can carry a non-mana part ("Warp—{B}, Pay 2
+    /// life." on Timeline Culler), paid with the mana (CR 601.2h).
+    Warp(AbilityCost),
     /// CR 702.190a: Sneak {cost} — alternative cost to cast this card from
     /// graveyard during the declare-blockers step by returning an unblocked
     /// attacker. CR 702.190b: the resulting permanent enters tapped and
@@ -3657,7 +3659,11 @@ impl FromStr for Keyword {
                 }
                 "levelup" | "level up" => return Ok(Keyword::LevelUp(parse_keyword_mana_cost(p))),
                 "specialize" => return Ok(Keyword::Specialize(parse_keyword_mana_cost(p))),
-                "warp" => return Ok(Keyword::Warp(parse_keyword_mana_cost(p))),
+                "warp" => {
+                    return Ok(Keyword::Warp(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 "sneak" => return Ok(Keyword::Sneak(parse_keyword_mana_cost(p))),
                 "web-slinging" | "webslinging" => {
                     return Ok(Keyword::WebSlinging(parse_keyword_mana_cost(p)))
@@ -4525,7 +4531,14 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
             .map_err(|error| format!("Ripple: {error}")),
         "Totem" => Ok(Keyword::Totem),
         // Parameterized: ManaCost (new keywords)
-        "Warp" => Ok(Keyword::Warp(mana(data)?)),
+        // CR 702.185a: accept both the legacy ManaCost payload and the AbilityCost one.
+        "Warp" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Warp(cost))
+            } else {
+                Ok(Keyword::Warp(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         "Sneak" => Ok(Keyword::Sneak(mana(data)?)),
         "WebSlinging" => Ok(Keyword::WebSlinging(mana(data)?)),
         // Parameterized: u32 (new keywords)
@@ -5190,7 +5203,9 @@ pub mod test_helpers {
                 count: 2,
                 cost: mc("{1}{R}"),
             },
-            Keyword::Warp(mc("{2}{R}")),
+            Keyword::Warp(AbilityCost::Composite {
+                costs: vec![AbilityCost::Mana { cost: mc("{B}") }, pay_life_cost()],
+            }),
             Keyword::Sneak(mc("{2}{R}")),
             Keyword::WebSlinging(mc("{2}{R}")),
             Keyword::Mobilize(QuantityExpr::Fixed { value: 3 }),

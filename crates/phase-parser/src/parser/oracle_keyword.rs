@@ -2245,6 +2245,12 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
         return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Madness(cost), ""));
     }
 
+    // CR 702.185a + CR 118.9: Warp with an em-dash cost that carries a
+    // non-mana part ("Warp—{B}, Pay 2 life." on Timeline Culler).
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("warp\u{2014}").parse(text) {
+        return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Warp(cost), ""));
+    }
+
     // CR 702.173a + CR 118.9: Freerunning with an em-dash cost that is not
     // mana ("Freerunning—Return a blue creature you control to its owner's
     // hand." on Escape Detection).
@@ -6968,6 +6974,19 @@ mod tests {
             ),
             "got {kw:?}"
         );
+    }
+
+    /// CR 702.185a + CR 118.9: Timeline Culler — "Warp—{B}, Pay 2 life." reads
+    /// as a warp cost with a mana part and a life part.
+    #[test]
+    fn parse_granted_keyword_fragment_warp_em_dash_pay_life() {
+        let kw = parse_granted_keyword_fragment("warp\u{2014}{b}, pay 2 life").unwrap();
+        let Keyword::Warp(AbilityCost::Composite { costs }) = kw else {
+            panic!("expected Warp(Composite), got {kw:?}");
+        };
+        assert_eq!(costs.len(), 2, "mana + life");
+        assert!(matches!(&costs[0], AbilityCost::Mana { .. }));
+        assert!(matches!(&costs[1], AbilityCost::PayLife { .. }));
     }
 
     /// CR 702.152a: Sabin, Master Monk — "Blitz—{2}{R}{R}, Discard a card."

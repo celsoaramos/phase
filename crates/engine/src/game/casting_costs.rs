@@ -14815,6 +14815,7 @@ fn defiler_reduction_alongside(
 ///   Tenacious Underdog's "Pay 2 life").
 /// - CR 702.35a: a compound madness cost (Shadowgrange Archfiend's "Pay 8 life").
 /// - CR 702.173a: a non-mana freerunning cost (Escape Detection's bounce).
+/// - CR 702.185a: a compound warp cost (Timeline Culler's "Pay 2 life").
 /// - CR 702.138a: Escape's residual after its mana sub-cost ("Exile three other
 ///   cards from your graveyard"; possibly a Composite, Lunar Hatchling).
 ///
@@ -14868,6 +14869,12 @@ pub(crate) fn alternative_cost_residual(
         }),
         // CR 702.173a + CR 118.9: a non-mana freerunning cost ("Return a blue
         // creature you control to its owner's hand." on Escape Detection).
+        // CR 702.185a + CR 118.9: a compound warp cost's non-mana part
+        // ("Warp—{B}, Pay 2 life." on Timeline Culler).
+        CastingVariant::Warp => keyword_residual(|keyword| match keyword {
+            Keyword::Warp(cost) => Some(super::casting::split_alt_cost_components(cost).1),
+            _ => None,
+        }),
         CastingVariant::Freerunning => keyword_residual(|keyword| match keyword {
             Keyword::Freerunning(cost) => Some(super::casting::split_alt_cost_components(cost).1),
             _ => None,

@@ -7,11 +7,16 @@
 //! - **Escape Detection**: "Freerunning—Return a blue creature you control to
 //!   its owner's hand." O custo de freerunning era só mana; agora é um
 //!   `AbilityCost`, e um custo sem mana custa {0} de mana mais o devolver.
+//! - **Timeline Culler**: "Warp—{B}, Pay 2 life." e "You may cast this card
+//!   from your graveyard using its warp ability." O Warp passa a `AbilityCost`
+//!   e a conjuração por warp a partir do cemitério entra na mesma família de
+//!   Blitz/Bestow (permissão que só admite o warp, CR 118.9b).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
@@ -199,4 +204,79 @@ fn escape_detection_freerunning_needs_a_blue_creature() {
         .any(|a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == spell));
     assert!(!castable, "no legal way to pay for Escape Detection");
     assert_eq!(runner.state().objects[&own].zone, Zone::Battlefield);
+}
+
+const TIMELINE_CULLER: &str = "Haste\nYou may cast this card from your graveyard using its warp ability.\nWarp\u{2014}{B}, Pay 2 life. (You may cast this card from your hand or graveyard for its warp cost. If you do, exile this creature at the beginning of the next end step, then you may cast it from exile on a later turn.)";
+
+/// P0's postcombat main with Timeline Culler ({B}{B}, 2/2) in the graveyard,
+/// P0 at `life` with one {B} floating.
+fn culler_in_graveyard(life: i32) -> (GameRunner, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PostCombatMain);
+    scenario.with_library_top(P0, &["Swamp", "Swamp", "Swamp"]);
+    scenario.with_library_top(P1, &["Swamp", "Swamp", "Swamp"]);
+    let culler = scenario
+        .add_creature_to_graveyard(P0, "Timeline Culler", 2, 2)
+        .from_oracle_text_with_keywords(&["Haste", "Warp"], TIMELINE_CULLER)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![
+                engine::types::mana::ManaCostShard::Black,
+                engine::types::mana::ManaCostShard::Black,
+            ],
+        })
+        .id();
+    let mut runner = scenario.build();
+    runner.state_mut().players[0].life = life;
+    give_mana(&mut runner, &[ManaType::Black]);
+    (runner, culler)
+}
+
+fn cast_culler(runner: &mut GameRunner, culler: ObjectId) -> Result<WaitingFor, String> {
+    let card_id = runner.state().objects[&culler].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: culler,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .map(|r| r.waiting_for)
+        .map_err(|e| format!("{e:?}"))
+}
+
+/// CR 702.185a + CR 118.9b + CR 601.2h: from the graveyard, Timeline Culler is
+/// cast for its warp cost ({B} and 2 life), enters with haste, and the warp
+/// rider exiles it at the beginning of the next end step.
+#[test]
+fn timeline_culler_is_warped_from_the_graveyard() {
+    let (mut runner, culler) = culler_in_graveyard(20);
+    cast_culler(&mut runner, culler).expect("the graveyard warp cast is legal");
+    assert_eq!(runner.state().players[0].life, 18, "2 life paid");
+    assert_eq!(runner.state().players[0].mana_pool.units().count(), 0);
+    runner.resolve_top();
+    assert_eq!(runner.state().objects[&culler].zone, Zone::Battlefield);
+    assert!(runner.state().objects[&culler].has_keyword(&Keyword::Haste));
+    runner.advance_to_end_step();
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&culler].zone,
+        Zone::Exile,
+        "CR 702.185a: a warped permanent is exiled at the next end step"
+    );
+}
+
+/// Control (CR 119.4): at 1 life the "Pay 2 life" part can't be paid, and the
+/// permission grants only the warp cast, so the Culler can't leave the
+/// graveyard.
+#[test]
+fn timeline_culler_graveyard_warp_needs_two_life() {
+    let (mut runner, culler) = culler_in_graveyard(1);
+    let offered = engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(|a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == culler));
+    assert!(!offered, "no payable cast from the graveyard");
+    assert!(cast_culler(&mut runner, culler).is_err());
+    assert_eq!(runner.state().objects[&culler].zone, Zone::Graveyard);
+    assert_eq!(runner.state().players[0].life, 1);
 }

@@ -863,8 +863,9 @@ pub fn synthesize_ninjutsu_family(face: &mut CardFace) {
     face.abilities.extend(abilities);
 }
 
-// Warp is handled at runtime via Keyword::Warp(ManaCost):
-// - `prepare_spell_cast` overrides the mana cost when cast from hand
+// Warp is handled at runtime via Keyword::Warp(AbilityCost):
+// - `prepare_spell_cast` overrides the mana cost with its mana part when cast
+//   from hand (or from the graveyard under a "using its warp ability" grant)
 // - `stack.rs::resolve_top` creates a delayed exile trigger on resolution
 
 /// CR 702.181a: Build the Mobilize attack trigger — "Whenever this creature
