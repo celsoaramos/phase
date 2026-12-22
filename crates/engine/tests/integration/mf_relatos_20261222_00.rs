@@ -347,3 +347,50 @@ fn arna_copies_each_nontoken_attachment_onto_the_attacker() {
     // Base 2/2, three originals and two copies at +1/+1 each.
     assert_eq!(runner.state().objects[&attacker].power, Some(7));
 }
+
+/// Burn Together (jogada ruim 20fbcdf7): "any other target" is a creature, player,
+/// planeswalker or battle (CR 115.4). The robot could aim the damage at a land.
+#[test]
+fn any_other_target_of_a_two_target_damage_spell_never_offers_a_land() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let own = scenario.add_creature(P0, "Swiftspear", 1, 2).id();
+    let foe = scenario.add_creature(P1, "Foe", 2, 2).id();
+    let land = scenario.add_basic_land(P1, ManaColor::White);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Burn Together",
+            false,
+            "Target creature you control deals damage equal to its power to any other target. Then sacrifice it.",
+        )
+        .id();
+    let mut runner = scenario.build();
+    cast(&mut runner, spell);
+    let mut damage_targets = None;
+    for _ in 0..3 {
+        let WaitingFor::TargetSelection {
+            target_slots,
+            selection,
+            ..
+        } = runner.state().waiting_for.clone()
+        else {
+            break;
+        };
+        let legal = target_slots[selection.current_slot].legal_targets.clone();
+        let target = if selection.current_slot == 0 {
+            TargetRef::Object(own)
+        } else {
+            damage_targets = Some(legal);
+            TargetRef::Object(foe)
+        };
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(target),
+            })
+            .expect("the target is accepted");
+    }
+    let legal = damage_targets.expect("the damage asks for its own target");
+    assert!(legal.contains(&TargetRef::Object(foe)) && legal.contains(&TargetRef::Player(P1)));
+    assert!(!legal.contains(&TargetRef::Object(land)), "{legal:?}");
+}
