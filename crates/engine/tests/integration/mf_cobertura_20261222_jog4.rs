@@ -1,9 +1,10 @@
 //! Cobertura (faixa A, bloco jog4): cartas da fila jogadas pelo motor.
 
 use engine::game::scenario::{GameScenario, P0, P1};
+use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
-use engine::types::game_state::GameRng;
-use engine::types::mana::ManaCost;
+use engine::types::game_state::{CastPaymentMode, GameRng, PileSide, WaitingFor};
+use engine::types::mana::{ManaColor, ManaCost};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -91,5 +92,89 @@ fn goblin_assassin_sacrifices_only_for_the_players_whose_coin_came_up_tails() {
     assert!(
         seen.iter().flatten().all(|outcome| *outcome),
         "heads/heads, heads/tails, tails/heads and tails/tails all occur: {seen:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Piles (CR 700.3): Bend or Break
+// ---------------------------------------------------------------------------
+
+const BEND_OR_BREAK: &str = "Each player separates all nontoken lands they control into two piles. For each player, one of their piles is chosen by one of their opponents of their choice. Destroy all lands in the chosen piles. Tap all lands in the other piles.";
+
+/// CR 700.3 + CR 111.1: "all nontoken lands" leaves a land token out of the
+/// piles: it is neither offered for separation, destroyed nor tapped, while
+/// the nontoken lands of the same player are split, one pile destroyed and
+/// the other tapped.
+#[test]
+fn bend_or_break_leaves_land_tokens_out_of_the_piles() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let lands: Vec<Vec<_>> = [P0, P1]
+        .iter()
+        .map(|player| {
+            (0..2)
+                .map(|_| scenario.add_basic_land(*player, ManaColor::Green))
+                .collect()
+        })
+        .collect();
+    let token = scenario.add_basic_land(P0, ManaColor::Green);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Bend or Break", false, BEND_OR_BREAK)
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&token)
+        .expect("the token land exists")
+        .is_token = true;
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the cast is announced");
+    let mut partitions = 0;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::SeparatePilesPartition {
+                player, eligible, ..
+            } => {
+                let own = &lands[usize::from(player.0)];
+                assert_eq!(eligible.len(), 2, "only nontoken lands are separated");
+                assert!(!eligible.contains(&token), "the land token is not offered");
+                partitions += 1;
+                runner
+                    .act(GameAction::SubmitPilePartition {
+                        pile_a: vec![own[0]],
+                    })
+                    .expect("the piles are accepted");
+            }
+            WaitingFor::SeparatePilesChoice { .. } => {
+                runner
+                    .act(GameAction::ChoosePile { pile: PileSide::B })
+                    .expect("the pile is accepted");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert_eq!(partitions, 2, "each player separates their lands");
+    let state = runner.state();
+    for own in &lands {
+        assert_eq!(state.objects[&own[0]].zone, Zone::Battlefield);
+        assert!(state.objects[&own[0]].tapped, "the other pile is tapped");
+        assert_eq!(state.objects[&own[1]].zone, Zone::Graveyard);
+    }
+    assert_eq!(state.objects[&token].zone, Zone::Battlefield);
+    assert!(
+        !state.objects[&token].tapped,
+        "the land token is not tapped"
     );
 }
