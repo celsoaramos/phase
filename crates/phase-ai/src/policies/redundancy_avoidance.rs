@@ -1510,6 +1510,7 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
         | StaticMode::MustAttackIfControllerAttacks
+        | StaticMode::MustAttackWithAtLeastOneCreature { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn

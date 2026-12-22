@@ -12756,6 +12756,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::MustAttack
         | StaticMode::MustAttackDefender { .. }
         | StaticMode::MustAttackIfControllerAttacks
+        | StaticMode::MustAttackWithAtLeastOneCreature { .. }
         | StaticMode::MustBlock
         | StaticMode::MustBlockAttacker { .. }
         | StaticMode::CantDraw { .. }

@@ -4485,6 +4485,7 @@ pub(crate) fn parse_static_line_inner(
     // (War's Toll) shares this arm so the hot dispatch frame gains no binding. ---
     if let Some(def) = parse_forced_block_static(&text)
         .or_else(|| parse_conditional_attack_requirement_static(&text))
+        .or_else(|| parse_player_attack_requirement_static(&text))
     {
         return Some(def);
     }

@@ -47858,3 +47858,39 @@ fn self_subtype_change_replaces_creature_subtypes_unless_retained() {
     );
     assert!(retaining.is_none_or(|def| !wipes(&def)));
 }
+
+/// CR 508.1d: the player-level attack requirement — "each opponent" is the
+/// affected player population; the optional defender phrase narrows which
+/// attacks obey it.
+#[test]
+fn player_attack_requirement_reads_population_and_defenders() {
+    let opponents = Some(TargetFilter::Typed(
+        TypedFilter::default().controller(ControllerRef::Opponent),
+    ));
+    let any = super::evasion::parse_player_attack_requirement_static(
+        "Each opponent must attack with at least one creature each combat if able.",
+    )
+    .expect("Seeker of Slaanesh parses");
+    assert_eq!(
+        any.mode,
+        StaticMode::MustAttackWithAtLeastOneCreature { defended: None }
+    );
+    assert_eq!(any.affected, opponents);
+
+    let narrowed = super::evasion::parse_player_attack_requirement_static(
+        "Each opponent must attack you or a planeswalker you control with at least one creature each combat if able.",
+    )
+    .expect("Trove of Temptation parses");
+    assert_eq!(
+        narrowed.mode,
+        StaticMode::MustAttackWithAtLeastOneCreature {
+            defended: Some(crate::types::triggers::AttackTargetFilter::PlayerOrPlaneswalker),
+        }
+    );
+
+    // A trailing rider is not consumed.
+    assert!(super::evasion::parse_player_attack_requirement_static(
+        "Each opponent must attack with at least one creature each combat if able this turn.",
+    )
+    .is_none());
+}

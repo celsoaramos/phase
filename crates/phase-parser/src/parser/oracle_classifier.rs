@@ -736,6 +736,11 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
     if super::oracle_static::is_conditional_attack_requirement_static_candidate(lower) {
         return true;
     }
+    // CR 508.1d: "Each opponent must attack … with at least one creature each
+    // combat if able" (Seeker of Slaanesh) is a player-level static requirement.
+    if super::oracle_static::is_player_attack_requirement_static_candidate(lower) {
+        return true;
+    }
 
     if STATIC_CONTAINS_PATTERNS
         .iter()

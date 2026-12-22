@@ -4,6 +4,12 @@
 //!   hand: Draw a card. Then discard a card unless that land had a nonbasic
 //!   land type." O terreno devolvido como custo é lido com as características
 //!   do momento do pagamento (CR 205.3i, CR 608.2k, CR 602.2).
+//! - **Crown of Doom**: "Target player other than this artifact's owner gains
+//!   control of it." O dono nunca é alvo, mesmo quando outro jogador a
+//!   controla (CR 108.3, CR 115.1, CR 608.2k).
+//! - **Seeker of Slaanesh** / **Trove of Temptation**: "Each opponent must
+//!   attack [you or a planeswalker you control] with at least one creature each
+//!   combat if able." Exigência de ataque do jogador (CR 508.1d).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -209,4 +215,102 @@ fn crown_of_doom_never_offers_its_owner_even_to_a_new_controller() {
         "o dono segue excluído"
     );
     assert_eq!(runner.state().objects[&crown].controller, P1);
+}
+
+// ---------------------------------------------------------------------------
+// Seeker of Slaanesh / Trove of Temptation: exigência de ataque do JOGADOR —
+// "Each opponent must attack [you or a planeswalker you control] with at least
+// one creature each combat if able." (CR 508.1d).
+// ---------------------------------------------------------------------------
+
+const SEEKER_OF_SLAANESH: &str = "Haste\nAllure of Slaanesh — Each opponent must attack with at least one creature each combat if able.";
+const TROVE_OF_TEMPTATION: &str = "Each opponent must attack you or a planeswalker you control with at least one creature each combat if able.\nAt the beginning of your end step, create a Treasure token. (It's an artifact with \"{T}, Sacrifice this token: Add one mana of any color.\")";
+
+/// `players` jogadores; o portador (P0) tem `card`; P1 é o jogador ativo na
+/// declaração de atacantes com duas criaturas que podem atacar.
+fn attack_requirement_board(
+    players: u8,
+    card: (&str, &str),
+    carrier_is_creature: bool,
+) -> (GameRunner, [ObjectId; 2]) {
+    use engine::game::combat::build_declare_attackers_waiting_for;
+    let mut s = GameScenario::new_n_player(players, 7);
+    s.at_phase(Phase::DeclareAttackers);
+    for p in 0..players {
+        s.with_library_top(engine::types::player::PlayerId(p), &["Island"; 6]);
+    }
+    if carrier_is_creature {
+        s.add_creature_from_oracle(P0, card.0, 2, 2, card.1);
+    } else {
+        s.add_enchantment_from_oracle(P0, card.0, card.1);
+    }
+    let raiders = [
+        s.add_creature(P1, "Raider A", 2, 2).id(),
+        s.add_creature(P1, "Raider B", 2, 2).id(),
+    ];
+    let mut runner = s.build();
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    let prompt = build_declare_attackers_waiting_for(runner.state());
+    runner.state_mut().waiting_for = prompt;
+    (runner, raiders)
+}
+
+/// O oponente de quem controla Seeker não pode deixar de atacar; uma criatura
+/// basta, e a IA que propõe não atacar completa com um atacante.
+#[test]
+fn seeker_of_slaanesh_forces_at_least_one_attacker() {
+    use engine::game::combat::{
+        complete_attacker_proposal, validate_attack_declaration, AttackTarget, CombatTaxPosture,
+    };
+    let (runner, [a, b]) =
+        attack_requirement_board(2, ("Seeker of Slaanesh", SEEKER_OF_SLAANESH), true);
+    let state = runner.state();
+    assert!(validate_attack_declaration(state, &[], &[]).is_err());
+    assert!(validate_attack_declaration(state, &[(a, AttackTarget::Player(P0))], &[]).is_ok());
+    assert!(validate_attack_declaration(
+        state,
+        &[(a, AttackTarget::Player(P0)), (b, AttackTarget::Player(P0))],
+        &[]
+    )
+    .is_ok());
+    match complete_attacker_proposal(state, &[], &[], CombatTaxPosture::Refuse) {
+        GameAction::DeclareAttackers { attacks, .. } => assert_eq!(attacks.len(), 1),
+        other => panic!("esperava declaração de atacantes, veio {other:?}"),
+    }
+}
+
+/// Controle: com as duas criaturas viradas, ninguém pode atacar e a
+/// declaração vazia é legal.
+#[test]
+fn seeker_of_slaanesh_asks_nothing_when_no_creature_can_attack() {
+    use engine::game::combat::{build_declare_attackers_waiting_for, validate_attack_declaration};
+    let (mut runner, [a, b]) =
+        attack_requirement_board(2, ("Seeker of Slaanesh", SEEKER_OF_SLAANESH), true);
+    for id in [a, b] {
+        runner.state_mut().objects.get_mut(&id).unwrap().tapped = true;
+    }
+    let prompt = build_declare_attackers_waiting_for(runner.state());
+    runner.state_mut().waiting_for = prompt;
+    assert!(validate_attack_declaration(runner.state(), &[], &[]).is_ok());
+}
+
+/// Trove of Temptation, três jogadores: atacar só o terceiro jogador não
+/// obedece; atacar quem controla o Trove obedece.
+#[test]
+fn trove_of_temptation_requires_attacking_its_controller() {
+    use engine::game::combat::{validate_attack_declaration, AttackTarget};
+    let p2 = engine::types::player::PlayerId(2);
+    let (runner, [a, b]) =
+        attack_requirement_board(3, ("Trove of Temptation", TROVE_OF_TEMPTATION), false);
+    let state = runner.state();
+    assert!(validate_attack_declaration(state, &[], &[]).is_err());
+    assert!(validate_attack_declaration(state, &[(a, AttackTarget::Player(p2))], &[]).is_err());
+    assert!(validate_attack_declaration(
+        state,
+        &[(a, AttackTarget::Player(p2)), (b, AttackTarget::Player(P0))],
+        &[]
+    )
+    .is_ok());
+    assert!(validate_attack_declaration(state, &[(b, AttackTarget::Player(P0))], &[]).is_ok());
 }

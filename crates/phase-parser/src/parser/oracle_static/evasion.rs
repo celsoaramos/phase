@@ -979,6 +979,50 @@ pub(crate) fn is_conditional_attack_requirement_static_candidate(lower: &str) ->
     parse_conditional_attack_requirement_static(lower).is_some()
 }
 
+/// CR 508.1d: the PLAYER-level attack requirement "Each opponent must attack
+/// [you or a planeswalker you control] with at least one creature each combat
+/// if able" (Seeker of Slaanesh, Trove of Temptation). The subject names the
+/// affected players (the `CantGainLife` player-population shape); the optional
+/// defender phrase narrows which attacks obey it, read relative to the
+/// carrier's controller.
+#[inline(never)]
+pub(crate) fn parse_player_attack_requirement_static(text: &str) -> Option<StaticDefinition> {
+    let lower = text.to_lowercase();
+    let (_, (players, defended)) = all_consuming((
+        alt((
+            value(
+                ControllerRef::Opponent,
+                tag::<_, _, OracleError<'_>>("each opponent"),
+            ),
+            value(ControllerRef::Opponent, tag("your opponents")),
+        )),
+        preceded(
+            tag(" must attack"),
+            opt(value(
+                crate::types::triggers::AttackTargetFilter::PlayerOrPlaneswalker,
+                tag(" you or a planeswalker you control"),
+            )),
+        ),
+        tag(" with at least one creature each combat if able"),
+        opt(tag(".")),
+        space0,
+    ))
+    .map(|(players, defended, ..)| (players, defended))
+    .parse(lower.as_str())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::MustAttackWithAtLeastOneCreature { defended })
+            .affected(TargetFilter::Typed(
+                TypedFilter::default().controller(players),
+            ))
+            .description(text.to_string()),
+    )
+}
+
+pub(crate) fn is_player_attack_requirement_static_candidate(lower: &str) -> bool {
+    parse_player_attack_requirement_static(lower).is_some()
+}
+
 /// CR 702.3b + CR 611.3a + CR 613: Decompose `"<predicate_1> and can attack
 /// [<segment>] as though <pronoun> didn't have defender[ as long as <cond>]"`
 /// into two independent `StaticDefinition`s sharing the same `affected`.

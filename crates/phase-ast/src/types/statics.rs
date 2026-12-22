@@ -2400,6 +2400,19 @@ pub enum StaticMode {
     /// obeys it only by including the creature. Nullary; enforced by the
     /// CR 508.1d declaration solver in `combat.rs`.
     MustAttackIfControllerAttacks,
+    /// CR 508.1d: Player-level attack requirement — each affected PLAYER
+    /// attacks with at least one creature each combat if able ("Each opponent
+    /// must attack with at least one creature each combat if able." — Seeker
+    /// of Slaanesh). `defended` narrows the defenders that obey it, read
+    /// relative to the carrier's controller ("…must attack you or a
+    /// planeswalker you control…" — Trove of Temptation → `PlayerOrPlaneswalker`);
+    /// `None` accepts any defender. `affected` is the player population (the
+    /// `CantGainLife` shape). One requirement per carrier, obeyed by the whole
+    /// declaration (any one qualifying attacker), so it couples the CR 508.1d
+    /// declaration solver in `combat.rs`.
+    MustAttackWithAtLeastOneCreature {
+        defended: Option<crate::types::triggers::AttackTargetFilter>,
+    },
     /// CR 506.5 + CR 508.1c + CR 509.1b: Parameterized "alone" combat
     /// restriction.  `action` selects whether it applies to attacking or
     /// blocking; `requirement` selects the polarity:
@@ -2891,6 +2904,7 @@ pub enum StaticModeKind {
     Goaded,
     MustAttackAwayFromSource,
     MustAttackIfControllerAttacks,
+    MustAttackWithAtLeastOneCreature,
     CombatAlone,
     CantCrew,
     CantPhaseIn,
@@ -3073,6 +3087,9 @@ impl StaticMode {
             StaticMode::MustAttackIfControllerAttacks => {
                 StaticModeKind::MustAttackIfControllerAttacks
             }
+            StaticMode::MustAttackWithAtLeastOneCreature { .. } => {
+                StaticModeKind::MustAttackWithAtLeastOneCreature
+            }
             StaticMode::CombatAlone { .. } => StaticModeKind::CombatAlone,
             StaticMode::CantCrew => StaticModeKind::CantCrew,
             StaticMode::CantPhaseIn => StaticModeKind::CantPhaseIn,
@@ -3237,6 +3254,7 @@ impl StaticMode {
             | StaticMode::Goaded
             | StaticMode::MustAttackAwayFromSource
             | StaticMode::MustAttackIfControllerAttacks
+            | StaticMode::MustAttackWithAtLeastOneCreature { .. }
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
@@ -3636,6 +3654,7 @@ impl StaticMode {
             | StaticMode::Goaded
             | StaticMode::MustAttackAwayFromSource
             | StaticMode::MustAttackIfControllerAttacks
+            | StaticMode::MustAttackWithAtLeastOneCreature { .. }
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
@@ -4103,6 +4122,12 @@ impl fmt::Display for StaticMode {
             StaticMode::MustAttackIfControllerAttacks => {
                 write!(f, "MustAttackIfControllerAttacks")
             }
+            StaticMode::MustAttackWithAtLeastOneCreature { defended: None } => {
+                write!(f, "MustAttackWithAtLeastOneCreature")
+            }
+            StaticMode::MustAttackWithAtLeastOneCreature {
+                defended: Some(defended),
+            } => write!(f, "MustAttackWithAtLeastOneCreature({defended:?})"),
             StaticMode::CombatAlone {
                 action,
                 requirement,
@@ -4697,6 +4722,9 @@ impl FromStr for StaticMode {
             "Goaded" => StaticMode::Goaded,
             "MustAttackAwayFromSource" => StaticMode::MustAttackAwayFromSource,
             "MustAttackIfControllerAttacks" => StaticMode::MustAttackIfControllerAttacks,
+            "MustAttackWithAtLeastOneCreature" => {
+                StaticMode::MustAttackWithAtLeastOneCreature { defended: None }
+            }
             "CombatAlone(Attack,NeedsCompanion)" => StaticMode::CombatAlone {
                 action: CombatAloneAction::Attack,
                 requirement: CombatAloneRequirement::NeedsCompanion,
