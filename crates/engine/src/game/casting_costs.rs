@@ -14813,6 +14813,7 @@ fn defiler_reduction_alongside(
 ///   evidence 6").
 /// - CR 702.152a: a compound blitz cost (Sabin, Master Monk's "Discard a card",
 ///   Tenacious Underdog's "Pay 2 life").
+/// - CR 702.35a: a compound madness cost (Shadowgrange Archfiend's "Pay 8 life").
 /// - CR 702.138a: Escape's residual after its mana sub-cost ("Exile three other
 ///   cards from your graveyard"; possibly a Composite, Lunar Hatchling).
 ///
@@ -14822,7 +14823,7 @@ fn defiler_reduction_alongside(
 ///
 /// CR 702.102b: each arm requires its own casting variant, which Fuse never
 /// equals, so a fused split cast never reaches these reads.
-pub(super) fn alternative_cost_residual(
+pub(crate) fn alternative_cost_residual(
     state: &GameState,
     player: PlayerId,
     object_id: ObjectId,
@@ -14856,6 +14857,12 @@ pub(super) fn alternative_cost_residual(
         }),
         CastingVariant::Blitz => keyword_residual(|keyword| match keyword {
             Keyword::Blitz(cost) => Some(super::casting::split_blitz_cost_components(cost).1),
+            _ => None,
+        }),
+        // CR 702.35a + CR 118.9: a compound madness cost's non-mana part
+        // ("Madness—{2}{B}, Pay 8 life." on Shadowgrange Archfiend).
+        CastingVariant::Madness => keyword_residual(|keyword| match keyword {
+            Keyword::Madness(cost) => Some(super::casting::split_alt_cost_components(cost).1),
             _ => None,
         }),
         _ => None,

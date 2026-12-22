@@ -865,9 +865,9 @@ pub(crate) fn resolve_self_cost_spell_keyword(
         Keyword::Bestow(BestowCost::Mana(cost)) => Keyword::Bestow(BestowCost::Mana(
             resolve_keyword_mana_cost(state, object_id, cost),
         )),
-        Keyword::Madness(cost) => {
-            Keyword::Madness(resolve_keyword_mana_cost(state, object_id, cost))
-        }
+        Keyword::Madness(AbilityCost::Mana { cost }) => Keyword::Madness(AbilityCost::Mana {
+            cost: resolve_keyword_mana_cost(state, object_id, cost),
+        }),
         Keyword::Miracle(cost) => {
             Keyword::Miracle(resolve_keyword_mana_cost(state, object_id, cost))
         }

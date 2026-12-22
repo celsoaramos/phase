@@ -2235,10 +2235,14 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
     // spell the mana cost {C}{C}{C}{C}{C}{C}; only a single colored or
     // colorless symbol is accepted, so a generic "{2}" (whose shard sentinel is
     // also `Colorless`) can never be multiplied into the wrong cost.
+    // CR 702.35a + CR 118.9: any other em-dash madness cost is a full cost
+    // ("Madness—{2}{B}, Pay 8 life." on Shadowgrange Archfiend): the mana part is
+    // paid as the spell's cost (CR 601.2g), the rest with it (CR 601.2h).
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("madness\u{2014}").parse(text) {
         if let Some((cost, remainder)) = parse_pay_n_mana_symbol(rest) {
-            return Some((Keyword::Madness(cost), remainder));
+            return Some((Keyword::Madness(AbilityCost::Mana { cost }), remainder));
         }
+        return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Madness(cost), ""));
     }
 
     // CR 702.34a: Flashback with em-dash cost — covers single non-mana costs
@@ -6927,6 +6931,19 @@ mod tests {
         assert_eq!(costs.len(), 2);
         assert!(matches!(&costs[0], AbilityCost::Mana { .. }));
         assert!(matches!(&costs[1], AbilityCost::Discard { .. }));
+    }
+
+    /// CR 702.35a + CR 118.9: Shadowgrange Archfiend — "Madness—{2}{B}, Pay 8
+    /// life." reads as a madness cost with a mana part and a life part.
+    #[test]
+    fn parse_granted_keyword_fragment_madness_em_dash_pay_life() {
+        let kw = parse_granted_keyword_fragment("madness\u{2014}{2}{b}, pay 8 life").unwrap();
+        let Keyword::Madness(AbilityCost::Composite { costs }) = kw else {
+            panic!("expected Madness(Composite), got {kw:?}");
+        };
+        assert_eq!(costs.len(), 2, "mana + life");
+        assert!(matches!(&costs[0], AbilityCost::Mana { .. }));
+        assert!(matches!(&costs[1], AbilityCost::PayLife { .. }));
     }
 
     /// CR 702.152a: Sabin, Master Monk — "Blitz—{2}{R}{R}, Discard a card."

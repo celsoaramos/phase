@@ -12530,7 +12530,14 @@ fn prepare_spell_cast_announced_inner(
     };
     let madness_cost = if casting_variant == CastingVariant::Madness {
         obj.keywords.iter().find_map(|k| match k {
-            crate::types::keywords::Keyword::Madness(cost) => Some(cost.clone()),
+            // CR 601.2g: the mana part replaces the mana cost (none at all is
+            // {0}); a non-mana part is the residual `alternative_cost_residual`
+            // charges (CR 601.2h).
+            crate::types::keywords::Keyword::Madness(cost) => Some(
+                split_alt_cost_components(cost)
+                    .0
+                    .unwrap_or_else(crate::types::mana::ManaCost::zero),
+            ),
             _ => None,
         })
     } else {
@@ -33908,7 +33915,7 @@ pub(super) fn split_blitz_cost_components(
 /// pure non-mana, or `(Some(mana), Some(residual))` for compound costs like
 /// "Flashback—{1}{U}, Pay 3 life". Lifted out of
 /// `split_flashback_cost_components` so flashback/evoke share one walker.
-pub(super) fn split_alt_cost_components(
+pub fn split_alt_cost_components(
     cost: &AbilityCost,
 ) -> (Option<crate::types::mana::ManaCost>, Option<AbilityCost>) {
     match cost {

@@ -803,7 +803,7 @@ impl CostBearingKeywordKind {
     pub fn with_cost(&self, cost: ManaCost) -> Keyword {
         match self {
             Self::Foretell => Keyword::Foretell(cost),
-            Self::Madness => Keyword::Madness(cost),
+            Self::Madness => Keyword::Madness(AbilityCost::Mana { cost }),
             Self::Disturb => Keyword::Disturb(cost),
             Self::Mayhem => Keyword::Mayhem(cost),
             Self::Dash => Keyword::Dash(cost),
@@ -1494,7 +1494,11 @@ pub enum Keyword {
     /// CR 702.187b: Mayhem {cost} — cast from graveyard if you discarded this
     /// card this turn, paying the mayhem cost rather than its mana cost.
     Mayhem(ManaCost),
-    Madness(ManaCost),
+    /// CR 702.35a: Madness [cost]. The cost is usually mana, but can carry a
+    /// non-mana part ("Madness—{2}{B}, Pay 8 life." on Shadowgrange Archfiend);
+    /// the cast splits it like Unearth/Recover, mana first (CR 601.2g) and the
+    /// rest as part of the total cost (CR 601.2h).
+    Madness(AbilityCost),
     /// CR 702.94a: Miracle {cost} — static ability linked (CR 603.11) to a
     /// triggered ability. Static: "You may reveal this card from your hand as
     /// you draw it if it's the first card you've drawn this turn." Linked
@@ -3510,7 +3514,11 @@ impl FromStr for Keyword {
                 "morph" => return Ok(Keyword::Morph(MorphCost::Mana(parse_keyword_mana_cost(p)))),
                 "megamorph" => return Ok(Keyword::Megamorph(parse_keyword_mana_cost(p))),
                 "mayhem" => return Ok(Keyword::Mayhem(parse_keyword_mana_cost(p))),
-                "madness" => return Ok(Keyword::Madness(parse_keyword_mana_cost(p))),
+                "madness" => {
+                    return Ok(Keyword::Madness(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 "miracle" => return Ok(Keyword::Miracle(parse_keyword_mana_cost(p))),
                 "dash" => return Ok(Keyword::Dash(parse_keyword_mana_cost(p))),
                 // CR 702.119a: Bare Emerge defaults to sacrificing a creature.
@@ -4600,7 +4608,14 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
         // CR 702.187b: MTGJSON may provide bare "Mayhem"; the Oracle parser
         // overwrites with the real mana cost extracted from reminder text.
         "Mayhem" => Ok(Keyword::Mayhem(mana(data)?)),
-        "Madness" => Ok(Keyword::Madness(mana(data)?)),
+        // CR 702.35a: accept both the legacy ManaCost payload and the AbilityCost one.
+        "Madness" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Madness(cost))
+            } else {
+                Ok(Keyword::Madness(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         "Miracle" => Ok(Keyword::Miracle(mana(data)?)),
         "Dash" => Ok(Keyword::Dash(mana(data)?)),
         // CR 702.119a: Historic bare Emerge payloads use only the mana cost,
@@ -5082,7 +5097,9 @@ pub mod test_helpers {
             Keyword::morph(pay_life_cost()),
             Keyword::Megamorph(mc("{2}{R}")),
             Keyword::Mayhem(mc("{2}{R}")),
-            Keyword::Madness(mc("{2}{R}")),
+            Keyword::Madness(AbilityCost::Composite {
+                costs: vec![AbilityCost::Mana { cost: mc("{2}{B}") }, pay_life_cost()],
+            }),
             Keyword::Miracle(mc("{2}{R}")),
             Keyword::Dash(mc("{2}{R}")),
             Keyword::Emerge(EmergeCost::from_quality(
