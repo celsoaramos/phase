@@ -14041,6 +14041,7 @@ fn ward_cost_reads_filter_population(
         | WardCost::PayLifeEqualToPower
         | WardCost::Waterbend(_)
         | WardCost::Blight(_)
+        | WardCost::CollectEvidence(_)
         | WardCost::GetPlayerCounters { .. } => false,
     }
 }

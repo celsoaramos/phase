@@ -1856,6 +1856,25 @@ pub(super) fn handle_unless_payment(
                     }
                 }
             }
+            // CR 118.12 + CR 702.21a + CR 701.59a: collect evidence as an
+            // unless cost (Axebane Ferox's ward) — the payer picks graveyard
+            // cards with enough total mana value; unpayable (CR 701.59b) when
+            // their graveyard can't reach it.
+            AbilityCost::CollectEvidence { amount } => {
+                match effects::collect_evidence::begin_unless_payment(
+                    state,
+                    player,
+                    amount,
+                    pending_effect.clone(),
+                    trigger_event.clone(),
+                ) {
+                    Some(wf) => {
+                        state.waiting_for = wf;
+                        return Ok(action_result(events, state.waiting_for.clone()));
+                    }
+                    None => payment_failed = true,
+                }
+            }
             // CR 118.12 + CR 701.21: Unless-sacrifice — collect eligible
             // permanents and surface the choice via `WardSacrificeChoice`.
             AbilityCost::Sacrifice(_) => {
@@ -2291,7 +2310,6 @@ pub(super) fn handle_unless_payment(
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::Exile { .. }
             | AbilityCost::ExileMaterials { .. }
-            | AbilityCost::CollectEvidence { .. }
             // CR 118.12: `ExileWithAggregate` has no unless-payment dialog; an
             // unpayable unless cost falls through to the effect (rules-correct).
             | AbilityCost::ExileWithAggregate { .. }

@@ -10379,6 +10379,15 @@ pub(crate) fn resolution_instructions_are_done(state: &GameState) -> bool {
             | WaitingFor::UnlessBlightChoice { pending_effect, .. }
             if pending_effect.source_id == entry.source_id
                 && matches!(pending_effect.effect, Effect::Counter { .. } | Effect::CounterAll { .. })
+    ) || matches!(
+        &state.waiting_for,
+        WaitingFor::CollectEvidenceChoice { resume, .. }
+            if matches!(
+                resume.as_ref(),
+                crate::types::game_state::CollectEvidenceResume::UnlessPayment { pending_effect, .. }
+                    if pending_effect.source_id == entry.source_id
+                        && matches!(pending_effect.effect, Effect::Counter { .. } | Effect::CounterAll { .. })
+            )
     );
     !owns_pending_counter
         && state.active_ability_continuation().is_none()

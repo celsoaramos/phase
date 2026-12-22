@@ -454,6 +454,9 @@ fn ward_cost_to_ability_cost(ward_cost: &WardCost) -> AbilityCost {
         WardCost::Blight(count) => AbilityCost::Blight {
             count: crate::types::ability::BlightCount::Fixed(*count),
         },
+        // CR 702.21a + CR 701.59a: the paying player collects evidence from
+        // their own graveyard.
+        WardCost::CollectEvidence(amount) => AbilityCost::CollectEvidence { amount: *amount },
         WardCost::GetPlayerCounters {
             counter_kind,
             count,

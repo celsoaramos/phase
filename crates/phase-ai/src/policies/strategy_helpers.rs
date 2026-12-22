@@ -848,6 +848,16 @@ pub(crate) fn can_pay_ward_cost(
                 .count();
             eligible as u32 >= *count
         }
+        // CR 701.59b: collect evidence N needs total mana value N or more in
+        // the AI's own graveyard.
+        WardCost::CollectEvidence(amount) => {
+            engine::game::effects::collect_evidence::can_collect_evidence(
+                ctx.state,
+                ctx.ai_player,
+                None,
+                *amount,
+            )
+        }
         WardCost::Blight(count) => !engine::game::effects::blight::eligible_blight_creatures(
             ctx.state,
             ctx.ai_player,

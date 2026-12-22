@@ -2256,7 +2256,12 @@ pub(super) fn handle_collect_evidence_cancel(
     // was accepted as an option, which is offered only while it is payable, so
     // there is no cast to back out of and no priority to return to: the prompt
     // stays until evidence is chosen.
-    if matches!(resume, CollectEvidenceResume::Resolution { .. }) {
+    // CR 118.12: an unless payment the payer chose to make is likewise paid
+    // while the guarded ability resolves; it was offered only while payable.
+    if matches!(
+        resume,
+        CollectEvidenceResume::Resolution { .. } | CollectEvidenceResume::UnlessPayment { .. }
+    ) {
         return Err(EngineError::ActionNotAllowed(
             "Collect evidence was chosen while resolving; choose the evidence to exile".into(),
         ));

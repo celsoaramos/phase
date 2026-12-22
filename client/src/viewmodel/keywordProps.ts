@@ -681,6 +681,8 @@ function formatWard(val: unknown): string {
     return n > 1 ? `sacrifice ${n} permanents` : "sacrifice a permanent";
   }
   if (w.type === "Waterbend") return `waterbend ${formatKeywordManaCost(w.data as ManaCost)}`;
+  // CR 702.21a + CR 701.59a: "Ward—Collect evidence N" (Axebane Ferox).
+  if (w.type === "CollectEvidence") return `collect evidence ${w.data}`;
   // CR 702.21a: a compound ward cost is every sub-cost, all paid, so it shows
   // only when every leg can be shown; one blank leg would hide a mandatory cost.
   if (w.type === "Compound") {

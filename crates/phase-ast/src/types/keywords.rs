@@ -1272,6 +1272,11 @@ pub enum WardCost {
         counter_kind: crate::types::player::PlayerCounterKind,
         count: u32,
     },
+    /// CR 702.21a + CR 701.59a: Ward cost paid by collecting evidence N —
+    /// the paying player exiles cards with total mana value N or greater from
+    /// their own graveyard (Axebane Ferox: "Ward—Collect evidence 4."). Folds
+    /// into `AbilityCost::CollectEvidence` for the counter's unless-cost.
+    CollectEvidence(u32),
 }
 
 impl Serialize for WardCost {

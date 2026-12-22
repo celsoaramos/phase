@@ -8677,6 +8677,7 @@ fn scan_ward_cost(cost: &WardCost, mode: ScanMode) -> Axes<'_> {
         | WardCost::Discard { filter: None, .. }
         | WardCost::Waterbend(_)
         | WardCost::Blight(_)
+        | WardCost::CollectEvidence(_)
         | WardCost::GetPlayerCounters { .. } => Axes::NONE,
     }
 }

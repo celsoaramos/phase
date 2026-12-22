@@ -778,9 +778,9 @@ fn parse_ward_cost(cost_text: &str) -> Option<Keyword> {
                 .iter()
                 .map(|part| parse_ward_cost_single(part.trim()))
                 .collect::<Option<Vec<WardCost>>>()?;
-            // CR 702.21a + CR 616.1: only standalone Blight can resume its
-            // payment after a counter placement replacement choice.
-            if legs.iter().any(|leg| matches!(leg, WardCost::Blight(_))) {
+            // CR 702.21a + CR 616.1: only a standalone Blight or collect
+            // evidence cost can resume its payment after its player choice.
+            if legs.iter().any(ward_leg_requires_standalone_payment) {
                 return None;
             }
             return Some(Keyword::Ward(WardCost::Compound(legs)));
@@ -809,9 +809,10 @@ fn parse_alternative_ward_cost(lower: &str) -> Option<WardCost> {
         .into_iter()
         .map(|leg| parse_ward_cost_single(leg.trim()))
         .collect::<Option<Vec<WardCost>>>()?;
-    // CR 702.21a + CR 616.1: only standalone Blight can resume its payment
-    // after a counter placement replacement choice (same limit as `Compound`).
-    if legs.iter().any(|leg| matches!(leg, WardCost::Blight(_))) {
+    // CR 702.21a + CR 616.1: only a standalone Blight or collect evidence
+    // cost can resume its payment after its player choice (same limit as
+    // `Compound`).
+    if legs.iter().any(ward_leg_requires_standalone_payment) {
         return None;
     }
     Some(WardCost::OneOf(legs))
@@ -903,8 +904,31 @@ fn parse_ward_mana_leg(text: &str) -> Option<ManaCost> {
     parsed.ok().map(|(_, cost)| cost)
 }
 
+/// CR 702.21a + CR 701.59a: "collect evidence N" as a ward cost.
+#[inline(never)]
+fn parse_collect_evidence_ward_cost(lower: &str) -> Option<WardCost> {
+    all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("collect evidence "),
+        nom_primitives::parse_number,
+    ))
+    .parse(lower)
+    .ok()
+    .map(|(_, amount)| WardCost::CollectEvidence(amount))
+}
+
+/// CR 702.21a + CR 616.1: a ward leg whose payment pauses on its own player
+/// choice (Blight's counter placement, collect evidence's card selection) can
+/// only be paid as the whole ward cost, not as a leg of a compound or an
+/// alternative.
+fn ward_leg_requires_standalone_payment(leg: &WardCost) -> bool {
+    matches!(leg, WardCost::Blight(_) | WardCost::CollectEvidence(_))
+}
+
 /// Parse a single ward cost component (not compound).
 fn parse_ward_cost_single(lower: &str) -> Option<WardCost> {
+    if let Some(cost) = parse_collect_evidence_ward_cost(lower) {
+        return Some(cost);
+    }
     // CR 702.21a + CR 701.68a: Auntie Ool's Ward uses the same fixed Blight cost
     // grammar as a spell cost. An unrecognized Blight leg remains unsupported.
     if parse_blight_head(lower).is_ok() {
@@ -4599,7 +4623,8 @@ mod tests {
         ));
 
         for unmodeled in [
-            "Collect evidence 4.",
+            // No printed Ward has this shape; extends Axebane Ferox's "Ward—Collect evidence 4.".
+            "Collect evidence 4 frob.",
             "Blight 2 nonsense.",
             // No printed Ward has this shape; extends Auntie Ool, Cursewretch's "Ward—Blight 2.".
             "{2}, Blight X.",
@@ -4629,6 +4654,18 @@ mod tests {
         assert_eq!(
             parse_granted_keyword_fragment("ward\u{2014}blight 2"),
             Some(Keyword::Ward(WardCost::Blight(2)))
+        );
+        // CR 702.21a + CR 701.59a: Axebane Ferox's "Ward—Collect evidence 4.".
+        assert_eq!(
+            parse_router_keyword_line("Ward\u{2014}Collect evidence 4.").and_then(|r| r.keyword),
+            Some(Keyword::Ward(WardCost::CollectEvidence(4)))
+        );
+        // No printed Ward has this shape: collect evidence's card selection
+        // pays only as the whole ward cost, so a compound leg declines.
+        assert_eq!(
+            parse_router_keyword_line("Ward\u{2014}{1}, Collect evidence 4.")
+                .and_then(|r| r.keyword),
+            None
         );
         for unread_tail in [
             // No printed Ward has this shape; extends Captain Howler, Sea Scourge's "Ward—{2}, Pay 2 life.".

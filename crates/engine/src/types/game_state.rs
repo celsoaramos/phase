@@ -14834,9 +14834,10 @@ impl PendingCostMoveResume {
             PendingCostMoveResume::CollectEvidencePayment { resume, .. } => match resume.as_ref() {
                 CollectEvidenceResume::Casting { .. }
                 | CollectEvidenceResume::ManaAbility { .. } => true,
-                CollectEvidenceResume::Effect { .. } | CollectEvidenceResume::Resolution { .. } => {
-                    false
-                }
+                // CR 118.12: an unless payment is made while an ability resolves.
+                CollectEvidenceResume::Effect { .. }
+                | CollectEvidenceResume::Resolution { .. }
+                | CollectEvidenceResume::UnlessPayment { .. } => false,
             },
             // Unless-costs and ward payments are made while an ability resolves
             // (CR 118.12), and a replacement's optional cost belongs to that
@@ -15751,7 +15752,8 @@ impl GameState {
                         CollectEvidenceResume::Casting { pending_cast, .. } => Some(pending_cast),
                         CollectEvidenceResume::Effect { .. }
                         | CollectEvidenceResume::Resolution { .. }
-                        | CollectEvidenceResume::ManaAbility { .. } => None,
+                        | CollectEvidenceResume::ManaAbility { .. }
+                        | CollectEvidenceResume::UnlessPayment { .. } => None,
                     }
                 }
                 PendingCostMoveResume::ActivationMillPayment { pending, .. } => Some(pending),
@@ -15802,7 +15804,8 @@ impl GameState {
                         CollectEvidenceResume::Casting { pending_cast, .. } => Some(pending_cast),
                         CollectEvidenceResume::Effect { .. }
                         | CollectEvidenceResume::Resolution { .. }
-                        | CollectEvidenceResume::ManaAbility { .. } => None,
+                        | CollectEvidenceResume::ManaAbility { .. }
+                        | CollectEvidenceResume::UnlessPayment { .. } => None,
                     }
                 }
                 PendingCostMoveResume::ActivationMillPayment { pending, .. } => Some(pending),
@@ -16053,6 +16056,16 @@ pub enum CollectEvidenceResume {
     ManaAbility {
         pending_mana_ability: Box<PendingManaAbility>,
     },
+    /// CR 118.12 + CR 702.21a + CR 701.59a: collect evidence paid as the
+    /// unless cost of a resolving instruction (Axebane Ferox's
+    /// "Ward—Collect evidence 4."). Once the evidence is exiled, the guarded
+    /// instruction (the ward counter) is suppressed as for every paid unless
+    /// cost.
+    UnlessPayment {
+        pending_effect: Box<PendingUnlessEffect>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger_event: Option<GameEvent>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -16290,9 +16303,17 @@ fn visit_cost_move_resume_events(
             CollectEvidenceResume::ManaAbility {
                 pending_mana_ability,
             } => visit_pending_mana_ability_events(pending_mana_ability, f),
+            CollectEvidenceResume::UnlessPayment {
+                trigger_event: Some(event),
+                ..
+            } => f(event),
             CollectEvidenceResume::Casting { .. }
             | CollectEvidenceResume::Effect { .. }
-            | CollectEvidenceResume::Resolution { .. } => {}
+            | CollectEvidenceResume::Resolution { .. }
+            | CollectEvidenceResume::UnlessPayment {
+                trigger_event: None,
+                ..
+            } => {}
         },
         PendingCostMoveResume::ManaAbilityPayment { pending, cursor } => {
             visit_pending_mana_ability_events(pending, f);
@@ -16395,6 +16416,13 @@ impl WaitingFor {
             | Self::WardSacrificeChoice { pending_effect, .. }
             | Self::UnlessBounceChoice { pending_effect, .. }
             | Self::UnlessBlightChoice { pending_effect, .. } => Some(pending_effect),
+            Self::CollectEvidenceChoice { resume, .. } => match resume.as_mut() {
+                CollectEvidenceResume::UnlessPayment { pending_effect, .. } => Some(pending_effect),
+                CollectEvidenceResume::Casting { .. }
+                | CollectEvidenceResume::Effect { .. }
+                | CollectEvidenceResume::Resolution { .. }
+                | CollectEvidenceResume::ManaAbility { .. } => None,
+            },
             _ => None,
         }
     }
@@ -16475,14 +16503,22 @@ impl WaitingFor {
                 resume: CostResume::ManaAbility { mana_ability },
                 ..
             } => visit_pending_mana_ability_events(mana_ability, f),
-            WaitingFor::CollectEvidenceChoice { resume, .. } => {
-                if let CollectEvidenceResume::ManaAbility {
+            WaitingFor::CollectEvidenceChoice { resume, .. } => match resume.as_mut() {
+                CollectEvidenceResume::ManaAbility {
                     pending_mana_ability,
-                } = resume.as_mut()
-                {
-                    visit_pending_mana_ability_events(pending_mana_ability, f);
-                }
-            }
+                } => visit_pending_mana_ability_events(pending_mana_ability, f),
+                CollectEvidenceResume::UnlessPayment {
+                    trigger_event: Some(event),
+                    ..
+                } => f(event),
+                CollectEvidenceResume::Casting { .. }
+                | CollectEvidenceResume::Effect { .. }
+                | CollectEvidenceResume::Resolution { .. }
+                | CollectEvidenceResume::UnlessPayment {
+                    trigger_event: None,
+                    ..
+                } => {}
+            },
             // Every other prompt holds no trigger event: it is a field-by-field choice with
             // no resolving trigger's event or paused mana ability behind it.
             _ => {}
@@ -30792,7 +30828,8 @@ impl WaitingFor {
                 CollectEvidenceResume::Casting { pending_cast, .. } => Some((pending_cast, Costs)),
                 CollectEvidenceResume::Effect { .. }
                 | CollectEvidenceResume::Resolution { .. }
-                | CollectEvidenceResume::ManaAbility { .. } => None,
+                | CollectEvidenceResume::ManaAbility { .. }
+                | CollectEvidenceResume::UnlessPayment { .. } => None,
             },
             _ => None,
         }
@@ -30833,7 +30870,8 @@ impl WaitingFor {
                 CollectEvidenceResume::Casting { pending_cast, .. } => Some(pending_cast),
                 CollectEvidenceResume::Effect { .. }
                 | CollectEvidenceResume::Resolution { .. }
-                | CollectEvidenceResume::ManaAbility { .. } => None,
+                | CollectEvidenceResume::ManaAbility { .. }
+                | CollectEvidenceResume::UnlessPayment { .. } => None,
             },
             _ => None,
         }
@@ -31105,7 +31143,8 @@ impl WaitingFor {
                 } => Some(pending_mana_ability),
                 CollectEvidenceResume::Casting { .. }
                 | CollectEvidenceResume::Effect { .. }
-                | CollectEvidenceResume::Resolution { .. } => None,
+                | CollectEvidenceResume::Resolution { .. }
+                | CollectEvidenceResume::UnlessPayment { .. } => None,
             },
             WaitingFor::PayAmountChoice {
                 pending_mana_ability,
@@ -38557,6 +38596,10 @@ fn visit_collect_evidence_resume_chains<'a>(
         CollectEvidenceResume::ManaAbility {
             pending_mana_ability,
         } => visit_pending_mana_ability_chains(pending_mana_ability, f),
+        // CR 118.12: the guarded instruction waiting on the unless payment.
+        CollectEvidenceResume::UnlessPayment { pending_effect, .. } => {
+            f(pending_effect, SuspendedChainEvent::Ambient)
+        }
     }
 }
 
@@ -42514,7 +42557,8 @@ impl GameState {
                         } => pending_matches(pending_mana_ability),
                         CollectEvidenceResume::Casting { .. }
                         | CollectEvidenceResume::Effect { .. }
-                        | CollectEvidenceResume::Resolution { .. } => false,
+                        | CollectEvidenceResume::Resolution { .. }
+                        | CollectEvidenceResume::UnlessPayment { .. } => false,
                     }
                 }
                 PendingCostMoveResume::Cast { .. }

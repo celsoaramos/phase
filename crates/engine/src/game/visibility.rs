@@ -1370,7 +1370,8 @@ fn redact_activation_records(filtered: &mut GameState) {
                 CollectEvidenceResume::Casting { pending_cast, .. } => clear(pending_cast),
                 CollectEvidenceResume::Effect { .. }
                 | CollectEvidenceResume::Resolution { .. }
-                | CollectEvidenceResume::ManaAbility { .. } => {}
+                | CollectEvidenceResume::ManaAbility { .. }
+                | CollectEvidenceResume::UnlessPayment { .. } => {}
             },
             PendingCostMoveResume::LoyaltyActivation { resolved, .. } => {
                 resolved.activation_record = None;
@@ -5931,6 +5932,12 @@ fn redact_waiting_for_payment(
             } => redact_pending_mana_ability_payment(pending_mana_ability, hidden_ids, face_down_ids),
             // The casting resume is the `pending_cast_mut()` call above.
             CollectEvidenceResume::Casting { .. } => {}
+            // CR 118.12: the guarded instruction, redacted as on the other
+            // unless-payment prompts.
+            CollectEvidenceResume::UnlessPayment { pending_effect, .. } => {
+                pending_effect.terminal_report = None;
+                redact_ability_payment(pending_effect, hidden_ids);
+            }
         },
         // Deliberate wildcard (see the doc comment): every other variant leaves nothing for
         // this match to redact. A casting prompt's `PendingCast` is the `pending_cast_mut()`
