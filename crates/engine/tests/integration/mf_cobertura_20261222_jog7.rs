@@ -159,3 +159,169 @@ fn death_spark_stays_under_a_noncreature_card() {
         (Zone::Graveyard, false, false)
     );
 }
+
+// ---------------------------------------------------------------------------
+// A random card from the damaged player's library (CR 603.2c + CR 120.3):
+// Fear of Ridicule
+// ---------------------------------------------------------------------------
+
+const FEAR_OF_RIDICULE: &str = "Enchantment creatures you control have menace.\nWhenever one or more enchantment creatures you control deal combat damage to a player, exile a random creature card from that player's library. Create a token that's a copy of that card, except it's a 1/1 enchantment creature.";
+
+struct RidiculeResult {
+    /// Where P1's library creature ended up (`None` when P1 had none).
+    p1_creature_zone: Option<Zone>,
+    /// Where P0's own library creature ended up.
+    p0_creature_zone: Zone,
+    /// The tokens P0 controls afterwards: (name, power, toughness, is an
+    /// enchantment creature).
+    tokens: Vec<(String, Option<i32>, Option<i32>, bool)>,
+}
+
+/// P0 attacks P1 with Fear of Ridicule (an enchantment creature). P1's library
+/// holds a creature card when `p1_has_creature`, and a land either way; P0's
+/// own library holds a creature card too.
+fn fear_of_ridicule(p1_has_creature: bool) -> RidiculeResult {
+    use engine::game::combat::AttackTarget;
+    use engine::types::card_type::CoreType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let fear = scenario
+        .add_creature_from_oracle(P0, "Fear of Ridicule", 2, 3, FEAR_OF_RIDICULE)
+        .id();
+    scenario.add_land_to_library_top(P1, "P1 Land");
+    let p1_creature = p1_has_creature.then(|| {
+        scenario
+            .add_creature_to_library_top(P1, "Library Ogre", 4, 4)
+            .id()
+    });
+    scenario.add_land_to_library_top(P1, "P1 Top Land");
+    let p0_creature = scenario
+        .add_creature_to_library_top(P0, "Own Bear", 2, 2)
+        .id();
+    scenario.add_land_to_library_top(P0, "P0 Top Land");
+    let mut runner = scenario.build();
+    // Fear of Ridicule is an enchantment creature.
+    let obj = runner.state_mut().objects.get_mut(&fear).unwrap();
+    obj.card_types.core_types.push(CoreType::Enchantment);
+    obj.base_card_types = obj.card_types.clone();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(fear, AttackTarget::Player(P1))])
+        .unwrap();
+    let outcome = runner.combat_damage();
+    let state = outcome.state();
+    let tokens = state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|obj| obj.is_token && obj.controller == P0)
+        .map(|obj| {
+            let types = &obj.card_types.core_types;
+            (
+                obj.name.clone(),
+                obj.power,
+                obj.toughness,
+                types.contains(&CoreType::Enchantment) && types.contains(&CoreType::Creature),
+            )
+        })
+        .collect();
+    RidiculeResult {
+        p1_creature_zone: p1_creature.map(|id| state.objects[&id].zone),
+        p0_creature_zone: state.objects[&p0_creature].zone,
+        tokens,
+    }
+}
+
+#[test]
+fn fear_of_ridicule_copies_a_creature_from_the_damaged_players_library() {
+    let result = fear_of_ridicule(true);
+    assert_eq!(result.p1_creature_zone, Some(Zone::Exile));
+    assert_eq!(
+        result.tokens,
+        vec![("Library Ogre".to_string(), Some(1), Some(1), true)]
+    );
+    // The attacker's own library is not searched.
+    assert_eq!(result.p0_creature_zone, Zone::Library);
+}
+
+#[test]
+fn fear_of_ridicule_finds_nothing_without_a_creature_card() {
+    let result = fear_of_ridicule(false);
+    assert_eq!(result.p1_creature_zone, None);
+    assert!(result.tokens.is_empty(), "{:?}", result.tokens);
+    assert_eq!(result.p0_creature_zone, Zone::Library);
+}
+
+const ZOMBIE_CANNIBAL: &str = "Whenever this creature deals combat damage to a player, you may exile target card from that player's graveyard.";
+
+/// The same "that player's graveyard" binding on a targeted damage trigger:
+/// only the damaged player's graveyard cards are legal targets. Returns the
+/// legal targets offered, P0's own graveyard card, and the zones of (P1's
+/// card, P0's card) afterwards.
+fn zombie_cannibal() -> (Vec<ObjectId>, ObjectId, Zone, Zone) {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["P0 Top A", "P0 Top B"]);
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B"]);
+    let cannibal = scenario
+        .add_creature_from_oracle(P0, "Zombie Cannibal", 2, 1, ZOMBIE_CANNIBAL)
+        .id();
+    let theirs = scenario
+        .add_creature_to_graveyard(P1, "Their Corpse", 2, 2)
+        .id();
+    let mine = scenario
+        .add_creature_to_graveyard(P0, "My Corpse", 2, 2)
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(cannibal, AttackTarget::Player(P1))])
+        .unwrap();
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        let state = runner.state();
+        if state.phase == Phase::EndCombat || state.phase == Phase::PostCombatMain {
+            break;
+        }
+        match state.waiting_for.clone() {
+            WaitingFor::Priority { .. } => runner.act(GameAction::PassPriority).unwrap(),
+            WaitingFor::OptionalEffectChoice { .. } => runner
+                .act(GameAction::DecideOptionalEffect { accept: true })
+                .unwrap(),
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                for action in engine::ai_support::legal_actions(runner.state()) {
+                    if let GameAction::ChooseTarget {
+                        target: Some(engine::types::ability::TargetRef::Object(id)),
+                    } = action
+                    {
+                        offered.push(id);
+                    }
+                }
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(engine::types::ability::TargetRef::Object(theirs)),
+                    })
+                    .unwrap()
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        };
+    }
+    let state = runner.state();
+    (
+        offered,
+        mine,
+        state.objects[&theirs].zone,
+        state.objects[&mine].zone,
+    )
+}
+
+#[test]
+fn damage_trigger_targets_only_the_damaged_players_graveyard() {
+    let (offered, own_card, theirs, mine) = zombie_cannibal();
+    // P1's card is the only legal target, so the trigger takes it without a
+    // prompt; P0's graveyard card is never offered.
+    assert!(!offered.contains(&own_card), "{offered:?}");
+    assert_eq!(theirs, Zone::Exile);
+    assert_eq!(mine, Zone::Graveyard);
+}
