@@ -16933,3 +16933,76 @@ fn hans_eriksson_puts_the_creature_attacking_and_it_fights_hans() {
 fn hans_eriksson_puts_a_land_into_hand_without_a_fight() {
     assert_eq!(hans_eriksson(false), (Zone::Hand, false, 0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Kambal, Profiteering Mayor — "Whenever one or more tokens your opponents
+// control enter, for each of them, create a tapped token that's a copy of it.
+// This ability triggers only once each turn. / Whenever one or more tokens you
+// control enter, each opponent loses 1 life and you gain 1 life."
+// ---------------------------------------------------------------------------
+
+const KAMBAL_PROFITEERING_MAYOR: &str = "Whenever one or more tokens your opponents control enter, for each of them, create a tapped token that's a copy of it. This ability triggers only once each turn.\nWhenever one or more tokens you control enter, each opponent loses 1 life and you gain 1 life.";
+
+/// P1 controla Kambal; P0 conjura `casts` cópias de "Create two 1/1 white
+/// Soldier creature tokens." no mesmo turno. Devolve (Soldiers virados de P1,
+/// vida de P0, vida de P1).
+fn kambal_profiteering_mayor(casts: usize) -> (usize, i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(
+        P1,
+        "Kambal, Profiteering Mayor",
+        2,
+        4,
+        KAMBAL_PROFITEERING_MAYOR,
+    );
+    let spells: Vec<ObjectId> = (0..casts)
+        .map(|_| {
+            s.add_spell_to_hand_from_oracle(
+                P0,
+                "Raise the Alarm",
+                true,
+                "Create two 1/1 white Soldier creature tokens.",
+            )
+            .with_mana_cost(ManaCost::generic(1))
+            .id()
+        })
+        .collect();
+    s.with_mana_pool(
+        P0,
+        (0..casts)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = s.build();
+    for spell in spells {
+        runner.cast(spell).resolve();
+        runner.advance_until_stack_empty();
+    }
+    let st = runner.state();
+    let copies = st
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let o = &st.objects[*id];
+            o.name == "Soldier" && o.controller == P1 && o.tapped && o.is_token
+        })
+        .count();
+    (copies, life(&runner, P0), life(&runner, P1))
+}
+
+/// CR 603.2c + CR 707.2: uma cópia virada de cada ficha do lote; as duas
+/// cópias entrando sob P1 disparam a segunda habilidade uma vez (um lote):
+/// P0 perde 1 e P1 ganha 1.
+#[test]
+fn kambal_copies_each_opponent_token_and_drains_once() {
+    assert_eq!(kambal_profiteering_mayor(1), (2, 19, 21));
+}
+
+/// Controle: o segundo lote de fichas do oponente no mesmo turno
+/// não é copiado ("triggers only once each turn"), e sem fichas novas de P1 não
+/// há nova drenagem.
+#[test]
+fn kambal_copies_only_the_first_batch_each_turn() {
+    assert_eq!(kambal_profiteering_mayor(2), (2, 19, 21));
+}
