@@ -1013,6 +1013,13 @@ pub(crate) fn try_parse_cost_modification(
         if let Some(expression) = where_x_text {
             if let Some(QuantityExpr::Ref { qty }) = parse_cda_quantity(&expression) {
                 dynamic_count = Some(qty);
+            } else if let Some(QuantityExpr::Ref { qty }) =
+                // CR 107.3a + CR 601.2f: the shared where-X authority reads the
+                // combat-scoped counts the CDA grammar lacks ("the number of
+                // players being attacked", Commander Liara Portyr).
+                super::oracle_effect::parse_where_x_quantity_expression(&expression)
+            {
+                dynamic_count = Some(qty);
             } else if is_life_below_starting_difference(original_text, &expression) {
                 // CR 103.4: "If your life total is less than your starting life
                 // total, … where X is the difference" (Shadow of Mortality).

@@ -21,6 +21,9 @@
 //! - **Enchanter's Bane**: "… to its controller unless that player sacrifices
 //!   it." Quem paga é o controlador do alvo e o "it" é o próprio alvo
 //!   (CR 118.12a, CR 701.21a, CR 115.1).
+//! - **Commander Liara Portyr**: "spells you cast from exile this turn cost
+//!   {X} less …, where X is the number of players being attacked" — o X é
+//!   travado na resolução (CR 601.2f, CR 608.2h).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
@@ -704,4 +707,124 @@ fn enchanters_bane_deals_mana_value_damage_when_declined() {
         engine::types::zones::Zone::Battlefield
     );
     assert_eq!(state.players[1].life, 17);
+}
+
+const LIARA: &str = "Whenever you attack, spells you cast from exile this turn cost {X} less to cast, where X is the number of players being attacked. Exile the top X cards of your library. Until end of turn, you may cast spells from among those exiled cards.";
+
+/// Partida de três: P0 controla Liara e ataca um oponente (`split = false`)
+/// ou dois (`split = true`). O topo do grimório é uma mágica instantânea
+/// {3}{R} seguida de uma ilha; P0 tem só duas manas. Devolve o estado depois
+/// de o gatilho resolver, com a mágica.
+fn liara_board(split: bool) -> (GameRunner, ObjectId) {
+    use engine::game::combat::{build_declare_attackers_waiting_for, AttackTarget};
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    use engine::types::player::PlayerId;
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::DeclareAttackers);
+    for p in 0..3 {
+        s.with_library_top(PlayerId(p), &["Island"; 4]);
+    }
+    let lesson = {
+        let mut card = s.add_spell_to_library_top(P0, "Fiery Lesson", true);
+        card.from_oracle_text("You gain 2 life.")
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Red],
+                generic: 3,
+            });
+        card.id()
+    };
+    s.add_creature_from_oracle(P0, "Commander Liara Portyr", 3, 3, LIARA);
+    let a = s.add_creature(P0, "Raider A", 2, 2).id();
+    let b = s.add_creature(P0, "Raider B", 2, 2).id();
+    s.with_mana_pool(
+        P0,
+        mana(ManaType::Red, 1)
+            .into_iter()
+            .chain(mana(ManaType::Colorless, 1))
+            .collect(),
+    );
+    let mut runner = s.build();
+    let prompt = build_declare_attackers_waiting_for(runner.state());
+    runner.state_mut().waiting_for = prompt;
+    let second = if split { PlayerId(2) } else { P1 };
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![
+                (a, AttackTarget::Player(P1)),
+                (b, AttackTarget::Player(second)),
+            ],
+            bands: vec![],
+        })
+        .expect("declara os atacantes");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().phase, Phase::DeclareAttackers);
+    (runner, lesson)
+}
+
+/// Atacando dois oponentes, X = 2: duas cartas vão para o exílio e a mágica
+/// {3}{R} exilada custa {1}{R}, paga com as duas manas (CR 601.2f, CR 608.2h).
+#[test]
+fn liara_two_opponents_exiles_two_and_discounts_two() {
+    use engine::types::zones::Zone;
+    let (mut runner, lesson) = liara_board(true);
+    let state = runner.state();
+    assert_eq!(state.objects[&lesson].zone, Zone::Exile);
+    let exiled = state
+        .exile
+        .iter()
+        .filter(|id| state.objects[id].owner == P0)
+        .count();
+    assert_eq!(exiled, 2, "X = 2 cartas exiladas");
+    assert!(
+        begin_cast(&mut runner, lesson),
+        "conjura do exílio com desconto"
+    );
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().players[0].life, 22);
+}
+
+/// Controle: atacando um oponente só, X = 1: uma carta vai para o exílio e a
+/// mágica custa {2}{R}, que duas manas não pagam.
+#[test]
+fn liara_one_opponent_discounts_only_one() {
+    use engine::types::zones::Zone;
+    let (mut runner, lesson) = liara_board(false);
+    let state = runner.state();
+    assert_eq!(state.objects[&lesson].zone, Zone::Exile);
+    let exiled = state
+        .exile
+        .iter()
+        .filter(|id| state.objects[id].owner == P0)
+        .count();
+    assert_eq!(exiled, 1, "X = 1 carta exilada");
+    let _ = begin_cast(&mut runner, lesson);
+    assert_ne!(
+        runner.state().objects[&lesson].zone,
+        Zone::Stack,
+        "{{2}}{{R}} não cabe em duas manas"
+    );
+    assert_eq!(runner.state().players[0].life, 20);
+}
+
+/// O desconto é um efeito da habilidade já resolvida: continua valendo mesmo
+/// que Liara deixe o campo de batalha depois (CR 611.2a).
+#[test]
+fn liara_discount_outlives_liara_leaving() {
+    use engine::types::zones::Zone;
+    let (mut runner, lesson) = liara_board(true);
+    let liara = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].name == "Commander Liara Portyr")
+        .expect("Liara no campo");
+    let mut events = Vec::new();
+    engine::game::zones::move_to_zone(runner.state_mut(), liara, Zone::Graveyard, &mut events);
+    assert!(
+        begin_cast(&mut runner, lesson),
+        "o desconto sobrevive à saída de Liara"
+    );
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().players[0].life, 22);
 }
