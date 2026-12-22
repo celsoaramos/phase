@@ -1801,30 +1801,45 @@ enum PopulationWalkStep {
 }
 
 /// CR 603.2c + CR 707.2: "for each of them, create a token that's a copy of
-/// it" as the FIRST instruction of a trigger body (Kambal, Profiteering
-/// Mayor: "Whenever one or more tokens your opponents control enter, for each
-/// of them, …"). No earlier instruction declared targets, so "them" is the
-/// trigger's event batch, not chosen targets (Twinflame's distributor always
-/// follows a "choose any number of target …" clause). The copy source becomes
-/// the non-targeting `source_filter: TriggeringSource`, which the resolver
-/// reads as every object of the current trigger batch — one copy each.
+/// it" / "for each of them, conjure a duplicate of it" as the FIRST
+/// instruction of a trigger body (Kambal, Profiteering Mayor: "Whenever one
+/// or more tokens your opponents control enter, for each of them, …";
+/// Mythweaver Poq: "Whenever one or more nontoken lands you control enter,
+/// for each of them, conjure a duplicate of it onto the battlefield"). No
+/// earlier instruction declared targets, so "them" is the trigger's event
+/// batch, not chosen targets (Twinflame's distributor always follows a
+/// "choose any number of target …" clause). The copy source becomes the
+/// non-targeting `TriggeringSource` (for a token copy, also its
+/// `source_filter`), which the resolver reads as every object of the current
+/// trigger batch — one copy each.
 fn bind_trigger_batch_copy_distributor(clause: &mut ParsedEffectClause, ctx: &ParseContext) {
     if !ctx.in_trigger || !matches!(ctx.chain_prior_publishers, ChainPriorPublishers::Absent) {
         return;
     }
-    if let Effect::CopyTokenOf {
-        target,
-        source_filter: source_filter @ None,
-        ..
-    } = &mut clause.effect
-    {
-        if matches!(
+    match &mut clause.effect {
+        Effect::CopyTokenOf {
             target,
-            TargetFilter::ParentTarget | TargetFilter::TriggeringSource
-        ) {
-            *target = TargetFilter::TriggeringSource;
-            *source_filter = Some(TargetFilter::TriggeringSource);
+            source_filter: source_filter @ None,
+            ..
+        } => {
+            if matches!(
+                target,
+                TargetFilter::ParentTarget | TargetFilter::TriggeringSource
+            ) {
+                *target = TargetFilter::TriggeringSource;
+                *source_filter = Some(TargetFilter::TriggeringSource);
+            }
         }
+        Effect::Conjure { cards, .. } => {
+            for card in cards.iter_mut() {
+                if let ConjureSource::Duplicate { duplicate_of } = &mut card.source {
+                    if matches!(duplicate_of, TargetFilter::ParentTarget) {
+                        *duplicate_of = TargetFilter::TriggeringSource;
+                    }
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -5424,6 +5439,32 @@ fn try_parse_when_next_generic_event(tp: TextPair) -> Option<ParsedEffectClause>
         unless_pay: None,
         entry_onset: ContinuousEffectOnset::WhenFollowed,
     })
+}
+
+/// CR 701.19a + CR 614.1a: "(When|Whenever|If) it regenerates this way, <body>"
+/// (Matopi Golem, Skeleton Scavengers, Soldevi Sentry). The head is a
+/// back-reference to the regeneration shield printed earlier in the chain, so
+/// it adds no condition of its own: the body is parsed as an ordinary clause,
+/// and `assembly` (which sees the head in the clause fragment) makes it the
+/// shield's rider, run only when that shield regenerates the permanent.
+#[inline(never)]
+fn try_parse_regenerates_this_way_rider(
+    tp: TextPair,
+    ctx: &mut ParseContext,
+    damage_context: DamageTargetContext,
+) -> Option<ParsedEffectClause> {
+    let (rest, ()) =
+        crate::parser::oracle_nom::regeneration::parse_leading_regenerates_this_way_gate(tp.lower)
+            .ok()?;
+    let body = tp.original[tp.original.len() - rest.len()..].trim();
+    if body.is_empty() {
+        return None;
+    }
+    Some(parse_effect_clause_inner_with_damage_context(
+        body,
+        ctx,
+        damage_context,
+    ))
 }
 
 /// CR 603.12: Parse a reflexive delayed trigger — "When [you] <event> this way,
@@ -16168,8 +16209,7 @@ fn parse_effect_clause_inner_with_damage_context(
     // CR 614.1a + CR 614.12 + CR 707.2: Mystic Reflection-style resolving-spell
     // shield. Route before the generic clause dispatch so the leading "the next
     // time" subject is not treated as non-imperative text.
-    if let Some(effect) =
-        crate::parser::oracle_replacement::parse_oneshot_enter_as_copy_replacement(&lower)
+    if let Some(effect) = crate::parser::oracle_replacement::parse_oneshot_entry_replacement(&lower)
     {
         return parsed_clause(effect);
     }
@@ -16607,6 +16647,14 @@ fn parse_effect_clause_inner_with_damage_context(
 
     // CR 603.7b: "Whenever X this turn, Y" — multi-fire delayed trigger creation.
     if let Some(clause) = try_parse_whenever_this_turn(tp) {
+        return clause;
+    }
+
+    // CR 701.19a: "When it regenerates this way, <body>" rides the regeneration
+    // shield printed before it; the body is parsed here and chain assembly
+    // installs it on that shield. Checked before the generic reflexive arm,
+    // which has no trigger event for a regeneration.
+    if let Some(clause) = try_parse_regenerates_this_way_rider(tp, ctx, damage_context) {
         return clause;
     }
 

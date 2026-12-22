@@ -11357,6 +11357,16 @@ fn spell_object_matches_property(
                 .get(&spell_id)
                 .is_some_and(|obj| !obj.kickers_paid.is_empty())
         }),
+        // CR 121.1 + CR 601.2f: "spells cast from among cards you drew this
+        // turn" — the live spell carries the drawn mark of the card it was cast
+        // from, which follows it from the hand onto the stack.
+        FilterProp::CardActionThisTurn {
+            action: ThisTurnCardAction::Drawn,
+        } => context.is_some_and(|ctx| {
+            ctx.spell_object_id
+                .and_then(|id| ctx.state.objects.get(&id))
+                .is_some_and(|spell| spell.drawn_turn == Some(ctx.state.turn_number))
+        }),
         // CR 109.5 + CR 400.3: The spell's owner identifies whose hand it
         // came from, relative to the controller of the static ability's source.
         FilterProp::Owned { controller } => context.is_some_and(|ctx| {
@@ -14107,6 +14117,7 @@ fn matches_filter_prop(
             let turn = match action {
                 ThisTurnCardAction::Milled => obj.milled_turn,
                 ThisTurnCardAction::Discarded => obj.discarded_turn,
+                ThisTurnCardAction::Drawn => obj.drawn_turn,
             };
             turn == Some(state.turn_number)
         }

@@ -17394,3 +17394,854 @@ fn grothama_each_player_draws_the_damage_their_sources_dealt() {
 fn grothama_draws_nothing_without_damage() {
     assert_eq!(grothama(false), (0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Mythweaver Poq — "Whenever one or more nontoken lands you control enter, for
+// each of them, conjure a duplicate of it onto the battlefield. This ability
+// triggers only once each turn."
+// ---------------------------------------------------------------------------
+
+const MYTHWEAVER_POQ: &str = "Whenever one or more nontoken lands you control enter, for each of them, conjure a duplicate of it onto the battlefield. This ability triggers only once each turn.";
+
+/// P0 controla Poq; uma feitiçaria devolve dois terrenos do cemitério ao campo
+/// (um lote) e, se `play_after`, P0 ainda joga um terceiro terreno da mão no
+/// mesmo turno. Devolve quantos objetos chamados "Ermo A", "Ermo B" e
+/// "Ermo C" P0 tem no campo.
+fn mythweaver_poq(play_after: bool) -> (usize, usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Mythweaver Poq", 3, 3, MYTHWEAVER_POQ);
+    s.add_land_to_graveyard(P0, "Ermo A");
+    s.add_land_to_graveyard(P0, "Ermo B");
+    let third = s.add_land_to_hand(P0, "Ermo C").id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Retorno",
+            false,
+            "Return all land cards from your graveyard to the battlefield.",
+        )
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    s.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = s.build();
+    runner.cast(spell).resolve();
+    runner.advance_until_stack_empty();
+    if play_after {
+        let card_id = runner.state().objects[&third].card_id;
+        runner
+            .act(GameAction::PlayLand {
+                object_id: third,
+                card_id,
+            })
+            .expect("joga o terreno");
+        runner.advance_until_stack_empty();
+    }
+    let st = runner.state();
+    let count = |name: &str| {
+        st.battlefield
+            .iter()
+            .filter(|id| {
+                let o = &st.objects[*id];
+                o.name == name && o.controller == P0
+            })
+            .count()
+    };
+    (count("Ermo A"), count("Ermo B"), count("Ermo C"))
+}
+
+/// CR 603.2c + CR 707.2: os dois terrenos do lote ganham uma duplicata cada.
+#[test]
+fn mythweaver_poq_duplicates_each_land_of_the_batch() {
+    assert_eq!(mythweaver_poq(false), (2, 2, 0));
+}
+
+/// Controle: o terreno jogado depois, no mesmo turno, não é duplicado
+/// ("triggers only once each turn"), e as duplicatas conjuradas não disparam
+/// de novo.
+#[test]
+fn mythweaver_poq_triggers_only_once_each_turn() {
+    assert_eq!(mythweaver_poq(true), (2, 2, 1));
+}
+
+// ---------------------------------------------------------------------------
+// Fortune, Loyal Steed — "Whenever Fortune attacks while saddled, at end of
+// combat, exile it and up to one creature that saddled it this turn, then
+// return those cards to the battlefield under their owner's control."
+// ---------------------------------------------------------------------------
+
+const FORTUNE_LOYAL_STEED_CEL: &str = "Whenever Fortune attacks while saddled, at end of combat, exile it and up to one creature that saddled it this turn, then return those cards to the battlefield under their owner's control.\nSaddle 1";
+
+/// P0 sela Fortune com "Montador" e ataca; no fim do combate escolhe o
+/// montador (`pick_rider`) ou nenhum. Devolve, para Fortune e o montador,
+/// (zona do objeto com esse nome no campo de P0, se houver; quantos estão no
+/// exílio).
+fn fortune_loyal_steed(pick_rider: bool) -> (bool, bool, usize) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let fortune = s
+        .add_creature_from_oracle(P0, "Fortune, Loyal Steed", 2, 4, FORTUNE_LOYAL_STEED_CEL)
+        .with_subtypes(vec!["Beast", "Mount"])
+        .id();
+    let rider = s.add_creature(P0, "Montador", 1, 1).id();
+    let mut runner = s.build();
+    for id in [fortune, rider] {
+        let turn = runner.state().turn_number;
+        let object = runner.state_mut().objects.get_mut(&id).unwrap();
+        object.summoning_sick = false;
+        object.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner
+        .act(GameAction::SaddleMount {
+            mount_id: fortune,
+            creature_ids: vec![],
+        })
+        .expect("sela");
+    runner
+        .act(GameAction::SaddleMount {
+            mount_id: fortune,
+            creature_ids: vec![rider],
+        })
+        .expect("paga a sela");
+    runner.advance_until_stack_empty();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(fortune, AttackTarget::Player(P1))])
+        .expect("ataca");
+    let _ = runner.combat_damage();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                let pick: Vec<ObjectId> = if pick_rider {
+                    cards.into_iter().filter(|id| *id == rider).collect()
+                } else {
+                    Vec::new()
+                };
+                runner
+                    .act(GameAction::SelectCards { cards: pick })
+                    .expect("escolhe");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("aceita");
+            }
+            WaitingFor::Priority { .. }
+                if runner.state().stack.is_empty()
+                    && runner.state().phase == Phase::PostCombatMain =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("Fortune: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    let on_battlefield = |name: &str| {
+        st.battlefield
+            .iter()
+            .any(|id| st.objects[id].name == name && st.objects[id].controller == P0)
+    };
+    let exiled = st
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Exile)
+        .count();
+    (
+        on_battlefield("Fortune, Loyal Steed"),
+        on_battlefield("Montador"),
+        exiled,
+    )
+}
+
+/// CR 603.7a + CR 610.3: Fortune e o montador escolhido saem para o exílio no
+/// fim do combate e voltam ao campo; nada fica no exílio.
+#[test]
+fn fortune_blinks_itself_and_its_rider_at_end_of_combat() {
+    assert_eq!(fortune_loyal_steed(true), (true, true, 0));
+}
+
+/// Controle: sem montador escolhido, só Fortune pisca, e o montador nunca saiu.
+#[test]
+fn fortune_blinks_alone_without_a_chosen_rider() {
+    assert_eq!(fortune_loyal_steed(false), (true, true, 0));
+}
+
+const RED_TERROR_CEL: &str = "Advanced Species — Whenever a red source you control deals damage to one or more permanents and/or players, put a +1/+1 counter on The Red Terror.";
+
+/// The Red Terror's +1/+1 counters after `spell_color` "Brasas" deals 1
+/// damage to each creature and each opponent (one source, many recipients),
+/// then two red creatures deal combat damage to the opponent (two sources).
+/// Returns (counters after the spell, counters after combat).
+fn the_red_terror(spell_color: engine::types::mana::ManaColor) -> (u32, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::mana::ManaColor;
+    use engine::types::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let terror = s
+        .add_creature_from_oracle(P0, "The Red Terror", 4, 3, RED_TERROR_CEL)
+        .with_color(vec![ManaColor::Red])
+        .id();
+    let goblins: Vec<ObjectId> = ["Goblin A", "Goblin B"]
+        .into_iter()
+        .map(|name| {
+            s.add_creature(P0, name, 2, 2)
+                .with_color(vec![ManaColor::Red])
+                .id()
+        })
+        .collect();
+    s.add_creature(P1, "Urso", 3, 3);
+    s.add_creature(P1, "Lobo", 3, 3);
+    let spell = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Brasas",
+            false,
+            "Brasas deals 1 damage to each creature and each opponent.",
+        )
+        .with_mana_cost(ManaCost::zero())
+        .with_color(vec![spell_color])
+        .id();
+    let mut runner = s.build();
+    let counters = |runner: &GameRunner| {
+        runner.state().objects[&terror]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0)
+    };
+    assert!(try_cast(&mut runner, spell), "conjura Brasas");
+    resolve_stack(&mut runner);
+    let after_spell = counters(&runner);
+    for id in &goblins {
+        let turn = runner.state().turn_number;
+        let object = runner.state_mut().objects.get_mut(id).unwrap();
+        object.summoning_sick = false;
+        object.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(
+            &goblins
+                .iter()
+                .map(|id| (*id, AttackTarget::Player(P1)))
+                .collect::<Vec<_>>(),
+        )
+        .expect("ataca");
+    for _ in 0..10 {
+        match runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    let _ = runner.combat_damage();
+    resolve_stack(&mut runner);
+    (after_spell, counters(&runner))
+}
+
+/// CR 120.4b + CR 603.2c: one red source dealing damage to many permanents and
+/// a player is one occurrence; two red attackers are two.
+#[test]
+fn the_red_terror_counts_each_red_source_once_per_damage_event() {
+    assert_eq!(the_red_terror(engine::types::mana::ManaColor::Red), (1, 3));
+}
+
+/// Control: a green spell's damage is not a red source's.
+#[test]
+fn the_red_terror_ignores_a_source_that_is_not_red() {
+    assert_eq!(
+        the_red_terror(engine::types::mana::ManaColor::Green),
+        (0, 2)
+    );
+}
+
+const MATOC_LAVAMANCER_CEL: &str = "Whenever a source you control deals damage, if at least one permanent or player was dealt exactly 2 of that damage, exile the top card of your library. You may play it until the end of your next turn.";
+
+/// Cards P0 has in exile after a zero-cost sorcery with `effect` resolves
+/// under Matoc, Lavamancer, which has `library` cards below it.
+fn matoc_exiles_after(effect: &str) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Matoc, Lavamancer", 3, 3, MATOC_LAVAMANCER_CEL);
+    s.add_creature(P1, "Urso", 2, 2);
+    s.add_creature(P1, "Gigante", 5, 5);
+    for index in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Grimório {index}"));
+    }
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Brasas", false, effect)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Brasas");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    st.objects
+        .values()
+        .filter(|o| o.zone == Zone::Exile && o.owner == P0)
+        .count()
+}
+
+/// CR 603.4 + CR 120.4b: one source dealing exactly 2 to several recipients
+/// triggers once; a share of 3 alongside a share of 2 still meets "at least
+/// one".
+#[test]
+fn matoc_triggers_once_when_a_share_of_the_damage_is_exactly_two() {
+    assert_eq!(
+        matoc_exiles_after(
+            "Brasas deals 2 damage to each creature your opponents control and each opponent."
+        ),
+        1
+    );
+}
+
+/// CR 603.4: no recipient was dealt exactly 2, so the trigger never fires.
+#[test]
+fn matoc_ignores_damage_that_is_never_exactly_two() {
+    assert_eq!(
+        matoc_exiles_after(
+            "Brasas deals 3 damage to each creature your opponents control and each opponent."
+        ),
+        0
+    );
+}
+
+const STORYWEAVE_CEL: &str = "Choose one —\n• Put two +1/+1 counters on target creature you control.\n• Put two lore counters on target Saga you control. The next time one or more enchantment creatures you control enter this turn, each enters with two additional +1/+1 counters on it.";
+
+/// Casts `spell` choosing mode `mode` and resolves it, aiming any target at
+/// `target`.
+fn cast_mode_and_resolve(runner: &mut GameRunner, spell: ObjectId, mode: usize, target: ObjectId) {
+    assert!(try_cast(runner, spell), "conjura");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::ModeChoice { .. } => GameAction::SelectModes {
+                indices: vec![mode],
+            },
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![engine::types::ability::TargetRef::Object(target)],
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+}
+
+/// +1/+1 counters on each enchantment creature token P0 controls, after
+/// Storyweave (mode `mode`) and then `first` and `second` token spells.
+fn storyweave(mode: usize, first: &str, second: &str) -> Vec<(String, u32)> {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let saga = s
+        .add_enchantment_from_oracle(
+            P0,
+            "Saga Velha",
+            "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI, II, III — You gain 1 life.",
+        )
+        .with_subtypes(vec!["Saga"])
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let storyweave = s
+        .add_spell_to_hand_from_oracle(P0, "Storyweave", true, STORYWEAVE_CEL)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let spells: Vec<ObjectId> = [first, second]
+        .into_iter()
+        .enumerate()
+        .map(|(index, text)| {
+            s.add_spell_to_hand_from_oracle(P0, &format!("Fichas {index}"), false, text)
+                .with_mana_cost(ManaCost::zero())
+                .id()
+        })
+        .collect();
+    let mut runner = s.build();
+    let target = if mode == 1 { saga } else { bear };
+    cast_mode_and_resolve(&mut runner, storyweave, mode, target);
+    for spell in spells {
+        assert!(try_cast(&mut runner, spell), "conjura as fichas");
+        resolve_stack(&mut runner);
+    }
+    let st = runner.state();
+    let mut out: Vec<(String, u32)> = st
+        .battlefield
+        .iter()
+        .map(|id| &st.objects[id])
+        .filter(|o| o.controller == P0 && o.id != bear && o.id != saga)
+        .map(|o| {
+            (
+                o.name.clone(),
+                o.counters
+                    .get(&engine::types::counter::CounterType::Plus1Plus1)
+                    .copied()
+                    .unwrap_or(0),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+const TWO_SPIRITS: &str = "Create two 1/1 white Spirit enchantment creature tokens.";
+const ONE_GLIMMER: &str = "Create a 1/1 white Glimmer enchantment creature token.";
+const ONE_SOLDIER: &str = "Create a 1/1 white Soldier creature token.";
+
+/// CR 614.1c + CR 614.12: both enchantment creatures of the next entry get two
+/// +1/+1 counters; the shield is then spent, so a later one gets none.
+#[test]
+fn storyweave_counters_every_enchantment_creature_of_the_next_entry_only() {
+    assert_eq!(
+        storyweave(1, TWO_SPIRITS, ONE_GLIMMER),
+        vec![
+            ("Glimmer".to_string(), 0),
+            ("Spirit".to_string(), 2),
+            ("Spirit".to_string(), 2),
+        ]
+    );
+}
+
+/// CR 614.12: a creature that is not an enchantment neither gets counters nor
+/// spends the shield.
+#[test]
+fn storyweave_waits_past_a_creature_that_is_not_an_enchantment() {
+    assert_eq!(
+        storyweave(1, ONE_SOLDIER, ONE_GLIMMER),
+        vec![("Glimmer".to_string(), 2), ("Soldier".to_string(), 0),]
+    );
+}
+
+/// Control: the first mode installs no shield.
+#[test]
+fn storyweave_first_mode_installs_no_entry_shield() {
+    assert_eq!(
+        storyweave(0, TWO_SPIRITS, ONE_GLIMMER),
+        vec![
+            ("Glimmer".to_string(), 0),
+            ("Spirit".to_string(), 0),
+            ("Spirit".to_string(), 0),
+        ]
+    );
+}
+
+const CAPTAIN_EBERHART_CEL: &str = "Double strike\nSpells cast from among cards you drew this turn cost {1} less to cast.\nSpells cast from among cards your opponents drew this turn cost {1} more to cast.";
+
+/// On `caster`'s turn, under P0's Captain Eberhart, `caster` draws a {2}
+/// instant with a free "Draw a card." and then tries to cast `which` (the
+/// drawn instant, or an identical one that was already in hand) with `mana`
+/// red mana. Returns whether the spell made it onto the stack.
+fn eberhart_cast(caster: PlayerId, cast_drawn: bool, mana: usize) -> bool {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Captain Eberhart", 1, 2, CAPTAIN_EBERHART_CEL);
+    let drawn = s
+        .add_spell_to_library_top(caster, "Faísca", true)
+        .with_mana_cost(ManaCost::generic(2))
+        .from_oracle_text("You gain 1 life.")
+        .id();
+    let kept = s
+        .add_spell_to_hand_from_oracle(caster, "Faísca Velha", true, "You gain 1 life.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let draw = s
+        .add_spell_to_hand_from_oracle(caster, "Leitura", false, "Draw a card.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = caster;
+        st.priority_player = caster;
+        st.waiting_for = WaitingFor::Priority { player: caster };
+    }
+    assert!(try_cast(&mut runner, draw), "conjura Leitura");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&drawn].zone, Zone::Hand, "comprou");
+    give_mana(&mut runner, caster.0 as usize, &vec![ManaType::Red; mana]);
+    let spell = if cast_drawn { drawn } else { kept };
+    let _ = try_cast(&mut runner, spell);
+    runner.state().stack.iter().any(|entry| entry.id == spell)
+}
+
+/// CR 601.2f + CR 121.1: a card you drew this turn costs {1} less; one that
+/// was already in your hand does not.
+#[test]
+fn captain_eberhart_discounts_only_spells_from_cards_you_drew() {
+    assert!(eberhart_cast(P0, true, 1));
+    assert!(!eberhart_cast(P0, false, 1));
+    assert!(eberhart_cast(P0, false, 2));
+}
+
+/// CR 601.2f + CR 121.1: a card an opponent drew this turn costs {1} more for
+/// them; one already in their hand keeps its cost.
+#[test]
+fn captain_eberhart_taxes_spells_from_cards_opponents_drew() {
+    assert!(!eberhart_cast(P1, true, 2));
+    assert!(eberhart_cast(P1, true, 3));
+    assert!(eberhart_cast(P1, false, 2));
+}
+
+const DEBT_OF_LOYALTY_CEL: &str =
+    "Regenerate target creature. You gain control of that creature if it regenerates this way.";
+
+/// P0 casts Debt of Loyalty on P1's bear, then (when `destroy`) P0 casts
+/// "Destroy target creature." on it. Returns the bear's controller, zone and
+/// whether it is tapped.
+fn debt_of_loyalty(destroy: bool) -> (PlayerId, Zone, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let debt = s
+        .add_spell_to_hand_from_oracle(P0, "Debt of Loyalty", true, DEBT_OF_LOYALTY_CEL)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let kill = s
+        .add_spell_to_hand_from_oracle(P0, "Terror", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    cast_mode_and_resolve(&mut runner, debt, 0, bear);
+    assert_eq!(runner.state().objects[&bear].controller, P1, "ainda de P1");
+    if destroy {
+        cast_mode_and_resolve(&mut runner, kill, 0, bear);
+    }
+    let bear = &runner.state().objects[&bear];
+    (bear.controller, bear.zone, bear.tapped)
+}
+
+/// CR 701.19a + CR 614.1a: the creature regenerates (stays, tapped) and the
+/// caster gains control of it as part of that regeneration.
+#[test]
+fn debt_of_loyalty_takes_the_creature_it_regenerates() {
+    assert_eq!(debt_of_loyalty(true), (P0, Zone::Battlefield, true));
+}
+
+/// Control: a shield that never regenerates changes no control.
+#[test]
+fn debt_of_loyalty_without_a_regeneration_changes_nothing() {
+    assert_eq!(debt_of_loyalty(false), (P1, Zone::Battlefield, false));
+}
+
+const MATOPI_GOLEM_CEL: &str =
+    "{1}: Regenerate this creature. When it regenerates this way, put a -1/-1 counter on it.";
+
+/// P0 activates Matopi Golem's regeneration `shields` times, then casts
+/// "Destroy target creature." on it `kills` times. Returns its zone and its
+/// -1/-1 counters.
+fn matopi_golem(shields: usize, kills: usize) -> (Zone, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let golem = s
+        .add_creature_from_oracle(P0, "Matopi Golem", 3, 3, MATOPI_GOLEM_CEL)
+        .id();
+    let kills: Vec<ObjectId> = (0..kills)
+        .map(|index| {
+            s.add_spell_to_hand_from_oracle(
+                P0,
+                &format!("Terror {index}"),
+                true,
+                "Destroy target creature.",
+            )
+            .with_mana_cost(ManaCost::zero())
+            .id()
+        })
+        .collect();
+    let mut runner = s.build();
+    for _ in 0..shields {
+        give_mana(&mut runner, 0, &[ManaType::Colorless]);
+        runner.activate(golem, 0).resolve();
+        resolve_stack(&mut runner);
+    }
+    assert!(
+        runner.state().objects[&golem]
+            .counters
+            .get(&engine::types::counter::CounterType::Minus1Minus1)
+            .is_none(),
+        "o escudo sozinho não põe marcador"
+    );
+    for kill in kills {
+        cast_mode_and_resolve(&mut runner, kill, 0, golem);
+    }
+    let golem = &runner.state().objects[&golem];
+    (
+        golem.zone,
+        golem
+            .counters
+            .get(&engine::types::counter::CounterType::Minus1Minus1)
+            .copied()
+            .unwrap_or(0),
+    )
+}
+
+/// CR 701.19a: each regeneration this way puts one -1/-1 counter on the Golem.
+#[test]
+fn matopi_golem_gets_a_counter_each_time_it_regenerates() {
+    assert_eq!(matopi_golem(2, 2), (Zone::Battlefield, 2));
+}
+
+/// Control: without a shield the Golem is destroyed and gets no counter.
+#[test]
+fn matopi_golem_without_a_shield_just_dies() {
+    assert_eq!(matopi_golem(0, 1).0, Zone::Graveyard);
+}
+
+/// CR 704.5g + CR 701.19a: lethal damage destroys the Golem as a state-based
+/// action; the shield regenerates it and the rider still adds its counter.
+#[test]
+fn matopi_golem_regenerating_from_lethal_damage_gets_its_counter() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let golem = s
+        .add_creature_from_oracle(P0, "Matopi Golem", 3, 3, MATOPI_GOLEM_CEL)
+        .id();
+    let burn = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Brasas",
+            true,
+            "Brasas deals 3 damage to target creature.",
+        )
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless]);
+    runner.activate(golem, 0).resolve();
+    resolve_stack(&mut runner);
+    cast_mode_and_resolve(&mut runner, burn, 0, golem);
+    let golem = &runner.state().objects[&golem];
+    assert_eq!(golem.zone, Zone::Battlefield);
+    assert_eq!(golem.damage_marked, 0);
+    assert_eq!(
+        golem
+            .counters
+            .get(&engine::types::counter::CounterType::Minus1Minus1)
+            .copied(),
+        Some(1)
+    );
+}
+
+const SOLDEVI_SENTRY_CEL: &str = "{1}: Choose target opponent. Regenerate this creature. When it regenerates this way, that player may draw a card.";
+
+/// P0 activates Soldevi Sentry choosing P1, then (when `kill`) destroys it;
+/// P1 accepts the draw. Returns the Sentry's zone and P1's hand size gain.
+fn soldevi_sentry(kill: bool) -> (Zone, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sentry = s
+        .add_creature_from_oracle(P0, "Soldevi Sentry", 1, 1, SOLDEVI_SENTRY_CEL)
+        .id();
+    s.add_card_to_library_top(P1, "Livro");
+    let terror = s
+        .add_spell_to_hand_from_oracle(P0, "Terror", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    let hand_before = runner.state().players[P1.0 as usize].hand.len();
+    give_mana(&mut runner, 0, &[ManaType::Colorless]);
+    runner.activate(sentry, 0).target_player(P1).resolve();
+    resolve_stack(&mut runner);
+    if kill {
+        assert!(try_cast(&mut runner, terror), "conjura Terror");
+        for _ in 0..60 {
+            let action = match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                    targets: vec![engine::types::ability::TargetRef::Object(sentry)],
+                },
+                WaitingFor::OptionalEffectChoice { .. } => {
+                    GameAction::DecideOptionalEffect { accept: true }
+                }
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                other => panic!("inesperado: {other:?}"),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    let st = runner.state();
+    (
+        st.objects[&sentry].zone,
+        st.players[P1.0 as usize].hand.len() - hand_before,
+    )
+}
+
+/// CR 701.19a: when the Sentry regenerates, the chosen opponent may draw.
+#[test]
+fn soldevi_sentry_lets_the_chosen_opponent_draw_when_it_regenerates() {
+    assert_eq!(soldevi_sentry(true), (Zone::Battlefield, 1));
+}
+
+/// Control: the activation alone draws nothing.
+#[test]
+fn soldevi_sentry_shield_alone_draws_nothing() {
+    assert_eq!(soldevi_sentry(false), (Zone::Battlefield, 0));
+}
+
+const SINDBAD_CEL: &str = "{T}: Draw a card and reveal it. If it isn't a land card, discard it.";
+
+/// Sindbad: "{T}: Draw a card and reveal it. If it isn't a land card, discard
+/// it." The revealed card is the one drawn (CR 701.20a + CR 608.2c), not the
+/// new top of the library. Returns (zone of the drawn card, zone of the card
+/// under it).
+fn sindbad(top_is_land: bool) -> (Zone, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sindbad = s
+        .add_creature_from_oracle(P0, "Sindbad", 1, 1, SINDBAD_CEL)
+        .id();
+    // Library top first: the drawn card, then a card of the other kind.
+    let (first, second) = if top_is_land {
+        let second = s.add_card_to_library_top(P0, "Livro");
+        let first = s.add_land_to_library_top(P0, "Ilha").id();
+        (first, second)
+    } else {
+        let second = s.add_land_to_library_top(P0, "Ilha").id();
+        let first = s.add_card_to_library_top(P0, "Livro");
+        (first, second)
+    };
+    let mut runner = s.build();
+    runner.activate(sindbad, 0).resolve();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (st.objects[&first].zone, st.objects[&second].zone)
+}
+
+/// CR 701.20a: a drawn nonland card is revealed and discarded; the land under
+/// it stays in the library.
+#[test]
+fn sindbad_discards_the_drawn_nonland_card() {
+    assert_eq!(sindbad(false), (Zone::Graveyard, Zone::Library));
+}
+
+/// Control: a drawn land is kept, even with a nonland card under it.
+#[test]
+fn sindbad_keeps_the_drawn_land() {
+    assert_eq!(sindbad(true), (Zone::Hand, Zone::Library));
+}
+
+const JACE_MIRROR_MAGE_CEL: &str = "Kicker {2}\nWhen Jace enters, if Jace was kicked, create a token that's a copy of Jace, except it's not legendary and its starting loyalty is 1.\n[+1]: Scry 2.\n[0]: Draw a card and reveal it. Remove a number of loyalty counters equal to that card's mana value from Jace.";
+
+/// Jace, Mirror Mage [0]: "Draw a card and reveal it. Remove a number of
+/// loyalty counters equal to that card's mana value from Jace." The drawn card
+/// is revealed and its mana value comes off Jace (CR 701.20a + CR 122.1); the
+/// card under it does not count. Returns (Jace's loyalty, zone of the drawn
+/// card).
+fn jace_mirror_mage_zero(drawn_mana_value: u32) -> (u32, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let jace = s
+        .add_planeswalker_from_oracle(P0, "Jace, Mirror Mage", "Jace", 5, JACE_MIRROR_MAGE_CEL)
+        .id();
+    // The card under the drawn one has mana value 4.
+    s.add_spell_to_library_top(P0, "Funda", true)
+        .with_mana_cost(ManaCost::generic(4));
+    let drawn = s
+        .add_spell_to_library_top(P0, "Topo", true)
+        .with_mana_cost(ManaCost::generic(drawn_mana_value))
+        .id();
+    let mut runner = s.build();
+    let zero = runner.state().objects[&jace]
+        .abilities
+        .iter()
+        .position(|ability| format!("{:?}", ability.effect).contains("Draw"))
+        .expect("[0] ability");
+    runner.activate(jace, zero).resolve();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let loyalty = st.objects[&jace]
+        .counters
+        .get(&engine::types::counter::CounterType::Loyalty)
+        .copied()
+        .unwrap_or(0);
+    (loyalty, st.objects[&drawn].zone)
+}
+
+/// CR 122.1: drawing a 2-drop takes two loyalty off Jace.
+#[test]
+fn jace_mirror_mage_loses_the_drawn_cards_mana_value() {
+    assert_eq!(jace_mirror_mage_zero(2), (3, Zone::Hand));
+}
+
+/// Control: a 0-drop takes nothing off, even with a 4-drop under it.
+#[test]
+fn jace_mirror_mage_drawing_a_zero_drop_keeps_its_loyalty() {
+    assert_eq!(jace_mirror_mage_zero(0), (5, Zone::Hand));
+}
+
+// ---------------------------------------------------------------------------
+// Jumbo Imp — "At the beginning of your end step, roll a six-sided die and
+// remove a number of +1/+1 counters from this creature equal to the result."
+// ---------------------------------------------------------------------------
+
+const JUMBO_IMP_END_STEP: &str = "Flying\nAt the beginning of your end step, roll a six-sided die and remove a number of +1/+1 counters from this creature equal to the result.";
+
+/// Jumbo Imp (base 1/1, para sobreviver sem marcadores) com `counters`
+/// marcadores +1/+1 chega à etapa final de P0.
+/// Devolve (resultado do dado, marcadores depois).
+fn jumbo_imp_end_step(counters: u32) -> (u8, u32) {
+    use engine::types::counter::CounterType;
+    use engine::types::events::GameEvent;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PostCombatMain);
+    let imp = s
+        .add_creature_from_oracle(P0, "Jumbo Imp", 1, 1, JUMBO_IMP_END_STEP)
+        .id();
+    s.with_counter(imp, CounterType::Plus1Plus1, counters);
+    let mut runner = s.build();
+    let mut events = runner.advance_to_phase_collecting_events(Phase::End);
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                events.extend(runner.act(GameAction::PassPriority).expect("passa").events);
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let rolled = events
+        .iter()
+        .find_map(|event| match event {
+            GameEvent::DieRolled {
+                result: Some(r), ..
+            } => Some(*r),
+            _ => None,
+        })
+        .expect("o dado foi rolado");
+    let left = runner.state().objects[&imp]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (rolled, left)
+}
+
+/// CR 706.2: o resultado do dado é quantos marcadores +1/+1 saem.
+#[test]
+fn jumbo_imp_end_step_removes_counters_equal_to_the_roll() {
+    let (rolled, left) = jumbo_imp_end_step(10);
+    assert!((1..=6).contains(&rolled));
+    assert_eq!(left, 10 - u32::from(rolled));
+}
+
+/// Controle: com dois marcadores, um resultado maior tira só os dois.
+#[test]
+fn jumbo_imp_end_step_removes_at_most_what_it_has() {
+    let (rolled, left) = jumbo_imp_end_step(2);
+    assert_eq!(left, 2u32.saturating_sub(u32::from(rolled)));
+}

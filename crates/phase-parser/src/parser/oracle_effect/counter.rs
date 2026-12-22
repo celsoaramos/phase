@@ -1171,6 +1171,10 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
         });
     }
 
+    if let Some(effect) = try_parse_remove_a_number_of_counters(after_remove, ctx) {
+        return Some(effect);
+    }
+
     // CR 122.1: "remove all" uses sentinel count -1, resolved to actual count at runtime.
     // Also handle "up to N" prefix (player may remove fewer).
     // CR 615.5 + CR 608.2h: "that many" / "that much" binds the prevented-damage
@@ -1364,6 +1368,53 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
         // the caller's fall-through rather than a guessed scope.
         RemovalSource::Mass | RemovalSource::Unclassified | RemovalSource::Chosen => None,
     }
+}
+
+/// CR 122.1 + CR 107.1b: "remove a number of <kind> counters … equal to <qty>"
+/// — the count is a dynamic quantity whose "equal to" clause comes either
+/// before the recipient ("remove a number of loyalty counters equal to that
+/// card's mana value from ~" — Jace, Mirror Mage) or after it ("remove a number
+/// of +1/+1 counters from ~ equal to the result" — Jumbo Imp). Only one chosen
+/// or context-bound recipient is read; a population declines.
+fn try_parse_remove_a_number_of_counters(
+    after_remove: &str,
+    ctx: &mut ParseContext,
+) -> Option<Effect> {
+    let rest = try_strip_a_number_of(after_remove)?;
+    let (rest, counter_type) = nom_primitives::parse_counter_type_typed(rest).ok()?;
+    let (rest, _) = (
+        space1::<_, OracleError<'_>>,
+        alt((tag("counters"), tag("counter"))),
+        space1,
+    )
+        .parse(rest)
+        .ok()?;
+    let (count, target_text) = if let Ok((after_qty, count)) = parse_counter_equal_to(rest) {
+        let (target_text, _) = preceded(space1::<_, OracleError<'_>>, tag("from "))
+            .parse(after_qty)
+            .ok()?;
+        (count, target_text)
+    } else {
+        let (after_from, _) = tag::<_, _, OracleError<'_>>("from ").parse(rest).ok()?;
+        let (_, (target_text, _)) = nom_primitives::split_once_on(after_from, " equal to ").ok()?;
+        // The quantity clause starts after the space that ends the recipient.
+        let (tail, count) = parse_counter_equal_to(&after_from[target_text.len() + 1..]).ok()?;
+        all_consuming(opt(tag::<_, _, OracleError<'_>>(".")))
+            .parse(tail.trim())
+            .ok()?;
+        (count, target_text)
+    };
+    let target_text = target_text.trim().trim_end_matches('.');
+    if classify_removal_source(target_text) == RemovalSource::Mass {
+        return None;
+    }
+    let target = resolve_remove_counter_from_target(target_text, ctx);
+    Some(Effect::RemoveCounter {
+        counter_type: Some(counter_type),
+        count,
+        target,
+        scope: EffectScope::Single,
+    })
 }
 
 /// How a remove-counter "from <recipient>" phrase names its recipient.

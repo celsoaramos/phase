@@ -2952,8 +2952,8 @@ fn a_refused_drain_keeps_the_released_entry_beside_the_dies_context() {
 /// (`cant_rider_without_zone_change_antecedent`, CR 608.2c): its generic guard
 /// reads the zone-change ledger, which a counter removal never writes, so it
 /// stays a gap until the guard is repaired. Jumbo Imp's end-step line ("remove
-/// a number of +1/+1 counters … equal to the result") is a separate,
-/// pre-existing `unparsed_quantity` gap.
+/// a number of +1/+1 counters … equal to the result") now reads the roll as
+/// its count, so the card carries no gap.
 #[test]
 fn as_enters_roll_faces_carry_no_enters_with_gap() {
     for (name, oracle, keyword_names, expected_gaps) in [
@@ -2965,12 +2965,7 @@ fn as_enters_roll_faces_carry_no_enters_with_gap() {
         ),
         ("Hydradoodle", HYDRADOODLE, vec!["Reach", "Trample"], vec![]),
         ("Hammer Jammer", HAMMER_JAMMER, vec![], vec![]),
-        (
-            "Jumbo Imp",
-            JUMBO_IMP,
-            vec!["Flying"],
-            vec!["Effect:unparsed_quantity"],
-        ),
+        ("Jumbo Imp", JUMBO_IMP, vec!["Flying"], vec![]),
         (
             "Temp of the Damned",
             TEMP_OF_THE_DAMNED,

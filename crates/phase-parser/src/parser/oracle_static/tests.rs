@@ -47931,6 +47931,59 @@ fn self_subtype_change_replaces_creature_subtypes_unless_retained() {
     assert!(retaining.is_none_or(|def| !wipes(&def)));
 }
 
+/// CR 601.2f + CR 121.1: "spells cast from among cards <who> drew this turn"
+/// lowers to a drawn-and-owned spell filter for any caster (Captain Eberhart);
+/// a drawer the grammar does not read declines.
+#[test]
+fn drawn_cards_spell_cost_modifier_reads_the_drawer() {
+    use crate::types::ability::ThisTurnCardAction;
+    for (line, drawer, mode) in [
+        (
+            "Spells cast from among cards you drew this turn cost {1} less to cast.",
+            ControllerRef::You,
+            CostModifyMode::Reduce,
+        ),
+        (
+            "Spells cast from among cards your opponents drew this turn cost {2} more to cast.",
+            ControllerRef::Opponent,
+            CostModifyMode::Raise,
+        ),
+    ] {
+        let def = parse_static_line(line).expect("static parses");
+        let StaticMode::ModifyCost {
+            mode: parsed_mode,
+            spell_filter: Some(TargetFilter::Typed(filter)),
+            ..
+        } = &def.mode
+        else {
+            panic!("expected a filtered ModifyCost, got {:?}", def.mode);
+        };
+        assert_eq!(*parsed_mode, mode);
+        assert_eq!(
+            filter.properties,
+            vec![
+                FilterProp::CardActionThisTurn {
+                    action: ThisTurnCardAction::Drawn,
+                },
+                FilterProp::Owned { controller: drawer },
+            ]
+        );
+        assert_eq!(def.affected, Some(TargetFilter::Typed(TypedFilter::card())));
+    }
+    let declined = parse_static_line(
+        "Spells cast from among cards that player drew this turn cost {1} less to cast.",
+    );
+    assert!(!matches!(
+        declined.map(|def| def.mode),
+        Some(StaticMode::ModifyCost {
+            spell_filter: Some(TargetFilter::Typed(TypedFilter { ref properties, .. })),
+            ..
+        }) if properties.contains(&FilterProp::CardActionThisTurn {
+            action: ThisTurnCardAction::Drawn,
+        })
+    ));
+}
+
 /// CR 508.1d: the player-level attack requirement — "each opponent" is the
 /// affected player population; the optional defender phrase narrows which
 /// attacks obey it.

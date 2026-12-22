@@ -2517,6 +2517,12 @@ pub(super) fn resolve_with_arrivals(
             .iter()
             .any(|zone| !zone.is_public())
             .then_some(scan_zones.clone());
+        // CR 608.2c: a later slot of a list instruction ("exile it and up to
+        // one creature …") adds its chosen members to the set the earlier
+        // slots published; any other prompt starts its own.
+        state.list_slot_choice_joins_chain_set = ability.instruction_join
+            == Some(crate::types::ability::InstructionJoin::ListSlot)
+            && state.chain_tracked_set_id.is_some();
         state.waiting_for = WaitingFor::EffectZoneChoice {
             player: filter_controller,
             cards: eligible,
