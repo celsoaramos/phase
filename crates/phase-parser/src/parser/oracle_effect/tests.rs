@@ -124547,3 +124547,39 @@ fn strip_each_player_subject_coin_flip_result_clause() {
         })
     );
 }
+
+/// CR 701.19a + CR 614.1a: a rider gated on "if|when it regenerates this way",
+/// trailing (Debt of Loyalty) or leading (Matopi Golem), folds onto the
+/// regeneration as its `ContinuationStep`; without the gate the clause stays
+/// an independent instruction.
+#[test]
+fn regenerates_this_way_rider_folds_onto_the_regeneration() {
+    for (text, rider_is_counter) in [
+        (
+            "Regenerate target creature. You gain control of that creature if it regenerates this way.",
+            false,
+        ),
+        (
+            "Regenerate this creature. When it regenerates this way, put a -1/-1 counter on it.",
+            true,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(matches!(&*def.effect, Effect::Regenerate { .. }), "{text}");
+        let rider = def.sub_ability.as_deref().expect("rider");
+        assert_eq!(rider.sub_link, SubAbilityLink::ContinuationStep, "{text}");
+        if rider_is_counter {
+            assert!(matches!(&*rider.effect, Effect::PutCounter { .. }), "{text}");
+        } else {
+            assert!(matches!(&*rider.effect, Effect::GainControl { .. }), "{text}");
+        }
+    }
+    let plain = parse_effect_chain(
+        "Regenerate target creature. You gain control of that creature.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        plain.sub_ability.as_deref().map(|sub| sub.sub_link),
+        Some(SubAbilityLink::SequentialSibling)
+    );
+}

@@ -5441,6 +5441,32 @@ fn try_parse_when_next_generic_event(tp: TextPair) -> Option<ParsedEffectClause>
     })
 }
 
+/// CR 701.19a + CR 614.1a: "(When|Whenever|If) it regenerates this way, <body>"
+/// (Matopi Golem, Skeleton Scavengers, Soldevi Sentry). The head is a
+/// back-reference to the regeneration shield printed earlier in the chain, so
+/// it adds no condition of its own: the body is parsed as an ordinary clause,
+/// and `assembly` (which sees the head in the clause fragment) makes it the
+/// shield's rider, run only when that shield regenerates the permanent.
+#[inline(never)]
+fn try_parse_regenerates_this_way_rider(
+    tp: TextPair,
+    ctx: &mut ParseContext,
+    damage_context: DamageTargetContext,
+) -> Option<ParsedEffectClause> {
+    let (rest, ()) =
+        crate::parser::oracle_nom::regeneration::parse_leading_regenerates_this_way_gate(tp.lower)
+            .ok()?;
+    let body = tp.original[tp.original.len() - rest.len()..].trim();
+    if body.is_empty() {
+        return None;
+    }
+    Some(parse_effect_clause_inner_with_damage_context(
+        body,
+        ctx,
+        damage_context,
+    ))
+}
+
 /// CR 603.12: Parse a reflexive delayed trigger — "When [you] <event> this way,
 /// <effect>" (Prishe's Wanderings' "when you search your library this way …",
 /// Rhino's Rampage's "when excess damage is dealt to the creature an opponent
@@ -16621,6 +16647,14 @@ fn parse_effect_clause_inner_with_damage_context(
 
     // CR 603.7b: "Whenever X this turn, Y" — multi-fire delayed trigger creation.
     if let Some(clause) = try_parse_whenever_this_turn(tp) {
+        return clause;
+    }
+
+    // CR 701.19a: "When it regenerates this way, <body>" rides the regeneration
+    // shield printed before it; the body is parsed here and chain assembly
+    // installs it on that shield. Checked before the generic reflexive arm,
+    // which has no trigger event for a regeneration.
+    if let Some(clause) = try_parse_regenerates_this_way_rider(tp, ctx, damage_context) {
         return clause;
     }
 

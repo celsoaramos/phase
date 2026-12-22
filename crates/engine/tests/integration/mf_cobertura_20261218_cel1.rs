@@ -17897,3 +17897,198 @@ fn captain_eberhart_taxes_spells_from_cards_opponents_drew() {
     assert!(eberhart_cast(P1, true, 3));
     assert!(eberhart_cast(P1, false, 2));
 }
+
+const DEBT_OF_LOYALTY_CEL: &str =
+    "Regenerate target creature. You gain control of that creature if it regenerates this way.";
+
+/// P0 casts Debt of Loyalty on P1's bear, then (when `destroy`) P0 casts
+/// "Destroy target creature." on it. Returns the bear's controller, zone and
+/// whether it is tapped.
+fn debt_of_loyalty(destroy: bool) -> (PlayerId, Zone, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let debt = s
+        .add_spell_to_hand_from_oracle(P0, "Debt of Loyalty", true, DEBT_OF_LOYALTY_CEL)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let kill = s
+        .add_spell_to_hand_from_oracle(P0, "Terror", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    cast_mode_and_resolve(&mut runner, debt, 0, bear);
+    assert_eq!(runner.state().objects[&bear].controller, P1, "ainda de P1");
+    if destroy {
+        cast_mode_and_resolve(&mut runner, kill, 0, bear);
+    }
+    let bear = &runner.state().objects[&bear];
+    (bear.controller, bear.zone, bear.tapped)
+}
+
+/// CR 701.19a + CR 614.1a: the creature regenerates (stays, tapped) and the
+/// caster gains control of it as part of that regeneration.
+#[test]
+fn debt_of_loyalty_takes_the_creature_it_regenerates() {
+    assert_eq!(debt_of_loyalty(true), (P0, Zone::Battlefield, true));
+}
+
+/// Control: a shield that never regenerates changes no control.
+#[test]
+fn debt_of_loyalty_without_a_regeneration_changes_nothing() {
+    assert_eq!(debt_of_loyalty(false), (P1, Zone::Battlefield, false));
+}
+
+const MATOPI_GOLEM_CEL: &str =
+    "{1}: Regenerate this creature. When it regenerates this way, put a -1/-1 counter on it.";
+
+/// P0 activates Matopi Golem's regeneration `shields` times, then casts
+/// "Destroy target creature." on it `kills` times. Returns its zone and its
+/// -1/-1 counters.
+fn matopi_golem(shields: usize, kills: usize) -> (Zone, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let golem = s
+        .add_creature_from_oracle(P0, "Matopi Golem", 3, 3, MATOPI_GOLEM_CEL)
+        .id();
+    let kills: Vec<ObjectId> = (0..kills)
+        .map(|index| {
+            s.add_spell_to_hand_from_oracle(
+                P0,
+                &format!("Terror {index}"),
+                true,
+                "Destroy target creature.",
+            )
+            .with_mana_cost(ManaCost::zero())
+            .id()
+        })
+        .collect();
+    let mut runner = s.build();
+    for _ in 0..shields {
+        give_mana(&mut runner, 0, &[ManaType::Colorless]);
+        runner.activate(golem, 0).resolve();
+        resolve_stack(&mut runner);
+    }
+    assert!(
+        runner.state().objects[&golem]
+            .counters
+            .get(&engine::types::counter::CounterType::Minus1Minus1)
+            .is_none(),
+        "o escudo sozinho não põe marcador"
+    );
+    for kill in kills {
+        cast_mode_and_resolve(&mut runner, kill, 0, golem);
+    }
+    let golem = &runner.state().objects[&golem];
+    (
+        golem.zone,
+        golem
+            .counters
+            .get(&engine::types::counter::CounterType::Minus1Minus1)
+            .copied()
+            .unwrap_or(0),
+    )
+}
+
+/// CR 701.19a: each regeneration this way puts one -1/-1 counter on the Golem.
+#[test]
+fn matopi_golem_gets_a_counter_each_time_it_regenerates() {
+    assert_eq!(matopi_golem(2, 2), (Zone::Battlefield, 2));
+}
+
+/// Control: without a shield the Golem is destroyed and gets no counter.
+#[test]
+fn matopi_golem_without_a_shield_just_dies() {
+    assert_eq!(matopi_golem(0, 1).0, Zone::Graveyard);
+}
+
+/// CR 704.5g + CR 701.19a: lethal damage destroys the Golem as a state-based
+/// action; the shield regenerates it and the rider still adds its counter.
+#[test]
+fn matopi_golem_regenerating_from_lethal_damage_gets_its_counter() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let golem = s
+        .add_creature_from_oracle(P0, "Matopi Golem", 3, 3, MATOPI_GOLEM_CEL)
+        .id();
+    let burn = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Brasas",
+            true,
+            "Brasas deals 3 damage to target creature.",
+        )
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless]);
+    runner.activate(golem, 0).resolve();
+    resolve_stack(&mut runner);
+    cast_mode_and_resolve(&mut runner, burn, 0, golem);
+    let golem = &runner.state().objects[&golem];
+    assert_eq!(golem.zone, Zone::Battlefield);
+    assert_eq!(golem.damage_marked, 0);
+    assert_eq!(
+        golem
+            .counters
+            .get(&engine::types::counter::CounterType::Minus1Minus1)
+            .copied(),
+        Some(1)
+    );
+}
+
+const SOLDEVI_SENTRY_CEL: &str = "{1}: Choose target opponent. Regenerate this creature. When it regenerates this way, that player may draw a card.";
+
+/// P0 activates Soldevi Sentry choosing P1, then (when `kill`) destroys it;
+/// P1 accepts the draw. Returns the Sentry's zone and P1's hand size gain.
+fn soldevi_sentry(kill: bool) -> (Zone, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sentry = s
+        .add_creature_from_oracle(P0, "Soldevi Sentry", 1, 1, SOLDEVI_SENTRY_CEL)
+        .id();
+    s.add_card_to_library_top(P1, "Livro");
+    let terror = s
+        .add_spell_to_hand_from_oracle(P0, "Terror", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    let hand_before = runner.state().players[P1.0 as usize].hand.len();
+    give_mana(&mut runner, 0, &[ManaType::Colorless]);
+    runner.activate(sentry, 0).target_player(P1).resolve();
+    resolve_stack(&mut runner);
+    if kill {
+        assert!(try_cast(&mut runner, terror), "conjura Terror");
+        for _ in 0..60 {
+            let action = match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                    targets: vec![engine::types::ability::TargetRef::Object(sentry)],
+                },
+                WaitingFor::OptionalEffectChoice { .. } => {
+                    GameAction::DecideOptionalEffect { accept: true }
+                }
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                other => panic!("inesperado: {other:?}"),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    let st = runner.state();
+    (
+        st.objects[&sentry].zone,
+        st.players[P1.0 as usize].hand.len() - hand_before,
+    )
+}
+
+/// CR 701.19a: when the Sentry regenerates, the chosen opponent may draw.
+#[test]
+fn soldevi_sentry_lets_the_chosen_opponent_draw_when_it_regenerates() {
+    assert_eq!(soldevi_sentry(true), (Zone::Battlefield, 1));
+}
+
+/// Control: the activation alone draws nothing.
+#[test]
+fn soldevi_sentry_shield_alone_draws_nothing() {
+    assert_eq!(soldevi_sentry(false), (Zone::Battlefield, 0));
+}

@@ -34795,7 +34795,14 @@ fn resolve_chain_body(
     // `PutCounter`), not a rider. It is NOT installed as the shield's
     // `runtime_execute`, so the chain walker must fall through to the generic
     // sub resolution tail below and resolve it on its own target.
-    if matches!(ability.effect, Effect::PreventDamage { .. }) {
+    //
+    // CR 701.19a: the same holds for a regeneration's "if|when it regenerates
+    // this way" rider (Debt of Loyalty, Matopi Golem): `regenerate::resolve`
+    // installs it on the shield, which runs it only when it regenerates.
+    if matches!(
+        ability.effect,
+        Effect::PreventDamage { .. } | Effect::Regenerate { .. }
+    ) {
         if let Some(sub) = ability.sub_ability.as_deref() {
             if sub.sub_link == SubAbilityLink::ContinuationStep {
                 return Ok(progress);

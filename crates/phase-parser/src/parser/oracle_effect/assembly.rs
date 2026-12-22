@@ -1477,6 +1477,24 @@ fn is_oneshot_target_source_prevent_chain(defs: &[AbilityDefinition]) -> bool {
         })
 }
 
+/// CR 701.19a + CR 614.1a: a clause gated on "(when|if) it regenerates this
+/// way" (Debt of Loyalty's trailing "if it regenerates this way", Matopi Golem's
+/// leading "When it regenerates this way,") is a rider on the regeneration shield
+/// printed earlier in the same chain, not an independent instruction: it runs
+/// when, and only when, that shield regenerates the permanent. Folding it as a
+/// `ContinuationStep` lets the regeneration resolver install it on the shield.
+/// Without a regeneration in the chain the anaphor binds to nothing, and the
+/// clause keeps its ordinary link.
+fn is_regenerates_this_way_rider(defs: &[AbilityDefinition], clause_ir: &ClauseIr) -> bool {
+    defs.iter()
+        .any(|def| matches!(&*def.effect, Effect::Regenerate { .. }))
+        && clause_ir.source.fragment().is_some_and(|fragment| {
+            crate::parser::oracle_nom::regeneration::scan_regenerates_this_way_gate(
+                &fragment.to_lowercase(),
+            )
+        })
+}
+
 /// CR 615.5 + CR 608.2c: true when this clause is a DISTRIBUTIVE rider on a
 /// preceding prevention — "For each 1 damage prevented this way, <effect>".
 /// Conjunct 2 is HEAD-ANCHORED as of #8849: it parses the same leading
@@ -4075,7 +4093,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         // prevention resolver never installs as the shield's `runtime_execute` (the
         // payoff silently does nothing — New Way Forward, Phyrexian Vindicator,
         // Outfitted Jouster). Force `ContinuationStep` so it rides the shield.
-        if is_prevented_this_way_rider {
+        if is_prevented_this_way_rider || is_regenerates_this_way_rider(&defs, clause_ir) {
             def.sub_link = SubAbilityLink::ContinuationStep;
         }
         def.target_choice_timing = target_choice_timing_for_clause(clause_ir);

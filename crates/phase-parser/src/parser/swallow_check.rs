@@ -2153,6 +2153,30 @@ fn def_tree_has_parent_target_discard(def: &AbilityDefinition) -> bool {
         .any(def_tree_has_parent_target_discard)
 }
 
+/// CR 701.19a: a regeneration whose "if|when it regenerates this way" rider
+/// was folded onto it as a `ContinuationStep` (the shield's rider) anywhere in
+/// the parsed abilities.
+fn def_tree_has_regeneration_rider(def: &AbilityDefinition) -> bool {
+    let rides_regeneration = matches!(&*def.effect, Effect::Regenerate { .. })
+        && def.sub_ability.as_deref().is_some_and(|sub| {
+            sub.sub_link == crate::types::ability::SubAbilityLink::ContinuationStep
+        });
+    rides_regeneration
+        || def
+            .sub_ability
+            .as_deref()
+            .is_some_and(def_tree_has_regeneration_rider)
+}
+
+fn any_ability_has_regeneration_rider(parsed: &ParsedAbilities) -> bool {
+    parsed.abilities.iter().any(def_tree_has_regeneration_rider)
+        || parsed.triggers.iter().any(|t| {
+            t.execute
+                .as_deref()
+                .is_some_and(def_tree_has_regeneration_rider)
+        })
+}
+
 fn any_ability_has_parent_target_discard(parsed: &ParsedAbilities) -> bool {
     parsed
         .abilities
@@ -6347,6 +6371,14 @@ fn detect_condition_if(
     // the `Prevented` arm.
     // allow-noncombinator: swallow detector marker scan on classified text
     if stripped.contains("if damage is prevented this way") {
+        return;
+    }
+    // CR 701.19a: "… if it regenerates this way" (Debt of Loyalty) is the
+    // regeneration shield's rider, folded onto the shield and run only when it
+    // regenerates the permanent, not an independent condition.
+    if any_ability_has_regeneration_rider(parsed)
+        && crate::parser::oracle_nom::regeneration::scan_regenerates_this_way_gate(&stripped)
+    {
         return;
     }
     // CR 615 + CR 615.5: "If damage would be dealt to <target> this turn,
