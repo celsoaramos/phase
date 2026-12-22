@@ -53477,3 +53477,67 @@ fn no_other_creatures_attacking_that_player_gates_a_modal_trigger() {
     let execute = trigger.execute.as_deref().expect("modal body");
     assert!(!has_unimplemented(execute), "{execute:?}");
 }
+
+#[test]
+fn target_player_other_than_its_controller_excludes_the_event_objects_controller() {
+    // CR 115.1 + CR 109.4: Lucy MacLean — "its" is the token that entered, so
+    // the copy's creator is any player but that token's controller; the draw is
+    // gated on an opponent having created the copy (CR 111.2 + CR 608.2c).
+    let def = parse_trigger_line(
+        "Whenever a token enters, you may have target player other than its controller create a token that's a copy of it, then you draw a card if an opponent created a token this way. Do this only once each turn.",
+        "Lucy MacLean, Positively Armed",
+    );
+    let execute = def.execute.as_deref().expect("body");
+    let Effect::CopyTokenOf { owner, .. } = &*execute.effect else {
+        panic!("{:?}", execute.effect);
+    };
+    assert_eq!(
+        owner,
+        &TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::TriggeringSourceController),
+                relation: PlayerRelation::All,
+            }),
+        }
+    );
+    let draw = execute.sub_ability.as_deref().expect("draw");
+    assert!(
+        matches!(&*draw.effect, Effect::Draw { .. }),
+        "{:?}",
+        draw.effect
+    );
+    assert!(
+        matches!(
+            &draw.condition,
+            Some(AbilityCondition::QuantityCheck {
+                comparator: Comparator::GE,
+                ..
+            })
+        ),
+        "{:?}",
+        draw.condition
+    );
+    assert!(!has_unimplemented(execute));
+}
+
+#[test]
+fn target_player_other_than_needs_a_named_referent() {
+    // Control: "other than" with a referent this grammar does not name is not
+    // read as the event object's controller.
+    let def = parse_trigger_line(
+        "Whenever a token enters, you may have target player other than the monarch create a token that's a copy of it.",
+        "X",
+    );
+    let execute = def.execute.as_deref().expect("body");
+    assert!(
+        !matches!(
+            &*execute.effect,
+            Effect::CopyTokenOf {
+                owner: TargetFilter::PlayerMatching { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        execute.effect
+    );
+}

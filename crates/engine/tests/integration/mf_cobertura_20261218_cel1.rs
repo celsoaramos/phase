@@ -17124,3 +17124,107 @@ fn jin_sakai_gives_the_lone_attacker_its_mode() {
 fn jin_sakai_does_nothing_when_two_creatures_attack_that_player() {
     assert_eq!(jin_sakai(true), (false, false));
 }
+
+// ---------------------------------------------------------------------------
+// Lucy MacLean, Positively Armed — "Golden Rule — Whenever a token enters, you
+// may have target player other than its controller create a token that's a
+// copy of it, then you draw a card if an opponent created a token this way. Do
+// this only once each turn."
+// ---------------------------------------------------------------------------
+
+const LUCY_MACLEAN: &str = "Golden Rule — Whenever a token enters, you may have target player other than its controller create a token that's a copy of it, then you draw a card if an opponent created a token this way. Do this only once each turn.";
+
+/// `owner` controla Lucy; P0 conjura `casts` cópias de "Create a 1/1 white
+/// Soldier creature token." no mesmo turno, e o "you may" de Lucy recebe
+/// `accept`. Devolve (Soldiers de P0, Soldiers de P1, cartas compradas pelo
+/// dono de Lucy).
+fn lucy_maclean(owner: PlayerId, casts: usize, accept: bool) -> (usize, usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(owner, "Lucy MacLean, Positively Armed", 3, 5, LUCY_MACLEAN);
+    for i in 0..4 {
+        s.add_card_to_library_top(owner, &format!("Fundo {i}"));
+    }
+    let spells: Vec<ObjectId> = (0..casts)
+        .map(|_| {
+            s.add_spell_to_hand_from_oracle(
+                P0,
+                "Soldado",
+                true,
+                "Create a 1/1 white Soldier creature token.",
+            )
+            .with_mana_cost(ManaCost::generic(1))
+            .id()
+        })
+        .collect();
+    s.with_mana_pool(
+        P0,
+        (0..casts)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = s.build();
+    let before = hand_size(&runner, owner);
+    for spell in spells {
+        runner.cast(spell).commit();
+        for _ in 0..40 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                _ => {
+                    let actions = engine::ai_support::legal_actions(runner.state());
+                    let pick = actions
+                        .iter()
+                        .find(|a| *a == &GameAction::DecideOptionalEffect { accept })
+                        .or_else(|| actions.first())
+                        .cloned()
+                        .expect("há uma ação legal");
+                    runner.act(pick).expect("responde");
+                }
+            }
+        }
+    }
+    let st = runner.state();
+    let soldiers = |p| {
+        st.battlefield
+            .iter()
+            .filter(|id| {
+                let o = &st.objects[*id];
+                o.name == "Soldier" && o.controller == p && o.is_token
+            })
+            .count()
+    };
+    let spent = if owner == P0 { casts } else { 0 };
+    (
+        soldiers(P0),
+        soldiers(P1),
+        hand_size(&runner, owner) + spent - before,
+    )
+}
+
+/// CR 115.1 + CR 111.2 + CR 608.2c: a ficha de P0 entra; o único alvo legal é
+/// P1 (não o controlador dela), P1 cria a cópia, e como um oponente criou a
+/// ficha, P0 compra.
+#[test]
+fn lucy_has_the_opponent_copy_your_token_and_draws() {
+    assert_eq!(lucy_maclean(P0, 1, true), (1, 1, 1));
+}
+
+/// Controle: com Lucy em P1, a ficha de P0 entra; o único alvo legal é P1, o
+/// próprio dono de Lucy, que cria a cópia e não compra (quem criou não é
+/// oponente). "Do this only once each turn": a segunda ficha no mesmo turno
+/// não é copiada.
+#[test]
+fn lucy_copies_for_you_without_a_draw_and_only_once_a_turn() {
+    assert_eq!(lucy_maclean(P1, 2, true), (2, 1, 0));
+}
+
+/// Controle: recusar o "you may" não cria cópia nem compra, embora a ficha
+/// que disparou Lucy seja de um oponente.
+#[test]
+fn lucy_declined_creates_nothing_and_draws_nothing() {
+    assert_eq!(lucy_maclean(P1, 1, false), (1, 0, 0));
+    assert_eq!(lucy_maclean(P0, 1, false), (1, 0, 0));
+}

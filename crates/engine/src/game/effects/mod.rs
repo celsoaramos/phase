@@ -10074,6 +10074,14 @@ fn resolve_optional_effect_decision_step(
                     publish_empty_return_result_for_active(state, result_id)?;
                 }
             }
+            // CR 111.1 + CR 608.2c: a declined token creator created no token,
+            // so a following "if <player> created a token this way" reads an
+            // empty `LastCreated` rather than a token an earlier resolution made
+            // (Lucy MacLean, Positively Armed). Settled before the surviving
+            // branch runs, as the declined return result is above.
+            if ability.effect.is_token_creator() {
+                state.last_created_token_ids.clear();
+            }
             if let Some(branch) = decline_branch {
                 let mut resolved = branch.into_owned();
                 // CR 608.2c: inherit the parent's resolved object targets ONLY
