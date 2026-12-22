@@ -1146,11 +1146,11 @@ fn reflexive_survives_save_and_restore_at_the_producers_discard_choice() {
 }
 
 /// CR 603.12 + CR 603.3d (fail closed): printed class members the reflexive
-/// stack object cannot carry — Hans Eriksson (its event is put onto the
-/// battlefield by a branch of the reveal, and "it fights" was left as the
-/// parent's target), Three Dog ("a copy of that Aura" has no copy source), and
-/// Saruman of Many Colors ("each opponent mills" resolves its gate once per
-/// opponent).
+/// stack object cannot carry — Three Dog ("a copy of that Aura" has no copy
+/// source) and Saruman of Many Colors ("each opponent mills" resolves its gate
+/// once per opponent). Hans Eriksson, whose event is put onto the battlefield
+/// by a branch of the reveal, is carried now: its reflexive follows each
+/// branch (`mf_cobertura_20261218_cel1::hans_eriksson_*`).
 #[test]
 fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
     /// Every node of the body, through both branches.
@@ -1163,15 +1163,6 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
             out.extend(nodes(child));
         }
         out
-    }
-    fn enters_battlefield(e: &Effect) -> bool {
-        matches!(
-            e,
-            Effect::ChangeZone {
-                destination: Zone::Battlefield,
-                ..
-            }
-        )
     }
     fn sacrifices(e: &Effect) -> bool {
         matches!(e, Effect::Sacrifice { .. })
@@ -1186,13 +1177,7 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
         &'static str,
         fn(&Effect) -> bool,
     );
-    let cases: [Case; 3] = [
-        (
-            "Hans Eriksson",
-            "zone_change_reflexive_event_source",
-            "Whenever Hans Eriksson attacks, reveal the top card of your library. If it's a creature card, put it onto the battlefield tapped and attacking defending player or a planeswalker they control. Otherwise, put that card into your hand. When you put a creature card onto the battlefield this way, it fights Hans Eriksson.",
-            enters_battlefield,
-        ),
+    let cases: [Case; 2] = [
         (
             "Three Dog, Galaxy News DJ",
             "zone_change_reflexive_unbound_referent",
