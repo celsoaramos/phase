@@ -2433,6 +2433,10 @@ pub(crate) fn parse_trigger_line_with_index_ir(
     // intervening "if", so it comes out of the effect text before the
     // intervening-if scan can mistake its "if" for one.
     let (effect_text, trigger_only_if) = split_triggers_only_if_sentence(effect_text);
+    let (effect_text, damaged_object_history_gate) =
+        strip_damaged_object_history_gate(&cond_lower, effect_text);
+    let (effect_text, attacked_player_alone_gate) =
+        strip_attacked_player_alone_gate(&cond_lower, effect_text);
     let effect_lower = effect_text.to_lowercase();
     let after_structural_if = effect_lower
         .strip_prefix("if ") // allow-noncombinator: structural if-clause skip when condition is unrecognized
@@ -2472,6 +2476,12 @@ pub(crate) fn parse_trigger_line_with_index_ir(
         Some(gate) => Some(append_trigger_condition(if_condition, gate)),
         None => if_condition,
     };
+    let if_condition = [damaged_object_history_gate, attacked_player_alone_gate]
+        .into_iter()
+        .flatten()
+        .fold(if_condition, |existing, gate| {
+            Some(append_trigger_condition(existing, gate))
+        });
     let optional_player = optional_player_from_effect_body(&effect_without_if)
         .or_else(|| after_structural_if.and_then(optional_player_from_effect_body))
         .or_else(|| scoped_phase_that_player_may(&cond_lower, &effect_without_if))
@@ -19075,6 +19085,99 @@ fn parse_enters_control_rider(input: &str) -> Option<ControllerRef> {
         .parse(input)
     })
     .map(|(_, controller, _)| controller)
+}
+
+/// CR 603.4 + CR 120.1 + CR 120.10: "Whenever <an object> is dealt [excess]
+/// [combat|noncombat] damage, if <a source> dealt damage to it this turn, …"
+/// (Aegar, the Freezing Flame). "It" is the damaged object of the trigger
+/// event, so the damage-history intervening-if
+/// (`parse_dealt_damage_to_it_intervening_if`, shared with the dies head) is the
+/// gate; the resolver reads that object, at its damaged incarnation, from the
+/// `DamageDealt` event. Only a damaged-object head proves that anchor, and the
+/// clause must lead the effect text (an intervening "if" immediately follows the
+/// trigger condition); anything else is left to the generic extractor.
+#[inline(never)]
+fn strip_damaged_object_history_gate(
+    cond_lower: &str,
+    effect_text: String,
+) -> (String, Option<TriggerCondition>) {
+    let damaged_object_head = nom_primitives::scan_preceded(cond_lower, |i| {
+        (
+            tag::<_, _, OracleError<'_>>("is dealt "),
+            opt(tag("excess ")),
+            opt(alt((tag("combat "), tag("noncombat ")))),
+            tag("damage"),
+            nom::combinator::eof,
+        )
+            .parse(i)
+    })
+    .is_some();
+    if !damaged_object_head {
+        return (effect_text, None);
+    }
+    let effect_lower = effect_text.to_lowercase();
+    // A modal header ends at the gate: its modes were split off before it.
+    let hoisted = terminated(
+        parse_dealt_damage_to_it_intervening_if,
+        alt((tag(", "), nom::combinator::eof)),
+    )
+    .parse(effect_lower.as_str())
+    .ok()
+    .map(|(rest, gate)| (effect_lower.len() - rest.len(), gate));
+    match hoisted {
+        Some((consumed, gate)) => (effect_text[consumed..].to_string(), Some(gate)),
+        None => (effect_text, None),
+    }
+}
+
+/// CR 506.6 + CR 508.1b + CR 603.4: "Whenever a creature you control attacks a
+/// player, if no other creatures are attacking that player, …" (Jin Sakai,
+/// Ghost of Tsushima). "That player" is the player the triggering creature
+/// attacks, so the gate is "no other declared attacker has that same attack
+/// target": the negation of one co-attacker in `CoAttackerScope::SameAttackTarget`
+/// (the scope "attacks a player alone" uses), whatever its controller. A creature
+/// attacking a planeswalker or battle that player controls is not attacking that
+/// player. Only an attacks-a-player head proves the anchor, and the clause must
+/// lead the effect text.
+#[inline(never)]
+fn strip_attacked_player_alone_gate(
+    cond_lower: &str,
+    effect_text: String,
+) -> (String, Option<TriggerCondition>) {
+    let attacks_a_player_head = nom_primitives::scan_preceded(cond_lower, |i| {
+        (
+            tag::<_, _, OracleError<'_>>("attacks a player"),
+            nom::combinator::eof,
+        )
+            .parse(i)
+    })
+    .is_some();
+    if !attacks_a_player_head {
+        return (effect_text, None);
+    }
+    let effect_lower = effect_text.to_lowercase();
+    let consumed = (
+        tag::<_, _, OracleError<'_>>("if no other creatures are attacking that player"),
+        // A modal header ("…, choose one —") ends at the gate: its modes were
+        // split off before it.
+        alt((tag(", "), nom::combinator::eof)),
+    )
+        .parse(effect_lower.as_str())
+        .ok()
+        .map(|(rest, _)| effect_lower.len() - rest.len());
+    match consumed {
+        Some(consumed) => (
+            effect_text[consumed..].to_string(),
+            Some(TriggerCondition::Not {
+                condition: Box::new(TriggerCondition::MinCoAttackers {
+                    minimum: 1,
+                    filter: None,
+                    scope: CoAttackerScope::SameAttackTarget,
+                }),
+            }),
+        ),
+        None => (effect_text, None),
+    }
 }
 
 fn append_trigger_condition(

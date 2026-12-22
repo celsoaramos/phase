@@ -16875,3 +16875,522 @@ fn overclocked_electromancer_gets_energy_equal_to_the_excess() {
 fn overclocked_electromancer_without_excess_gets_nothing() {
     assert_eq!(overclocked_electromancer(6), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Hans Eriksson — "Whenever Hans Eriksson attacks, reveal the top card of your
+// library. If it's a creature card, put it onto the battlefield tapped and
+// attacking defending player or a planeswalker they control. Otherwise, put
+// that card into your hand. When you put a creature card onto the battlefield
+// this way, it fights Hans Eriksson."
+// ---------------------------------------------------------------------------
+
+const HANS_ERIKSSON: &str = "Whenever Hans Eriksson attacks, reveal the top card of your library. If it's a creature card, put it onto the battlefield tapped and attacking defending player or a planeswalker they control. Otherwise, put that card into your hand. When you put a creature card onto the battlefield this way, it fights Hans Eriksson.";
+
+/// Hans (1/4) ataca; o topo do grimório de P0 é um "Urso" 2/3 se `creature`,
+/// ou um terreno. Devolve (zona da carta revelada, ela está atacando, dano em
+/// Hans, dano na carta).
+fn hans_eriksson(creature: bool) -> (Zone, bool, u32, u32) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let hans = s
+        .add_creature_from_oracle(P0, "Hans Eriksson", 1, 4, HANS_ERIKSSON)
+        .id();
+    let top = if creature {
+        s.add_creature_to_library_top(P0, "Urso", 2, 3).id()
+    } else {
+        s.add_land_to_library_top(P0, "Floresta").id()
+    };
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(hans, AttackTarget::Player(P1))])
+        .expect("ataca");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let attacking = st
+        .combat
+        .as_ref()
+        .is_some_and(|c| c.attackers.iter().any(|a| a.object_id == top));
+    (
+        st.objects[&top].zone,
+        attacking,
+        st.objects[&hans].damage_marked,
+        st.objects[&top].damage_marked,
+    )
+}
+
+/// CR 603.12 + CR 701.14a: a criatura revelada entra atacando e luta com Hans:
+/// o Urso causa 2 a Hans e Hans causa 1 ao Urso.
+#[test]
+fn hans_eriksson_puts_the_creature_attacking_and_it_fights_hans() {
+    assert_eq!(hans_eriksson(true), (Zone::Battlefield, true, 2, 1));
+}
+
+/// Controle: um terreno revelado vai para a mão e nada luta (CR 608.2c: o
+/// reflexo segue o ramo "Otherwise", que não pôs criatura no campo).
+#[test]
+fn hans_eriksson_puts_a_land_into_hand_without_a_fight() {
+    assert_eq!(hans_eriksson(false), (Zone::Hand, false, 0, 0));
+}
+
+// ---------------------------------------------------------------------------
+// Kambal, Profiteering Mayor — "Whenever one or more tokens your opponents
+// control enter, for each of them, create a tapped token that's a copy of it.
+// This ability triggers only once each turn. / Whenever one or more tokens you
+// control enter, each opponent loses 1 life and you gain 1 life."
+// ---------------------------------------------------------------------------
+
+const KAMBAL_PROFITEERING_MAYOR: &str = "Whenever one or more tokens your opponents control enter, for each of them, create a tapped token that's a copy of it. This ability triggers only once each turn.\nWhenever one or more tokens you control enter, each opponent loses 1 life and you gain 1 life.";
+
+/// P1 controla Kambal; P0 conjura `casts` cópias de "Create two 1/1 white
+/// Soldier creature tokens." no mesmo turno. Devolve (Soldiers virados de P1,
+/// vida de P0, vida de P1).
+fn kambal_profiteering_mayor(casts: usize) -> (usize, i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(
+        P1,
+        "Kambal, Profiteering Mayor",
+        2,
+        4,
+        KAMBAL_PROFITEERING_MAYOR,
+    );
+    let spells: Vec<ObjectId> = (0..casts)
+        .map(|_| {
+            s.add_spell_to_hand_from_oracle(
+                P0,
+                "Raise the Alarm",
+                true,
+                "Create two 1/1 white Soldier creature tokens.",
+            )
+            .with_mana_cost(ManaCost::generic(1))
+            .id()
+        })
+        .collect();
+    s.with_mana_pool(
+        P0,
+        (0..casts)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = s.build();
+    for spell in spells {
+        runner.cast(spell).resolve();
+        runner.advance_until_stack_empty();
+    }
+    let st = runner.state();
+    let copies = st
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let o = &st.objects[*id];
+            o.name == "Soldier" && o.controller == P1 && o.tapped && o.is_token
+        })
+        .count();
+    (copies, life(&runner, P0), life(&runner, P1))
+}
+
+/// CR 603.2c + CR 707.2: uma cópia virada de cada ficha do lote; as duas
+/// cópias entrando sob P1 disparam a segunda habilidade uma vez (um lote):
+/// P0 perde 1 e P1 ganha 1.
+#[test]
+fn kambal_copies_each_opponent_token_and_drains_once() {
+    assert_eq!(kambal_profiteering_mayor(1), (2, 19, 21));
+}
+
+/// Controle: o segundo lote de fichas do oponente no mesmo turno
+/// não é copiado ("triggers only once each turn"), e sem fichas novas de P1 não
+/// há nova drenagem.
+#[test]
+fn kambal_copies_only_the_first_batch_each_turn() {
+    assert_eq!(kambal_profiteering_mayor(2), (2, 19, 21));
+}
+
+// ---------------------------------------------------------------------------
+// Aegar, the Freezing Flame — "Whenever a creature or planeswalker an opponent
+// controls is dealt excess damage, if a Giant, Wizard, or spell you controlled
+// dealt damage to it this turn, draw a card."
+// ---------------------------------------------------------------------------
+
+const AEGAR_THE_FREEZING_FLAME: &str = "Whenever a creature or planeswalker an opponent controls is dealt excess damage, if a Giant, Wizard, or spell you controlled dealt damage to it this turn, draw a card.";
+
+/// P0 controla Aegar; um "Ogro" 2/2 de P1 recebe 3 de dano de uma mágica de
+/// P0 (`by_spell`) ou da habilidade de um artefato de P0. Devolve (cartas que
+/// P0 comprou, zona do Ogro).
+fn aegar_the_freezing_flame(by_spell: bool) -> (usize, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(
+        P0,
+        "Aegar, the Freezing Flame",
+        3,
+        3,
+        AEGAR_THE_FREEZING_FLAME,
+    );
+    let ogre = s.add_creature(P1, "Ogro", 2, 2).id();
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    let shock = by_spell.then(|| {
+        s.add_spell_to_hand_from_oracle(
+            P0,
+            "Choque",
+            true,
+            "Choque deals 3 damage to target creature.",
+        )
+        .with_mana_cost(ManaCost::generic(1))
+        .id()
+    });
+    let wand = (!by_spell).then(|| {
+        s.add_artifact_from_oracle(
+            P0,
+            "Varinha",
+            "{T}: This artifact deals 3 damage to target creature.",
+        )
+        .id()
+    });
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0);
+    if let Some(shock) = shock {
+        give_mana(&mut runner, 0, &[ManaType::Colorless]);
+        runner.cast(shock).target_object(ogre).resolve();
+    }
+    if let Some(wand) = wand {
+        runner.activate(wand, 0).target_object(ogre).resolve();
+    }
+    resolve_stack(&mut runner);
+    let drawn = hand_size(&runner, P0) + usize::from(by_spell) - before;
+    (drawn, runner.state().objects[&ogre].zone)
+}
+
+/// CR 120.10 + CR 603.4: 3 de dano de uma mágica de P0 num 2/2 são excedentes,
+/// e a mágica é de P0: Aegar compra uma carta, mesmo com o Ogro já morto
+/// quando a condição é conferida de novo.
+#[test]
+fn aegar_draws_when_your_spell_dealt_the_excess_damage() {
+    assert_eq!(aegar_the_freezing_flame(true), (1, Zone::Graveyard));
+}
+
+/// Controle (CR 608.2i + CR 112.1): o dano da habilidade de um artefato de P0
+/// não vem de Gigante, Mago nem mágica, então não há compra.
+#[test]
+fn aegar_does_not_draw_for_an_artifact_ability() {
+    assert_eq!(aegar_the_freezing_flame(false), (0, Zone::Graveyard));
+}
+
+// ---------------------------------------------------------------------------
+// Jin Sakai, Ghost of Tsushima — "Whenever a creature you control attacks a
+// player, if no other creatures are attacking that player, choose one —
+// • Standoff — It gains double strike until end of turn.
+// • Ghost — It can't be blocked this turn."
+// ---------------------------------------------------------------------------
+
+const JIN_SAKAI: &str = "Whenever Jin Sakai deals combat damage to a player, draw a card.\nWhenever a creature you control attacks a player, if no other creatures are attacking that player, choose one —\n• Standoff — It gains double strike until end of turn.\n• Ghost — It can't be blocked this turn.";
+
+/// P0 controla Jin Sakai e um "Urso" 2/2; o Urso ataca P1, e Jin também se
+/// `jin_attacks`. Resolve a pilha escolhendo o primeiro modo (Standoff).
+/// Devolve (Urso tem golpe duplo, Jin tem golpe duplo).
+fn jin_sakai(jin_attacks: bool) -> (bool, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let jin = s
+        .add_creature_from_oracle(P0, "Jin Sakai, Ghost of Tsushima", 2, 4, JIN_SAKAI)
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    let mut attackers = vec![(bear, AttackTarget::Player(P1))];
+    if jin_attacks {
+        attackers.push((jin, AttackTarget::Player(P1)));
+    }
+    runner.declare_attackers(&attackers).expect("ataca");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let double = |id| st.objects[&id].has_keyword(&Keyword::DoubleStrike);
+    (double(bear), double(jin))
+}
+
+/// CR 506.6 + CR 603.4: o Urso ataca P1 sozinho, então o gatilho resolve e o
+/// modo Standoff lhe dá golpe duplo.
+#[test]
+fn jin_sakai_gives_the_lone_attacker_its_mode() {
+    assert_eq!(jin_sakai(false), (true, false));
+}
+
+/// Controle: com Jin também atacando P1, nenhum dos dois ataca aquele jogador
+/// sozinho, e ninguém ganha golpe duplo.
+#[test]
+fn jin_sakai_does_nothing_when_two_creatures_attack_that_player() {
+    assert_eq!(jin_sakai(true), (false, false));
+}
+
+// ---------------------------------------------------------------------------
+// Lucy MacLean, Positively Armed — "Golden Rule — Whenever a token enters, you
+// may have target player other than its controller create a token that's a
+// copy of it, then you draw a card if an opponent created a token this way. Do
+// this only once each turn."
+// ---------------------------------------------------------------------------
+
+const LUCY_MACLEAN: &str = "Golden Rule — Whenever a token enters, you may have target player other than its controller create a token that's a copy of it, then you draw a card if an opponent created a token this way. Do this only once each turn.";
+
+/// `owner` controla Lucy; P0 conjura `casts` cópias de "Create a 1/1 white
+/// Soldier creature token." no mesmo turno, e o "you may" de Lucy recebe
+/// `accept`. Devolve (Soldiers de P0, Soldiers de P1, cartas compradas pelo
+/// dono de Lucy).
+fn lucy_maclean(owner: PlayerId, casts: usize, accept: bool) -> (usize, usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(owner, "Lucy MacLean, Positively Armed", 3, 5, LUCY_MACLEAN);
+    for i in 0..4 {
+        s.add_card_to_library_top(owner, &format!("Fundo {i}"));
+    }
+    let spells: Vec<ObjectId> = (0..casts)
+        .map(|_| {
+            s.add_spell_to_hand_from_oracle(
+                P0,
+                "Soldado",
+                true,
+                "Create a 1/1 white Soldier creature token.",
+            )
+            .with_mana_cost(ManaCost::generic(1))
+            .id()
+        })
+        .collect();
+    s.with_mana_pool(
+        P0,
+        (0..casts)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = s.build();
+    let before = hand_size(&runner, owner);
+    for spell in spells {
+        runner.cast(spell).commit();
+        for _ in 0..40 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                _ => {
+                    let actions = engine::ai_support::legal_actions(runner.state());
+                    let pick = actions
+                        .iter()
+                        .find(|a| *a == &GameAction::DecideOptionalEffect { accept })
+                        .or_else(|| actions.first())
+                        .cloned()
+                        .expect("há uma ação legal");
+                    runner.act(pick).expect("responde");
+                }
+            }
+        }
+    }
+    let st = runner.state();
+    let soldiers = |p| {
+        st.battlefield
+            .iter()
+            .filter(|id| {
+                let o = &st.objects[*id];
+                o.name == "Soldier" && o.controller == p && o.is_token
+            })
+            .count()
+    };
+    let spent = if owner == P0 { casts } else { 0 };
+    (
+        soldiers(P0),
+        soldiers(P1),
+        hand_size(&runner, owner) + spent - before,
+    )
+}
+
+/// CR 115.1 + CR 111.2 + CR 608.2c: a ficha de P0 entra; o único alvo legal é
+/// P1 (não o controlador dela), P1 cria a cópia, e como um oponente criou a
+/// ficha, P0 compra.
+#[test]
+fn lucy_has_the_opponent_copy_your_token_and_draws() {
+    assert_eq!(lucy_maclean(P0, 1, true), (1, 1, 1));
+}
+
+/// Controle: com Lucy em P1, a ficha de P0 entra; o único alvo legal é P1, o
+/// próprio dono de Lucy, que cria a cópia e não compra (quem criou não é
+/// oponente). "Do this only once each turn": a segunda ficha no mesmo turno
+/// não é copiada.
+#[test]
+fn lucy_copies_for_you_without_a_draw_and_only_once_a_turn() {
+    assert_eq!(lucy_maclean(P1, 2, true), (2, 1, 0));
+}
+
+/// Controle: recusar o "you may" não cria cópia nem compra, embora a ficha
+/// que disparou Lucy seja de um oponente.
+#[test]
+fn lucy_declined_creates_nothing_and_draws_nothing() {
+    assert_eq!(lucy_maclean(P1, 1, false), (1, 0, 0));
+    assert_eq!(lucy_maclean(P0, 1, false), (1, 0, 0));
+}
+
+// ---------------------------------------------------------------------------
+// Discerning Taste — "Look at the top four cards of your library. Put one of
+// them into your hand and the rest into your graveyard. You gain life equal to
+// the greatest power among creature cards put into your graveyard this way."
+// ---------------------------------------------------------------------------
+
+const DISCERNING_TASTE: &str = "Look at the top four cards of your library. Put one of them into your hand and the rest into your graveyard. You gain life equal to the greatest power among creature cards put into your graveyard this way.";
+
+/// O topo do grimório de P0 é Grande (5/5), Pequena (2/2), Terreno e Carta;
+/// P0 guarda `kept` na mão. Devolve (vida de P0, cartas no cemitério de P0
+/// fora a própria mágica).
+fn discerning_taste(keep_big: bool) -> (i32, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_card_to_library_top(P0, "Fundo 0");
+    s.add_card_to_library_top(P0, "Fundo 1");
+    s.add_card_to_library_top(P0, "Carta");
+    s.add_card_to_library_top(P0, "Terreno");
+    let small = s.add_creature_to_library_top(P0, "Pequena", 2, 2).id();
+    let big = s.add_creature_to_library_top(P0, "Grande", 5, 5).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Discerning Taste", false, DISCERNING_TASTE)
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    s.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = s.build();
+    runner.cast(spell).commit();
+    let kept = if keep_big { big } else { small };
+    let mut offered = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::DigChoice { .. } => {
+                offered = true;
+                GameAction::SelectCards { cards: vec![kept] }
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    assert!(offered, "a escolha entre as quatro cartas foi oferecida");
+    let st = runner.state();
+    assert!(
+        st.players[0].hand.contains(&kept),
+        "a carta guardada foi para a mão"
+    );
+    let graveyard = st.players[0]
+        .graveyard
+        .iter()
+        .filter(|id| st.objects[*id].name != "Discerning Taste")
+        .count();
+    (life(&runner, P0), graveyard)
+}
+
+/// CR 701.20e + CR 608.2c: guardar a Pequena manda a Grande (5) ao cemitério
+/// junto com duas não criaturas; P0 ganha 5.
+#[test]
+fn discerning_taste_gains_the_greatest_power_milled_into_the_graveyard() {
+    assert_eq!(discerning_taste(false), (25, 3));
+}
+
+/// Controle: guardar a Grande deixa só a Pequena (2) entre as criaturas que
+/// foram para o cemitério; a carta da mão não conta.
+#[test]
+fn discerning_taste_ignores_the_card_kept_in_hand() {
+    assert_eq!(discerning_taste(true), (22, 3));
+}
+
+// ---------------------------------------------------------------------------
+// Grothama, All-Devouring — "When Grothama leaves the battlefield, each player
+// draws cards equal to the amount of damage dealt to Grothama this turn by
+// sources they controlled."
+// ---------------------------------------------------------------------------
+
+const GROTHAMA: &str = "When Grothama leaves the battlefield, each player draws cards equal to the amount of damage dealt to Grothama this turn by sources they controlled.";
+
+/// Grothama (10/8) é de P0. Quando `damaged`, a Ogra (4/4) de P1 luta com
+/// Grothama e uma mágica de P0 causa 2 de dano a Grothama; então P0 exila
+/// Grothama. Devolve as cartas compradas por (P0, P1).
+fn grothama(damaged: bool) -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let grothama = s
+        .add_creature_from_oracle(P0, "Grothama, All-Devouring", 10, 8, GROTHAMA)
+        .id();
+    let ogre = s.add_vanilla(P1, 4, 4);
+    for i in 0..8 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let fight = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Luta",
+            true,
+            "Target creature you control fights target creature you don't control.",
+        )
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    let shock = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Choque",
+            true,
+            "Choque deals 2 damage to target creature.",
+        )
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    let exile = s
+        .add_spell_to_hand_from_oracle(P0, "Exílio", true, "Exile target creature.")
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    s.with_mana_pool(
+        P0,
+        (0..3)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = s.build();
+    let hand0 = hand_size(&runner, P0);
+    let hand1 = hand_size(&runner, P1);
+    let mut cast = 0;
+    if damaged {
+        runner
+            .cast(fight)
+            .target_object(grothama)
+            .target_object(ogre)
+            .resolve();
+        runner.cast(shock).target_object(grothama).resolve();
+        cast += 2;
+    }
+    runner.cast(exile).target_object(grothama).resolve();
+    cast += 1;
+    assert!(
+        !runner.state().battlefield.contains(&grothama),
+        "Grothama deixou o campo"
+    );
+    (
+        hand_size(&runner, P0) + cast - hand0,
+        hand_size(&runner, P1) - hand1,
+    )
+}
+
+/// CR 120.1 + CR 608.2h: cada jogador compra o dano que fontes sob o controle
+/// dele causaram a Grothama neste turno: P0 o Choque (2), P1 a Ogra (4).
+#[test]
+fn grothama_each_player_draws_the_damage_their_sources_dealt() {
+    assert_eq!(grothama(true), (2, 4));
+}
+
+/// Controle: sem dano a Grothama neste turno, ninguém compra.
+#[test]
+fn grothama_draws_nothing_without_damage() {
+    assert_eq!(grothama(false), (0, 0));
+}

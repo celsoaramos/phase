@@ -14888,7 +14888,11 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
         }
         Err(_) => match parse_most_property_player_predicate(input, head_relation) {
             Ok(ok) => ok,
-            Err(_) => parse_lost_life_this_turn_player_predicate(input, head_relation)?,
+            Err(_) => alt((
+                |i| parse_lost_life_this_turn_player_predicate(i, head_relation),
+                |i| parse_other_than_event_object_controller_predicate(i, head_relation),
+            ))
+            .parse(input)?,
         },
     };
     let mut filters = vec![predicate];
@@ -14901,6 +14905,31 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
         None => rest,
     };
     Ok((rest, filters))
+}
+
+/// CR 115.1 + CR 109.4 + CR 603.2: "target player other than its controller"
+/// (Lucy MacLean, Positively Armed: "Whenever a token enters, you may have
+/// target player other than its controller create a token that's a copy of
+/// it") — "its" is the object the trigger event names, so the excluded player
+/// is that object's controller, the anchor `PlayerFilter::AllExcept` already
+/// reads for "each player other than its controller".
+fn parse_other_than_event_object_controller_predicate(
+    input: &str,
+    head_relation: PlayerRelation,
+) -> OracleResult<'_, PlayerFilter> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("other than "),
+        alt((tag("its controller"), tag("that token's controller"))),
+        peek(not(satisfy(|c: char| c.is_alphanumeric() || c == '\''))),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        PlayerFilter::AllExcept {
+            exclude: Box::new(PlayerFilter::TriggeringSourceController),
+            relation: head_relation,
+        },
+    ))
 }
 
 /// CR 119.3 + CR 115.1: "who lost life this turn" on a player target (Rix
@@ -35758,11 +35787,21 @@ fn replace_fight_subject_with_parent_if_anaphoric_subject(
         return false;
     }
 
-    if let Effect::Fight { subject, .. } = effect {
-        *subject = TargetFilter::ParentTarget;
-        true
-    } else {
-        false
+    match effect {
+        // CR 701.14a: "it fights ~" (Hans Eriksson) — fighting is symmetric
+        // (each creature deals damage equal to its power to the other), so the
+        // anaphor takes the fought-creature slot and the source fights it, the
+        // shape "~ fights that creature" already has.
+        Effect::Fight { subject, target } if matches!(target, TargetFilter::SelfRef) => {
+            *subject = TargetFilter::SelfRef;
+            *target = TargetFilter::ParentTarget;
+            true
+        }
+        Effect::Fight { subject, .. } => {
+            *subject = TargetFilter::ParentTarget;
+            true
+        }
+        _ => false,
     }
 }
 

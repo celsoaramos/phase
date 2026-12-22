@@ -2899,6 +2899,26 @@ fn parse_object_property_aggregate<'a>(
             )),
         ));
     }
+    if let (None, Ok((graveyard_rest, filter))) = (
+        antecedents,
+        parse_put_into_graveyard_this_way_population(rest),
+    ) {
+        return Ok((
+            graveyard_rest,
+            Ok(QuantityRef::PropertyAggregate(
+                PropertyAggregate::new(
+                    function,
+                    property,
+                    CardTypeSetSource::TrackedSet {
+                        set: TrackedAnaphorSource::ChainSet,
+                        caused_by: Some(ThisWayCause::PutIntoGraveyard),
+                        filter,
+                    },
+                )
+                .expect("tracked populations support every aggregate property"),
+            )),
+        ));
+    }
     let (filter, remainder, binding) = read_quantity_population(rest, antecedents);
     let final_remainder = parse_cast_snapshot_suffix(remainder.trim_start())
         .ok()
@@ -2917,6 +2937,44 @@ fn parse_object_property_aggregate<'a>(
             object_population_aggregate(function, property, your_commanders_in_every_zone(filter))
         }),
     ))
+}
+
+/// CR 701.20e + CR 608.2c: "<cards> put into your graveyard this way" after an
+/// aggregate head (Discerning Taste: "the greatest power among creature cards
+/// put into your graveyard this way") names the rest pile the preceding look
+/// instruction put into the graveyard — the `PutIntoGraveyard` partition the
+/// Dig continuation publishes, the same cause "for each card put into your
+/// graveyard this way" counts. A type phrase narrows the members; the bare
+/// "cards" restricts nothing.
+fn parse_put_into_graveyard_this_way_population(
+    input: &str,
+) -> OracleResult<'_, Option<TargetFilter>> {
+    let (rest, noun_phrase) = take_until(" put into ").parse(input)?;
+    let (rest, _) = (
+        tag(" put into "),
+        crate::parser::oracle_quantity::parse_graveyard_destination_phrase,
+        tag(" this way"),
+    )
+        .parse(rest)?;
+    let (filter, type_rest) = parse_type_phrase_folding(noun_phrase.trim());
+    if !type_rest.trim().is_empty() {
+        return Err(oracle_err(input));
+    }
+    let restriction = match &filter {
+        TargetFilter::Typed(typed)
+            if typed.controller.is_none()
+                && typed.properties.is_empty()
+                && typed
+                    .type_filters
+                    .iter()
+                    .all(|t| matches!(t, TypeFilter::Card)) =>
+        {
+            None
+        }
+        TargetFilter::Typed(typed) if typed.controller.is_none() => Some(filter),
+        _ => return Err(oracle_err(input)),
+    };
+    Ok((rest, restriction))
 }
 
 fn object_population_aggregate(
@@ -5907,9 +5965,26 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
         // CR 120.1 + CR 603.10a: "the amount of damage dealt to it this turn"
         // (Tangled Colony's dies trigger) — all damage the source itself was dealt
         // this turn, read from the turn's damage records.
-        value(
-            QuantityRef::DamageDealtThisTurn {
-                source: Box::new(TargetFilter::Any),
+        // CR 120.1 + CR 608.2h: "... by sources they controlled" (Grothama,
+        // All-Devouring: "each player draws cards equal to the amount of damage
+        // dealt to Grothama this turn by sources they controlled") narrows the
+        // records to sources the iterated player controlled when the damage
+        // was dealt; the record's source snapshot answers the past tense.
+        map(
+            (
+                opt(tag("amount of ")),
+                tag("damage dealt to "),
+                alt((tag("it"), tag("~"), tag("this creature"))),
+                opt(tag(" this turn")),
+                opt(value(
+                    TargetFilter::Typed(
+                        TypedFilter::default().controller(ControllerRef::ScopedPlayer),
+                    ),
+                    tag(" by sources they controlled"),
+                )),
+            ),
+            |(_, _, _, _, source)| QuantityRef::DamageDealtThisTurn {
+                source: Box::new(source.unwrap_or(TargetFilter::Any)),
                 target: Box::new(TargetFilter::SelfRef),
                 aggregate: AggregateFunction::Sum,
                 group_by: None,
@@ -5917,12 +5992,6 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
 
                 channel: DamageChannel::Total,
             },
-            (
-                opt(tag("amount of ")),
-                tag("damage dealt to "),
-                alt((tag("it"), tag("~"), tag("this creature"))),
-                opt(tag(" this turn")),
-            ),
         ),
     ))
     .parse(input)
@@ -11812,6 +11881,84 @@ mod tests {
                 if aggregate.function() == AggregateFunction::Max
                     && aggregate.property() == ObjectProperty::Power
         ));
+    }
+
+    /// CR 120.1 + CR 608.2h: "damage dealt to ~ this turn by sources they
+    /// controlled" narrows the records to the iterated player's sources
+    /// (Grothama, All-Devouring); without the suffix every source counts.
+    #[test]
+    fn damage_dealt_to_self_by_sources_they_controlled() {
+        let source_of = |text: &str| match parse_quantity_ref(text).unwrap() {
+            ("", QuantityRef::DamageDealtThisTurn { source, target, .. }) => {
+                assert_eq!(*target, TargetFilter::SelfRef);
+                *source
+            }
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            source_of("the amount of damage dealt to ~ this turn by sources they controlled"),
+            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::ScopedPlayer))
+        );
+        assert_eq!(
+            source_of("the amount of damage dealt to it this turn"),
+            TargetFilter::Any
+        );
+    }
+
+    /// CR 701.20e + CR 608.2c: an aggregate over the rest pile a look
+    /// instruction put into the graveyard reads the `PutIntoGraveyard`
+    /// partition, narrowed by the type phrase (Discerning Taste).
+    #[test]
+    fn aggregate_over_cards_put_into_your_graveyard_this_way() {
+        let (rest, q) = parse_quantity_ref(
+            "the greatest power among creature cards put into your graveyard this way",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        let QuantityRef::PropertyAggregate(aggregate) = q else {
+            panic!("{q:?}");
+        };
+        assert_eq!(aggregate.function(), AggregateFunction::Max);
+        assert_eq!(aggregate.property(), ObjectProperty::Power);
+        let CardTypeSetSource::TrackedSet {
+            set: TrackedAnaphorSource::ChainSet,
+            caused_by: Some(ThisWayCause::PutIntoGraveyard),
+            filter: Some(TargetFilter::Typed(typed)),
+        } = aggregate.source()
+        else {
+            panic!("{:?}", aggregate.source());
+        };
+        assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+
+        // The bare "cards" restricts nothing.
+        let (_, q) =
+            parse_quantity_ref("the total mana value of cards put into your graveyard this way")
+                .unwrap();
+        assert!(matches!(
+            q,
+            QuantityRef::PropertyAggregate(ref aggregate)
+                if matches!(
+                    aggregate.source(),
+                    CardTypeSetSource::TrackedSet { filter: None, caused_by: Some(ThisWayCause::PutIntoGraveyard), .. }
+                )
+        ));
+    }
+
+    /// Control: a population the rest pile cannot express ("creatures you
+    /// control …") is not read as the graveyard partition.
+    #[test]
+    fn aggregate_put_into_graveyard_this_way_needs_a_controller_free_noun() {
+        let parsed = parse_quantity_ref(
+            "the greatest power among creatures you control put into your graveyard this way",
+        );
+        assert!(
+            !matches!(
+                parsed,
+                Ok((_, QuantityRef::PropertyAggregate(ref aggregate)))
+                    if matches!(aggregate.source(), CardTypeSetSource::TrackedSet { .. })
+            ),
+            "{parsed:?}"
+        );
     }
 
     /// CR 702.167c: the craft-material noun phrase recognizes every self-anaphor
