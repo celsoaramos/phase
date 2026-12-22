@@ -17723,3 +17723,120 @@ fn matoc_ignores_damage_that_is_never_exactly_two() {
         0
     );
 }
+
+const STORYWEAVE_CEL: &str = "Choose one —\n• Put two +1/+1 counters on target creature you control.\n• Put two lore counters on target Saga you control. The next time one or more enchantment creatures you control enter this turn, each enters with two additional +1/+1 counters on it.";
+
+/// Casts `spell` choosing mode `mode` and resolves it, aiming any target at
+/// `target`.
+fn cast_mode_and_resolve(runner: &mut GameRunner, spell: ObjectId, mode: usize, target: ObjectId) {
+    assert!(try_cast(runner, spell), "conjura");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::ModeChoice { .. } => GameAction::SelectModes {
+                indices: vec![mode],
+            },
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![engine::types::ability::TargetRef::Object(target)],
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+}
+
+/// +1/+1 counters on each enchantment creature token P0 controls, after
+/// Storyweave (mode `mode`) and then `first` and `second` token spells.
+fn storyweave(mode: usize, first: &str, second: &str) -> Vec<(String, u32)> {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let saga = s
+        .add_enchantment_from_oracle(
+            P0,
+            "Saga Velha",
+            "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI, II, III — You gain 1 life.",
+        )
+        .with_subtypes(vec!["Saga"])
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let storyweave = s
+        .add_spell_to_hand_from_oracle(P0, "Storyweave", true, STORYWEAVE_CEL)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let spells: Vec<ObjectId> = [first, second]
+        .into_iter()
+        .enumerate()
+        .map(|(index, text)| {
+            s.add_spell_to_hand_from_oracle(P0, &format!("Fichas {index}"), false, text)
+                .with_mana_cost(ManaCost::zero())
+                .id()
+        })
+        .collect();
+    let mut runner = s.build();
+    let target = if mode == 1 { saga } else { bear };
+    cast_mode_and_resolve(&mut runner, storyweave, mode, target);
+    for spell in spells {
+        assert!(try_cast(&mut runner, spell), "conjura as fichas");
+        resolve_stack(&mut runner);
+    }
+    let st = runner.state();
+    let mut out: Vec<(String, u32)> = st
+        .battlefield
+        .iter()
+        .map(|id| &st.objects[id])
+        .filter(|o| o.controller == P0 && o.id != bear && o.id != saga)
+        .map(|o| {
+            (
+                o.name.clone(),
+                o.counters
+                    .get(&engine::types::counter::CounterType::Plus1Plus1)
+                    .copied()
+                    .unwrap_or(0),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+const TWO_SPIRITS: &str = "Create two 1/1 white Spirit enchantment creature tokens.";
+const ONE_GLIMMER: &str = "Create a 1/1 white Glimmer enchantment creature token.";
+const ONE_SOLDIER: &str = "Create a 1/1 white Soldier creature token.";
+
+/// CR 614.1c + CR 614.12: both enchantment creatures of the next entry get two
+/// +1/+1 counters; the shield is then spent, so a later one gets none.
+#[test]
+fn storyweave_counters_every_enchantment_creature_of_the_next_entry_only() {
+    assert_eq!(
+        storyweave(1, TWO_SPIRITS, ONE_GLIMMER),
+        vec![
+            ("Glimmer".to_string(), 0),
+            ("Spirit".to_string(), 2),
+            ("Spirit".to_string(), 2),
+        ]
+    );
+}
+
+/// CR 614.12: a creature that is not an enchantment neither gets counters nor
+/// spends the shield.
+#[test]
+fn storyweave_waits_past_a_creature_that_is_not_an_enchantment() {
+    assert_eq!(
+        storyweave(1, ONE_SOLDIER, ONE_GLIMMER),
+        vec![("Glimmer".to_string(), 2), ("Soldier".to_string(), 0),]
+    );
+}
+
+/// Control: the first mode installs no shield.
+#[test]
+fn storyweave_first_mode_installs_no_entry_shield() {
+    assert_eq!(
+        storyweave(0, TWO_SPIRITS, ONE_GLIMMER),
+        vec![
+            ("Glimmer".to_string(), 0),
+            ("Spirit".to_string(), 0),
+            ("Spirit".to_string(), 0),
+        ]
+    );
+}

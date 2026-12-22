@@ -16124,8 +16124,7 @@ fn parse_effect_clause_inner_with_damage_context(
     // CR 614.1a + CR 614.12 + CR 707.2: Mystic Reflection-style resolving-spell
     // shield. Route before the generic clause dispatch so the leading "the next
     // time" subject is not treated as non-imperative text.
-    if let Some(effect) =
-        crate::parser::oracle_replacement::parse_oneshot_enter_as_copy_replacement(&lower)
+    if let Some(effect) = crate::parser::oracle_replacement::parse_oneshot_entry_replacement(&lower)
     {
         return parsed_clause(effect);
     }

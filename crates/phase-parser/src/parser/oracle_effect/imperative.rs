@@ -18596,8 +18596,7 @@ pub(super) fn parse_imperative_family_ast(
     // chosen creature" replacement (Mystic Reflection). Like the damage/draw
     // one-shot replacements, this starts with "the next time" rather than an
     // imperative verb, so it must be intercepted before first-word dispatch.
-    if let Some(effect) =
-        crate::parser::oracle_replacement::parse_oneshot_enter_as_copy_replacement(lower)
+    if let Some(effect) = crate::parser::oracle_replacement::parse_oneshot_entry_replacement(lower)
     {
         return Some(ImperativeFamilyAst::GainKeyword(effect));
     }
