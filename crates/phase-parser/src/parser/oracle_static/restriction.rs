@@ -599,6 +599,52 @@ pub(crate) fn parse_subject_cant_activate_loyalty(
     )
 }
 
+/// CR 602.5 + CR 605.1a + CR 606.2: Parse the subject-first prohibition on
+/// every non-mana activation — `"<subject> can't activate abilities that aren't
+/// mana abilities[ or loyalty abilities]."` (Overwhelming Splendor: "Enchanted
+/// player can't activate abilities that aren't mana abilities or loyalty
+/// abilities.").
+///
+/// The subject axis routes through the shared `strip_casting_prohibition_subject`
+/// (players, you, your opponents, enchanted player). The mana-ability carve-out
+/// is the shared `parse_mana_ability_exemption_suffix` → `ManaAbilities`
+/// (CR 605.1a). The optional "or loyalty abilities" carve-out narrows the
+/// prohibition to ordinary activated abilities, `kind = Some(Normal)`: a loyalty
+/// ability (CR 606.2: loyalty symbol in its cost) is then outside it. The
+/// prohibition reads no source, so `source_filter` is `Any`.
+pub(crate) fn parse_subject_cant_activate_nonmana(
+    tp: &TextPair<'_>,
+    text: &str,
+) -> Option<StaticDefinition> {
+    let (who, predicate) = strip_casting_prohibition_subject(tp.lower)?;
+    let (rest, kind) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("can't activate abilities"),
+            tag("can\u{2019}t activate abilities"),
+        )),
+        super::shared::parse_mana_ability_exemption_suffix,
+        opt(value(
+            ActivatedAbilityKind::Normal,
+            tag(" or loyalty abilities"),
+        )),
+    )
+        .map(|(_, _, kind)| kind)
+        .parse(predicate)
+        .ok()?;
+    if !rest.trim_end_matches('.').trim().is_empty() {
+        return None;
+    }
+    Some(
+        StaticDefinition::new(StaticMode::CantBeActivated {
+            who,
+            source_filter: TargetFilter::Any,
+            exemption: ActivationExemption::ManaAbilities,
+            kind,
+        })
+        .description(text.to_string()),
+    )
+}
+
 /// CR 701.23 + CR 101.2: Parse CantSearchLibrary statics — a "can't search"
 /// continuous effect takes precedence over any effect directing a search.
 ///
