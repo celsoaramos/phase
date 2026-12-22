@@ -8783,7 +8783,9 @@ pub(super) fn apply_clause_continuation(
                     *enters_attacking = true;
                     *enter_tapped = true;
                 }
-                Effect::Meld { entry, .. } => {
+                // CR 701.42c / CR 701.36a: the melded permanent, or the populated
+                // copy, is the single object the follow-up sentence names.
+                Effect::Meld { entry, .. } | Effect::Populate { entry } => {
                     *entry = crate::types::ability::PermanentEntryMode::TappedAndAttacking {
                         destination: crate::types::ability::EntryAttackDestination::AnyDefender,
                     };
@@ -11298,7 +11300,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::ProliferateTarget { .. }
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::Vote { .. }
@@ -12943,6 +12945,18 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         Effect::CopyTokenOf { .. } | Effect::Token { .. } | Effect::Meld { .. }
             if nom_primitives::scan_contains(&lower, "enters tapped and attacking")
                 || nom_primitives::scan_contains(&lower, "enter tapped and attacking") =>
+        {
+            Some(ContinuationAst::EntersTappedAttacking {
+                moved_filter: None,
+                destination: entry_continuation_destination(&lower),
+            })
+        }
+        // CR 701.36a + CR 508.4: "Populate. The token enters tapped and attacking."
+        // The populated copy is the one object entering; with no named destination
+        // its controller chooses what it attacks as it enters.
+        Effect::Populate { .. }
+            if nom_primitives::scan_contains(&lower, "enters tapped and attacking")
+                && entry_continuation_destination(&lower).is_controller_chooses() =>
         {
             Some(ContinuationAst::EntersTappedAttacking {
                 moved_filter: None,

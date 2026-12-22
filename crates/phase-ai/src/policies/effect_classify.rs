@@ -634,7 +634,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::PayCost { .. }
         | Effect::PhaseIn { .. }
         | Effect::Planeswalk
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::ProcessRadCounters
         | Effect::ProliferateTarget { .. }
         | Effect::PumpAll { .. }

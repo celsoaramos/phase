@@ -28759,6 +28759,13 @@ pub enum WaitingFor {
         player: PlayerId,
         source_id: ObjectId,
         valid_tokens: Vec<ObjectId>,
+        /// CR 508.4: how the chosen token's copy enters, carried from the
+        /// resolving populate instruction across the choice.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::ability::PermanentEntryMode::is_normal"
+        )]
+        entry: crate::types::ability::PermanentEntryMode,
     },
     /// CR 701.30b: "Clash with an opponent" lets the clashing player choose
     /// which opponent to clash with. Only entered when two or more opponents

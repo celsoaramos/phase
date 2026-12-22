@@ -2216,7 +2216,14 @@ mod concretizer_seams {
         let bolt = scenario.add_bolt_to_hand(P0);
         let mut runner = kill_victim_to_triggers(scenario, victim, bolt);
         runner.advance_until_stack_empty();
-        let populate = ResolvedAbility::new(Effect::Populate, vec![], populator, P0);
+        let populate = ResolvedAbility::new(
+            Effect::Populate {
+                entry: Default::default(),
+            },
+            vec![],
+            populator,
+            P0,
+        );
         resolve_ability_chain(runner.state_mut(), &populate, &mut Vec::new(), 0).unwrap();
         relayer(runner.state_mut());
         let tokens = oozes(runner.state());

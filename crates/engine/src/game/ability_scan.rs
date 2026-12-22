@@ -1477,7 +1477,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::Populate => Axes::NONE,
+        Effect::Populate { .. } => Axes::NONE,
         Effect::Clash => Axes::NONE,
         // CR 701.4a: behold projects no growing resource — it is a boolean
         // reveal-or-choose keyword action.
@@ -7668,7 +7668,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::NoOp
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
             | Effect::Behold { .. }
@@ -10165,7 +10165,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::NoteManaSpent
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
@@ -10610,7 +10610,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::NoteManaSpent
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn

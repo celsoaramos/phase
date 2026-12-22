@@ -4111,7 +4111,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::TimeTravel
         | Effect::NoOp
         | Effect::Proliferate
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
@@ -6522,7 +6522,7 @@ fn rw_effect(
             p.merge(rw_quantity_expr(count));
             (p, Some(WriteScope::Created))
         }
-        Effect::Populate => {
+        Effect::Populate { .. } => {
             let mut p = RwProfile::empty();
             p.writes_external.set(StateKind::SetMembership);
             p.writes_created.set(StateKind::SetMembership);

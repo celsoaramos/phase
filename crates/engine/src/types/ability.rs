@@ -790,7 +790,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
@@ -5115,7 +5115,7 @@ impl ResolvedAbility {
             | Effect::NoOp
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn

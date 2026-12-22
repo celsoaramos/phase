@@ -1312,7 +1312,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::NoOp
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
             | Effect::Behold { .. }
@@ -22585,7 +22585,9 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
         // CR 701.56a: Time travel.
         ImperativeFamilyAst::TimeTravel => Effect::TimeTravel,
         // CR 701.36a: Populate.
-        ImperativeFamilyAst::Populate => Effect::Populate,
+        ImperativeFamilyAst::Populate => Effect::Populate {
+            entry: Default::default(),
+        },
         // CR 701.30: Clash with an opponent.
         ImperativeFamilyAst::Clash => Effect::Clash,
         // CR 701.4a: Behold a [quality] — reveal-or-choose keyword action.

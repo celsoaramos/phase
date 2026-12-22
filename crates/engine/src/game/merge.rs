@@ -1276,7 +1276,7 @@ fn is_census_publisher(effect: &Effect) -> bool {
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::Behold { .. }

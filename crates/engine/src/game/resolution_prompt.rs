@@ -338,7 +338,7 @@ pub(crate) fn effect_offers_choice(e: &Effect) -> bool {
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         // CR 701.4a + CR 608.2d: behold may prompt (`WaitingFor::BeholdChoice`
         // when 2+ candidates) — fail-closed MayPrompt.
@@ -1896,7 +1896,9 @@ mod tests {
         let state = probe_board();
         let rejects = [
             Effect::Proliferate,
-            Effect::Populate,
+            Effect::Populate {
+                entry: Default::default(),
+            },
             Effect::Clash,
             Effect::Explore,
             Effect::Scry {

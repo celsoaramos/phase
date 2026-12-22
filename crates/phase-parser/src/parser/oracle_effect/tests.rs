@@ -30763,7 +30763,7 @@ fn populate_conditional_sacrifice_keeps_created_token_not_self_ref() {
         "Populate. If it was kicked, sacrifice it.",
         AbilityKind::Spell,
     );
-    assert!(matches!(&*ability.effect, Effect::Populate));
+    assert!(matches!(&*ability.effect, Effect::Populate { .. }));
     let sub = ability.sub_ability.as_ref().expect("expected sub_ability");
     assert!(
         sub.condition.is_some(),
@@ -51308,7 +51308,7 @@ fn effect_clash_with_defending_player() {
 fn effect_populate() {
     let e = parse_effect("populate");
     assert!(
-        matches!(e, Effect::Populate),
+        matches!(e, Effect::Populate { .. }),
         "expected Populate, got: {e:?}"
     );
 }
@@ -64760,7 +64760,7 @@ fn populate_qualifier_takes_precedence_over_plain_the_token() {
         AbilityKind::Spell,
     );
     assert!(
-        matches!(&*ability.effect, Effect::Populate),
+        matches!(&*ability.effect, Effect::Populate { .. }),
         "outer effect should be Populate, got {:?}",
         ability.effect
     );
@@ -83030,7 +83030,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
@@ -118966,7 +118966,7 @@ fn plural_token_sacrifice_stops_at_nearer_producers() {
         ("Create two 1/1 white Soldier creature tokens. Draw a card. Sacrifice them at the beginning of the next end step.", |effect| matches!(effect, Effect::Draw { .. }), true),
         // Coursers' Accord creates a token then populates. The synthetic cleanup
         // probes which producer wins when a plural anaphor follows both.
-        ("Create two 1/1 white Soldier creature tokens. Populate. Sacrifice them at the beginning of the next end step.", |effect| matches!(effect, Effect::Populate), false),
+        ("Create two 1/1 white Soldier creature tokens. Populate. Sacrifice them at the beginning of the next end step.", |effect| matches!(effect, Effect::Populate { .. }), false),
         // Thatcher Revolt supplies the cleanup; Final Judgment supplies the
         // exile instruction. A combined fixture probes the competing referents.
         ("Create two 1/1 white Soldier creature tokens. Exile all creatures. Sacrifice them at the beginning of the next end step.", |effect| matches!(effect, Effect::ChangeZoneAll { destination: Zone::Exile, .. }), false),

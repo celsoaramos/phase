@@ -7856,7 +7856,7 @@ fn settle_entries_before_repeat_occurrence(
         // CR 701.36a (populate), CR 701.16a (investigate), CR 701.53a (incubate),
         // CR 701.62a (manifest dread), CR 701.40a (manifest), CR 701.58a (cloak),
         // CR 701.47a (amass): each is one action that puts a permanent onto the battlefield.
-        Effect::Populate
+        Effect::Populate { .. }
             | Effect::Investigate
             | Effect::Incubate { .. }
             | Effect::ManifestDread
@@ -7888,7 +7888,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::Investigate
         | Effect::Amass { .. }
         | Effect::Incubate { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Manifest { .. }
         | Effect::ManifestDread
         | Effect::Cloak { .. } => true,
@@ -8613,7 +8613,7 @@ impl MovedObjectsSource {
             | Effect::NoOp
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::ExileTopCardContest { .. }
             | Effect::Behold { .. }
@@ -9106,7 +9106,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::Behold { .. }
@@ -9683,7 +9683,7 @@ fn node_with_entry_modifications(
         | Effect::PhaseOut { .. }
         | Effect::PhysicalContest { .. }
         | Effect::Planeswalk
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::PreventDamage { .. }
         | Effect::ProcessRadCounters
         | Effect::Proliferate
@@ -12221,7 +12221,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
@@ -13633,7 +13633,7 @@ fn effect_fields_read_filter_population(
         | Effect::TimeTravel
         | Effect::NoOp
         | Effect::Proliferate
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::ExileTopCardContest { .. }
         | Effect::EndTheTurn
@@ -18094,7 +18094,7 @@ fn resolve_legacy_effect(
         Effect::ProliferateTarget { .. } => proliferate::resolve_target(state, ability, events),
         Effect::EndTheTurn => end_the_turn::resolve(state, ability, events),
         Effect::EndCombatPhase => end_combat_phase::resolve(state, ability, events),
-        Effect::Populate => populate::resolve(state, ability, events),
+        Effect::Populate { .. } => populate::resolve(state, ability, events),
         Effect::Clash => unreachable!("native Clash dispatch precedes the legacy adapter"),
         Effect::DealDamage { .. }
         | Effect::DamageAll { .. }
