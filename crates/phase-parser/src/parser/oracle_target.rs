@@ -7417,6 +7417,8 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11551,6 +11553,32 @@ pub(crate) fn parse_shared_quality(
     .parse(input)
 }
 
+/// CR 401.2 + CR 401.5: "the top card of a library" (any player's) or "the
+/// top card of your library" as a reference object — the current top card of
+/// each library, or of yours (Skybreen: "Spells that share a card type with the
+/// top card of a library can't be cast").
+fn parse_library_top_card_reference(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, _) = tag("the top card of ").parse(input)?;
+    let (rest, owner) = alt((
+        value(None, alt((tag("a library"), tag("any library")))),
+        value(Some(ControllerRef::You), tag("your library")),
+    ))
+    .parse(rest)?;
+    let mut properties = vec![
+        FilterProp::InZone {
+            zone: Zone::Library,
+        },
+        FilterProp::TopOfLibrary,
+    ];
+    if let Some(controller) = owner {
+        properties.push(FilterProp::Owned { controller });
+    }
+    Ok((
+        rest,
+        TargetFilter::Typed(TypedFilter::default().properties(properties)),
+    ))
+}
+
 pub(crate) fn parse_shared_quality_reference<'a>(
     input: &'a str,
     ctx: &ParseContext,
@@ -11559,6 +11587,10 @@ pub(crate) fn parse_shared_quality_reference<'a>(
     // cost-paid object ("the sacrificed creature"; "the exiled card" for
     // exile-cost abilities), so preserve the caller's cost context.
     if let Ok((rest, filter)) = parse_cost_paid_object_reference(input, ctx) {
+        return Ok((rest, filter));
+    }
+
+    if let Ok((rest, filter)) = parse_library_top_card_reference(input) {
         return Ok((rest, filter));
     }
 
@@ -12721,6 +12753,21 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         }
     }
 
+    // CR 106.7: "that could produce {C}" — the mana a permanent could produce
+    // (Obsidian Charmaw: "for each land your opponents control that could
+    // produce {C}").
+    if let Ok((rest, mana)) = preceded(
+        tag::<_, _, OracleError<'_>>("that could produce "),
+        parse_mana_type_symbol,
+    )
+    .parse(trimmed)
+    {
+        return Some((
+            vec![FilterProp::CouldProduceMana { mana }],
+            leading_ws + trimmed.len() - rest.len(),
+        ));
+    }
+
     if let Some(parsed) = parse_color_relative_clause_suffix(trimmed, leading_ws) {
         return Some(parsed);
     }
@@ -13235,6 +13282,20 @@ fn parse_attached_to_host_relative_clause_suffix(
     };
     let consumed = leading_ws + intro_len + (after_intro.len() - rest.len());
     Some((vec![prop], consumed))
+}
+
+/// CR 106.1b: one symbol naming a single type of mana — a color or colorless.
+fn parse_mana_type_symbol(input: &str) -> OracleResult<'_, crate::types::mana::ManaType> {
+    use crate::types::mana::ManaType;
+    alt((
+        value(ManaType::White, tag("{w}")),
+        value(ManaType::Blue, tag("{u}")),
+        value(ManaType::Black, tag("{b}")),
+        value(ManaType::Red, tag("{r}")),
+        value(ManaType::Green, tag("{g}")),
+        value(ManaType::Colorless, tag("{c}")),
+    ))
+    .parse(input)
 }
 
 fn parse_relative_clause_intro(trimmed: &str) -> Option<(&str, usize, bool)> {
@@ -22472,6 +22533,33 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
             }]
         );
+    }
+
+    /// CR 106.7: "that could produce {C}" (and each colored symbol) → the
+    /// could-produce predicate for that mana type; a hybrid or generic symbol
+    /// names no single type of mana and is refused.
+    #[test]
+    fn parse_that_clause_could_produce_mana_type() {
+        use crate::types::mana::ManaType;
+        for (symbol, mana) in [
+            ("{c}", ManaType::Colorless),
+            ("{w}", ManaType::White),
+            ("{g}", ManaType::Green),
+        ] {
+            let phrase = format!(" that could produce {symbol}");
+            let (props, consumed) =
+                parse_that_clause_suffix(&phrase, None).expect("could-produce clause must parse");
+            assert_eq!(consumed, phrase.len());
+            assert_eq!(props, vec![FilterProp::CouldProduceMana { mana }]);
+        }
+        for refused in [" that could produce {2}", " that could produce {w/u}"] {
+            assert!(
+                parse_that_clause_suffix(refused, None).is_none_or(|(props, _)| !props
+                    .iter()
+                    .any(|p| matches!(p, FilterProp::CouldProduceMana { .. }))),
+                "{refused} must not read as a single mana type"
+            );
+        }
     }
 
     /// Plural relative-clause form "that have a +1/+1 counter on them" → the

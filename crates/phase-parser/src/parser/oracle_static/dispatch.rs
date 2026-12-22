@@ -3253,6 +3253,13 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // --- "<subject> can't activate abilities that aren't mana abilities[ or loyalty abilities]" ---
+    // CR 602.5 + CR 605.1a + CR 606.2: Overwhelming Splendor — every non-mana
+    // activation, optionally sparing loyalty abilities, is prohibited for the subject.
+    if let Some(def) = parse_subject_cant_activate_nonmana(&tp, &text) {
+        return Some(def);
+    }
+
     // --- "~ can be attached only to {filter}" ---
     // CR 301.5 + CR 303.4 + CR 701.3a: Positive attachment restriction on an
     // Aura/Equipment — the source can only attach to a host matching the parsed
