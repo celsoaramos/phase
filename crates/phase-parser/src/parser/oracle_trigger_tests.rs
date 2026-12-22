@@ -14635,7 +14635,8 @@ fn trigger_mana_cannons_uses_triggering_spell_color_count() {
                 *amount,
                 QuantityExpr::Ref {
                     qty: QuantityRef::ObjectColorCount {
-                        scope: ObjectScope::EventSource
+                        scope: ObjectScope::EventSource,
+                        among: crate::types::ability::ColorCountPool::AllColors,
                     }
                 }
             );
@@ -53455,4 +53456,176 @@ fn unless_that_player_sacrifices_it_names_the_declared_target() {
         self_def.unless_pay.as_ref().map(|u| &u.cost),
         Some(AbilityCost::Sacrifice(cost)) if cost.target == TargetFilter::ParentTarget
     ));
+}
+
+#[test]
+fn damaged_object_head_hoists_the_damage_history_intervening_if() {
+    // CR 603.4 + CR 120.10 + CR 112.1: Aegar, the Freezing Flame — "it" is the
+    // object dealt excess damage, and "spell" is a source that was on the stack
+    // when it dealt the damage, not any card.
+    let def = parse_trigger_line(
+        "Whenever a creature or planeswalker an opponent controls is dealt excess damage, if a Giant, Wizard, or spell you controlled dealt damage to it this turn, draw a card.",
+        "Aegar, the Freezing Flame",
+    );
+    assert_eq!(def.mode, TriggerMode::ExcessDamageAll);
+    let Some(TriggerCondition::DealtDamageThisTurnBySource {
+        source: TargetFilter::Or { filters },
+    }) = &def.condition
+    else {
+        panic!("expected the damage-history gate, got {:?}", def.condition);
+    };
+    assert_eq!(filters.len(), 3);
+    let TargetFilter::Typed(spell) = &filters[2] else {
+        panic!("{:?}", filters[2]);
+    };
+    assert!(spell.type_filters.is_empty(), "{spell:?}");
+    assert!(spell
+        .properties
+        .contains(&FilterProp::InZone { zone: Zone::Stack }));
+    assert_eq!(spell.controller, Some(ControllerRef::You));
+    assert!(matches!(
+        &*def.execute.as_deref().expect("effect body").effect,
+        Effect::Draw { .. }
+    ));
+}
+
+#[test]
+fn damage_history_intervening_if_needs_a_damaged_or_dying_head() {
+    // Control: on an attack head "it" is not a damaged object, so the clause is
+    // not hoisted as the damage-history gate.
+    let def = parse_trigger_line(
+        "Whenever a creature an opponent controls attacks, if a spell you controlled dealt damage to it this turn, draw a card.",
+        "X",
+    );
+    assert!(
+        !matches!(
+            def.condition,
+            Some(TriggerCondition::DealtDamageThisTurnBySource { .. })
+        ),
+        "{:?}",
+        def.condition
+    );
+}
+
+#[test]
+fn no_other_creatures_attacking_that_player_is_the_alone_gate() {
+    // CR 506.6 + CR 603.4: Jin Sakai, Ghost of Tsushima — "that player" is the
+    // player the triggering creature attacks; no other attacker may share that
+    // attack target.
+    let def = parse_trigger_line(
+        "Whenever a creature you control attacks a player, if no other creatures are attacking that player, it gains double strike until end of turn.",
+        "Jin Sakai, Ghost of Tsushima",
+    );
+    assert_eq!(def.mode, TriggerMode::Attacks);
+    assert_eq!(
+        def.condition,
+        Some(TriggerCondition::Not {
+            condition: Box::new(TriggerCondition::MinCoAttackers {
+                minimum: 1,
+                filter: None,
+                scope: CoAttackerScope::SameAttackTarget,
+            }),
+        })
+    );
+    assert!(!has_unimplemented(def.execute.as_deref().expect("body")));
+}
+
+#[test]
+fn no_other_creatures_attacking_that_player_needs_an_attacks_a_player_head() {
+    // Control: with no attacked player in the head, "that player" names
+    // nothing the gate can anchor on, so it is not hoisted.
+    let def = parse_trigger_line(
+        "Whenever a creature you control attacks, if no other creatures are attacking that player, it gains double strike until end of turn.",
+        "X",
+    );
+    assert!(
+        !matches!(def.condition, Some(TriggerCondition::Not { .. })),
+        "{:?}",
+        def.condition
+    );
+}
+
+#[test]
+fn no_other_creatures_attacking_that_player_gates_a_modal_trigger() {
+    // CR 506.6 + CR 700.2b: the printed Jin Sakai header ends at the gate,
+    // before its "choose one —" modes.
+    let parsed = parse_oracle_text(
+        "Whenever a creature you control attacks a player, if no other creatures are attacking that player, choose one —\n• Standoff — It gains double strike until end of turn.\n• Ghost — It can't be blocked this turn.",
+        "Jin Sakai, Ghost of Tsushima",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let trigger = &parsed.triggers[0];
+    assert!(
+        matches!(trigger.condition, Some(TriggerCondition::Not { .. })),
+        "{:?}",
+        trigger.condition
+    );
+    let execute = trigger.execute.as_deref().expect("modal body");
+    assert!(!has_unimplemented(execute), "{execute:?}");
+}
+
+#[test]
+fn target_player_other_than_its_controller_excludes_the_event_objects_controller() {
+    // CR 115.1 + CR 109.4: Lucy MacLean — "its" is the token that entered, so
+    // the copy's creator is any player but that token's controller; the draw is
+    // gated on an opponent having created the copy (CR 111.2 + CR 608.2c).
+    let def = parse_trigger_line(
+        "Whenever a token enters, you may have target player other than its controller create a token that's a copy of it, then you draw a card if an opponent created a token this way. Do this only once each turn.",
+        "Lucy MacLean, Positively Armed",
+    );
+    let execute = def.execute.as_deref().expect("body");
+    let Effect::CopyTokenOf { owner, .. } = &*execute.effect else {
+        panic!("{:?}", execute.effect);
+    };
+    assert_eq!(
+        owner,
+        &TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::TriggeringSourceController),
+                relation: PlayerRelation::All,
+            }),
+        }
+    );
+    let draw = execute.sub_ability.as_deref().expect("draw");
+    assert!(
+        matches!(&*draw.effect, Effect::Draw { .. }),
+        "{:?}",
+        draw.effect
+    );
+    assert!(
+        matches!(
+            &draw.condition,
+            Some(AbilityCondition::QuantityCheck {
+                comparator: Comparator::GE,
+                ..
+            })
+        ),
+        "{:?}",
+        draw.condition
+    );
+    assert!(!has_unimplemented(execute));
+}
+
+#[test]
+fn target_player_other_than_needs_a_named_referent() {
+    // Control: "other than" with a referent this grammar does not name is not
+    // read as the event object's controller.
+    let def = parse_trigger_line(
+        "Whenever a token enters, you may have target player other than the monarch create a token that's a copy of it.",
+        "X",
+    );
+    let execute = def.execute.as_deref().expect("body");
+    assert!(
+        !matches!(
+            &*execute.effect,
+            Effect::CopyTokenOf {
+                owner: TargetFilter::PlayerMatching { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        execute.effect
+    );
 }

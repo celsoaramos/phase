@@ -20676,7 +20676,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },
@@ -20749,7 +20749,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             card_type_set_source_binding_diverges(source, reader)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -25171,47 +25171,29 @@ fn evaluate_trigger_condition_with_source(
         ),
         // CR 700.4 + CR 120.1: True when the dying creature was dealt damage by the
         // trigger source this turn.
-        TriggerCondition::DealtDamageBySourceThisTurn => {
-            // Extract the dying creature's ID from the trigger event. Only
-            // CreatureDestroyed and ZoneChanged (dies = battlefield→graveyard)
-            // carry the dying creature — other event shapes are not valid here.
-            let dying_creature = trigger_event.and_then(|e| match e {
-                GameEvent::CreatureDestroyed { object_id, .. } => Some(*object_id),
-                GameEvent::ZoneChanged { object_id, .. } => Some(*object_id),
-                _ => None,
-            });
-            match (source_context, dying_creature) {
-                // CR 400.7: match the source by ObjectId AND incarnation — a
-                // re-entered source is a new object that dealt no prior damage.
-                (Some(source), Some(subj)) => {
-                    let source_id = source.identity.reference.object_id;
-                    state.damage_dealt_this_turn.iter().any(|r| {
-                        r.source_id == source_id
-                            && damage_record_source_incarnation_matches(r, source)
-                            && damage_record_matches_dying_object(state, r, subj, trigger_event)
-                    })
-                }
-                _ => false,
+        TriggerCondition::DealtDamageBySourceThisTurn => match source_context {
+            // CR 400.7: match the source by ObjectId AND incarnation — a
+            // re-entered source is a new object that dealt no prior damage.
+            Some(source) => {
+                let source_id = source.identity.reference.object_id;
+                state.damage_dealt_this_turn.iter().any(|r| {
+                    r.source_id == source_id
+                        && damage_record_source_incarnation_matches(r, source)
+                        && damage_record_matches_event_subject(state, r, trigger_event)
+                })
             }
-        }
+            None => false,
+        },
         // CR 700.4 + CR 120.1 + CR 608.2i: "another creature dealt damage this turn
         // by [source filter] dies" — match the dying creature against damage records
         // whose source satisfies the filter (Spider you controlled, etc.).
         TriggerCondition::DealtDamageThisTurnBySource { source } => {
-            let dying_creature = trigger_event.and_then(|e| match e {
-                GameEvent::CreatureDestroyed { object_id, .. } => Some(*object_id),
-                GameEvent::ZoneChanged { object_id, .. } => Some(*object_id),
-                _ => None,
-            });
-            let Some(subj) = dying_creature else {
-                return false;
-            };
             let ctx = source_context.map_or_else(
                 || FilterContext::from_source_with_controller(ObjectId(0), controller),
                 |source| FilterContext::from_trigger_source_with_controller(source, controller),
             );
             state.damage_dealt_this_turn.iter().any(|record| {
-                damage_record_matches_dying_object(state, record, subj, trigger_event)
+                damage_record_matches_event_subject(state, record, trigger_event)
                     && matches_target_filter_on_damage_record_source(state, record, source, &ctx)
             })
         }
@@ -26236,6 +26218,38 @@ fn damage_record_source_incarnation_matches(
         .is_none_or(|recorded_incarnation| {
             source_context.identity.reference.incarnation == recorded_incarnation
         })
+}
+
+/// CR 603.4 + CR 120.1 + CR 400.7: whether `record` is damage dealt to the
+/// object a damage-history intervening-if's "it" names ("if <a source> dealt
+/// damage to it this turn"): the dying creature of a death event (CR 700.4), or
+/// the damaged object of a damage event ("Whenever a creature … is dealt excess
+/// damage", CR 120.10) at the incarnation that event recorded, so the check still
+/// holds when the condition is rechecked after that object died. Any other event
+/// names no such object.
+fn damage_record_matches_event_subject(
+    state: &GameState,
+    record: &DamageRecord,
+    trigger_event: Option<&GameEvent>,
+) -> bool {
+    match trigger_event {
+        Some(GameEvent::CreatureDestroyed { object_id, .. })
+        | Some(GameEvent::ZoneChanged { object_id, .. }) => {
+            damage_record_matches_dying_object(state, record, *object_id, trigger_event)
+        }
+        Some(GameEvent::DamageDealt {
+            target: target @ TargetRef::Object(_),
+            target_incarnation,
+            ..
+        }) => {
+            record.target == *target
+                && match (record.target_incarnation, target_incarnation) {
+                    (Some(recorded), Some(damaged)) => recorded == *damaged,
+                    _ => true,
+                }
+        }
+        _ => false,
+    }
 }
 
 pub(crate) fn damage_record_matches_dying_object(
@@ -36105,6 +36119,7 @@ pub mod tests {
         for qty in [
             QuantityRef::DistinctColorsAmong {
                 source: objects(TargetFilter::CostPaidObject),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
             QuantityRef::DistinctCardTypes {
                 source: objects(TargetFilter::CostPaidObject),

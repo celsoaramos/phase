@@ -3297,7 +3297,7 @@ fn legacy_continuous_modification(m: &ContinuousModification) -> bool {
         | ContinuousModification::AddStaticMode { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         // CR 613.1b + CR 725.5: designation-anchored control carries no
@@ -7610,7 +7610,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => characteristic_source_read_bounded(source),
+        | QuantityRef::DistinctColorsAmong { source, .. } => characteristic_source_read_bounded(source),
         // CR 603.10a (PR-6.75 c5): promoted out of the fail-closed group below to
         // its own arm so the next field addition is compiler-visible (a read-bearing
         // field must force a re-audit). `bind_per_member()` is the HONEST
@@ -9115,6 +9115,7 @@ mod tests {
             },
             QuantityRef::DistinctColorsAmong {
                 source: journal.clone(),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         ] {
             assert_eq!(

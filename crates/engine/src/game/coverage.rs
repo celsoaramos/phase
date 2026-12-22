@@ -1970,7 +1970,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         },
         QuantityRef::TargetObjectManaValue { .. } => "target object's mana value".into(),
         QuantityRef::TargetCount { .. } => "number of chosen targets".into(),
-        QuantityRef::ObjectColorCount { scope } => match scope {
+        QuantityRef::ObjectColorCount { scope, .. } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 "self colors".into()
             }
@@ -2213,7 +2213,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 fmt_controller(controller)
             )
         }
-        QuantityRef::DistinctColorsAmong { source } => {
+        QuantityRef::DistinctColorsAmong { source, .. } => {
             format!(
                 "# of colors among {}",
                 fmt_characteristic_population_bounded(source)
@@ -6305,7 +6305,7 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
         ContinuousModification::GrantStaticAbility { .. } => "grant static ability".into(),
         ContinuousModification::SwitchPowerToughness => "switch P/T".into(),
         ContinuousModification::AssignDamageFromToughness => "damage from toughness".into(),
-        ContinuousModification::AssignDamageAsThoughUnblocked => {
+        ContinuousModification::AssignDamageAsThoughUnblocked { .. } => {
             "damage as though unblocked".into()
         }
         ContinuousModification::ChangeController => "change controller".into(),
@@ -13421,7 +13421,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         },
         QuantityRef::TargetObjectManaValue { .. } => ("TargetObjectManaValue", Handled),
         QuantityRef::TargetCount { .. } => ("TargetCount", Handled),
-        QuantityRef::ObjectColorCount { scope } => match scope {
+        QuantityRef::ObjectColorCount { scope, .. } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 ("SourceObjectColorCount", Handled)
             }
@@ -13604,7 +13604,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::ExiledCardPower { .. } => ("ExiledCardPower", Handled),
         QuantityRef::ZoneCardCount { .. } => ("ZoneCardCount", Handled),
         QuantityRef::BasicLandTypeCount { .. } => ("BasicLandTypeCount", Handled),
-        QuantityRef::DistinctColorsAmong { source } => {
+        QuantityRef::DistinctColorsAmong { source, .. } => {
             ("DistinctColorsAmong", batch_filter_support(source))
         }
         QuantityRef::DistinctCounterKindsAmong { .. } => ("DistinctCounterKindsAmong", Handled),
@@ -26949,6 +26949,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 "DistinctColorsAmong",
                 QuantityRef::DistinctColorsAmong {
                     source: poisoned.clone(),
+                    unit: crate::types::ability::ColorTallyUnit::Colors,
                 },
             ),
         ] {

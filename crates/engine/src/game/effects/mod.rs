@@ -6290,6 +6290,27 @@ fn zone_changed_this_way_referent(
         .map(ObjectIncarnationRef::from_object)
 }
 
+/// CR 400.7j + CR 603.12: "Put that card onto the battlefield … When you put a
+/// creature card onto the battlefield this way, it fights ~" (Hans Eriksson) —
+/// the parent named the card where it was, but the instruction moved it to a
+/// public zone, and "it" is the object it became there. The parent's
+/// occurrence of the one object the "this way" gate names is re-pinned to that
+/// object's current incarnation; every other occurrence keeps its own pin.
+fn follow_zone_changed_referent(state: &GameState, reflexive: &mut ResolvedAbility) {
+    let Some(moved) = zone_changed_this_way_referent(state, reflexive) else {
+        return;
+    };
+    let occurrences = reflexive
+        .target_occurrences()
+        .into_iter()
+        .map(|(target, pin)| match target {
+            TargetRef::Object(id) if id == moved.object_id => (target, Some(moved)),
+            _ => (target, pin),
+        })
+        .collect();
+    reflexive.replace_target_occurrences(occurrences);
+}
+
 fn try_materialize_reflexive_trigger_step(
     state: &mut GameState,
     reflexive: &ResolvedAbility,
@@ -6459,6 +6480,7 @@ fn try_materialize_reflexive_trigger_inner(
             && should_propagate_parent_targets(parent, &owned)
         {
             owned.mirror_targets_from(parent);
+            follow_zone_changed_referent(state, &mut owned);
             propagated_parent_targets = true;
         }
         apply_parent_chain_context(&mut owned, parent, effect_context_object, state);
@@ -10056,6 +10078,14 @@ fn resolve_optional_effect_decision_step(
                     publish_empty_return_result_for_active(state, result_id)?;
                 }
             }
+            // CR 111.1 + CR 608.2c: a declined token creator created no token,
+            // so a following "if <player> created a token this way" reads an
+            // empty `LastCreated` rather than a token an earlier resolution made
+            // (Lucy MacLean, Positively Armed). Settled before the surviving
+            // branch runs, as the declined return result is above.
+            if ability.effect.is_token_creator() {
+                state.last_created_token_ids.clear();
+            }
             if let Some(branch) = decline_branch {
                 let mut resolved = branch.into_owned();
                 // CR 608.2c: inherit the parent's resolved object targets ONLY
@@ -10458,7 +10488,7 @@ fn declined_search_quantity_dependency(
             QuantityRef::DistinctCardTypes { source }
             | QuantityRef::SharedCardTypes { source }
             | QuantityRef::DistinctSubtypes { source, .. }
-            | QuantityRef::DistinctColorsAmong { source } => {
+            | QuantityRef::DistinctColorsAmong { source, .. } => {
                 declined_search_population_dependency(state, source, information, context)
             }
             QuantityRef::PropertyAggregate(aggregate) => declined_search_population_dependency(
@@ -10652,7 +10682,7 @@ fn declined_search_quantity_ref_dependency(
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
         | QuantityRef::KeywordMagnitude { scope, .. }
@@ -14871,7 +14901,7 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         | ContinuousModification::ChangeControllerToDesignation { .. }
@@ -16468,7 +16498,7 @@ fn quantity_ref_references_demonstrative(qty: &QuantityRef) -> bool {
         | QuantityRef::Power { scope, .. }
         | QuantityRef::Toughness { scope }
         | QuantityRef::CountersOn { scope, .. }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },
@@ -19620,7 +19650,7 @@ fn quantity_ref_references_tracked_set(qty: &QuantityRef) -> bool {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             card_type_set_source_references_tracked_set(source)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -42711,7 +42741,10 @@ mod tests {
                         exclude: crate::types::ability::SubtypeExclusion::None,
                         restrict: None,
                     },
-                    QuantityRef::DistinctColorsAmong { source: journal },
+                    QuantityRef::DistinctColorsAmong {
+                        source: journal,
+                        unit: crate::types::ability::ColorTallyUnit::Colors,
+                    },
                     QuantityRef::ZoneCardCount {
                         filter: Some(filter.clone()),
                         zone: crate::types::ability::ZoneRef::Hand,
@@ -44812,6 +44845,7 @@ mod tests {
             },
             QuantityRef::DistinctColorsAmong {
                 source: source.clone(),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
             QuantityRef::PropertyAggregate(
                 crate::types::ability::PropertyAggregate::new(
@@ -44845,7 +44879,7 @@ mod tests {
                 QuantityRef::DistinctCardTypes { source }
                 | QuantityRef::SharedCardTypes { source }
                 | QuantityRef::DistinctSubtypes { source, .. }
-                | QuantityRef::DistinctColorsAmong { source } => source,
+                | QuantityRef::DistinctColorsAmong { source, .. } => source,
                 QuantityRef::PropertyAggregate(aggregate) => aggregate.source(),
                 _ => unreachable!(),
             };
@@ -45170,6 +45204,7 @@ mod tests {
                     },
                     QuantityRef::DistinctColorsAmong {
                         source: population.clone(),
+                        unit: crate::types::ability::ColorTallyUnit::Colors,
                     },
                 ] {
                     let mut independent = declined_search_test_ability(Effect::GainLife {
@@ -52376,6 +52411,7 @@ mod tests {
                     caused_by: None,
                     filter: None,
                 },
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(
@@ -52396,6 +52432,7 @@ mod tests {
                     ])
                     .expect("two-member union is valid"),
                 },
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(
@@ -52406,6 +52443,7 @@ mod tests {
         let unrelated = QuantityExpr::Ref {
             qty: QuantityRef::DistinctColorsAmong {
                 source: crate::types::ability::CardTypeSetSource::ExiledBySource,
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(

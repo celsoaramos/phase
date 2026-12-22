@@ -2575,7 +2575,11 @@ pub(crate) fn parse_for_each_assign_damage_as_though_unblocked(
 
     let mut def = StaticDefinition::continuous()
         .affected(subject)
-        .modifications(vec![ContinuousModification::AssignDamageAsThoughUnblocked])
+        .modifications(vec![
+            ContinuousModification::AssignDamageAsThoughUnblocked {
+                assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+            },
+        ])
         .description(text.to_string());
     def.condition = condition;
     Some(def)
@@ -2606,7 +2610,11 @@ pub(crate) fn parse_assign_damage_as_though_unblocked(
     Some(
         StaticDefinition::continuous()
             .affected(TargetFilter::SelfRef)
-            .modifications(vec![ContinuousModification::AssignDamageAsThoughUnblocked])
+            .modifications(vec![
+                ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+                },
+            ])
             .description(text.to_string()),
     )
 }
@@ -2646,7 +2654,11 @@ pub(crate) fn parse_attached_creature_assign_damage_as_though_unblocked(
     Some(
         StaticDefinition::continuous()
             .affected(affected)
-            .modifications(vec![ContinuousModification::AssignDamageAsThoughUnblocked])
+            .modifications(vec![
+                ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+                },
+            ])
             .description(text.to_string()),
     )
 }
@@ -4050,7 +4062,9 @@ mod assign_damage_pronoun_tests {
         assert_eq!(def.affected, Some(TargetFilter::SelfRef));
         assert_eq!(
             def.modifications,
-            vec![ContinuousModification::AssignDamageAsThoughUnblocked]
+            vec![ContinuousModification::AssignDamageAsThoughUnblocked {
+                assignment: crate::types::ability::UnblockedAssignment::MayChoose
+            }]
         );
     }
 

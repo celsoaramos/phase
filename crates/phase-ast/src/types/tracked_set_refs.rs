@@ -37,7 +37,7 @@ pub fn quantity_expr_references_tracked_set(qty: &QuantityExpr) -> bool {
             QuantityRef::DistinctCardTypes { source }
             | QuantityRef::SharedCardTypes { source }
             | QuantityRef::DistinctSubtypes { source, .. }
-            | QuantityRef::DistinctColorsAmong { source } => {
+            | QuantityRef::DistinctColorsAmong { source, .. } => {
                 card_type_set_source_references_tracked_set(source)
             }
             QuantityRef::PropertyAggregate(aggregate) => {

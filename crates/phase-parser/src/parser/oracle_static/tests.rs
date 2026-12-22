@@ -231,7 +231,7 @@ fn dynamic_power_value(modification: &ContinuousModification) -> Option<&Quantit
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         | ContinuousModification::ChangeControllerToDesignation { .. }
@@ -21277,6 +21277,7 @@ fn equipped_creature_gets_dynamic_pt_for_each_color_among_permanents() {
                     properties: Vec::new(),
                 }),
             },
+            unit: crate::types::ability::ColorTallyUnit::Colors,
         },
     };
     assert!(
@@ -22451,6 +22452,7 @@ fn static_for_each_of_its_colors_emits_recipient_color_count() {
         &QuantityExpr::Ref {
             qty: QuantityRef::ObjectColorCount {
                 scope: ObjectScope::Recipient,
+                among: crate::types::ability::ColorCountPool::AllColors,
             },
         }
     );
@@ -22459,7 +22461,8 @@ fn static_for_each_of_its_colors_emits_recipient_color_count() {
         ContinuousModification::AddDynamicToughness {
             value: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectColorCount {
-                    scope: ObjectScope::Recipient
+                    scope: ObjectScope::Recipient,
+                    ..
                 }
             }
         }
@@ -26692,7 +26695,9 @@ fn static_assign_damage_as_though_unblocked_self() {
     assert_eq!(def.affected, Some(TargetFilter::SelfRef));
     assert!(def
         .modifications
-        .contains(&ContinuousModification::AssignDamageAsThoughUnblocked));
+        .contains(&ContinuousModification::AssignDamageAsThoughUnblocked {
+            assignment: crate::types::ability::UnblockedAssignment::MayChoose
+        }));
 }
 
 #[test]
@@ -26710,7 +26715,9 @@ fn static_assign_damage_as_though_unblocked_enchanted_controller() {
     );
     assert!(def
         .modifications
-        .contains(&ContinuousModification::AssignDamageAsThoughUnblocked));
+        .contains(&ContinuousModification::AssignDamageAsThoughUnblocked {
+            assignment: crate::types::ability::UnblockedAssignment::MayChoose
+        }));
 }
 
 // --- Group C: Casting prohibition variants ---
@@ -45278,7 +45285,9 @@ fn for_each_creature_assign_damage_as_though_unblocked_class_grant() {
     assert_eq!(behemoth.affected, Some(creature_you.clone()));
     assert_eq!(
         behemoth.modifications,
-        vec![ContinuousModification::AssignDamageAsThoughUnblocked]
+        vec![ContinuousModification::AssignDamageAsThoughUnblocked {
+            assignment: crate::types::ability::UnblockedAssignment::MayChoose
+        }]
     );
     assert_eq!(behemoth.condition, Some(StaticCondition::SourceIsAttacking));
 
@@ -45295,7 +45304,9 @@ fn for_each_creature_assign_damage_as_though_unblocked_class_grant() {
         .iter()
         .find(|d| {
             d.modifications
-                .contains(&ContinuousModification::AssignDamageAsThoughUnblocked)
+                .contains(&ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+                })
         })
         .unwrap_or_else(|| panic!("card path produced no grant: {:?}", parsed.statics));
     assert_eq!(grant.affected, Some(creature_you.clone()));
@@ -45309,7 +45320,9 @@ fn for_each_creature_assign_damage_as_though_unblocked_class_grant() {
     assert_eq!(zilortha.condition, None);
     assert_eq!(
         zilortha.modifications,
-        vec![ContinuousModification::AssignDamageAsThoughUnblocked]
+        vec![ContinuousModification::AssignDamageAsThoughUnblocked {
+            assignment: crate::types::ability::UnblockedAssignment::MayChoose
+        }]
     );
     let Some(TargetFilter::Typed(tf)) = &zilortha.affected else {
         panic!(
@@ -45387,7 +45400,9 @@ fn for_each_creature_assign_damage_as_though_unblocked_declines_unmodeled_forms(
     let grants_unblocked = |text: &str| {
         parse_static_line(text).is_some_and(|d| {
             d.modifications
-                .contains(&ContinuousModification::AssignDamageAsThoughUnblocked)
+                .contains(&ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+                })
         })
     };
     for text in [

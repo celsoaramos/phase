@@ -161,7 +161,45 @@ pub enum ChosenAttribute {
     NotedManaSpent(Vec<ManaType>),
 }
 
+/// CR 105.4 + CR 608.2d: the colors of the newest color choice among
+/// `attributes` — a chosen color or a chosen pair ("choose two colors") —
+/// empty when none was made. The plural sibling of the newest-match
+/// `current_chosen_color` read.
+pub fn current_chosen_colors(attributes: &[ChosenAttribute]) -> &[ManaColor] {
+    attributes
+        .iter()
+        .rev()
+        .find_map(ChosenAttribute::chosen_colors)
+        .unwrap_or(&[])
+}
+
 impl ChosenAttribute {
+    /// CR 105.4: the colors a color choice records — one chosen color or the
+    /// chosen pair; `None` for every other choice.
+    pub fn chosen_colors(&self) -> Option<&[ManaColor]> {
+        match self {
+            Self::Color(color) => Some(std::slice::from_ref(color)),
+            Self::TwoColors(colors) => Some(colors),
+            Self::CreatureType(_)
+            | Self::BasicLandType(_)
+            | Self::CardType(_)
+            | Self::OddOrEven(_)
+            | Self::CardName(_)
+            | Self::Number(_)
+            | Self::RevealedNumber(_)
+            | Self::Player(_)
+            | Self::TributeOutcome(_)
+            | Self::Keyword(_)
+            | Self::Label(_)
+            | Self::Card(_)
+            | Self::Counter(_)
+            | Self::Direction(_)
+            | Self::CopiableSnapshot(_)
+            | Self::NotedManaSpent(_)
+            | Self::Devoured(_) => None,
+        }
+    }
+
     /// The chosen creature type, if this is a creature-type choice.
     pub fn creature_type(&self) -> Option<&str> {
         match self {

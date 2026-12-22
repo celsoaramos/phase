@@ -5158,7 +5158,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             characteristic_source_reads_zone(source, zone)
         }
         // CR 404.1 + CR 611.3a: a player-population census routes its
@@ -5576,7 +5576,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             characteristic_source_reads_life_total(source)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -6471,6 +6471,7 @@ fn reset_recipient_to_base(obj: &mut crate::game::game_object::GameObject) {
     // pass, so the previous pass's grants must not persist through the reset.
     obj.assigns_damage_from_toughness = false;
     obj.assigns_damage_as_though_unblocked = false;
+    obj.assigns_damage_as_though_unblocked_required = false;
     obj.assigns_no_combat_damage = false;
     // CR 701.60c: re-derive the suspected designation's menace + "can't block"
     // onto the just-reset live fields (not base), so the grant lasts exactly as
@@ -7266,7 +7267,7 @@ fn modification_characteristic_writes_at(
         // ---- Writes no characteristic. ----
         // CR 510.1a: combat damage ASSIGNMENT rules, not characteristics.
         ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         // CR 121.1 + CR 613.1: consumed as an entry replacement at resolution and
         // never reached through the layer pipeline (its apply site asserts);
@@ -10821,7 +10822,7 @@ fn is_combat_assignment_rule_modification(modification: &ContinuousModification)
     matches!(
         modification,
         ContinuousModification::AssignDamageFromToughness
-            | ContinuousModification::AssignDamageAsThoughUnblocked
+            | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
             | ContinuousModification::AssignNoCombatDamage
     )
 }
@@ -10877,8 +10878,13 @@ fn apply_combat_assignment_rule_effects_filtered(
                     ContinuousModification::AssignDamageFromToughness => {
                         obj.assigns_damage_from_toughness = true;
                     }
-                    ContinuousModification::AssignDamageAsThoughUnblocked => {
+                    ContinuousModification::AssignDamageAsThoughUnblocked { assignment } => {
                         obj.assigns_damage_as_though_unblocked = true;
+                        // CR 510.1c: a required as-though-unblocked assignment
+                        // leaves the controller no normal assignment to choose.
+                        if assignment == crate::types::ability::UnblockedAssignment::Required {
+                            obj.assigns_damage_as_though_unblocked_required = true;
+                        }
                     }
                     ContinuousModification::AssignNoCombatDamage => {
                         obj.assigns_no_combat_damage = true;
@@ -14970,7 +14976,7 @@ fn apply_continuous_effect_filtered(
                 obj.toughness = p;
             }
             ContinuousModification::AssignDamageFromToughness
-            | ContinuousModification::AssignDamageAsThoughUnblocked
+            | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
             | ContinuousModification::AssignNoCombatDamage => unreachable!(
                 "combat-damage assignment rule modifications are applied after layer evaluation"
             ),
@@ -15293,7 +15299,7 @@ pub(crate) fn apply_type_or_color_modification(
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         // CR 613.1b: designation-anchored control is layer 2, not type/color.
@@ -15806,7 +15812,10 @@ mod tests {
                     exclude: SubtypeExclusion::None,
                     restrict: None,
                 },
-                QuantityRef::DistinctColorsAmong { source },
+                QuantityRef::DistinctColorsAmong {
+                    source,
+                    unit: crate::types::ability::ColorTallyUnit::Colors,
+                },
             ]
         };
         let body = |qty: QuantityRef| {
@@ -19440,7 +19449,11 @@ mod tests {
         let id = make_creature(&mut state, "Thorn Elemental", 5, 5, PlayerId(0));
         let static_def = StaticDefinition::continuous()
             .affected(TargetFilter::SelfRef)
-            .modifications(vec![ContinuousModification::AssignDamageAsThoughUnblocked]);
+            .modifications(vec![
+                ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+                },
+            ]);
         {
             let obj = state.objects.get_mut(&id).unwrap();
             Arc::make_mut(&mut obj.base_static_definitions).push(static_def.clone());

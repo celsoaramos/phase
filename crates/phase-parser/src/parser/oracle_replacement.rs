@@ -6862,7 +6862,7 @@ fn quoted_rider_grant_is_unsupported(modification: &ContinuousModification) -> b
         | ContinuousModification::RetainAllOtherAbilitiesFromSource => false,
         // Combat, control, lands, and counters.
         ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         | ContinuousModification::ChangeControllerToDesignation { .. }
@@ -9711,7 +9711,51 @@ fn parse_typed_permanent_you_controlled_damage_source(
         }
         other => other,
     };
+    let names_a_spell = nom_primitives::scan_at_word_boundaries(type_text, |i| {
+        (
+            tag::<_, _, OracleError<'_>>("spell"),
+            not(peek(take_while1(|c: char| c.is_alphanumeric()))),
+        )
+            .parse(i)
+    })
+    .is_some();
+    let filter = if names_a_spell {
+        scope_spell_damage_source_legs(filter)
+    } else {
+        filter
+    };
     Ok((after, filter))
+}
+
+/// CR 608.2i + CR 112.1: a "spell" damage source ("a Giant, Wizard, or spell
+/// you controlled") is one that was a spell — on the stack — when it dealt the
+/// damage. The type phrase reads the word as a card leg; the look-back record
+/// keeps the source's zone at damage time, so the leg tests that zone instead
+/// of being any card at all.
+fn scope_spell_damage_source_legs(filter: TargetFilter) -> TargetFilter {
+    match filter {
+        TargetFilter::Typed(mut typed)
+            if typed
+                .type_filters
+                .iter()
+                .any(|ty| matches!(ty, TypeFilter::Card)) =>
+        {
+            typed
+                .type_filters
+                .retain(|ty| !matches!(ty, TypeFilter::Card));
+            typed
+                .properties
+                .push(FilterProp::InZone { zone: Zone::Stack });
+            TargetFilter::Typed(typed)
+        }
+        TargetFilter::Or { filters } => TargetFilter::Or {
+            filters: filters
+                .into_iter()
+                .map(scope_spell_damage_source_legs)
+                .collect(),
+        },
+        other => other,
+    }
 }
 
 /// CR 614.1a: Match the exile-anaphor clause in either word order, returning

@@ -1,5 +1,4 @@
 use std::str::FromStr;
-use std::sync::LazyLock;
 
 use crate::parser::oracle_ir::effect_chain::TokenCreationResultGuard;
 use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
@@ -3649,6 +3648,21 @@ fn parse_target_color_condition(
 ) -> super::super::oracle_nom::error::OracleResult<'_, AbilityCondition> {
     let (rest, _) = parse_target_anaphoric_subject(input)?;
     let (rest, (polarity, tense)) = parse_target_anaphoric_tense_polarity(rest)?;
+    // CR 105.4 + CR 608.2d: "at least one of the chosen colors" (Tablet of the
+    // Guilds) — the object shares a color with the source's chosen color(s).
+    if let Ok((rest, _)) = (
+        opt(tag("at least ")),
+        tag::<_, _, OracleError<'_>>("one of the chosen colors"),
+    )
+        .parse(rest)
+    {
+        let filter =
+            TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::IsChosenColor]));
+        return Ok((
+            rest,
+            lower_referent_filter(filter, polarity, tense, ObjectScope::Target),
+        ));
+    }
     let (rest, _) = opt(tag("a ")).parse(rest)?;
     let (rest, first_color) = nom_primitives::parse_color(rest)?;
     // CR 105.2: Disjunctive color condition — "white or blue" / "white and/or
@@ -7733,6 +7747,7 @@ fn parse_triggering_spell_all_colors_condition(input: &str) -> OracleResult<'_, 
             lhs: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectColorCount {
                     scope: ObjectScope::EventSource,
+                    among: crate::types::ability::ColorCountPool::AllColors,
                 },
             },
             comparator: Comparator::GE,
@@ -11402,6 +11417,9 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
     if let Some(condition) = parse_outcome_this_way_condition(lower.as_str()) {
         return Some(condition);
     }
+    if let Some(condition) = parse_token_created_this_way_condition(lower.as_str()) {
+        return Some(condition);
+    }
 
     if let Some(condition) = parse_target_supertype_condition_text(lower.as_str()) {
         return Some(condition);
@@ -13633,31 +13651,63 @@ fn parse_outcome_this_way_condition(lower: &str) -> Option<AbilityCondition> {
 
 // CR 111.2 + CR 608.2c: The created token's owner identifies its creator.
 // CR 111.7 + CR 704.4: A token created off the battlefield still counts during resolution.
-static OWN_TOKENS_CREATED_THIS_WAY: LazyLock<QuantityExpr> = LazyLock::new(|| QuantityExpr::Ref {
-    qty: QuantityRef::ObjectCount {
-        filter: TargetFilter::And {
-            filters: vec![
-                TargetFilter::LastCreated,
-                TargetFilter::Typed(TypedFilter::default().properties(vec![
-                    FilterProp::Owned {
-                        controller: ControllerRef::You,
-                    },
-                    FilterProp::Token,
-                    FilterProp::InAnyZone {
-                        zones: Zone::ALL.to_vec(),
-                    },
-                ])),
-            ],
+fn tokens_created_this_way(creator: ControllerRef) -> QuantityExpr {
+    QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::And {
+                filters: vec![
+                    TargetFilter::LastCreated,
+                    TargetFilter::Typed(TypedFilter::default().properties(vec![
+                        FilterProp::Owned {
+                            controller: creator,
+                        },
+                        FilterProp::Token,
+                        FilterProp::InAnyZone {
+                            zones: Zone::ALL.to_vec(),
+                        },
+                    ])),
+                ],
+            },
         },
-    },
-});
+    }
+}
 
 pub(super) fn no_token_created_this_way() -> AbilityCondition {
     AbilityCondition::QuantityCheck {
-        lhs: (*OWN_TOKENS_CREATED_THIS_WAY).clone(),
+        lhs: tokens_created_this_way(ControllerRef::You),
         comparator: Comparator::EQ,
         rhs: QuantityExpr::Fixed { value: 0 },
     }
+}
+
+/// CR 111.2 + CR 608.2c: "[then you draw a card] if an opponent created a token
+/// this way" (Lucy MacLean, Positively Armed) — the instruction before it had a
+/// player create a token, and the creator owns it, so the gate counts the
+/// tokens that instruction created whose owner is that player.
+fn parse_token_created_this_way_condition(lower: &str) -> Option<AbilityCondition> {
+    let (_, creator) = all_consuming(terminated(
+        terminated(
+            alt((
+                value(
+                    ControllerRef::Opponent,
+                    alt((
+                        tag::<_, _, OracleError<'_>>("an opponent"),
+                        tag("one of your opponents"),
+                    )),
+                ),
+                value(ControllerRef::You, tag("you")),
+            )),
+            (tag(" created "), tag("a token"), tag(" this way")),
+        ),
+        opt(char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(AbilityCondition::QuantityCheck {
+        lhs: tokens_created_this_way(creator),
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    })
 }
 
 /// Retain the result read independently of which ordinary recognizer would
