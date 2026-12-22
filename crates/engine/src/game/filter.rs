@@ -411,6 +411,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::WasKicked
         | FilterProp::HasXInActivationCost
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -841,6 +842,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::WithoutKeywordKind { .. }
         // CR 605.1 + CR 113.1: both read the live ability set.
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         // CR 602.1: activation costs live on the object's abilities.
         | FilterProp::HasXInActivationCost => CharacteristicKinds::ABILITIES,
@@ -1361,6 +1363,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::WasKicked
         | FilterProp::HasXInActivationCost
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -3458,6 +3461,7 @@ fn filter_prop_contains_input(
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
             | FilterProp::SameName
@@ -4277,6 +4281,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -4883,6 +4888,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -7668,6 +7674,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -11008,6 +11015,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
             | FilterProp::SameName
@@ -11475,6 +11483,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         // CR 605.1: Spell-cast records snapshot the spell object, not the
         // object's ability list. Fail closed for history predicates.
         FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Spell-cast records snapshot keywords but not
         // all ability lists, so "no abilities" cannot be proven here.
         | FilterProp::HasNoAbilities => false,
@@ -13430,6 +13439,16 @@ fn matches_filter_prop(
         // via the single activated classifier) or a triggered one (CR 605.1b,
         // via the static definition classifier over the live trigger list).
         // Both arms read live lists, so granted abilities count (R-PS3).
+        // CR 602.1 + CR 606.1: an activated ability on the object, printed or
+        // synthesized from a keyword (equip, cycling, …), optionally narrowed
+        // to one `ActivatedAbilityKind` — the classification the
+        // activated-ability grant already uses.
+        FilterProp::HasActivatedAbility { kind } => obj.abilities.iter().any(|ability| {
+            ability.kind == crate::types::ability::AbilityKind::Activated
+                && kind.is_none_or(|kind| {
+                    crate::types::event_kinds::ActivatedAbilityKind::of_definition(ability) == kind
+                })
+        }),
         FilterProp::HasManaAbility => {
             obj.abilities
                 .iter()
@@ -15050,6 +15069,7 @@ fn zone_change_record_matches_property(
         | FilterProp::HasXInActivationCost
         // CR 605.1: Zone-change records do not snapshot ability lists.
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Zone-change records do not snapshot all
         // ability lists, so "no abilities" cannot be proven here.
         | FilterProp::HasNoAbilities
@@ -31902,6 +31922,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
             | FilterProp::SameName

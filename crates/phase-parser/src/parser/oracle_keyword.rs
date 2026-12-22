@@ -6407,11 +6407,42 @@ mod tests {
         }
     }
 
+    /// CR 702.167b + CR 602.1: "four or more nonlands with activated
+    /// abilities" (The Enigma Jewel) — at least four materials, each a nonland
+    /// with an activated ability, from both Craft zones.
+    #[test]
+    fn parse_craft_materials_reads_activated_ability_qualifier() {
+        let (materials, count) =
+            craft_keyword("craft with four or more nonlands with activated abilities {8}{u}");
+        assert_eq!(count, CostObjectCount::at_least(4));
+        let TargetFilter::Or { filters } = &materials else {
+            panic!("expected the dual-zone Craft filter, got {materials:?}");
+        };
+        assert_eq!(filters.len(), 2);
+        for filter in filters {
+            let TargetFilter::Typed(typed) = filter else {
+                panic!("expected a typed material leg, got {filter:?}");
+            };
+            assert!(
+                typed
+                    .properties
+                    .contains(&FilterProp::HasActivatedAbility { kind: None }),
+                "{typed:?}"
+            );
+            assert!(
+                typed.type_filters.iter().any(|t| matches!(
+                    t,
+                    TypeFilter::Non(inner) if **inner == TypeFilter::Land
+                )),
+                "{typed:?}"
+            );
+        }
+    }
+
     #[test]
     fn parse_craft_materials_refuses_unmodeled_selection_constraints() {
         for text in [
             "craft with two that share a card type {6}",
-            "craft with four or more nonlands with activated abilities {8}{u}",
             "craft with a dinosaur, a merfolk, a pirate, and a vampire {4}",
         ] {
             let parsed = parse_granted_keyword_fragment(text);

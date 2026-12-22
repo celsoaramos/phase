@@ -9,6 +9,11 @@
 //!   legendary Equipment attached to it deals combat damage to a player, draw a
 //!   card." O supertipo qualifica o Equipamento, não a criatura (CR 205.4a,
 //!   CR 301.5, CR 510.3a).
+//! - **The Enigma Jewel**: "Craft with four or more nonlands with activated
+//!   abilities {8}{U}". Só não-terrenos com habilidade ativada (impressa ou de
+//!   palavra-chave, como ciclagem) servem de material, no campo ou no
+//!   cemitério; com menos de quatro, o Craft não pode ser ativado
+//!   (CR 702.167a, CR 702.167b, CR 602.1, CR 702.29a).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -220,4 +225,116 @@ fn kassandra_draws_when_a_creature_with_a_legendary_equipment_connects() {
 fn kassandra_ignores_a_nonlegendary_equipment() {
     assert_eq!(kassandra_attack(false, false), (0, 18));
     assert_eq!(kassandra_attack(false, true), (0, 18));
+}
+
+// ------------------------------------------------------------ The Enigma Jewel
+
+const ENIGMA_JEWEL: &str = "The Enigma Jewel enters tapped.\n{T}: Add {C}{C}. Spend this mana only to activate abilities.\nCraft with four or more nonlands with activated abilities {8}{U} ({8}{U}, Exile this artifact, Exile the four or more from among other permanents you control and/or cards in your graveyard: Return this card transformed under its owner's control. Craft only as a sorcery.)";
+
+const TAP_GAIN: &str = "{T}: You gain 1 life.";
+
+/// Sets up the Jewel with `eligible_on_battlefield` creatures carrying an
+/// activated ability, a cycling creature card in the graveyard, a vanilla
+/// creature and a land with a mana ability; pays {8}{U} and activates Craft.
+/// Returns the activation outcome: the material choices offered, or `None`
+/// when the activation is refused — plus the ids that qualify.
+fn enigma_jewel_craft(eligible_on_battlefield: usize) -> (Option<Vec<ObjectId>>, Vec<ObjectId>) {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let jewel = sc
+        .add_artifact_from_oracle(P0, "The Enigma Jewel", ENIGMA_JEWEL)
+        .id();
+    let mut eligible: Vec<ObjectId> = (0..eligible_on_battlefield)
+        .map(|i| {
+            sc.add_creature(P0, &format!("Tapper {i}"), 1, 1)
+                .from_oracle_text(TAP_GAIN)
+                .id()
+        })
+        .collect();
+    eligible.push(
+        sc.add_creature_to_graveyard(P0, "Cycler", 2, 2)
+            .from_oracle_text_with_keywords(&["Cycling"], "Cycling {2}")
+            .id(),
+    );
+    sc.add_creature(P0, "Vanilla", 2, 2);
+    sc.add_land_from_oracle(P0, "Mana Land", "{T}: Add {C}.");
+    let mut runner = sc.build();
+    {
+        let pool = &mut runner
+            .state_mut()
+            .players
+            .iter_mut()
+            .find(|p| p.id == P0)
+            .unwrap()
+            .mana_pool;
+        for _ in 0..8 {
+            pool.add(ManaUnit::new(
+                ManaType::Colorless,
+                ObjectId(0),
+                false,
+                vec![],
+            ));
+        }
+        pool.add(ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]));
+    }
+    let craft_index = runner.state().objects[&jewel]
+        .abilities
+        .iter()
+        .position(|a| {
+            matches!(
+                a.cost,
+                Some(engine::types::ability::AbilityCost::Composite { ref costs })
+                    if costs.iter().any(|c| matches!(
+                        c,
+                        engine::types::ability::AbilityCost::ExileMaterials { .. }
+                    ))
+            )
+        })
+        .expect("a Jewel sintetiza a habilidade de Craft");
+    let offered = runner
+        .act(GameAction::ActivateAbility {
+            source_id: jewel,
+            ability_index: craft_index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .ok()
+        .map(|result| match result.waiting_for {
+            WaitingFor::PayCost { choices, .. } => choices,
+            other => panic!("esperava a escolha dos materiais, veio {other:?}"),
+        });
+    if let Some(choices) = &offered {
+        runner
+            .act(GameAction::SelectCards {
+                cards: choices.clone(),
+            })
+            .expect("exila os materiais");
+        runner.advance_until_stack_empty();
+        for id in choices {
+            assert_eq!(runner.state().objects[id].zone, Zone::Exile);
+        }
+    }
+    (offered, eligible)
+}
+
+#[test]
+fn enigma_jewel_crafts_with_nonlands_that_have_activated_abilities() {
+    let (offered, eligible) = enigma_jewel_craft(3);
+    let mut offered = offered.expect("quatro materiais válidos: o Craft é ativável");
+    let mut eligible = eligible;
+    offered.sort();
+    eligible.sort();
+    // O terreno com habilidade de mana, a criatura sem habilidade ativada e a
+    // própria Jewel ficam de fora; o card de ciclagem no cemitério entra.
+    assert_eq!(offered, eligible);
+}
+
+/// Controle: só três materiais válidos — a criatura comum e o terreno não
+/// completam os quatro, e o Craft é recusado.
+#[test]
+fn enigma_jewel_cannot_craft_with_three_qualifying_materials() {
+    let (offered, _) = enigma_jewel_craft(2);
+    assert_eq!(offered, None);
 }

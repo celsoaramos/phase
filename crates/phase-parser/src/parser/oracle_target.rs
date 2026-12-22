@@ -4929,13 +4929,21 @@ fn parse_type_phrase_folding_unbound<'a>(
     {
         let after_ws = lower[pos..].trim_start();
         let ws = lower[pos..].len() - after_ws.len();
-        if let Ok((rest, _)) = terminated(
-            tag::<_, _, OracleError<'_>>("with a mana ability"),
+        // CR 602.1: "with activated abilities" / "with an activated ability"
+        // (The Enigma Jewel's Craft materials) shares the slot.
+        if let Ok((rest, prop)) = terminated(
+            preceded(
+                tag::<_, _, OracleError<'_>>("with "),
+                alt((
+                    value(FilterProp::HasManaAbility, tag("a mana ability")),
+                    nom_filter::parse_activated_ability,
+                )),
+            ),
             not(satisfy(|c: char| c.is_alphanumeric())),
         )
         .parse(after_ws)
         {
-            properties.push(FilterProp::HasManaAbility);
+            properties.push(prop);
             pos += ws + (after_ws.len() - rest.len());
         }
     }
@@ -6160,13 +6168,16 @@ fn classify_negation(negated: &str) -> NegationResult {
         // CR 205.2a + CR 205.3: Card-type / subtype negation → TypeFilter::Non
         _ => {
             let inner = match negated {
-                "creature" => TypeFilter::Creature,
-                "land" => TypeFilter::Land,
-                "artifact" => TypeFilter::Artifact,
-                "enchantment" => TypeFilter::Enchantment,
-                "instant" => TypeFilter::Instant,
-                "sorcery" => TypeFilter::Sorcery,
-                "planeswalker" => TypeFilter::Planeswalker,
+                // CR 205.2a: a negated card type may stand as a plural noun
+                // ("four or more nonlands", The Enigma Jewel); the plural
+                // names the same card type, never a "Lands" subtype.
+                "creature" | "creatures" => TypeFilter::Creature,
+                "land" | "lands" => TypeFilter::Land,
+                "artifact" | "artifacts" => TypeFilter::Artifact,
+                "enchantment" | "enchantments" => TypeFilter::Enchantment,
+                "instant" | "instants" => TypeFilter::Instant,
+                "sorcery" | "sorceries" => TypeFilter::Sorcery,
+                "planeswalker" | "planeswalkers" => TypeFilter::Planeswalker,
                 // CR 700.12: "outlaw" is not a subtype — it names the Assassin,
                 // Mercenary, Pirate, Rogue, and Warlock creature types. The
                 // catch-all below would emit `Non(Subtype("Outlaw"))`, which no
@@ -7210,6 +7221,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
