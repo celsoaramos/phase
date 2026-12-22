@@ -1083,10 +1083,10 @@
   },
   {
    "carta": "Terrifying Presence",
-   "estado": "bloqueada",
-   "grupo": 131,
-   "motivo": "\"prevent all combat damage that would be dealt by creatures other than target creature\" pede filtro de fonte negado ligado ao alvo, que a rota de prevenção não vincula",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "\"creatures other than target creature\": o alvo declarado vira exclusão do filtro de fontes do escudo (CR 115.1a, CR 109.4); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261221-mec21",
+   "grupo": 131
   },
   {
    "carta": "Primal Adversary",
@@ -2618,24 +2618,24 @@
   },
   {
    "carta": "Serene Sunset",
-   "estado": "bloqueada",
-   "grupo": 365,
-   "motivo": "\"prevent all combat damage X target creatures would deal\": o formato com alvo de criatura simples como fonte colide com o escudo de uma oportunidade (\"the next time\"), e a cláusula fica sem suporte",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "X criaturas alvo não causam dano de combate neste turno: escudo contínuo sobre as fontes escolhidas (CR 615.1, CR 609.7a); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261221-mec21",
+   "grupo": 365
   },
   {
    "carta": "Encircling Fissure",
-   "estado": "bloqueada",
-   "grupo": 366,
-   "motivo": "a fonte da prevenção é \"criaturas que o oponente alvo controla\"; o motor só abre alvo a partir do filtro de fonte quando ele nomeia um objeto escolhido, não um jogador dono das fontes. Precisa de um slot de jogador alvo ligado ao filtro de fonte da prevenção.",
-   "branch": "card/mf-cobertura-20261220-cel13"
+   "estado": "corrigida",
+   "motivo": "o oponente é declarado como jogador-alvo e o escudo cobre as criaturas que ele controla ao ser criado (CR 109.4, CR 115.1a); o Awaken passou a entrar como instrução seguinte (CR 702.113a, CR 608.2c); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261221-mec21",
+   "grupo": 366
   },
   {
    "carta": "Soul Parry",
-   "estado": "bloqueada",
-   "grupo": 367,
-   "motivo": "\"prevent all damage one or two target creatures would deal\": o formato com alvo de criatura simples como fonte colide com o escudo de uma oportunidade (\"the next time\"), e a cláusula fica sem suporte",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "\"one or two target creatures\" declara as fontes num alvo com contagem, e o escudo de prevenção lê cada criatura escolhida até o fim do turno (CR 601.2c, CR 609.7a); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261221-mec21",
+   "grupo": 367
   },
   {
    "carta": "Ecstatic Beauty",
@@ -2787,9 +2787,9 @@
   {
    "carta": "Qarsi Deceiver",
    "estado": "bloqueada",
-   "grupo": 393,
-   "motivo": "o trecho \"Spend this mana only to cast a face-down creature spell, pay a mana cost to turn a…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"pay a mana cost to turn a manifested creature face up\": o pagamento de virar para cima não diz a rota (custo de morph, custo de mana da criatura manifestada, disfarce), então a restrição não distingue os casos",
+   "branch": "card/mf-cobertura-20261221-mec21",
+   "grupo": 393
   },
   {
    "carta": "Ruthless Radrat",
@@ -4693,8 +4693,9 @@
   {
    "carta": "Cultivator Drone",
    "estado": "bloqueada",
-   "grupo": 23,
-   "motivo": "\"Spend this mana only to cast a colorless spell, activate an ability of a colorless permanent, or pay a cost that contains {C}\": a restrição de mana não tem \"ou\" entre partes diferentes e não existe a parte \"pagar um custo que contém {C}\""
+   "motivo": "\"or pay a cost that contains {C}\": o contexto de pagamento de ativação não traz as cores da fonte nem o custo que está sendo pago, então a restrição \"permanente incolor / custo com {C}\" não pode ser checada",
+   "branch": "card/mf-cobertura-20261221-mec21",
+   "grupo": 23
   },
   {
    "carta": "Dovin Baan",
@@ -5180,9 +5181,10 @@
   },
   {
    "carta": "Kiora, the Crashing Wave",
-   "estado": "bloqueada",
-   "grupo": 30,
-   "motivo": "A prevenção \"dealt to and dealt by target permanent\" até o próximo turno precisa das duas metades presas ao mesmo alvo escolhido; não há representação (o parser marca bidirectional_prevent_declared_target)."
+   "estado": "corrigida",
+   "motivo": "prevenção \"dealt to and dealt by target permanent\" até o seu próximo turno, as duas metades presas ao mesmo alvo (CR 615.1, CR 611.2a); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261221-mec21",
+   "grupo": 30
   },
   {
    "carta": "Curse of Bounty",
@@ -5205,8 +5207,9 @@
   {
    "carta": "Old Fat Spider Can't See Me",
    "estado": "bloqueada",
-   "grupo": 52,
-   "motivo": "capítulo II: \"prevent all damage that would be dealt by up to one target creature for as long as\" — mesmo bloqueio da Horn of Deafening (o filtro \"target creature\" puro é lido como prevenção de uma vez só)"
+   "motivo": "capítulo II: o motor recusa escudo de prevenção com prazo \"enquanto esta Saga estiver no campo\" (CR 611.2a; termina também se a Saga sai de fase, CR 702.26f), e \"up to one target creature\" como fonte ainda não é lido",
+   "branch": "card/mf-cobertura-20261221-mec21",
+   "grupo": 52
   },
   {
    "carta": "Sigarda's Vanguard",
@@ -5314,9 +5317,10 @@
   },
   {
    "carta": "Dovin, Hand of Control",
-   "estado": "bloqueada",
-   "grupo": 142,
-   "motivo": "\"prevent all damage that would be dealt to and dealt by target permanent\": o parser recusa de propósito — não há forma de amarrar as duas prevenções (a e por) ao mesmo alvo escolhido"
+   "estado": "corrigida",
+   "motivo": "prevenção \"dealt to and dealt by target permanent\" até o seu próximo turno, as duas metades presas ao mesmo alvo (CR 615.1, CR 611.2a); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261221-mec21",
+   "grupo": 142
   },
   {
    "carta": "Horn of Deafening",
@@ -5611,9 +5615,10 @@
   },
   {
    "carta": "Sorcerer Class",
-   "estado": "bloqueada",
-   "grupo": 636,
-   "motivo": "a mana do nível 2 (\"only to cast an instant or sorcery spell or to gain a Class level\") precisa de uma restrição de gasto nova: instantânea OU feitiço, ou ativar nível de Class"
+   "estado": "corrigida",
+   "motivo": "a mana do nível 2 pode ser gasta para conjurar instantânea ou feitiço ou para ganhar nível de Class: a ativação de nível ganhou etiqueta própria (CR 716.2a, CR 716.2c); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261221-mec21",
+   "grupo": 636
   },
   {
    "carta": "Huatli, Warrior Poet",
