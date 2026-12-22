@@ -4103,8 +4103,26 @@ pub fn candidate_actions_broad_with_probe(
                 .get(object_id)
                 .map(|o| o.card_id)
                 .unwrap_or(crate::types::identifiers::CardId(0));
-            let can_pay =
-                crate::game::casting::can_pay_cost_after_auto_tap(state, *player, *object_id, cost);
+            // CR 702.35a + CR 601.2h: a compound madness cost's non-mana part
+            // ("Pay 8 life") must be payable too.
+            let residual_payable = crate::game::casting_costs::alternative_cost_residual(
+                state,
+                *player,
+                *object_id,
+                CastingVariant::Madness,
+                None,
+            )
+            .is_ok_and(|residual| {
+                residual.is_none_or(|cost| {
+                    crate::game::cost_payability::AbilityCostPayability::is_payable_for_spell(
+                        &cost, state, *player, *object_id,
+                    )
+                })
+            });
+            let can_pay = residual_payable
+                && crate::game::casting::can_pay_cost_after_auto_tap(
+                    state, *player, *object_id, cost,
+                );
             let mut v: Vec<CandidateAction> = Vec::new();
             if can_pay {
                 v.push(candidate(

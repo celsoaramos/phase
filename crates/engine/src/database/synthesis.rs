@@ -863,8 +863,9 @@ pub fn synthesize_ninjutsu_family(face: &mut CardFace) {
     face.abilities.extend(abilities);
 }
 
-// Warp is handled at runtime via Keyword::Warp(ManaCost):
-// - `prepare_spell_cast` overrides the mana cost when cast from hand
+// Warp is handled at runtime via Keyword::Warp(AbilityCost):
+// - `prepare_spell_cast` overrides the mana cost with its mana part when cast
+//   from hand (or from the graveyard under a "using its warp ability" grant)
 // - `stack.rs::resolve_top` creates a delayed exile trigger on resolution
 
 /// CR 702.181a: Build the Mobilize attack trigger — "Whenever this creature
@@ -3695,7 +3696,14 @@ pub fn synthesize_entwine(face: &mut CardFace) {
 /// for its madness cost or put it into their graveyard.
 pub fn synthesize_madness_intrinsics(face: &mut CardFace) {
     let Some(cost) = face.keywords.iter().find_map(|kw| match kw {
-        Keyword::Madness(cost) => Some(cost.clone()),
+        // CR 702.35a + CR 601.2g: the offer names the madness cost's mana part;
+        // any non-mana part ("Pay 8 life") is charged with the cast itself
+        // (`alternative_cost_residual`, CR 601.2h).
+        Keyword::Madness(cost) => Some(
+            crate::game::casting::split_alt_cost_components(cost)
+                .0
+                .unwrap_or_else(ManaCost::zero),
+        ),
         _ => None,
     }) else {
         return;
@@ -13909,9 +13917,11 @@ mod madness_synthesis_tests {
 
     fn madness_face() -> CardFace {
         let mut face = CardFace::default();
-        face.keywords.push(Keyword::Madness(ManaCost::Cost {
-            shards: vec![crate::types::mana::ManaCostShard::Red],
-            generic: 0,
+        face.keywords.push(Keyword::Madness(AbilityCost::Mana {
+            cost: ManaCost::Cost {
+                shards: vec![crate::types::mana::ManaCostShard::Red],
+                generic: 0,
+            },
         }));
         face
     }

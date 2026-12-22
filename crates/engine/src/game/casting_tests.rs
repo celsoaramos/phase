@@ -4810,8 +4810,9 @@ fn add_freerunning_instant(state: &mut GameState) -> ObjectId {
         shards: vec![ManaCostShard::Black, ManaCostShard::Black],
         generic: 6,
     };
-    obj.keywords
-        .push(Keyword::Freerunning(freerunning_test_cost()));
+    obj.keywords.push(Keyword::Freerunning(AbilityCost::Mana {
+        cost: freerunning_test_cost(),
+    }));
     object_id
 }
 
@@ -5340,9 +5341,11 @@ fn granted_freerunning_static_surfaces_freerunning_variant() {
 
         // "Assassin spells you cast have freerunning {B}{B}." —
         // affected = (Instant ∨ Sorcery) ∧ Assassin ∧ controller-you.
-        let granted_kw = Keyword::Freerunning(ManaCost::Cost {
-            shards: vec![ManaCostShard::Black, ManaCostShard::Black],
-            generic: 0,
+        let granted_kw = Keyword::Freerunning(AbilityCost::Mana {
+            cost: ManaCost::Cost {
+                shards: vec![ManaCostShard::Black, ManaCostShard::Black],
+                generic: 0,
+            },
         });
         let affected = TargetFilter::Or {
             filters: vec![
@@ -16960,9 +16963,11 @@ mod omniscience_alt_cost_2432 {
             generic: 3,
         };
         obj.base_mana_cost = obj.mana_cost.clone();
-        obj.keywords.push(Keyword::Warp(ManaCost::Cost {
-            shards: vec![ManaCostShard::Blue],
-            generic: 1,
+        obj.keywords.push(Keyword::Warp(AbilityCost::Mana {
+            cost: ManaCost::Cost {
+                shards: vec![ManaCostShard::Blue],
+                generic: 1,
+            },
         }));
         obj_id
     }
@@ -40346,7 +40351,8 @@ mod alt_cost_reduction_509 {
         obj.card_types.core_types.push(CoreType::Sorcery);
         obj.mana_cost = printed.clone();
         obj.base_mana_cost = printed;
-        obj.keywords.push(Keyword::Warp(warp));
+        obj.keywords
+            .push(Keyword::Warp(AbilityCost::Mana { cost: warp }));
         obj_id
     }
 

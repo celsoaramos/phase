@@ -2369,12 +2369,13 @@ fn a_printed_option_through_a_blitz_only_permission_is_refused() {
     assert_eq!(runner.state().players[0].mana_pool.total(), 4);
 }
 
-/// CR 118.9b: Timeline Culler ("using its warp ability") and Ninja Teen
-/// ("using their sneak abilities") require methods the engine can't cast from
-/// the graveyard, so their permissions are honest gaps: not modeled as a
-/// graveyard permission, and left unimplemented.
+/// CR 118.9b: Ninja Teen ("using their sneak abilities") requires a method the
+/// engine can't cast from the graveyard, so its permission is an honest gap:
+/// not modeled as a graveyard permission, and left unimplemented. Timeline
+/// Culler's "using its warp ability" is modeled (warp casts from the graveyard
+/// under it) and its compound warp cost is read.
 #[test]
-fn warp_and_sneak_graveyard_permissions_are_honest_gaps() {
+fn sneak_graveyard_permission_is_an_honest_gap_and_warp_is_modeled() {
     let culler = parse_oracle_text(
         "Haste\nYou may cast this card from your graveyard using its warp ability.\nWarp\u{2014}{B}, Pay 2 life. (You may cast this card from your hand or graveyard for its warp cost. If you do, exile this creature at the beginning of the next end step, then you may cast it from exile on a later turn.)",
         "Timeline Culler",
@@ -2389,17 +2390,24 @@ fn warp_and_sneak_graveyard_permissions_are_honest_gaps() {
         &["Enchantment".into()],
         &["Class".into()],
     );
-    for (name, parsed) in [("Timeline Culler", &culler), ("Ninja Teen", &teen)] {
-        let rendered = format!("{parsed:?}");
-        assert!(
-            !rendered.contains("GraveyardCastPermission"),
-            "{name}: the method-restricted permission must not be modeled"
-        );
-        assert!(
-            rendered.contains("Unimplemented"),
-            "{name}: the declined clause must stay an explicit gap"
-        );
-    }
+    let rendered = format!("{teen:?}");
+    assert!(
+        !rendered.contains("GraveyardCastPermission"),
+        "Ninja Teen: the method-restricted permission must not be modeled"
+    );
+    assert!(
+        rendered.contains("Unimplemented"),
+        "Ninja Teen: the declined clause must stay an explicit gap"
+    );
+    let rendered = format!("{culler:?}");
+    assert!(
+        rendered.contains("GraveyardCastPermission") && rendered.contains("Some(Warp)"),
+        "Timeline Culler: the warp-only permission is modeled: {rendered}"
+    );
+    assert!(
+        !rendered.contains("Unimplemented"),
+        "Timeline Culler: nothing is left unread: {rendered}"
+    );
 }
 
 /// CR 118.9b: the method survives persistence. Underdog's blitz-only permission

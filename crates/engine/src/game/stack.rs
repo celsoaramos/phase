@@ -7240,12 +7240,13 @@ mod tests {
     use crate::game::game_object::BackFaceData;
     use crate::game::triggers::{check_delayed_triggers, PendingTrigger};
     use crate::game::zones::{self, create_object, move_to_zone};
-    use crate::types::ability::{AttachSelection, AttachmentReferent, FilterProp};
     use crate::types::ability::{
-        CastingPermission, ControllerRef, CopyRetargetPermission, CostPaidObjectSnapshot, Effect,
-        ModalChoice, QuantityExpr, ResolvedAbility, TargetFilter, TargetRef,
-        TriggerBaseSetInstanceRef, TriggerDefinitionOccurrenceRef, TypeFilter, TypedFilter,
+        AbilityCost, CastingPermission, ControllerRef, CopyRetargetPermission,
+        CostPaidObjectSnapshot, Effect, ModalChoice, QuantityExpr, ResolvedAbility, TargetFilter,
+        TargetRef, TriggerBaseSetInstanceRef, TriggerDefinitionOccurrenceRef, TypeFilter,
+        TypedFilter,
     };
+    use crate::types::ability::{AttachSelection, AttachmentReferent, FilterProp};
     use crate::types::card_type::CoreType;
     use crate::types::game_state::{
         AutoMayChoice, MayTriggerAutoChoiceKey, MayTriggerOrigin, ParkedEntry, ParkedEntryState,
@@ -9801,7 +9802,8 @@ mod tests {
         };
         {
             let obj = state.objects.get_mut(&obj_id).unwrap();
-            obj.keywords.push(Keyword::Warp(warp_cost));
+            obj.keywords
+                .push(Keyword::Warp(AbilityCost::Mana { cost: warp_cost }));
             obj.mana_cost = normal_cost;
             obj.card_types.core_types.push(CoreType::Creature);
         }
@@ -9959,7 +9961,9 @@ mod tests {
         );
         {
             let obj = state.objects.get_mut(&obj_id).unwrap();
-            obj.keywords.push(Keyword::Warp(ManaCost::generic(3)));
+            obj.keywords.push(Keyword::Warp(AbilityCost::Mana {
+                cost: ManaCost::generic(3),
+            }));
             obj.mana_cost = ManaCost::generic(4);
             obj.card_types.core_types.push(CoreType::Creature);
         }
@@ -10032,7 +10036,9 @@ mod tests {
         );
         {
             let obj = state.objects.get_mut(&obj_id).unwrap();
-            obj.keywords.push(Keyword::Warp(ManaCost::generic(3)));
+            obj.keywords.push(Keyword::Warp(AbilityCost::Mana {
+                cost: ManaCost::generic(3),
+            }));
             obj.mana_cost = ManaCost::generic(4);
             obj.card_types.core_types.push(CoreType::Creature);
         }
@@ -10097,7 +10103,9 @@ mod tests {
         );
         {
             let obj = state.objects.get_mut(&obj_id).unwrap();
-            obj.keywords.push(Keyword::Warp(ManaCost::generic(3)));
+            obj.keywords.push(Keyword::Warp(AbilityCost::Mana {
+                cost: ManaCost::generic(3),
+            }));
             obj.mana_cost = ManaCost::generic(4);
             obj.card_types.core_types.push(CoreType::Creature);
         }
@@ -10147,7 +10155,9 @@ mod tests {
                 Zone::Battlefield,
             );
             let obj = state.objects.get_mut(&obj_id).unwrap();
-            obj.keywords.push(Keyword::Warp(ManaCost::generic(3)));
+            obj.keywords.push(Keyword::Warp(AbilityCost::Mana {
+                cost: ManaCost::generic(3),
+            }));
             obj.mana_cost = ManaCost::generic(4);
             obj.card_types.core_types.push(CoreType::Creature);
             obj.base_card_types = obj.card_types.clone();
@@ -10245,7 +10255,9 @@ mod tests {
         );
         {
             let obj = state.objects.get_mut(&obj_id).unwrap();
-            obj.keywords.push(Keyword::Warp(ManaCost::generic(3)));
+            obj.keywords.push(Keyword::Warp(AbilityCost::Mana {
+                cost: ManaCost::generic(3),
+            }));
             obj.mana_cost = ManaCost::generic(4);
             obj.card_types.core_types.push(CoreType::Creature);
         }
