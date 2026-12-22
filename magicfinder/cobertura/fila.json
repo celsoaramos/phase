@@ -887,10 +887,10 @@
   },
   {
    "carta": "Overwhelming Splendor",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 100,
-   "motivo": "\"Enchanted player can't activate abilities that aren't mana abilities or loyalty abilities\": a proibição de ativar só isenta habilidades de mana (falta a isenção de lealdade) e não tem o escopo \"jogador encantado\".",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "\"Enchanted player can't activate abilities that aren't mana abilities or loyalty abilities\" vira a proibição de ativar do jogador encantado, poupando habilidades de mana (CR 605.1a) e de lealdade (CR 606.2) (teste: com a Aura no jogador ativo, a criatura dele é 1/1 sem habilidades, a habilidade ativada comum é recusada e as de mana e de lealdade resolvem; com a Aura no outro jogador, tudo resolve).",
+   "branch": "card/mf-cobertura-20261222-jog6"
   },
   {
    "carta": "Blinding Powder",
@@ -1071,8 +1071,8 @@
    "carta": "Karn's Sylex",
    "estado": "bloqueada",
    "grupo": 129,
-   "motivo": "\"Players can't pay life to cast spells or to activate abilities that aren't mana abilities\": a proibição de pagar vida (CantPayCost PayLife) não tem escopo que exclua habilidades de mana, e as checagens de custo não sabem se a ativação é de mana; a linha estática falha",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Players can't pay life to cast spells or to activate abilities that aren't mana abilities\": a checagem de pagar vida como custo não recebe a habilidade sendo ativada, então não sabe poupar as de mana; seriam cerca de 25 chamadas a ajustar.",
+   "branch": "card/mf-cobertura-20261222-jog6"
   },
   {
    "carta": "Aurelia's Fury",
@@ -1201,10 +1201,10 @@
   },
   {
    "carta": "Skybreen",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 150,
-   "motivo": "o trecho \"Spells that share a card type with the top card of a library can't be cast\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "novo filtro \"carta do topo do grimório\" (CR 401.2) como referência de qualidade compartilhada, e \"Spells that share a card type with … can't be cast\" vira proibição de conjurar (CR 101.2) (teste com Skybreen como plano ativo na zona de comando: com uma criatura no topo do grimório do oponente ninguém conjura criatura e o feitiço passa; com terrenos nos topos, as duas mágicas passam).",
+   "branch": "card/mf-cobertura-20261222-jog6"
   },
   {
    "carta": "Gate to the Aether",
@@ -1528,8 +1528,8 @@
    "carta": "Soldevi Digger",
    "estado": "bloqueada",
    "grupo": 196,
-   "motivo": "o parser marca \"put the top card of your graveyard\" como lacuna explícita; falta um filtro \"a carta do topo do cemitério\" (o cemitério é ordenado, CR 404.2) lido pelos avaliadores de filtro, o mesmo que faria \"the top creature card of your graveyard\" (Mistmoon Griffin) escolher a carta certa.",
-   "branch": "card/mf-cobertura-20261221-jog2"
+   "motivo": "o cemitério guarda a ordem (CR 404.2), mas falta selecionar \"a carta do topo do cemitério\" e, nas cartas irmãs, \"the top creature card of … graveyard\" (a mais alta entre as que casam com o filtro); o parser deixa a frase como lacuna explícita.",
+   "branch": "card/mf-cobertura-20261222-jog6"
   },
   {
    "carta": "The Beamtown Bullies",
@@ -1542,8 +1542,8 @@
    "carta": "Obeka, Brute Chronologist",
    "estado": "bloqueada",
    "grupo": 198,
-   "motivo": "o motor já tem \"end the turn\" (CR 724.1); falta o sujeito \"the player whose turn it is\" como quem decide o \"may\": não há filtro de jogador ativo para o escopo do jogador, e o roteamento da escolha opcional não lê o jogador ativo.",
-   "branch": "card/mf-cobertura-20261221-jog2"
+   "motivo": "o motor já tem \"end the turn\" (CR 724.1); falta \"the player whose turn it is\" como jogador opcional que decide o \"may\": não há filtro de jogador para o jogador ativo (ControllerRef::ActivePlayer só existe para objetos).",
+   "branch": "card/mf-cobertura-20261222-jog6"
   },
   {
    "carta": "Prairie Dog",
@@ -1575,10 +1575,10 @@
   },
   {
    "carta": "Obsidian Charmaw",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 203,
-   "motivo": "\"for each land your opponents control that could produce {C}\": falta um filtro \"poderia produzir <mana>\" (CR 106.7); o cálculo existe em game/could_produce.rs, mas o filtro novo precisa de leitura própria em cada avaliador de filtro (registros de mágica, contagem por população, mudança de zona).",
-   "branch": "card/mf-cobertura-20261221-jog1"
+   "motivo": "novo filtro \"poderia produzir <mana>\" (CR 106.7), lido pela oração \"that could produce {C}\" (e cada símbolo de cor): a redução conta só os terrenos dos oponentes que poderiam produzir {C}, virados ou não (teste: dois terrenos de {C} do oponente pagam {1}{R}{R}; com um só o custo passa da reserva; o terreno vermelho do oponente e o de {C} do próprio jogador não contam).",
+   "branch": "card/mf-cobertura-20261222-jog6"
   },
   {
    "carta": "Nahiri's Wrath",
@@ -2414,8 +2414,8 @@
    "carta": "Undercellar Sweep",
    "estado": "bloqueada",
    "grupo": 325,
-   "motivo": "a condição de iniciativa só existe para o controlador (IsInitiative sem jogador); \"a player you're attacking\" pede a condição parametrizada por jogador (como IsMonarch) e um escopo \"jogador atacado nesta declaração\".",
-   "branch": "card/mf-cobertura-20261221-jog2"
+   "motivo": "a condição de iniciativa não tem eixo de jogador (IsInitiative vale só para o controlador) e não existe o escopo existencial \"a player you're attacking\".",
+   "branch": "card/mf-cobertura-20261222-jog6"
   },
   {
    "carta": "Island Sanctuary",
@@ -4537,8 +4537,8 @@
    "carta": "Diligent Zookeeper",
    "estado": "bloqueada",
    "grupo": 6,
-   "motivo": "\"+1/+1 for each of its creature types, to a maximum of 10\": falta contar os tipos de criatura do próprio destinatário (com changeling contando todos) e um teto no QuantityExpr (há só ClampMin/ClampMax sobre a soma, sem mínimo entre duas quantidades); hoje vira +1/+1 fixo.",
-   "branch": "card/mf-cobertura-20261221-jog2"
+   "motivo": "\"+1/+1 for each of its creature types, to a maximum of 10\": a contagem de componentes da linha de tipo não tem restrição a subtipos de criatura nem teto superior (só há ClampMin e Max).",
+   "branch": "card/mf-cobertura-20261222-jog6"
   },
   {
    "carta": "Kaheera, the Orphanguard",
@@ -5465,8 +5465,8 @@
    "carta": "Officious Interrogation",
    "estado": "bloqueada",
    "grupo": 320,
-   "motivo": "X é a soma das criaturas de todos os jogadores-alvo; a referência ao jogador declarado (DeclaredPlayer) e os controladores-alvo só leem o primeiro jogador alvo, e não há anáfora plural \"those players\".",
-   "branch": "card/mf-cobertura-20261222-jog4"
+   "motivo": "o escopo \"todos os jogadores-alvo\" já agrega valores de jogador (vida etc.), mas \"the total number of creatures those players control\" conta objetos pelo controlador, e o controlador-alvo (ControllerRef::TargetPlayer) só lê o primeiro jogador alvo; falta \"controlado por qualquer dos jogadores-alvo\" e o vínculo do X em \"Investigate X times\".",
+   "branch": "card/mf-cobertura-20261222-jog6"
   },
   {
    "carta": "Infernal Offering",
@@ -5544,9 +5544,10 @@
   },
   {
    "carta": "Profane Transfusion",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 448,
-   "motivo": "X = diferença entre as vidas dos DOIS jogadores-alvo; as quantidades não leem a vida de cada alvo por posição"
+   "motivo": "novo escopo de jogador \"todos os jogadores-alvo\" com agregação (CR 115.1 + CR 608.2c): \"the difference between those players' life totals\" é a maior vida entre os alvos menos a menor (teste: 20 e 7 trocam e a ficha de Horror é 13/13; 12 e 9 dão 3/3).",
+   "branch": "card/mf-cobertura-20261222-jog6"
   },
   {
    "carta": "Toralf, God of Fury",
@@ -5623,8 +5624,8 @@
    "carta": "Mana Short",
    "estado": "bloqueada",
    "grupo": 581,
-   "motivo": "\"that player loses all unspent mana\" pede um efeito novo de esvaziar a reserva de um jogador fora do fim de etapa (o EmptyManaPool existente é o evento de fim de etapa, CR 500.4, com as substituições de Upwelling/Kruphix, que não valem aqui); hoje fica sem efeito.",
-   "branch": "card/mf-cobertura-20261222-jog3"
+   "motivo": "\"that player loses all unspent mana\" pede esvaziar a reserva de um jogador por efeito, passando pelas mesmas substituições do esvaziamento no fim de etapa (Kruphix, Horizon Stone; hoje ligadas só à troca de etapa); vale também para Power Sink e Worldpurge.",
+   "branch": "card/mf-cobertura-20261222-jog6"
   },
   {
    "carta": "Omarthis, Ghostfire Initiate",
@@ -7717,8 +7718,8 @@
   {
    "carta": "Call the Coppercoats",
    "estado": "bloqueada",
-   "motivo": "\"those opponents\" depois de \"any number of target opponents\" pede contar as criaturas de TODOS os jogadores-alvo; a referência ao jogador declarado (DeclaredPlayer) e os controladores-alvo só leem o primeiro jogador alvo.",
-   "branch": "card/mf-cobertura-20261222-jog4"
+   "motivo": "como Officious Interrogation: \"the number of creatures those opponents control\" pede contar criaturas controladas por qualquer dos oponentes-alvo; o controlador-alvo só lê o primeiro alvo de jogador.",
+   "branch": "card/mf-cobertura-20261222-jog6"
   },
   {
    "carta": "Dire Fleet Daredevil",
