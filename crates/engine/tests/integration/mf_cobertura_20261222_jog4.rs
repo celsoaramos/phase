@@ -304,3 +304,127 @@ fn callous_oppressor_lets_the_chosen_opponent_name_the_type_it_cannot_steal() {
     assert_eq!(runner.state().objects[&goblin].controller, P0);
     assert_eq!(runner.state().objects[&elf].controller, P1);
 }
+
+// ---------------------------------------------------------------------------
+// You separate, an opponent chooses (CR 700.3 + CR 608.2d): Split the Spoils
+// ---------------------------------------------------------------------------
+
+const SPLIT_THE_SPOILS: &str = "Exile up to five target permanent cards from your graveyard and separate them into two piles. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard. (Piles can be empty.)";
+
+/// Split the Spoils cast by P0 on three permanent cards from P0's graveyard,
+/// with an Instant card left out (not a permanent card). P0 puts `bear` alone
+/// in pile A; `pick` names the pile the opponent chooses. Returns the zones of
+/// (bear, wall, rock, instant) and the players who separated and who chose.
+fn split_the_spoils(players: u8, pick: PileSide) -> ([Zone; 4], Vec<PlayerId>, Vec<PlayerId>) {
+    let mut scenario = GameScenario::new_n_player(players, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_creature_to_graveyard(P0, "Bear", 2, 2).id();
+    let wall = scenario.add_creature_to_graveyard(P0, "Wall", 0, 4).id();
+    let rock = scenario.add_artifact_to_graveyard(P0, "Rock").id();
+    let instant = scenario.add_spell_to_graveyard(P0, "Shock", true).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Split the Spoils", false, SPLIT_THE_SPOILS)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the cast is announced");
+    let mut separated = Vec::new();
+    let mut chose = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::TargetSelection { target_slots, .. } => {
+                let legal = &target_slots[0].legal_targets;
+                assert!(
+                    !legal.contains(&TargetRef::Object(instant)),
+                    "an instant card is not a permanent card"
+                );
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![
+                            TargetRef::Object(bear),
+                            TargetRef::Object(wall),
+                            TargetRef::Object(rock),
+                        ],
+                    })
+                    .expect("three targets");
+            }
+            WaitingFor::SeparatePilesPartition {
+                player, eligible, ..
+            } => {
+                assert_eq!(eligible.len(), 3, "the three exiled cards are separated");
+                separated.push(player);
+                runner
+                    .act(GameAction::SubmitPilePartition { pile_a: vec![bear] })
+                    .expect("the piles are accepted");
+            }
+            WaitingFor::SeparatePilesChooseOpponent {
+                player, candidates, ..
+            } => {
+                assert_eq!(player, P0, "the controller picks the choosing opponent");
+                assert!(!candidates.contains(&P0));
+                runner
+                    .act(GameAction::ChoosePileOpponent {
+                        opponent: *candidates.last().unwrap(),
+                    })
+                    .expect("an opponent is picked");
+            }
+            WaitingFor::SeparatePilesChoice { player, .. } => {
+                chose.push(player);
+                runner
+                    .act(GameAction::ChoosePile { pile: pick })
+                    .expect("the pile is accepted");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let state = runner.state();
+    let zone = |id| state.objects[&id].zone;
+    (
+        [zone(bear), zone(wall), zone(rock), zone(instant)],
+        separated,
+        chose,
+    )
+}
+
+#[test]
+fn split_the_spoils_you_separate_the_exiled_cards_and_an_opponent_chooses() {
+    // The opponent chooses pile B (wall + rock): those go to hand, bear to the
+    // graveyard.
+    let (zones, separated, chose) = split_the_spoils(2, PileSide::B);
+    assert_eq!(separated, vec![P0], "the caster separates the piles");
+    assert_eq!(chose, vec![P1], "the opponent chooses");
+    assert_eq!(
+        zones,
+        [Zone::Graveyard, Zone::Hand, Zone::Hand, Zone::Graveyard]
+    );
+
+    // Control: the opponent chooses pile A (bear alone).
+    let (zones, _, _) = split_the_spoils(2, PileSide::A);
+    assert_eq!(
+        zones,
+        [
+            Zone::Hand,
+            Zone::Graveyard,
+            Zone::Graveyard,
+            Zone::Graveyard
+        ]
+    );
+
+    // Three players: the caster picks which opponent chooses (the last one).
+    let (zones, separated, chose) = split_the_spoils(3, PileSide::A);
+    assert_eq!(separated, vec![P0]);
+    assert_eq!(chose, vec![PlayerId(2)], "the picked opponent chooses");
+    assert_eq!(zones[0], Zone::Hand);
+}

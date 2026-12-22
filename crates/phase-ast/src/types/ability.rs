@@ -33957,6 +33957,11 @@ pub enum VoterScope {
     /// announces a player target for it; the partitioner is the controller.
     /// Pile separation only — never a voter set.
     TargetPlayerByController,
+    /// CR 700.3: The spell controller separates the objects into piles
+    /// (Split the Spoils: "Exile up to five target permanent cards from your
+    /// graveyard and separate them into two piles. An opponent chooses one of
+    /// those piles."). Pile separation only — never a voter set.
+    Controller,
 }
 
 /// Card-defined: how a completed top-tally vote selects winners among the

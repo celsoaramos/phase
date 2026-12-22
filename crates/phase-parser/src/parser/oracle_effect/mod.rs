@@ -60072,6 +60072,7 @@ fn parse_effect_chain_ir_body(
             if chunk_lower.starts_with("an opponent separates")
                 // allow-noncombinator: pre-tokenized chunk dispatch on IR-classified clause text
                 || chunk_lower.starts_with("target opponent separates")
+                || crate::parser::oracle_separate_piles::is_controller_separates_head(&chunk_lower)
             {
                 // Join this chunk with all remaining chunks to give the
                 // parser the full multi-sentence text it needs.
