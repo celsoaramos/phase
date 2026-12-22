@@ -12,10 +12,11 @@ use crate::types::ability::{
     DamageAmountThreshold, DamageReceivedGrouping, DelayedAbilityOrigin, DelayedTriggerCondition,
     DurationEvent, Effect, EffectOutcomeSignal, FilterProp, IndicatedActionLimit, ModalChoice,
     NameStickerSet, ObjectScope, OriginConstraint, PlayerFilter, PlayerScope, QuantityExpr,
-    QuantityRef, RenownSubject, ResolvedAbility, SacrificeCost, StaticCondition, TargetFilter,
-    TargetRef, TributeOutcome, TriggerCondition, TriggerConditionAnchor, TriggerConstraint,
-    TriggerDefinition, TriggerDefinitionOccurrenceRef, TriggerDefinitionRef, TriggerEntry,
-    TriggerGrantProducerKey, TriggerLimitSpend, TypeFilter, TypedFilter,
+    QuantityRef, RenownSubject, ResolvedAbility, SacrificeCost, SpellHistoryWindow,
+    StaticCondition, TargetFilter, TargetRef, TributeOutcome, TriggerCondition,
+    TriggerConditionAnchor, TriggerConstraint, TriggerDefinition, TriggerDefinitionOccurrenceRef,
+    TriggerDefinitionRef, TriggerEntry, TriggerGrantProducerKey, TriggerLimitSpend, TypeFilter,
+    TypedFilter,
 };
 #[cfg(test)]
 use crate::types::ability::{EffectScope, TapStateChange};
@@ -22336,6 +22337,19 @@ fn delayed_whenever_event_firings(
         if !admitted || !scope.accepts(event) {
             continue;
         }
+        // CR 603.2: the embedded trigger event's own qualifiers ("their first
+        // spell of the game") bind the delayed trigger too. A delayed trigger
+        // has no printed-ability ledger identity.
+        if !check_trigger_constraint_with_ref(
+            state,
+            trigger,
+            None,
+            Some(source_context),
+            delayed.controller,
+            Some(event),
+        ) {
+            continue;
+        }
         let latched;
         let active_suppress_triggers =
             if let Some(immediately_before) = immediately_before_suppressors {
@@ -23453,6 +23467,18 @@ fn delayed_trigger_event_with_index(
                     .find(|(_, event)| {
                         mana_production_admits_trigger(event, ability)
                             && matcher(event, trigger, source_context, state)
+                            // CR 603.2: the embedded trigger event's own
+                            // qualifiers ("their first spell of the game")
+                            // bind the delayed trigger too. A delayed trigger
+                            // has no printed-ability ledger identity.
+                            && check_trigger_constraint_with_ref(
+                                state,
+                                trigger,
+                                None,
+                                Some(source_context),
+                                controller,
+                                Some(event),
+                            )
                     })
                     .map(|(idx, event)| (idx, event.clone()))
             } else {
@@ -23848,6 +23874,7 @@ fn check_trigger_constraint_with_ref(
             n,
             comparator,
             filter,
+            window,
         } => {
             let caster = match event {
                 Some(GameEvent::SpellCast { controller: c, .. }) => *c,
@@ -23858,7 +23885,13 @@ fn check_trigger_constraint_with_ref(
                 Some(GameEvent::SpellCopied { .. }) => return true,
                 _ => return false,
             };
-            let spells = state.spells_cast_this_turn_by_player.get(&caster);
+            // CR 603.2: "each turn" counts this turn's journal; "of the game"
+            // counts every spell the caster has cast this game.
+            let journal = match window {
+                SpellHistoryWindow::ThisTurn => &state.spells_cast_this_turn_by_player,
+                SpellHistoryWindow::ThisGame => &state.spells_cast_this_game_by_player,
+            };
+            let spells = journal.get(&caster);
             if let (Some(filter), Some(current_record)) =
                 (filter.as_ref(), spells.and_then(|spells| spells.back()))
             {
@@ -51080,6 +51113,7 @@ pub mod tests {
                 filter: Some(TargetFilter::Typed(
                     TypedFilter::default().properties(vec![FilterProp::HasXInManaCost]),
                 )),
+                window: Default::default(),
             });
             d
         };
@@ -51352,6 +51386,7 @@ pub mod tests {
                         n: 2,
                         comparator: Comparator::EQ,
                         filter: None,
+                        window: Default::default(),
                     })
                     .execute(AbilityDefinition::new(
                         AbilityKind::Database,

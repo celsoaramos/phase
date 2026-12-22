@@ -608,6 +608,7 @@ mod tests {
             n: 2,
             comparator: engine::types::ability::Comparator::EQ,
             filter: None,
+            window: Default::default(),
         });
         c.triggers.push(t);
         let f = detect(&[entry(c, 2)]);

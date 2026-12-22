@@ -8035,6 +8035,7 @@ fn parse_cast_enters_with_prefix(norm_lower: &str) -> Option<CastEntersWithShape
             n,
             comparator: Comparator::EQ,
             filter: Some(TargetFilter::Typed(counted_filter)),
+            window: crate::types::ability::SpellHistoryWindow::ThisTurn,
         })
     });
     let (after_that_text, prelude) =
@@ -34207,6 +34208,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 filter: Some(TargetFilter::Typed(
                     TypedFilter::creature().subtype("Human".into())
                 )),
+                window: Default::default(),
             })
         );
         let replacement = cast_enters_install(trigger.execute.as_deref().expect("cast effect"));
@@ -34274,6 +34276,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                         n: actual,
                         comparator: Comparator::EQ,
                         filter: Some(TargetFilter::Typed(filter)),
+                        ..
                     }) = trigger.constraint.as_ref()
                     else {
                         panic!("expected ordinal constraint: {trigger:?}");

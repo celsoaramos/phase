@@ -18223,7 +18223,8 @@ fn trigger_nth_spell_second() {
         Some(TriggerConstraint::NthSpellThisTurn {
             n: 2,
             comparator: Comparator::EQ,
-            filter: None
+            filter: None,
+            window: Default::default(),
         })
     );
 }
@@ -18249,6 +18250,7 @@ fn trigger_other_than_first_instant_spell_is_a_fire_time_constraint() {
             n: 1,
             comparator: Comparator::GT,
             filter: Some(instant),
+            window: Default::default(),
         })
     );
     assert_eq!(
@@ -18287,6 +18289,7 @@ fn trigger_other_than_first_possessive_full_tracker_oracle() {
             n: 1,
             comparator: Comparator::GT,
             filter: None,
+            window: Default::default(),
         })
     );
     assert_eq!(def.condition, None);
@@ -18322,6 +18325,7 @@ fn trigger_other_than_first_possessive_matches_repeated_quality() {
                 n: 1,
                 comparator: Comparator::GT,
                 filter: Some(filter),
+                window: Default::default(),
             }),
             "{head}"
         );
@@ -18475,6 +18479,7 @@ fn trigger_other_than_first_supports_you_and_any_player_actors() {
             n: 1,
             comparator: Comparator::GT,
             filter: Some(TargetFilter::Typed(TypedFilter { ref type_filters, .. })),
+            ..
         }) if type_filters == &vec![TypeFilter::Creature]
     ));
 
@@ -18490,6 +18495,7 @@ fn trigger_other_than_first_supports_you_and_any_player_actors() {
             n: 1,
             comparator: Comparator::GT,
             filter: None,
+            window: Default::default(),
         })
     );
 }
@@ -18521,6 +18527,7 @@ fn trigger_nonfirst_curse_with_or_copies_tail_is_cast_or_copy() {
             n: 1,
             comparator: Comparator::GT,
             filter: None,
+            window: Default::default(),
         })
     );
 }
@@ -18546,7 +18553,8 @@ fn nth_spell_constraint_serde_defaults_and_omits_exact_comparator() {
         TriggerConstraint::NthSpellThisTurn {
             n: 2,
             comparator: Comparator::EQ,
-            filter: None
+            filter: None,
+            window: Default::default(),
         }
     );
     let json = serde_json::to_string(&decoded).expect("exact ordinal serializes");
@@ -18559,6 +18567,7 @@ fn nth_spell_constraint_serde_defaults_and_omits_exact_comparator() {
         n: 1,
         comparator: Comparator::GT,
         filter: Some(TargetFilter::Typed(TypedFilter::new(TypeFilter::Instant))),
+        window: Default::default(),
     };
     let gt_json = serde_json::to_string(&gt).expect("GT ordinal serializes");
     assert!(
@@ -18619,6 +18628,7 @@ fn trigger_nth_spell_with_filter_constrains_triggering_spell() {
             n: 2,
             comparator: Comparator::EQ,
             filter: Some(filter),
+            window: Default::default(),
         })
     );
 }
@@ -18638,6 +18648,7 @@ fn trigger_vengevine_intervening_if_maps_to_nth_creature_spell_constraint() {
             n: 2,
             comparator: Comparator::EQ,
             filter: Some(filter),
+            window: Default::default(),
         })
     );
     assert_eq!(def.trigger_zones, vec![Zone::Graveyard]);
@@ -18830,7 +18841,8 @@ fn trigger_nth_spell_third() {
         Some(TriggerConstraint::NthSpellThisTurn {
             n: 3,
             comparator: Comparator::EQ,
-            filter: None
+            filter: None,
+            window: Default::default(),
         })
     );
 }
@@ -19086,7 +19098,8 @@ fn trigger_nth_spell_any_player_during_their_turn() {
         Some(TriggerConstraint::NthSpellThisTurn {
             n: 2,
             comparator: Comparator::EQ,
-            filter: None
+            filter: None,
+            window: Default::default(),
         })
     );
     assert_eq!(
@@ -19113,7 +19126,8 @@ fn trigger_nth_spell_any_player_each_turn_no_condition() {
         Some(TriggerConstraint::NthSpellThisTurn {
             n: 2,
             comparator: Comparator::EQ,
-            filter: None
+            filter: None,
+            window: Default::default(),
         })
     );
     assert_eq!(def.condition, None);
@@ -19524,6 +19538,7 @@ fn trigger_nth_spell_opponent_noncreature() {
                 controller: None,
                 properties: vec![],
             })),
+            window: Default::default(),
         })
     );
     assert_eq!(
@@ -30562,6 +30577,41 @@ fn n_or_more_attacks_rejects_zero_count() {
 
 // --- Plan 03: SpellCast trigger sub-patterns ---
 
+/// CR 603.2: "of the game" widens a per-caster spell ordinal from the turn to
+/// the whole game, for every caster subject and with the qualifier filter kept.
+#[test]
+fn trigger_nth_spell_of_the_game_counts_the_whole_game() {
+    let def = parse_trigger_line(
+        "Whenever an opponent casts their first spell of the game, draw a card.",
+        "Hypothetical",
+    );
+    assert_eq!(def.mode, TriggerMode::SpellCast);
+    assert_eq!(
+        def.constraint,
+        Some(TriggerConstraint::NthSpellThisTurn {
+            n: 1,
+            comparator: Comparator::EQ,
+            filter: None,
+            window: crate::types::ability::SpellHistoryWindow::ThisGame,
+        })
+    );
+    assert_eq!(def.condition, None);
+
+    let def = parse_trigger_line(
+        "Whenever you cast your second noncreature spell of the game, draw a card.",
+        "Hypothetical",
+    );
+    let Some(TriggerConstraint::NthSpellThisTurn {
+        n: 2,
+        filter: Some(_),
+        window: crate::types::ability::SpellHistoryWindow::ThisGame,
+        ..
+    }) = def.constraint
+    else {
+        panic!("expected a game-wide ordinal: {:?}", def.constraint);
+    };
+}
+
 #[test]
 fn trigger_first_spell_opponents_turn() {
     // CR 601.2: "first spell during each opponent's turn"
@@ -30575,7 +30625,8 @@ fn trigger_first_spell_opponents_turn() {
         Some(TriggerConstraint::NthSpellThisTurn {
             n: 1,
             comparator: Comparator::EQ,
-            filter: None
+            filter: None,
+            window: Default::default(),
         })
     );
     assert_eq!(
@@ -30601,7 +30652,8 @@ fn trigger_first_spell_during_each_of_your_turns() {
         Some(TriggerConstraint::NthSpellThisTurn {
             n: 1,
             comparator: Comparator::EQ,
-            filter: None
+            filter: None,
+            window: Default::default(),
         })
     );
     assert_eq!(
@@ -30645,6 +30697,7 @@ fn trigger_first_spell_with_x_in_cost() {
             n: 1,
             comparator: Comparator::EQ,
             filter: Some(expected_filter),
+            window: Default::default(),
         }),
         "first-spell-with-X trigger must carry HasXInManaCost filter"
     );
@@ -30666,6 +30719,7 @@ fn trigger_first_creature_spell_with_x_in_cost() {
         n,
         comparator: Comparator::EQ,
         ref filter,
+        ..
     } = def.constraint.unwrap()
     else {
         panic!("expected NthSpellThisTurn");
@@ -30709,7 +30763,8 @@ fn trigger_first_spell_no_qualifier_remains_none() {
         Some(TriggerConstraint::NthSpellThisTurn {
             n: 1,
             comparator: Comparator::EQ,
-            filter: None
+            filter: None,
+            window: Default::default(),
         })
     );
 }

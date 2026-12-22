@@ -4582,6 +4582,12 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
                             state.active_player,
                         )
                 }
+                // CR 603.7b: a game-long stated duration ("their first spell of
+                // the game") outlives every cleanup.
+                Cond::WheneverEvent {
+                    expiry: WheneverEventExpiry::ThisGame,
+                    ..
+                } => true,
                 _ => false,
             };
         if retain {

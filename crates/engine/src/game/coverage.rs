@@ -5884,7 +5884,12 @@ fn fmt_trigger_constraint(c: &crate::types::ability::TriggerConstraint) -> Strin
             n,
             comparator,
             filter,
+            window,
         } => {
+            let span = match window {
+                crate::types::ability::SpellHistoryWindow::ThisTurn => "this turn",
+                crate::types::ability::SpellHistoryWindow::ThisGame => "this game",
+            };
             let timing = match comparator {
                 Comparator::EQ => format!("on your {}", fmt_ordinal(*n)),
                 Comparator::GT if *n == 1 => "after your first".to_string(),
@@ -5897,8 +5902,8 @@ fn fmt_trigger_constraint(c: &crate::types::ability::TriggerConstraint) -> Strin
                 }
             };
             match filter {
-                Some(f) => format!("{timing} {} spell this turn", fmt_target(f)),
-                None => format!("{timing} spell this turn"),
+                Some(f) => format!("{timing} {} spell {span}", fmt_target(f)),
+                None => format!("{timing} spell {span}"),
             }
         }
         TC::NthDrawThisTurn { n, comparator } => match comparator {
@@ -20687,6 +20692,7 @@ mod tests {
                 n: 1,
                 comparator: Comparator::GT,
                 filter: None,
+                window: Default::default(),
             }),
             "after your first spell this turn"
         );
@@ -20695,6 +20701,7 @@ mod tests {
                 n: 2,
                 comparator: Comparator::EQ,
                 filter: None,
+                window: Default::default(),
             }),
             "on your 2nd spell this turn"
         );
@@ -20703,6 +20710,7 @@ mod tests {
                 n: 13,
                 comparator: Comparator::EQ,
                 filter: None,
+                window: Default::default(),
             }),
             "on your 13th spell this turn"
         );

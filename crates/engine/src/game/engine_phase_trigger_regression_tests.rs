@@ -1344,6 +1344,7 @@ fn setup_esper_sentinel_unless_payment(pay_mana: bool) -> GameState {
                     TypedFilter::default()
                         .with_type(TypeFilter::Non(Box::new(TypeFilter::Creature))),
                 )),
+                window: Default::default(),
             });
         trigger.unless_pay = Some(UnlessPayModifier {
             cost: AbilityCost::ManaDynamic {

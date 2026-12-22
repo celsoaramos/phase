@@ -7230,6 +7230,10 @@ pub enum WheneverEventExpiry {
         #[serde(default, skip_serializing_if = "NextTurnExpiryBoundary::is_start")]
         ends: NextTurnExpiryBoundary,
     },
+    /// CR 603.7b: the stated duration is the whole game — "when each opponent
+    /// casts their first spell of the game" (Chancellor of the Annex) triggers
+    /// once for each opponent, however many turns later, so no cleanup prunes it.
+    ThisGame,
 }
 
 impl WheneverEventExpiry {
@@ -13798,6 +13802,24 @@ impl TurnWindow {
     /// existing serialized payloads and snapshots keep their shape.
     pub fn is_this_turn(&self) -> bool {
         matches!(self, TurnWindow::ThisTurn)
+    }
+}
+
+/// CR 603.2: time span of a per-caster spell ordinal ("their first spell each
+/// turn" vs. "their first spell of the game").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum SpellHistoryWindow {
+    /// The spells the caster has cast this turn.
+    #[default]
+    ThisTurn,
+    /// The spells the caster has cast this game.
+    ThisGame,
+}
+
+impl SpellHistoryWindow {
+    /// Serde skip helper: the per-turn window is the default.
+    pub fn is_this_turn(&self) -> bool {
+        matches!(self, SpellHistoryWindow::ThisTurn)
     }
 }
 
@@ -46703,6 +46725,11 @@ pub enum TriggerConstraint {
         comparator: Comparator,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<TargetFilter>,
+        /// CR 603.2: the span the caster's spells are counted over. `ThisTurn`
+        /// (default) is "each turn"; `ThisGame` is "their first spell of the
+        /// game" (Chancellor of the Annex), read from the per-player game journal.
+        #[serde(default, skip_serializing_if = "SpellHistoryWindow::is_this_turn")]
+        window: SpellHistoryWindow,
     },
     /// "Whenever you draw your Nth card each turn" — the triggering draw event's
     /// per-turn ordinal satisfies `comparator` against `n`. `EQ` preserves exact

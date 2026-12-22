@@ -5728,6 +5728,7 @@ fn scan_trigger_constraint(x: &TriggerConstraint, mode: ScanMode) -> Axes<'_> {
             filter,
             n: _,
             comparator: _,
+            window: _,
         }
         | TriggerConstraint::NthSpellOfTurn { filter, n: _ } => {
             filter.as_ref().map_or(Axes::NONE, |f| {
@@ -15789,6 +15790,7 @@ mod tests {
                 n: 1,
                 comparator: Comparator::EQ,
                 filter: Some(f),
+                window: crate::types::ability::SpellHistoryWindow::ThisTurn,
             }),
             ..bello_granted_trigger()
         };
