@@ -9849,14 +9849,18 @@ pub enum ChoiceAssignmentSide {
     PlayerForObject,
 }
 
-/// CR 701.17a + CR 701.9a: a keyword action that puts a card into a zone and
-/// that a "this turn" card selection can name.
+/// CR 701.17a + CR 701.9a + CR 121.1: a keyword action that puts a card into a
+/// zone and that a "this turn" card selection can name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThisTurnCardAction {
     /// CR 701.17a: the card was milled.
     Milled,
     /// CR 701.9a: the card was discarded.
     Discarded,
+    /// CR 121.1: the card was drawn — it is in the hand it was drawn into, or
+    /// it is the spell cast from that hand ("spells cast from among cards you
+    /// drew this turn", Captain Eberhart).
+    Drawn,
 }
 
 /// CR 608.2c: Producer-action provenance for a tracked-set member — the keyword
@@ -47308,6 +47312,12 @@ pub enum DamageReceivedGrouping {
     /// player") fires once for each damaged player.
     #[serde(alias = "PerPlayerRecipient")]
     PerRecipient,
+    /// CR 120.4b + CR 603.2c: One occurrence per damaging source in one damage
+    /// event, however many permanents and players it dealt damage to ("Whenever
+    /// a red source you control deals damage to one or more permanents and/or
+    /// players" — The Red Terror). A separate damage instruction is a separate
+    /// event.
+    PerSource,
 }
 
 impl DamageReceivedGrouping {

@@ -346,6 +346,22 @@ pub(crate) fn resolved_effect_object_ids(
 /// [`resolved_effect_object_ids`] with an explicit
 /// [`crate::game::targeting::ReferentRead`]; `Inform` is for CR 608.2h
 /// information readers (a copy source, a name to conjure).
+/// CR 603.2c: the objects of the resolving batched trigger's events — each
+/// once, in event order, and only those that still exist. Empty when no batch
+/// is in scope. The member set a "for each of them" over the batch iterates
+/// (Kambal, Profiteering Mayor; Mythweaver Poq).
+pub(crate) fn trigger_batch_object_ids(state: &GameState) -> Vec<ObjectId> {
+    let mut ids: Vec<ObjectId> = Vec::new();
+    for event in &state.current_trigger_events {
+        for id in crate::game::targeting::extract_sources_from_event(event) {
+            if !ids.contains(&id) && state.objects.contains_key(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
 pub(crate) fn resolved_effect_object_ids_with(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -34794,7 +34810,14 @@ fn resolve_chain_body(
     // `PutCounter`), not a rider. It is NOT installed as the shield's
     // `runtime_execute`, so the chain walker must fall through to the generic
     // sub resolution tail below and resolve it on its own target.
-    if matches!(ability.effect, Effect::PreventDamage { .. }) {
+    //
+    // CR 701.19a: the same holds for a regeneration's "if|when it regenerates
+    // this way" rider (Debt of Loyalty, Matopi Golem): `regenerate::resolve`
+    // installs it on the shield, which runs it only when it regenerates.
+    if matches!(
+        ability.effect,
+        Effect::PreventDamage { .. } | Effect::Regenerate { .. }
+    ) {
         if let Some(sub) = ability.sub_ability.as_deref() {
             if sub.sub_link == SubAbilityLink::ContinuationStep {
                 return Ok(progress);

@@ -124796,3 +124796,102 @@ fn scoped_player_spells_cast_this_turn_raise_targets_the_scoped_player() {
         }
     ));
 }
+
+/// CR 701.19a + CR 614.1a: a rider gated on "if|when it regenerates this way",
+/// trailing (Debt of Loyalty) or leading (Matopi Golem), folds onto the
+/// regeneration as its `ContinuationStep`; without the gate the clause stays
+/// an independent instruction.
+#[test]
+fn regenerates_this_way_rider_folds_onto_the_regeneration() {
+    for (text, rider_is_counter) in [
+        (
+            "Regenerate target creature. You gain control of that creature if it regenerates this way.",
+            false,
+        ),
+        (
+            "Regenerate this creature. When it regenerates this way, put a -1/-1 counter on it.",
+            true,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(matches!(&*def.effect, Effect::Regenerate { .. }), "{text}");
+        let rider = def.sub_ability.as_deref().expect("rider");
+        assert_eq!(rider.sub_link, SubAbilityLink::ContinuationStep, "{text}");
+        if rider_is_counter {
+            assert!(matches!(&*rider.effect, Effect::PutCounter { .. }), "{text}");
+        } else {
+            assert!(matches!(&*rider.effect, Effect::GainControl { .. }), "{text}");
+        }
+    }
+    let plain = parse_effect_chain(
+        "Regenerate target creature. You gain control of that creature.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        plain.sub_ability.as_deref().map(|sub| sub.sub_link),
+        Some(SubAbilityLink::SequentialSibling)
+    );
+}
+
+/// CR 701.20a + CR 608.2c: "reveal it" right after a draw reveals the card drawn
+/// (the draw's published set); after a look at the top of the library it still
+/// reads that top card.
+#[test]
+fn reveal_it_after_a_draw_reveals_the_drawn_card() {
+    for text in [
+        "Draw a card and reveal it. If it isn't a land card, discard it.",
+        "Draw a card, then reveal it.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(matches!(&*def.effect, Effect::Draw { .. }), "{text}");
+        let reveal = def.sub_ability.as_deref().expect("reveal");
+        assert!(
+            matches!(
+                &*reveal.effect,
+                Effect::Reveal {
+                    target: TargetFilter::TrackedSet { .. }
+                }
+            ),
+            "{text}: {:?}",
+            reveal.effect
+        );
+    }
+    let look = parse_effect_chain(
+        "Look at the top card of your library. You may reveal it.",
+        AbilityKind::Spell,
+    );
+    assert!(!format!("{look:?}").contains("Reveal { target: TrackedSet"));
+}
+
+/// CR 122.1 + CR 107.1b: "remove a number of <kind> counters … equal to <qty>"
+/// reads the count from the "equal to" clause wherever it sits around the
+/// recipient.
+#[test]
+fn remove_a_number_of_counters_reads_the_equal_to_quantity() {
+    for text in [
+        "Remove a number of loyalty counters equal to that card's mana value from ~.",
+        "Remove a number of +1/+1 counters from ~ equal to the number of cards in your hand.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::RemoveCounter {
+            counter_type,
+            count,
+            target,
+            ..
+        } = &*def.effect
+        else {
+            panic!("{text}: {:?}", def.effect);
+        };
+        assert!(counter_type.is_some(), "{text}");
+        assert!(
+            matches!(count, QuantityExpr::Ref { .. }),
+            "{text}: {count:?}"
+        );
+        assert_eq!(*target, TargetFilter::SelfRef, "{text}");
+    }
+    let def = parse_effect_chain(
+        "Remove a number of +1/+1 counters equal to your life total from each creature.",
+        AbilityKind::Spell,
+    );
+    assert!(!matches!(&*def.effect, Effect::RemoveCounter { .. }));
+}
