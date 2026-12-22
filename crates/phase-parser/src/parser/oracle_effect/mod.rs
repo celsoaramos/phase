@@ -14923,6 +14923,7 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
             Err(_) => alt((
                 |i| parse_lost_life_this_turn_player_predicate(i, head_relation),
                 |i| parse_other_than_event_object_controller_predicate(i, head_relation),
+                |i| parse_who_look_back_player_predicate(i, head_relation),
             ))
             .parse(input)?,
         },
@@ -14966,6 +14967,37 @@ fn parse_other_than_event_object_controller_predicate(
 
 /// CR 119.3 + CR 115.1: "who lost life this turn" on a player target (Rix
 /// Maadi Guildmage: "target player who lost life this turn loses 1 life").
+/// CR 120.2a + CR 608.2i: "who <look-back> this turn" on a player
+/// target (Hope of Ghirapur: "target player who was dealt combat damage by ~
+/// this turn"). The look-back leaves are the shared controller-predicate
+/// grammar (`parse_controller_predicate_leaves`); the population is the head
+/// noun's, so "target opponent who …" keeps only opponents.
+fn parse_who_look_back_player_predicate(
+    input: &str,
+    head_relation: PlayerRelation,
+) -> OracleResult<'_, PlayerFilter> {
+    let (rest, predicate) = preceded(
+        tag::<_, _, OracleError<'_>>("who "),
+        crate::parser::oracle_target::parse_controller_predicate_leaves,
+    )
+    .parse(input)?;
+    let predicate = match predicate {
+        PlayerFilter::OpponentDealtDamage {
+            kind,
+            source,
+            min_sources,
+            relation: _,
+        } => PlayerFilter::OpponentDealtDamage {
+            kind,
+            source,
+            min_sources,
+            relation: head_relation,
+        },
+        other => other,
+    };
+    Ok((rest, predicate))
+}
+
 fn parse_lost_life_this_turn_player_predicate(
     input: &str,
     head_relation: PlayerRelation,

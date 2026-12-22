@@ -124732,3 +124732,30 @@ fn spells_cast_from_zone_this_turn_cost_reduction_keeps_zone_and_where_x() {
         .contains(&FilterProp::InZone { zone: Zone::Exile }));
     assert!(matches!(filter, PlayerFilter::OpponentAttacked { .. }));
 }
+
+/// CR 115.1 + CR 120.2a + CR 608.2i: a "who was dealt combat damage by ~ this
+/// turn" relative clause narrows the player target instead of being dropped —
+/// only a player the source damaged in combat this turn is legal.
+#[test]
+fn target_player_who_was_dealt_combat_damage_by_self_narrows_the_slot() {
+    use crate::types::ability::{DamageKindFilter, PlayerFilter, PlayerRelation};
+    let def = parse_effect_chain(
+        "Target player who was dealt combat damage by ~ this turn discards a card.",
+        AbilityKind::Activated,
+    );
+    let Effect::Discard { target, .. } = &*def.effect else {
+        panic!("expected Discard, got {:?}", def.effect);
+    };
+    assert_eq!(
+        *target,
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::OpponentDealtDamage {
+                kind: DamageKindFilter::CombatOnly,
+                source: Some(Box::new(TargetFilter::SelfRef)),
+                min_sources: 1,
+                relation: PlayerRelation::All,
+            }),
+        }
+    );
+}
+
