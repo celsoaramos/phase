@@ -2780,6 +2780,36 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
     }
 }
 
+/// CR 115.1 + CR 115.3 + CR 601.2c: how many distinct objects and players among
+/// `targets` match `filter` (every one when `None`). A target chosen for two
+/// instances of "target" counts once (Hinata, Dawn-Crowned ruling). Shared by
+/// `QuantityRef::TargetCount` and the spell-cost modifiers that price "for each
+/// target".
+pub(crate) fn count_distinct_chosen_targets<'a>(
+    state: &GameState,
+    targets: impl IntoIterator<Item = &'a TargetRef>,
+    filter: Option<&TargetFilter>,
+    source_id: ObjectId,
+    controller: PlayerId,
+) -> i32 {
+    let mut distinct: Vec<&TargetRef> = Vec::new();
+    for target in targets {
+        if !distinct.contains(&target) {
+            distinct.push(target);
+        }
+    }
+    distinct
+        .into_iter()
+        .filter(|target| {
+            filter.is_none_or(|filter| {
+                super::filter::chosen_target_matches_filter(
+                    state, target, filter, source_id, controller,
+                )
+            })
+        })
+        .count() as i32
+}
+
 /// Single authority extracting the dynamic `QuantityExpr` magnitude carried by
 /// a `ContinuousModification`, if any. Layer application, incremental-flush
 /// escalation, and mana-production dirty marking all use this helper so there
@@ -6506,29 +6536,13 @@ fn resolve_ref(
         }
         // CR 115.1 + CR 601.2c: the distinct chosen targets — one chosen for two
         // instances of "target" counts once — restricted to `filter`'s class.
-        QuantityRef::TargetCount { filter } => {
-            let source_controller = ctx.controller.unwrap_or(controller);
-            let mut distinct: Vec<&TargetRef> = Vec::with_capacity(targets.len());
-            for target in targets {
-                if !distinct.contains(&target) {
-                    distinct.push(target);
-                }
-            }
-            distinct
-                .into_iter()
-                .filter(|target| {
-                    filter.as_ref().is_none_or(|filter| {
-                        super::filter::chosen_target_matches_filter(
-                            state,
-                            target,
-                            filter,
-                            ctx.source,
-                            source_controller,
-                        )
-                    })
-                })
-                .count() as i32
-        }
+        QuantityRef::TargetCount { filter } => count_distinct_chosen_targets(
+            state,
+            targets,
+            filter.as_ref(),
+            ctx.source,
+            ctx.controller.unwrap_or(controller),
+        ),
         QuantityRef::ObjectNameWordCount { scope } => {
             resolve_object_name_word_count(state, *scope, ctx, targets, ability)
         }

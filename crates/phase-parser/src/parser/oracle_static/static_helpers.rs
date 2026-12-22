@@ -592,6 +592,26 @@ pub(crate) fn try_parse_commander_tax_life_replacement(
     )
 }
 
+/// CR 115.1 + CR 601.2c + CR 601.2f: "for each <type phrase> it targets"
+/// (Battlefield Thaumaturge) counts the distinct targets of that type
+/// announced for the spell being cast.
+#[inline(never)]
+fn parse_for_each_spell_target(count_lower: &str) -> Option<QuantityRef> {
+    let (_, (phrase, _)) = all_consuming((
+        take_until::<_, _, OracleError<'_>>(" it targets"),
+        tag(" it targets"),
+    ))
+    .parse(count_lower)
+    .ok()?;
+    let (filter, remainder) = parse_type_phrase_folding(phrase);
+    (remainder.trim().is_empty()
+        && !matches!(filter, TargetFilter::Any | TargetFilter::None)
+        && filter != TargetFilter::Typed(TypedFilter::default()))
+    .then_some(QuantityRef::TargetCount {
+        filter: Some(filter),
+    })
+}
+
 /// Dynamic "for each" counts are extracted when present.
 pub(crate) fn try_parse_cost_modification(
     text: &str,
@@ -928,7 +948,8 @@ pub(crate) fn try_parse_cost_modification(
             filter: None,
             window: TurnWindow::ThisTurn,
         });
-        let count = named_like_spell
+        let count = parse_for_each_spell_target(count_lower.as_str())
+            .or(named_like_spell)
             .or(population_union)
             .or(any_player_casts)
             .or_else(|| super::oracle_quantity::parse_for_each_clause(count_text))

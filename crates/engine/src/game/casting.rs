@@ -15493,7 +15493,11 @@ fn collect_self_spell_cost_modifiers(
 
         // CR 601.2f: Resolve the dynamic multiplier (e.g., "for each instant or
         // sorcery card in your graveyard"). Static amount with no multiplier = 1.
-        let multiplier = if let Some(ref qty_ref) = dynamic_count {
+        let multiplier = if let Some(count) =
+            target_cost_count(view, dynamic_count.as_ref(), spell_id, caster, targets)
+        {
+            count
+        } else if let Some(ref qty_ref) = dynamic_count {
             let qty_expr = crate::types::ability::QuantityExpr::Ref {
                 qty: qty_ref.clone(),
             };
@@ -15606,6 +15610,82 @@ fn cost_filter_reads_targets(filter: &TargetFilter) -> bool {
         | TargetFilter::Owner
         | TargetFilter::AllPlayers => false,
     }
+}
+
+/// CR 601.2c + CR 601.2f: a spell-cost modifier whose per-unit count reads
+/// the chosen targets ("for each target" — Hinata, Dawn-Crowned; "for each
+/// creature it targets" — Battlefield Thaumaturge) is target dependent through
+/// its count: only the target pass prices it, once the targets are announced,
+/// and its spell filter's other gates still apply.
+fn spell_cost_modifier_admits(
+    view: &SpellCostView<'_>,
+    spell_filter: Option<&TargetFilter>,
+    dynamic_count: Option<&QuantityRef>,
+    source_id: ObjectId,
+    targets: SpellCostTargets<'_>,
+    target_sensitive_only: bool,
+) -> bool {
+    if !matches!(dynamic_count, Some(QuantityRef::TargetCount { .. })) {
+        return spell_cost_filter_admits(
+            view,
+            spell_filter,
+            source_id,
+            targets,
+            target_sensitive_only,
+        );
+    }
+    target_sensitive_only && spell_cost_filter_admits(view, spell_filter, source_id, targets, false)
+}
+
+/// CR 115.3 + CR 601.2c + CR 601.2f: the per-unit count of a target-counting
+/// spell-cost modifier — the distinct announced targets of the whole spell
+/// that match its filter. `SpellCostTargets::Any` asks for a bound: every
+/// object and player the filter admits, the most any assignment can reach.
+/// `None` when the count does not read targets.
+fn target_cost_count(
+    view: &SpellCostView<'_>,
+    dynamic_count: Option<&QuantityRef>,
+    source_id: ObjectId,
+    source_controller: PlayerId,
+    targets: SpellCostTargets<'_>,
+) -> Option<u32> {
+    let Some(QuantityRef::TargetCount { filter }) = dynamic_count else {
+        return None;
+    };
+    let state = view.state;
+    let count = match targets {
+        SpellCostTargets::Unchosen => 0,
+        SpellCostTargets::Chosen(ability) => super::quantity::count_distinct_chosen_targets(
+            state,
+            crate::game::ability_utils::declared_target_entries_in_chain(ability)
+                .iter()
+                .map(|entry| &entry.target),
+            filter.as_ref(),
+            source_id,
+            source_controller,
+        ),
+        SpellCostTargets::Any => {
+            let candidates: Vec<TargetRef> = state
+                .objects
+                .keys()
+                .map(|id| TargetRef::Object(*id))
+                .chain(
+                    state
+                        .players
+                        .iter()
+                        .map(|player| TargetRef::Player(player.id)),
+                )
+                .collect();
+            super::quantity::count_distinct_chosen_targets(
+                state,
+                candidates.iter(),
+                filter.as_ref(),
+                source_id,
+                source_controller,
+            )
+        }
+    };
+    Some(count.max(0) as u32)
 }
 
 /// CR 601.2f: whether a cost modifier with `spell_filter`, printed on
@@ -15811,6 +15891,7 @@ fn self_spell_cost_modifier_applies_on_view(
     let StaticMode::ModifyCost {
         mode: CostModifyMode::Reduce | CostModifyMode::Raise,
         spell_filter,
+        dynamic_count,
         ..
     } = &definition.mode
     else {
@@ -15818,9 +15899,10 @@ fn self_spell_cost_modifier_applies_on_view(
     };
     definition.condition.as_ref().is_none_or(|condition| {
         self_spell_cost_condition_matches(state, condition, caster, spell_id, casting_variant)
-    }) && spell_cost_filter_admits(
+    }) && spell_cost_modifier_admits(
         view,
         spell_filter.as_ref(),
+        dynamic_count.as_ref(),
         spell_id,
         targets,
         target_sensitive_only,
@@ -16130,9 +16212,10 @@ fn battlefield_cost_modifier_applies_on_view(
     }) {
         return false;
     }
-    spell_cost_filter_admits(
+    spell_cost_modifier_admits(
         view,
         modifier.spell_filter,
+        modifier.dynamic_count,
         source.id,
         targets,
         target_sensitive_only,
@@ -16268,7 +16351,11 @@ fn collect_battlefield_cost_modifiers(
 
             // CR 601.2f: Calculate the modification amount.
             let base_amount = amount.clone();
-            let multiplier = if let Some(qty_ref) = dynamic_count {
+            let multiplier = if let Some(count) =
+                target_cost_count(view, dynamic_count, bf_id, source_controller, targets)
+            {
+                count
+            } else if let Some(qty_ref) = dynamic_count {
                 let qty_expr = crate::types::ability::QuantityExpr::Ref {
                     qty: qty_ref.clone(),
                 };
@@ -16395,9 +16482,10 @@ fn collect_battlefield_cost_modifiers(
                 // caster — which the caster-scope gate above already bound to
                 // the grantor. So "you" resolves to the right player either
                 // way, with no stale-source dependency.
-                if !spell_cost_filter_admits(
+                if !spell_cost_modifier_admits(
                     view,
                     spell_filter,
+                    dynamic_count,
                     spell_id,
                     targets,
                     target_sensitive_only,
@@ -16405,7 +16493,11 @@ fn collect_battlefield_cost_modifiers(
                     continue;
                 }
                 let base_amount = amount.clone();
-                let multiplier = if let Some(qty_ref) = dynamic_count {
+                let multiplier = if let Some(count) =
+                    target_cost_count(view, dynamic_count, tce.source_id, tce.controller, targets)
+                {
+                    count
+                } else if let Some(qty_ref) = dynamic_count {
                     let qty_expr = crate::types::ability::QuantityExpr::Ref {
                         qty: qty_ref.clone(),
                     };

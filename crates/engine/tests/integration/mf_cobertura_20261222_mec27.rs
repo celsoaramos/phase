@@ -5,6 +5,9 @@
 //!   if it targets two creatures you control." O desconto conta os alvos
 //!   escolhidos que casam com a classe (CR 115.1, CR 601.2c, CR 601.2f,
 //!   CR 602.2b).
+//! - **Battlefield Thaumaturge**: "Each instant and sorcery spell you cast
+//!   costs {1} less to cast for each creature it targets." Conta só alvos
+//!   criatura distintos da mágica (CR 115.3, CR 601.2c, CR 601.2f).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
@@ -128,4 +131,160 @@ fn wayta_fight_against_an_opponents_creature_pays_full_cost() {
     assert!(state.players[0].mana_pool.is_empty());
     // O Urso (3/3) causa 3 à rival (2/2), que causa 2 ao Urso.
     assert_eq!(state.objects[&bear].damage_marked, 2);
+}
+
+const THAUMATURGE: &str = "Each instant and sorcery spell you cast costs {1} less to cast for each creature it targets.\nHeroic — Whenever you cast a spell that targets this creature, this creature gains hexproof until end of turn.";
+/// Dois alvos de classes diferentes: uma criatura e um jogador.
+const TAP_AND_DRAW: &str = "Tap target creature. Target player draws a card.";
+/// Dois alvos criatura, que podem ser a mesma.
+const PUMP_AND_TAP: &str = "Target creature gets +1/+1 until end of turn. Tap target creature.";
+
+fn blue_spell_cost() -> engine::types::mana::ManaCost {
+    engine::types::mana::ManaCost::Cost {
+        shards: vec![engine::types::mana::ManaCostShard::Blue],
+        generic: 2,
+    }
+}
+
+/// Conjura `spell` escolhendo `picks` nos prompts de alvo e resolve a pilha.
+/// Devolve se a mágica chegou a resolver (o feitiço foi ao cemitério).
+fn cast_with_targets(runner: &mut GameRunner, spell: ObjectId, picks: &[TargetRef]) -> bool {
+    let card_id = runner.state().objects[&spell].card_id;
+    if runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_err()
+    {
+        return false;
+    }
+    let mut next = picks.iter();
+    for _ in 0..30 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(next.next().expect("alvo pedido").clone()),
+            },
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        if runner.act(action).is_err() {
+            return false;
+        }
+    }
+    runner.state().objects[&spell].zone == engine::types::zones::Zone::Graveyard
+}
+
+struct SpellBoard {
+    runner: GameRunner,
+    spell: ObjectId,
+    bear: ObjectId,
+    rival: ObjectId,
+}
+
+/// `caster` conjura um feitiço {2}{U} com `oracle`; P0 controla `static_card`.
+fn spell_board(
+    static_card: (&str, &str),
+    caster: engine::types::player::PlayerId,
+    oracle: &str,
+    pool: Vec<ManaUnit>,
+) -> SpellBoard {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island"; 4]);
+    s.with_library_top(P1, &["Island"; 4]);
+    s.add_creature_from_oracle(P0, static_card.0, 2, 2, static_card.1);
+    let bear = s.add_creature(P0, "Test Bear", 3, 3).id();
+    let rival = s.add_creature(P1, "Test Rival", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(caster, "Test Spell", false, oracle)
+        .with_mana_cost(blue_spell_cost())
+        .id();
+    s.with_mana_pool(caster, pool);
+    let mut runner = s.build();
+    if caster == P1 {
+        runner.state_mut().active_player = P1;
+        runner.state_mut().priority_player = P1;
+        runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    SpellBoard {
+        runner,
+        spell,
+        bear,
+        rival,
+    }
+}
+
+fn blue_plus(n: usize) -> Vec<ManaUnit> {
+    mana(ManaType::Blue, 1)
+        .into_iter()
+        .chain(mana(ManaType::Colorless, n))
+        .collect()
+}
+
+#[test]
+fn thaumaturge_discounts_one_per_creature_target_only() {
+    // Uma criatura e um jogador como alvos: {1} a menos, sobra {1}{U}.
+    let SpellBoard {
+        mut runner,
+        spell,
+        rival,
+        ..
+    } = spell_board(
+        ("Battlefield Thaumaturge", THAUMATURGE),
+        P0,
+        TAP_AND_DRAW,
+        blue_plus(1),
+    );
+    assert!(cast_with_targets(
+        &mut runner,
+        spell,
+        &[TargetRef::Object(rival), TargetRef::Player(P0)],
+    ));
+    assert!(runner.state().objects[&rival].tapped);
+    assert!(runner.state().players[0].mana_pool.is_empty());
+
+    // Controle: o jogador alvo não conta; só {U} não paga {1}{U}.
+    let SpellBoard {
+        mut runner,
+        spell,
+        rival,
+        ..
+    } = spell_board(
+        ("Battlefield Thaumaturge", THAUMATURGE),
+        P0,
+        TAP_AND_DRAW,
+        blue_plus(0),
+    );
+    assert!(!cast_with_targets(
+        &mut runner,
+        spell,
+        &[TargetRef::Object(rival), TargetRef::Player(P0)],
+    ));
+    assert!(!runner.state().objects[&rival].tapped);
+}
+
+#[test]
+fn thaumaturge_two_creature_targets_cost_only_blue() {
+    let SpellBoard {
+        mut runner,
+        spell,
+        bear,
+        rival,
+    } = spell_board(
+        ("Battlefield Thaumaturge", THAUMATURGE),
+        P0,
+        PUMP_AND_TAP,
+        blue_plus(0),
+    );
+    assert!(cast_with_targets(
+        &mut runner,
+        spell,
+        &[TargetRef::Object(bear), TargetRef::Object(rival)],
+    ));
+    assert!(runner.state().objects[&rival].tapped);
 }

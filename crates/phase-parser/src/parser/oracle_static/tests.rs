@@ -6839,6 +6839,41 @@ fn static_this_spell_cost_less_self_scoped_in_castable_zones() {
     );
 }
 
+/// CR 115.1 + CR 601.2c + CR 601.2f: "for each <type> it targets" counts the
+/// spell's distinct targets of that type (Battlefield Thaumaturge).
+#[test]
+fn static_spell_cost_per_chosen_target() {
+    let thaumaturge = parse_static_line(
+        "Each instant and sorcery spell you cast costs {1} less to cast for each creature it targets.",
+    )
+    .expect("Battlefield Thaumaturge should parse");
+    let StaticMode::ModifyCost {
+        mode: CostModifyMode::Reduce,
+        dynamic_count:
+            Some(QuantityRef::TargetCount {
+                filter: Some(TargetFilter::Typed(typed)),
+            }),
+        ..
+    } = &thaumaturge.mode
+    else {
+        panic!(
+            "expected a per-creature-target reduction, got {:?}",
+            thaumaturge.mode
+        );
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+
+    // "for each target beyond the first" (Strive) is not this count.
+    assert!(!matches!(
+        parse_static_line("This spell costs {1} more to cast for each target beyond the first.")
+            .map(|def| def.mode),
+        Some(StaticMode::ModifyCost {
+            dynamic_count: Some(QuantityRef::TargetCount { .. }),
+            ..
+        })
+    ));
+}
+
 /// CR 601.2f + CR 715.2: Hearth Elemental's variable reduction must retain the
 /// instant/sorcery/Adventure graveyard predicate and function from hand.
 #[test]
