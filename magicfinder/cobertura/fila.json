@@ -929,10 +929,10 @@
   },
   {
    "carta": "Ebony Fly",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 106,
-   "motivo": "'have ~ become an X/X ... where X is the result' (resultado de rolagem como P/T) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Until end of turn, you may have this artifact become an X/X Insect artifact creature with flying, where X is the result\" agora é lido: o \"you may\" depois da duração inicial vira escolha opcional e o X é o resultado do d6 (teste: aceitando, o artefato vira criatura X/X com voar, X = resultado; recusando, segue artefato não criatura).",
+   "branch": "card/mf-cobertura-20261222-jog3"
   },
   {
    "carta": "Blade of Shared Souls",
@@ -1315,8 +1315,8 @@
    "carta": "Alexander, Ship's Fool",
    "estado": "bloqueada",
    "grupo": 167,
-   "motivo": "o trecho \"where X is the greatest mana value among cards revealed this way\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "três peças: \"deals X damage to a random opponent\" não tem alvo ao acaso (cai em alvo genérico); \"the greatest mana value among cards revealed this way\" precisa do máximo entre os cards revelados por todos os jogadores do escopo; e o escopo \"each player\" engole a compra e o dano, que rodariam uma vez por jogador.",
+   "branch": "card/mf-cobertura-20261222-jog3"
   },
   {
    "carta": "Niv-Mizzet, Guildpact",
@@ -2599,8 +2599,8 @@
    "carta": "Revivify",
    "estado": "bloqueada",
    "grupo": 358,
-   "motivo": "O modificador da rolagem ('add the number of creature cards in your graveyard that were put there from the battlefield this turn') não é lido, e na faixa 15+ o 'Return those cards' aponta para um conjunto que não existe: os cards contados pela rolagem não viram um conjunto rastreado, então a devolução ao campo não pegaria nada.",
-   "branch": "card/mf-cobertura-20261219-cel9"
+   "motivo": "o modificador da rolagem só usa a gramática nom simples; a leitura semântica de quantidade já entende \"the number of creature cards in your graveyard that were put there from the battlefield this turn\" e, ligada, o cabeçalho e a faixa 1—14 saem certos. Mas a faixa 15+ (\"Return those cards\") vira um retorno sobre o conjunto rastreado, e a rolagem não publica como conjunto os cards que o modificador contou, então nada voltaria ao campo. Falta a rolagem publicar a população contada pelo modificador (CR 608.2c).",
+   "branch": "card/mf-cobertura-20261222-jog3"
   },
   {
    "carta": "Wild Shape",
@@ -5304,9 +5304,10 @@
   },
   {
    "carta": "Critical Hit",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 116,
-   "motivo": "\"When you roll a natural 20\": o evento de rolagem só guarda o resultado final, e \"natural\" é o valor do dado antes dos modificadores"
+   "motivo": "o evento de rolagem agora guarda o resultado natural (antes dos modificadores, CR 706.2) e o gatilho \"When you roll a natural 20\" lê esse valor (teste no cemitério: um 20 natural devolve a carta à mão; outra face não; um 20 natural reduzido a 19 por modificador ainda devolve; um 15 natural levado a 20 por modificador não devolve).",
+   "branch": "card/mf-cobertura-20261222-jog3"
   },
   {
    "carta": "Anzrag's Rampage",
@@ -5605,7 +5606,8 @@
    "carta": "Mana Short",
    "estado": "bloqueada",
    "grupo": 581,
-   "motivo": "\"that player loses all unspent mana\" precisa de um efeito de esvaziar a reserva de mana de um jogador, que o motor não tem"
+   "motivo": "\"that player loses all unspent mana\" pede um efeito novo de esvaziar a reserva de um jogador fora do fim de etapa (o EmptyManaPool existente é o evento de fim de etapa, CR 500.4, com as substituições de Upwelling/Kruphix, que não valem aqui); hoje fica sem efeito.",
+   "branch": "card/mf-cobertura-20261222-jog3"
   },
   {
    "carta": "Omarthis, Ghostfire Initiate",
@@ -6459,9 +6461,10 @@
   },
   {
    "carta": "Farideh, Devil's Chosen",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 30,
-   "motivo": "\"If any of those results was 10 or higher, draw a card\" sai sem condição (compra sempre); falta condição sobre os resultados dos dados do lote do gatilho (só existe o filtro do gatilho)."
+   "motivo": "\"If any of those results was 10 or higher, draw a card\" passa a ser condição sobre os dados do lote que disparou o gatilho (CR 603.2c) (teste: um d20 com 14 dá voar e ameaça e compra; com 9 dá voar e ameaça e não compra; com dois d20 de uma vez, um deles 10 ou mais compra uma vez só, e os dois abaixo de 10 não compram).",
+   "branch": "card/mf-cobertura-20261222-jog3"
   },
   {
    "carta": "Furygale Flocking",
@@ -7090,9 +7093,10 @@
   },
   {
    "carta": "Netherese Puzzle-Ward",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 24,
-   "motivo": "\"a die's highest natural result\": o evento DieRolled não guarda o resultado natural (antes de modificadores)"
+   "motivo": "\"Whenever you roll a die's highest natural result\" lê a face natural igual ao número de lados do dado (CR 706.1a + CR 706.2) (teste: um 6 natural num d6 compra; um 3 não; um 5 natural levado a 6 por modificador não compra; num d20, o 6 não compra e o 20 compra).",
+   "branch": "card/mf-cobertura-20261222-jog3"
   },
   {
    "carta": "The Lord of Pain",
@@ -7772,7 +7776,8 @@
   {
    "carta": "Wand of Wonder",
    "estado": "bloqueada",
-   "motivo": "a tabela do d20 ('1—9 | X is one.' …) define o X de 'cast up to X instant and/or sorcery spells from among cards exiled this way'; o motor não tem resultado de dado que fixa uma variável lida por outra instrução, nem esse teto de conjurações (unrepresentable_cast_cap)"
+   "motivo": "três peças: a tabela do d20 define o X lido por \"cast up to X … spells\" (resultado de dado que fixa uma variável de outra instrução); \"Each opponent exiles … until\" sai como o controlador; e o teto de conjurações de \"up to X … from among cards exiled this way\" não existe.",
+   "branch": "card/mf-cobertura-20261222-jog3"
   },
   {
    "carta": "Perch Protection",
