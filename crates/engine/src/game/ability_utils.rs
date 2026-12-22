@@ -5839,10 +5839,21 @@ fn validate_targets_in_chain_inner(
                     )
                     .collect()
             };
+            // CR 603.12 + CR 608.2c + CR 400.7j: a materialized reflexive's "it"
+            // ("When you put a creature card onto the battlefield this way, it
+            // fights ~" — Hans Eriksson) resolves with no ancestor in its chain;
+            // its own occurrence, bound to the object the instruction moved, is
+            // the referent. An anaphor names an object rather than a set to
+            // choose from, so it has no legal-target pool (`ParentTarget`
+            // enumerates none) and only its currency is checked here; whether
+            // it can fight is checked with the other fighter (CR 701.14b).
+            let detached_anaphor =
+                matches!(target, TargetFilter::ParentTarget) && parent_block.is_empty();
             let explicit: Vec<(Option<usize>, Occurrence)> = explicit_pool
                 .into_iter()
                 .filter(|(_, occurrence)| {
-                    legal.contains(&occurrence.0) && occurrence_is_current(occurrence)
+                    (detached_anaphor || legal.contains(&occurrence.0))
+                        && occurrence_is_current(occurrence)
                 })
                 .collect();
 

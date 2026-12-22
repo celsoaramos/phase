@@ -1801,30 +1801,45 @@ enum PopulationWalkStep {
 }
 
 /// CR 603.2c + CR 707.2: "for each of them, create a token that's a copy of
-/// it" as the FIRST instruction of a trigger body (Kambal, Profiteering
-/// Mayor: "Whenever one or more tokens your opponents control enter, for each
-/// of them, …"). No earlier instruction declared targets, so "them" is the
-/// trigger's event batch, not chosen targets (Twinflame's distributor always
-/// follows a "choose any number of target …" clause). The copy source becomes
-/// the non-targeting `source_filter: TriggeringSource`, which the resolver
-/// reads as every object of the current trigger batch — one copy each.
+/// it" / "for each of them, conjure a duplicate of it" as the FIRST
+/// instruction of a trigger body (Kambal, Profiteering Mayor: "Whenever one
+/// or more tokens your opponents control enter, for each of them, …";
+/// Mythweaver Poq: "Whenever one or more nontoken lands you control enter,
+/// for each of them, conjure a duplicate of it onto the battlefield"). No
+/// earlier instruction declared targets, so "them" is the trigger's event
+/// batch, not chosen targets (Twinflame's distributor always follows a
+/// "choose any number of target …" clause). The copy source becomes the
+/// non-targeting `TriggeringSource` (for a token copy, also its
+/// `source_filter`), which the resolver reads as every object of the current
+/// trigger batch — one copy each.
 fn bind_trigger_batch_copy_distributor(clause: &mut ParsedEffectClause, ctx: &ParseContext) {
     if !ctx.in_trigger || !matches!(ctx.chain_prior_publishers, ChainPriorPublishers::Absent) {
         return;
     }
-    if let Effect::CopyTokenOf {
-        target,
-        source_filter: source_filter @ None,
-        ..
-    } = &mut clause.effect
-    {
-        if matches!(
+    match &mut clause.effect {
+        Effect::CopyTokenOf {
             target,
-            TargetFilter::ParentTarget | TargetFilter::TriggeringSource
-        ) {
-            *target = TargetFilter::TriggeringSource;
-            *source_filter = Some(TargetFilter::TriggeringSource);
+            source_filter: source_filter @ None,
+            ..
+        } => {
+            if matches!(
+                target,
+                TargetFilter::ParentTarget | TargetFilter::TriggeringSource
+            ) {
+                *target = TargetFilter::TriggeringSource;
+                *source_filter = Some(TargetFilter::TriggeringSource);
+            }
         }
+        Effect::Conjure { cards, .. } => {
+            for card in cards.iter_mut() {
+                if let ConjureSource::Duplicate { duplicate_of } = &mut card.source {
+                    if matches!(duplicate_of, TargetFilter::ParentTarget) {
+                        *duplicate_of = TargetFilter::TriggeringSource;
+                    }
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -5432,6 +5447,32 @@ fn try_parse_when_next_generic_event(tp: TextPair) -> Option<ParsedEffectClause>
         unless_pay: None,
         entry_onset: ContinuousEffectOnset::WhenFollowed,
     })
+}
+
+/// CR 701.19a + CR 614.1a: "(When|Whenever|If) it regenerates this way, <body>"
+/// (Matopi Golem, Skeleton Scavengers, Soldevi Sentry). The head is a
+/// back-reference to the regeneration shield printed earlier in the chain, so
+/// it adds no condition of its own: the body is parsed as an ordinary clause,
+/// and `assembly` (which sees the head in the clause fragment) makes it the
+/// shield's rider, run only when that shield regenerates the permanent.
+#[inline(never)]
+fn try_parse_regenerates_this_way_rider(
+    tp: TextPair,
+    ctx: &mut ParseContext,
+    damage_context: DamageTargetContext,
+) -> Option<ParsedEffectClause> {
+    let (rest, ()) =
+        crate::parser::oracle_nom::regeneration::parse_leading_regenerates_this_way_gate(tp.lower)
+            .ok()?;
+    let body = tp.original[tp.original.len() - rest.len()..].trim();
+    if body.is_empty() {
+        return None;
+    }
+    Some(parse_effect_clause_inner_with_damage_context(
+        body,
+        ctx,
+        damage_context,
+    ))
 }
 
 /// CR 603.12: Parse a reflexive delayed trigger — "When [you] <event> this way,
@@ -14896,7 +14937,11 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
         }
         Err(_) => match parse_most_property_player_predicate(input, head_relation) {
             Ok(ok) => ok,
-            Err(_) => parse_lost_life_this_turn_player_predicate(input, head_relation)?,
+            Err(_) => alt((
+                |i| parse_lost_life_this_turn_player_predicate(i, head_relation),
+                |i| parse_other_than_event_object_controller_predicate(i, head_relation),
+            ))
+            .parse(input)?,
         },
     };
     let mut filters = vec![predicate];
@@ -14909,6 +14954,31 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
         None => rest,
     };
     Ok((rest, filters))
+}
+
+/// CR 115.1 + CR 109.4 + CR 603.2: "target player other than its controller"
+/// (Lucy MacLean, Positively Armed: "Whenever a token enters, you may have
+/// target player other than its controller create a token that's a copy of
+/// it") — "its" is the object the trigger event names, so the excluded player
+/// is that object's controller, the anchor `PlayerFilter::AllExcept` already
+/// reads for "each player other than its controller".
+fn parse_other_than_event_object_controller_predicate(
+    input: &str,
+    head_relation: PlayerRelation,
+) -> OracleResult<'_, PlayerFilter> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("other than "),
+        alt((tag("its controller"), tag("that token's controller"))),
+        peek(not(satisfy(|c: char| c.is_alphanumeric() || c == '\''))),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        PlayerFilter::AllExcept {
+            exclude: Box::new(PlayerFilter::TriggeringSourceController),
+            relation: head_relation,
+        },
+    ))
 }
 
 /// CR 119.3 + CR 115.1: "who lost life this turn" on a player target (Rix
@@ -16147,8 +16217,7 @@ fn parse_effect_clause_inner_with_damage_context(
     // CR 614.1a + CR 614.12 + CR 707.2: Mystic Reflection-style resolving-spell
     // shield. Route before the generic clause dispatch so the leading "the next
     // time" subject is not treated as non-imperative text.
-    if let Some(effect) =
-        crate::parser::oracle_replacement::parse_oneshot_enter_as_copy_replacement(&lower)
+    if let Some(effect) = crate::parser::oracle_replacement::parse_oneshot_entry_replacement(&lower)
     {
         return parsed_clause(effect);
     }
@@ -16586,6 +16655,14 @@ fn parse_effect_clause_inner_with_damage_context(
 
     // CR 603.7b: "Whenever X this turn, Y" — multi-fire delayed trigger creation.
     if let Some(clause) = try_parse_whenever_this_turn(tp) {
+        return clause;
+    }
+
+    // CR 701.19a: "When it regenerates this way, <body>" rides the regeneration
+    // shield printed before it; the body is parsed here and chain assembly
+    // installs it on that shield. Checked before the generic reflexive arm,
+    // which has no trigger event for a regeneration.
+    if let Some(clause) = try_parse_regenerates_this_way_rider(tp, ctx, damage_context) {
         return clause;
     }
 
@@ -19730,11 +19807,8 @@ fn try_parse_have_redirection(
                 if let Some(ast) =
                     subject::try_parse_subject_predicate_ast(&self_named_redirected, ctx)
                 {
-                    return Some(lower_clause_ast_with_damage_context(
-                        ast,
-                        ctx,
-                        text,
-                        damage_context,
+                    return Some(subject::causative_have_offers_unblocked_assignment(
+                        lower_clause_ast_with_damage_context(ast, ctx, text, damage_context),
                     ));
                 }
             }
@@ -19758,11 +19832,8 @@ fn try_parse_have_redirection(
     // the prior allowlist (`target | it | that | each | all | them | another
     // | this | ~ | enchanted | equipped`) rejected.
     if let Some(ast) = subject::try_parse_subject_predicate_ast(redirected_text, ctx) {
-        return Some(lower_clause_ast_with_damage_context(
-            ast,
-            ctx,
-            text,
-            damage_context,
+        return Some(subject::causative_have_offers_unblocked_assignment(
+            lower_clause_ast_with_damage_context(ast, ctx, text, damage_context),
         ));
     }
 
@@ -20823,6 +20894,7 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
@@ -35766,11 +35838,21 @@ fn replace_fight_subject_with_parent_if_anaphoric_subject(
         return false;
     }
 
-    if let Effect::Fight { subject, .. } = effect {
-        *subject = TargetFilter::ParentTarget;
-        true
-    } else {
-        false
+    match effect {
+        // CR 701.14a: "it fights ~" (Hans Eriksson) — fighting is symmetric
+        // (each creature deals damage equal to its power to the other), so the
+        // anaphor takes the fought-creature slot and the source fights it, the
+        // shape "~ fights that creature" already has.
+        Effect::Fight { subject, target } if matches!(target, TargetFilter::SelfRef) => {
+            *subject = TargetFilter::SelfRef;
+            *target = TargetFilter::ParentTarget;
+            true
+        }
+        Effect::Fight { subject, .. } => {
+            *subject = TargetFilter::ParentTarget;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -35912,7 +35994,7 @@ fn amount_reads_the_antecedent(amount: &QuantityExpr) -> bool {
         | QuantityRef::BasePower { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },
@@ -36033,7 +36115,7 @@ fn rebind_object_scope_ref(
         | QuantityRef::BasePower { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },
@@ -41407,6 +41489,7 @@ fn lower_subject_predicate_ast_body(
                     return clause;
                 }
             }
+            bind_source_for_unanchored_gain_control_pronoun(&mut clause.effect, ctx);
             inject_subject_target(&mut clause.effect, &subject, original_clause);
             // CR 608.2h + CR 608.2k: the entrant supplying characteristics
             // and the owner carrying out the instruction are separate antecedents.
@@ -42538,7 +42621,7 @@ pub(super) fn rebind_target_subject_object_scope(expr: &mut QuantityExpr) {
                 | QuantityRef::BasePower { scope }
                 | QuantityRef::Toughness { scope }
                 | QuantityRef::ObjectManaValue { scope }
-                | QuantityRef::ObjectColorCount { scope }
+                | QuantityRef::ObjectColorCount { scope, .. }
                 | QuantityRef::ObjectNameWordCount { scope }
                 | QuantityRef::NameStickerLetterCount {
                     stickers: NameStickerSet::OnObject { scope },
@@ -42585,7 +42668,7 @@ fn rebind_anaphoric_ref(qty: &mut QuantityRef, target: ObjectScope) {
         | QuantityRef::BasePower { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },
@@ -43673,6 +43756,30 @@ fn stamp_zone_move_actor(effect: &mut Effect, subject: &TargetFilter) {
             *actor = crate::types::ability::LibraryInstructionActor::Player {
                 player: subject.clone(),
             };
+        }
+    }
+}
+
+/// CR 608.2k: "<player> gains control of it" with no earlier object referent
+/// in the chain ("{2}: Target player other than this artifact's owner gains
+/// control of it." — Crown of Doom). The subject is a player, so the only
+/// object "it" can name is the ability's own source; the generic anaphor's
+/// `ParentTarget` would bind nothing at resolution. Limited to a printed
+/// activated ability's body: a trigger or replacement supplies its own event
+/// object for "it" (Khârn the Betrayer's damage replacement).
+#[inline(never)]
+fn bind_source_for_unanchored_gain_control_pronoun(effect: &mut Effect, ctx: &ParseContext) {
+    if ctx.parent_target_available
+        || ctx.subject.is_some()
+        || ctx.in_trigger
+        || ctx.in_replacement
+        || ctx.current_ability_index.is_none()
+    {
+        return;
+    }
+    if let Effect::GainControl { target } = effect {
+        if *target == TargetFilter::ParentTarget {
+            *target = TargetFilter::SelfRef;
         }
     }
 }

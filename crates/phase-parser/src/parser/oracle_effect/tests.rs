@@ -13598,6 +13598,7 @@ fn for_each_pump_of_its_colors_is_recipient_relative() {
                 inner: Box::new(QuantityExpr::Ref {
                     qty: QuantityRef::ObjectColorCount {
                         scope: crate::types::ability::ObjectScope::Recipient,
+                        among: crate::types::ability::ColorCountPool::AllColors,
                     },
                 }),
             };
@@ -13618,6 +13619,7 @@ fn for_each_gain_life_of_its_colors_uses_dynamic_amount() {
                 QuantityExpr::Ref {
                     qty: QuantityRef::ObjectColorCount {
                         scope: crate::types::ability::ObjectScope::Recipient,
+                        among: crate::types::ability::ColorCountPool::AllColors,
                     },
                 }
             );
@@ -39680,6 +39682,112 @@ fn strip_unless_cast_using_teamwork() {
         )
     );
     assert_eq!(text, "discard a card");
+}
+
+/// CR 115.1 + CR 108.3 + CR 608.2k: Crown of Doom — "other than this
+/// artifact's owner" excludes the owner from the player target, and "it" with
+/// no object antecedent names the artifact itself.
+#[test]
+fn target_player_other_than_owner_gains_control_of_the_source() {
+    let parsed = parse_oracle_text(
+        "{2}: Target player other than this artifact's owner gains control of it. Activate only during your turn.",
+        "Crown of Doom",
+        &[],
+        &["Artifact".into()],
+        &[],
+    );
+    let Effect::GiveControl { target, recipient } = &*parsed.abilities[0].effect else {
+        panic!("expected GiveControl, got {:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(*target, TargetFilter::SelfRef);
+    assert_eq!(
+        *recipient,
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::SourceOwner),
+                relation: PlayerRelation::All,
+            }),
+        }
+    );
+}
+
+/// CR 115.1: "target player other than you" excludes the controller.
+#[test]
+fn target_player_other_than_you_excludes_the_controller() {
+    let parsed = parse_oracle_text(
+        "{1}: Target player other than you draws a card.",
+        "Test Relic",
+        &[],
+        &["Artifact".into()],
+        &[],
+    );
+    let Effect::Draw { target, .. } = &*parsed.abilities[0].effect else {
+        panic!("expected Draw, got {:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(
+        *target,
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::Controller),
+                relation: PlayerRelation::All,
+            }),
+        }
+    );
+}
+
+/// CR 205.3i + CR 608.2k: Wonderscape Sage — "that land" names the land
+/// returned as the activation cost; the gate is its land-type class.
+#[test]
+fn unless_that_land_had_a_nonbasic_land_type_reads_the_returned_land() {
+    let parsed = parse_oracle_text(
+        "{T}, Return a land you control to its owner's hand: Draw a card. Then discard a card unless that land had a nonbasic land type.",
+        "Wonderscape Sage",
+        &[],
+        &["Creature".into()],
+        &["Merfolk".into(), "Wizard".into()],
+    );
+    let discard = parsed.abilities[0]
+        .sub_ability
+        .as_deref()
+        .expect("the discard rider");
+    let Some(AbilityCondition::Not { condition }) = &discard.condition else {
+        panic!(
+            "expected a negated land-type gate, got {:?}",
+            discard.condition
+        );
+    };
+    let AbilityCondition::CostPaidObjectMatchesFilter {
+        filter: TargetFilter::Typed(filter),
+    } = condition.as_ref()
+    else {
+        panic!("expected a cost-paid land filter, got {condition:?}");
+    };
+    let Some(TypeFilter::AnyOf(types)) = filter.type_filters.get(1) else {
+        panic!("expected a land-type disjunction, got {filter:?}");
+    };
+    let names: Vec<_> = types
+        .iter()
+        .map(|t| match t {
+            TypeFilter::Subtype(name) => name.as_str(),
+            other => panic!("expected land subtypes, got {other:?}"),
+        })
+        .collect();
+    assert!(names.contains(&"Desert") && names.contains(&"Gate"));
+    assert!(!names.contains(&"Forest") && !names.contains(&"Island"));
+}
+
+/// Without a cost that binds a paid object, "that land" has no referent and
+/// the clause stays an honest gap.
+#[test]
+fn unless_that_land_had_a_land_type_needs_a_cost_referent() {
+    let (strip, _) = strip_unless_entered_suffix(
+        "discard a card unless that land had a nonbasic land type",
+        &mut ParseContext::default(),
+    );
+    assert!(
+        !matches!(strip, UnlessSuffixStrip::Parsed(_)),
+        "no cost referent: {strip:?}"
+    );
 }
 
 #[test]
@@ -82783,6 +82891,7 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
@@ -124547,4 +124656,103 @@ fn strip_each_player_subject_coin_flip_result_clause() {
             },
         })
     );
+}
+
+/// CR 701.19a + CR 614.1a: a rider gated on "if|when it regenerates this way",
+/// trailing (Debt of Loyalty) or leading (Matopi Golem), folds onto the
+/// regeneration as its `ContinuationStep`; without the gate the clause stays
+/// an independent instruction.
+#[test]
+fn regenerates_this_way_rider_folds_onto_the_regeneration() {
+    for (text, rider_is_counter) in [
+        (
+            "Regenerate target creature. You gain control of that creature if it regenerates this way.",
+            false,
+        ),
+        (
+            "Regenerate this creature. When it regenerates this way, put a -1/-1 counter on it.",
+            true,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(matches!(&*def.effect, Effect::Regenerate { .. }), "{text}");
+        let rider = def.sub_ability.as_deref().expect("rider");
+        assert_eq!(rider.sub_link, SubAbilityLink::ContinuationStep, "{text}");
+        if rider_is_counter {
+            assert!(matches!(&*rider.effect, Effect::PutCounter { .. }), "{text}");
+        } else {
+            assert!(matches!(&*rider.effect, Effect::GainControl { .. }), "{text}");
+        }
+    }
+    let plain = parse_effect_chain(
+        "Regenerate target creature. You gain control of that creature.",
+        AbilityKind::Spell,
+    );
+    assert_eq!(
+        plain.sub_ability.as_deref().map(|sub| sub.sub_link),
+        Some(SubAbilityLink::SequentialSibling)
+    );
+}
+
+/// CR 701.20a + CR 608.2c: "reveal it" right after a draw reveals the card drawn
+/// (the draw's published set); after a look at the top of the library it still
+/// reads that top card.
+#[test]
+fn reveal_it_after_a_draw_reveals_the_drawn_card() {
+    for text in [
+        "Draw a card and reveal it. If it isn't a land card, discard it.",
+        "Draw a card, then reveal it.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(matches!(&*def.effect, Effect::Draw { .. }), "{text}");
+        let reveal = def.sub_ability.as_deref().expect("reveal");
+        assert!(
+            matches!(
+                &*reveal.effect,
+                Effect::Reveal {
+                    target: TargetFilter::TrackedSet { .. }
+                }
+            ),
+            "{text}: {:?}",
+            reveal.effect
+        );
+    }
+    let look = parse_effect_chain(
+        "Look at the top card of your library. You may reveal it.",
+        AbilityKind::Spell,
+    );
+    assert!(!format!("{look:?}").contains("Reveal { target: TrackedSet"));
+}
+
+/// CR 122.1 + CR 107.1b: "remove a number of <kind> counters … equal to <qty>"
+/// reads the count from the "equal to" clause wherever it sits around the
+/// recipient.
+#[test]
+fn remove_a_number_of_counters_reads_the_equal_to_quantity() {
+    for text in [
+        "Remove a number of loyalty counters equal to that card's mana value from ~.",
+        "Remove a number of +1/+1 counters from ~ equal to the number of cards in your hand.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::RemoveCounter {
+            counter_type,
+            count,
+            target,
+            ..
+        } = &*def.effect
+        else {
+            panic!("{text}: {:?}", def.effect);
+        };
+        assert!(counter_type.is_some(), "{text}");
+        assert!(
+            matches!(count, QuantityExpr::Ref { .. }),
+            "{text}: {count:?}"
+        );
+        assert_eq!(*target, TargetFilter::SelfRef, "{text}");
+    }
+    let def = parse_effect_chain(
+        "Remove a number of +1/+1 counters equal to your life total from each creature.",
+        AbilityKind::Spell,
+    );
+    assert!(!matches!(&*def.effect, Effect::RemoveCounter { .. }));
 }

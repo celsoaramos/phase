@@ -5108,6 +5108,17 @@ fn consult_staged_destroy_outer(
             }
         }
         ReplacementResult::Prevented => {
+            // CR 701.19a + CR 614.1a: a regeneration shield's "if|when it
+            // regenerates this way" rider (Matopi Golem's -1/-1 counter, Debt
+            // of Loyalty's control change) was stashed as the shield applied.
+            // A prevented member is never delivered, so nothing later drains
+            // it: run it now, as part of this regeneration. A prompt it raises
+            // is a live child and parks the member below.
+            if state.resolution_stack.consult_drain_point() != drain_point {
+                let _ = crate::game::engine_replacement::apply_pending_post_replacement_effect(
+                    state, None, None, None, events,
+                );
+            }
             // CR 616.1 + CR 702.89a: a preventer (Umbra armor) can destroy a
             // dependent permanent as part of its replacing action; that nested
             // move may itself be waiting on a replacement choice. Keep the

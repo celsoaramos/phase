@@ -5,9 +5,9 @@ use std::sync::LazyLock;
 use crate::game::game_object::LinkedAbilitySource;
 use crate::types::ability::{
     rewrite_filter_props, AbilityTag, BlockerCountThreshold, CoinFlipResult, ControllerRef,
-    DamageKindFilter, DestinationConstraint, DieResultFilter, EffectKind, FilterProp,
-    ManaAbilityProducedFilter, NaturalDieFace, OriginConstraint, PlayOriginQualifier, TargetFilter,
-    TargetRef, TriggerDefinition, TypedFilter,
+    DamageKindFilter, DamageReceivedGrouping, DestinationConstraint, DieResultFilter, EffectKind,
+    FilterProp, ManaAbilityProducedFilter, NaturalDieFace, OriginConstraint, PlayOriginQualifier,
+    TargetFilter, TargetRef, TriggerDefinition, TypedFilter,
 };
 use crate::types::events::{
     BoundActivationCost, ExertOrigin, GameEvent, PlayerActionKind, TriggeredAbilityOrigin,
@@ -1899,6 +1899,9 @@ pub(super) fn is_whole_step_player_combat_damage(trigger: &TriggerDefinition) ->
 pub(super) fn listens_on_aggregate_combat_damage_done(trigger: &TriggerDefinition) -> bool {
     is_whole_step_player_combat_damage(trigger)
         || (trigger.mode == TriggerMode::DamageDone
+            // CR 120.4b + CR 603.2c: a per-source occurrence reads each source's
+            // own damage records, combat damage to players included.
+            && trigger.damage_received_grouping != DamageReceivedGrouping::PerSource
             && matches!(
                 trigger.valid_source,
                 Some(ref filter) if !matches!(filter, TargetFilter::SelfRef)

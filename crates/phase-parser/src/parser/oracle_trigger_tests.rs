@@ -14635,7 +14635,8 @@ fn trigger_mana_cannons_uses_triggering_spell_color_count() {
                 *amount,
                 QuantityExpr::Ref {
                     qty: QuantityRef::ObjectColorCount {
-                        scope: ObjectScope::EventSource
+                        scope: ObjectScope::EventSource,
+                        among: crate::types::ability::ColorCountPool::AllColors,
                     }
                 }
             );
@@ -53427,4 +53428,289 @@ fn that_excess_damage_without_an_excess_condition_reads_the_event() {
         ),
         "{execute:?}"
     );
+}
+
+#[test]
+fn damaged_object_head_hoists_the_damage_history_intervening_if() {
+    // CR 603.4 + CR 120.10 + CR 112.1: Aegar, the Freezing Flame — "it" is the
+    // object dealt excess damage, and "spell" is a source that was on the stack
+    // when it dealt the damage, not any card.
+    let def = parse_trigger_line(
+        "Whenever a creature or planeswalker an opponent controls is dealt excess damage, if a Giant, Wizard, or spell you controlled dealt damage to it this turn, draw a card.",
+        "Aegar, the Freezing Flame",
+    );
+    assert_eq!(def.mode, TriggerMode::ExcessDamageAll);
+    let Some(TriggerCondition::DealtDamageThisTurnBySource {
+        source: TargetFilter::Or { filters },
+    }) = &def.condition
+    else {
+        panic!("expected the damage-history gate, got {:?}", def.condition);
+    };
+    assert_eq!(filters.len(), 3);
+    let TargetFilter::Typed(spell) = &filters[2] else {
+        panic!("{:?}", filters[2]);
+    };
+    assert!(spell.type_filters.is_empty(), "{spell:?}");
+    assert!(spell
+        .properties
+        .contains(&FilterProp::InZone { zone: Zone::Stack }));
+    assert_eq!(spell.controller, Some(ControllerRef::You));
+    assert!(matches!(
+        &*def.execute.as_deref().expect("effect body").effect,
+        Effect::Draw { .. }
+    ));
+}
+
+#[test]
+fn damage_history_intervening_if_needs_a_damaged_or_dying_head() {
+    // Control: on an attack head "it" is not a damaged object, so the clause is
+    // not hoisted as the damage-history gate.
+    let def = parse_trigger_line(
+        "Whenever a creature an opponent controls attacks, if a spell you controlled dealt damage to it this turn, draw a card.",
+        "X",
+    );
+    assert!(
+        !matches!(
+            def.condition,
+            Some(TriggerCondition::DealtDamageThisTurnBySource { .. })
+        ),
+        "{:?}",
+        def.condition
+    );
+}
+
+#[test]
+fn no_other_creatures_attacking_that_player_is_the_alone_gate() {
+    // CR 506.6 + CR 603.4: Jin Sakai, Ghost of Tsushima — "that player" is the
+    // player the triggering creature attacks; no other attacker may share that
+    // attack target.
+    let def = parse_trigger_line(
+        "Whenever a creature you control attacks a player, if no other creatures are attacking that player, it gains double strike until end of turn.",
+        "Jin Sakai, Ghost of Tsushima",
+    );
+    assert_eq!(def.mode, TriggerMode::Attacks);
+    assert_eq!(
+        def.condition,
+        Some(TriggerCondition::Not {
+            condition: Box::new(TriggerCondition::MinCoAttackers {
+                minimum: 1,
+                filter: None,
+                scope: CoAttackerScope::SameAttackTarget,
+            }),
+        })
+    );
+    assert!(!has_unimplemented(def.execute.as_deref().expect("body")));
+}
+
+#[test]
+fn no_other_creatures_attacking_that_player_needs_an_attacks_a_player_head() {
+    // Control: with no attacked player in the head, "that player" names
+    // nothing the gate can anchor on, so it is not hoisted.
+    let def = parse_trigger_line(
+        "Whenever a creature you control attacks, if no other creatures are attacking that player, it gains double strike until end of turn.",
+        "X",
+    );
+    assert!(
+        !matches!(def.condition, Some(TriggerCondition::Not { .. })),
+        "{:?}",
+        def.condition
+    );
+}
+
+#[test]
+fn no_other_creatures_attacking_that_player_gates_a_modal_trigger() {
+    // CR 506.6 + CR 700.2b: the printed Jin Sakai header ends at the gate,
+    // before its "choose one —" modes.
+    let parsed = parse_oracle_text(
+        "Whenever a creature you control attacks a player, if no other creatures are attacking that player, choose one —\n• Standoff — It gains double strike until end of turn.\n• Ghost — It can't be blocked this turn.",
+        "Jin Sakai, Ghost of Tsushima",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let trigger = &parsed.triggers[0];
+    assert!(
+        matches!(trigger.condition, Some(TriggerCondition::Not { .. })),
+        "{:?}",
+        trigger.condition
+    );
+    let execute = trigger.execute.as_deref().expect("modal body");
+    assert!(!has_unimplemented(execute), "{execute:?}");
+}
+
+#[test]
+fn target_player_other_than_its_controller_excludes_the_event_objects_controller() {
+    // CR 115.1 + CR 109.4: Lucy MacLean — "its" is the token that entered, so
+    // the copy's creator is any player but that token's controller; the draw is
+    // gated on an opponent having created the copy (CR 111.2 + CR 608.2c).
+    let def = parse_trigger_line(
+        "Whenever a token enters, you may have target player other than its controller create a token that's a copy of it, then you draw a card if an opponent created a token this way. Do this only once each turn.",
+        "Lucy MacLean, Positively Armed",
+    );
+    let execute = def.execute.as_deref().expect("body");
+    let Effect::CopyTokenOf { owner, .. } = &*execute.effect else {
+        panic!("{:?}", execute.effect);
+    };
+    assert_eq!(
+        owner,
+        &TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::TriggeringSourceController),
+                relation: PlayerRelation::All,
+            }),
+        }
+    );
+    let draw = execute.sub_ability.as_deref().expect("draw");
+    assert!(
+        matches!(&*draw.effect, Effect::Draw { .. }),
+        "{:?}",
+        draw.effect
+    );
+    assert!(
+        matches!(
+            &draw.condition,
+            Some(AbilityCondition::QuantityCheck {
+                comparator: Comparator::GE,
+                ..
+            })
+        ),
+        "{:?}",
+        draw.condition
+    );
+    assert!(!has_unimplemented(execute));
+}
+
+#[test]
+fn target_player_other_than_needs_a_named_referent() {
+    // Control: "other than" with a referent this grammar does not name is not
+    // read as the event object's controller.
+    let def = parse_trigger_line(
+        "Whenever a token enters, you may have target player other than the monarch create a token that's a copy of it.",
+        "X",
+    );
+    let execute = def.execute.as_deref().expect("body");
+    assert!(
+        !matches!(
+            &*execute.effect,
+            Effect::CopyTokenOf {
+                owner: TargetFilter::PlayerMatching { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        execute.effect
+    );
+}
+
+#[test]
+fn batch_for_each_conjure_duplicate_reads_every_member_of_the_trigger_batch() {
+    // CR 603.2c + CR 707.2: Mythweaver Poq — "them" is the trigger's event
+    // batch, so the duplicate's referent is the batch (`TriggeringSource`),
+    // which the resolver iterates one duplicate per member.
+    let def = parse_trigger_line(
+        "Whenever one or more nontoken lands you control enter, for each of them, conjure a duplicate of it onto the battlefield. This ability triggers only once each turn.",
+        "Mythweaver Poq",
+    );
+    assert!(def.batched);
+    let execute = def.execute.as_deref().expect("body");
+    let Effect::Conjure { cards, .. } = &*execute.effect else {
+        panic!("{:?}", execute.effect);
+    };
+    assert!(
+        matches!(
+            &cards[..],
+            [crate::types::ability::ConjureCard {
+                source: crate::types::ability::ConjureSource::Duplicate {
+                    duplicate_of: TargetFilter::TriggeringSource
+                },
+                ..
+            }]
+        ),
+        "{cards:?}"
+    );
+}
+
+#[test]
+fn conjure_duplicate_after_a_target_keeps_its_parent_target() {
+    // Control: with an earlier target the anaphor is that target, not a
+    // trigger batch, so the duplicate keeps `ParentTarget`.
+    let def = parse_trigger_line(
+        "When this creature enters, exile target creature card from a graveyard. Conjure a duplicate of it into your hand.",
+        "Prueba",
+    );
+    let execute = def.execute.as_deref().expect("body");
+    let conjure = execute.sub_ability.as_deref().expect("conjure");
+    let Effect::Conjure { cards, .. } = &*conjure.effect else {
+        panic!("{:?}", conjure.effect);
+    };
+    assert!(
+        matches!(
+            &cards[..],
+            [crate::types::ability::ConjureCard {
+                source: crate::types::ability::ConjureSource::Duplicate {
+                    duplicate_of: TargetFilter::ParentTarget
+                },
+                ..
+            }]
+        ),
+        "{cards:?}"
+    );
+}
+
+/// CR 120.4b + CR 603.2c: "deals damage to one or more permanents and/or
+/// players" is one occurrence per source per damage event (The Red Terror),
+/// in either recipient order; the bare "to a player" form keeps its grouping.
+#[test]
+fn source_deals_damage_to_one_or_more_recipients_groups_per_source() {
+    for recipients in ["permanents and/or players", "players and/or permanents"] {
+        let triggers = parse_trigger_lines(
+            &format!(
+                "Whenever a red source you control deals damage to one or more {recipients}, put a +1/+1 counter on ~."
+            ),
+            "The Red Terror",
+        );
+        assert_eq!(triggers.len(), 1);
+        assert_eq!(triggers[0].mode, TriggerMode::DamageDone);
+        assert!(triggers[0].batched);
+        assert_eq!(
+            triggers[0].damage_received_grouping,
+            DamageReceivedGrouping::PerSource
+        );
+    }
+    let triggers = parse_trigger_lines(
+        "Whenever a source you control deals damage to a player, you gain 1 life.",
+        "Controle",
+    );
+    assert_ne!(
+        triggers[0].damage_received_grouping,
+        DamageReceivedGrouping::PerSource
+    );
+}
+
+/// CR 603.4 + CR 120.4b: "if at least one permanent or player was dealt
+/// exactly N / N or more of that damage" on a source-led head is a per-source
+/// share threshold (Matoc, Lavamancer).
+#[test]
+fn damage_share_gate_becomes_a_per_source_threshold() {
+    for (amount, comparator) in [("exactly 2", Comparator::EQ), ("3 or more", Comparator::GE)] {
+        let triggers = parse_trigger_lines(
+            &format!(
+                "Whenever a source you control deals damage, if at least one permanent or player was dealt {amount} of that damage, draw a card."
+            ),
+            "Matoc, Lavamancer",
+        );
+        assert_eq!(triggers.len(), 1);
+        let trigger = &triggers[0];
+        assert_eq!(trigger.mode, TriggerMode::DamageDone);
+        assert!(trigger.batched);
+        assert_eq!(
+            trigger.damage_received_grouping,
+            DamageReceivedGrouping::PerSource
+        );
+        let threshold = trigger.damage_amount.expect("limite");
+        assert_eq!(threshold.comparator, comparator);
+        assert_eq!(threshold.scope, DamageAmountScope::PerSource);
+        assert!(trigger.condition.is_none());
+        assert!(!format!("{:?}", trigger.execute).contains("Unimplemented"));
+    }
 }

@@ -2584,15 +2584,24 @@ fn dig_continuation_wants_rest_pile_for_count(ability: &ResolvedAbility) -> bool
     let mut current = Some(ability);
     while let Some(sub) = current {
         sub.effect.for_each_quantity_expr(&mut |expr| {
-            if matches!(
-                expr,
-                QuantityExpr::Ref {
-                    qty: QuantityRef::FilteredTrackedSetSize {
-                        caused_by: Some(crate::types::ability::ThisWayCause::PutIntoGraveyard),
-                        ..
-                    },
-                }
-            ) {
+            let QuantityExpr::Ref { qty } = expr else {
+                return;
+            };
+            // CR 608.2c: a count of the rest pile ("for each card put into
+            // your graveyard this way") or an aggregate over it ("the
+            // greatest power among creature cards put into your graveyard
+            // this way" — Discerning Taste) reads the same partition.
+            let cause = match qty {
+                QuantityRef::FilteredTrackedSetSize { caused_by, .. } => caused_by.as_ref(),
+                QuantityRef::PropertyAggregate(aggregate) => match aggregate.source() {
+                    crate::types::ability::CardTypeSetSource::TrackedSet { caused_by, .. } => {
+                        caused_by.as_ref()
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            if cause == Some(&crate::types::ability::ThisWayCause::PutIntoGraveyard) {
                 wants_rest = true;
             }
         });
@@ -11988,6 +11997,26 @@ fn publish_effect_zone_choice_tracked_set(
     // this choice produced; `PutAtLibraryPosition` names no verb, so the table
     // answers `None` for it either way.
     let cause = effects::this_way_cause_for_action(effect_kind, destination);
+    // CR 608.2c: the choice of a later list slot joins the set its earlier
+    // slots published (`GameState::list_slot_choice_joins_chain_set`), so
+    // "those cards" names the whole list's members.
+    let joins_list_slot = if mid_pause {
+        state.list_slot_choice_joins_chain_set
+    } else {
+        std::mem::take(&mut state.list_slot_choice_joins_chain_set)
+    };
+    let joins_list = joins_list_slot
+        && matches!(effect_kind, EffectKind::ChangeZone)
+        && state
+            .chain_tracked_set_id
+            .is_some_and(|set| state.tracked_object_sets.contains_key(&set));
+    if joins_list {
+        effects::publish_tracked_set_with_causes(
+            state,
+            tracked.into_iter().map(|id| (id, cause)).collect(),
+        );
+        return;
+    }
     effects::publish_fresh_tracked_set_with_causes(state, tracked, cause);
 }
 

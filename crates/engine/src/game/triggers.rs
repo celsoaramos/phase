@@ -2076,7 +2076,9 @@ fn counter_occurrence_scope(trig_def: &TriggerDefinition) -> CounterOccurrenceSc
 fn groups_simultaneous_occurrences(trig_def: &TriggerDefinition) -> bool {
     if trig_def.mode == TriggerMode::DamageReceived {
         return match trig_def.damage_received_grouping {
-            DamageReceivedGrouping::PerEvent | DamageReceivedGrouping::PerRecipient => false,
+            DamageReceivedGrouping::PerEvent
+            | DamageReceivedGrouping::PerRecipient
+            | DamageReceivedGrouping::PerSource => false,
             DamageReceivedGrouping::WholeBatch => true,
         };
     }
@@ -2097,9 +2099,78 @@ fn damage_fires_per_player_recipient(trig_def: &TriggerDefinition) -> bool {
     }
     match trig_def.damage_received_grouping {
         DamageReceivedGrouping::PerRecipient => true,
-        DamageReceivedGrouping::WholeBatch => false,
+        DamageReceivedGrouping::WholeBatch | DamageReceivedGrouping::PerSource => false,
         DamageReceivedGrouping::PerEvent => trig_def.valid_target == Some(TargetFilter::Player),
     }
+}
+
+/// CR 120.4b + CR 603.2c: a source-led batched damage trigger whose occurrence
+/// is one damaging source in one damage event ("Whenever a red source you
+/// control deals damage to one or more permanents and/or players").
+fn damage_fires_per_source(trig_def: &TriggerDefinition) -> bool {
+    trig_def.batched
+        && trig_def.mode == TriggerMode::DamageDone
+        && trig_def.damage_received_grouping == DamageReceivedGrouping::PerSource
+}
+
+/// CR 120.4b + CR 603.2c: group the batch's damage records by damaging source
+/// within each damage event. Every record a source deals in one event — to
+/// any number of permanents and players, combat or not — is one occurrence; a
+/// later damage instruction of the same resolution is a later event, so the
+/// `EffectResolved` that closes each instruction starts new groups. Members
+/// are admitted through the shared per-candidate filter chain, so a source
+/// filter or an amount threshold ("exactly 2 of that damage") keeps only the
+/// records that satisfy it and a source with none forms no group.
+#[allow(clippy::too_many_arguments)] // The shared per-candidate filter chain needs each input.
+fn matching_damage_events_by_source(
+    state: &GameState,
+    event_batch: &[GameEvent],
+    trig_def: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    controller: PlayerId,
+    matcher: TriggerMatcher,
+    active_suppress_triggers: &[ActiveSuppressTriggerStatic],
+    conditions: FiringConditions<'_>,
+) -> Vec<Vec<(usize, GameEvent)>> {
+    let mut damage_event = 0usize;
+    let mut indices: HashMap<(usize, ObjectId, Option<u64>), usize> = HashMap::new();
+    let mut groups: Vec<Vec<(usize, GameEvent)>> = Vec::new();
+    for (index, candidate) in event_batch.iter().enumerate() {
+        let (source_id, source_incarnation) = match candidate {
+            GameEvent::EffectResolved { .. } => {
+                damage_event += 1;
+                continue;
+            }
+            GameEvent::DamageDealt {
+                source_id,
+                source_incarnation,
+                ..
+            } => (*source_id, *source_incarnation),
+            _ => continue,
+        };
+        if !candidate_passes_batched_filters(
+            state,
+            candidate,
+            trig_def,
+            source_context,
+            controller,
+            matcher,
+            active_suppress_triggers,
+            conditions,
+        ) {
+            continue;
+        }
+        let group_index = *indices
+            .entry((damage_event, source_id, source_incarnation))
+            .or_insert(groups.len());
+        let member = (index, candidate.clone());
+        if group_index == groups.len() {
+            groups.push(vec![member]);
+        } else {
+            groups[group_index].push(member);
+        }
+    }
+    groups
 }
 
 /// CR 510.2 + CR 120.4b + CR 603.2c: combat damage is dealt simultaneously,
@@ -2167,7 +2238,9 @@ fn damage_received_fires_per_recipient(trig_def: &TriggerDefinition) -> bool {
     trig_def.mode == TriggerMode::DamageReceived
         && match trig_def.damage_received_grouping {
             DamageReceivedGrouping::PerRecipient => true,
-            DamageReceivedGrouping::PerEvent | DamageReceivedGrouping::WholeBatch => false,
+            DamageReceivedGrouping::PerEvent
+            | DamageReceivedGrouping::WholeBatch
+            | DamageReceivedGrouping::PerSource => false,
         }
         && match trig_def.damage_amount.map(|threshold| threshold.scope) {
             None | Some(DamageAmountScope::WholeEvent) => true,
@@ -2853,6 +2926,17 @@ fn trigger_firing_groups(
             FiringGroup::with_damage_total(state, members, total)
         })
         .collect()
+    } else if damage_fires_per_source(trig_def) {
+        indexed_groups(matching_damage_events_by_source(
+            state,
+            event_batch,
+            trig_def,
+            source_context,
+            controller,
+            matcher,
+            active_suppress_triggers,
+            conditions,
+        ))
     } else if damage_fires_per_player_recipient(trig_def) {
         indexed_groups(matching_damage_events_by_player_recipient(
             state,
@@ -20678,7 +20762,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },
@@ -20750,7 +20834,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             card_type_set_source_binding_diverges(source, reader)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -21757,7 +21841,10 @@ pub(crate) fn player_filter_binding_diverges(player: &PlayerFilter, reader: Bind
         },
         // CR 109.5 + CR 102.3: controller-derived seats, global player state,
         // and per-turn history every reader reads the same way.
+        // CR 108.3: a card's owner never changes, so every reader reads the
+        // source's owner the same way.
         PlayerFilter::Controller
+        | PlayerFilter::SourceOwner
         | PlayerFilter::Opponent
         | PlayerFilter::All
         | PlayerFilter::HasLostTheGame
@@ -25170,47 +25257,29 @@ fn evaluate_trigger_condition_with_source(
         ),
         // CR 700.4 + CR 120.1: True when the dying creature was dealt damage by the
         // trigger source this turn.
-        TriggerCondition::DealtDamageBySourceThisTurn => {
-            // Extract the dying creature's ID from the trigger event. Only
-            // CreatureDestroyed and ZoneChanged (dies = battlefield→graveyard)
-            // carry the dying creature — other event shapes are not valid here.
-            let dying_creature = trigger_event.and_then(|e| match e {
-                GameEvent::CreatureDestroyed { object_id, .. } => Some(*object_id),
-                GameEvent::ZoneChanged { object_id, .. } => Some(*object_id),
-                _ => None,
-            });
-            match (source_context, dying_creature) {
-                // CR 400.7: match the source by ObjectId AND incarnation — a
-                // re-entered source is a new object that dealt no prior damage.
-                (Some(source), Some(subj)) => {
-                    let source_id = source.identity.reference.object_id;
-                    state.damage_dealt_this_turn.iter().any(|r| {
-                        r.source_id == source_id
-                            && damage_record_source_incarnation_matches(r, source)
-                            && damage_record_matches_dying_object(state, r, subj, trigger_event)
-                    })
-                }
-                _ => false,
+        TriggerCondition::DealtDamageBySourceThisTurn => match source_context {
+            // CR 400.7: match the source by ObjectId AND incarnation — a
+            // re-entered source is a new object that dealt no prior damage.
+            Some(source) => {
+                let source_id = source.identity.reference.object_id;
+                state.damage_dealt_this_turn.iter().any(|r| {
+                    r.source_id == source_id
+                        && damage_record_source_incarnation_matches(r, source)
+                        && damage_record_matches_event_subject(state, r, trigger_event)
+                })
             }
-        }
+            None => false,
+        },
         // CR 700.4 + CR 120.1 + CR 608.2i: "another creature dealt damage this turn
         // by [source filter] dies" — match the dying creature against damage records
         // whose source satisfies the filter (Spider you controlled, etc.).
         TriggerCondition::DealtDamageThisTurnBySource { source } => {
-            let dying_creature = trigger_event.and_then(|e| match e {
-                GameEvent::CreatureDestroyed { object_id, .. } => Some(*object_id),
-                GameEvent::ZoneChanged { object_id, .. } => Some(*object_id),
-                _ => None,
-            });
-            let Some(subj) = dying_creature else {
-                return false;
-            };
             let ctx = source_context.map_or_else(
                 || FilterContext::from_source_with_controller(ObjectId(0), controller),
                 |source| FilterContext::from_trigger_source_with_controller(source, controller),
             );
             state.damage_dealt_this_turn.iter().any(|record| {
-                damage_record_matches_dying_object(state, record, subj, trigger_event)
+                damage_record_matches_event_subject(state, record, trigger_event)
                     && matches_target_filter_on_damage_record_source(state, record, source, &ctx)
             })
         }
@@ -25554,6 +25623,7 @@ fn evaluate_trigger_condition_with_source(
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::VotedFor { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
+            | PlayerFilter::SourceOwner
             | PlayerFilter::ParentObjectTargetController
             // CR 108.3 + CR 601.2a + CR 608.2c + CR 115.1: parent-target-owner,
             // granter-caster, resolution-scoped chosen-player and declared-player-
@@ -26234,6 +26304,38 @@ fn damage_record_source_incarnation_matches(
         .is_none_or(|recorded_incarnation| {
             source_context.identity.reference.incarnation == recorded_incarnation
         })
+}
+
+/// CR 603.4 + CR 120.1 + CR 400.7: whether `record` is damage dealt to the
+/// object a damage-history intervening-if's "it" names ("if <a source> dealt
+/// damage to it this turn"): the dying creature of a death event (CR 700.4), or
+/// the damaged object of a damage event ("Whenever a creature … is dealt excess
+/// damage", CR 120.10) at the incarnation that event recorded, so the check still
+/// holds when the condition is rechecked after that object died. Any other event
+/// names no such object.
+fn damage_record_matches_event_subject(
+    state: &GameState,
+    record: &DamageRecord,
+    trigger_event: Option<&GameEvent>,
+) -> bool {
+    match trigger_event {
+        Some(GameEvent::CreatureDestroyed { object_id, .. })
+        | Some(GameEvent::ZoneChanged { object_id, .. }) => {
+            damage_record_matches_dying_object(state, record, *object_id, trigger_event)
+        }
+        Some(GameEvent::DamageDealt {
+            target: target @ TargetRef::Object(_),
+            target_incarnation,
+            ..
+        }) => {
+            record.target == *target
+                && match (record.target_incarnation, target_incarnation) {
+                    (Some(recorded), Some(damaged)) => recorded == *damaged,
+                    _ => true,
+                }
+        }
+        _ => false,
+    }
 }
 
 pub(crate) fn damage_record_matches_dying_object(
@@ -36103,6 +36205,7 @@ pub mod tests {
         for qty in [
             QuantityRef::DistinctColorsAmong {
                 source: objects(TargetFilter::CostPaidObject),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
             QuantityRef::DistinctCardTypes {
                 source: objects(TargetFilter::CostPaidObject),

@@ -25597,7 +25597,7 @@ fn transient_preserves_cast_offer_targets(
             | GrantStaticAbility { .. }
             | SwitchPowerToughness
             | AssignDamageFromToughness
-            | AssignDamageAsThoughUnblocked
+            | AssignDamageAsThoughUnblocked { .. }
             | AssignNoCombatDamage
             | ChangeController
             | ChangeControllerToDesignation { .. }
@@ -35572,7 +35572,7 @@ fn quantity_ref_is_board_state_relative(qty: &QuantityRef) -> bool {
         | QuantityRef::BasePower { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },
@@ -39547,7 +39547,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },
@@ -39644,7 +39644,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             card_type_set_source_reads_chosen_target(source, read)
         }
         // Game, source, event-context, resolution and turn-history values: none is
@@ -39814,6 +39814,7 @@ fn player_filter_reads_chosen_target(filter: &PlayerFilter, read: TargetRead) ->
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering

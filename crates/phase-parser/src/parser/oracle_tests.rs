@@ -24749,6 +24749,7 @@ fn vivid_spell_cost_reduction_uses_distinct_colors_quantity() {
                     crate::types::ability::CardTypeSetSource::Objects {
                         filter: TargetFilter::Typed(tf),
                     },
+                ..
             }),
         ..
     } = &r.statics[0].mode
@@ -25598,6 +25599,88 @@ fn zone_change_reflexive_it_deals_damage_keeps_its_own_target() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// CR 608.2c + CR 603.12 + CR 701.20a: "Reveal the top card of your library.
+/// If it's a creature card, put it onto the battlefield …. Otherwise, put that
+/// card into your hand. When you put a creature card onto the battlefield this
+/// way, it fights ~." (Hans Eriksson) — the reflexive follows whichever branch
+/// ran, each branch moves the one revealed card, and "it" is that card.
+#[test]
+fn zone_change_reflexive_after_otherwise_follows_each_branch() {
+    let parsed = parse_oracle_text(
+        "Whenever ~ attacks, reveal the top card of your library. If it's a creature card, put it onto the battlefield tapped and attacking defending player or a planeswalker they control. Otherwise, put that card into your hand. When you put a creature card onto the battlefield this way, it fights ~.",
+        "Hans Eriksson",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    let put = execute.sub_ability.as_deref().expect("conditional put");
+    let otherwise = put.else_ability.as_deref().expect("otherwise branch");
+    for (branch, destination) in [(put, Zone::Battlefield), (otherwise, Zone::Hand)] {
+        match &*branch.effect {
+            Effect::ChangeZone {
+                destination: d,
+                target: TargetFilter::ParentTarget,
+                ..
+            } => assert_eq!(*d, destination),
+            other => panic!("{other:?}"),
+        }
+        let reflexive = branch.sub_ability.as_deref().expect("reflexive");
+        assert!(
+            reflexive
+                .condition
+                .as_ref()
+                .is_some_and(AbilityCondition::has_when_you_do_marker),
+            "{:?}",
+            reflexive.condition
+        );
+        assert!(
+            matches!(
+                &*reflexive.effect,
+                // CR 701.14a: "it fights ~" — the source fights the moved card.
+                Effect::Fight {
+                    subject: TargetFilter::SelfRef,
+                    target: TargetFilter::ParentTarget,
+                }
+            ),
+            "{:?}",
+            reflexive.effect
+        );
+    }
+}
+
+/// CR 603.12a: a "When you put a creature card … this way" head counts one
+/// card; after "reveal the top card" the moved "it" is that one card, but after
+/// "reveal the top two cards" the move can put two, so it still fails closed.
+#[test]
+fn zone_change_reflexive_single_head_needs_one_revealed_card() {
+    let reflexive_gap = |text: &str| {
+        let parsed = parse_oracle_text(text, "X", &[], &["Creature".to_string()], &[]);
+        let mut node = parsed.triggers[0].execute.as_deref();
+        let mut gap = None;
+        while let Some(def) = node {
+            if let Effect::Unimplemented { name, .. } = &*def.effect {
+                gap = Some(name.clone());
+            }
+            node = def.sub_ability.as_deref();
+        }
+        gap
+    };
+    assert_eq!(
+        reflexive_gap(
+            "Whenever ~ attacks, reveal the top card of your library. Put it onto the battlefield. When you put a creature card onto the battlefield this way, it fights ~."
+        ),
+        None
+    );
+    assert_eq!(
+        reflexive_gap(
+            "Whenever ~ attacks, reveal the top two cards of your library. Put them onto the battlefield. When you put a creature card onto the battlefield this way, it fights ~."
+        )
+        .as_deref(),
+        Some("zone_change_reflexive_occurrence")
+    );
 }
 
 #[test]
@@ -30119,6 +30202,7 @@ fn activated_draw_for_each_color_among_permanents_uses_distinct_colors_quantity(
                             crate::types::ability::CardTypeSetSource::Objects {
                                 filter: TargetFilter::Typed(tf),
                             },
+                        ..
                     },
             },
         ..

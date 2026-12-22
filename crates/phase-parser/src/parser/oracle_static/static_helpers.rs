@@ -593,6 +593,51 @@ pub(crate) fn try_parse_commander_tax_life_replacement(
 }
 
 /// Dynamic "for each" counts are extracted when present.
+/// CR 601.2f + CR 121.1: "Spells cast from among cards <you|your opponents>
+/// drew this turn cost {N} less|more to cast." (Captain Eberhart). The drawer
+/// owns the card (a player draws from their own library), so the spell filter
+/// is "drawn this turn, owned by that player", whoever casts it.
+fn parse_drawn_cards_spell_cost_modifier(lower: &str) -> Option<StaticDefinition> {
+    let (_, (_, drawer, _, amount, _, mode, _, _, _)) = all_consuming((
+        tag::<_, _, OracleError<'_>>("spells cast from among cards "),
+        alt((
+            value(ControllerRef::You, tag("you drew")),
+            value(
+                ControllerRef::Opponent,
+                alt((tag("your opponents drew"), tag("an opponent drew"))),
+            ),
+        )),
+        tag(" this turn cost "),
+        nom_primitives::parse_mana_cost,
+        tag(" "),
+        alt((
+            value(CostModifyMode::Reduce, tag("less")),
+            value(CostModifyMode::Raise, tag("more")),
+        )),
+        tag(" to cast"),
+        opt(tag(".")),
+        space0,
+    ))
+    .parse(lower)
+    .ok()?;
+    let spell_filter = TargetFilter::Typed(TypedFilter::card().properties(vec![
+        FilterProp::CardActionThisTurn {
+            action: crate::types::ability::ThisTurnCardAction::Drawn,
+        },
+        FilterProp::Owned { controller: drawer },
+    ]));
+    Some(
+        StaticDefinition::new(StaticMode::ModifyCost {
+            mode,
+            amount,
+            spell_filter: Some(spell_filter),
+            dynamic_count: None,
+            reach: CostReductionReach::SpillsToGeneric,
+        })
+        .affected(TargetFilter::Typed(TypedFilter::card())),
+    )
+}
+
 pub(crate) fn try_parse_cost_modification(
     text: &str,
     lower: &str,
@@ -610,6 +655,11 @@ pub(crate) fn try_parse_cost_modification(
     };
     let text = cost_text.original;
     let lower = cost_text.lower;
+
+    if let Some(mut definition) = parse_drawn_cards_spell_cost_modifier(lower) {
+        definition.condition = leading_condition;
+        return Some(definition.description(original_text.to_string()));
+    }
 
     let is_raise = nom_primitives::scan_contains(lower, "more to cast")
         || nom_primitives::scan_contains(lower, "more to activate");

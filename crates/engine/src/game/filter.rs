@@ -3590,6 +3590,7 @@ fn player_filter_contains_input(
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
@@ -3764,7 +3765,7 @@ fn quantity_ref_contains_input(
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => card_type_set_source_contains_input(
+        | QuantityRef::DistinctColorsAmong { source, .. } => card_type_set_source_contains_input(
             source,
             predicate,
             raw_reference,
@@ -11262,8 +11263,12 @@ fn spell_object_matches_property(
                 .state
                 .objects
                 .get(&context.source_id)
-                .and_then(|source| source.current_chosen_color())
-                .is_some_and(|color| record.colors.contains(&color))
+                .is_some_and(|source| {
+                    source
+                        .current_chosen_colors()
+                        .iter()
+                        .any(|color| record.colors.contains(color))
+                })
         }),
         FilterProp::IsChosenCardType => context.is_some_and(|context| {
             // CR 205.2a: `chosen_card_type()` resolves both the `CardType`
@@ -11353,6 +11358,16 @@ fn spell_object_matches_property(
                 .objects
                 .get(&spell_id)
                 .is_some_and(|obj| !obj.kickers_paid.is_empty())
+        }),
+        // CR 121.1 + CR 601.2f: "spells cast from among cards you drew this
+        // turn" — the live spell carries the drawn mark of the card it was cast
+        // from, which follows it from the hand onto the stack.
+        FilterProp::CardActionThisTurn {
+            action: ThisTurnCardAction::Drawn,
+        } => context.is_some_and(|ctx| {
+            ctx.spell_object_id
+                .and_then(|id| ctx.state.objects.get(&id))
+                .is_some_and(|spell| spell.drawn_turn == Some(ctx.state.turn_number))
         }),
         // CR 109.5 + CR 400.3: The spell's owner identifies whose hand it
         // came from, relative to the controller of the static ability's source.
@@ -13903,16 +13918,15 @@ fn matches_filter_prop(
         // because `source` here is a `SourceContext`, which carries its own
         // `chosen_attributes: Vec<ChosenAttribute>` rather than a `GameObject`,
         // so the newest-match scan is inlined instead.
-        FilterProp::IsChosenColor => source
-            .chosen_attributes
-            .iter()
-            .rev()
-            .find_map(|a| match a {
-                crate::types::ability::ChosenAttribute::Color(c) => Some(c),
-                _ => None,
-            })
-            // CR 709.4b: combined colors off the stack for a split card.
-            .is_some_and(|chosen| obj.effective_colors().contains(chosen)),
+        // A chosen pair ("choose two colors") matches an object of either
+        // color ("if it's at least one of the chosen colors" — Tablet of the
+        // Guilds).
+        FilterProp::IsChosenColor => {
+            crate::types::ability::current_chosen_colors(&source.chosen_attributes)
+                .iter()
+                // CR 709.4b: combined colors off the stack for a split card.
+                .any(|chosen| obj.effective_colors().contains(chosen))
+        }
         // CR 205 + CR 205.2a: Match objects whose core type includes the
         // source's chosen card type. Used for "spells of the chosen type"
         // (Archon of Valor's Reach) and "all cards of the chosen type revealed
@@ -14098,6 +14112,7 @@ fn matches_filter_prop(
             let turn = match action {
                 ThisTurnCardAction::Milled => obj.milled_turn,
                 ThisTurnCardAction::Discarded => obj.discarded_turn,
+                ThisTurnCardAction::Drawn => obj.drawn_turn,
             };
             turn == Some(state.turn_number)
         }
@@ -17376,7 +17391,10 @@ mod tests {
             .unwrap();
         }
         let quantity = QuantityExpr::Ref {
-            qty: QuantityRef::DistinctColorsAmong { source },
+            qty: QuantityRef::DistinctColorsAmong {
+                source,
+                unit: crate::types::ability::ColorTallyUnit::Colors,
+            },
         };
         let mut property_filter = TargetFilter::Typed(TypedFilter::creature().properties(vec![
             FilterProp::InTrackedSet {

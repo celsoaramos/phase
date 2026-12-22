@@ -6862,7 +6862,7 @@ fn quoted_rider_grant_is_unsupported(modification: &ContinuousModification) -> b
         | ContinuousModification::RetainAllOtherAbilitiesFromSource => false,
         // Combat, control, lands, and counters.
         ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         | ContinuousModification::ChangeControllerToDesignation { .. }
@@ -9711,7 +9711,51 @@ fn parse_typed_permanent_you_controlled_damage_source(
         }
         other => other,
     };
+    let names_a_spell = nom_primitives::scan_at_word_boundaries(type_text, |i| {
+        (
+            tag::<_, _, OracleError<'_>>("spell"),
+            not(peek(take_while1(|c: char| c.is_alphanumeric()))),
+        )
+            .parse(i)
+    })
+    .is_some();
+    let filter = if names_a_spell {
+        scope_spell_damage_source_legs(filter)
+    } else {
+        filter
+    };
     Ok((after, filter))
+}
+
+/// CR 608.2i + CR 112.1: a "spell" damage source ("a Giant, Wizard, or spell
+/// you controlled") is one that was a spell — on the stack — when it dealt the
+/// damage. The type phrase reads the word as a card leg; the look-back record
+/// keeps the source's zone at damage time, so the leg tests that zone instead
+/// of being any card at all.
+fn scope_spell_damage_source_legs(filter: TargetFilter) -> TargetFilter {
+    match filter {
+        TargetFilter::Typed(mut typed)
+            if typed
+                .type_filters
+                .iter()
+                .any(|ty| matches!(ty, TypeFilter::Card)) =>
+        {
+            typed
+                .type_filters
+                .retain(|ty| !matches!(ty, TypeFilter::Card));
+            typed
+                .properties
+                .push(FilterProp::InZone { zone: Zone::Stack });
+            TargetFilter::Typed(typed)
+        }
+        TargetFilter::Or { filters } => TargetFilter::Or {
+            filters: filters
+                .into_iter()
+                .map(scope_spell_damage_source_legs)
+                .collect(),
+        },
+        other => other,
+    }
 }
 
 /// CR 614.1a: Match the exile-anaphor clause in either word order, returning
@@ -11962,31 +12006,95 @@ fn parse_entering_copy_subject(input: &str) -> OracleResult<'_, TargetFilter> {
     .parse(input)
 }
 
-/// CR 614.1a + CR 614.12 + CR 707.2: Parse a resolving-spell replacement shield
-/// of the form "the next time one or more creatures or planeswalkers enter this
-/// turn, they enter as copies of the chosen creature" (Mystic Reflection).
-///
-/// The shield is global (`AddTargetReplacement { target: None }`) because it
-/// watches the next matching battlefield-entry event, not the chosen creature.
-/// The copy source is emitted as `ParentTarget` and concretized to the already
-/// selected target when `AddTargetReplacement` installs the shield.
-pub(crate) fn parse_oneshot_enter_as_copy_replacement(norm_lower: &str) -> Option<Effect> {
-    let (rest, _) = tag::<_, _, OracleError<'_>>("the next time ")
-        .parse(norm_lower)
+/// CR 614.1a + CR 614.12: the entrants a one-shot entry shield watches —
+/// "one or more creatures or planeswalkers" (Mystic Reflection) or "one or
+/// more <type phrase>" (Storyweave's "enchantment creatures you control").
+fn parse_oneshot_entry_subject(input: &str) -> Option<(&str, TargetFilter)> {
+    if let Ok((rest, filter)) = parse_entering_copy_subject(input) {
+        return Some((rest, filter));
+    }
+    let (rest, _) = tag::<_, _, OracleError<'_>>("one or more ")
+        .parse(input)
         .ok()?;
-    let (rest, valid_card) = parse_entering_copy_subject(rest).ok()?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" enter this turn, ")
-        .parse(rest)
-        .ok()?;
+    let (filter, rest) = parse_type_phrase_folding(rest);
+    if filter == TargetFilter::Typed(TypedFilter::default()) {
+        return None;
+    }
+    Some((rest, filter))
+}
+
+/// CR 614.1a + CR 707.2: "they enter as copies of the chosen creature" — the
+/// entrants become copies of the spell's already chosen target.
+fn parse_oneshot_entry_copy_payload(input: &str) -> OracleResult<'_, Effect> {
     let (rest, _) = alt((
         tag::<_, _, OracleError<'_>>("they enter as copies of "),
         tag("they enter as a copy of "),
     ))
-    .parse(rest)
-    .ok()?;
+    .parse(input)?;
+    let (rest, _) = alt((tag("the chosen creature"), tag("the chosen permanent"))).parse(rest)?;
+    Ok((
+        rest,
+        Effect::BecomeCopy {
+            target: TargetFilter::ParentTarget,
+            recipient: crate::types::ability::CopyRecipient::Source,
+            duration: None,
+            mana_value_limit: None,
+            additional_modifications: Vec::new(),
+        },
+    ))
+}
+
+/// CR 614.1c + CR 122.6: "each enters with N additional <kind> counters on it"
+/// — each entrant enters with those counters (Storyweave).
+fn parse_oneshot_entry_counters_payload(input: &str) -> OracleResult<'_, Effect> {
     let (rest, _) = alt((
-        tag::<_, _, OracleError<'_>>("the chosen creature"),
-        tag("the chosen permanent"),
+        tag::<_, _, OracleError<'_>>("each enters with "),
+        tag("each of them enters with "),
+        tag("they enter with "),
+    ))
+    .parse(input)?;
+    let (rest, count) = nom_primitives::parse_number.parse(rest)?;
+    let (rest, _) = tag(" additional ").parse(rest)?;
+    let (rest, counter_type) = nom_primitives::parse_counter_type_typed.parse(rest)?;
+    let (rest, _) = (
+        tag(" counter"),
+        opt(tag("s")),
+        tag(" on "),
+        alt((tag("it"), tag("them"))),
+    )
+        .parse(rest)?;
+    let value = i32::try_from(count).map_err(|_| oracle_err(rest))?;
+    Ok((
+        rest,
+        Effect::PutCounter {
+            counter_type,
+            count: QuantityExpr::Fixed { value },
+            target: TargetFilter::SelfRef,
+        },
+    ))
+}
+
+/// CR 614.1a + CR 614.12: Parse a resolving-spell replacement shield of the
+/// form "the next time one or more <entrants> enter this turn, <how they
+/// enter>": as copies of the chosen creature (Mystic Reflection, CR 707.2) or
+/// with additional counters (Storyweave, CR 614.1c).
+///
+/// The shield is global (`AddTargetReplacement { target: None }`) because it
+/// watches the next matching battlefield-entry event, not a chosen object, and
+/// it applies to every entrant of that one event before it is spent. A copy
+/// source is emitted as `ParentTarget` and concretized to the already selected
+/// target when `AddTargetReplacement` installs the shield.
+pub(crate) fn parse_oneshot_entry_replacement(norm_lower: &str) -> Option<Effect> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("the next time ")
+        .parse(norm_lower)
+        .ok()?;
+    let (rest, valid_card) = parse_oneshot_entry_subject(rest)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" enter this turn, ")
+        .parse(rest)
+        .ok()?;
+    let (rest, effect) = alt((
+        parse_oneshot_entry_copy_payload,
+        parse_oneshot_entry_counters_payload,
     ))
     .parse(rest)
     .ok()?;
@@ -11998,16 +12106,7 @@ pub(crate) fn parse_oneshot_enter_as_copy_replacement(norm_lower: &str) -> Optio
     let mut replacement = ReplacementDefinition::new(ReplacementEvent::ChangeZone)
         .valid_card(valid_card)
         .destination_zone(Zone::Battlefield)
-        .execute(AbilityDefinition::new(
-            AbilityKind::Spell,
-            Effect::BecomeCopy {
-                target: TargetFilter::ParentTarget,
-                recipient: crate::types::ability::CopyRecipient::Source,
-                duration: None,
-                mana_value_limit: None,
-                additional_modifications: Vec::new(),
-            },
-        ));
+        .execute(AbilityDefinition::new(AbilityKind::Spell, effect));
     replacement.consume_on_apply = true;
     replacement.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
 
@@ -40540,9 +40639,53 @@ mod snapshot_tests {
         }
     }
 
+    /// CR 614.1c + CR 614.12: the one-shot entry shield reads a type-phrase
+    /// subject and an additional-counters payload (Storyweave), in either the
+    /// "each enters" or "they enter" voice; an unread subject declines.
+    #[test]
+    fn oneshot_entry_replacement_parses_additional_counters() {
+        for (text, count) in [
+            (
+                "the next time one or more enchantment creatures you control enter this turn, each enters with two additional +1/+1 counters on it.",
+                2,
+            ),
+            (
+                "the next time one or more creatures you control enter this turn, they enter with an additional +1/+1 counter on them",
+                1,
+            ),
+        ] {
+            let Some(Effect::AddTargetReplacement {
+                replacement,
+                target,
+            }) = parse_oneshot_entry_replacement(text)
+            else {
+                panic!("one-shot entry shield must parse: {text}");
+            };
+            assert_eq!(target, TargetFilter::None);
+            assert!(replacement.consume_on_apply);
+            assert_eq!(replacement.destination_zone, Some(Zone::Battlefield));
+            let Some(TargetFilter::Typed(filter)) = &replacement.valid_card else {
+                panic!("typed entrant filter expected");
+            };
+            assert_eq!(filter.controller, Some(ControllerRef::You));
+            assert_eq!(
+                *replacement.execute.as_ref().expect("execute").effect,
+                Effect::PutCounter {
+                    counter_type: crate::types::counter::CounterType::Plus1Plus1,
+                    count: QuantityExpr::Fixed { value: count },
+                    target: TargetFilter::SelfRef,
+                }
+            );
+        }
+        assert!(parse_oneshot_entry_replacement(
+            "the next time one or more of them enter this turn, each enters with two additional +1/+1 counters on it"
+        )
+        .is_none());
+    }
+
     #[test]
     fn oneshot_enter_as_copy_replacement_parses_mystic_reflection() {
-        let effect = parse_oneshot_enter_as_copy_replacement(
+        let effect = parse_oneshot_entry_replacement(
             "the next time one or more creatures or planeswalkers enter this turn, they enter as copies of the chosen creature",
         )
         .expect("Mystic Reflection delayed copy replacement must parse");

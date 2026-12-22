@@ -2637,6 +2637,7 @@ fn declined_search_own_announced_counter_preserves_secondary_parent_authority() 
             2 => QuantityExpr::Ref {
                 qty: QuantityRef::DistinctColorsAmong {
                     source: CardTypeSetSource::Objects { filter: same_name },
+                    unit: engine::types::ability::ColorTallyUnit::Colors,
                 },
             },
             3 => QuantityExpr::Ref {

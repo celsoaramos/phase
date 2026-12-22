@@ -2435,6 +2435,11 @@ pub(crate) fn parse_trigger_line_with_index_ir(
     // intervening "if", so it comes out of the effect text before the
     // intervening-if scan can mistake its "if" for one.
     let (effect_text, trigger_only_if) = split_triggers_only_if_sentence(effect_text);
+    let (effect_text, damaged_object_history_gate) =
+        strip_damaged_object_history_gate(&cond_lower, effect_text);
+    let (effect_text, attacked_player_alone_gate) =
+        strip_attacked_player_alone_gate(&cond_lower, effect_text);
+    let (effect_text, damage_share_gate) = strip_damage_share_gate(&cond_lower, effect_text);
     let effect_lower = effect_text.to_lowercase();
     let after_structural_if = effect_lower
         .strip_prefix("if ") // allow-noncombinator: structural if-clause skip when condition is unrecognized
@@ -2474,6 +2479,12 @@ pub(crate) fn parse_trigger_line_with_index_ir(
         Some(gate) => Some(append_trigger_condition(if_condition, gate)),
         None => if_condition,
     };
+    let if_condition = [damaged_object_history_gate, attacked_player_alone_gate]
+        .into_iter()
+        .flatten()
+        .fold(if_condition, |existing, gate| {
+            Some(append_trigger_condition(existing, gate))
+        });
     let optional_player = optional_player_from_effect_body(&effect_without_if)
         .or_else(|| after_structural_if.and_then(optional_player_from_effect_body))
         .or_else(|| scoped_phase_that_player_may(&cond_lower, &effect_without_if))
@@ -2537,8 +2548,11 @@ pub(crate) fn parse_trigger_line_with_index_ir(
     // condition's diagnostics are held back and re-emitted after the body's,
     // keeping the warning order the card data records.
     let condition_diagnostics_start = ctx.diagnostics.len();
-    let (condition, partial_def) = parse_trigger_condition(condition_text, ctx);
+    let (condition, mut partial_def) = parse_trigger_condition(condition_text, ctx);
     let condition_diagnostics = ctx.diagnostics.split_off(condition_diagnostics_start);
+    if let Some(threshold) = damage_share_gate {
+        apply_damage_share_gate(&mut partial_def, threshold);
+    }
 
     // CR 110.2 + CR 603.6a: an entrant filter that introduces a single
     // owner gives the body a player antecedent distinct from the entrant.
@@ -18996,6 +19010,23 @@ fn parse_damage_to_permanent_or_player(after_verb: &str) -> OracleResult<'_, ()>
     .parse(after_verb.trim_start())
 }
 
+/// CR 120.1 + CR 120.4b: the collective recipient "to one or more permanents
+/// and/or players" (either order). No `valid_target`: every recipient counts,
+/// and the caller groups the source's records of one damage event.
+fn parse_damage_to_one_or_more_permanents_and_or_players(after_verb: &str) -> OracleResult<'_, ()> {
+    all_consuming(value(
+        (),
+        (
+            tag::<_, _, OracleError<'_>>("to one or more "),
+            alt((
+                tag("permanents and/or players"),
+                tag("players and/or permanents"),
+            )),
+        ),
+    ))
+    .parse(after_verb.trim_start())
+}
+
 /// CR 603.6a + CR 110.5b: After consuming the `"enter"` prefix in a ChangesZone
 /// trigger clause, recognize an optional tapped-state rider — `"enters tapped"`
 /// or `"enters untapped"` — and produce the corresponding intervening-if
@@ -19107,6 +19138,166 @@ fn parse_enters_control_rider(input: &str) -> Option<ControllerRef> {
         .parse(input)
     })
     .map(|(_, controller, _)| controller)
+}
+
+/// CR 603.4 + CR 120.1 + CR 120.10: "Whenever <an object> is dealt [excess]
+/// [combat|noncombat] damage, if <a source> dealt damage to it this turn, …"
+/// (Aegar, the Freezing Flame). "It" is the damaged object of the trigger
+/// event, so the damage-history intervening-if
+/// (`parse_dealt_damage_to_it_intervening_if`, shared with the dies head) is the
+/// gate; the resolver reads that object, at its damaged incarnation, from the
+/// `DamageDealt` event. Only a damaged-object head proves that anchor, and the
+/// clause must lead the effect text (an intervening "if" immediately follows the
+/// trigger condition); anything else is left to the generic extractor.
+#[inline(never)]
+fn strip_damaged_object_history_gate(
+    cond_lower: &str,
+    effect_text: String,
+) -> (String, Option<TriggerCondition>) {
+    let damaged_object_head = nom_primitives::scan_preceded(cond_lower, |i| {
+        (
+            tag::<_, _, OracleError<'_>>("is dealt "),
+            opt(tag("excess ")),
+            opt(alt((tag("combat "), tag("noncombat ")))),
+            tag("damage"),
+            nom::combinator::eof,
+        )
+            .parse(i)
+    })
+    .is_some();
+    if !damaged_object_head {
+        return (effect_text, None);
+    }
+    let effect_lower = effect_text.to_lowercase();
+    // A modal header ends at the gate: its modes were split off before it.
+    let hoisted = terminated(
+        parse_dealt_damage_to_it_intervening_if,
+        alt((tag(", "), nom::combinator::eof)),
+    )
+    .parse(effect_lower.as_str())
+    .ok()
+    .map(|(rest, gate)| (effect_lower.len() - rest.len(), gate));
+    match hoisted {
+        Some((consumed, gate)) => (effect_text[consumed..].to_string(), Some(gate)),
+        None => (effect_text, None),
+    }
+}
+
+/// CR 603.4 + CR 120.4b + CR 603.2c: "Whenever a source you control deals
+/// damage, if at least one permanent or player was dealt exactly 2 of that
+/// damage, …" (Matoc, Lavamancer). "That damage" is the source's whole share of
+/// one damage event, so the gate is an amount threshold any one recipient's
+/// share must meet, read over the per-source occurrence. Only a bare source-led
+/// "deals damage" head proves the anchor, and the clause must lead the effect
+/// text; anything else is left to the generic extractor.
+#[inline(never)]
+fn strip_damage_share_gate(
+    cond_lower: &str,
+    effect_text: String,
+) -> (String, Option<DamageAmountThreshold>) {
+    let source_deals_damage_head = nom_primitives::scan_preceded(cond_lower, |i| {
+        (
+            tag::<_, _, OracleError<'_>>("deals "),
+            opt(alt((tag("combat "), tag("noncombat ")))),
+            tag("damage"),
+            nom::combinator::eof,
+        )
+            .parse(i)
+    })
+    .is_some();
+    if !source_deals_damage_head {
+        return (effect_text, None);
+    }
+    let effect_lower = effect_text.to_lowercase();
+    let gate = (
+        tag::<_, _, OracleError<'_>>("if at least one permanent or player was dealt "),
+        alt((
+            map(
+                preceded(tag("exactly "), nom_primitives::parse_number),
+                |amount| (Comparator::EQ, amount),
+            ),
+            map(
+                terminated(nom_primitives::parse_number, tag(" or more")),
+                |amount| (Comparator::GE, amount),
+            ),
+        )),
+        tag(" of that damage, "),
+    )
+        .parse(effect_lower.as_str())
+        .ok()
+        .map(|(rest, (_, (comparator, threshold), _))| {
+            (
+                effect_lower.len() - rest.len(),
+                DamageAmountThreshold {
+                    comparator,
+                    threshold,
+                    scope: DamageAmountScope::PerSource,
+                },
+            )
+        });
+    match gate {
+        Some((consumed, threshold)) => (effect_text[consumed..].to_string(), Some(threshold)),
+        None => (effect_text, None),
+    }
+}
+
+/// CR 120.4b + CR 603.2c: the share gate makes the trigger's occurrence the
+/// source's share of one damage event, and keeps only the shares that meet the
+/// threshold — so it fires once when at least one recipient's share does.
+fn apply_damage_share_gate(def: &mut TriggerDefinition, threshold: DamageAmountThreshold) {
+    def.batched = true;
+    def.damage_received_grouping = DamageReceivedGrouping::PerSource;
+    def.damage_amount = Some(threshold);
+}
+
+/// CR 506.6 + CR 508.1b + CR 603.4: "Whenever a creature you control attacks a
+/// player, if no other creatures are attacking that player, …" (Jin Sakai,
+/// Ghost of Tsushima). "That player" is the player the triggering creature
+/// attacks, so the gate is "no other declared attacker has that same attack
+/// target": the negation of one co-attacker in `CoAttackerScope::SameAttackTarget`
+/// (the scope "attacks a player alone" uses), whatever its controller. A creature
+/// attacking a planeswalker or battle that player controls is not attacking that
+/// player. Only an attacks-a-player head proves the anchor, and the clause must
+/// lead the effect text.
+#[inline(never)]
+fn strip_attacked_player_alone_gate(
+    cond_lower: &str,
+    effect_text: String,
+) -> (String, Option<TriggerCondition>) {
+    let attacks_a_player_head = nom_primitives::scan_preceded(cond_lower, |i| {
+        (
+            tag::<_, _, OracleError<'_>>("attacks a player"),
+            nom::combinator::eof,
+        )
+            .parse(i)
+    })
+    .is_some();
+    if !attacks_a_player_head {
+        return (effect_text, None);
+    }
+    let effect_lower = effect_text.to_lowercase();
+    let consumed = (
+        tag::<_, _, OracleError<'_>>("if no other creatures are attacking that player"),
+        // A modal header ("…, choose one —") ends at the gate: its modes were
+        // split off before it.
+        alt((tag(", "), nom::combinator::eof)),
+    )
+        .parse(effect_lower.as_str())
+        .ok()
+        .map(|(rest, _)| effect_lower.len() - rest.len());
+    match consumed {
+        Some(consumed) => (
+            effect_text[consumed..].to_string(),
+            Some(TriggerCondition::Not {
+                condition: Box::new(TriggerCondition::MinCoAttackers {
+                    minimum: 1,
+                    filter: None,
+                    scope: CoAttackerScope::SameAttackTarget,
+                }),
+            }),
+        ),
+        None => (effect_text, None),
+    }
 }
 
 fn append_trigger_condition(
@@ -22359,6 +22550,15 @@ fn try_parse_source_deals_damage_trigger(lower: &str) -> Option<(TriggerMode, Tr
             def.condition.take(),
             TriggerCondition::DamagedPlayerIsEventSourceOwner,
         ));
+        attach_event_window(&mut def, window);
+        return Some((TriggerMode::DamageDone, def));
+    }
+    // CR 120.4b + CR 603.2c: "to one or more permanents and/or players" — any
+    // recipient, and the occurrence is the source's whole share of one damage
+    // event (The Red Terror): one trigger however many it was dealt to.
+    if parse_damage_to_one_or_more_permanents_and_or_players(after_damage).is_ok() {
+        def.batched = true;
+        def.damage_received_grouping = DamageReceivedGrouping::PerSource;
         attach_event_window(&mut def, window);
         return Some((TriggerMode::DamageDone, def));
     }

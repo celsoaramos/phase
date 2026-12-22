@@ -44,12 +44,13 @@ use crate::types::ability::AttackRelationReading;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AggregateFunction, AttachmentReferent, BlockPairDirection, CardTypeSetSource,
-    CastManaObjectScope, CastManaSpentMetric, CombatRelation, CombatRelationSubject, Comparator,
-    ControllerRef, CountBinding, CountScope, DamageChannel, DamageKindFilter, DevotionColors,
-    FilterProp, LetterQuery, NameStickerSet, ObjectProperty, ObjectScope, PlayerFilter,
-    PlayerRelation, PlayerScope, PropertyAggregate, PtStat, QuantityExpr, QuantityRef,
-    RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter, ThisWayCause,
-    TrackedAnaphorSource, TurnJournalKind, TurnStartValue, TypeFilter, TypedFilter, ZoneRef,
+    CastManaObjectScope, CastManaSpentMetric, ColorTallyUnit, CombatRelation,
+    CombatRelationSubject, Comparator, ControllerRef, CountBinding, CountScope, DamageChannel,
+    DamageKindFilter, DevotionColors, FilterProp, LetterQuery, NameStickerSet, ObjectProperty,
+    ObjectScope, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat,
+    QuantityExpr, QuantityRef, RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter,
+    ThisWayCause, TrackedAnaphorSource, TurnJournalKind, TurnStartValue, TypeFilter, TypedFilter,
+    ZoneRef,
 };
 use crate::types::card_type::SubtypeSet;
 use crate::types::counter::{CounterMatch, CounterType};
@@ -2662,6 +2663,7 @@ pub(crate) fn parse_restated_population_colors_ref<'a>(
             source: CardTypeSetSource::Objects {
                 filter: filter.clone(),
             },
+            unit: crate::types::ability::ColorTallyUnit::Colors,
         },
     ))
 }
@@ -2899,6 +2901,26 @@ fn parse_object_property_aggregate<'a>(
             )),
         ));
     }
+    if let (None, Ok((graveyard_rest, filter))) = (
+        antecedents,
+        parse_put_into_graveyard_this_way_population(rest),
+    ) {
+        return Ok((
+            graveyard_rest,
+            Ok(QuantityRef::PropertyAggregate(
+                PropertyAggregate::new(
+                    function,
+                    property,
+                    CardTypeSetSource::TrackedSet {
+                        set: TrackedAnaphorSource::ChainSet,
+                        caused_by: Some(ThisWayCause::PutIntoGraveyard),
+                        filter,
+                    },
+                )
+                .expect("tracked populations support every aggregate property"),
+            )),
+        ));
+    }
     let (filter, remainder, binding) = read_quantity_population(rest, antecedents);
     let final_remainder = parse_cast_snapshot_suffix(remainder.trim_start())
         .ok()
@@ -2917,6 +2939,44 @@ fn parse_object_property_aggregate<'a>(
             object_population_aggregate(function, property, your_commanders_in_every_zone(filter))
         }),
     ))
+}
+
+/// CR 701.20e + CR 608.2c: "<cards> put into your graveyard this way" after an
+/// aggregate head (Discerning Taste: "the greatest power among creature cards
+/// put into your graveyard this way") names the rest pile the preceding look
+/// instruction put into the graveyard — the `PutIntoGraveyard` partition the
+/// Dig continuation publishes, the same cause "for each card put into your
+/// graveyard this way" counts. A type phrase narrows the members; the bare
+/// "cards" restricts nothing.
+fn parse_put_into_graveyard_this_way_population(
+    input: &str,
+) -> OracleResult<'_, Option<TargetFilter>> {
+    let (rest, noun_phrase) = take_until(" put into ").parse(input)?;
+    let (rest, _) = (
+        tag(" put into "),
+        crate::parser::oracle_quantity::parse_graveyard_destination_phrase,
+        tag(" this way"),
+    )
+        .parse(rest)?;
+    let (filter, type_rest) = parse_type_phrase_folding(noun_phrase.trim());
+    if !type_rest.trim().is_empty() {
+        return Err(oracle_err(input));
+    }
+    let restriction = match &filter {
+        TargetFilter::Typed(typed)
+            if typed.controller.is_none()
+                && typed.properties.is_empty()
+                && typed
+                    .type_filters
+                    .iter()
+                    .all(|t| matches!(t, TypeFilter::Card)) =>
+        {
+            None
+        }
+        TargetFilter::Typed(typed) if typed.controller.is_none() => Some(filter),
+        _ => return Err(oracle_err(input)),
+    };
+    Ok((rest, restriction))
 }
 
 fn object_population_aggregate(
@@ -3130,8 +3190,34 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
 /// ("permanents you control and spells you've cast this turn") is expressible;
 /// `|A ∪ B| != |A| + |B|`, so the union must be inside the population, not
 /// above it.
+///
+/// "different color pairs among <population> that are exactly two colors"
+/// (Niv-Mizzet, Guildpact) tallies distinct two-color pairs instead
+/// ([`ColorTallyUnit::ColorPairs`]); the "exactly two colors" restatement is
+/// what a color pair already means, so it is consumed with the population.
 fn parse_distinct_colors_among_tail(input: &str) -> OracleResult<'_, QuantityRef> {
-    let (rest, _) = tag("colors among ").parse(input)?;
+    let (rest, unit) = alt((
+        value(ColorTallyUnit::Colors, tag("colors among ")),
+        value(
+            ColorTallyUnit::ColorPairs,
+            tag("different color pairs among "),
+        ),
+    ))
+    .parse(input)?;
+    if unit == ColorTallyUnit::ColorPairs {
+        const EXACTLY_TWO_COLORS: &str = " that are exactly two colors";
+        let (after, population) = alt((
+            terminated(take_until(EXACTLY_TWO_COLORS), tag(EXACTLY_TWO_COLORS)),
+            nom::combinator::rest,
+        ))
+        .parse(rest)?;
+        let (remainder, source) =
+            parse_characteristic_set_source_list(population, TypePhraseGrammar::Strict)?;
+        if !matches!(remainder.trim(), "" | "." | ",") || !matches!(after.trim(), "" | "." | ",") {
+            return Err(oracle_err(input));
+        }
+        return Ok(("", QuantityRef::DistinctColorsAmong { source, unit }));
+    }
     // CR 702.167c + CR 105.1: "the number of colors among the exiled cards used
     // to craft it" — distinct colors over the craft-material linked-exile pool
     // (Sunbird Effigy P/T). Tried before the generic population grammar so the
@@ -3142,6 +3228,7 @@ fn parse_distinct_colors_among_tail(input: &str) -> OracleResult<'_, QuantityRef
                 "",
                 QuantityRef::DistinctColorsAmong {
                     source: CardTypeSetSource::Objects { filter },
+                    unit: crate::types::ability::ColorTallyUnit::Colors,
                 },
             ));
         }
@@ -3162,13 +3249,25 @@ fn parse_distinct_colors_among_tail(input: &str) -> OracleResult<'_, QuantityRef
         .parse(remainder)
         .is_ok()
     {
-        return Ok((remainder, QuantityRef::DistinctColorsAmong { source }));
+        return Ok((
+            remainder,
+            QuantityRef::DistinctColorsAmong {
+                source,
+                unit: crate::types::ability::ColorTallyUnit::Colors,
+            },
+        ));
     }
     // UNCHANGED head guard: this head owns the whole clause.
     if !matches!(remainder.trim(), "" | "." | ",") {
         return Err(oracle_err(input));
     }
-    Ok(("", QuantityRef::DistinctColorsAmong { source }))
+    Ok((
+        "",
+        QuantityRef::DistinctColorsAmong {
+            source,
+            unit: crate::types::ability::ColorTallyUnit::Colors,
+        },
+    ))
 }
 
 /// CR 202.3: Parse bare "mana value\[s\] among
@@ -5908,9 +6007,26 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
         // CR 120.1 + CR 603.10a: "the amount of damage dealt to it this turn"
         // (Tangled Colony's dies trigger) — all damage the source itself was dealt
         // this turn, read from the turn's damage records.
-        value(
-            QuantityRef::DamageDealtThisTurn {
-                source: Box::new(TargetFilter::Any),
+        // CR 120.1 + CR 608.2h: "... by sources they controlled" (Grothama,
+        // All-Devouring: "each player draws cards equal to the amount of damage
+        // dealt to Grothama this turn by sources they controlled") narrows the
+        // records to sources the iterated player controlled when the damage
+        // was dealt; the record's source snapshot answers the past tense.
+        map(
+            (
+                opt(tag("amount of ")),
+                tag("damage dealt to "),
+                alt((tag("it"), tag("~"), tag("this creature"))),
+                opt(tag(" this turn")),
+                opt(value(
+                    TargetFilter::Typed(
+                        TypedFilter::default().controller(ControllerRef::ScopedPlayer),
+                    ),
+                    tag(" by sources they controlled"),
+                )),
+            ),
+            |(_, _, _, _, source)| QuantityRef::DamageDealtThisTurn {
+                source: Box::new(source.unwrap_or(TargetFilter::Any)),
                 target: Box::new(TargetFilter::SelfRef),
                 aggregate: AggregateFunction::Sum,
                 group_by: None,
@@ -5918,12 +6034,6 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
 
                 channel: DamageChannel::Total,
             },
-            (
-                opt(tag("amount of ")),
-                tag("damage dealt to "),
-                alt((tag("it"), tag("~"), tag("this creature"))),
-                opt(tag(" this turn")),
-            ),
         ),
     ))
     .parse(input)
@@ -7476,6 +7586,7 @@ fn parse_for_each_distinct_colors_among_permanents(input: &str) -> OracleResult<
         "",
         QuantityRef::DistinctColorsAmong {
             source: CardTypeSetSource::Objects { filter },
+            unit: crate::types::ability::ColorTallyUnit::Colors,
         },
     ))
 }
@@ -7997,7 +8108,10 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
                 parse_lost_game_player_count,
             )),
             parse_counter_added_this_turn_for_each,
-            parse_color_of_object_for_each,
+            alt((
+                parse_color_of_object_for_each,
+                parse_chosen_colors_object_is_for_each,
+            )),
             parse_object_colors_for_each,
             parse_object_name_word_count_for_each,
             alt((
@@ -8926,7 +9040,34 @@ fn parse_mana_symbols_in_object_mana_cost_for_each(input: &str) -> OracleResult<
 fn parse_color_of_object_for_each(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, _) = alt((tag("color of "), tag("colors of "))).parse(input)?;
     let (rest, scope) = parse_object_prepositional_scope(rest)?;
-    Ok((rest, QuantityRef::ObjectColorCount { scope }))
+    Ok((
+        rest,
+        QuantityRef::ObjectColorCount {
+            scope,
+            among: crate::types::ability::ColorCountPool::AllColors,
+        },
+    ))
+}
+
+/// CR 105.4 + CR 608.2d: "for each of the chosen colors <object> is" (Tablet of
+/// the Guilds) — the object's colors counted only among those the source chose.
+/// The pronoun "it" stays anaphoric (the triggering spell of a cast trigger);
+/// "that spell" names the trigger-event source directly.
+fn parse_chosen_colors_object_is_for_each(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = tag("of the chosen colors ").parse(input)?;
+    let (rest, scope) = alt((
+        value(ObjectScope::EventSource, tag("that spell")),
+        value(ObjectScope::Anaphoric, tag("it")),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" is").parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::ObjectColorCount {
+            scope,
+            among: crate::types::ability::ColorCountPool::SourceChosenColors,
+        },
+    ))
 }
 
 /// CR 105.1 + CR 105.2: Parse "for each [of] <object>'s colors" into a
@@ -8942,7 +9083,13 @@ fn parse_object_colors_ref_tail(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, scope) = parse_object_possessive_scope(input)?;
     let (rest, _) = tag(" color").parse(rest)?;
     let (rest, _) = opt(tag("s")).parse(rest)?;
-    Ok((rest, QuantityRef::ObjectColorCount { scope }))
+    Ok((
+        rest,
+        QuantityRef::ObjectColorCount {
+            scope,
+            among: crate::types::ability::ColorCountPool::AllColors,
+        },
+    ))
 }
 
 fn parse_number_of_object_name_words_tail(input: &str) -> OracleResult<'_, QuantityRef> {
@@ -8968,7 +9115,13 @@ fn parse_number_of_object_colors_tail(input: &str) -> OracleResult<'_, QuantityR
         },
     ))
     .parse(input)?;
-    Ok((rest, QuantityRef::ObjectColorCount { scope }))
+    Ok((
+        rest,
+        QuantityRef::ObjectColorCount {
+            scope,
+            among: crate::types::ability::ColorCountPool::AllColors,
+        },
+    ))
 }
 
 /// Parse controller-relative combat-class counts:
@@ -11024,6 +11177,7 @@ mod tests {
         assert_eq!(rest, "");
         let QuantityRef::DistinctColorsAmong {
             source: CardTypeSetSource::AnyOf { sources },
+            ..
         } = qty
         else {
             panic!("expected DistinctColorsAmong{{AnyOf}}, got {qty:?}");
@@ -11149,6 +11303,31 @@ mod tests {
     /// that only a downstream remainder or emptiness check catches). The second
     /// half pins that measured asymmetry so a future "let's unify the grammars"
     /// change has to confront it rather than assume equivalence.
+    /// CR 105.1 + CR 105.2: "different color pairs among <population> that
+    /// are exactly two colors" tallies color pairs over the population; the
+    /// restatement is optional and nothing may trail it.
+    #[test]
+    fn different_color_pairs_among_a_population_tallies_pairs() {
+        for text in [
+            "different color pairs among permanents you control that are exactly two colors",
+            "different color pairs among permanents you control",
+        ] {
+            let (rest, qty) = parse_distinct_colors_among_tail(text).unwrap();
+            assert_eq!(rest, "");
+            let QuantityRef::DistinctColorsAmong {
+                source: CardTypeSetSource::Objects { .. },
+                unit: ColorTallyUnit::ColorPairs,
+            } = qty
+            else {
+                panic!("expected a color-pair tally, got {qty:?}");
+            };
+        }
+        assert!(parse_distinct_colors_among_tail(
+            "different color pairs among permanents you control that are exactly two colors and tapped"
+        )
+        .is_err());
+    }
+
     #[test]
     fn an_anaphoric_population_is_refused_by_every_characteristic_head() {
         assert!(
@@ -11815,6 +11994,84 @@ mod tests {
         ));
     }
 
+    /// CR 120.1 + CR 608.2h: "damage dealt to ~ this turn by sources they
+    /// controlled" narrows the records to the iterated player's sources
+    /// (Grothama, All-Devouring); without the suffix every source counts.
+    #[test]
+    fn damage_dealt_to_self_by_sources_they_controlled() {
+        let source_of = |text: &str| match parse_quantity_ref(text).unwrap() {
+            ("", QuantityRef::DamageDealtThisTurn { source, target, .. }) => {
+                assert_eq!(*target, TargetFilter::SelfRef);
+                *source
+            }
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            source_of("the amount of damage dealt to ~ this turn by sources they controlled"),
+            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::ScopedPlayer))
+        );
+        assert_eq!(
+            source_of("the amount of damage dealt to it this turn"),
+            TargetFilter::Any
+        );
+    }
+
+    /// CR 701.20e + CR 608.2c: an aggregate over the rest pile a look
+    /// instruction put into the graveyard reads the `PutIntoGraveyard`
+    /// partition, narrowed by the type phrase (Discerning Taste).
+    #[test]
+    fn aggregate_over_cards_put_into_your_graveyard_this_way() {
+        let (rest, q) = parse_quantity_ref(
+            "the greatest power among creature cards put into your graveyard this way",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        let QuantityRef::PropertyAggregate(aggregate) = q else {
+            panic!("{q:?}");
+        };
+        assert_eq!(aggregate.function(), AggregateFunction::Max);
+        assert_eq!(aggregate.property(), ObjectProperty::Power);
+        let CardTypeSetSource::TrackedSet {
+            set: TrackedAnaphorSource::ChainSet,
+            caused_by: Some(ThisWayCause::PutIntoGraveyard),
+            filter: Some(TargetFilter::Typed(typed)),
+        } = aggregate.source()
+        else {
+            panic!("{:?}", aggregate.source());
+        };
+        assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+
+        // The bare "cards" restricts nothing.
+        let (_, q) =
+            parse_quantity_ref("the total mana value of cards put into your graveyard this way")
+                .unwrap();
+        assert!(matches!(
+            q,
+            QuantityRef::PropertyAggregate(ref aggregate)
+                if matches!(
+                    aggregate.source(),
+                    CardTypeSetSource::TrackedSet { filter: None, caused_by: Some(ThisWayCause::PutIntoGraveyard), .. }
+                )
+        ));
+    }
+
+    /// Control: a population the rest pile cannot express ("creatures you
+    /// control …") is not read as the graveyard partition.
+    #[test]
+    fn aggregate_put_into_graveyard_this_way_needs_a_controller_free_noun() {
+        let parsed = parse_quantity_ref(
+            "the greatest power among creatures you control put into your graveyard this way",
+        );
+        assert!(
+            !matches!(
+                parsed,
+                Ok((_, QuantityRef::PropertyAggregate(ref aggregate)))
+                    if matches!(aggregate.source(), CardTypeSetSource::TrackedSet { .. })
+            ),
+            "{parsed:?}"
+        );
+    }
+
     /// CR 702.167c: the craft-material noun phrase recognizes every self-anaphor
     /// variant ("it" / "~" / "this <noun>") and rejects unrelated exile phrases.
     #[test]
@@ -11994,6 +12251,7 @@ mod tests {
         match q {
             QuantityRef::DistinctColorsAmong {
                 source: CardTypeSetSource::Objects { filter },
+                ..
             } => {
                 assert_eq!(filter, linked_exile_owned_filter())
             }
@@ -13849,7 +14107,8 @@ mod tests {
             assert_eq!(
                 q,
                 QuantityRef::ObjectColorCount {
-                    scope: crate::types::ability::ObjectScope::Recipient
+                    scope: crate::types::ability::ObjectScope::Recipient,
+                    among: crate::types::ability::ColorCountPool::AllColors,
                 },
                 "phrase: {phrase}"
             );
@@ -13860,7 +14119,8 @@ mod tests {
         assert_eq!(
             q,
             QuantityRef::ObjectColorCount {
-                scope: crate::types::ability::ObjectScope::Target
+                scope: crate::types::ability::ObjectScope::Target,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }
         );
         assert_eq!(rest, "");
@@ -13868,12 +14128,37 @@ mod tests {
 
     /// CR 105.1 + CR 601.2f + CR 115.1: generalized "color of <object>" for-each.
     #[test]
+    fn parse_for_each_of_the_chosen_colors_the_object_is() {
+        use crate::types::ability::{ColorCountPool, ObjectScope};
+        let (rest, q) = parse_for_each_clause_ref("of the chosen colors it is").unwrap();
+        assert_eq!(
+            q,
+            QuantityRef::ObjectColorCount {
+                scope: ObjectScope::Anaphoric,
+                among: ColorCountPool::SourceChosenColors,
+            }
+        );
+        assert_eq!(rest, "");
+
+        let (rest, q) = parse_for_each_clause_ref("of the chosen colors that spell is").unwrap();
+        assert_eq!(
+            q,
+            QuantityRef::ObjectColorCount {
+                scope: ObjectScope::EventSource,
+                among: ColorCountPool::SourceChosenColors,
+            }
+        );
+        assert_eq!(rest, "");
+    }
+
+    #[test]
     fn test_parse_for_each_color_of_object() {
         let (rest, q) = parse_for_each_clause_ref("color of the creature it targets").unwrap();
         assert_eq!(
             q,
             QuantityRef::ObjectColorCount {
-                scope: crate::types::ability::ObjectScope::Target
+                scope: crate::types::ability::ObjectScope::Target,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }
         );
         assert_eq!(rest, "");
@@ -13882,7 +14167,8 @@ mod tests {
         assert_eq!(
             q,
             QuantityRef::ObjectColorCount {
-                scope: crate::types::ability::ObjectScope::Target
+                scope: crate::types::ability::ObjectScope::Target,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }
         );
         assert_eq!(rest, "");
@@ -13891,7 +14177,8 @@ mod tests {
         assert_eq!(
             q,
             QuantityRef::ObjectColorCount {
-                scope: crate::types::ability::ObjectScope::Recipient
+                scope: crate::types::ability::ObjectScope::Recipient,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }
         );
         assert_eq!(rest, "");
@@ -13964,7 +14251,8 @@ mod tests {
         assert_eq!(
             q,
             QuantityRef::ObjectColorCount {
-                scope: crate::types::ability::ObjectScope::Target
+                scope: crate::types::ability::ObjectScope::Target,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }
         );
         assert_eq!(rest, "");
@@ -13973,7 +14261,8 @@ mod tests {
         assert_eq!(
             q,
             QuantityRef::ObjectColorCount {
-                scope: crate::types::ability::ObjectScope::EventSource
+                scope: crate::types::ability::ObjectScope::EventSource,
+                among: crate::types::ability::ColorCountPool::AllColors,
             }
         );
         assert_eq!(rest, "");
@@ -13987,6 +14276,7 @@ mod tests {
         match q {
             QuantityRef::DistinctColorsAmong {
                 source: CardTypeSetSource::Objects { filter },
+                ..
             } => match filter {
                 TargetFilter::Typed(tf) => {
                     assert_eq!(tf.type_filters, vec![TypeFilter::Permanent]);
@@ -14005,6 +14295,7 @@ mod tests {
         match q {
             QuantityRef::DistinctColorsAmong {
                 source: CardTypeSetSource::Objects { filter },
+                ..
             } => match filter {
                 TargetFilter::Typed(tf) => {
                     assert_eq!(tf.type_filters, vec![TypeFilter::Permanent]);
@@ -14143,13 +14434,22 @@ mod tests {
                 "bare head without among+population must not wholly bind"
             );
         }
-        // Cousin untouched (same fn): Niv-Mizzet's pair counting still
-        // declines the nest — all four arms decline, no whole bind.
-        if let Ok((rest, _)) =
+        // Cousin (same fn): Niv-Mizzet's pair counting binds to the color-pair
+        // tally, not to the subtype arm this test exercises.
+        let (rest, q) =
             parse_quantity_ref("the number of different color pairs among permanents you control")
-        {
-            assert!(!rest.is_empty(), "color-pair cousin must not wholly bind");
-        }
+                .expect("color-pair cousin parses");
+        assert!(rest.is_empty(), "color-pair cousin wholly binds");
+        assert!(
+            matches!(
+                q,
+                QuantityRef::DistinctColorsAmong {
+                    unit: ColorTallyUnit::ColorPairs,
+                    ..
+                }
+            ),
+            "color-pair cousin must be the pair tally, got {q:?}"
+        );
     }
 
     #[test]

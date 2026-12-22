@@ -1477,6 +1477,24 @@ fn is_oneshot_target_source_prevent_chain(defs: &[AbilityDefinition]) -> bool {
         })
 }
 
+/// CR 701.19a + CR 614.1a: a clause gated on "(when|if) it regenerates this
+/// way" (Debt of Loyalty's trailing "if it regenerates this way", Matopi Golem's
+/// leading "When it regenerates this way,") is a rider on the regeneration shield
+/// printed earlier in the same chain, not an independent instruction: it runs
+/// when, and only when, that shield regenerates the permanent. Folding it as a
+/// `ContinuationStep` lets the regeneration resolver install it on the shield.
+/// Without a regeneration in the chain the anaphor binds to nothing, and the
+/// clause keeps its ordinary link.
+fn is_regenerates_this_way_rider(defs: &[AbilityDefinition], clause_ir: &ClauseIr) -> bool {
+    defs.iter()
+        .any(|def| matches!(&*def.effect, Effect::Regenerate { .. }))
+        && clause_ir.source.fragment().is_some_and(|fragment| {
+            crate::parser::oracle_nom::regeneration::scan_regenerates_this_way_gate(
+                &fragment.to_lowercase(),
+            )
+        })
+}
+
 /// CR 615.5 + CR 608.2c: true when this clause is a DISTRIBUTIVE rider on a
 /// preceding prevention — "For each 1 damage prevented this way, <effect>".
 /// Conjunct 2 is HEAD-ANCHORED as of #8849: it parses the same leading
@@ -2482,6 +2500,51 @@ fn bind_those_cards_bottom_to_prior_look(
             Some("Put those cards on the bottom of your library in any order".to_string());
     }
     true
+}
+
+/// CR 701.20a + CR 608.2c: a bare "reveal it" / "reveal them" reads the object
+/// the instruction before it named. The clause-level parse has no antecedent
+/// and reads the top of the library (right after a look at it), but after a
+/// draw the antecedent is the card drawn, now in its drawer's hand ("Draw a card
+/// and reveal it. If it isn't a land card, discard it." — Sindbad; "…Remove a
+/// number of loyalty counters equal to that card's mana value" — Jace, Mirror
+/// Mage). Binds the reveal to the draw's published cards.
+///
+/// Only a draw by the ability's controller binds: `Effect::Reveal` reveals on
+/// its controller's behalf, so "instead they draw a card and reveal it"
+/// (Breathstealer's Crypt, the drawer being another player) keeps its reading.
+fn bind_reveal_it_to_prior_draw(
+    current: &mut AbilityDefinition,
+    defs: &[AbilityDefinition],
+    clause_text_lower: &str,
+) {
+    if !matches!(&*current.effect, Effect::RevealTop { count: 1, .. })
+        || !defs.last().is_some_and(|prev| {
+            matches!(
+                &*prev.effect,
+                Effect::Draw {
+                    target: TargetFilter::Controller,
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
+    let bare_reveal = (
+        alt((tag::<_, _, OracleError<'_>>("reveal "), tag("reveals "))),
+        alt((tag("it"), tag("them"))),
+        nom::combinator::opt(tag(".")),
+        nom::combinator::eof,
+    )
+        .parse(clause_text_lower.trim());
+    if bare_reveal.is_ok() {
+        *current.effect = Effect::Reveal {
+            target: TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
+        };
+    }
 }
 
 /// CR 608.2c: whether the clause after `prev_boundary` is a coordinated predicate
@@ -4075,7 +4138,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         // prevention resolver never installs as the shield's `runtime_execute` (the
         // payoff silently does nothing — New Way Forward, Phyrexian Vindicator,
         // Outfitted Jouster). Force `ContinuationStep` so it rides the shield.
-        if is_prevented_this_way_rider {
+        if is_prevented_this_way_rider || is_regenerates_this_way_rider(&defs, clause_ir) {
             def.sub_link = SubAbilityLink::ContinuationStep;
         }
         def.target_choice_timing = target_choice_timing_for_clause(clause_ir);
@@ -5137,6 +5200,12 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                         rewrite_grant_parent_to_filter(&mut current.effect, &filter);
                     }
                 }
+            }
+
+            // CR 701.20a + CR 608.2c: "Draw a card and reveal it" reveals the
+            // card that instruction drew, not the new top of the library.
+            for current in &mut current_defs {
+                bind_reveal_it_to_prior_draw(current, &defs, &source_text_lower);
             }
 
             // CR 701.20e + CR 608.2c: bind "those cards" in "you may put those

@@ -204,6 +204,10 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // attacked (Alluring Siren). Enforced by direct match in combat.rs
             // declare-attackers validation.
             | StaticMode::MustAttackDefender { .. }
+            | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+            // CR 509.1b + CR 702.9b: CanBlockAsThoughReach carries the attacker
+            // filter (Dragon Hunter). Enforced in combat.rs block legality.
+            | StaticMode::CanBlockAsThoughReach { .. }
             // CR 509.1b: CantBeBlockedByMoreThan carries the blocker maximum
             // (Stalking Tiger). Enforced in combat.rs declare-blockers validation.
             | StaticMode::CantBeBlockedByMoreThan { .. }
@@ -1966,7 +1970,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::SpecificObject { .. } => "bound object's mana value".into(),
         },
         QuantityRef::TargetObjectManaValue { .. } => "target object's mana value".into(),
-        QuantityRef::ObjectColorCount { scope } => match scope {
+        QuantityRef::ObjectColorCount { scope, .. } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 "self colors".into()
             }
@@ -2209,7 +2213,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 fmt_controller(controller)
             )
         }
-        QuantityRef::DistinctColorsAmong { source } => {
+        QuantityRef::DistinctColorsAmong { source, .. } => {
             format!(
                 "# of colors among {}",
                 fmt_characteristic_population_bounded(source)
@@ -2678,6 +2682,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
             return format!("{who} who performed {action:?} this way");
         }
         PlayerFilter::OwnersOfCardsExiledBySource => "owners of cards exiled with source",
+        PlayerFilter::SourceOwner => "the source's owner",
         PlayerFilter::TriggeringPlayer => "the triggering player",
         // Must render distinctly from the triggering player and from the
         // parent target's controller: each names a different player.
@@ -5338,6 +5343,9 @@ fn trigger_details(trig: &TriggerDefinition) -> Vec<(String, String)> {
         crate::types::ability::DamageReceivedGrouping::WholeBatch => {
             d.push(("damage received grouping".into(), "whole batch".into()));
         }
+        crate::types::ability::DamageReceivedGrouping::PerSource => {
+            d.push(("damage received grouping".into(), "per source".into()));
+        }
     }
     if let Some(vt) = &trig.valid_target {
         d.push(("valid target".into(), fmt_target(vt)));
@@ -6297,7 +6305,7 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
         ContinuousModification::GrantStaticAbility { .. } => "grant static ability".into(),
         ContinuousModification::SwitchPowerToughness => "switch P/T".into(),
         ContinuousModification::AssignDamageFromToughness => "damage from toughness".into(),
-        ContinuousModification::AssignDamageAsThoughUnblocked => {
+        ContinuousModification::AssignDamageAsThoughUnblocked { .. } => {
             "damage as though unblocked".into()
         }
         ContinuousModification::ChangeController => "change controller".into(),
@@ -12184,11 +12192,25 @@ fn substitute_can_remove_other_permanent(def: &AbilityDefinition) -> bool {
 /// The state is propagated rather than tested only at the delayed trigger's
 /// IMMEDIATE effect: a return nested in the body's `sub_ability` (or in any
 /// payload beneath it) strands its objects exactly the same way.
-fn scan_stranded_tracked_set(def: &AbilityDefinition, inside_unbound_delayed: bool) -> bool {
+/// Where a node of the walk stands relative to an unbound delayed payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StrandScope {
+    /// Outside any unbound delayed payload (or inside a bound one).
+    Bound,
+    /// Inside an unbound payload, before any zone move of that payload.
+    UnboundBeforePublication,
+    /// CR 603.7a + CR 608.2c: inside an unbound payload, after a zone move of
+    /// the SAME payload published the set ("exile it …, then return it" —
+    /// Conqueror's Galleon, Fortune, Loyal Steed). A later return reads that
+    /// publication: nothing else publishes between the two instructions.
+    UnboundAfterPublication,
+}
+
+fn scan_stranded_tracked_set(def: &AbilityDefinition, scope: StrandScope) -> bool {
     // An explicit origin fixes the scan zone, but an unbound delayed return
     // still resolves its sentinel against the latest set when it fires. A
     // later publisher can replace the set the creating effect meant.
-    if inside_unbound_delayed
+    if scope == StrandScope::UnboundBeforePublication
         && matches!(
             &*def.effect,
             Effect::ChangeZone { target, .. } if matches!(
@@ -12212,11 +12234,14 @@ fn scan_stranded_tracked_set(def: &AbilityDefinition, inside_unbound_delayed: bo
     );
     let mut found = false;
     visit_direct_effect_ability_payloads(&def.effect, |edge, payload| {
-        let payload_state = match edge {
-            DirectEffectPayloadEdge::CreateDelayedTriggerEffect => delayed_payload_is_unbound,
-            _ => inside_unbound_delayed,
+        let payload_scope = match edge {
+            DirectEffectPayloadEdge::CreateDelayedTriggerEffect if delayed_payload_is_unbound => {
+                StrandScope::UnboundBeforePublication
+            }
+            DirectEffectPayloadEdge::CreateDelayedTriggerEffect => StrandScope::Bound,
+            _ => scope,
         };
-        found |= scan_stranded_tracked_set(payload, payload_state);
+        found |= scan_stranded_tracked_set(payload, payload_scope);
     });
     // Replacement-owned payloads carry the same executable bodies: an unbound
     // delayed tracked-set return nested in an `AddTargetReplacement` body
@@ -12228,26 +12253,35 @@ fn scan_stranded_tracked_set(def: &AbilityDefinition, inside_unbound_delayed: bo
     // State passes through unchanged: entering a replacement body neither
     // enters nor exits a delayed trigger.
     visit_effect_replacement_ability_payloads(&def.effect, |_, payload| {
-        found |= scan_stranded_tracked_set(payload, inside_unbound_delayed);
+        found |= scan_stranded_tracked_set(payload, scope);
     });
 
+    // CR 608.2c: the next instruction runs after this node's zone move, which
+    // published the set a later "those cards" / "it" return reads.
+    let sub_scope = match (scope, &*def.effect) {
+        (
+            StrandScope::UnboundBeforePublication,
+            Effect::ChangeZone { .. } | Effect::ChangeZoneAll { .. },
+        ) => StrandScope::UnboundAfterPublication,
+        _ => scope,
+    };
     found
         || def
             .sub_ability
             .as_deref()
-            .is_some_and(|sub| scan_stranded_tracked_set(sub, inside_unbound_delayed))
+            .is_some_and(|sub| scan_stranded_tracked_set(sub, sub_scope))
         || def
             .else_ability
             .as_deref()
-            .is_some_and(|branch| scan_stranded_tracked_set(branch, inside_unbound_delayed))
+            .is_some_and(|branch| scan_stranded_tracked_set(branch, scope))
         || def
             .mode_abilities
             .iter()
-            .any(|mode| scan_stranded_tracked_set(mode, inside_unbound_delayed))
+            .any(|mode| scan_stranded_tracked_set(mode, scope))
 }
 
 fn delayed_trigger_strands_a_tracked_set(def: &AbilityDefinition) -> bool {
-    scan_stranded_tracked_set(def, false)
+    scan_stranded_tracked_set(def, StrandScope::Bound)
 }
 
 /// CR 608.2c + CR 614.1a: true when `def` is a counter whose graveyard-exile
@@ -13411,7 +13445,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::SpecificObject { .. } => ("SpecificObjectManaValue", Handled),
         },
         QuantityRef::TargetObjectManaValue { .. } => ("TargetObjectManaValue", Handled),
-        QuantityRef::ObjectColorCount { scope } => match scope {
+        QuantityRef::ObjectColorCount { scope, .. } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 ("SourceObjectColorCount", Handled)
             }
@@ -13594,7 +13628,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::ExiledCardPower { .. } => ("ExiledCardPower", Handled),
         QuantityRef::ZoneCardCount { .. } => ("ZoneCardCount", Handled),
         QuantityRef::BasicLandTypeCount { .. } => ("BasicLandTypeCount", Handled),
-        QuantityRef::DistinctColorsAmong { source } => {
+        QuantityRef::DistinctColorsAmong { source, .. } => {
             ("DistinctColorsAmong", batch_filter_support(source))
         }
         QuantityRef::DistinctCounterKindsAmong { .. } => ("DistinctCounterKindsAmong", Handled),
@@ -13779,6 +13813,7 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         PlayerFilter::ZoneChangedThisWay => ("ZoneChangedThisWay", Unhandled),
         PlayerFilter::PerformedActionThisWay { .. } => ("PerformedActionThisWay", Handled),
         PlayerFilter::OwnersOfCardsExiledBySource => ("OwnersOfCardsExiledBySource", Handled),
+        PlayerFilter::SourceOwner => ("SourceOwner", Handled),
         PlayerFilter::TriggeringPlayer => ("TriggeringPlayer", Handled),
         // CR 608.2h: resolved by `matches_player_scope` through
         // `targeting::event_referent_controller`.
@@ -18152,6 +18187,64 @@ mod tests {
         assert!(
             !clean_features.contains_key(TAG),
             "reach-guard: a face with no replacements must not emit the tag"
+        );
+    }
+
+    /// CR 603.7a + CR 608.2c: a delayed payload whose own earlier move publishes
+    /// the set it returns (Fortune, Loyal Steed: "at end of combat, exile it and
+    /// up to one creature that saddled it this turn, then return those cards";
+    /// Conqueror's Galleon: "exile it at end of combat, then return it …
+    /// transformed") does not strand; a payload that only returns a set
+    /// published before the trigger was created still does.
+    #[test]
+    fn in_payload_published_tracked_set_return_is_not_stranded() {
+        const FORTUNE: &str = "Whenever Fortune attacks while saddled, at end of combat, exile it and up to one creature that saddled it this turn, then return those cards to the battlefield under their owner's control.";
+        const GALLEON: &str = "When this Vehicle attacks, exile it at end of combat, then return it to the battlefield transformed under your control.";
+        let galleon = crate::parser::parse_oracle_text(
+            GALLEON,
+            "Conqueror's Galleon",
+            &[],
+            &["Artifact".to_string()],
+            &["Vehicle".to_string()],
+        );
+        let galleon_body = galleon.triggers[0]
+            .execute
+            .as_deref()
+            .expect("trigger body");
+        assert!(
+            !super::delayed_trigger_strands_a_tracked_set(galleon_body),
+            "the payload's own exile publishes the set its transformed return reads"
+        );
+        let parsed = crate::parser::parse_oracle_text(
+            FORTUNE,
+            "Fortune, Loyal Steed",
+            &[],
+            &["Creature".to_string()],
+            &["Beast".to_string(), "Mount".to_string()],
+        );
+        let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+        assert!(
+            !super::delayed_trigger_strands_a_tracked_set(execute),
+            "the payload's own exile publishes the set its return moves"
+        );
+        let mut return_only = execute.clone();
+        if let crate::types::ability::Effect::CreateDelayedTrigger { effect, .. } =
+            return_only.effect.as_mut()
+        {
+            let mut tail = effect.as_ref().clone();
+            while let Some(next) = tail.sub_ability.take() {
+                tail = *next;
+            }
+            **effect = tail;
+        } else {
+            panic!(
+                "fixture must be a delayed trigger, got {:?}",
+                return_only.effect
+            );
+        }
+        assert!(
+            super::delayed_trigger_strands_a_tracked_set(&return_only),
+            "reach guard: a bare return of an earlier set still strands"
         );
     }
 
@@ -26934,6 +27027,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 "DistinctColorsAmong",
                 QuantityRef::DistinctColorsAmong {
                     source: poisoned.clone(),
+                    unit: crate::types::ability::ColorTallyUnit::Colors,
                 },
             ),
         ] {
@@ -32109,18 +32203,32 @@ mod typed_protection_fence_tests {
             .contains_key(TAG),
             "an opponent-controller quality is read against the bearer"
         );
+        // Fork (MagicFinder) — CR 112.1 + CR 702.16a: a spell-scoped quality
+        // lowers to the type plus `InZone { Stack }`, which the matcher reads
+        // from the live source, so the grant is not flagged.
+        assert!(
+            !features_of(&parsed_face(
+                // Printed text of Devoted Caretaker.
+                "Spell-Scoped Grant",
+                "{W}, {T}: Target permanent you control gains protection from instant spells and from sorcery spells until end of turn.",
+                &[],
+                &["Creature"],
+                &["Human", "Cleric"],
+            ))
+            .contains_key(TAG),
+            "a spell-scoped quality is read from the stack source"
+        );
         // Reach guard: a quality that stays raw text is still flagged.
         let features = features_of(&parsed_face(
-            // Printed text of Devoted Caretaker.
-            "Fenced Spell-Scoped Grant",
-            "{W}, {T}: Target permanent you control gains protection from instant spells and from sorcery spells until end of turn.",
+            "Fenced Cast-This-Turn Grant",
+            "{W}, {T}: Target permanent you control gains protection from permanents that were cast this turn until end of turn.",
             &[],
             &["Creature"],
             &["Human", "Cleric"],
         ));
         assert!(
             features.contains_key(TAG),
-            "a spell-scoped quality is not read by the matcher and must stay flagged"
+            "a cast-this-turn quality is not read by the matcher and must stay flagged"
         );
     }
 

@@ -1110,6 +1110,40 @@ pub fn parse_target_with_syntax<'a>(
     parse_target_with_referent(text, ctx, ThresholdReferent::Candidate)
 }
 
+/// CR 115.1 + CR 108.3: "other than you" / "other than ~'s owner" after a
+/// player target noun — the slot names every player of the head noun's
+/// population except the anchor player. The anchor must end at a word
+/// boundary, so a longer anchor phrase is never half-read.
+#[inline(never)]
+fn parse_target_player_other_than(
+    input: &str,
+    head_relation: PlayerRelation,
+) -> Option<(TargetFilter, &str)> {
+    let lower = input.to_lowercase();
+    let (exclude, rest) = nom_on_lower(input, &lower, |i| {
+        terminated(
+            preceded(
+                tag("other than "),
+                alt((
+                    value(PlayerFilter::Controller, tag("you")),
+                    value(PlayerFilter::SourceOwner, tag("~'s owner")),
+                )),
+            ),
+            peek(alt((eof, tag(" "), tag(","), tag(".")))),
+        )
+        .parse(i)
+    })?;
+    Some((
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(exclude),
+                relation: head_relation,
+            }),
+        },
+        rest,
+    ))
+}
+
 fn parse_target_with_referent<'a>(
     text: &'a str,
     ctx: &mut ParseContext,
@@ -1783,6 +1817,13 @@ fn parse_target_with_referent<'a>(
                     PlayerRelation::Opponent
                 }
             };
+            // CR 115.1 + CR 601.2c: "target player other than <anchor>" excludes
+            // the anchor player from the slot's legal domain (Crown of Doom).
+            if let Some((bound, clause_rest)) =
+                parse_target_player_other_than(after_noun, head_relation)
+            {
+                return (bound, clause_rest, syntax);
+            }
             let mut tentative_ctx = ctx.clone();
             if let Ok((clause_rest, predicates)) =
                 super::oracle_effect::parse_target_player_relative_clause(
@@ -3229,8 +3270,16 @@ pub fn parse_type_phrase_folding(text: &str) -> (TargetFilter, &str) {
 /// - `TypedFilter::protection_source_read` finds a part the protection check
 ///   cannot read from the source (an unknown or plural subtype, counters, ...).
 pub(crate) fn lower_protection_card_type(raw: &str) -> Option<ProtectionTarget> {
-    if protection_card_type_is_satisfiable(raw) || names_spell_scope(raw) {
+    if names_spell_scope(raw) {
+        return lower_spell_scoped_protection(raw);
+    }
+    if protection_card_type_is_satisfiable(raw) {
         return None;
+    }
+    if let Some(lowered) = lower_chosen_number_mana_value_protection(raw)
+        .or_else(|| lower_last_chosen_color_protection(raw))
+    {
+        return Some(lowered);
     }
     // CR 205.4a: a bare supertype ("snow") has no noun for the grammar to head.
     if let Ok((rest, supertype)) = parse_supertype_word(raw) {
@@ -3252,6 +3301,102 @@ pub(crate) fn lower_protection_card_type(raw: &str) -> Option<ProtectionTarget> 
     }
     if protection_quality_is_hidden_zone_fragile(&typed) {
         return None;
+    }
+    grant_resolved_protection_filter(typed)
+}
+
+/// CR 702.16a + CR 607.2d: a typed protection quality whose parts are read
+/// from the source, except the parts that name the GRANTING source's choice
+/// ("of the chosen type", "the chosen number"), which
+/// `resolve_granted_protection` substitutes when the grant is applied.
+fn grant_resolved_protection_filter(typed: TypedFilter) -> Option<ProtectionTarget> {
+    let mut intrinsic = typed.clone();
+    intrinsic.properties.retain(|prop| {
+        !matches!(
+            prop,
+            FilterProp::IsChosenCreatureType
+                | FilterProp::IsChosenColor
+                | FilterProp::Cmc {
+                    value: QuantityExpr::Ref {
+                        qty: QuantityRef::ChosenNumber
+                    },
+                    ..
+                }
+        )
+    });
+    (intrinsic.protection_source_read() == ProtectionSourceRead::SourceIntrinsic)
+        .then_some(ProtectionTarget::Filter(TargetFilter::Typed(typed)))
+}
+
+/// CR 607.2d + CR 105.1: "the last chosen color" (Sanctuary Blade) — the
+/// granting source's newest color choice, resolved when the grant is applied.
+fn lower_last_chosen_color_protection(raw: &str) -> Option<ProtectionTarget> {
+    let lower = raw.to_ascii_lowercase();
+    all_consuming(tag::<_, _, OracleError<'_>>("the last chosen color"))
+        .parse(lower.as_str())
+        .ok()?;
+    grant_resolved_protection_filter(
+        TypedFilter::default().properties(vec![FilterProp::IsChosenColor]),
+    )
+}
+
+/// CR 702.16i + CR 202.3: "each mana value other than the chosen number"
+/// (Haktos the Unscarred) is one protection per other mana value, i.e. from
+/// every source whose mana value is not the granting source's chosen number.
+fn lower_chosen_number_mana_value_protection(raw: &str) -> Option<ProtectionTarget> {
+    let lower = raw.to_ascii_lowercase();
+    all_consuming(tag::<_, _, OracleError<'_>>(
+        "each mana value other than the chosen number",
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    grant_resolved_protection_filter(TypedFilter::default().properties(vec![FilterProp::Cmc {
+        comparator: Comparator::NE,
+        value: QuantityExpr::Ref {
+            qty: QuantityRef::ChosenNumber,
+        },
+    }]))
+}
+
+/// CR 702.16a + CR 112.1: a spell-scoped protection quality — "[<type phrase>]
+/// spells[ that are one or more colors]" (Devoted Caretaker's "instant spells",
+/// Emrakul, the Aeons Torn's "spells that are one or more colors"). A spell is a
+/// card or copy on the stack (CR 112.1), so the quality is the type phrase plus
+/// `InZone { Stack }`: an object of that type elsewhere (a permanent, a card in
+/// a graveyard) is not a spell. "One or more colors" is a colour count of at
+/// least one (CR 105.2). Declines on any other tail.
+#[inline(never)]
+fn lower_spell_scoped_protection(raw: &str) -> Option<ProtectionTarget> {
+    let lower = raw.to_ascii_lowercase();
+    let (head, tail) = nom_primitives::scan_split_at_phrase(&lower, |i| {
+        tag::<_, _, OracleError<'_>>("spells").parse(i)
+    })?;
+    let (_, colored) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("spells"),
+        opt(tag(" that are one or more colors")),
+    ))
+    .parse(tail)
+    .ok()?;
+    let mut typed = match head.trim_end() {
+        "" => TypedFilter::default(),
+        head => {
+            let (TargetFilter::Typed(typed), rest) = parse_type_phrase_folding(head) else {
+                return None;
+            };
+            if !rest.trim().is_empty() || typed.type_filters.is_empty() {
+                return None;
+            }
+            typed
+        }
+    };
+    typed
+        .properties
+        .push(FilterProp::InZone { zone: Zone::Stack });
+    if colored.is_some() {
+        typed.properties.push(FilterProp::ColorCount {
+            comparator: Comparator::GE,
+            count: 1,
+        });
     }
     (typed.protection_source_read() == ProtectionSourceRead::SourceIntrinsic)
         .then_some(ProtectionTarget::Filter(TargetFilter::Typed(typed)))
@@ -10245,7 +10390,7 @@ fn rebind_compound_slot_referent_in_quantity(expr: &mut QuantityExpr) {
             | QuantityRef::BasePower { scope }
             | QuantityRef::Toughness { scope }
             | QuantityRef::ObjectManaValue { scope }
-            | QuantityRef::ObjectColorCount { scope }
+            | QuantityRef::ObjectColorCount { scope, .. }
             | QuantityRef::ObjectNameWordCount { scope }
             | QuantityRef::NameStickerLetterCount {
                 stickers: NameStickerSet::OnObject { scope },
@@ -32460,6 +32605,66 @@ mod protection_quality_tests {
         assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
     }
 
+    /// Fork (MagicFinder) — CR 112.1 + CR 702.16a: a spell-scoped quality is
+    /// the type phrase plus `InZone { Stack }` (a spell is an object on the
+    /// stack); "one or more colors" adds a colour count of at least one.
+    #[test]
+    fn spell_scoped_qualities_lower_to_stack_filters() {
+        let stack = FilterProp::InZone { zone: Zone::Stack };
+        let lowered = |raw: &str| match lower_protection_card_type(raw) {
+            Some(ProtectionTarget::Filter(TargetFilter::Typed(typed))) => typed,
+            other => panic!("{raw:?} must lower to a typed filter, got {other:?}"),
+        };
+        let instant = lowered("instant spells");
+        assert_eq!(instant.type_filters, vec![TypeFilter::Instant]);
+        assert_eq!(instant.properties, vec![stack.clone()]);
+
+        let any = lowered("spells");
+        assert!(any.type_filters.is_empty());
+        assert_eq!(any.properties, vec![stack.clone()]);
+
+        let colored = lowered("spells that are one or more colors");
+        assert_eq!(
+            colored.properties,
+            vec![
+                stack.clone(),
+                FilterProp::ColorCount {
+                    comparator: Comparator::GE,
+                    count: 1,
+                },
+            ]
+        );
+
+        // CR 607.2d: the granting source's chosen creature type rides as
+        // `IsChosenCreatureType`, resolved when the grant is applied.
+        let chosen = lowered("creatures of the chosen type");
+        assert_eq!(chosen.type_filters, vec![TypeFilter::Creature]);
+        assert_eq!(chosen.properties, vec![FilterProp::IsChosenCreatureType]);
+
+        // CR 702.16i: one protection per other mana value, against the
+        // granting source's chosen number.
+        let haktos = lowered("each mana value other than the chosen number");
+        assert_eq!(
+            haktos.properties,
+            vec![FilterProp::Cmc {
+                comparator: Comparator::NE,
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::ChosenNumber,
+                },
+            }]
+        );
+
+        // CR 607.2d: the newest color choice of the granting source.
+        let blade = lowered("the last chosen color");
+        assert_eq!(blade.properties, vec![FilterProp::IsChosenColor]);
+
+        let noncreature = lowered("noncreature spells");
+        assert_eq!(
+            noncreature.type_filters,
+            vec![TypeFilter::Non(Box::new(TypeFilter::Creature))]
+        );
+    }
+
     /// A quality the matcher cannot evaluate, or cannot evaluate from a
     /// hidden-zone source, stays the raw text so
     /// `keyword_is_inert_protection_grant` keeps the card unsupported.
@@ -32475,8 +32680,6 @@ mod protection_quality_tests {
             "legendary creatures",
             // the grammar keeps the plural in a negated subtype
             "non-squirrels",
-            // reads the granting source's choice
-            "creatures of the chosen type",
             // Fork: "creatures your opponents control" (Crypsis) is read against
             // the bearer, the same relation `ProtectionTarget::FromPlayer` uses
             // — see `opponent_controlled_quality_is_a_bearer_relative_filter`.
@@ -32484,12 +32687,8 @@ mod protection_quality_tests {
             // counter test ("permanents with corruption counters on them",
             // Geyadrone Dihada) is read from the source's counters.
             "modified creatures",
-            // spell scope: folding drops the word "spells"
-            "instant spells",
-            "sorcery spells",
-            "spells",
-            "noncreature spells",
-            "spells that are one or more colors",
+            // spell scope with a tail the spell grammar does not read
+            "spells your opponents control",
             // a landwalk swallowed into the quality
             "snow-covered plainswalk",
             // text left over / timing words

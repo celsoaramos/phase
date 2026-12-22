@@ -9872,14 +9872,18 @@ pub enum ChoiceAssignmentSide {
     PlayerForObject,
 }
 
-/// CR 701.17a + CR 701.9a: a keyword action that puts a card into a zone and
-/// that a "this turn" card selection can name.
+/// CR 701.17a + CR 701.9a + CR 121.1: a keyword action that puts a card into a
+/// zone and that a "this turn" card selection can name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThisTurnCardAction {
     /// CR 701.17a: the card was milled.
     Milled,
     /// CR 701.9a: the card was discarded.
     Discarded,
+    /// CR 121.1: the card was drawn — it is in the hand it was drawn into, or
+    /// it is the spell cast from that hand ("spells cast from among cards you
+    /// drew this turn", Captain Eberhart).
+    Drawn,
 }
 
 /// CR 608.2c: Producer-action provenance for a tracked-set member — the keyword
@@ -11072,6 +11076,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
@@ -11391,6 +11396,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
@@ -11471,7 +11477,7 @@ pub fn quantity_ref_grammar_any(
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             card_type_set_source_grammar_any(source, visit)
         }
         QuantityRef::ZoneCardCount { filter, .. }
@@ -12163,6 +12169,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
@@ -12333,15 +12340,17 @@ fn rewrite_quantity_ref_filter_props<C>(
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => rewrite_card_type_set_source_filter_props(
-            source,
-            rewrite_node,
-            rewrite,
-            post_property,
-            complete,
-            object_information_available,
-            slot_context,
-        ),
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
+            rewrite_card_type_set_source_filter_props(
+                source,
+                rewrite_node,
+                rewrite,
+                post_property,
+                complete,
+                object_information_available,
+                slot_context,
+            )
+        }
         QuantityRef::ZoneCardCount { filter, .. }
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
@@ -14084,6 +14093,67 @@ impl PlayerScope {
     }
 }
 
+/// CR 510.1c: whether a creature told to assign its combat damage as though it
+/// weren't blocked may choose to (Thorn Elemental, Predatory Focus) or must
+/// (Outmaneuver).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UnblockedAssignment {
+    /// Its controller chooses, at combat damage, between the normal assignment
+    /// and the as-though-unblocked one.
+    #[default]
+    MayChoose,
+    /// The as-though-unblocked assignment is the only one.
+    Required,
+}
+
+impl UnblockedAssignment {
+    /// Skip-serialization predicate: the default is omitted from JSON so
+    /// existing card-data rows stay byte-identical.
+    pub fn is_may_choose(&self) -> bool {
+        matches!(self, Self::MayChoose)
+    }
+}
+
+/// CR 105.1 + CR 105.4: which colors an object-color count reads —
+/// [`QuantityRef::ObjectColorCount`]'s `among` axis.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorCountPool {
+    /// Every color of the object ("for each color it is").
+    #[default]
+    AllColors,
+    /// CR 105.4 + CR 608.2d: only the colors the ability's source chose — a
+    /// chosen color or the chosen pair ("for each of the chosen colors it is").
+    SourceChosenColors,
+}
+
+impl ColorCountPool {
+    /// Skip-serialization predicate: the default pool is omitted from JSON so
+    /// existing card-data rows stay byte-identical.
+    pub fn is_all_colors(&self) -> bool {
+        matches!(self, Self::AllColors)
+    }
+}
+
+/// CR 105.1 + CR 105.2: what [`QuantityRef::DistinctColorsAmong`] tallies.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorTallyUnit {
+    /// Each of W/U/B/R/G among the members, at most once ("colors among").
+    #[default]
+    Colors,
+    /// CR 105.1 + CR 105.2: each distinct pair of colors among the members that
+    /// are exactly two colors ("different color pairs among permanents you
+    /// control that are exactly two colors"); other members add nothing.
+    ColorPairs,
+}
+
+impl ColorTallyUnit {
+    /// Skip-serialization predicate: the default unit is omitted from JSON so
+    /// existing card-data rows stay byte-identical.
+    pub fn is_colors(&self) -> bool {
+        matches!(self, Self::Colors)
+    }
+}
+
 /// Scope selector for object-axis quantities (Round Π-5). Picks WHICH object
 /// to read from when a `QuantityRef` (and future per-object conditions) is
 /// per-object. Mirrors `PlayerScope` for the player axis.
@@ -14771,6 +14841,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
@@ -15004,7 +15075,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
         | QuantityRef::KeywordMagnitude { scope, .. }
@@ -16095,8 +16166,14 @@ pub enum QuantityRef {
     /// ObjectScope. Counts the object's current W/U/B/R/G color set; colorless
     /// objects return 0. `Recipient` preserves "for each of its colors" on
     /// static/layered boosts by binding to the affected object rather than the
-    /// Aura, Equipment, or anthem source.
-    ObjectColorCount { scope: ObjectScope },
+    /// Aura, Equipment, or anthem source. `among` restricts the count to the
+    /// colors the ability's source chose ("for each of the chosen colors it
+    /// is" — Tablet of the Guilds); the default counts every color.
+    ObjectColorCount {
+        scope: ObjectScope,
+        #[serde(default, skip_serializing_if = "ColorCountPool::is_all_colors")]
+        among: ColorCountPool,
+    },
     /// CR 201.1 + CR 201.2: Number of words in an object's current name,
     /// scoped via ObjectScope. `Recipient` preserves Aura/Equipment
     /// "enchanted/equipped creature gets +N/+N for each word in its name" by
@@ -17003,6 +17080,10 @@ pub enum QuantityRef {
     /// which lifts it to `Objects { filter }`) are accepted on load, so an old
     /// snapshot rehydrates instead of failing with unknown-variant / missing-field.
     /// Serialization is unmigrated-only: output always uses the new tag and key.
+    ///
+    /// `unit` picks what is tallied: single colors (the default, omitted from
+    /// JSON) or the distinct two-color pairs among members that are exactly two
+    /// colors (Niv-Mizzet, Guildpact).
     #[serde(alias = "DistinctColorsAmongPermanents")]
     DistinctColorsAmong {
         #[serde(
@@ -17010,6 +17091,8 @@ pub enum QuantityRef {
             deserialize_with = "deserialize_distinct_colors_population"
         )]
         source: CardTypeSetSource,
+        #[serde(default, skip_serializing_if = "ColorTallyUnit::is_colors")]
+        unit: ColorTallyUnit,
     },
     /// CR 122.1: distinct counter kinds among filter-matched permanents
     /// (controller-relative, CR 109.4). Counter-side dual of
@@ -17253,7 +17336,7 @@ impl QuantityRef {
             | QuantityRef::Toughness { scope }
             | QuantityRef::Intensity { scope }
             | QuantityRef::ObjectManaValue { scope }
-            | QuantityRef::ObjectColorCount { scope }
+            | QuantityRef::ObjectColorCount { scope, .. }
             | QuantityRef::ObjectNameWordCount { scope }
             | QuantityRef::NameStickerLetterCount {
                 stickers: NameStickerSet::OnObject { scope },
@@ -17305,7 +17388,7 @@ impl QuantityRef {
             QuantityRef::DistinctCardTypes { source }
             | QuantityRef::SharedCardTypes { source }
             | QuantityRef::DistinctSubtypes { source, .. }
-            | QuantityRef::DistinctColorsAmong { source } => source.references_cost_paid_object(),
+            | QuantityRef::DistinctColorsAmong { source, .. } => source.references_cost_paid_object(),
             QuantityRef::PropertyAggregate(aggregate) => {
                 aggregate.source().references_cost_paid_object()
             }
@@ -18158,6 +18241,10 @@ pub enum PlayerFilter {
     /// CR 601.2a + CR 201.5a: the player who cast the granting object; lowered to
     /// `TargetFilter::SpecificPlayer` when the grant is latched.
     GrantingObjectCaster,
+    /// CR 108.3: the owner of the ability's source object — "target player
+    /// other than this artifact's owner" (Crown of Doom). Read from the source
+    /// live, else from its last known information (CR 608.2h).
+    SourceOwner,
     /// CR 102.1 + CR 608.2c: the union of `filters`. A player is in the set iff
     /// some member names it, by that member's own semantics. The dual of
     /// `AllExcept`. Resolved by the ability-aware
@@ -18388,7 +18475,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount { stickers: NameStickerSet::OnObject { scope }, letters: _ }
         | QuantityRef::ObjectTypelineComponentCount { scope }
@@ -31955,7 +32042,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         | ContinuousModification::SetBasicLandType { .. }
@@ -32317,7 +32404,7 @@ pub fn quantity_ref_target_slot_spec(qty: &QuantityRef) -> Option<QuantitySlotDe
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             characteristic_source_target_slot_filter(source)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -32421,10 +32508,17 @@ pub fn paired_subject_filters(effect: &Effect) -> Option<[&TargetFilter; 2]> {
 
 /// CR 115.1 + CR 601.2c: a `GiveControl` recipient that names a declared player
 /// target — "target player" (`TargetFilter::Player`) or "target opponent" (the
-/// contentless opponent filter, `payer_is_declared_target`). Such a recipient is
-/// announced as its own target slot (`become_copy_recipient_slot_filter`).
+/// contentless opponent filter, `payer_is_declared_target`), or a restricted
+/// player target ("target player other than this artifact's owner" — Crown of
+/// Doom), which is a `PlayerMatching` exactly as a restricted player target is
+/// in every other player-effect slot (`targeting::denotes_player_predicate_target`).
+/// Such a recipient is announced as its own target slot
+/// (`become_copy_recipient_slot_filter`).
 pub fn give_control_recipient_is_declared(recipient: &TargetFilter) -> bool {
-    matches!(recipient, TargetFilter::Player) || payer_is_declared_target(recipient)
+    matches!(
+        recipient,
+        TargetFilter::Player | TargetFilter::PlayerMatching { .. }
+    ) || payer_is_declared_target(recipient)
 }
 
 /// CR 608.2k + CR 601.2c: the subset of `paired_subject_filters` that actually
@@ -32611,7 +32705,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
         | QuantityRef::KeywordMagnitude { scope, .. }
@@ -32652,7 +32746,7 @@ fn quantity_ref_recipient_read_with(
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => mode.nested(|| card_type_set_source_recipient_read(source)),
+        | QuantityRef::DistinctColorsAmong { source, .. } => mode.nested(|| card_type_set_source_recipient_read(source)),
         QuantityRef::PlayerCount { filter } => match filter {
             // Only this top-level player filter preserves the quantity context.
             PlayerFilter::PlayerAttribute { value, .. } => quantity_expr_recipient_read_with(value, mode),
@@ -32670,6 +32764,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
+            | PlayerFilter::SourceOwner
             | PlayerFilter::TriggeringPlayer
             | PlayerFilter::TriggeringSourceController
             | PlayerFilter::OpponentOtherThanTriggering
@@ -33170,6 +33265,9 @@ fn nested_filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead
 
 fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
     match prop {
+        // CR 112.1 + CR 702.16a: "spells" — the source is on the stack, read
+        // from the live source ("protection from instant spells").
+        FilterProp::InZone { zone: Zone::Stack } => ProtectionSourceRead::SourceIntrinsic,
         // CR 205.4a: supertypes and CR 105: colors are the source's own.
         FilterProp::HasSupertype { value: _ }
         | FilterProp::NotSupertype { value: _ }
@@ -33248,7 +33346,15 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::Counters { .. }
         | FilterProp::ManaValueParity { .. }
         | FilterProp::ManaCostIn { .. }
-        | FilterProp::InZone { .. }
+        | FilterProp::InZone {
+            zone:
+                Zone::Battlefield
+                | Zone::Hand
+                | Zone::Graveyard
+                | Zone::Library
+                | Zone::Exile
+                | Zone::Command,
+        }
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
@@ -47204,6 +47310,12 @@ pub enum DamageReceivedGrouping {
     /// player") fires once for each damaged player.
     #[serde(alias = "PerPlayerRecipient")]
     PerRecipient,
+    /// CR 120.4b + CR 603.2c: One occurrence per damaging source in one damage
+    /// event, however many permanents and players it dealt damage to ("Whenever
+    /// a red source you control deals damage to one or more permanents and/or
+    /// players" — The Red Terror). A separate damage instruction is a separate
+    /// event.
+    PerSource,
 }
 
 impl DamageReceivedGrouping {
@@ -50815,8 +50927,13 @@ pub enum ContinuousModification {
     /// CR 510.1c: This creature assigns combat damage equal to its toughness
     /// rather than its power.
     AssignDamageFromToughness,
-    /// CR 510.1c: This creature assigns combat damage as though it weren't blocked.
-    AssignDamageAsThoughUnblocked,
+    /// CR 510.1c: This creature assigns combat damage as though it weren't
+    /// blocked — at its controller's option ("may", the default, omitted from
+    /// JSON) or as a requirement (Outmaneuver).
+    AssignDamageAsThoughUnblocked {
+        #[serde(default, skip_serializing_if = "UnblockedAssignment::is_may_choose")]
+        assignment: UnblockedAssignment,
+    },
     /// CR 510.1a: This creature assigns no combat damage.
     AssignNoCombatDamage,
     /// CR 613.2 (Layer 2): Change the controller of the affected object to the
@@ -52506,6 +52623,7 @@ mod tests {
                     TypedFilter::permanent().controller(ControllerRef::You),
                 ),
             },
+            unit: ColorTallyUnit::Colors,
         };
 
         let legacy = r#"{"filter":{"controller":"You","properties":[],"type":"Typed","type_filters":["Permanent"]},"type":"DistinctColorsAmongPermanents"}"#;
@@ -52651,6 +52769,7 @@ mod tests {
         ] {
             let node = QuantityRef::DistinctColorsAmong {
                 source: source.clone(),
+                unit: ColorTallyUnit::Colors,
             };
             let json = serde_json::to_string(&node).expect("serializes");
             assert_eq!(

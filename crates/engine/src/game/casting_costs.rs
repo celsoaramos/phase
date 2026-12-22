@@ -7262,7 +7262,12 @@ fn pay_deferred_spell_sacrifices_at_commit(
             .filter(|id| payment.contains(id))
             .collect();
         pending.object_cost_origin = origin;
-        publish_sacrifice_cost_paid_objects(state, &mut pending, payment);
+        publish_cost_move_paid_objects(
+            state,
+            &mut pending,
+            payment,
+            "sacrifice cost selection must be live before cost move",
+        );
         selected_origins.extend(payment.iter().map(|id| (*id, origin)));
     }
     pending.object_cost_origin = pending
@@ -8146,16 +8151,17 @@ pub(crate) fn resume_sacrifice_for_cost(
     )
 }
 
-fn publish_sacrifice_cost_paid_objects(
+/// CR 117.1 + CR 400.7j + CR 608.2k: publish the permanents a cost moves off
+/// the battlefield (sacrificed, returned to hand) as this ability's cost-paid
+/// objects, captured while they are still live, so "the sacrificed creature" /
+/// "that land" reads the characteristics they had as the cost was paid.
+fn publish_cost_move_paid_objects(
     state: &mut GameState,
     pending: &mut PendingCast,
     chosen: &[ObjectId],
+    invariant: &'static str,
 ) {
-    let cost_paid_snapshots = capture_cost_paid_snapshots(
-        state,
-        chosen,
-        "sacrifice cost selection must be live before cost move",
-    );
+    let cost_paid_snapshots = capture_cost_paid_snapshots(state, chosen, invariant);
     if let Some(mut snapshot) = cost_paid_snapshots.first().cloned() {
         snapshot.cost_origin = pending.object_cost_origin;
         pending
@@ -8353,7 +8359,12 @@ pub(crate) fn handle_sacrifice_for_cost(
     // CR 117.1 + CR 400.7j + CR 608.2k: Capture every sacrificed object's public
     // characteristics BEFORE it leaves the battlefield, stamping them onto the
     // resolving ability for later cost-paid-object references.
-    publish_sacrifice_cost_paid_objects(state, &mut pending, chosen);
+    publish_cost_move_paid_objects(
+        state,
+        &mut pending,
+        chosen,
+        "sacrifice cost selection must be live before cost move",
+    );
 
     // CR 702.48c / CR 702.119a: Offering and Emerge use different reduction
     // rules, but both must read the sacrificed permanent before it leaves.
@@ -8915,6 +8926,14 @@ pub(crate) fn handle_return_to_hand_for_cost(
                 .is_some_and(|obj| obj.zone != Zone::Hand)
         })
         .collect();
+    // CR 608.2k: "that land" after a return-to-hand cost (Wonderscape Sage)
+    // names the returned permanent as it was paid.
+    publish_cost_move_paid_objects(
+        state,
+        &mut pending,
+        chosen,
+        "return-to-hand cost selection must be live before cost move",
+    );
     pending.mark_activation_cost_committed();
     finish_cost_object_moves(
         state,

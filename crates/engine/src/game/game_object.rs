@@ -1388,6 +1388,12 @@ pub struct GameObject {
     // object changes zones (CR 400.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub milled_turn: Option<u32>,
+    // CR 121.1: Global turn on which this card was drawn into the hand it is
+    // in. Reset on every zone change but the cast from that hand (CR 601.2a),
+    // so "spells cast from among cards you drew this turn" still read it on
+    // the stack; compared against the current turn at query time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn_turn: Option<u32>,
 
     /// CR 302.6: Summoning-sickness state flag. True when this permanent has
     /// NOT been continuously under its controller's control since that player's
@@ -1896,6 +1902,12 @@ pub struct GameObject {
     #[serde(default, skip_serializing_if = "is_false")]
     pub assigns_damage_as_though_unblocked: bool,
 
+    /// CR 510.1c: The as-though-unblocked assignment is required rather than
+    /// offered (Outmaneuver). Implies `assigns_damage_as_though_unblocked`.
+    /// Set after object-characteristic layers.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub assigns_damage_as_though_unblocked_required: bool,
+
     /// CR 510.1a: This creature assigns no combat damage.
     /// Set after object-characteristic layers (e.g., "~ assigns no combat damage").
     #[serde(default, skip_serializing_if = "is_false")]
@@ -2264,6 +2276,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         turned_face_up_turn: _,
         discarded_turn: _,
         milled_turn: _,
+        drawn_turn: _,
         summoning_sick: _,
         echo_due: _,
         cast_variant_paid: _,
@@ -2336,6 +2349,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         saddled_by: _,
         assigns_damage_from_toughness: _,
         assigns_damage_as_though_unblocked: _,
+        assigns_damage_as_though_unblocked_required: _,
         assigns_no_combat_damage: _,
         case_state: _,
         room_unlocks: _,
@@ -3699,6 +3713,7 @@ impl GameObject {
             turned_face_up_turn: None,
             discarded_turn: None,
             milled_turn: None,
+            drawn_turn: None,
             summoning_sick: false,
             echo_due: false,
             cast_variant_paid: None,
@@ -3768,6 +3783,7 @@ impl GameObject {
             saddled_by: Vec::new(),
             assigns_damage_from_toughness: false,
             assigns_damage_as_though_unblocked: false,
+            assigns_damage_as_though_unblocked_required: false,
             assigns_no_combat_damage: false,
             case_state: None,
             room_unlocks: None,
@@ -4379,6 +4395,7 @@ impl GameObject {
         self.controller = self.base_controller.unwrap_or(self.owner);
         self.assigns_damage_from_toughness = false;
         self.assigns_damage_as_though_unblocked = false;
+        self.assigns_damage_as_though_unblocked_required = false;
         self.assigns_no_combat_damage = false;
         // The copy marker is cleared above; restore the art baseline with it
         // so a departed copy never carries its source's descriptor with no
@@ -4856,6 +4873,12 @@ impl GameObject {
             ChosenAttribute::Color(c) => Some(*c),
             _ => None,
         })
+    }
+
+    /// CR 105.4 + CR 608.2d: the colors of this object's newest color choice —
+    /// one chosen color or the chosen pair ("choose two colors").
+    pub fn current_chosen_colors(&self) -> &[ManaColor] {
+        crate::types::ability::current_chosen_colors(&self.chosen_attributes)
     }
 
     /// CR 106.1b: Look up the mana type(s) noted by a past `Effect::NoteManaSpent`

@@ -346,6 +346,22 @@ pub(crate) fn resolved_effect_object_ids(
 /// [`resolved_effect_object_ids`] with an explicit
 /// [`crate::game::targeting::ReferentRead`]; `Inform` is for CR 608.2h
 /// information readers (a copy source, a name to conjure).
+/// CR 603.2c: the objects of the resolving batched trigger's events — each
+/// once, in event order, and only those that still exist. Empty when no batch
+/// is in scope. The member set a "for each of them" over the batch iterates
+/// (Kambal, Profiteering Mayor; Mythweaver Poq).
+pub(crate) fn trigger_batch_object_ids(state: &GameState) -> Vec<ObjectId> {
+    let mut ids: Vec<ObjectId> = Vec::new();
+    for event in &state.current_trigger_events {
+        for id in crate::game::targeting::extract_sources_from_event(event) {
+            if !ids.contains(&id) && state.objects.contains_key(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
 pub(crate) fn resolved_effect_object_ids_with(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -629,6 +645,10 @@ pub fn matches_player_scope(
                     }
                     PlayerFilter::OwnersOfCardsExiledBySource => {
                         crate::game::players::owns_card_exiled_by_source(state, p.id, source_id)
+                    }
+                    // CR 108.3: the owner of the ability's source.
+                    PlayerFilter::SourceOwner => {
+                        object_owner_with_lki(state, source_id) == Some(p.id)
                     }
                     // CR 603.7c: Match only the triggering player extracted from
                     // `state.current_trigger_event`.
@@ -6286,6 +6306,27 @@ fn zone_changed_this_way_referent(
         .map(ObjectIncarnationRef::from_object)
 }
 
+/// CR 400.7j + CR 603.12: "Put that card onto the battlefield … When you put a
+/// creature card onto the battlefield this way, it fights ~" (Hans Eriksson) —
+/// the parent named the card where it was, but the instruction moved it to a
+/// public zone, and "it" is the object it became there. The parent's
+/// occurrence of the one object the "this way" gate names is re-pinned to that
+/// object's current incarnation; every other occurrence keeps its own pin.
+fn follow_zone_changed_referent(state: &GameState, reflexive: &mut ResolvedAbility) {
+    let Some(moved) = zone_changed_this_way_referent(state, reflexive) else {
+        return;
+    };
+    let occurrences = reflexive
+        .target_occurrences()
+        .into_iter()
+        .map(|(target, pin)| match target {
+            TargetRef::Object(id) if id == moved.object_id => (target, Some(moved)),
+            _ => (target, pin),
+        })
+        .collect();
+    reflexive.replace_target_occurrences(occurrences);
+}
+
 fn try_materialize_reflexive_trigger_step(
     state: &mut GameState,
     reflexive: &ResolvedAbility,
@@ -6455,6 +6496,7 @@ fn try_materialize_reflexive_trigger_inner(
             && should_propagate_parent_targets(parent, &owned)
         {
             owned.mirror_targets_from(parent);
+            follow_zone_changed_referent(state, &mut owned);
             propagated_parent_targets = true;
         }
         apply_parent_chain_context(&mut owned, parent, effect_context_object, state);
@@ -10052,6 +10094,14 @@ fn resolve_optional_effect_decision_step(
                     publish_empty_return_result_for_active(state, result_id)?;
                 }
             }
+            // CR 111.1 + CR 608.2c: a declined token creator created no token,
+            // so a following "if <player> created a token this way" reads an
+            // empty `LastCreated` rather than a token an earlier resolution made
+            // (Lucy MacLean, Positively Armed). Settled before the surviving
+            // branch runs, as the declined return result is above.
+            if ability.effect.is_token_creator() {
+                state.last_created_token_ids.clear();
+            }
             if let Some(branch) = decline_branch {
                 let mut resolved = branch.into_owned();
                 // CR 608.2c: inherit the parent's resolved object targets ONLY
@@ -10454,7 +10504,7 @@ fn declined_search_quantity_dependency(
             QuantityRef::DistinctCardTypes { source }
             | QuantityRef::SharedCardTypes { source }
             | QuantityRef::DistinctSubtypes { source, .. }
-            | QuantityRef::DistinctColorsAmong { source } => {
+            | QuantityRef::DistinctColorsAmong { source, .. } => {
                 declined_search_population_dependency(state, source, information, context)
             }
             QuantityRef::PropertyAggregate(aggregate) => declined_search_population_dependency(
@@ -10648,7 +10698,7 @@ fn declined_search_quantity_ref_dependency(
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
         | QuantityRef::ObjectManaValue { scope }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope }
         | QuantityRef::KeywordMagnitude { scope, .. }
@@ -14759,6 +14809,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
         | StaticMode::MustAttackIfControllerAttacks
+        | StaticMode::MustAttackWithAtLeastOneCreature { .. }
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
@@ -14785,6 +14836,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
         | StaticMode::CanBlockShadow
+        | StaticMode::CanBlockAsThoughReach { .. }
         | StaticMode::AssignNoCombatDamage
         | StaticMode::UntapsDuringEachOtherPlayersUntapStep
         | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -14865,7 +14917,7 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         | ContinuousModification::ChangeControllerToDesignation { .. }
@@ -16304,6 +16356,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
         | PlayerFilter::TrackedSetPossessor { .. }
         | PlayerFilter::VotedFor { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         // Per-candidate board / scalar comparisons.
         | PlayerFilter::ControlsCount { .. }
         | PlayerFilter::PlayerAttribute { .. } => true,
@@ -16461,7 +16514,7 @@ fn quantity_ref_references_demonstrative(qty: &QuantityRef) -> bool {
         | QuantityRef::Power { scope, .. }
         | QuantityRef::Toughness { scope }
         | QuantityRef::CountersOn { scope, .. }
-        | QuantityRef::ObjectColorCount { scope }
+        | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount {
             stickers: NameStickerSet::OnObject { scope },
@@ -19613,7 +19666,7 @@ fn quantity_ref_references_tracked_set(qty: &QuantityRef) -> bool {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             card_type_set_source_references_tracked_set(source)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -19708,6 +19761,7 @@ fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         // Plain relations, turn/combat ledgers, event-context anchors, vote
         // ballots, linked-exile piles — none consults `tracked_object_sets`.
         | PlayerFilter::Controller
+        | PlayerFilter::SourceOwner
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
         | PlayerFilter::OpponentLostLife
@@ -25124,11 +25178,17 @@ pub(crate) fn controller_for_relative_filter(
 /// Reads the live object first, then its LKI snapshot. Used by the source-owner
 /// shuffle and the third-person reveal/owner anaphors that follow it.
 pub(crate) fn source_owner(state: &GameState, ability: &ResolvedAbility) -> Option<PlayerId> {
+    object_owner_with_lki(state, ability.source_id)
+}
+
+/// CR 108.3 + CR 608.2h: the owner of `object_id` — the live object, else its
+/// last known information.
+pub(crate) fn object_owner_with_lki(state: &GameState, object_id: ObjectId) -> Option<PlayerId> {
     state
         .objects
-        .get(&ability.source_id)
+        .get(&object_id)
         .map(|object| object.owner)
-        .or_else(|| state.lki_cache.get(&ability.source_id).map(|lki| lki.owner))
+        .or_else(|| state.lki_cache.get(&object_id).map(|lki| lki.owner))
 }
 
 /// CR 508.5 + CR 508.7a: whether `filter` is a `DefendingPlayer { reading }`
@@ -34750,7 +34810,14 @@ fn resolve_chain_body(
     // `PutCounter`), not a rider. It is NOT installed as the shield's
     // `runtime_execute`, so the chain walker must fall through to the generic
     // sub resolution tail below and resolve it on its own target.
-    if matches!(ability.effect, Effect::PreventDamage { .. }) {
+    //
+    // CR 701.19a: the same holds for a regeneration's "if|when it regenerates
+    // this way" rider (Debt of Loyalty, Matopi Golem): `regenerate::resolve`
+    // installs it on the shield, which runs it only when it regenerates.
+    if matches!(
+        ability.effect,
+        Effect::PreventDamage { .. } | Effect::Regenerate { .. }
+    ) {
         if let Some(sub) = ability.sub_ability.as_deref() {
             if sub.sub_link == SubAbilityLink::ContinuationStep {
                 return Ok(progress);
@@ -40122,6 +40189,8 @@ fn scoped_player_matches_filter(
     let controller = ability.original_controller.unwrap_or(ability.controller);
     match filter {
         PlayerFilter::Controller => candidate == controller,
+        // CR 108.3: the owner of the ability's source.
+        PlayerFilter::SourceOwner => source_owner(state, ability) == Some(candidate),
         // CR 102.2 / CR 102.3: "opponent" is a game-topology relation, not raw
         // player-ID inequality. In team multiplayer, a teammate is neither the
         // controller nor an opponent.
@@ -42695,7 +42764,10 @@ mod tests {
                         exclude: crate::types::ability::SubtypeExclusion::None,
                         restrict: None,
                     },
-                    QuantityRef::DistinctColorsAmong { source: journal },
+                    QuantityRef::DistinctColorsAmong {
+                        source: journal,
+                        unit: crate::types::ability::ColorTallyUnit::Colors,
+                    },
                     QuantityRef::ZoneCardCount {
                         filter: Some(filter.clone()),
                         zone: crate::types::ability::ZoneRef::Hand,
@@ -44796,6 +44868,7 @@ mod tests {
             },
             QuantityRef::DistinctColorsAmong {
                 source: source.clone(),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
             QuantityRef::PropertyAggregate(
                 crate::types::ability::PropertyAggregate::new(
@@ -44829,7 +44902,7 @@ mod tests {
                 QuantityRef::DistinctCardTypes { source }
                 | QuantityRef::SharedCardTypes { source }
                 | QuantityRef::DistinctSubtypes { source, .. }
-                | QuantityRef::DistinctColorsAmong { source } => source,
+                | QuantityRef::DistinctColorsAmong { source, .. } => source,
                 QuantityRef::PropertyAggregate(aggregate) => aggregate.source(),
                 _ => unreachable!(),
             };
@@ -45154,6 +45227,7 @@ mod tests {
                     },
                     QuantityRef::DistinctColorsAmong {
                         source: population.clone(),
+                        unit: crate::types::ability::ColorTallyUnit::Colors,
                     },
                 ] {
                     let mut independent = declined_search_test_ability(Effect::GainLife {
@@ -52360,6 +52434,7 @@ mod tests {
                     caused_by: None,
                     filter: None,
                 },
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(
@@ -52380,6 +52455,7 @@ mod tests {
                     ])
                     .expect("two-member union is valid"),
                 },
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(
@@ -52390,6 +52466,7 @@ mod tests {
         let unrelated = QuantityExpr::Ref {
             qty: QuantityRef::DistinctColorsAmong {
                 source: crate::types::ability::CardTypeSetSource::ExiledBySource,
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(

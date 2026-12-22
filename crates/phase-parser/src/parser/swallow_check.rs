@@ -1719,7 +1719,7 @@ fn def_tree_has_target_replacement(def: &AbilityDefinition) -> bool {
 ///     it is NOT included here.
 fn static_carries_optional_modification(s: &StaticDefinition) -> bool {
     s.modifications.iter().any(|m| match m {
-        ContinuousModification::AssignDamageAsThoughUnblocked => true,
+        ContinuousModification::AssignDamageAsThoughUnblocked { .. } => true,
         ContinuousModification::GrantTrigger { trigger } => trigger_tree_has_optional(trigger),
         ContinuousModification::GrantAbility { definition } => def_tree_has_optional(definition),
         // CR 113.3d + CR 613.1f: GrantStaticAbility conveys a static as if printed on the
@@ -2151,6 +2151,30 @@ fn def_tree_has_parent_target_discard(def: &AbilityDefinition) -> bool {
     def.mode_abilities
         .iter()
         .any(def_tree_has_parent_target_discard)
+}
+
+/// CR 701.19a: a regeneration whose "if|when it regenerates this way" rider
+/// was folded onto it as a `ContinuationStep` (the shield's rider) anywhere in
+/// the parsed abilities.
+fn def_tree_has_regeneration_rider(def: &AbilityDefinition) -> bool {
+    let rides_regeneration = matches!(&*def.effect, Effect::Regenerate { .. })
+        && def.sub_ability.as_deref().is_some_and(|sub| {
+            sub.sub_link == crate::types::ability::SubAbilityLink::ContinuationStep
+        });
+    rides_regeneration
+        || def
+            .sub_ability
+            .as_deref()
+            .is_some_and(def_tree_has_regeneration_rider)
+}
+
+fn any_ability_has_regeneration_rider(parsed: &ParsedAbilities) -> bool {
+    parsed.abilities.iter().any(def_tree_has_regeneration_rider)
+        || parsed.triggers.iter().any(|t| {
+            t.execute
+                .as_deref()
+                .is_some_and(def_tree_has_regeneration_rider)
+        })
 }
 
 fn any_ability_has_parent_target_discard(parsed: &ParsedAbilities) -> bool {
@@ -4092,7 +4116,7 @@ fn detect_dynamic_qty(
             m,
             ContinuousModification::AddKeywordWithDerivedCost { .. }
                 | ContinuousModification::AssignDamageFromToughness
-                | ContinuousModification::AssignDamageAsThoughUnblocked
+                | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         )
     }) {
         return;
@@ -6156,6 +6180,21 @@ fn detect_condition_if(
     if any_ability_has_conditional_mana_spell_grant(parsed) {
         return;
     }
+    // CR 603.4 + CR 120.4b: "if at least one permanent or player was dealt
+    // exactly N of that damage" (Matoc, Lavamancer) is the trigger's per-source
+    // damage-share threshold, carried as `damage_amount` with
+    // `DamageAmountScope::PerSource` on a `PerSource`-grouped trigger.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(" of that damage")
+        && parsed.triggers.iter().any(|t| {
+            t.damage_received_grouping == crate::types::ability::DamageReceivedGrouping::PerSource
+                && t.damage_amount.as_ref().is_some_and(|threshold| {
+                    threshold.scope == crate::types::ability::DamageAmountScope::PerSource
+                })
+        })
+    {
+        return;
+    }
     // CR 101.1 + CR 608.2b: "If both targets are still legal as this ability
     // resolves" (Goblin Welder) is the ability's target-legality override,
     // carried as `IllegalTargetsDisposition::DoesNotResolveIfAnyIllegal`.
@@ -6334,6 +6373,14 @@ fn detect_condition_if(
     if stripped.contains("if damage is prevented this way") {
         return;
     }
+    // CR 701.19a: "… if it regenerates this way" (Debt of Loyalty) is the
+    // regeneration shield's rider, folded onto the shield and run only when it
+    // regenerates the permanent, not an independent condition.
+    if any_ability_has_regeneration_rider(parsed)
+        && crate::parser::oracle_nom::regeneration::scan_regenerates_this_way_gate(&stripped)
+    {
+        return;
+    }
     // CR 615 + CR 615.5: "If damage would be dealt to <target> this turn,
     // prevent that damage [and put that many counters on it]" is encoded
     // structurally as an `Effect::PreventDamage` whose `amount: All` +
@@ -6509,6 +6556,7 @@ fn detect_condition_if(
             StaticMode::MustAttack
                 | StaticMode::MustAttackDefender { .. }
                 | StaticMode::MustAttackIfControllerAttacks
+                | StaticMode::MustAttackWithAtLeastOneCreature { .. }
                 | StaticMode::MustBlock
                 | StaticMode::MustBeBlocked { .. }
                 | StaticMode::TopOfLibraryCastPermission { .. }
@@ -7849,7 +7897,10 @@ fn detect_optional_may_have(
     // weren't blocked" — a continuous modification whose optionality is the per-combat
     // player decision.
     if evidence.any::<ContinuousModification>(|m| {
-        matches!(m, ContinuousModification::AssignDamageAsThoughUnblocked)
+        matches!(
+            m,
+            ContinuousModification::AssignDamageAsThoughUnblocked { .. }
+        )
     }) {
         return;
     }
@@ -11573,10 +11624,11 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         // must be detected by static_carries_optional_modification via recursion.
         use crate::types::ability::{ContinuousModification, StaticDefinition};
 
-        let inner_def = Box::new(
-            StaticDefinition::continuous()
-                .modifications(vec![ContinuousModification::AssignDamageAsThoughUnblocked]),
-        );
+        let inner_def = Box::new(StaticDefinition::continuous().modifications(vec![
+            ContinuousModification::AssignDamageAsThoughUnblocked {
+                assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+            },
+        ]));
         let outer_static = StaticDefinition::continuous().modifications(vec![
             ContinuousModification::GrantStaticAbility {
                 definition: inner_def,
@@ -11662,7 +11714,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
                     s.modifications.iter().any(|m| {
                         matches!(
                             m,
-                            ContinuousModification::AssignDamageAsThoughUnblocked
+                            ContinuousModification::AssignDamageAsThoughUnblocked { .. }
                                 | ContinuousModification::GrantStaticAbility { .. }
                         )
                     })
@@ -16534,9 +16586,11 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             &["Creature"],
         );
         assert!(
-            parsed.statics.iter().any(|d| d
-                .modifications
-                .contains(&ContinuousModification::AssignDamageAsThoughUnblocked)),
+            parsed.statics.iter().any(|d| d.modifications.contains(
+                &ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose
+                }
+            )),
             "reach guard: typed grant missing: {:?}",
             parsed.statics
         );

@@ -1,5 +1,4 @@
 use std::str::FromStr;
-use std::sync::LazyLock;
 
 use crate::parser::oracle_ir::effect_chain::TokenCreationResultGuard;
 use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
@@ -1987,6 +1986,16 @@ fn try_nom_condition_as_unless(
         });
     }
 
+    // CR 205.3i + CR 608.2k: "unless that land had a nonbasic land type"
+    // (Wonderscape Sage) — a land-type class of the object paid as the cost.
+    if let Ok((_, paid)) =
+        all_consuming(|i| parse_cost_paid_land_type_condition(i, ctx)).parse(condition_text.trim())
+    {
+        return Some(AbilityCondition::Not {
+            condition: Box::new(paid),
+        });
+    }
+
     let (rest, inner) = parse_inner_condition(condition_text).ok()?;
     if !rest.trim().is_empty() {
         return None;
@@ -3639,6 +3648,21 @@ fn parse_target_color_condition(
 ) -> super::super::oracle_nom::error::OracleResult<'_, AbilityCondition> {
     let (rest, _) = parse_target_anaphoric_subject(input)?;
     let (rest, (polarity, tense)) = parse_target_anaphoric_tense_polarity(rest)?;
+    // CR 105.4 + CR 608.2d: "at least one of the chosen colors" (Tablet of the
+    // Guilds) — the object shares a color with the source's chosen color(s).
+    if let Ok((rest, _)) = (
+        opt(tag("at least ")),
+        tag::<_, _, OracleError<'_>>("one of the chosen colors"),
+    )
+        .parse(rest)
+    {
+        let filter =
+            TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::IsChosenColor]));
+        return Ok((
+            rest,
+            lower_referent_filter(filter, polarity, tense, ObjectScope::Target),
+        ));
+    }
     let (rest, _) = opt(tag("a ")).parse(rest)?;
     let (rest, first_color) = nom_primitives::parse_color(rest)?;
     // CR 105.2: Disjunctive color condition — "white or blue" / "white and/or
@@ -7723,6 +7747,7 @@ fn parse_triggering_spell_all_colors_condition(input: &str) -> OracleResult<'_, 
             lhs: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectColorCount {
                     scope: ObjectScope::EventSource,
+                    among: crate::types::ability::ColorCountPool::AllColors,
                 },
             },
             comparator: Comparator::GE,
@@ -11392,6 +11417,9 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
     if let Some(condition) = parse_outcome_this_way_condition(lower.as_str()) {
         return Some(condition);
     }
+    if let Some(condition) = parse_token_created_this_way_condition(lower.as_str()) {
+        return Some(condition);
+    }
 
     if let Some(condition) = parse_target_supertype_condition_text(lower.as_str()) {
         return Some(condition);
@@ -12400,6 +12428,64 @@ pub(super) fn strip_inverse_control_otherwise_connector(text: &str) -> Option<St
         Ok((input, ()))
     })
     .map(|((), rest)| rest.to_string())
+}
+
+/// CR 205.3i: the land types of one class — the five basic land types, or
+/// every other land type (Cave, Desert, Gate, …). Lowered to a disjunction of
+/// subtypes, the way "outlaw" names its creature types.
+fn land_types_of_class(basic: bool) -> TypeFilter {
+    TypeFilter::AnyOf(
+        crate::types::card_type::LAND_SUBTYPES
+            .iter()
+            .filter(|name| name.parse::<crate::types::ability::BasicLandType>().is_ok() == basic)
+            .map(|name| TypeFilter::Subtype((*name).to_string()))
+            .collect(),
+    )
+}
+
+/// CR 205.3i + CR 608.2k: "that land had a [non]basic land type" — the land
+/// paid as this ability's cost (Wonderscape Sage: "Return a land you control
+/// to its owner's hand: … unless that land had a nonbasic land type"), read
+/// from its cost-payment-time characteristics. "that land" names the cost
+/// only when the ability has exactly one cost payment that can bind the
+/// cost-paid object; a triggered ability has no cost, so the form is declined
+/// there, and any other shape stays an honest unsupported clause.
+fn parse_cost_paid_land_type_condition<'a>(
+    input: &'a str,
+    ctx: &ParseContext,
+) -> OracleResult<'a, AbilityCondition> {
+    if ctx.in_trigger || !has_sole_slot_binding_cost(ctx) {
+        return Err(oracle_err(input));
+    }
+    let (input, _) = (
+        tag("that land "),
+        alt((tag("had "), tag("has "))),
+        alt((tag("a "), tag("an "))),
+    )
+        .parse(input)?;
+    let (input, basic) =
+        alt((value(false, tag("nonbasic")), value(true, tag("basic")))).parse(input)?;
+    let (input, _) = (tag(" land type"), opt(char('.'))).parse(input)?;
+    Ok((
+        input,
+        AbilityCondition::CostPaidObjectMatchesFilter {
+            filter: TargetFilter::Typed(TypedFilter::land().with_type(land_types_of_class(basic))),
+        },
+    ))
+}
+
+/// CR 608.2k: whether exactly one cost payment of this ability can bind the
+/// cost-paid object, so a demonstrative naming the cost has one referent.
+fn has_sole_slot_binding_cost(ctx: &ParseContext) -> bool {
+    ctx.current_ability_cost_components
+        .iter()
+        .filter(|component| {
+            component
+                .iter()
+                .any(|category| cost_category_binds_cost_paid_object(*category))
+        })
+        .count()
+        == 1
 }
 
 fn parse_cost_paid_object_matches_filter_condition(lower: &str) -> Option<AbilityCondition> {
@@ -13565,31 +13651,63 @@ fn parse_outcome_this_way_condition(lower: &str) -> Option<AbilityCondition> {
 
 // CR 111.2 + CR 608.2c: The created token's owner identifies its creator.
 // CR 111.7 + CR 704.4: A token created off the battlefield still counts during resolution.
-static OWN_TOKENS_CREATED_THIS_WAY: LazyLock<QuantityExpr> = LazyLock::new(|| QuantityExpr::Ref {
-    qty: QuantityRef::ObjectCount {
-        filter: TargetFilter::And {
-            filters: vec![
-                TargetFilter::LastCreated,
-                TargetFilter::Typed(TypedFilter::default().properties(vec![
-                    FilterProp::Owned {
-                        controller: ControllerRef::You,
-                    },
-                    FilterProp::Token,
-                    FilterProp::InAnyZone {
-                        zones: Zone::ALL.to_vec(),
-                    },
-                ])),
-            ],
+fn tokens_created_this_way(creator: ControllerRef) -> QuantityExpr {
+    QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::And {
+                filters: vec![
+                    TargetFilter::LastCreated,
+                    TargetFilter::Typed(TypedFilter::default().properties(vec![
+                        FilterProp::Owned {
+                            controller: creator,
+                        },
+                        FilterProp::Token,
+                        FilterProp::InAnyZone {
+                            zones: Zone::ALL.to_vec(),
+                        },
+                    ])),
+                ],
+            },
         },
-    },
-});
+    }
+}
 
 pub(super) fn no_token_created_this_way() -> AbilityCondition {
     AbilityCondition::QuantityCheck {
-        lhs: (*OWN_TOKENS_CREATED_THIS_WAY).clone(),
+        lhs: tokens_created_this_way(ControllerRef::You),
         comparator: Comparator::EQ,
         rhs: QuantityExpr::Fixed { value: 0 },
     }
+}
+
+/// CR 111.2 + CR 608.2c: "[then you draw a card] if an opponent created a token
+/// this way" (Lucy MacLean, Positively Armed) — the instruction before it had a
+/// player create a token, and the creator owns it, so the gate counts the
+/// tokens that instruction created whose owner is that player.
+fn parse_token_created_this_way_condition(lower: &str) -> Option<AbilityCondition> {
+    let (_, creator) = all_consuming(terminated(
+        terminated(
+            alt((
+                value(
+                    ControllerRef::Opponent,
+                    alt((
+                        tag::<_, _, OracleError<'_>>("an opponent"),
+                        tag("one of your opponents"),
+                    )),
+                ),
+                value(ControllerRef::You, tag("you")),
+            )),
+            (tag(" created "), tag("a token"), tag(" this way")),
+        ),
+        opt(char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(AbilityCondition::QuantityCheck {
+        lhs: tokens_created_this_way(creator),
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    })
 }
 
 /// Retain the result read independently of which ordinary recognizer would

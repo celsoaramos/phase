@@ -2411,6 +2411,19 @@ pub enum StaticMode {
     /// obeys it only by including the creature. Nullary; enforced by the
     /// CR 508.1d declaration solver in `combat.rs`.
     MustAttackIfControllerAttacks,
+    /// CR 508.1d: Player-level attack requirement — each affected PLAYER
+    /// attacks with at least one creature each combat if able ("Each opponent
+    /// must attack with at least one creature each combat if able." — Seeker
+    /// of Slaanesh). `defended` narrows the defenders that obey it, read
+    /// relative to the carrier's controller ("…must attack you or a
+    /// planeswalker you control…" — Trove of Temptation → `PlayerOrPlaneswalker`);
+    /// `None` accepts any defender. `affected` is the player population (the
+    /// `CantGainLife` shape). One requirement per carrier, obeyed by the whole
+    /// declaration (any one qualifying attacker), so it couples the CR 508.1d
+    /// declaration solver in `combat.rs`.
+    MustAttackWithAtLeastOneCreature {
+        defended: Option<crate::types::triggers::AttackTargetFilter>,
+    },
     /// CR 506.5 + CR 508.1c + CR 509.1b: Parameterized "alone" combat
     /// restriction.  `action` selects whether it applies to attacking or
     /// blocking; `requirement` selects the polarity:
@@ -2670,6 +2683,15 @@ pub enum StaticMode {
     /// modification `IgnoreLandwalkForBlocking` uses). Enforced inside the shadow
     /// block-legality seam in `combat.rs`, not as a layer-6 keyword grant.
     CanBlockShadow,
+    /// CR 509.1b + CR 609.4 + CR 702.9b + CR 702.17b: the affected creature may
+    /// block a flying attacker matching `attackers` as though it had reach
+    /// ("This creature can block Dragons as though it had reach." — Dragon
+    /// Hunter); `None` = any flying attacker. Only the CR 702.9b block
+    /// restriction is lifted — it grants no reach (no layer-6 keyword).
+    /// Enforced in the flying block-legality seam in `combat.rs`.
+    CanBlockAsThoughReach {
+        attackers: Option<TargetFilter>,
+    },
     /// CR 510.1a: This creature assigns no combat damage.
     /// Used for creatures like Ornithopter of Paradise and various Walls that can
     /// attack/block but deal 0 combat damage.
@@ -2904,6 +2926,7 @@ pub enum StaticModeKind {
     Goaded,
     MustAttackAwayFromSource,
     MustAttackIfControllerAttacks,
+    MustAttackWithAtLeastOneCreature,
     CombatAlone,
     CantCrew,
     CantPhaseIn,
@@ -2935,6 +2958,7 @@ pub enum StaticModeKind {
     IgnoreLandwalkForBlocking,
     CanActivateAbilitiesAsThoughHaste,
     CanBlockShadow,
+    CanBlockAsThoughReach,
     AssignNoCombatDamage,
     UntapsDuringEachOtherPlayersUntapStep,
     DrawsDuringEachOtherPlayersDrawStep,
@@ -3088,6 +3112,9 @@ impl StaticMode {
             StaticMode::MustAttackIfControllerAttacks => {
                 StaticModeKind::MustAttackIfControllerAttacks
             }
+            StaticMode::MustAttackWithAtLeastOneCreature { .. } => {
+                StaticModeKind::MustAttackWithAtLeastOneCreature
+            }
             StaticMode::CombatAlone { .. } => StaticModeKind::CombatAlone,
             StaticMode::CantCrew => StaticModeKind::CantCrew,
             StaticMode::CantPhaseIn => StaticModeKind::CantPhaseIn,
@@ -3125,6 +3152,7 @@ impl StaticMode {
                 StaticModeKind::CanActivateAbilitiesAsThoughHaste
             }
             StaticMode::CanBlockShadow => StaticModeKind::CanBlockShadow,
+            StaticMode::CanBlockAsThoughReach { .. } => StaticModeKind::CanBlockAsThoughReach,
             StaticMode::AssignNoCombatDamage => StaticModeKind::AssignNoCombatDamage,
             StaticMode::UntapsDuringEachOtherPlayersUntapStep => {
                 StaticModeKind::UntapsDuringEachOtherPlayersUntapStep
@@ -3254,6 +3282,7 @@ impl StaticMode {
             | StaticMode::Goaded
             | StaticMode::MustAttackAwayFromSource
             | StaticMode::MustAttackIfControllerAttacks
+            | StaticMode::MustAttackWithAtLeastOneCreature { .. }
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
@@ -3283,6 +3312,7 @@ impl StaticMode {
             | StaticMode::IgnoreLandwalkForBlocking { .. }
             | StaticMode::CanActivateAbilitiesAsThoughHaste
             | StaticMode::CanBlockShadow
+            | StaticMode::CanBlockAsThoughReach { .. }
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -3657,6 +3687,7 @@ impl StaticMode {
             | StaticMode::Goaded
             | StaticMode::MustAttackAwayFromSource
             | StaticMode::MustAttackIfControllerAttacks
+            | StaticMode::MustAttackWithAtLeastOneCreature { .. }
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
@@ -3687,6 +3718,7 @@ impl StaticMode {
             | StaticMode::IgnoreLandwalkForBlocking { .. }
             | StaticMode::CanActivateAbilitiesAsThoughHaste
             | StaticMode::CanBlockShadow
+            | StaticMode::CanBlockAsThoughReach { .. }
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -4128,6 +4160,12 @@ impl fmt::Display for StaticMode {
             StaticMode::MustAttackIfControllerAttacks => {
                 write!(f, "MustAttackIfControllerAttacks")
             }
+            StaticMode::MustAttackWithAtLeastOneCreature { defended: None } => {
+                write!(f, "MustAttackWithAtLeastOneCreature")
+            }
+            StaticMode::MustAttackWithAtLeastOneCreature {
+                defended: Some(defended),
+            } => write!(f, "MustAttackWithAtLeastOneCreature({defended:?})"),
             StaticMode::CombatAlone {
                 action,
                 requirement,
@@ -4210,6 +4248,12 @@ impl fmt::Display for StaticMode {
                 write!(f, "CanActivateAbilitiesAsThoughHaste")
             }
             StaticMode::CanBlockShadow => write!(f, "CanBlockShadow"),
+            StaticMode::CanBlockAsThoughReach { attackers: None } => {
+                write!(f, "CanBlockAsThoughReach")
+            }
+            StaticMode::CanBlockAsThoughReach {
+                attackers: Some(attackers),
+            } => write!(f, "CanBlockAsThoughReach({attackers:?})"),
             StaticMode::AssignNoCombatDamage => write!(f, "AssignNoCombatDamage"),
             StaticMode::UntapsDuringEachOtherPlayersUntapStep => {
                 write!(f, "UntapsDuringEachOtherPlayersUntapStep")
@@ -4731,6 +4775,9 @@ impl FromStr for StaticMode {
             "Goaded" => StaticMode::Goaded,
             "MustAttackAwayFromSource" => StaticMode::MustAttackAwayFromSource,
             "MustAttackIfControllerAttacks" => StaticMode::MustAttackIfControllerAttacks,
+            "MustAttackWithAtLeastOneCreature" => {
+                StaticMode::MustAttackWithAtLeastOneCreature { defended: None }
+            }
             "CombatAlone(Attack,NeedsCompanion)" => StaticMode::CombatAlone {
                 action: CombatAloneAction::Attack,
                 requirement: CombatAloneRequirement::NeedsCompanion,
@@ -4781,6 +4828,7 @@ impl FromStr for StaticMode {
             }
             "CanActivateAbilitiesAsThoughHaste" => StaticMode::CanActivateAbilitiesAsThoughHaste,
             "CanBlockShadow" => StaticMode::CanBlockShadow,
+            "CanBlockAsThoughReach" => StaticMode::CanBlockAsThoughReach { attackers: None },
             s if s.starts_with("StepEndUnspentMana(") => StaticMode::Other(s.to_string()),
             "UnspentManaLossCausesLifeLoss" => StaticMode::UnspentManaLossCausesLifeLoss,
             "WinFirstCoinFlipSetEachTurn" => StaticMode::WinFirstCoinFlipSetEachTurn,

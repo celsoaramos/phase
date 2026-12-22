@@ -596,7 +596,7 @@ where
         | ContinuousModification::AddStaticMode { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         // Scalar designation payload: no nested effects to visit.
@@ -1800,7 +1800,7 @@ fn quantity_ref(r: &$($mut_)? QuantityRef, v: &mut impl FnMut(Symbol<'_>)) {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             define_granter_walk!(@members_of source $($mut_)?, &mut |leaf| {
                 match leaf {
                     CardTypeSetSource::Objects { filter: f } => filter(f, v),
@@ -2174,7 +2174,10 @@ mod tests {
                     exclude: SubtypeExclusion::None,
                     restrict: None,
                 },
-                QuantityRef::DistinctColorsAmong { source },
+                QuantityRef::DistinctColorsAmong {
+                    source,
+                    unit: crate::types::ability::ColorTallyUnit::Colors,
+                },
             ]
         };
         let define = |qty: QuantityRef| {
@@ -2254,7 +2257,10 @@ mod tests {
                     exclude: SubtypeExclusion::None,
                     restrict: None,
                 },
-                QuantityRef::DistinctColorsAmong { source },
+                QuantityRef::DistinctColorsAmong {
+                    source,
+                    unit: crate::types::ability::ColorTallyUnit::Colors,
+                },
             ]
         };
         let bound_of = |def: &AbilityDefinition| {
@@ -2269,7 +2275,7 @@ mod tests {
                 QuantityRef::DistinctCardTypes { source }
                 | QuantityRef::SharedCardTypes { source }
                 | QuantityRef::DistinctSubtypes { source, .. }
-                | QuantityRef::DistinctColorsAmong { source } => source,
+                | QuantityRef::DistinctColorsAmong { source, .. } => source,
                 other => panic!("direct head required, found {other:?}"),
             };
             let CardTypeSetSource::TrackedSet {
