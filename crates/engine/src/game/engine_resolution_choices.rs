@@ -2584,15 +2584,24 @@ fn dig_continuation_wants_rest_pile_for_count(ability: &ResolvedAbility) -> bool
     let mut current = Some(ability);
     while let Some(sub) = current {
         sub.effect.for_each_quantity_expr(&mut |expr| {
-            if matches!(
-                expr,
-                QuantityExpr::Ref {
-                    qty: QuantityRef::FilteredTrackedSetSize {
-                        caused_by: Some(crate::types::ability::ThisWayCause::PutIntoGraveyard),
-                        ..
-                    },
-                }
-            ) {
+            let QuantityExpr::Ref { qty } = expr else {
+                return;
+            };
+            // CR 608.2c: a count of the rest pile ("for each card put into
+            // your graveyard this way") or an aggregate over it ("the
+            // greatest power among creature cards put into your graveyard
+            // this way" — Discerning Taste) reads the same partition.
+            let cause = match qty {
+                QuantityRef::FilteredTrackedSetSize { caused_by, .. } => caused_by.as_ref(),
+                QuantityRef::PropertyAggregate(aggregate) => match aggregate.source() {
+                    crate::types::ability::CardTypeSetSource::TrackedSet { caused_by, .. } => {
+                        caused_by.as_ref()
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            if cause == Some(&crate::types::ability::ThisWayCause::PutIntoGraveyard) {
                 wants_rest = true;
             }
         });

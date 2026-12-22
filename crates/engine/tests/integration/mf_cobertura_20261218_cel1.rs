@@ -17228,3 +17228,81 @@ fn lucy_declined_creates_nothing_and_draws_nothing() {
     assert_eq!(lucy_maclean(P1, 1, false), (1, 0, 0));
     assert_eq!(lucy_maclean(P0, 1, false), (1, 0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Discerning Taste — "Look at the top four cards of your library. Put one of
+// them into your hand and the rest into your graveyard. You gain life equal to
+// the greatest power among creature cards put into your graveyard this way."
+// ---------------------------------------------------------------------------
+
+const DISCERNING_TASTE: &str = "Look at the top four cards of your library. Put one of them into your hand and the rest into your graveyard. You gain life equal to the greatest power among creature cards put into your graveyard this way.";
+
+/// O topo do grimório de P0 é Grande (5/5), Pequena (2/2), Terreno e Carta;
+/// P0 guarda `kept` na mão. Devolve (vida de P0, cartas no cemitério de P0
+/// fora a própria mágica).
+fn discerning_taste(keep_big: bool) -> (i32, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_card_to_library_top(P0, "Fundo 0");
+    s.add_card_to_library_top(P0, "Fundo 1");
+    s.add_card_to_library_top(P0, "Carta");
+    s.add_card_to_library_top(P0, "Terreno");
+    let small = s.add_creature_to_library_top(P0, "Pequena", 2, 2).id();
+    let big = s.add_creature_to_library_top(P0, "Grande", 5, 5).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Discerning Taste", false, DISCERNING_TASTE)
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    s.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = s.build();
+    runner.cast(spell).commit();
+    let kept = if keep_big { big } else { small };
+    let mut offered = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::DigChoice { .. } => {
+                offered = true;
+                GameAction::SelectCards { cards: vec![kept] }
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    assert!(offered, "a escolha entre as quatro cartas foi oferecida");
+    let st = runner.state();
+    assert!(
+        st.players[0].hand.contains(&kept),
+        "a carta guardada foi para a mão"
+    );
+    let graveyard = st.players[0]
+        .graveyard
+        .iter()
+        .filter(|id| st.objects[*id].name != "Discerning Taste")
+        .count();
+    (life(&runner, P0), graveyard)
+}
+
+/// CR 701.20e + CR 608.2c: guardar a Pequena manda a Grande (5) ao cemitério
+/// junto com duas não criaturas; P0 ganha 5.
+#[test]
+fn discerning_taste_gains_the_greatest_power_milled_into_the_graveyard() {
+    assert_eq!(discerning_taste(false), (25, 3));
+}
+
+/// Controle: guardar a Grande deixa só a Pequena (2) entre as criaturas que
+/// foram para o cemitério; a carta da mão não conta.
+#[test]
+fn discerning_taste_ignores_the_card_kept_in_hand() {
+    assert_eq!(discerning_taste(true), (22, 3));
+}
