@@ -82828,6 +82828,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -88336,7 +88337,7 @@ fn counter_gate_rebind_reaches_roll_die_branches() {
 /// REJECTED the clause, and leaves the recorded fragment byte-identical.
 ///
 /// This is the fallback's own production entry: `parse_effect_chain` over a clause whose
-/// quantity operand ("the excess", Toralf's shape) every quantity authority refuses. The
+/// quantity operand ("the surplus") every quantity authority refuses. The
 /// name is the verdict (`unparsed_quantity`), never the clause's first word — `deal`
 /// reported only where the leftover text started.
 ///
@@ -88349,10 +88350,10 @@ fn counter_gate_rebind_reaches_roll_die_branches() {
 /// second.
 #[test]
 fn the_imperative_fallback_names_the_gap_by_verdict_and_keeps_the_fragment() {
-    const SENTENCE: &str = "Deal damage equal to the excess to any target.";
+    const SENTENCE: &str = "Deal damage equal to the surplus to any target.";
     // The clause splitter hands the fallback the sentence WITHOUT its terminator, so the
     // recorded fragment is the clause, measured — not the input sentence.
-    const CLAUSE: &str = "Deal damage equal to the excess to any target";
+    const CLAUSE: &str = "Deal damage equal to the surplus to any target";
     let def = super::parse_effect_chain(SENTENCE, AbilityKind::Spell);
 
     // Reach-guard: the clause really did reach the fallback. Without this a routing
@@ -88380,7 +88381,7 @@ fn the_imperative_fallback_names_the_gap_by_verdict_and_keeps_the_fragment() {
     assert!(
         matches!(
             diagnose_clause_gap(recorded.expect("recorded above")),
-            ClauseGap::Quantity { ref operand } if operand == "the excess"
+            ClauseGap::Quantity { ref operand } if operand == "the surplus"
         ),
         "and the phrase re-derives from that same fragment"
     );
@@ -123896,6 +123897,392 @@ fn emblem_carries_activated_abilities_and_replacements() {
     assert_eq!(replacements[0].event, ReplacementEvent::DamageDone);
 }
 
+/// CR 115.1a + CR 601.2c + CR 603.7a: "When target creature dies this turn, …" on
+/// an instant targets the creature as the spell is cast and creates the delayed
+/// trigger as it resolves; it is not a printed trigger of the card. The activated
+/// form (Adarkar Valkyrie) announces its target the same way (CR 602.2b).
+#[test]
+fn announced_target_delayed_death_trigger_targets_then_watches() {
+    fn assert_targets_then_watches(def: &AbilityDefinition, other_than_self: bool) {
+        let Effect::TargetOnly {
+            target: TargetFilter::Typed(filter),
+        } = def.effect.as_ref()
+        else {
+            panic!("the target is announced: {def:#?}");
+        };
+        assert_eq!(filter.type_filters, vec![TypeFilter::Creature], "{def:#?}");
+        assert_eq!(
+            filter.properties.contains(&FilterProp::Another),
+            other_than_self,
+            "{def:#?}"
+        );
+        let delayed = def.sub_ability.as_deref().expect("delayed trigger rides");
+        let Effect::CreateDelayedTrigger {
+            condition, effect, ..
+        } = delayed.effect.as_ref()
+        else {
+            panic!("the delayed trigger is created on resolution: {def:#?}");
+        };
+        assert!(
+            matches!(
+                condition,
+                DelayedTriggerCondition::WhenDies {
+                    filter: TargetFilter::ParentTarget,
+                    lifetime: DelayedTriggerLifetime::ThisTurn,
+                }
+            ),
+            "{condition:?}"
+        );
+        assert!(
+            matches!(
+                effect.effect.as_ref(),
+                Effect::ChangeZone {
+                    destination: Zone::Battlefield,
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+            ),
+            "{effect:#?}"
+        );
+    }
+
+    let reprieve = parse_oracle_text(
+        "When target creature dies this turn, return that card to the battlefield under its owner's control.",
+        "Graceful Reprieve",
+        &[],
+        &["Instant".into()],
+        &[],
+    );
+    assert!(reprieve.triggers.is_empty(), "{:#?}", reprieve.triggers);
+    assert_eq!(reprieve.abilities.len(), 1, "{:#?}", reprieve.abilities);
+    assert_targets_then_watches(&reprieve.abilities[0], false);
+
+    let valkyrie = parse_oracle_text(
+        "{T}: When target creature other than this creature dies this turn, return that card to the battlefield under your control.",
+        "Adarkar Valkyrie",
+        &[],
+        &["Creature".into()],
+        &["Angel".into()],
+    );
+    assert_eq!(valkyrie.abilities.len(), 1, "{:#?}", valkyrie.abilities);
+    assert_targets_then_watches(&valkyrie.abilities[0], true);
+}
+
+/// CR 702.174c: "Whenever you give a gift" is the gift trigger scoped to the
+/// controller; "a player gives a gift" opens it to every player.
+#[test]
+fn give_gift_trigger_scopes_its_player() {
+    use crate::types::triggers::TriggerMode;
+    for (text, scope) in [
+        (
+            "Whenever you give a gift, draw a card.",
+            TargetFilter::Controller,
+        ),
+        (
+            "Whenever a player gives a gift, draw a card.",
+            TargetFilter::Player,
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, "Jolly Gerbils", &[], &["Creature".into()], &[]);
+        assert_eq!(parsed.triggers.len(), 1, "{text}: {:#?}", parsed.triggers);
+        let trigger = &parsed.triggers[0];
+        assert_eq!(trigger.mode, TriggerMode::GiveGift, "{text}");
+        assert_eq!(trigger.valid_target, Some(scope), "{text}");
+        assert!(
+            matches!(
+                trigger.execute.as_deref().map(|def| def.effect.as_ref()),
+                Some(Effect::Draw { .. })
+            ),
+            "{text}: {trigger:#?}"
+        );
+    }
+}
+
+#[test]
+fn reveal_first_draw_line_is_a_static_and_one_drawn_trigger_per_sentence() {
+    use crate::types::ability::{Comparator, StaticCondition, TriggerCondition, TriggerConstraint};
+    use crate::types::statics::StaticMode;
+    use crate::types::triggers::TriggerMode;
+    // CR 701.20a + CR 121.1 + CR 603.2: each "Whenever you reveal <type> card
+    // this way" sentence is a trigger on the controller's first draw of the
+    // turn, scoped to the drawn card's type; "on each of your turns" gates both
+    // the reveal and the triggers to the controller's turn.
+    for (text, triggers, your_turns) in [
+        (
+            "Reveal the first card you draw each turn. Whenever you reveal a creature card this way, draw a card.",
+            1,
+            false,
+        ),
+        (
+            "Reveal the first card you draw each turn. Whenever you reveal a basic land card this way, draw a card.",
+            1,
+            false,
+        ),
+        (
+            "Reveal the first card you draw on each of your turns. Whenever you reveal a land card this way, draw a card. Whenever you reveal a nonland card this way, Keranos deals 3 damage to any target.",
+            2,
+            true,
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, "Keranos, God of Storms", &[], &["Enchantment".into()], &[]);
+        assert_eq!(parsed.statics.len(), 1, "{text}: {:#?}", parsed.statics);
+        assert_eq!(parsed.statics[0].mode, StaticMode::RevealFirstDraw, "{text}");
+        assert_eq!(
+            parsed.statics[0].condition,
+            your_turns.then_some(StaticCondition::DuringYourTurn),
+            "{text}"
+        );
+        assert_eq!(parsed.triggers.len(), triggers, "{text}: {:#?}", parsed.triggers);
+        for trigger in &parsed.triggers {
+            assert_eq!(trigger.mode, TriggerMode::Drawn, "{text}");
+            assert!(trigger.valid_card.is_some(), "{text}");
+            assert_eq!(
+                trigger.constraint,
+                Some(TriggerConstraint::NthDrawThisTurn {
+                    n: 1,
+                    comparator: Comparator::EQ
+                }),
+                "{text}"
+            );
+            assert_eq!(
+                trigger.condition.is_some(),
+                your_turns,
+                "{text}: {:?}",
+                trigger.condition
+            );
+            if your_turns {
+                assert!(matches!(
+                    trigger.condition,
+                    Some(TriggerCondition::DuringPlayersTurn { .. })
+                ));
+            }
+            assert!(trigger.execute.is_some(), "{text}");
+        }
+    }
+    // The optional "You may reveal" wording stays unclaimed.
+    let kefnet = parse_oracle_text(
+        "You may reveal the first card you draw each turn as you draw it. Whenever you reveal an instant or sorcery card this way, draw a card.",
+        "God-Eternal Kefnet",
+        &[],
+        &["Creature".into()],
+        &[],
+    );
+    assert!(kefnet
+        .statics
+        .iter()
+        .all(|s| s.mode != StaticMode::RevealFirstDraw));
+}
+
+#[test]
+fn pay_life_trigger_scopes_its_player_and_reads_that_many() {
+    use crate::types::triggers::TriggerMode;
+    // CR 119.4: "Whenever <player> pay(s) life" names the paying player; the
+    // body's "that many" is the life paid (event-context amount).
+    for (text, scope) in [
+        (
+            "Whenever you pay life, put that many blood counters on this enchantment.",
+            TargetFilter::Controller,
+        ),
+        (
+            "Whenever a player pays life, put that many blood counters on this enchantment.",
+            TargetFilter::Player,
+        ),
+        (
+            "Whenever an opponent pays life, put that many blood counters on this enchantment.",
+            TargetFilter::Opponent,
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, "Font of Agonies", &[], &["Enchantment".into()], &[]);
+        assert_eq!(parsed.triggers.len(), 1, "{text}: {:#?}", parsed.triggers);
+        let trigger = &parsed.triggers[0];
+        assert_eq!(trigger.mode, TriggerMode::PayLife, "{text}");
+        assert_eq!(trigger.valid_target, Some(scope), "{text}");
+        assert!(
+            matches!(
+                trigger.execute.as_deref().map(|def| def.effect.as_ref()),
+                Some(Effect::PutCounter {
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount
+                    },
+                    ..
+                })
+            ),
+            "{text}: {trigger:#?}"
+        );
+    }
+}
+
+#[test]
+fn excess_damage_trigger_reads_that_excess_damage_from_its_antecedent() {
+    use crate::types::triggers::TriggerMode;
+    // CR 120.10 + CR 608.2c: on an excess-damage trigger, "that excess damage"
+    // names the triggering event's excess (`AntecedentExcessDamage`), not 0.
+    let parsed = parse_oracle_text(
+        "Whenever a creature an opponent controls is dealt excess noncombat damage, amass Orcs X, where X is that excess damage.",
+        "Fall of Cair Andros",
+        &[],
+        &["Enchantment".into()],
+        &[],
+    );
+    assert_eq!(parsed.triggers.len(), 1, "{:#?}", parsed.triggers);
+    let trigger = &parsed.triggers[0];
+    assert_eq!(trigger.mode, TriggerMode::ExcessDamageAll);
+    let execute = trigger.execute.as_deref().expect("body");
+    assert!(
+        !matches!(execute.effect.as_ref(), Effect::Unimplemented { .. }),
+        "{execute:#?}"
+    );
+    assert!(
+        format!("{execute:?}").contains("AntecedentExcessDamage"),
+        "{execute:#?}"
+    );
+}
+
+#[test]
+fn surveil_look_additional_static_reads_its_count() {
+    // CR 701.25b: Enhanced Surveillance.
+    let parsed = parse_oracle_text(
+        "You may look at an additional two cards each time you surveil.",
+        "Enhanced Surveillance",
+        &[],
+        &["Enchantment".into()],
+        &[],
+    );
+    assert_eq!(parsed.statics.len(), 1, "{parsed:#?}");
+    assert_eq!(
+        parsed.statics[0].mode,
+        crate::types::statics::StaticMode::SurveilLookAdditional { count: 2 }
+    );
+}
+
+#[test]
+fn excess_damage_trigger_deals_the_excess_to_any_target_other_than_that_permanent() {
+    use crate::types::triggers::TriggerMode;
+    // CR 120.10 + CR 115.4 + CR 109.1: Toralf, God of Fury — the amount is the
+    // triggering event's excess and "any target other than that permanent"
+    // excludes the damaged permanent (`EventTarget`) from the permanent leg.
+    let parsed = parse_oracle_text(
+        "Trample\nWhenever a creature or planeswalker an opponent controls is dealt excess noncombat damage, Toralf deals damage equal to the excess to any target other than that permanent.",
+        "Toralf, God of Fury",
+        &["Trample".into()],
+        &["Creature".into()],
+        &["God".into()],
+    );
+    assert_eq!(parsed.triggers.len(), 1, "{:#?}", parsed.triggers);
+    let trigger = &parsed.triggers[0];
+    assert_eq!(trigger.mode, TriggerMode::ExcessDamageAll);
+    let execute = trigger.execute.as_deref().expect("body");
+    let Effect::DealDamage { amount, target, .. } = execute.effect.as_ref() else {
+        panic!("Toralf deals damage: {execute:#?}");
+    };
+    assert_eq!(
+        amount,
+        &QuantityExpr::Ref {
+            qty: QuantityRef::AntecedentExcessDamage
+        }
+    );
+    assert_eq!(
+        target,
+        &TargetFilter::Or {
+            filters: vec![
+                TargetFilter::Player,
+                TargetFilter::Typed(TypedFilter::any_target_permanent().properties(vec![
+                    FilterProp::DistinctFrom {
+                        reference: Box::new(TargetFilter::EventTarget),
+                    }
+                ])),
+            ],
+        }
+    );
+}
+
+#[test]
+fn other_than_that_rider_excludes_the_antecedent_from_object_legs_only() {
+    // CR 115.1 + CR 109.1: the shared distinctness rider attaches to typed legs
+    // and to "any target"'s permanent leg; player legs are untouched, and a
+    // phrase with no object leg declines.
+    let mut ctx = ParseContext::default();
+    ctx.object_pronoun_ref = Some(TargetFilter::EventTarget);
+    let distinct = || FilterProp::DistinctFrom {
+        reference: Box::new(TargetFilter::EventTarget),
+    };
+    let (target, rest) = super::apply_other_than_that_object_suffix(
+        TargetFilter::Typed(TypedFilter::creature()),
+        " other than that creature.",
+        &ctx,
+    );
+    assert_eq!(
+        (target, rest),
+        (
+            TargetFilter::Typed(TypedFilter::creature().properties(vec![distinct()])),
+            "."
+        )
+    );
+    let player_or_creature = TargetFilter::Or {
+        filters: vec![
+            TargetFilter::Player,
+            TargetFilter::Typed(TypedFilter::creature()),
+        ],
+    };
+    let (target, rest) = super::apply_other_than_that_object_suffix(
+        player_or_creature,
+        " other than that permanent",
+        &ctx,
+    );
+    assert_eq!(
+        (target, rest),
+        (
+            TargetFilter::Or {
+                filters: vec![
+                    TargetFilter::Player,
+                    TargetFilter::Typed(TypedFilter::creature().properties(vec![distinct()])),
+                ],
+            },
+            ""
+        )
+    );
+    // Control: a player-only phrase has nothing to exclude, so the rider stays.
+    let (target, rest) = super::apply_other_than_that_object_suffix(
+        TargetFilter::Player,
+        " other than that permanent",
+        &ctx,
+    );
+    assert_eq!(
+        (target, rest),
+        (TargetFilter::Player, " other than that permanent")
+    );
+}
+
+#[test]
+fn nth_resolution_reflexive_head_guards_a_when_you_do_trigger() {
+    // CR 603.12 + CR 608.2c: Gimli, Mournful Avenger — "When this ability
+    // resolves for the third time this turn, …" is a reflexive trigger guarded
+    // by the resolution tally.
+    let parsed = parse_oracle_text(
+        "Whenever another creature you control dies, put a +1/+1 counter on Gimli. When this ability resolves for the third time this turn, Gimli fights up to one target creature you don't control.",
+        "Gimli, Mournful Avenger",
+        &[],
+        &["Creature".into()],
+        &["Dwarf".into(), "Warrior".into()],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("body");
+    let sub = execute.sub_ability.as_deref().expect("the reflexive fight");
+    assert!(
+        matches!(sub.effect.as_ref(), Effect::Fight { .. }),
+        "{sub:#?}"
+    );
+    assert_eq!(
+        sub.condition,
+        Some(AbilityCondition::when_you_do_with_guard(
+            AbilityCondition::AbilityUseCountThisTurn {
+                tally: crate::types::ability::AbilityUseTally::Resolved,
+                comparator: Comparator::EQ,
+                n: 3,
+            }
+        ))
+    );
+}
+
 /// CR 608.2c + CR 608.2f: "deals N damage to that player and each <objects>
 /// that player controls", after an earlier instruction declared the player, is
 /// ONE `DamageAll` whose player audience and object population share the
@@ -123987,6 +124374,203 @@ fn keeper_dispose_random_pick_destroys_the_rest() {
     );
 }
 
+#[test]
+fn activation_trigger_that_targets_reads_the_ability_targets_at_the_event() {
+    // CR 115.9b + CR 602.2: Ertha Jo, Frontier Mentor.
+    use crate::types::ability::{TargetFilter, TriggerCondition};
+    let parsed = parse_oracle_text(
+        "Whenever you activate an ability that targets a creature or player, copy that ability. You may choose new targets for the copy.",
+        "Ertha Jo, Frontier Mentor",
+        &[],
+        &["Creature".into()],
+        &[],
+    );
+    assert_eq!(parsed.triggers.len(), 1, "{parsed:#?}");
+    let trigger = &parsed.triggers[0];
+    assert_eq!(
+        trigger.mode,
+        crate::types::triggers::TriggerMode::AbilityActivated
+    );
+    let Some(TriggerCondition::EventTime { condition }) = &trigger.condition else {
+        panic!("expected an event-time condition: {:?}", trigger.condition);
+    };
+    let TriggerCondition::TriggeringSpellTargetsFilter { filter } = condition.as_ref() else {
+        panic!("expected a targets filter: {condition:?}");
+    };
+    let TargetFilter::Or { filters } = filter else {
+        panic!("expected creature or player: {filter:?}");
+    };
+    assert!(filters.contains(&TargetFilter::Player), "{filters:?}");
+    assert!(matches!(
+        trigger.execute.as_deref().map(|e| &*e.effect),
+        Some(crate::types::ability::Effect::CopySpell { .. })
+    ));
+}
+
+#[test]
+fn repeat_process_for_substitutions_reads_card_types_and_mana_values() {
+    // CR 608.2c: Firemind's Foresight / Invoke Despair / Equipoise lists.
+    use super::sequence::{try_parse_repeat_process_for_substitutions, ProcessSubstitution};
+    use crate::types::card_type::CoreType;
+    assert_eq!(
+        try_parse_repeat_process_for_substitutions(
+            "Then repeat this process for instant cards with mana values 2 and 1."
+        ),
+        Some(vec![
+            ProcessSubstitution::ManaValue(2),
+            ProcessSubstitution::ManaValue(1)
+        ])
+    );
+    assert_eq!(
+        try_parse_repeat_process_for_substitutions(
+            "Then repeat this process for an enchantment and a planeswalker."
+        ),
+        Some(vec![
+            ProcessSubstitution::CardType(CoreType::Enchantment),
+            ProcessSubstitution::CardType(CoreType::Planeswalker)
+        ])
+    );
+    assert_eq!(
+        try_parse_repeat_process_for_substitutions(
+            "Repeat this process for artifacts and creatures."
+        ),
+        Some(vec![
+            ProcessSubstitution::CardType(CoreType::Artifact),
+            ProcessSubstitution::CardType(CoreType::Creature)
+        ])
+    );
+    // A keyword list or a count is another directive.
+    assert_eq!(
+        try_parse_repeat_process_for_substitutions("Repeat this process for flying and reach."),
+        None
+    );
+    assert_eq!(
+        try_parse_repeat_process_for_substitutions("Repeat this process once."),
+        None
+    );
+}
+
+#[test]
+fn repeat_process_for_mana_values_re_emits_the_search_per_value() {
+    // CR 608.2c: Firemind's Foresight.
+    let def = parse_effect_chain(
+        "Search your library for an instant card with mana value 3, reveal it, and put it into your hand. Then repeat this process for instant cards with mana values 2 and 1. Then shuffle.",
+        AbilityKind::Spell,
+    );
+    let mut searched = Vec::new();
+    let mut node = Some(&def);
+    let mut last = None;
+    while let Some(current) = node {
+        if let Effect::SearchLibrary {
+            filter: TargetFilter::Typed(typed),
+            ..
+        } = current.effect.as_ref()
+        {
+            searched.extend(typed.properties.iter().filter_map(|prop| match prop {
+                FilterProp::Cmc {
+                    comparator: Comparator::EQ,
+                    value: QuantityExpr::Fixed { value },
+                } => Some(*value),
+                _ => None,
+            }));
+        }
+        assert!(
+            !matches!(current.effect.as_ref(), Effect::Unimplemented { .. }),
+            "{def:#?}"
+        );
+        last = Some(current.effect.as_ref());
+        node = current.sub_ability.as_deref();
+    }
+    assert_eq!(searched, vec![3, 2, 1], "{def:#?}");
+    assert!(matches!(last, Some(Effect::Shuffle { .. })), "{def:#?}");
+}
+
+#[test]
+fn delayed_death_of_a_creature_dealt_damage_by_that_creature_binds_the_target() {
+    // CR 603.7c + CR 608.2k: Touch of Moonglove.
+    let def = parse_effect_chain(
+        "Target creature you control gets +1/+0 and gains deathtouch until end of turn. Whenever a creature dealt damage by that creature dies this turn, its controller loses 2 life.",
+        AbilityKind::Spell,
+    );
+    let delayed = def.sub_ability.as_deref().expect("delayed trigger clause");
+    let Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WheneverEvent { trigger, .. },
+        effect,
+        ..
+    } = &*delayed.effect
+    else {
+        panic!(
+            "expected a WheneverEvent delayed trigger, got {:?}",
+            delayed.effect
+        );
+    };
+    assert_eq!(trigger.mode, TriggerMode::ChangesZone);
+    assert_eq!(trigger.destination, Some(Zone::Graveyard));
+    assert_eq!(
+        trigger.condition,
+        Some(TriggerCondition::DealtDamageThisTurnBySource {
+            source: TargetFilter::ParentTarget
+        })
+    );
+    // "its controller" is the dying creature's controller, read per firing.
+    assert!(
+        matches!(
+            &*effect.effect,
+            Effect::LoseLife {
+                target: Some(TargetFilter::TriggeringSourceController),
+                ..
+            }
+        ),
+        "expected LoseLife for the dying creature's controller, got {:?}",
+        effect.effect
+    );
+}
+
+#[test]
+fn for_each_of_those_chosen_targets_copy_reads_as_one_copy_per_target() {
+    // CR 115.1a + CR 707.2: Hate Mirage — "those creatures" restates the
+    // chosen targets, so the copy body reads each chosen target.
+    let def = parse_effect_chain(
+        "Choose up to two target creatures you don't control. For each of those creatures, create a token that's a copy of that creature. Those tokens gain haste.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::TargetOnly { .. }),
+        "{def:#?}"
+    );
+    let copy = def.sub_ability.as_deref().expect("copy clause");
+    assert!(
+        matches!(
+            &*copy.effect,
+            Effect::CopyTokenOf {
+                target: TargetFilter::ParentTarget,
+                source_filter: None,
+                ..
+            }
+        ),
+        "{def:#?}"
+    );
+    assert!(copy.repeat_for.is_none(), "{def:#?}");
+}
+
+#[test]
+fn for_each_of_those_chosen_targets_keeps_a_non_copy_body_unclaimed() {
+    // A body the copy resolver does not iterate per target stays a gap
+    // (Winter's Chill), and so does a noun the target filter does not restate.
+    for text in [
+        "Choose two target attacking creatures. For each of those creatures, its controller may pay {1} or {2}.",
+        "Choose up to two target creatures you don't control. For each of those artifacts, create a token that's a copy of that artifact.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let body = def.sub_ability.as_deref().expect("second clause");
+        assert!(
+            !matches!(&*body.effect, Effect::CopyTokenOf { .. })
+                || body.repeat_for.is_some(),
+            "{text}: {def:#?}"
+        );
+    }
+}
+
 /// CR 608.2d + CR 611.2a: a causative "you may have ~ become …" behind a
 /// leading duration (Ebony Fly) is an optional animation with that duration,
 /// not an unparsed "have" clause; X reads the roll's result.
@@ -124032,4 +124616,41 @@ fn leading_duration_causative_you_may_become_is_optional_animation() {
         &["Artifact"],
     );
     assert!(!mandatory.abilities[0].optional);
+}
+
+/// CR 705.1 + CR 705.2 + CR 608.2c: "whose coin comes up {tails|heads}" after
+/// an "each player" / "each opponent" subject scopes the effect to the players
+/// whose flip of this resolution came up with that result (Goblin Assassin).
+#[test]
+fn strip_each_player_subject_coin_flip_result_clause() {
+    use crate::types::ability::{CoinFlipResult, PlayerRelation};
+    use crate::types::event_kinds::PlayerActionKind;
+
+    let (scope, result) = strip_each_player_subject(
+        "each player whose coin comes up tails sacrifices a creature of their choice",
+        false,
+    );
+    assert_eq!(result, "sacrifice a creature of their choice");
+    assert_eq!(
+        scope,
+        Some(PlayerFilter::PerformedActionThisWay {
+            relation: PlayerRelation::All,
+            action: PlayerActionKind::FlippedCoin {
+                result: CoinFlipResult::Lost,
+            },
+        })
+    );
+
+    let (scope, result) =
+        strip_each_player_subject("each opponent whose coin came up heads draws a card", false);
+    assert_eq!(result, "draw a card");
+    assert_eq!(
+        scope,
+        Some(PlayerFilter::PerformedActionThisWay {
+            relation: PlayerRelation::Opponent,
+            action: PlayerActionKind::FlippedCoin {
+                result: CoinFlipResult::Won,
+            },
+        })
+    );
 }

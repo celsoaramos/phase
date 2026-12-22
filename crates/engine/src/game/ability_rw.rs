@@ -2488,7 +2488,10 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         // above → true); classified with the newer event-live
         // TimesCostPaidThisResolution twin → false.
         | QuantityRef::EventContextSourceModesChosen
-        | QuantityRef::TimesCostPaidThisResolution => false,
+        | QuantityRef::TimesCostPaidThisResolution
+        // CR 120.10: newer than the frozen 12 — classified with the event-live
+        // twins above → false.
+        | QuantityRef::AntecedentExcessDamage => false,
     }
 }
 
@@ -2836,6 +2839,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -3192,6 +3196,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -4735,6 +4740,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -7775,6 +7781,8 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // TimesCostPaidThisResolution twin — event-live, NOT a frozen D5 carrier,
         // so no `legacy_batch_prompt` (that would be `legacy_ref()`).
         QuantityRef::EventContextSourceModesChosen => reads_event_live(),
+        // CR 120.10: reads the live triggering damage event, like the amount.
+        QuantityRef::AntecedentExcessDamage => reads_event_live(),
         // D5 carriers.
         QuantityRef::EventContextAmount
         | QuantityRef::EventContextSourceCostX

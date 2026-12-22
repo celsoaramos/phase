@@ -2676,6 +2676,11 @@ fn spell_cast_targets(
                 ability: Some(resolved),
                 ..
             } => Some(super::ability_utils::declared_targets_in_chain(resolved)),
+            // CR 115.9b + CR 602.2: an activated ability's committed targets
+            // (an activation trigger's "ability that targets …").
+            StackEntryKind::ActivatedAbility { ability, .. } => {
+                Some(super::ability_utils::declared_targets_in_chain(ability))
+            }
             _ => None,
         })
         .or_else(|| {

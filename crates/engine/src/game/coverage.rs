@@ -277,6 +277,8 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // scope (`opponents`, `all_players`, or `controller`). Runtime
             // visibility sync is in derived.rs::sync_continuous_hand_reveals().
             | StaticMode::RevealHand { .. }
+            | StaticMode::RevealFirstDraw
+            | StaticMode::SurveilLookAdditional { .. }
             // CR 614.1c + CR 122.1: EntersWithAdditionalCounters carries the
             // CounterType + fixed count. Runtime enforcement is in the
             // battlefield-entry counter hook in effects/change_zone.rs, which
@@ -1003,6 +1005,8 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 parts.push(match scope {
                     AttackDefenderMatch::DefendingSide => attacker.into(),
                     AttackDefenderMatch::DirectPlayer => format!("{attacker} directly"),
+                    // CR 506.3: the attack target is a battle.
+                    AttackDefenderMatch::Battle => format!("{attacker} a battle"),
                 });
             }
             FilterProp::Blocking => parts.push("blocking".into()),
@@ -1383,6 +1387,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             },
             FilterProp::BlockedThisTurn => parts.push("blocked this turn".into()),
             FilterProp::FoughtThisTurn => parts.push("fought this turn".into()),
+            FilterProp::ActivatedThisTurn => parts.push("activated this turn".into()),
             FilterProp::TurnedFaceUpThisTurn => parts.push("turned face up this turn".into()),
             FilterProp::AttackedOrBlockedThisTurn => {
                 parts.push("attacked or blocked this turn".into());
@@ -1983,7 +1988,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::SpecificObject { .. } => "bound object's colors".into(),
         },
         QuantityRef::KeywordMagnitude { keyword, scope } => {
-            format!("total {keyword:?} value of {scope:?}").into()
+            format!("total {keyword:?} value of {scope:?}")
         }
         QuantityRef::ObjectTypelineComponentCount { scope } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
@@ -2256,6 +2261,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             )
         }
         QuantityRef::EventContextAmount => "event amount".into(),
+        QuantityRef::AntecedentExcessDamage => "event excess damage".into(),
         QuantityRef::SpellsCast {
             scope,
             filter,
@@ -2485,12 +2491,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::ColorsInCommandersColorIdentity => {
             "# of colors in commander's color identity".into()
         }
-        QuantityRef::CommanderCastFromCommandZoneCount { commander: None } => {
-            "# of commander casts from command zone".into()
-        }
-        QuantityRef::CommanderCastFromCommandZoneCount { commander: Some(_) } => {
-            "# of times that commander was cast from command zone".into()
-        }
+        QuantityRef::CommanderCastFromCommandZoneCount {
+            commander: None, ..
+        } => "# of commander casts from command zone".into(),
+        QuantityRef::CommanderCastFromCommandZoneCount {
+            commander: Some(_), ..
+        } => "# of times that commander was cast from command zone".into(),
         QuantityRef::CommanderManaValue { .. } => "mana value of a commander".into(),
         QuantityRef::AttachmentsOnLeavingObject { kind, controller } => {
             let kind_s = match kind {
@@ -13029,6 +13035,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
@@ -13611,6 +13618,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             window: TurnWindow::LastTurn,
         } => ("LifeLostLastTurn", Handled),
         QuantityRef::EventContextAmount => ("EventContextAmount", Handled),
+        QuantityRef::AntecedentExcessDamage => ("AntecedentExcessDamage", Handled),
         QuantityRef::SpellsCast {
             window: TurnWindow::ThisTurn,
             ..
@@ -15318,6 +15326,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                 effective_lower.contains("play with")
                     && effective_lower.contains("hand")
                     && effective_lower.contains("revealed")
+            }
+            StaticMode::RevealFirstDraw => effective_lower.contains("reveal the first card"),
+            StaticMode::SurveilLookAdditional { .. } => {
+                effective_lower.contains("each time you surveil")
             }
             // CR 601.2f: ReduceCost / RaiseCost / MinimumCost coverage markers,
             // discriminated by the `mode` axis. Trinisphere's "would cost less than"
@@ -32670,25 +32682,33 @@ mod swallow_provenance_tests {
         }
     }
 
-    /// The production parser flags Cut Short's destroy line (line 1) under
-    /// `Duration_ThisTurn`, in a unit that also absorbs the Convoke line (line 0)
-    /// and whose display text is cut inside the Convoke reminder. The report must
-    /// name the destroy clause, not the supported Convoke keyword.
+    /// Cut Short's destroy line now reads whole ("target planeswalker that was
+    /// activated this turn or tapped creature"), so the production parser no
+    /// longer flags it. The refinement is checked against the warning older
+    /// exports carry: it flags line 1 under `Duration_ThisTurn`, in a unit that
+    /// also absorbs the Convoke line (line 0) and whose display text is cut
+    /// inside the Convoke reminder. The report must name the destroy clause, not
+    /// the supported Convoke keyword.
     #[test]
     fn cut_short_reports_the_destroy_clause_not_convoke() {
-        let face = parsed_face("Cut Short", "Instant", &["Instant"], CUT_SHORT);
-        let warning = face
-            .parse_warnings
-            .iter()
-            .find(|warning| {
-                matches!(
-                    warning,
-                    OracleDiagnostic::SwallowedClause { detector, .. }
-                        if detector == "Duration_ThisTurn"
-                )
-            })
-            .expect("the production parser flags Cut Short's destroy clause");
-        assert_eq!(warning.line_index(), 1, "the flagged item is on line 1");
+        let mut face = parsed_face("Cut Short", "Instant", &["Instant"], CUT_SHORT);
+        assert!(
+            !face.parse_warnings.iter().any(|warning| matches!(
+                warning,
+                OracleDiagnostic::SwallowedClause { detector, .. }
+                    if detector == "Duration_ThisTurn"
+            )),
+            "the destroy line parses whole: {:#?}",
+            face.parse_warnings
+        );
+        face.parse_warnings.push(OracleDiagnostic::SwallowedClause {
+            detector: "Duration_ThisTurn".to_string(),
+            description: "Convoke (Your creatures can help cast this spell. Each creature you tap while casting this spell pays for {1} or one mana of that creature's".to_string(),
+            line_index: 1,
+            unit_span: Some(OracleSourceSpan::exact(0, 1, 0, 225, 0)),
+            items: Vec::new(),
+            gap: None,
+        });
         let mut details = vec![swallow_gap("Duration_ThisTurn")];
         refine_swallow_text(&face, &mut details);
         assert_eq!(details[0].source_text.as_deref(), Some(DESTROY));

@@ -102,6 +102,13 @@ pub enum PlayerActionKind {
     /// face up — by the special action or by a resolving effect ("you turned a
     /// permanent face up this turn", Oblivious Bookworm).
     TurnFaceUp,
+    /// CR 705.1 + CR 705.2: A player flipped a coin, keyed by its result in the
+    /// engine's flip vocabulary (`Won` is the coin coming up heads, `Lost` tails),
+    /// so "each player whose coin comes up tails" reads the players whose flip of
+    /// this resolution came up tails (Goblin Assassin).
+    FlippedCoin {
+        result: super::ability::CoinFlipResult,
+    },
 }
 
 /// CR 701.30d: Result of a clash — whether the controller won, lost, or tied.

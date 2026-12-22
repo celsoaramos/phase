@@ -1244,9 +1244,9 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
 /// published. A different instruction in between ("then seek"), a cost-shaped
 /// discard under a sacrifice, or a delayed sacrifice leaves the gate reading
 /// the wrong cards, so the reflexive is not claimed. A draw in between keeps
-/// the earlier instruction's record (Summon: Kujata is claimed), so the
-/// discard-then-draw spells below now stop one step later: their reflexive
-/// chooses its own target while it reads "that card", which is not carried.
+/// the earlier instruction's record (Summon: Kujata is claimed), and the
+/// discard-then-draw spells below are claimed too: their reflexive chooses its
+/// own declared target, and "that card" is read only by the damage amount.
 #[test]
 fn reflexive_whose_event_is_not_the_preceding_instruction_fails_closed() {
     for (name, text) in [
@@ -1260,11 +1260,7 @@ fn reflexive_whose_event_is_not_the_preceding_instruction_fails_closed() {
         ),
     ] {
         let def = spell_ability(text, name);
-        assert_eq!(
-            unimplemented_name(&def).as_deref(),
-            Some("zone_change_reflexive_unbound_referent"),
-            "{name}: {def:?}"
-        );
+        assert_eq!(unimplemented_name(&def), None, "{name}: {def:?}");
     }
     for (name, text, types) in [
         (

@@ -5307,11 +5307,13 @@ fn parse_type_phrase_folding_unbound<'a>(
     }
 
     // "that share(s) a creature type" / "that has/have [keyword]" relative clause.
+    let mut relative_clause_consumed = false;
     if let Some((that_props, consumed)) = parse_that_clause_suffix(&lower[pos..], Some(ctx)) {
         let has_cast_origin = filter_props_include_cast_origin(&that_props);
         if !has_cast_origin || card_type == Some(TypeFilter::Card) {
             properties.extend(that_props);
             pos += consumed;
+            relative_clause_consumed = card_type.is_some() || subtype.is_some();
         }
     }
 
@@ -5717,21 +5719,31 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     }
 
+    // CR 205.3m + CR 608.2c: "that aren't / that isn't / not of the chosen
+    // type" excludes the creature type chosen for the source, in the plural
+    // (Patriarch's Bidding class) and the singular target form (Callous
+    // Oppressor: "target creature that isn't of the chosen type").
     let remaining = lower[pos..].trim_start();
     let remaining_offset = lower[pos..].len() - remaining.len();
-    for suffix in &[
-        "that aren't of the chosen type",
-        "that are not of the chosen type",
-        "not of the chosen type",
-    ] {
-        if tag::<_, _, OracleError<'_>>(*suffix)
-            .parse(remaining)
-            .is_ok()
-        {
-            exclude_chosen_type = true;
-            pos += remaining_offset + suffix.len();
-            break;
-        }
+    if let Ok((after, ())) = value(
+        (),
+        (
+            alt((
+                (
+                    tag::<_, _, OracleError<'_>>("that "),
+                    alt((tag("aren't"), tag("are not"), tag("isn't"), tag("is not"))),
+                    tag(" "),
+                )
+                    .map(|_| ()),
+                value((), tag("not ")),
+            )),
+            tag("of the chosen type"),
+        ),
+    )
+    .parse(remaining)
+    {
+        exclude_chosen_type = true;
+        pos += remaining_offset + (remaining.len() - after.len());
     }
 
     // CR 406.6 + CR 607.2a: "exiled with [source]" / "exiled this way" linkage
@@ -6211,6 +6223,43 @@ fn parse_type_phrase_folding_unbound<'a>(
     } else {
         filter
     };
+
+    // CR 110.5 + CR 115.1a: a status-led typed disjunct after a typed left one
+    // that closed on a relative clause is a second object class — "target
+    // planeswalker that was activated this turn or tapped creature" (Cut Short).
+    // The separator loop above runs before the relative clause is consumed, so it
+    // never sees this "or"; without this the tapped-creature leg was dropped
+    // silently. The gate is the same one the separator loop uses for "target
+    // artifact or tapped creature" (Radiant Strike): a combat/permanent status
+    // word immediately followed by a type word.
+    if relative_clause_consumed {
+        let rest_lower = lower[pos..].trim_start();
+        if let Ok((after_or, _)) = tag::<_, _, OracleError<'_>>("or ").parse(rest_lower) {
+            let right_is_status_led_type =
+                parse_combat_status_prefix(after_or).is_some_and(|(_, consumed)| {
+                    starts_with_type_word(after_or[consumed..].trim_start())
+                });
+            if right_is_status_led_type {
+                if let Some(original_rest) = pair.original_remainder(after_or) {
+                    let right_text = &text[text.len() - original_rest.len()..];
+                    let (right, final_rest) = parse_type_phrase_folding_with_referent(
+                        right_text,
+                        ctx,
+                        referent,
+                        provenance_time,
+                    );
+                    if matches!(right, TargetFilter::Typed(_)) {
+                        return (
+                            TargetFilter::Or {
+                                filters: vec![filter, right],
+                            },
+                            final_rest,
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     match pair.original_remainder(&lower[pos..]) {
         Some(rest) => (filter, &text[text.len() - rest.len()..]),
@@ -7339,6 +7388,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -12988,6 +13038,9 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         ("blocked this turn", FilterProp::BlockedThisTurn),
         // CR 701.14a: "that fought this turn" (Boxing Ring).
         ("fought this turn", FilterProp::FoughtThisTurn),
+        // CR 602.2: "that was activated this turn" — one of the permanent's
+        // activated abilities was activated this turn (Cut Short).
+        ("was activated this turn", FilterProp::ActivatedThisTurn),
         // CR 116.2b + CR 708.8: "that was turned face up this turn" (Kaust).
         (
             "was turned face up this turn",
@@ -16378,6 +16431,39 @@ mod tests {
     /// card" is a battlefield∪exile target pool. The permanent leg must carry an
     /// explicit `InZone{Battlefield}` (so `extract_explicit_zones` unions both
     /// zones) and the card leg must encode the suspended-card definition.
+    /// CR 602.2 + CR 115.1a + CR 110.5: a typed leg that closes on a relative
+    /// clause ("planeswalker that was activated this turn") still takes a
+    /// status-led typed second leg ("or tapped creature" — Cut Short), and the
+    /// same leg with another relative clause keeps both classes too.
+    #[test]
+    fn parse_target_relative_clause_leg_or_status_led_leg() {
+        for (text, first_prop) in [
+            (
+                "target planeswalker that was activated this turn or tapped creature",
+                FilterProp::ActivatedThisTurn,
+            ),
+            (
+                "target creature that attacked this turn or tapped artifact",
+                FilterProp::AttackedThisTurn { defender: None },
+            ),
+        ] {
+            let (filter, rest) = parse_target(text);
+            assert_eq!(rest, "", "{text:?} must be fully consumed");
+            let TargetFilter::Or { filters } = filter else {
+                panic!("expected Or for {text:?}, got {filter:?}");
+            };
+            assert_eq!(filters.len(), 2, "{text:?}");
+            let TargetFilter::Typed(left) = &filters[0] else {
+                panic!("typed left leg for {text:?}");
+            };
+            assert_eq!(left.properties, vec![first_prop], "{text:?}");
+            let TargetFilter::Typed(right) = &filters[1] else {
+                panic!("typed right leg for {text:?}");
+            };
+            assert_eq!(right.properties, vec![FilterProp::Tapped], "{text:?}");
+        }
+    }
+
     #[test]
     fn parse_target_permanent_or_suspended_card() {
         let (filter, rest) = parse_target("target permanent or suspended card");
@@ -20604,6 +20690,34 @@ mod tests {
                     .properties(vec![FilterProp::IsChosenCreatureType])
             )
         );
+    }
+
+    /// CR 205.3m: the singular relative form "that isn't of the chosen type"
+    /// excludes the chosen creature type exactly as the plural does.
+    #[test]
+    fn target_creature_that_isnt_of_the_chosen_type() {
+        for text in [
+            "target creature that isn't of the chosen type",
+            "target creature that is not of the chosen type",
+            "target creature that aren't of the chosen type",
+        ] {
+            let (f, rest) = parse_target(text);
+            assert!(rest.trim().is_empty(), "{text}: leftover {rest:?}");
+            let TargetFilter::And { filters } = f else {
+                panic!("{text}: expected And, got {f:?}");
+            };
+            assert!(
+                filters.iter().any(|f| matches!(
+                    f,
+                    TargetFilter::Not { filter } if matches!(
+                        filter.as_ref(),
+                        TargetFilter::Typed(tf)
+                            if tf.properties == vec![FilterProp::IsChosenCreatureType]
+                    )
+                )),
+                "{text}: missing chosen-type exclusion in {filters:?}"
+            );
+        }
     }
 
     #[test]

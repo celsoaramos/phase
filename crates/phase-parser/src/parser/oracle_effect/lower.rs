@@ -75,10 +75,11 @@ use crate::types::zones::{EtbTapState, Zone};
 // These are private to oracle_effect but accessible here as a descendant module.
 use super::subject;
 use super::{
-    declared_player_controller_ref, each_target_filter_mut, has_typed_target,
-    is_broadcast_population_filter, parse_effect_clause, parse_event_context_ref_with_ctx,
-    parse_for_each_object_copy_parts, refine_damage_target_remainder, replace_player_anaphor,
-    scan_contains_phrase, target_filter_controller_ref, ParsedEffectClause,
+    apply_other_than_that_object_suffix, declared_player_controller_ref, each_target_filter_mut,
+    has_typed_target, is_broadcast_population_filter, parse_effect_clause,
+    parse_event_context_ref_with_ctx, parse_for_each_object_copy_parts,
+    refine_damage_target_remainder, replace_player_anaphor, scan_contains_phrase,
+    target_filter_controller_ref, ParsedEffectClause,
 };
 use crate::types::ability::filter_contains_filter_prop;
 use crate::types::ability::generic_effect_population_filter;
@@ -3945,10 +3946,10 @@ fn fold_rider_into_delayed_return(def: &mut AbilityDefinition) -> bool {
 /// ("...this creature deals damage equal to that card's power to target
 /// player or planeswalker") and Narset of the Ancient Way's -2 ("...Narset
 /// deals damage equal to that card's mana value to target creature or
-/// planeswalker") both parse to `DealDamage { target: ParentTarget, .. }`
-/// under the very same `ZoneChangedThisWay { destination: None, .. }` gate as
-/// Silvan Reveler's `ChangeZone` — confirmed against `parse_effect_chain`'s
-/// output before this pass runs. A blanket `each_target_filter_mut` walk over
+/// planeswalker") sit under the very same `ZoneChangedThisWay { destination:
+/// None, .. }` gate as Silvan Reveler's `ChangeZone`, with a `DealDamage`
+/// recipient of their own (now kept as the declared filter by
+/// `this_way_demonstrative_amount_keeps_declared_recipient`). A blanket `each_target_filter_mut` walk over
 /// `sub.effect` cannot distinguish "the bare moved-object pronoun" from "this
 /// effect's own freshly-chosen target that merely happens to reuse the
 /// `ParentTarget` sentinel", and previously rewrote both, redirecting
@@ -8471,6 +8472,15 @@ fn strip_each_player_subject_with_discard_antecedent(
         return (Some(action_scope), deconjugated);
     }
 
+    // CR 705.1 + CR 705.2 + CR 608.2c: "each player whose coin comes up tails
+    // <verb>s …" (Goblin Assassin) restricts the set to the players whose flip
+    // of this resolution came up with that result. Dropping the clause would
+    // apply the effect to every player of the scope.
+    if let Some((flip_scope, after_clause)) = strip_coin_flip_result_clause(&scope, rest) {
+        let deconjugated = subject::deconjugate_verb(&after_clause);
+        return (Some(flip_scope), deconjugated);
+    }
+
     // CR 508.6 + CR 104.3e: A "[source] attacked this turn" relative clause after
     // "each player" / "each opponent" restricts the affected set to the players
     // the ability source creature attacked this turn — Angel of Destiny: "each
@@ -9503,6 +9513,51 @@ fn strip_chosen_number_clause(base: &PlayerFilter, rest: &str) -> Option<(Player
 /// Meddler ("each player who drew a card this way gains 1 life") is the
 /// subject-scope sibling of Cut a Deal's quantity-path "for each opponent who
 /// drew a card this way".
+/// CR 705.1 + CR 705.2: "whose coin comes up {tails|heads} " after an "each
+/// player" / "each opponent" subject → the players of that relation whose flip
+/// of this resolution came up with that result, read from the per-resolution
+/// action ledger (`PlayerActionKind::FlippedCoin`). In the engine's flip
+/// vocabulary heads is `Won` and tails is `Lost`.
+#[inline(never)]
+fn strip_coin_flip_result_clause(
+    base: &PlayerFilter,
+    rest: &str,
+) -> Option<(PlayerFilter, String)> {
+    use crate::types::ability::{CoinFlipResult, PlayerRelation};
+    use crate::types::event_kinds::PlayerActionKind;
+    let relation = match base {
+        PlayerFilter::Opponent => PlayerRelation::Opponent,
+        PlayerFilter::All => PlayerRelation::All,
+        _ => return None,
+    };
+    let lower = rest.to_lowercase();
+    let (result, after) = nom_on_lower(rest, &lower, |i| {
+        preceded(
+            (
+                tag("whose "),
+                alt((tag("coins "), tag("coin "))),
+                alt((tag("comes "), tag("come "), tag("came "))),
+                tag("up "),
+            ),
+            terminated(
+                alt((
+                    value(CoinFlipResult::Lost, tag("tails")),
+                    value(CoinFlipResult::Won, tag("heads")),
+                )),
+                tag(" "),
+            ),
+        )
+        .parse(i)
+    })?;
+    Some((
+        PlayerFilter::PerformedActionThisWay {
+            relation,
+            action: PlayerActionKind::FlippedCoin { result },
+        },
+        after.to_string(),
+    ))
+}
+
 fn strip_performed_action_this_way_clause(
     base: &PlayerFilter,
     rest: &str,
@@ -14403,6 +14458,9 @@ pub(super) fn try_parse_damage_with_remainder<'a>(
     }
     let (target, rem) = parse_target_with_ctx(after_to, ctx);
     let (target, rem) = refine_damage_target_remainder(target, rem);
+    // CR 115.1 + CR 109.1: "any target other than that permanent" (Toralf, God
+    // of Fury) excludes the clause's object antecedent from the recipient.
+    let (target, rem) = apply_other_than_that_object_suffix(target, rem, ctx);
     let rem = trim_dangling_target_word(rem);
     Some((
         Effect::DealDamage {
@@ -17577,10 +17635,9 @@ fn apply_where_x_to_filter_prop(
 /// CR 120.10: the BARE demonstrative "that excess damage" — no subject, no
 /// "dealt this way" tail to anchor it.
 ///
-/// The shared quantity grammar deliberately declines this phrase, because out of
-/// context its antecedent is ambiguous and the two readings resolve from DIFFERENT
-/// state (see [`rebind_context_dependent_where_x`]). Only the def-level licence can
-/// bind it, so it is recognised here rather than in the leaf combinators.
+/// Under the def-level licence (see [`rebind_context_dependent_where_x`]) it is
+/// normalized onto the explicit resolution-local phrase; without it, the shared
+/// grammar's `QuantityRef::AntecedentExcessDamage` reading applies.
 fn parse_bare_excess_demonstrative(input: &str) -> OracleResult<'_, ()> {
     all_consuming(value((), (tag("that "), tag("excess damage")))).parse(input)
 }
@@ -17604,8 +17661,10 @@ fn parse_bare_excess_demonstrative(input: &str) -> OracleResult<'_, ()> {
 ///     antecedent is the TRIGGERING EVENT. The triggered ability resolves as its own
 ///     top-level chain and the depth-0 prelude has already CLEARED
 ///     `last_effect_excess_amount`, so the resolution-local read would silently
-///     amass 0 while rendering as supported. It carries no such condition, so it is
-///     not licensed, and CR 107.3c keeps it an honest gap.
+///     amass 0. It carries no such condition, so it is not licensed here; the tail
+///     falls through to the shared grammar, which binds the bare demonstrative to
+///     `QuantityRef::AntecedentExcessDamage` (resolution excess first, else the
+///     triggering damage event's — CR 603.7c).
 ///
 /// The disambiguator therefore lives exactly one layer above the leaf — on the def,
 /// next to the effect — which is why this runs here and not in `oracle_nom`.

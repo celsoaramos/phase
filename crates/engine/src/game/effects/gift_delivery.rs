@@ -46,6 +46,11 @@ pub fn resolve(
     if !promised {
         return Ok(());
     }
+    // CR 702.174c: the gift is given as this gift-promised spell or gift trigger
+    // resolves, whether or not its recipient is still in the game.
+    events.push(GameEvent::GiftGiven {
+        player_id: ability.controller,
+    });
 
     // CR 702.174a/e: Deliver to the opponent chosen when the gift cost was paid.
     // Prefer the cast-time SpellContext latch, then the finalize stamp on the
@@ -310,6 +315,10 @@ mod tests {
         assert_eq!(
             events,
             vec![
+                // CR 702.174c: the controller gave the gift.
+                GameEvent::GiftGiven {
+                    player_id: PlayerId(0),
+                },
                 GameEvent::ExtraTurnCreated {
                     player_id: PlayerId(1),
                     anchor: state.active_player,
@@ -322,7 +331,7 @@ mod tests {
             ]
         );
         let turn = &state.extra_turns[0];
-        let GameEvent::ExtraTurnCreated { player_id, anchor } = &events[0] else {
+        let GameEvent::ExtraTurnCreated { player_id, anchor } = &events[1] else {
             unreachable!();
         };
         assert_eq!((*player_id, *anchor), (turn.player, turn.anchor));

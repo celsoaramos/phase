@@ -455,8 +455,16 @@ fn parse_opponent_separates_sentence(input: &str) -> Option<(&str, VoterScope)> 
 fn parse_pile_disposition_sentence(input: &str) -> Option<(Zone, Option<Zone>)> {
     // CR 700.3 + card text: the pile the controller selects is put into their
     // chosen zone (hand), the unchosen pile into the other named zone.
-    let res: nom::IResult<&str, (), OracleError<'_>> =
-        value((), tag_no_case("put one pile into your ")).parse(input);
+    // "Put that pile …" names the pile just chosen ("An opponent chooses one of
+    // those piles. Put that pile into your hand …" — Split the Spoils).
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        alt((
+            tag_no_case("put one pile into your "),
+            tag_no_case("put that pile into your "),
+        )),
+    )
+    .parse(input);
     let (rest, ()) = res.ok()?;
     let (rest, chosen_zone) = parse_zone_name(rest)?;
     // Consume the independently varying unchosen-pile reference and prefix.
@@ -551,6 +559,9 @@ pub(crate) fn try_parse_mid_chain_opponent_separates(
     text: &str,
     kind: AbilityKind,
 ) -> Option<AbilityDefinition> {
+    if let Some(def) = try_parse_controller_separates_exiled(text, kind) {
+        return Some(def);
+    }
     // Sentence 1: "An opponent separates those cards into two piles."
     let (rest, partition_subject) = parse_opponent_separates_sentence(text)?;
     // Sentence 2: pile disposition — must parse the Boneyard Parley shape
@@ -599,6 +610,73 @@ pub(crate) fn try_parse_mid_chain_opponent_separates(
         ));
     }
     None
+}
+
+/// CR 700.3 + CR 608.2c: does this chain chunk open the controller-partition
+/// pile block ("separate them into two piles")? Used by the chunk dispatcher to
+/// hand the block to [`try_parse_mid_chain_opponent_separates`].
+pub(crate) fn is_controller_separates_head(lower: &str) -> bool {
+    parse_controller_separates_sentence(lower).is_some()
+}
+
+/// CR 700.3: "separate them into two piles." / "separate those cards into two
+/// piles." — the controller is the partitioner. Returns the remainder.
+fn parse_controller_separates_sentence(input: &str) -> Option<&str> {
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            tag_no_case("separate "),
+            alt((tag_no_case("them"), tag_no_case("those cards"))),
+            tag_no_case(" into two piles"),
+        ),
+    )
+    .parse(input);
+    let (rest, ()) = res.ok()?;
+    Some(rest.trim_start_matches('.').trim_start())
+}
+
+/// CR 700.3 + CR 608.2c + CR 608.2d: the controller separates the cards this
+/// chain exiled and an opponent chooses a pile — "separate them into two piles.
+/// An opponent chooses one of those piles. Put that pile into your hand and the
+/// other into your graveyard." (Split the Spoils). The chooser is an opponent of
+/// the partitioning controller, picked by the controller in multiplayer
+/// (`PlayerScope::Opponent` in the chooser position).
+fn try_parse_controller_separates_exiled(
+    text: &str,
+    kind: AbilityKind,
+) -> Option<AbilityDefinition> {
+    let rest = parse_controller_separates_sentence(text)?;
+    // Chain chunks may arrive with or without their sentence period.
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            tag_no_case("an opponent chooses one of those piles"),
+            opt(tag(".")),
+            nom::character::complete::multispace0,
+        ),
+    )
+    .parse(rest);
+    let (rest, ()) = res.ok()?;
+    let (chosen_zone, unchosen_zone) = parse_pile_disposition_sentence(rest.trim_start())?;
+    Some(AbilityDefinition::new(
+        kind,
+        Effect::SeparateIntoPiles {
+            partition_subject: VoterScope::Controller,
+            object_filter: TargetFilter::Any,
+            chooser: PlayerScope::Opponent {
+                aggregate: AggregateFunction::Max,
+            },
+            chosen_pile_effect: Box::new(AbilityDefinition::new(
+                kind,
+                make_change_zone_effect(chosen_zone),
+            )),
+            pile_source: PileSource::ExiledThisWay,
+            unchosen_pile_effect: Some(Box::new(AbilityDefinition::new(
+                kind,
+                make_unchosen_pile_effect(unchosen_zone),
+            ))),
+        },
+    ))
 }
 
 /// CR 700.3 + CR 608.2c: Parse the Boneyard Parley disposition:
@@ -863,6 +941,58 @@ mod tests {
     /// CR 700.3 + CR 608.2c: Boneyard Parley mid-chain shape parses to
     /// `SeparateIntoPiles` with `ExiledThisWay` source, battlefield chosen
     /// destination (under your control), and graveyard unchosen destination.
+    /// CR 700.3 + CR 608.2d: the controller separates the exiled cards and an
+    /// opponent chooses a pile (Split the Spoils).
+    #[test]
+    fn parses_controller_separates_exiled_opponent_chooses() {
+        let text = "Exile up to five target permanent cards from your graveyard and \
+                    separate them into two piles. An opponent chooses one of those piles. \
+                    Put that pile into your hand and the other into your graveyard.";
+        let def = crate::parser::oracle_effect::parse_effect_chain(text, AbilityKind::Spell);
+        let pile = def
+            .sub_ability
+            .as_ref()
+            .expect("pile clause follows the exile");
+        assert!(
+            pile.sub_ability.is_none(),
+            "the pile block is one clause: {pile:?}"
+        );
+        let Effect::SeparateIntoPiles {
+            partition_subject,
+            chooser,
+            chosen_pile_effect,
+            pile_source,
+            unchosen_pile_effect,
+            ..
+        } = &*pile.effect
+        else {
+            panic!("expected SeparateIntoPiles, got {:?}", pile.effect);
+        };
+        assert_eq!(*partition_subject, VoterScope::Controller);
+        assert!(matches!(chooser, PlayerScope::Opponent { .. }));
+        assert_eq!(*pile_source, PileSource::ExiledThisWay);
+        assert!(matches!(
+            &*chosen_pile_effect.effect,
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &*unchosen_pile_effect.as_ref().unwrap().effect,
+            Effect::ChangeZone {
+                destination: Zone::Graveyard,
+                ..
+            }
+        ));
+        assert!(is_controller_separates_head(
+            "separate those cards into two piles."
+        ));
+        assert!(!is_controller_separates_head(
+            "an opponent separates them into two piles."
+        ));
+    }
+
     #[test]
     fn parses_boneyard_parley_mid_chain() {
         let text = "An opponent separates those cards into two piles. \

@@ -183,8 +183,8 @@ pub fn resolve(
             // via the `actor` field on the WaitingFor below (invariant:
             // `actor != player` except on the controller's own labeling step).
             VoterScope::ControllerLabels => true,
-            // A pile-separation scope, never a voter set: no one votes.
-            VoterScope::TargetPlayerByController => false,
+            // Pile-separation scopes, never a voter set: no one votes.
+            VoterScope::TargetPlayerByController | VoterScope::Controller => false,
         })
         .collect();
     if voters_in_order.is_empty() {
@@ -226,7 +226,8 @@ pub fn resolve(
         VoterScope::AllPlayers
         | VoterScope::EachOpponent
         | VoterScope::AnOpponent
-        | VoterScope::TargetPlayerByController => VoteActor::SubjectActs,
+        | VoterScope::TargetPlayerByController
+        | VoterScope::Controller => VoteActor::SubjectActs,
     };
 
     state.waiting_for = WaitingFor::VoteChoice {

@@ -11,8 +11,8 @@ use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_nom::primitives::scan_contains;
 use super::oracle_util::{first_sentence, parse_mana_symbols};
 use crate::parser::oracle_effect::{
-    excise_selection_qualifier, split_leading_conditional, try_parse_named_choice,
-    try_parse_named_choice_conjunction,
+    excise_selection_qualifier, parse_named_choice_object, split_leading_conditional,
+    try_parse_named_choice, try_parse_named_choice_conjunction,
 };
 
 pub(crate) fn is_cant_win_lose_compound(lower: &str) -> bool {
@@ -1514,7 +1514,21 @@ fn is_as_enters_choose_pattern(lower: &str) -> bool {
         .parse(i)
     })
     .is_some();
-    has_as && has_enters && has_choose
+    // CR 608.2d + CR 614.1c: "an opponent chooses <named attribute>" — the same
+    // entry choice made by an opponent (Callous Oppressor). The builder reads the
+    // object phrase through the same `parse_named_choice_object` table.
+    let has_opponent_choose = nom_primitives::scan_at_word_boundaries(lower, |i| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("an opponent chooses ").parse(i)?;
+        if parse_named_choice_object(rest.trim_end().trim_end_matches('.').trim()).is_some()
+            || parse_named_choice_object(first_sentence(rest).trim()).is_some()
+        {
+            Ok((rest, ()))
+        } else {
+            Err(oracle_err(i))
+        }
+    })
+    .is_some();
+    has_as && has_enters && (has_choose || has_opponent_choose)
 }
 
 /// CR 614.1c + CR 614.12a: coarse gate for the "As ~ enters, pay any amount of

@@ -2726,6 +2726,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::PartySize { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -3094,6 +3095,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -3439,6 +3441,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         // CR 117.1: spell-cast journals store each spell's cast-time
@@ -3757,6 +3760,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
@@ -4250,6 +4254,25 @@ fn enclosing_trigger_event_amount(state: &GameState) -> Option<i32> {
                 .as_ref()
                 .and_then(crate::game::targeting::extract_amount_from_event)
         })
+}
+
+/// CR 120.10 + CR 603.7c: the excess damage carried by the triggering damage
+/// event (resolution-time `current_trigger_event`, else the detection-time
+/// event for an intervening-`if` re-check). Suppressed inside a reflexive or
+/// replacement-action scope, like [`enclosing_trigger_event_amount`].
+fn enclosing_trigger_event_excess(state: &GameState) -> Option<i32> {
+    if enclosing_trigger_event_amount_suppressed() {
+        return None;
+    }
+    let excess = |event: &GameEvent| match event {
+        GameEvent::DamageDealt { excess, .. } => Some(u32_to_i32_saturating(*excess)),
+        _ => None,
+    };
+    state
+        .current_trigger_event
+        .as_ref()
+        .and_then(excess)
+        .or_else(|| detection_trigger_event().as_ref().and_then(excess))
 }
 
 /// CR 603.2 + CR 109.4: Resolve the player identified by the current
@@ -7307,6 +7330,12 @@ fn resolve_ref(
         QuantityRef::EventContextAmount => {
             event_context_amount(state, &ctx, chosen_x, ability).unwrap_or(0)
         }
+        // CR 120.10 + CR 608.2c: this resolution's own recorded excess first,
+        // else the triggering damage event's excess (CR 603.7c).
+        QuantityRef::AntecedentExcessDamage => state
+            .last_effect_excess_amount
+            .or_else(|| enclosing_trigger_event_excess(state))
+            .unwrap_or(0),
         // CR 608.2c: If an earlier effect in this same resolution captured an
         // explicit object context, use that object before the original trigger
         // event. This covers "sacrifice another creature. ... that creature's
@@ -7407,10 +7436,23 @@ fn resolve_ref(
         QuantityRef::ColorsInCommandersColorIdentity => usize_to_i32_saturating(
             super::commander::commander_color_identity(state, controller).len(),
         ),
-        QuantityRef::CommanderCastFromCommandZoneCount { commander } => match commander {
-            None => u32_to_i32_saturating(super::commander::commander_casts_from_command_zone(
-                state, controller,
-            )),
+        QuantityRef::CommanderCastFromCommandZoneCount { commander, player } => match commander {
+            // CR 903.8: every commander the scoped player owns — the controller
+            // ("you've cast your commander") or the player target ("they've
+            // cast a commander").
+            None => resolve_per_player_history_scalar(
+                state,
+                player,
+                controller,
+                ctx,
+                targets,
+                ability,
+                |p| {
+                    u32_to_i32_saturating(super::commander::commander_casts_from_command_zone(
+                        state, p.id,
+                    ))
+                },
+            ),
             // CR 903.8: one commander's own command-zone cast count ("the
             // number of times it's been cast"), keyed by the cast object.
             Some(scope) => cast_object_for_scope(state, *scope, &ctx, targets)
@@ -8776,14 +8818,16 @@ pub(crate) fn damage_record_matches_kind(
 fn aggregate_per_group<'a, K: Eq + std::hash::Hash>(
     matching: impl Iterator<Item = &'a DamageRecord>,
     key_of: impl Fn(&DamageRecord) -> K,
+    counted: impl Fn(&DamageRecord) -> u32,
     aggregate: AggregateFunction,
 ) -> i32 {
     let mut totals: HashMap<K, u32> = HashMap::new();
     for record in matching {
+        let amount = counted(record);
         totals
             .entry(key_of(record))
-            .and_modify(|total| *total = total.saturating_add(record.amount))
-            .or_insert(record.amount);
+            .and_modify(|total| *total = total.saturating_add(amount))
+            .or_insert(amount);
     }
     let aggregated: Option<u32> = match aggregate {
         AggregateFunction::Max | AggregateFunction::DistinctCardTypes => {
@@ -8823,10 +8867,11 @@ fn resolve_damage_dealt_this_turn(
     aggregate: AggregateFunction,
     group_by: Option<crate::types::ability::DamageGroupKey>,
     damage_kind: crate::types::ability::DamageKindFilter,
-    // CR 120.6 / CR 120.10: `Total` counts every matching record; `Excess` only
-    // counts records where excess > 0 — i.e. overkill damage beyond
-    // lethal/loyalty/defense. Used by the "was dealt excess damage this turn"
-    // intervening-if condition class (Maarika, Rith, etc.).
+    // CR 120.6 / CR 120.10: `Total` counts every matching record's damage;
+    // `Excess` counts only the excess (damage beyond lethal/loyalty/defense) of
+    // records that had any. Used by the "was dealt excess damage this turn"
+    // intervening-if condition class (Maarika, Rith, etc.) and by "that excess
+    // damage" read back from such a condition (Overclocked Electromancer).
     channel: DamageChannel,
 ) -> i32 {
     use crate::types::ability::DamageGroupKey;
@@ -8860,15 +8905,23 @@ fn resolve_damage_dealt_this_turn(
             )
     });
 
+    // CR 120.10: the Excess channel counts the excess itself ("you get X {E},
+    // where X is that excess damage" — Overclocked Electromancer), never the
+    // whole hit. A "was dealt excess damage" threshold of 1 reads the same
+    // either way, since only records with excess match.
+    let counted = |record: &DamageRecord| match channel {
+        DamageChannel::Total => record.amount,
+        DamageChannel::Excess => record.excess,
+    };
     match group_by {
         // No grouping: every matching record is a single bucket, so `aggregate`
         // collapses to a sum (Max/Min/Sum over a one-element set all coincide
         // with the total sum).
-        None => u32_to_i32_saturating(matching.map(|record| record.amount).sum()),
+        None => u32_to_i32_saturating(matching.map(counted).sum()),
         // CR 120.9: per-source partitioning — "the most damage dealt by any
         // single source".
         Some(DamageGroupKey::SourceId) => {
-            aggregate_per_group(matching, |record| record.source_id, aggregate)
+            aggregate_per_group(matching, |record| record.source_id, counted, aggregate)
         }
         // CR 603.4: per-recipient partitioning — the existential reading of
         // "a player / an opponent was dealt N or more damage this turn". The
@@ -8876,7 +8929,7 @@ fn resolve_damage_dealt_this_turn(
         // much; summing across recipients (the ungrouped arm above) would let
         // two recipients' separate hits satisfy a threshold neither met alone.
         Some(DamageGroupKey::Target) => {
-            aggregate_per_group(matching, |record| record.target.clone(), aggregate)
+            aggregate_per_group(matching, |record| record.target.clone(), counted, aggregate)
         }
     }
 }
@@ -9426,6 +9479,20 @@ fn battlefield_departure_counter_context(
     }
 }
 
+/// CR 500.1 + CR 502.3: one value of a player's turn-start snapshot.
+pub(crate) fn turn_start_value(
+    player: &crate::types::player::Player,
+    value: crate::types::ability::TurnStartValue,
+) -> i32 {
+    use crate::types::ability::TurnStartValue;
+    let record = player.turn_start;
+    match value {
+        TurnStartValue::LifeTotal => record.life,
+        TurnStartValue::HandSize => u32_to_i32_saturating(record.hand_size),
+        TurnStartValue::UntappedLands => u32_to_i32_saturating(record.untapped_lands),
+    }
+}
+
 /// CR 603.2c + CR 608.2c: The `EventContextAmount` ("that many" / "that much")
 /// cascade — the single authority for which amount it names, or `None` when no
 /// tier determined one. `resolve_ref` reads `None` as 0; callers that must tell an
@@ -9458,20 +9525,6 @@ fn battlefield_departure_counter_context(
 ///      continuation fallbacks (e.g. "discard up to N, then draw that
 ///      many"; "dealt excess damage this way, add that much {R}").
 ///   6. `None` — undetermined.
-/// CR 500.1 + CR 502.3: one value of a player's turn-start snapshot.
-pub(crate) fn turn_start_value(
-    player: &crate::types::player::Player,
-    value: crate::types::ability::TurnStartValue,
-) -> i32 {
-    use crate::types::ability::TurnStartValue;
-    let record = player.turn_start;
-    match value {
-        TurnStartValue::LifeTotal => record.life,
-        TurnStartValue::HandSize => u32_to_i32_saturating(record.hand_size),
-        TurnStartValue::UntappedLands => u32_to_i32_saturating(record.untapped_lands),
-    }
-}
-
 fn event_context_amount(
     state: &GameState,
     ctx: &QuantityContext,
@@ -16916,7 +16969,10 @@ mod tests {
         record_commander_cast(&mut state, opponent_commander);
 
         let expr = QuantityExpr::Ref {
-            qty: QuantityRef::CommanderCastFromCommandZoneCount { commander: None },
+            qty: QuantityRef::CommanderCastFromCommandZoneCount {
+                commander: None,
+                player: PlayerScope::Controller,
+            },
         };
         assert_eq!(resolve_quantity(&state, &expr, PlayerId(0), ObjectId(0)), 3);
         assert_eq!(resolve_quantity(&state, &expr, PlayerId(1), ObjectId(0)), 1);

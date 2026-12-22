@@ -1115,25 +1115,16 @@ fn parse_intensity_ref(input: &str) -> OracleResult<'_, QuantityRef> {
 ///   `[the amount of ]excess damage dealt to <subject> this way`
 ///   (Goblin Negotiation, Hell to Pay, Lacerate Flesh)
 ///
-/// The bare demonstrative `"that excess damage"` is deliberately NOT bound, and
-/// that is a correctness constraint, not an oversight. Its antecedent is fixed by
-/// the sibling clause, and the two readings resolve from DIFFERENT state:
-///
-///   - Contest of Claws — "If excess damage was dealt THIS WAY, … where X is that
-///     excess damage." The antecedent is an effect in the SAME resolution, so
-///     `last_effect_excess_amount` is live. `PreviousEffectAmount { Excess }` is right.
-///   - Fall of Cair Andros — "Whenever a creature an opponent controls is dealt
-///     excess noncombat damage, amass Orcs X, where X is that excess damage." The
-///     antecedent is the TRIGGERING EVENT. The triggered ability resolves as its own
-///     top-level chain, and `last_effect_excess_amount` is cleared in the depth-0
-///     prelude (`effects/mod.rs`), so `PreviousEffectAmount { Excess }` reads
-///     `None` -> 0. Binding it there would render as supported and silently amass 0 —
-///     a BETTER-DISGUISED version of the raw-text `Variable` fabrication it replaced.
-///
-/// A context-free leaf combinator cannot tell those apart: the disambiguator is the
-/// sibling condition ("dealt this way") versus the trigger condition, which lives one
-/// layer up. Until that rebind exists at the clause layer, the bare demonstrative
-/// stays an honest red rather than a well-typed lie.
+/// The bare demonstrative `"that excess damage"` is NOT bound here: its
+/// antecedent is either an effect in the SAME resolution (Contest of Claws — "If
+/// excess damage was dealt THIS WAY, … where X is that excess damage") or the
+/// TRIGGERING EVENT (Fall of Cair Andros — "Whenever a creature an opponent
+/// controls is dealt excess noncombat damage, amass Orcs X, where X is that
+/// excess damage"), and `last_effect_excess_amount` is cleared in the depth-0
+/// prelude (`effects/mod.rs`), so `PreviousEffectAmount { Excess }` would read
+/// `None` -> 0 for the trigger. [`parse_antecedent_excess_damage_ref`] binds it
+/// to `QuantityRef::AntecedentExcessDamage`, which reads the resolution's own
+/// excess first and the triggering damage event's otherwise.
 fn parse_excess_damage_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     value(
         QuantityRef::PreviousEffectAmount {
@@ -1154,6 +1145,28 @@ fn parse_excess_damage_ref(input: &str) -> OracleResult<'_, QuantityRef> {
             )),
             tag(" this way"),
         ),
+    )
+    .parse(input)
+}
+
+/// CR 120.10 + CR 608.2c: the bare demonstrative "that excess damage" (and "the
+/// excess", Toralf, God of Fury) names its antecedent's excess damage, which
+/// `QuantityRef::AntecedentExcessDamage` resolves in order: the excess a damage
+/// instruction earlier in this resolution recorded ("If excess damage was dealt
+/// this way, … where X is that excess damage" — Contest of Claws, Bolg of the
+/// North), else the triggering damage event's excess ("Whenever a creature an
+/// opponent controls is dealt excess noncombat damage, amass Orcs X, where X is
+/// that excess damage" — Fall of Cair Andros). The explicit "excess damage
+/// dealt to <subject> this way" form stays with [`parse_excess_damage_ref`],
+/// which is tried first; "the excess" is claimed only when no " damage …"
+/// follows, so that longer phrase keeps its own reading.
+fn parse_antecedent_excess_damage_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::AntecedentExcessDamage,
+        alt((
+            tag("that excess damage"),
+            terminated(tag("the excess"), not(tag(" damage"))),
+        )),
     )
     .parse(input)
 }
@@ -1517,6 +1530,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // CR 120.10: must precede the generic damage/number arms so the
             // "excess" channel wins over a plain damage reading.
             parse_excess_damage_ref,
+            parse_antecedent_excess_damage_ref,
             // CR 500.1: must precede `parse_the_number_of` and the life-total
             // arms so the turn-start moment is not left behind unparsed.
             parse_turn_start_snapshot_ref,
@@ -4117,6 +4131,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -9203,9 +9218,9 @@ fn parse_for_each_commander_cast_count(input: &str) -> OracleResult<'_, Quantity
     // trigger event carries (Study Hall: "When you spend this mana to cast your
     // commander, scry X, where X is the number of times it's been cast from the
     // command zone this game"), so a partner's casts are not added in.
-    let (rest, commander) = alt((
+    let (rest, (commander, player)) = alt((
         value(
-            None,
+            (None, PlayerScope::Controller),
             (
                 alt((tag("you've"), tag("youve"))),
                 tag(" cast "),
@@ -9213,8 +9228,25 @@ fn parse_for_each_commander_cast_count(input: &str) -> OracleResult<'_, Quantity
                 tag(" commander"),
             ),
         ),
+        // Fork (MagicFinder) — CR 903.8 + CR 115.1: "they've cast a commander"
+        // names the ability's player target (Commander's Insight: "Target player
+        // draws X cards plus an additional card for each time they've cast a
+        // commander from the command zone this game"), as "they've drawn this
+        // turn" does.
         value(
-            Some(CastManaObjectScope::TriggeringSpell),
+            (None, PlayerScope::Target),
+            (
+                alt((tag("they've"), tag("theyve"), tag("they have"))),
+                tag(" cast "),
+                alt((tag("their"), tag("a"))),
+                tag(" commander"),
+            ),
+        ),
+        value(
+            (
+                Some(CastManaObjectScope::TriggeringSpell),
+                PlayerScope::Controller,
+            ),
             (
                 alt((tag("it's been"), tag("its been"), tag("it has been"))),
                 tag(" cast"),
@@ -9225,7 +9257,7 @@ fn parse_for_each_commander_cast_count(input: &str) -> OracleResult<'_, Quantity
     let (rest, _) = tag(" from the command zone this game").parse(rest)?;
     Ok((
         rest,
-        QuantityRef::CommanderCastFromCommandZoneCount { commander },
+        QuantityRef::CommanderCastFromCommandZoneCount { commander, player },
     ))
 }
 
@@ -17371,7 +17403,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             q,
-            QuantityRef::CommanderCastFromCommandZoneCount { commander: None }
+            QuantityRef::CommanderCastFromCommandZoneCount {
+                commander: None,
+                player: PlayerScope::Controller,
+            }
         );
         assert_eq!(rest, "");
 
@@ -17381,7 +17416,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             q,
-            QuantityRef::CommanderCastFromCommandZoneCount { commander: None }
+            QuantityRef::CommanderCastFromCommandZoneCount {
+                commander: None,
+                player: PlayerScope::Controller,
+            }
         );
         assert_eq!(rest, "");
     }
@@ -17396,7 +17434,10 @@ mod tests {
             let (rest, q) = parse_for_each_clause_ref(text).unwrap();
             assert_eq!(
                 q,
-                QuantityRef::CommanderCastFromCommandZoneCount { commander: None },
+                QuantityRef::CommanderCastFromCommandZoneCount {
+                    commander: None,
+                    player: PlayerScope::Controller,
+                },
                 "{text}"
             );
             assert_eq!(rest, "");

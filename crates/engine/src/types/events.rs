@@ -902,6 +902,9 @@ impl EventObjectSnapshot {
             // CR 701.14a: the fight ledger is keyed by the subject's own
             // incarnation, which the snapshot carries (look-back arm in filter.rs).
             FilterProp::FoughtThisTurn => Supported,
+            // CR 602.2: the departed activation tally is keyed by the departing
+            // incarnation, which the snapshot carries.
+            FilterProp::ActivatedThisTurn => Supported,
             FilterProp::TurnedFaceUpThisTurn => Supported,
 
             // ---- embedded per-turn history ----
@@ -2516,6 +2519,19 @@ pub enum GameEvent {
     /// CR 726.2: A player took the initiative.
     InitiativeTaken {
         player_id: PlayerId,
+    },
+    /// CR 702.174c: A player gave a gift — a gift-promised instant or sorcery they
+    /// control resolved, or the gift triggered ability of a permanent they control
+    /// resolved.
+    GiftGiven {
+        player_id: PlayerId,
+    },
+    /// CR 119.4 + CR 118.3b: A player paid life — `amount` life paid as a cost
+    /// (paying life is losing that much life). Paying 0 life emits nothing
+    /// (CR 119.4b).
+    LifePaid {
+        player_id: PlayerId,
+        amount: u32,
     },
     /// CR 701.51c: An Attraction was opened onto the battlefield.
     AttractionOpened {

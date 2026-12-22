@@ -17,7 +17,7 @@ use crate::types::card_type::{
 };
 use crate::types::mana::{ManaColor, ManaCost};
 use nom::branch::alt;
-use nom::bytes::complete::{tag, tag_no_case, take_till, take_until};
+use nom::bytes::complete::{tag, tag_no_case, take_till, take_till1, take_until};
 use nom::character::complete::{alpha1, anychar, char, line_ending, none_of, satisfy, space1};
 use nom::combinator::{all_consuming, eof, map_res, not, opt, peek, recognize, value, verify};
 use nom::multi::many_till;
@@ -984,6 +984,9 @@ enum CountBinder {
     EqualTo,
     WhereX,
     ForEach,
+    /// "<N> <noun> plus an additional <noun> for each <filter>" — the head
+    /// count plus the for-each quantity (Commander's Insight).
+    PlusAdditionalForEach,
 }
 
 impl CountHead {
@@ -994,19 +997,37 @@ impl CountHead {
         match (self, binder) {
             (CountHead::Deferred | CountHead::Absent, CountBinder::EqualTo)
             | (CountHead::VariableX(_), CountBinder::WhereX)
-            | (CountHead::Counted(_) | CountHead::VariableX(_), CountBinder::ForEach) => true,
+            | (
+                CountHead::Counted(_) | CountHead::VariableX(_),
+                CountBinder::ForEach | CountBinder::PlusAdditionalForEach,
+            ) => true,
             (CountHead::Counted(_) | CountHead::VariableX(_), CountBinder::EqualTo)
             | (
                 CountHead::Deferred | CountHead::Absent | CountHead::Counted(_),
                 CountBinder::WhereX,
             )
-            | (CountHead::Deferred | CountHead::Absent, CountBinder::ForEach) => false,
+            | (
+                CountHead::Deferred | CountHead::Absent,
+                CountBinder::ForEach | CountBinder::PlusAdditionalForEach,
+            ) => false,
         }
     }
 }
 
 fn parse_count_binder(input: &str) -> OracleResult<'_, CountBinder> {
     alt((
+        // CR 107.1 + CR 608.2c: "plus an additional card for each <filter>"
+        // adds the for-each quantity to the head count.
+        value(
+            CountBinder::PlusAdditionalForEach,
+            (
+                tag("plus "),
+                alt((tag("an additional "), tag("one additional "))),
+                take_till1(|c: char| c == ' '),
+                tag(" "),
+                nom_quantity::parse_for_each_marker,
+            ),
+        ),
         value(CountBinder::EqualTo, tag("equal to ")),
         value(CountBinder::WhereX, tag("where x is ")),
         // CR 107.1a + CR 608.2c: "for every" is a marker spelling of "for each"
@@ -1156,6 +1177,21 @@ fn parse_count_slot_with_targeting<'a>(
             )?;
             (
                 super::oracle_ir::ast::replace_fixed_quantity(count, for_each),
+                None,
+            )
+        }
+        CountBinder::PlusAdditionalForEach => {
+            let (CountHead::Counted(count) | CountHead::VariableX(count)) = head else {
+                return None;
+            };
+            let for_each = super::oracle_quantity::parse_for_each_clause_expr_with_context(
+                &quantity.to_lowercase(),
+                ctx,
+            )?;
+            (
+                QuantityExpr::Sum {
+                    exprs: vec![count, for_each],
+                },
                 None,
             )
         }

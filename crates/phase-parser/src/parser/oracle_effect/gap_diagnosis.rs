@@ -894,11 +894,11 @@ mod tests {
 
     #[test]
     fn rejected_equal_to_operand_is_a_quantity_gap() {
-        // Toralf's shape. Every quantity authority rejects "the excess".
+        // An operand every quantity authority rejects ("the surplus").
         assert_eq!(
-            diagnose_clause_gap("deal damage equal to the excess to any target"),
+            diagnose_clause_gap("deal damage equal to the surplus to any target"),
             ClauseGap::Quantity {
-                operand: "the excess".to_string()
+                operand: "the surplus".to_string()
             }
         );
     }
@@ -1309,10 +1309,10 @@ mod tests {
         );
         assert_eq!(
             diagnose_clause_gap(
-                "if you control a creature, deal damage equal to the excess to any target"
+                "if you control a creature, deal damage equal to the surplus to any target"
             ),
             ClauseGap::Quantity {
-                operand: "the excess".to_string()
+                operand: "the surplus".to_string()
             }
         );
     }
@@ -1455,7 +1455,7 @@ mod tests {
             "then if it's spring, search your library for a squirrel",
             "scry 1 if the squirrel wore a tiny hat",
             // Quantity
-            "deal damage equal to the excess to any target",
+            "deal damage equal to the surplus to any target",
             "deal double that damage instead",
             "deal twice that much damage",
             "draw a card for each squirrel bearing a tiny hat",

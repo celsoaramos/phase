@@ -230,6 +230,10 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::UnlockDoor => silent(match_unlock_door),
         TriggerMode::FullyUnlock => silent(match_fully_unlock),
         TriggerMode::TakesInitiative => silent(match_takes_initiative),
+        // CR 702.174c: "Whenever [a player] give[s] a gift".
+        TriggerMode::GiveGift => silent(match_give_gift),
+        // CR 119.4: "Whenever [a player] pay[s] life".
+        TriggerMode::PayLife => silent(match_pay_life),
         // CR 702.110a + CR 702.110b: the exploiting creature may sacrifice itself.
         TriggerMode::Exploited => fires(match_exploited),
         TriggerMode::BecomeRenowned => silent(match_become_renowned),
@@ -280,7 +284,6 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         | TriggerMode::SpellAbilityCast
         | TriggerMode::SpellAbilityCopy
         | TriggerMode::CounterTypeAddedAll
-        | TriggerMode::PayLife
         | TriggerMode::PhaseOutAll
         | TriggerMode::NewGame
         | TriggerMode::Championed
@@ -290,7 +293,6 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         | TriggerMode::ClaimPrize
         | TriggerMode::Devoured
         | TriggerMode::Forage
-        | TriggerMode::GiveGift
         | TriggerMode::Mentored
         | TriggerMode::Proliferate
         | TriggerMode::SeekAll
@@ -637,7 +639,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
         TriggerMode::SpellAbilityCopy,
         // TriggerMode::CounterPlayerAddedAll — moved to real matcher above
         TriggerMode::CounterTypeAddedAll,
-        TriggerMode::PayLife,
+        // TriggerMode::PayLife — moved to real matcher below
         // TriggerMode::PhaseOut — moved to real matcher above
         TriggerMode::PhaseOutAll,
         TriggerMode::NewGame,
@@ -660,7 +662,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
         TriggerMode::ClaimPrize,
         TriggerMode::Devoured,
         TriggerMode::Forage,
-        TriggerMode::GiveGift,
+        // TriggerMode::GiveGift — moved to real matcher below
         TriggerMode::Mentored,
         // TriggerMode::Mutates — moved to real matcher below
         TriggerMode::SeekAll,
@@ -677,6 +679,13 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     for mode in unimplemented_modes {
         r.insert(mode, match_unimplemented);
     }
+
+    // CR 702.174c: a player gives a gift as a gift-promised spell or gift
+    // trigger they control resolves.
+    r.insert(TriggerMode::GiveGift, match_give_gift);
+
+    // CR 119.4: a player pays life as a cost.
+    r.insert(TriggerMode::PayLife, match_pay_life);
 
     // CR 702.100a: Evolve — fires when a creature the trigger controller
     // controls enters the battlefield. build_evolve_trigger sets
@@ -1532,6 +1541,8 @@ fn count_matching_trigger_event_subjects(
         | GameEvent::SchemeSetInMotion { .. }
         | GameEvent::SchemeAbandoned { .. }
         | GameEvent::InitiativeTaken { .. }
+        | GameEvent::GiftGiven { .. }
+        | GameEvent::LifePaid { .. }
         | GameEvent::AttractionOpened { .. }
         | GameEvent::AttractionsRolledToVisit { .. }
         | GameEvent::AttractionVisited { .. }
@@ -3711,8 +3722,16 @@ pub(super) fn match_drawn(
     source_context: &TriggerSourceContext,
     state: &GameState,
 ) -> bool {
-    if let GameEvent::CardDrawn { player_id, .. } = event {
+    if let GameEvent::CardDrawn {
+        player_id,
+        object_id,
+        ..
+    } = event
+    {
+        // CR 603.2: the drawn card itself may be qualified ("Whenever you reveal
+        // a land card this way", read against the revealed first draw).
         valid_player_matches(trigger, state, *player_id, source_context)
+            && valid_card_matches(trigger, state, *object_id, source_context)
     } else {
         false
     }
@@ -6556,6 +6575,36 @@ pub(super) fn match_takes_initiative(
     state: &GameState,
 ) -> bool {
     if let GameEvent::InitiativeTaken { player_id } = event {
+        valid_player_matches(trigger, state, *player_id, source_context)
+    } else {
+        false
+    }
+}
+
+/// CR 702.174c: Matches when the trigger's player scope gave a gift.
+pub(super) fn match_give_gift(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    if let GameEvent::GiftGiven { player_id } = event {
+        valid_player_matches(trigger, state, *player_id, source_context)
+    } else {
+        false
+    }
+}
+
+/// CR 119.4 + CR 118.3b: "Whenever [a player] pay[s] life" — fires when the
+/// player the trigger names pays a nonzero amount of life (CR 119.4b: paying 0
+/// life is no payment event).
+pub(super) fn match_pay_life(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    if let GameEvent::LifePaid { player_id, .. } = event {
         valid_player_matches(trigger, state, *player_id, source_context)
     } else {
         false

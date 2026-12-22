@@ -9121,6 +9121,13 @@ pub enum FilterProp {
     /// happen doesn't count). Checks the incarnation-keyed
     /// `creatures_fought_this_turn` set on GameState.
     FoughtThisTurn,
+    /// CR 602.2: one of the permanent's activated abilities (loyalty or not) was
+    /// activated this turn — "planeswalker that was activated this turn" (Cut
+    /// Short). Reads the per-turn activation tally keyed by the activating
+    /// object, so it holds whether that ability is still on the stack, resolved
+    /// or was countered, and after the permanent loses the ability. A permanent
+    /// that left and came back is a new object (CR 400.7) and has not been.
+    ActivatedThisTurn,
     /// CR 116.2b + CR 708.8: Permanent was turned face up this turn ("a creature
     /// you control that was turned face up this turn", Kaust, Eyes of the Glade).
     /// Reads `GameObject::turned_face_up_turn`, which a new object never carries.
@@ -9411,6 +9418,7 @@ impl FilterProp {
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
@@ -10715,6 +10723,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -10985,6 +10994,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -11297,6 +11307,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
@@ -11509,6 +11520,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::Speed { .. }
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::CrimesCommittedThisTurn
@@ -11995,6 +12007,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -12408,6 +12421,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::Speed { .. }
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::CrimesCommittedThisTurn
@@ -14664,6 +14678,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -14876,6 +14891,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         // likewise consult ability-carried records.
         QuantityRef::Variable { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::CostXPaid => true,
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -16461,6 +16477,16 @@ pub enum QuantityRef {
     /// CR 603.7c: Numeric value from the triggering event.
     /// Extracts amount/count from DamageDealt, LifeChanged, CardsDrawn, CounterAdded, etc.
     EventContextAmount,
+    /// CR 120.10 + CR 608.2c: "that excess damage" / "the excess" — the excess
+    /// damage (damage beyond lethal to a creature, planeswalker, or battle) of
+    /// the clause's antecedent. When a damage instruction earlier in this
+    /// resolution recorded its excess ("If excess damage was dealt this way, …
+    /// where X is that excess damage" — Contest of Claws), that is the
+    /// antecedent; otherwise it is the triggering damage event (CR 603.7c:
+    /// "Whenever a creature … is dealt excess noncombat damage, amass Orcs X,
+    /// where X is that excess damage" — Fall of Cair Andros). Neither present
+    /// reads 0.
+    AntecedentExcessDamage,
     /// CR 706.4 + CR 706.5 + CR 706.6: a count over the surviving results of the
     /// die-roll instruction this resolution most recently completed — "for each
     /// different result" (Circuits Act), "for each even result" and "if you
@@ -16898,9 +16924,17 @@ pub enum QuantityRef {
     /// cast object `scope` names — Study Hall's "the number of times it's been
     /// cast from the command zone this game", where "it" is the commander spell
     /// the mana was spent on, so a partner's casts are not added in.
+    /// `player` is whose commanders `commander: None` sums: the controller
+    /// ("you've cast your commander"), or the player target ("they've cast a
+    /// commander" — Commander's Insight).
     CommanderCastFromCommandZoneCount {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         commander: Option<CastManaObjectScope>,
+        #[serde(
+            default = "player_scope_controller",
+            skip_serializing_if = "is_player_scope_controller"
+        )]
+        player: PlayerScope,
     },
     /// CR 202.3 + CR 903.3d (zone-qualified) / CR 903.3e (possessive
     /// all-zone): mana value of a commander the owner owns. Ownership, not
@@ -17131,6 +17165,7 @@ impl QuantityRef {
             | QuantityRef::CoinFlipsWon
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
+            | QuantityRef::AntecedentExcessDamage
             | QuantityRef::EventContextPlayerCount { .. }
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
@@ -17307,6 +17342,7 @@ impl QuantityRef {
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::Speed { .. }
             | QuantityRef::EventContextAmount
+            | QuantityRef::AntecedentExcessDamage
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
             | QuantityRef::EventContextSourceModesChosen
@@ -17430,6 +17466,7 @@ impl QuantityRef {
             | QuantityRef::CoinFlipsWon
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
+            | QuantityRef::AntecedentExcessDamage
             | QuantityRef::EventContextPlayerCount { .. }
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
@@ -18389,6 +18426,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ExiledFromHandThisResolution | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceModesChosen | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
@@ -25877,6 +25915,10 @@ pub enum AttackDefenderMatch {
     #[default]
     DefendingSide,
     DirectPlayer,
+    /// CR 506.3: the creature's attack target is a battle ("if it's attacking
+    /// a battle" — Rampaging Geoderm). A named `defender` is matched against
+    /// the defending player, the player who protects that battle (CR 506.2).
+    Battle,
 }
 
 impl AttackDefenderMatch {
@@ -32674,6 +32716,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::CrimesCommittedThisTurn
@@ -32972,6 +33015,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -33253,6 +33297,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -33984,6 +34029,11 @@ pub enum VoterScope {
     /// announces a player target for it; the partitioner is the controller.
     /// Pile separation only — never a voter set.
     TargetPlayerByController,
+    /// CR 700.3: The spell controller separates the objects into piles
+    /// (Split the Spoils: "Exile up to five target permanent cards from your
+    /// graveyard and separate them into two piles. An opponent chooses one of
+    /// those piles."). Pile separation only — never a voter set.
+    Controller,
 }
 
 /// Card-defined: how a completed top-tally vote selects winners among the
@@ -45979,6 +46029,11 @@ pub enum TriggerCondition {
     /// on a spell-cast trigger — true when the triggering spell's committed targets
     /// include at least one object matching `filter`. The trigger source is excluded
     /// when the filter carries `FilterProp::Another` / "other" (Orvar, the All-Form).
+    /// CR 115.9b + CR 602.2: on an activation trigger it reads the activated
+    /// ability's targets from the event's stack entry ("Whenever you activate an
+    /// ability that targets a creature or player" — Ertha Jo, Frontier Mentor),
+    /// where the parser wraps it in `EventTime`: it describes the activation,
+    /// not an intervening "if".
     TriggeringSpellTargetsFilter { filter: TargetFilter },
 
     /// CR 601.2a + CR 603.4: True when the spell object named by the triggering
@@ -45988,7 +46043,10 @@ pub enum TriggerCondition {
     /// "match-event-subject" cluster. Composes with `QuantityComparison` over
     /// `QuantityRef::SpellsCast` to express "if it's the n-th [type] spell
     /// you've cast this turn" without a bundled ordinal variant (Alania, Divergent
-    /// Storm's disjunctive first-of-type intervening-if).
+    /// Storm's disjunctive first-of-type intervening-if). CR 602.2 + CR 115.9c:
+    /// for a `GameEvent::AbilityActivated` event it reads the activated
+    /// ability's stack entry instead ("an ability that targets only ~" — Bill
+    /// Potts).
     TriggeringSpellMatchesFilter { filter: TargetFilter },
 
     // -- Combinators --
@@ -46970,7 +47028,7 @@ pub struct CounterTriggerFilter {
 }
 
 /// CR 705.2: Typed result filter for coin-flip triggers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum CoinFlipResult {
     Won,
     Lost,

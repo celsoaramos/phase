@@ -47157,11 +47157,12 @@ fn cast_or_activate_split_distributes_an_x_cost_condition_only_by_anaphor() {
     assert_eq!(triggers[1].valid_card, Some(x_in_activation_cost()));
 }
 
-/// Bill Potts: "This ability triggers only once each turn" must count across
-/// both events, so the activation half stays a strict failure and the spell
-/// half keeps the card's spell trigger unchanged.
+/// Bill Potts: "This ability triggers only once each turn" counts across both
+/// events (CR 603.2): the activation half reads "targets only ~" from the
+/// activated ability's stack entry (CR 115.9c + CR 602.2) and keys its limit
+/// on the spell half's ledger.
 #[test]
-fn bill_potts_activation_half_stays_strict_until_one_counter_spans_both_halves() {
+fn bill_potts_halves_share_one_once_each_turn_counter() {
     let triggers = cast_or_activate_triggers(BILL_POTTS, "Bill Potts", "Creature");
     assert_eq!(triggers.len(), 2, "{triggers:#?}");
 
@@ -47192,12 +47193,21 @@ fn bill_potts_activation_half_stays_strict_until_one_counter_spans_both_halves()
     );
     assert_copies_triggering_source(spell_half, "Bill Potts spell half");
 
-    assert!(
-        matches!(&triggers[1].mode, TriggerMode::Unknown(text)
-            if text == "Whenever you activate an ability that targets only ~"),
-        "{:?}",
-        triggers[1].mode
+    let activation_half = &triggers[1];
+    assert_eq!(activation_half.mode, TriggerMode::AbilityActivated);
+    assert_eq!(activation_half.valid_target, Some(TargetFilter::Controller));
+    assert_eq!(
+        activation_half.condition,
+        Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::TriggeringSpellMatchesFilter {
+                filter: TargetFilter::Typed(
+                    TypedFilter::default().properties(vec![targets_only_self()])
+                ),
+            }),
+        })
     );
+    assert_copies_triggering_source(activation_half, "Bill Potts activation half");
+    assert_eq!(leader_offsets(&triggers), vec![None, Some(1)]);
 }
 
 /// Glava: the spell half gains its "{X} in its mana cost" qualifier (it fired on
@@ -47354,11 +47364,11 @@ fn spell_or_activation_disjunction_splits_at_a_word_boundary() {
     assert!(split_spell_or_activation_disjunction("a spell or activate an abilityx").is_none());
 }
 
-/// SYNTHETIC (no printed card reaches the marker discriminatingly: Bill Potts'
-/// and Glava's activation halves do not lower on their own): a counted
-/// constraint is never shipped on two lowered halves.
+/// SYNTHETIC: a counted constraint is never shipped on two lowered halves that
+/// keep separate ledgers. "Triggers only once each turn" (CR 603.2) ships on
+/// both halves with the activation half keyed on the spell half's ledger.
 #[test]
-fn cast_or_activate_split_never_ships_two_counted_halves() {
+fn cast_or_activate_split_never_ships_two_separately_counted_halves() {
     // Reach guard: the activation half alone lowers to a counted activation trigger.
     let lone = cast_or_activate_triggers(
         "Whenever you activate an ability, draw a card. This ability triggers only once each turn.",
@@ -47391,12 +47401,8 @@ fn cast_or_activate_split_never_ships_two_counted_halves() {
             spent_by: TriggerLimitSpend::Triggering
         })
     );
-    assert!(
-        matches!(&triggers[1].mode, TriggerMode::Unknown(text)
-            if text == "Whenever you activate an ability"),
-        "{:?}",
-        triggers[1].mode
-    );
+    assert_eq!(triggers[1].mode, TriggerMode::AbilityActivated);
+    assert_eq!(leader_offsets(&triggers), vec![None, Some(1)]);
 }
 
 // ---------------------------------------------------------------------------
@@ -53363,5 +53369,62 @@ fn closing_triggers_only_if_sentence_gates_the_trigger_at_event_time() {
             .as_deref()
             .is_none_or(|text| !text.contains("triggers only if")),
         "the gate sentence stays out of the body: {execute:?}"
+    );
+}
+
+#[test]
+fn that_excess_damage_reads_the_excess_its_intervening_if_counted() {
+    // CR 603.4 + CR 120.10: Overclocked Electromancer — X is the excess the
+    // creature was dealt this turn, the condition's own quantity.
+    let def = parse_trigger_line(
+        "Whenever ~ deals combat damage to a creature, if that creature was dealt excess damage this turn, you get X {E}, where X is that excess damage.",
+        "Overclocked Electromancer",
+    );
+    let Some(TriggerCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref { qty: counted },
+        ..
+    }) = &def.condition
+    else {
+        panic!(
+            "expected the excess intervening-if, got {:?}",
+            def.condition
+        );
+    };
+    assert!(matches!(
+        counted,
+        QuantityRef::DamageDealtThisTurn {
+            channel: DamageChannel::Excess,
+            ..
+        }
+    ));
+    let execute = def.execute.as_deref().expect("effect body");
+    let Effect::GainEnergy {
+        amount: QuantityExpr::Ref { qty },
+    } = &*execute.effect
+    else {
+        panic!("expected GainEnergy, got {:?}", execute.effect);
+    };
+    assert_eq!(qty, counted);
+}
+
+#[test]
+fn that_excess_damage_without_an_excess_condition_reads_the_event() {
+    // Fall of Cair Andros: no intervening-if, so the triggering event's excess.
+    let def = parse_trigger_line(
+        "Whenever a creature an opponent controls is dealt excess noncombat damage, amass Orcs X, where X is that excess damage.",
+        "Fall of Cair Andros",
+    );
+    let execute = def.execute.as_deref().expect("effect body");
+    assert!(
+        matches!(
+            &*execute.effect,
+            Effect::Amass {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::AntecedentExcessDamage
+                },
+                ..
+            }
+        ),
+        "{execute:?}"
     );
 }

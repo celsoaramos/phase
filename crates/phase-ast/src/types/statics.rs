@@ -1749,6 +1749,17 @@ pub enum StaticMode {
     RevealHand {
         who: ProhibitionScope,
     },
+    /// CR 701.20a + CR 121.1: "Reveal the first card you draw each turn" — the
+    /// controller reveals the first card they draw each turn as they draw it.
+    /// A "your turns only" wording rides on the static's `condition`.
+    RevealFirstDraw,
+    /// CR 701.25b: "You may look at an additional N cards each time you
+    /// surveil" — each surveil its controller performs looks at `count` more
+    /// cards, all of which may go to the graveyard or back on top (copies add
+    /// up).
+    SurveilLookAdditional {
+        count: u32,
+    },
     /// CR 604.2 + CR 305.1: Static ability granting permission to play/cast
     /// matching cards from the graveyards its `pool` names. A self-referential
     /// permission's castable zones are its `active_zones`, which may include
@@ -2867,6 +2878,8 @@ pub enum StaticModeKind {
     ExtraBlockers,
     RevealTopOfLibrary,
     RevealHand,
+    RevealFirstDraw,
+    SurveilLookAdditional,
     GraveyardCastPermission,
     TopOfLibraryCastPermission,
     TopOfLibraryHasPlot,
@@ -3043,6 +3056,8 @@ impl StaticMode {
             StaticMode::ExtraBlockers { .. } => StaticModeKind::ExtraBlockers,
             StaticMode::RevealTopOfLibrary { .. } => StaticModeKind::RevealTopOfLibrary,
             StaticMode::RevealHand { .. } => StaticModeKind::RevealHand,
+            StaticMode::RevealFirstDraw => StaticModeKind::RevealFirstDraw,
+            StaticMode::SurveilLookAdditional { .. } => StaticModeKind::SurveilLookAdditional,
             StaticMode::GraveyardCastPermission { .. } => StaticModeKind::GraveyardCastPermission,
             StaticMode::TopOfLibraryCastPermission { .. } => {
                 StaticModeKind::TopOfLibraryCastPermission
@@ -3231,6 +3246,8 @@ impl StaticMode {
             | StaticMode::ExtraBlockers { .. }
             | StaticMode::RevealTopOfLibrary { .. }
             | StaticMode::RevealHand { .. }
+            | StaticMode::RevealFirstDraw
+            | StaticMode::SurveilLookAdditional { .. }
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
             | StaticMode::TopOfLibraryHasPlot
@@ -3410,6 +3427,8 @@ impl Hash for StaticMode {
             }
             StaticMode::RevealTopOfLibrary { all_players } => all_players.hash(state),
             StaticMode::RevealHand { who } => who.hash(state),
+            StaticMode::RevealFirstDraw => {}
+            StaticMode::SurveilLookAdditional { count } => count.hash(state),
             StaticMode::CantBeBlockedExceptBy { kind } => match kind {
                 // TargetFilter does not implement Hash; discriminant only.
                 BlockExceptionKind::Quality(_) => {}
@@ -3632,6 +3651,8 @@ impl StaticMode {
             | StaticMode::ExtraBlockers { .. }
             | StaticMode::RevealTopOfLibrary { .. }
             | StaticMode::RevealHand { .. }
+            | StaticMode::RevealFirstDraw
+            | StaticMode::SurveilLookAdditional { .. }
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
             | StaticMode::TopOfLibraryHasPlot
@@ -4068,6 +4089,10 @@ impl fmt::Display for StaticMode {
                 }
             }
             StaticMode::RevealHand { who } => write!(f, "RevealHand({who})"),
+            StaticMode::RevealFirstDraw => write!(f, "RevealFirstDraw"),
+            StaticMode::SurveilLookAdditional { count } => {
+                write!(f, "SurveilLookAdditional({count})")
+            }
             // Tier 1
             StaticMode::CantBeBlocked => write!(f, "CantBeBlocked"),
             StaticMode::CantBeBlockedExceptBy { kind } => match kind {
@@ -4388,6 +4413,14 @@ impl FromStr for StaticMode {
                     });
                 parsed.unwrap_or_else(|| StaticMode::Other(s.to_string()))
             }
+            s if s.starts_with("SurveilLookAdditional(") => s
+                .strip_prefix("SurveilLookAdditional(")
+                .and_then(|inner| inner.strip_suffix(')'))
+                .and_then(|count| count.parse().ok())
+                .map_or_else(
+                    || StaticMode::Other(s.to_string()),
+                    |count| StaticMode::SurveilLookAdditional { count },
+                ),
             s if s.starts_with("ModifyActivationLimit(") => {
                 let inner = s
                     .strip_prefix("ModifyActivationLimit(")
@@ -4469,6 +4502,7 @@ impl FromStr for StaticMode {
                 },
             },
             "IgnoreHexproof" => StaticMode::IgnoreHexproof,
+            "RevealFirstDraw" => StaticMode::RevealFirstDraw,
             "GraveyardCastPermission" => StaticMode::GraveyardCastPermission {
                 frequency: CastFrequency::OncePerTurn,
                 play_mode: CardPlayMode::Cast,
@@ -5637,6 +5671,8 @@ mod tests {
             StaticMode::RevealHand {
                 who: ProhibitionScope::AllPlayers,
             },
+            StaticMode::RevealFirstDraw,
+            StaticMode::SurveilLookAdditional { count: 2 },
             // Tier 1: keyword/evasion statics
             StaticMode::CantBeBlocked,
             StaticMode::CantBeBlockedExceptBy {
