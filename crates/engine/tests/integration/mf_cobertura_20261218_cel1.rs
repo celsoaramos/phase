@@ -18351,3 +18351,78 @@ fn gruesome_discovery_without_morbid_lets_the_player_discard_two() {
         .count();
     assert_eq!(discarded, 2, "o alvo descarta duas cartas");
 }
+
+// ---------------------------------------------------------------------------
+// Wand of Orcus — "Whenever equipped creature attacks or blocks, it and Zombies
+// you control gain deathtouch until end of turn. Whenever equipped creature
+// deals combat damage to a player, create that many 2/2 black Zombie creature
+// tokens."
+// ---------------------------------------------------------------------------
+
+const WAND_OF_ORCUS: &str = "Whenever equipped creature attacks or blocks, it and Zombies you control gain deathtouch until end of turn.\nWhenever equipped creature deals combat damage to a player, create that many 2/2 black Zombie creature tokens.\nEquip {3}";
+
+/// P0 tem o Urso (3/3, equipado), o Lobo (2/2, sem equipamento) e um Zumbi;
+/// P1 tem um Zumbi virado. Ataca o Urso se `equipped_attacks`, senão o Lobo.
+/// Devolve (Urso com toque mortífero, Zumbi de P0 com toque mortífero, Zumbi de
+/// P1 com toque mortífero, fichas de Zumbi de P0).
+fn wand_of_orcus(equipped_attacks: bool) -> (bool, bool, bool, usize) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P0, "Urso", 3, 3).id();
+    let wolf = s.add_creature(P0, "Lobo", 2, 2).id();
+    let my_zombie = s
+        .add_creature(P0, "Zumbi Aliado", 2, 2)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    let their_zombie = s
+        .add_creature(P1, "Zumbi Rival", 2, 2)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    let wand = s
+        .add_artifact_from_oracle(P0, "Wand of Orcus", WAND_OF_ORCUS)
+        .with_subtypes(vec!["Equipment"])
+        .as_legendary()
+        .id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), wand, bear);
+    // O Zumbi de P1 está virado: não bloqueia, o dano vai ao jogador.
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&their_zombie)
+        .expect("Zumbi Rival")
+        .tapped = true;
+    runner.advance_to_combat();
+    let attacker = if equipped_attacks { bear } else { wolf };
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("ataca");
+    resolve_stack(&mut runner);
+    runner.combat_damage();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let dt = |id: ObjectId| st.objects[&id].has_keyword(&Keyword::Deathtouch);
+    let tokens = st
+        .objects
+        .values()
+        .filter(|o| {
+            o.is_token && o.zone == Zone::Battlefield && o.controller == P0 && o.name == "Zombie"
+        })
+        .count();
+    (dt(bear), dt(my_zombie), dt(their_zombie), tokens)
+}
+
+/// CR 611.2c: o equipado e os Zumbis de P0 ganham toque mortífero (o Zumbi do
+/// oponente não); o dano de 3 cria três fichas de Zumbi.
+#[test]
+fn wand_of_orcus_grants_deathtouch_and_creates_zombies_for_damage() {
+    assert_eq!(wand_of_orcus(true), (true, true, false, 3));
+}
+
+/// Controle: quem ataca é outra criatura — nada dispara.
+#[test]
+fn wand_of_orcus_ignores_an_unequipped_attacker() {
+    assert_eq!(wand_of_orcus(false), (false, false, false, 0));
+}
