@@ -11898,6 +11898,26 @@ fn publish_effect_zone_choice_tracked_set(
     // this choice produced; `PutAtLibraryPosition` names no verb, so the table
     // answers `None` for it either way.
     let cause = effects::this_way_cause_for_action(effect_kind, destination);
+    // CR 608.2c: the choice of a later list slot joins the set its earlier
+    // slots published (`GameState::list_slot_choice_joins_chain_set`), so
+    // "those cards" names the whole list's members.
+    let joins_list_slot = if mid_pause {
+        state.list_slot_choice_joins_chain_set
+    } else {
+        std::mem::take(&mut state.list_slot_choice_joins_chain_set)
+    };
+    let joins_list = joins_list_slot
+        && matches!(effect_kind, EffectKind::ChangeZone)
+        && state
+            .chain_tracked_set_id
+            .is_some_and(|set| state.tracked_object_sets.contains_key(&set));
+    if joins_list {
+        effects::publish_tracked_set_with_causes(
+            state,
+            tracked.into_iter().map(|id| (id, cause)).collect(),
+        );
+        return;
+    }
     effects::publish_fresh_tracked_set_with_causes(state, tracked, cause);
 }
 

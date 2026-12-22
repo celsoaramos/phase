@@ -34577,6 +34577,16 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chain_tracked_set_id: Option<TrackedSetId>,
 
+    /// CR 608.2c: set when a later `ListSlot` slot of a list instruction pauses
+    /// on its own resolution-time choice ("exile it and up to one creature
+    /// that saddled it this turn" — Fortune, Loyal Steed) while an earlier
+    /// slot's set is the chain set. The choice's members then join that set,
+    /// so a following "those cards" names every object the instruction moved,
+    /// not only the chosen one. Overwritten at every ChangeZone prompt and
+    /// taken by the choice's terminal publication.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub list_slot_choice_joins_chain_set: bool,
+
     /// CR 608.2c: Isolated instruction-result records for every live resolving root.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub return_result_frames:
@@ -46829,6 +46839,7 @@ impl GameState {
             entering_aura_authority: None,
             replacement_may_cost_paused: false,
             staged_population_parent: None,
+            list_slot_choice_joins_chain_set: false,
             replacement_destructions: None,
             deferred_entry_events: Vec::new(),
             unsettled_entry_batch_events: Vec::new(),
@@ -51173,6 +51184,7 @@ impl GameState {
             // CR 608.2c: a logical zone-change group id and a stack depth, no
             // object or incarnation id, so it is out of this class.
             staged_population_parent: _,
+            list_slot_choice_joins_chain_set: _,
             replacement_destructions: _,
             pending_token_battlefield_entry: _,
             layers_dirty: _,
@@ -52828,6 +52840,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         pending_combat_lifelink: _,
         replacement_may_cost_paused: _,
         staged_population_parent: _,
+        list_slot_choice_joins_chain_set: _,
         replacement_destructions: _,
         deferred_entry_events: _,
         unsettled_entry_batch_events: _,

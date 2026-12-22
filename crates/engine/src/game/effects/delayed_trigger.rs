@@ -163,6 +163,9 @@ pub fn resolve(
             ))
         }
     };
+    if !uses_tracked_set {
+        upgrade_in_payload_tracked_set_returns(&mut effect_def);
+    }
 
     // CR 603.7c + CR 400.7e: Decide the expected-zone question from the
     // PARSER-EMITTED condition, while its `ParentTarget` anaphor is still
@@ -2587,6 +2590,44 @@ fn bind_tracked_set_to_effect(effect: &mut Effect, real_id: TrackedSetId) {
             };
         }
         _ => {}
+    }
+}
+
+/// CR 603.7a + CR 608.2c: inside a delayed payload, "those cards" after an
+/// earlier zone move of the SAME payload ("at end of combat, exile it and up
+/// to one creature that saddled it this turn, then return those cards to the
+/// battlefield" — Fortune, Loyal Steed) names the whole set that move
+/// published when the payload resolves. The payload announces no targets, so
+/// a singular `ChangeZone` over the set would offer a one-card pick; it is the
+/// same mass move the creation-time binding makes of a set published before
+/// the trigger was created (`bind_tracked_set_to_effect`), keeping the
+/// sentinel so the move reads the payload's own publication.
+pub(crate) fn upgrade_in_payload_tracked_set_returns(payload: &mut AbilityDefinition) {
+    let mut seen_zone_move = false;
+    let mut node = Some(payload);
+    while let Some(current) = node {
+        let is_set_return = current.multi_target.is_none()
+            && matches!(
+                &*current.effect,
+                Effect::ChangeZone {
+                    origin: None,
+                    target: TargetFilter::TrackedSet {
+                        id: TrackedSetId(0)
+                    },
+                    // CR 712.14a: the mass move has no "transformed" entry; a
+                    // singular "return it … transformed" keeps its own move.
+                    enter_transformed: false,
+                    ..
+                }
+            );
+        if seen_zone_move && is_set_return {
+            bind_tracked_set_to_effect(&mut current.effect, TrackedSetId(0));
+        }
+        seen_zone_move |= matches!(
+            &*current.effect,
+            Effect::ChangeZone { .. } | Effect::ChangeZoneAll { .. }
+        );
+        node = current.sub_ability.as_deref_mut();
     }
 }
 

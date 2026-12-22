@@ -17471,3 +17471,109 @@ fn mythweaver_poq_duplicates_each_land_of_the_batch() {
 fn mythweaver_poq_triggers_only_once_each_turn() {
     assert_eq!(mythweaver_poq(true), (2, 2, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Fortune, Loyal Steed — "Whenever Fortune attacks while saddled, at end of
+// combat, exile it and up to one creature that saddled it this turn, then
+// return those cards to the battlefield under their owner's control."
+// ---------------------------------------------------------------------------
+
+const FORTUNE_LOYAL_STEED_CEL: &str = "Whenever Fortune attacks while saddled, at end of combat, exile it and up to one creature that saddled it this turn, then return those cards to the battlefield under their owner's control.\nSaddle 1";
+
+/// P0 sela Fortune com "Montador" e ataca; no fim do combate escolhe o
+/// montador (`pick_rider`) ou nenhum. Devolve, para Fortune e o montador,
+/// (zona do objeto com esse nome no campo de P0, se houver; quantos estão no
+/// exílio).
+fn fortune_loyal_steed(pick_rider: bool) -> (bool, bool, usize) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let fortune = s
+        .add_creature_from_oracle(P0, "Fortune, Loyal Steed", 2, 4, FORTUNE_LOYAL_STEED_CEL)
+        .with_subtypes(vec!["Beast", "Mount"])
+        .id();
+    let rider = s.add_creature(P0, "Montador", 1, 1).id();
+    let mut runner = s.build();
+    for id in [fortune, rider] {
+        let turn = runner.state().turn_number;
+        let object = runner.state_mut().objects.get_mut(&id).unwrap();
+        object.summoning_sick = false;
+        object.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner
+        .act(GameAction::SaddleMount {
+            mount_id: fortune,
+            creature_ids: vec![],
+        })
+        .expect("sela");
+    runner
+        .act(GameAction::SaddleMount {
+            mount_id: fortune,
+            creature_ids: vec![rider],
+        })
+        .expect("paga a sela");
+    runner.advance_until_stack_empty();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(fortune, AttackTarget::Player(P1))])
+        .expect("ataca");
+    let _ = runner.combat_damage();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                let pick: Vec<ObjectId> = if pick_rider {
+                    cards.into_iter().filter(|id| *id == rider).collect()
+                } else {
+                    Vec::new()
+                };
+                runner
+                    .act(GameAction::SelectCards { cards: pick })
+                    .expect("escolhe");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("aceita");
+            }
+            WaitingFor::Priority { .. }
+                if runner.state().stack.is_empty()
+                    && runner.state().phase == Phase::PostCombatMain =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("Fortune: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    let on_battlefield = |name: &str| {
+        st.battlefield
+            .iter()
+            .any(|id| st.objects[id].name == name && st.objects[id].controller == P0)
+    };
+    let exiled = st
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Exile)
+        .count();
+    (
+        on_battlefield("Fortune, Loyal Steed"),
+        on_battlefield("Montador"),
+        exiled,
+    )
+}
+
+/// CR 603.7a + CR 610.3: Fortune e o montador escolhido saem para o exílio no
+/// fim do combate e voltam ao campo; nada fica no exílio.
+#[test]
+fn fortune_blinks_itself_and_its_rider_at_end_of_combat() {
+    assert_eq!(fortune_loyal_steed(true), (true, true, 0));
+}
+
+/// Controle: sem montador escolhido, só Fortune pisca, e o montador nunca saiu.
+#[test]
+fn fortune_blinks_alone_without_a_chosen_rider() {
+    assert_eq!(fortune_loyal_steed(false), (true, true, 0));
+}

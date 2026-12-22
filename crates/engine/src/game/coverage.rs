@@ -12194,7 +12194,20 @@ fn scan_stranded_tracked_set(def: &AbilityDefinition, inside_unbound_delayed: bo
             DirectEffectPayloadEdge::CreateDelayedTriggerEffect => delayed_payload_is_unbound,
             _ => inside_unbound_delayed,
         };
-        found |= scan_stranded_tracked_set(payload, payload_state);
+        // CR 603.7a + CR 608.2c: an unbound payload is scanned as the runtime
+        // creates it — a return of the set an earlier move of the SAME payload
+        // published is a mass move then (Fortune, Loyal Steed), not a strand.
+        if matches!(edge, DirectEffectPayloadEdge::CreateDelayedTriggerEffect)
+            && delayed_payload_is_unbound
+        {
+            let mut created = payload.clone();
+            crate::game::effects::delayed_trigger::upgrade_in_payload_tracked_set_returns(
+                &mut created,
+            );
+            found |= scan_stranded_tracked_set(&created, payload_state);
+        } else {
+            found |= scan_stranded_tracked_set(payload, payload_state);
+        }
     });
     // Replacement-owned payloads carry the same executable bodies: an unbound
     // delayed tracked-set return nested in an `AddTargetReplacement` body
@@ -18130,6 +18143,47 @@ mod tests {
         assert!(
             !clean_features.contains_key(TAG),
             "reach-guard: a face with no replacements must not emit the tag"
+        );
+    }
+
+    /// CR 603.7a + CR 608.2c: a delayed payload whose own earlier move publishes
+    /// the set it returns (Fortune, Loyal Steed: "at end of combat, exile it and
+    /// up to one creature that saddled it this turn, then return those cards")
+    /// is created as a mass return and does not strand; a payload that only
+    /// returns a set published before the trigger was created still does.
+    #[test]
+    fn in_payload_published_tracked_set_return_is_not_stranded() {
+        const FORTUNE: &str = "Whenever Fortune attacks while saddled, at end of combat, exile it and up to one creature that saddled it this turn, then return those cards to the battlefield under their owner's control.";
+        let parsed = crate::parser::parse_oracle_text(
+            FORTUNE,
+            "Fortune, Loyal Steed",
+            &[],
+            &["Creature".to_string()],
+            &["Beast".to_string(), "Mount".to_string()],
+        );
+        let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+        assert!(
+            !super::delayed_trigger_strands_a_tracked_set(execute),
+            "the payload's own exile publishes the set its return moves"
+        );
+        let mut return_only = execute.clone();
+        if let crate::types::ability::Effect::CreateDelayedTrigger { effect, .. } =
+            return_only.effect.as_mut()
+        {
+            let mut tail = effect.as_ref().clone();
+            while let Some(next) = tail.sub_ability.take() {
+                tail = *next;
+            }
+            **effect = tail;
+        } else {
+            panic!(
+                "fixture must be a delayed trigger, got {:?}",
+                return_only.effect
+            );
+        }
+        assert!(
+            super::delayed_trigger_strands_a_tracked_set(&return_only),
+            "reach guard: a bare return of an earlier set still strands"
         );
     }
 
