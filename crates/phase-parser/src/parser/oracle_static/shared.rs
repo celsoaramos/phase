@@ -1486,6 +1486,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

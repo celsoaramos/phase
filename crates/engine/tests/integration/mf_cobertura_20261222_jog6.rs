@@ -133,3 +133,75 @@ fn overwhelming_splendor_on_the_other_player_leaves_you_free() {
     assert!(try_activate(runner, board.bear));
     assert_eq!(life(runner, P0), before + 2);
 }
+
+// ---------------------------------------------------------------------------
+// "Could produce" filter (CR 106.7): Obsidian Charmaw
+// ---------------------------------------------------------------------------
+
+const OBSIDIAN_CHARMAW: &str = "This spell costs {1} less to cast for each land your opponents control that could produce {C}.\nFlying\nWhen this creature enters, destroy target nonbasic land an opponent controls.";
+
+/// Casts Obsidian Charmaw ({3}{R}{R}) from a pool of {R}{R}{C}. P1 controls
+/// `colorless_lands` lands that tap for {C} (the first one tapped) and a land
+/// that taps for {R}; P0 controls a tapped land that taps for {C}. Returns
+/// whether the Charmaw reached the battlefield.
+fn charmaw_cast_with(colorless_lands: usize) -> bool {
+    use engine::game::scenario::GameRunner;
+    use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+    use engine::types::zones::Zone;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Top A", "Top B"]);
+    scenario.with_library_top(P1, &["Other A", "Other B"]);
+    let charmaw = scenario
+        .add_creature_to_hand_from_oracle(P0, "Obsidian Charmaw", 4, 4, OBSIDIAN_CHARMAW)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red, ManaCostShard::Red],
+            generic: 3,
+        })
+        .id();
+    let their_colorless: Vec<ObjectId> = (0..colorless_lands)
+        .map(|i| {
+            scenario
+                .add_land_from_oracle(P1, &format!("Waste {i}"), "{T}: Add {C}.")
+                .id()
+        })
+        .collect();
+    let red_land = scenario
+        .add_land_from_oracle(P1, "Red Land", "{T}: Add {R}.")
+        .id();
+    let own = scenario
+        .add_land_from_oracle(P0, "Own Waste", "{T}: Add {C}.")
+        .id();
+    let mut state = scenario.build().state().clone();
+    state.objects.get_mut(&own).unwrap().tapped = true;
+    if let Some(first) = their_colorless.first() {
+        state.objects.get_mut(first).unwrap().tapped = true;
+    }
+    for (index, kind) in [ManaType::Red, ManaType::Red, ManaType::Colorless]
+        .into_iter()
+        .enumerate()
+    {
+        state.add_mana_to_pool(
+            P0,
+            ManaUnit::new(kind, ObjectId(96_000 + index as u64), false, Vec::new()),
+        );
+    }
+    let mut runner = GameRunner::from_state(state);
+    // The enters trigger destroys the opponent's nonbasic red land.
+    let _ = runner.cast(charmaw).target_object(red_land).try_resolve();
+    runner.state().objects[&charmaw].zone == Zone::Battlefield
+}
+
+/// Two opponent lands could produce {C} (one of them tapped: CR 106.7 ignores
+/// whether the ability could be activated), so {3}{R}{R} − 2 = {1}{R}{R}, the
+/// whole pool. The opponent's red land and P0's own colorless land don't count.
+#[test]
+fn obsidian_charmaw_counts_opponent_lands_that_could_produce_colorless() {
+    assert!(charmaw_cast_with(2));
+}
+
+/// Control: with one such land the cost is {2}{R}{R}, more than the pool.
+#[test]
+fn obsidian_charmaw_with_one_colorless_land_costs_too_much() {
+    assert!(!charmaw_cast_with(1));
+}

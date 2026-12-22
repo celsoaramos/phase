@@ -1440,6 +1440,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::WasKicked => parts.push("kicked".into()),
             FilterProp::HasXInActivationCost => parts.push("with {X} in activation cost".into()),
             FilterProp::HasManaAbility => parts.push("with a mana ability".into()),
+            FilterProp::CouldProduceMana { mana } => {
+                parts.push(format!("that could produce {mana:?} mana"))
+            }
             FilterProp::HasActivatedAbility { kind } => match kind {
                 None => parts.push("with an activated ability".into()),
                 Some(kind) => parts.push(format!("with a {kind:?} activated ability")),
