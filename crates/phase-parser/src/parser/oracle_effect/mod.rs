@@ -19751,11 +19751,8 @@ fn try_parse_have_redirection(
                 if let Some(ast) =
                     subject::try_parse_subject_predicate_ast(&self_named_redirected, ctx)
                 {
-                    return Some(lower_clause_ast_with_damage_context(
-                        ast,
-                        ctx,
-                        text,
-                        damage_context,
+                    return Some(subject::causative_have_offers_unblocked_assignment(
+                        lower_clause_ast_with_damage_context(ast, ctx, text, damage_context),
                     ));
                 }
             }
@@ -19779,11 +19776,8 @@ fn try_parse_have_redirection(
     // the prior allowlist (`target | it | that | each | all | them | another
     // | this | ~ | enchanted | equipped`) rejected.
     if let Some(ast) = subject::try_parse_subject_predicate_ast(redirected_text, ctx) {
-        return Some(lower_clause_ast_with_damage_context(
-            ast,
-            ctx,
-            text,
-            damage_context,
+        return Some(subject::causative_have_offers_unblocked_assignment(
+            lower_clause_ast_with_damage_context(ast, ctx, text, damage_context),
         ));
     }
 

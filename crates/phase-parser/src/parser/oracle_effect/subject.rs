@@ -2505,6 +2505,33 @@ fn tapped_bound_prohibition_duration(lower: &str) -> Option<Duration> {
     })
 }
 
+/// CR 510.1c + CR 608.2d: the causative "[you may] have <subject> assign
+/// <its> combat damage … as though <it> weren't blocked" (Predatory Focus,
+/// Gurzigost) gives the controller the option at combat damage; only the bare
+/// form without a causative head (Outmaneuver) requires that assignment.
+/// `try_parse_have_redirection` strips the "have" before the subject parser
+/// sees the clause, so it hands its lowered clause here to restore the option.
+pub(super) fn causative_have_offers_unblocked_assignment(
+    mut clause: ParsedEffectClause,
+) -> ParsedEffectClause {
+    if let Effect::GenericEffect {
+        static_abilities, ..
+    } = &mut clause.effect
+    {
+        for modification in static_abilities
+            .iter_mut()
+            .flat_map(|definition| definition.modifications.iter_mut())
+        {
+            if let ContinuousModification::AssignDamageAsThoughUnblocked { assignment } =
+                modification
+            {
+                *assignment = crate::types::ability::UnblockedAssignment::MayChoose;
+            }
+        }
+    }
+    clause
+}
+
 fn try_parse_subject_restriction_clause(
     text: &str,
     ctx: &mut ParseContext,
