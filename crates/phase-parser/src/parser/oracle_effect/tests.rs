@@ -39682,6 +39682,57 @@ fn strip_unless_cast_using_teamwork() {
     assert_eq!(text, "discard a card");
 }
 
+/// CR 115.1 + CR 108.3 + CR 608.2k: Crown of Doom — "other than this
+/// artifact's owner" excludes the owner from the player target, and "it" with
+/// no object antecedent names the artifact itself.
+#[test]
+fn target_player_other_than_owner_gains_control_of_the_source() {
+    let parsed = parse_oracle_text(
+        "{2}: Target player other than this artifact's owner gains control of it. Activate only during your turn.",
+        "Crown of Doom",
+        &[],
+        &["Artifact".into()],
+        &[],
+    );
+    let Effect::GiveControl { target, recipient } = &*parsed.abilities[0].effect else {
+        panic!("expected GiveControl, got {:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(*target, TargetFilter::SelfRef);
+    assert_eq!(
+        *recipient,
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::SourceOwner),
+                relation: PlayerRelation::All,
+            }),
+        }
+    );
+}
+
+/// CR 115.1: "target player other than you" excludes the controller.
+#[test]
+fn target_player_other_than_you_excludes_the_controller() {
+    let parsed = parse_oracle_text(
+        "{1}: Target player other than you draws a card.",
+        "Test Relic",
+        &[],
+        &["Artifact".into()],
+        &[],
+    );
+    let Effect::Draw { target, .. } = &*parsed.abilities[0].effect else {
+        panic!("expected Draw, got {:?}", parsed.abilities[0].effect);
+    };
+    assert_eq!(
+        *target,
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::Controller),
+                relation: PlayerRelation::All,
+            }),
+        }
+    );
+}
+
 /// CR 205.3i + CR 608.2k: Wonderscape Sage — "that land" names the land
 /// returned as the activation cost; the gate is its land-type class.
 #[test]
@@ -82836,6 +82887,7 @@ fn player_filter_has_chosen_color(pf: &PlayerFilter) -> bool {
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering

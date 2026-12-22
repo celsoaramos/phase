@@ -2671,6 +2671,7 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
             return format!("{who} who performed {action:?} this way");
         }
         PlayerFilter::OwnersOfCardsExiledBySource => "owners of cards exiled with source",
+        PlayerFilter::SourceOwner => "the source's owner",
         PlayerFilter::TriggeringPlayer => "the triggering player",
         // Must render distinctly from the triggering player and from the
         // parent target's controller: each names a different player.
@@ -13769,6 +13770,7 @@ fn player_filter_feature(scope: &PlayerFilter) -> (&'static str, FeatureSupport)
         PlayerFilter::ZoneChangedThisWay => ("ZoneChangedThisWay", Unhandled),
         PlayerFilter::PerformedActionThisWay { .. } => ("PerformedActionThisWay", Handled),
         PlayerFilter::OwnersOfCardsExiledBySource => ("OwnersOfCardsExiledBySource", Handled),
+        PlayerFilter::SourceOwner => ("SourceOwner", Handled),
         PlayerFilter::TriggeringPlayer => ("TriggeringPlayer", Handled),
         // CR 608.2h: resolved by `matches_player_scope` through
         // `targeting::event_referent_controller`.

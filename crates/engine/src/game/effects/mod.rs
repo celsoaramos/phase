@@ -630,6 +630,10 @@ pub fn matches_player_scope(
                     PlayerFilter::OwnersOfCardsExiledBySource => {
                         crate::game::players::owns_card_exiled_by_source(state, p.id, source_id)
                     }
+                    // CR 108.3: the owner of the ability's source.
+                    PlayerFilter::SourceOwner => {
+                        object_owner_with_lki(state, source_id) == Some(p.id)
+                    }
                     // CR 603.7c: Match only the triggering player extracted from
                     // `state.current_trigger_event`.
                     PlayerFilter::TriggeringPlayer => state
@@ -16286,6 +16290,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
         | PlayerFilter::TrackedSetPossessor { .. }
         | PlayerFilter::VotedFor { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         // Per-candidate board / scalar comparisons.
         | PlayerFilter::ControlsCount { .. }
         | PlayerFilter::PlayerAttribute { .. } => true,
@@ -19690,6 +19695,7 @@ fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         // Plain relations, turn/combat ledgers, event-context anchors, vote
         // ballots, linked-exile piles — none consults `tracked_object_sets`.
         | PlayerFilter::Controller
+        | PlayerFilter::SourceOwner
         | PlayerFilter::Opponent
         | PlayerFilter::DefendingPlayer
         | PlayerFilter::OpponentLostLife
@@ -25081,11 +25087,17 @@ pub(crate) fn controller_for_relative_filter(
 /// Reads the live object first, then its LKI snapshot. Used by the source-owner
 /// shuffle and the third-person reveal/owner anaphors that follow it.
 pub(crate) fn source_owner(state: &GameState, ability: &ResolvedAbility) -> Option<PlayerId> {
+    object_owner_with_lki(state, ability.source_id)
+}
+
+/// CR 108.3 + CR 608.2h: the owner of `object_id` — the live object, else its
+/// last known information.
+pub(crate) fn object_owner_with_lki(state: &GameState, object_id: ObjectId) -> Option<PlayerId> {
     state
         .objects
-        .get(&ability.source_id)
+        .get(&object_id)
         .map(|object| object.owner)
-        .or_else(|| state.lki_cache.get(&ability.source_id).map(|lki| lki.owner))
+        .or_else(|| state.lki_cache.get(&object_id).map(|lki| lki.owner))
 }
 
 /// CR 508.5 + CR 508.7a: whether `filter` is a `DefendingPlayer { reading }`
@@ -40067,6 +40079,8 @@ fn scoped_player_matches_filter(
     let controller = ability.original_controller.unwrap_or(ability.controller);
     match filter {
         PlayerFilter::Controller => candidate == controller,
+        // CR 108.3: the owner of the ability's source.
+        PlayerFilter::SourceOwner => source_owner(state, ability) == Some(candidate),
         // CR 102.2 / CR 102.3: "opponent" is a game-topology relation, not raw
         // player-ID inequality. In team multiplayer, a teammate is neither the
         // controller nor an opponent.

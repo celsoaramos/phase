@@ -4952,6 +4952,7 @@ fn filter_node_reads_zone(node: FilterGrammarNode<'_>, zone: Zone) -> bool {
             | PlayerFilter::AnyOf { .. }
             | PlayerFilter::TrackedSetPossessor { .. }
             | PlayerFilter::Controller
+            | PlayerFilter::SourceOwner
             | PlayerFilter::Opponent
             | PlayerFilter::DefendingPlayer
             | PlayerFilter::OpponentLostLife
@@ -5731,6 +5732,7 @@ fn player_filter_reads_life(pf: &PlayerFilter) -> bool {
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering

@@ -1110,6 +1110,40 @@ pub fn parse_target_with_syntax<'a>(
     parse_target_with_referent(text, ctx, ThresholdReferent::Candidate)
 }
 
+/// CR 115.1 + CR 108.3: "other than you" / "other than ~'s owner" after a
+/// player target noun — the slot names every player of the head noun's
+/// population except the anchor player. The anchor must end at a word
+/// boundary, so a longer anchor phrase is never half-read.
+#[inline(never)]
+fn parse_target_player_other_than(
+    input: &str,
+    head_relation: PlayerRelation,
+) -> Option<(TargetFilter, &str)> {
+    let lower = input.to_lowercase();
+    let (exclude, rest) = nom_on_lower(input, &lower, |i| {
+        terminated(
+            preceded(
+                tag("other than "),
+                alt((
+                    value(PlayerFilter::Controller, tag("you")),
+                    value(PlayerFilter::SourceOwner, tag("~'s owner")),
+                )),
+            ),
+            peek(alt((eof, tag(" "), tag(","), tag(".")))),
+        )
+        .parse(i)
+    })?;
+    Some((
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(exclude),
+                relation: head_relation,
+            }),
+        },
+        rest,
+    ))
+}
+
 fn parse_target_with_referent<'a>(
     text: &'a str,
     ctx: &mut ParseContext,
@@ -1783,6 +1817,13 @@ fn parse_target_with_referent<'a>(
                     PlayerRelation::Opponent
                 }
             };
+            // CR 115.1 + CR 601.2c: "target player other than <anchor>" excludes
+            // the anchor player from the slot's legal domain (Crown of Doom).
+            if let Some((bound, clause_rest)) =
+                parse_target_player_other_than(after_noun, head_relation)
+            {
+                return (bound, clause_rest, syntax);
+            }
             let mut tentative_ctx = ctx.clone();
             if let Ok((clause_rest, predicates)) =
                 super::oracle_effect::parse_target_player_relative_clause(

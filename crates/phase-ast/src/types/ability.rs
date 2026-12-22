@@ -11037,6 +11037,7 @@ pub fn player_filter_contains(filter: &PlayerFilter, leaf: &dyn Fn(&TargetFilter
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
@@ -11354,6 +11355,7 @@ pub fn player_filter_grammar_any(
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
@@ -12123,6 +12125,7 @@ pub fn rewrite_player_filter_props<C>(
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
@@ -14728,6 +14731,7 @@ fn player_filter_has_unsupported_selected_ref(player: &PlayerFilter) -> bool {
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
@@ -18093,6 +18097,10 @@ pub enum PlayerFilter {
     /// CR 601.2a + CR 201.5a: the player who cast the granting object; lowered to
     /// `TargetFilter::SpecificPlayer` when the grant is latched.
     GrantingObjectCaster,
+    /// CR 108.3: the owner of the ability's source object — "target player
+    /// other than this artifact's owner" (Crown of Doom). Read from the source
+    /// live, else from its last known information (CR 608.2h).
+    SourceOwner,
     /// CR 102.1 + CR 608.2c: the union of `filters`. A player is in the set iff
     /// some member names it, by that member's own semantics. The dual of
     /// `AllExcept`. Resolved by the ability-aware
@@ -32351,10 +32359,17 @@ pub fn paired_subject_filters(effect: &Effect) -> Option<[&TargetFilter; 2]> {
 
 /// CR 115.1 + CR 601.2c: a `GiveControl` recipient that names a declared player
 /// target — "target player" (`TargetFilter::Player`) or "target opponent" (the
-/// contentless opponent filter, `payer_is_declared_target`). Such a recipient is
-/// announced as its own target slot (`become_copy_recipient_slot_filter`).
+/// contentless opponent filter, `payer_is_declared_target`), or a restricted
+/// player target ("target player other than this artifact's owner" — Crown of
+/// Doom), which is a `PlayerMatching` exactly as a restricted player target is
+/// in every other player-effect slot (`targeting::denotes_player_predicate_target`).
+/// Such a recipient is announced as its own target slot
+/// (`become_copy_recipient_slot_filter`).
 pub fn give_control_recipient_is_declared(recipient: &TargetFilter) -> bool {
-    matches!(recipient, TargetFilter::Player) || payer_is_declared_target(recipient)
+    matches!(
+        recipient,
+        TargetFilter::Player | TargetFilter::PlayerMatching { .. }
+    ) || payer_is_declared_target(recipient)
 }
 
 /// CR 608.2k + CR 601.2c: the subset of `paired_subject_filters` that actually
@@ -32600,6 +32615,7 @@ fn quantity_ref_recipient_read_with(
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
+            | PlayerFilter::SourceOwner
             | PlayerFilter::TriggeringPlayer
             | PlayerFilter::TriggeringSourceController
             | PlayerFilter::OpponentOtherThanTriggering
