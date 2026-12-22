@@ -15768,9 +15768,11 @@ fn parse_effect_clause_inner_with_damage_context(
         });
     }
     // CR 705.1 + CR 608.2c: a set chosen by each object's own coin flip ("Destroy
-    // each creature whose coin comes up tails" — Rakdos, the Showstopper; "each
-    // player whose coin comes up tails" — Goblin Assassin, Mana Clash) needs a
-    // per-object flip outcome the engine doesn't model. The type phrase would
+    // each creature whose coin comes up tails" — Rakdos, the Showstopper; "deals
+    // 1 damage to each player whose coin comes up tails" — Mana Clash) needs a
+    // per-object flip outcome the engine doesn't model. (The player SUBJECT
+    // form, "each player whose coin comes up tails sacrifices …" — Goblin
+    // Assassin — is read by `lower::strip_coin_flip_result_clause`.) The type phrase would
     // otherwise stop before the relative clause and drop it silently, applying
     // the effect to EVERY object, so the clause fails closed.
     let lower_head = text.to_lowercase();
