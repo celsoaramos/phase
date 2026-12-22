@@ -416,10 +416,10 @@
   },
   {
    "carta": "Bend or Break",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 28,
-   "motivo": "o motor não tem separação em pilhas (CR 700.3): \"separates all nontoken lands they control into two piles\" cai em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a separação em pilhas veio com a card/mf-relatos-20261222-00; o teste desta branch joga a carta com uma ficha de terreno na mesa (CR 700.3 + CR 111.1): \"all nontoken lands\" deixa a ficha fora das pilhas, sem ser destruída nem virada, e os terrenos que não são ficha se dividem, uma pilha destruída e a outra virada.",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Arcade Gannon",
@@ -1043,8 +1043,8 @@
    "carta": "Hostile Negotiations",
    "estado": "bloqueada",
    "grupo": 123,
-   "motivo": "duas pilhas viradas para baixo, você vira uma, o oponente escolhe: o motor não tem pilhas de exílio separadas",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "a separação em pilhas existe, mas não com duas pilhas exiladas viradas para baixo, a escolha de qual pilha virar para cima e a escolha do oponente entre elas; o exílio do topo em duas pilhas também não existe.",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Abstract Performance",
@@ -1159,10 +1159,10 @@
   },
   {
    "carta": "Split the Spoils",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 142,
-   "motivo": "o motor não tem separação em pilhas (CR 700.3): \"separate them into two piles\" cai em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Exile up to five target permanent cards from your graveyard and separate them into two piles. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard\": quem separa é o controlador e quem escolhe é o oponente (CR 700.3) (teste: o oponente escolhe a pilha B e ela vai para a mão, a A para o cemitério; caso de controle com a pilha A; com três jogadores o controlador indica qual oponente escolhe; um instantâneo fica fora por não ser card de permanente).",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Become Anonymous",
@@ -1681,8 +1681,8 @@
    "carta": "Curse of Surveillance",
    "estado": "bloqueada",
    "grupo": 218,
-   "motivo": "'any number of target players other than that player each draw cards equal to the number of Curses attached to that player' não é representável.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"any number of target players other than that player\" pede um alvo de jogador com exclusão do jogador encantado; o filtro de jogador-alvo não tem exclusão (hoje \"target player other than you\" perde a exclusão em silêncio), e \"each draw cards equal to the number of Curses attached to that player\" precisa da contagem de Maldições presas ao jogador encantado.",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Nightmare Moon",
@@ -1779,8 +1779,8 @@
    "carta": "Psychotic Episode",
    "estado": "bloqueada",
    "grupo": 233,
-   "motivo": "Revelar mão e topo do grimório e escolher 'a card revealed this way' entre as duas zonas não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o parser lê errado sem avisar: sai revelar o topo e escolher no exílio, e a mão revelada se perde; falta a revelação de mão e topo do grimório com a escolha de \"a card revealed this way\" entre as duas zonas e o \"that player puts the chosen card on the bottom of their library\".",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Calamity, Galloping Inferno",
@@ -3723,9 +3723,10 @@
   },
   {
    "carta": "Goblin Assassin",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 86,
-   "motivo": "\"each player flips a coin. Each player whose coin comes up tails sacrifices…\" precisa do resultado da moeda de CADA jogador ligado a ele; o FlipCoins por jogador não tem ramo de resultado por jogador (e a forma \"If the coin comes up tails, that player…\" perde a condição)"
+   "motivo": "cada jogador joga a própria moeda e o resultado fica registrado por jogador (CR 705.1 + CR 705.2); \"Each player whose coin comes up tails sacrifices a creature\" filtra os jogadores pela coroa (teste: só quem tirou coroa sacrifica; quem tirou cara fica com a criatura; em várias sementes aparecem as quatro combinações).",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Hazezon, Shaper of Sand",
@@ -5272,9 +5273,10 @@
   },
   {
    "carta": "Watchers of the Dead",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 80,
-   "motivo": "\"chooses two cards in their graveyard and exiles the rest\" precisa de um efeito de guardar N cartas do cemitério e exilar o resto (o motor só tem a versão do campo, com sacrifício)"
+   "motivo": "\"Each opponent chooses two cards in their graveyard and exiles the rest\" vira o exílio contado do cemitério de cada oponente, tamanho do cemitério menos dois, nunca abaixo de zero, escolhido pelo dono do cemitério (CR 701.13a + CR 107.1b); escolher as duas que ficam ou as que saem dá o mesmo resultado (teste com três jogadores: o oponente com quatro cards exila dois à escolha dele; o oponente com um card não é consultado e o mantém; o cemitério do controlador fica intacto).",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Command the Stage",
@@ -5354,9 +5356,10 @@
   },
   {
    "carta": "Callous Oppressor",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 167,
-   "motivo": "\"As ~ enters, an opponent chooses a creature type\" não é lido; e a escolha com quem escolhe = \"um oponente\" não resolve no motor (não há como indicar qual oponente), então ela não aconteceria"
+   "motivo": "\"As this creature enters, an opponent chooses a creature type\": o controlador escolhe o oponente e esse oponente escolhe o tipo, guardado no permanente (CR 608.2d + CR 614.1c); \"target creature that isn't of the chosen type\" passa a ser lido (CR 205.3m) (teste com três jogadores: o controlador indica o terceiro jogador, que nomeia Elfo; o Elfo não é alvo válido e o Goblin é roubado).",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Dearly Departed",
@@ -5457,7 +5460,8 @@
    "carta": "Officious Interrogation",
    "estado": "bloqueada",
    "grupo": 320,
-   "motivo": "X é a soma das criaturas de TODOS os jogadores-alvo; o controlador-alvo do motor só lê o primeiro alvo"
+   "motivo": "X é a soma das criaturas de todos os jogadores-alvo; a referência ao jogador declarado (DeclaredPlayer) e os controladores-alvo só leem o primeiro jogador alvo, e não há anáfora plural \"those players\".",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Infernal Offering",
@@ -6348,7 +6352,8 @@
    "carta": "Ravener",
    "estado": "bloqueada",
    "grupo": 479,
-   "motivo": "\"target creature attacks target opponent this turn if able\": o ForceAttack só aceita defensor anafórico (\"you\", \"that player\", \"its owner\", \"~\"); um segundo alvo de jogador para o defensor não existe."
+   "motivo": "o motor já força o ataque a um defensor lido de outro alvo da cadeia (ParentTargetSlot no ForceAttack), mas o parser perde os dois alvos de \"target creature attacks target opponent this turn if able\": falta montar a cadeia com o alvo da criatura e um segundo alvo de oponente que o ForceAttack leia como defensor (CR 508.1d + CR 115.1).",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Jared Carthalion, True Heir",
@@ -6501,9 +6506,10 @@
   },
   {
    "carta": "Waking the Trolls",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 30,
-   "motivo": "capítulo III: \"Choose target opponent\" sai como alvo de permanente, \"equal to the difference\" fica como variável sem valor e o \"if they control fewer lands than you\" se perde."
+   "motivo": "capítulo III: \"If they control fewer lands than you\" vira comparação de terrenos do oponente escolhido com os seus, e \"equal to the difference\" lê a diferença dessa comparação (CR 608.2c + CR 115.1); a Saga inteira é lida sem lacuna (teste joga o texto do capítulo III: com 5 terrenos contra 2 cria três Trolls; contra o outro oponente, com 4, cria um, porque conta o alvo; contra um alvo com 7 terrenos não cria nenhum).",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Haunting Imitation",
@@ -7699,7 +7705,8 @@
   {
    "carta": "Call the Coppercoats",
    "estado": "bloqueada",
-   "motivo": "'X is the number of creatures those opponents control' com 'any number of target opponents' pede um controlador que seja TODOS os jogadores alvo; ControllerRef só lê o primeiro jogador alvo e o próprio tipo proíbe um terceiro Target* sem refatorar para TargetPlayer { constraint }"
+   "motivo": "\"those opponents\" depois de \"any number of target opponents\" pede contar as criaturas de TODOS os jogadores-alvo; a referência ao jogador declarado (DeclaredPlayer) e os controladores-alvo só leem o primeiro jogador alvo.",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Dire Fleet Daredevil",
@@ -7863,8 +7870,9 @@
   },
   {
    "carta": "Commander's Insight",
-   "estado": "bloqueada",
-   "motivo": "a contagem de conjurações da zona de comando só existe para o controlador; falta uma por jogador alvo"
+   "estado": "corrigida",
+   "motivo": "a contagem de conjurações do comandante a partir da zona de comando ganha o eixo de jogador, e \"they've cast a commander\" lê o jogador alvo (CR 903.8); \"draws X cards plus an additional card for each …\" soma as duas contagens (teste: X = 2 contra quem conjurou o comandante três vezes compra 5; contra o controlador, que conjurou uma vez, compra 3, e o outro jogador não compra).",
+   "branch": "card/mf-cobertura-20261222-jog4"
   },
   {
    "carta": "Greymond, Avacyn's Stalwart",
