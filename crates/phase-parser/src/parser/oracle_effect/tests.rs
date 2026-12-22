@@ -124298,3 +124298,81 @@ fn activation_trigger_that_targets_reads_the_ability_targets_at_the_event() {
         Some(crate::types::ability::Effect::CopySpell { .. })
     ));
 }
+
+#[test]
+fn repeat_process_for_substitutions_reads_card_types_and_mana_values() {
+    // CR 608.2c: Firemind's Foresight / Invoke Despair / Equipoise lists.
+    use super::sequence::{try_parse_repeat_process_for_substitutions, ProcessSubstitution};
+    use crate::types::card_type::CoreType;
+    assert_eq!(
+        try_parse_repeat_process_for_substitutions(
+            "Then repeat this process for instant cards with mana values 2 and 1."
+        ),
+        Some(vec![
+            ProcessSubstitution::ManaValue(2),
+            ProcessSubstitution::ManaValue(1)
+        ])
+    );
+    assert_eq!(
+        try_parse_repeat_process_for_substitutions(
+            "Then repeat this process for an enchantment and a planeswalker."
+        ),
+        Some(vec![
+            ProcessSubstitution::CardType(CoreType::Enchantment),
+            ProcessSubstitution::CardType(CoreType::Planeswalker)
+        ])
+    );
+    assert_eq!(
+        try_parse_repeat_process_for_substitutions(
+            "Repeat this process for artifacts and creatures."
+        ),
+        Some(vec![
+            ProcessSubstitution::CardType(CoreType::Artifact),
+            ProcessSubstitution::CardType(CoreType::Creature)
+        ])
+    );
+    // A keyword list or a count is another directive.
+    assert_eq!(
+        try_parse_repeat_process_for_substitutions("Repeat this process for flying and reach."),
+        None
+    );
+    assert_eq!(
+        try_parse_repeat_process_for_substitutions("Repeat this process once."),
+        None
+    );
+}
+
+#[test]
+fn repeat_process_for_mana_values_re_emits_the_search_per_value() {
+    // CR 608.2c: Firemind's Foresight.
+    let def = parse_effect_chain(
+        "Search your library for an instant card with mana value 3, reveal it, and put it into your hand. Then repeat this process for instant cards with mana values 2 and 1. Then shuffle.",
+        AbilityKind::Spell,
+    );
+    let mut searched = Vec::new();
+    let mut node = Some(&def);
+    let mut last = None;
+    while let Some(current) = node {
+        if let Effect::SearchLibrary {
+            filter: TargetFilter::Typed(typed),
+            ..
+        } = current.effect.as_ref()
+        {
+            searched.extend(typed.properties.iter().filter_map(|prop| match prop {
+                FilterProp::Cmc {
+                    comparator: Comparator::EQ,
+                    value: QuantityExpr::Fixed { value },
+                } => Some(*value),
+                _ => None,
+            }));
+        }
+        assert!(
+            !matches!(current.effect.as_ref(), Effect::Unimplemented { .. }),
+            "{def:#?}"
+        );
+        last = Some(current.effect.as_ref());
+        node = current.sub_ability.as_deref();
+    }
+    assert_eq!(searched, vec![3, 2, 1], "{def:#?}");
+    assert!(matches!(last, Some(Effect::Shuffle { .. })), "{def:#?}");
+}

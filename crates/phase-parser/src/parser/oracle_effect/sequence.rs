@@ -13749,6 +13749,69 @@ pub(super) fn try_parse_repeat_process_for_keywords(text: &str) -> Option<Vec<Ke
     }
 }
 
+/// CR 608.2c: what one repetition of "repeat this process for <list>"
+/// substitutes into the process it repeats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProcessSubstitution {
+    /// "for an enchantment and a planeswalker" (Invoke Despair): the repetition
+    /// selects this card type instead of the process's.
+    CardType(CoreType),
+    /// "for instant cards with mana values 2 and 1" (Firemind's Foresight): the
+    /// repetition looks for this mana value instead of the process's.
+    ManaValue(u32),
+}
+
+/// CR 608.2c: Parse "[then] repeat this process for <list>" whose list names
+/// what each repetition substitutes: a list of card types ("an enchantment and
+/// a planeswalker") or a list of mana values restating the process's card type
+/// ("instant cards with mana values 2 and 1"). Returns one substitution per
+/// repetition, in the order printed; the chunk loop re-emits the process once
+/// per substitution. The keyword-list form (`try_parse_repeat_process_for_keywords`)
+/// is tried first and covers Kathril's class.
+pub(super) fn try_parse_repeat_process_for_substitutions(
+    text: &str,
+) -> Option<Vec<ProcessSubstitution>> {
+    fn list_separator(input: &str) -> OracleResult<'_, &str> {
+        alt((tag(", and "), tag(" and "), tag(", "))).parse(input)
+    }
+    fn card_type_item(input: &str) -> OracleResult<'_, ProcessSubstitution> {
+        map(
+            preceded(
+                opt(alt((tag("an "), tag("a ")))),
+                terminated(nom_primitives::parse_core_type, opt(tag("s"))),
+            ),
+            ProcessSubstitution::CardType,
+        )
+        .parse(input)
+    }
+    fn mana_value_list(input: &str) -> OracleResult<'_, Vec<ProcessSubstitution>> {
+        let (input, _) = (
+            nom_primitives::parse_core_type,
+            opt(alt((tag(" cards"), tag(" card")))),
+            tag(" with mana values "),
+        )
+            .parse(input)?;
+        separated_list1(
+            list_separator,
+            map(nom_primitives::parse_number, ProcessSubstitution::ManaValue),
+        )
+        .parse(input)
+    }
+    let lower = text.to_lowercase();
+    let (substitutions, rest) = nom_on_lower(text, &lower, |i| {
+        let (i, _) = (opt(tag("then ")), tag("repeat this process for ")).parse(i)?;
+        alt((
+            mana_value_list,
+            separated_list1(list_separator, card_type_item),
+        ))
+        .parse(i)
+    })?;
+    rest.trim()
+        .trim_end_matches('.')
+        .is_empty()
+        .then_some(substitutions)
+}
+
 /// CR 608.2c: Parse "[then] do the same for <type> cards/permanents." — an
 /// effect-replication directive that repeats the immediately-preceding sibling
 /// action for a DIFFERENT card type (Estrid, the Masked: "Return all non-Aura

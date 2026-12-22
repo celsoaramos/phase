@@ -16408,3 +16408,78 @@ fn ertha_jo_copies_an_ability_that_targets_a_creature() {
 fn ertha_jo_ignores_an_ability_without_targets() {
     assert_eq!(ertha_jo("{T}: You gain 1 life."), (2, 21));
 }
+
+const FIREMINDS_FORESIGHT: &str = "Search your library for an instant card with mana value 3, reveal it, and put it into your hand. Then repeat this process for instant cards with mana values 2 and 1. Then shuffle.";
+
+/// P0 casts Firemind's Foresight with instants of mana value `values` in the
+/// library (plus a 3-mana sorcery), taking every card each search offers.
+/// Returns how many searches offered a card and the mana values of the cards
+/// that reached P0's hand.
+fn fireminds_foresight(values: &[u32]) -> (usize, Vec<u32>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Firemind's Foresight", true, FIREMINDS_FORESIGHT)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    s.add_spell_to_library_top(P0, "Feitiço", false)
+        .with_mana_cost(ManaCost::generic(3));
+    let mut instants = Vec::new();
+    for (i, value) in values.iter().enumerate() {
+        let id = s
+            .add_spell_to_library_top(P0, &format!("Instantânea {i}"), true)
+            .with_mana_cost(ManaCost::generic(*value))
+            .id();
+        instants.push((id, *value));
+    }
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("conjura");
+    let mut offers = 0;
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::SearchChoice { cards, .. } => {
+                offers += usize::from(!cards.is_empty());
+                GameAction::SelectCards {
+                    cards: cards.into_iter().take(1).collect(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let state = runner.state();
+    let mut in_hand: Vec<u32> = instants
+        .iter()
+        .filter(|(id, _)| state.objects[id].zone == Zone::Hand)
+        .map(|(_, value)| *value)
+        .collect();
+    in_hand.sort_unstable();
+    (offers, in_hand)
+}
+
+/// CR 608.2c: the search for mana value 3 is repeated for 2 and then 1, so
+/// one instant of each lands in hand and the 4-mana one stays.
+#[test]
+fn fireminds_foresight_finds_an_instant_of_each_mana_value() {
+    assert_eq!(fireminds_foresight(&[4, 3, 2, 1]), (3, vec![1, 2, 3]));
+}
+
+/// Controle: with no 2-mana instant, that search finds nothing and the other
+/// two still do.
+#[test]
+fn fireminds_foresight_skips_a_missing_mana_value() {
+    assert_eq!(fireminds_foresight(&[4, 3, 1]), (2, vec![1, 3]));
+}

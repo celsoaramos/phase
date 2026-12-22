@@ -48805,6 +48805,92 @@ fn attach_repeat_process_keywords(
     }
 }
 
+/// CR 608.2c: "[then] repeat this process for <list>" (Firemind's Foresight,
+/// Invoke Despair) re-follows the whole process written so far once per listed
+/// substitution, in the printed order, with the substitution applied to the
+/// process's first instruction — the one that selects what the process acts on.
+/// The repetitions are the same instructions (Invoke Despair: "When you repeat
+/// the process, you don't choose a new player"), so a process that announces a
+/// target declines rather than announcing it again. A chain that already repeats
+/// a process, or whose first instruction has no selection the substitution can
+/// rewrite, declines too, leaving the generic directive's gap.
+#[inline(never)]
+fn try_push_repeat_process_for_substitutions(builder: &mut ClauseIrBuilder, text: &str) -> bool {
+    if builder.is_empty() || builder.repeats_a_process() {
+        return false;
+    }
+    let Some(substitutions) = sequence::try_parse_repeat_process_for_substitutions(text) else {
+        return false;
+    };
+    let process = builder.clauses().to_vec();
+    if process
+        .iter()
+        .any(|clause| extract_target_filter_from_effect(&clause.parsed.effect).is_some())
+    {
+        return false;
+    }
+    let mut repetitions = Vec::with_capacity(substitutions.len());
+    for substitution in substitutions {
+        let mut repetition = process.clone();
+        let Some(head) = repetition.first_mut() else {
+            return false;
+        };
+        if !substitute_into_process_head(&mut head.parsed.effect, substitution) {
+            return false;
+        }
+        repetitions.push(repetition);
+    }
+    for clause in repetitions.into_iter().flatten() {
+        builder.absorb_clause(clause);
+    }
+    true
+}
+
+/// CR 608.2c: rewrite the selection of a repeated process's first instruction
+/// for one repetition. A card-type substitution replaces the selection's card
+/// types; a mana-value substitution replaces its fixed "mana value N". Returns
+/// whether the selection carried what the substitution replaces.
+fn substitute_into_process_head(
+    effect: &mut Effect,
+    substitution: sequence::ProcessSubstitution,
+) -> bool {
+    let mut substituted = false;
+    let mut rewrite = |filter: &mut TargetFilter| {
+        substituted |= match substitution {
+            sequence::ProcessSubstitution::CardType(core) => {
+                replace_type_filters(filter, &[conditions::core_type_to_type_filter(core)])
+            }
+            sequence::ProcessSubstitution::ManaValue(value) => {
+                replace_fixed_mana_value(filter, value)
+            }
+        };
+    };
+    match effect {
+        Effect::SearchLibrary { filter, .. } => rewrite(filter),
+        other => each_target_filter_mut(other, &mut rewrite),
+    }
+    substituted
+}
+
+/// CR 202.3: replace a selection's fixed "mana value N" with `value`.
+fn replace_fixed_mana_value(filter: &mut TargetFilter, value: u32) -> bool {
+    let TargetFilter::Typed(typed) = filter else {
+        return false;
+    };
+    let mut replaced = false;
+    for prop in &mut typed.properties {
+        if let FilterProp::Cmc {
+            comparator: Comparator::EQ,
+            value: QuantityExpr::Fixed { value: fixed },
+        } = prop
+        {
+            *fixed = value as i32;
+            replaced = true;
+        }
+    }
+    replaced
+}
+
 /// The chain shape every clone pushed by [`attach_repeat_process_keywords`]
 /// carries: a verbatim copy of the template that is its own sequential
 /// instruction with no sub-chain of its own.
@@ -60755,6 +60841,14 @@ fn parse_effect_chain_ir_body(
                     .push();
                 continue;
             }
+        }
+
+        // CR 608.2c: "Repeat this process for <card types | mana values>." —
+        // Firemind's Foresight, Invoke Despair. Re-emits the process once per
+        // listed substitution; must precede the generic "repeat this process"
+        // directive, which would otherwise swallow the list.
+        if try_push_repeat_process_for_substitutions(&mut builder, normalized_text) {
+            continue;
         }
 
         // CR 702.62a + CR 702.62b + CR 611.2a + CR 608.2c: "Cards exiled this
