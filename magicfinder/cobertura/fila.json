@@ -2260,9 +2260,9 @@
   {
    "carta": "Faceless One",
    "estado": "bloqueada",
-   "grupo": 302,
-   "motivo": "o trecho \"If ~ is your commander, choose a color before the game begins\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a escolha de cor antes do jogo (CR 903.4b) não existe na partida: falta o prompt pré-jogo, a cor escolhida persistida no objeto entre zonas (CR 607.2p) e a característica \"~ is the chosen color\" na camada 5",
+   "branch": "card/mf-cobertura-20261222-mec25",
+   "grupo": 302
   },
   {
    "carta": "Monastery Raid",
@@ -2441,9 +2441,9 @@
   {
    "carta": "Clara Oswald",
    "estado": "bloqueada",
-   "grupo": 330,
-   "motivo": "o trecho \"Impossible Girl — If ~ is your commander, choose a color before the game begins. ~ is…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a escolha de cor antes do jogo (CR 903.4b) não existe na partida: falta o prompt pré-jogo, a cor escolhida persistida no objeto entre zonas (CR 607.2p) e a característica de cor escolhida na camada 5",
+   "branch": "card/mf-cobertura-20261222-mec25",
+   "grupo": 330
   },
   {
    "carta": "Dancing Sword",
@@ -2793,10 +2793,10 @@
   },
   {
    "carta": "Ruthless Radrat",
-   "estado": "bloqueada",
-   "grupo": 394,
-   "motivo": "o trecho \"Squad—Exile four cards from your graveyard\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Squad guarda AbilityCost: \"Squad—Exile four cards from your graveyard\" é pago (qualquer número de vezes) na conjuração e cria uma cópia por pagamento (CR 702.157a, CR 601.2f); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec25",
+   "grupo": 394
   },
   {
    "carta": "Earl of Squirrel",
@@ -3140,10 +3140,10 @@
   },
   {
    "carta": "Kassandra, Eagle Bearer",
-   "estado": "bloqueada",
-   "grupo": 447,
-   "motivo": "\"a creature you control with a legendary Equipment attached to it\": o filtro de anexo só distingue o tipo do anexo, sem o supertipo lendário",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "estado": "corrigida",
+   "motivo": "o filtro de anexo ganha supertipo: \"a creature you control with a legendary Equipment attached to it\" exige Equipamento lendário, não criatura lendária (CR 205.4a, CR 301.5); teste joga a carta (dano de combate compra) com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec25",
+   "grupo": 447
   },
   {
    "carta": "Skophos Maze-Warden",
@@ -3273,10 +3273,10 @@
   },
   {
    "carta": "Chancellor of the Annex",
-   "estado": "bloqueada",
-   "grupo": 469,
-   "motivo": "o trecho \"You may reveal this card from your opening hand\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "revelar da mão inicial cria um gatilho atrasado que vale o jogo todo e só olha a primeira mágica de cada oponente na partida (novo janela ThisGame no ordinal de mágicas), anulando-a a menos que o jogador pague {1} (CR 103.6, CR 603.7b, CR 603.2, CR 118.12); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec25",
+   "grupo": 469
   },
   {
    "carta": "Extrapolate the Impossible",
@@ -4079,10 +4079,10 @@
   },
   {
    "carta": "The Enigma Jewel",
-   "estado": "bloqueada",
-   "grupo": 338,
-   "motivo": "Craft \"with four or more nonlands with activated abilities\": não há filtro de objeto \"tem habilidade ativada\"",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "estado": "corrigida",
+   "motivo": "novo filtro \"tem habilidade ativada\" (impressa ou de palavra-chave) e \"nonlands\" no plural como tipo de card: o Craft só aceita quatro ou mais não-terrenos com habilidade ativada do campo e/ou do cemitério (CR 702.167a, CR 702.167b, CR 602.1); teste ativa o Craft com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec25",
+   "grupo": 338
   },
   {
    "carta": "Vault 12: The Necropolis",
@@ -4857,9 +4857,10 @@
   },
   {
    "carta": "Axebane Ferox",
-   "estado": "bloqueada",
-   "grupo": 250,
-   "motivo": "\"Ward—Collect evidence 4\": dá para ler o custo, mas o pagamento de \"coletar evidência\" como custo de ward (pago pelo oponente) não tem diálogo de escolha das cartas do cemitério; o pagamento falha e o ward anularia sempre. Precisa de uma escolha própria, como a do ward de descartar ou sacrificar"
+   "estado": "corrigida",
+   "motivo": "\"Ward—Collect evidence 4\" vira WardCost::CollectEvidence(4): quem mira a criatura escolhe cards do próprio cemitério com valor de mana total ≥ 4 para exilar, ou a mágica é anulada (CR 702.21a, CR 701.59a); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec25",
+   "grupo": 250
   },
   {
    "carta": "Timeline Culler",
@@ -6161,9 +6162,10 @@
   },
   {
    "carta": "Exquisite Archangel",
-   "estado": "bloqueada",
-   "grupo": 47,
-   "motivo": "\"If you would lose the game, instead …\": a substituição GameLoss é um stub no motor (nenhuma checagem de derrota a consulta e o corpo \"instead\" nunca roda); a cobertura agora acusa `Replacement:game_end_stub`. Falta a peça de motor que troca a derrota pelo efeito."
+   "estado": "corrigida",
+   "motivo": "a derrota passa por um evento substituível (ProposedEvent::GameLoss): \"If you would lose the game, instead exile ~ and your life total becomes your starting life total\" roda no lugar da derrota (CR 104.3, CR 614.1a, CR 103.4); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec25",
+   "grupo": 47
   },
   {
    "carta": "Isildur's Fateful Strike",
@@ -6180,9 +6182,10 @@
   },
   {
    "carta": "The Golden Throne",
-   "estado": "bloqueada",
-   "grupo": 56,
-   "motivo": "\"If you would lose the game, instead exile ~ and your life total becomes 1\": mesma peça que falta da Exquisite Archangel (substituição GameLoss é stub no motor)."
+   "estado": "corrigida",
+   "motivo": "mesma substituição de derrota (ProposedEvent::GameLoss): exila ~ e o total de vida vira 1 no lugar de perder o jogo (CR 104.3, CR 614.1a, CR 119.5); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec25",
+   "grupo": 56
   },
   {
    "carta": "Hateful Eidolon",
@@ -6279,8 +6282,9 @@
   {
    "carta": "Stunning Reversal",
    "estado": "bloqueada",
-   "grupo": 179,
-   "motivo": "\"The next time you would lose the game this turn, instead …\": substituição GameLoss é stub no motor (ver Exquisite Archangel)."
+   "motivo": "a derrota já é um evento substituível, mas falta o escudo de uso único criado por mágica \"the next time you would lose the game this turn\" e o corpo \"draw seven cards and your life total becomes 1\" não é lido",
+   "branch": "card/mf-cobertura-20261222-mec25",
+   "grupo": 179
   },
   {
    "carta": "Kaito, Dancing Shadow",
