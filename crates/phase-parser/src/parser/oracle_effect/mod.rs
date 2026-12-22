@@ -59917,6 +59917,39 @@ fn who_didnt_decline_tail(text: &str) -> Option<Box<(String, AbilityCondition)>>
     Some(Box::new((body, condition)))
 }
 
+/// CR 603.7a + CR 107.3c + CR 608.2h: a delayed instruction whose count is
+/// defined after its timing phrase — "create X … tokens … at the beginning of
+/// your next upkeep, where X is the number of lands you control at that time"
+/// (Hazezon Tamar). The timing phrase is stripped from the instruction head and
+/// the where-X clause stays on the instruction, which the delayed triggered
+/// ability resolves later, so X is counted then. "at that time" names that
+/// resolution; it is dropped only once a timing phrase was found. Returns the
+/// rejoined instruction and the delayed condition, or `None` when the text has
+/// no where-X clause or no timing phrase right before it.
+#[inline(never)]
+fn strip_temporal_suffix_before_where_x(text: &str) -> Option<(String, DelayedTriggerCondition)> {
+    let lower = text.to_lowercase();
+    let (before, (), _) = nom_primitives::scan_preceded(&lower, |i| {
+        value((), tag::<_, _, OracleError<'_>>("where x is ")).parse(i)
+    })?;
+    let head_end = before.trim_end().trim_end_matches(',').len();
+    let (head, condition) = strip_temporal_suffix(&text[..head_end]);
+    let condition = condition?;
+    let where_clause = &text[before.len()..];
+    let where_lower = &lower[before.len()..];
+    // "… at that time" closes the where-X clause; keep the quantity before it.
+    let where_clause = match terminated(
+        take_until::<_, _, OracleError<'_>>(" at that time"),
+        (tag(" at that time"), opt(tag(".")), eof),
+    )
+    .parse(where_lower)
+    {
+        Ok((_, quantity)) => &where_clause[..quantity.len()],
+        Err(_) => where_clause,
+    };
+    Some((format!("{head}, {where_clause}"), condition))
+}
+
 fn parse_effect_chain_ir_body(
     text: &str,
     kind: AbilityKind,
@@ -64723,7 +64756,11 @@ fn parse_effect_chain_ir_body(
             continue;
         }
 
-        let (text_no_temporal, delayed_condition) = strip_temporal_suffix(&text);
+        let where_x_delayed = strip_temporal_suffix_before_where_x(&text);
+        let (text_no_temporal, delayed_condition) = match &where_x_delayed {
+            Some((rejoined, condition)) => (rejoined.as_str(), Some(condition.clone())),
+            None => strip_temporal_suffix(&text),
+        };
         // CR 608.2c + CR 109.4: table-first precedence -- rebind via the
         // shared helper (see its doc); table default preserved otherwise.
         let delayed_condition =

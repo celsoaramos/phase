@@ -18636,3 +18636,119 @@ fn vastwood_hydra_distributes_as_many_counters_as_it_had() {
 fn vastwood_hydra_declined_distributes_nothing() {
     assert_eq!(vastwood_hydra_dies(3, false), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Hazezon Tamar
+// ---------------------------------------------------------------------------
+
+const HAZEZON_TAMAR: &str = "When Hazezon enters, create X 1/1 Sand Warrior creature tokens that are red, green, and white at the beginning of your next upkeep, where X is the number of lands you control at that time.\nWhen Hazezon leaves the battlefield, exile all Sand Warriors.";
+
+fn sand_warrior_tokens(runner: &GameRunner) -> Vec<ObjectId> {
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| runner.state().objects[id].name == "Sand Warrior")
+        .collect()
+}
+
+/// P0 conjura Hazezon Tamar com duas Florestas em campo e, se `extra_land`,
+/// baixa uma terceira depois da entrada. Devolve quantas fichas há na
+/// manutenção de P1 e depois da manutenção seguinte de P0, além do runner.
+fn hazezon_tamar(extra_land: bool) -> (usize, usize, GameRunner) {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for i in 0..4 {
+        s.add_card_to_library_top(P0, &format!("Fundo P0 {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    s.add_basic_land(P0, ManaColor::Green);
+    s.add_basic_land(P0, ManaColor::Green);
+    s.add_creature(P0, "Guerreiro", 2, 2)
+        .with_subtypes(vec!["Human", "Warrior"]);
+    let land = s.add_land_to_hand(P0, "Planície extra").id();
+    let hazezon = s
+        .add_creature_to_hand_from_oracle(P0, "Hazezon Tamar", 2, 4, HAZEZON_TAMAR)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, hazezon), "conjura");
+    resolve_stack(&mut runner);
+    assert!(sand_warrior_tokens(&runner).is_empty(), "nada na entrada");
+    if extra_land {
+        let card_id = runner.state().objects[&land].card_id;
+        runner
+            .act(GameAction::PlayLand {
+                object_id: land,
+                card_id,
+            })
+            .expect("baixa o terreno");
+    }
+    pass_until_upkeep_settles(&mut runner, P1);
+    let at_opponent_upkeep = sand_warrior_tokens(&runner).len();
+    to_next_own_upkeep(&mut runner);
+    resolve_stack(&mut runner);
+    let at_own_upkeep = sand_warrior_tokens(&runner).len();
+    (at_opponent_upkeep, at_own_upkeep, runner)
+}
+
+/// CR 603.7a + CR 107.3c: as fichas chegam na próxima manutenção do
+/// controlador, com X contado nesse momento (o terreno baixado depois da
+/// entrada conta), e são 1/1 vermelhas, verdes e brancas (CR 105.2).
+#[test]
+fn hazezon_tamar_creates_sand_warriors_counting_lands_at_that_upkeep() {
+    use engine::types::mana::ManaColor;
+    let (at_opponent_upkeep, at_own_upkeep, runner) = hazezon_tamar(true);
+    assert_eq!(at_opponent_upkeep, 0, "não é a manutenção do oponente");
+    assert_eq!(at_own_upkeep, 3, "três terrenos na manutenção");
+    for id in sand_warrior_tokens(&runner) {
+        let token = &runner.state().objects[&id];
+        assert_eq!((token.power, token.toughness), (Some(1), Some(1)));
+        for color in [ManaColor::Red, ManaColor::Green, ManaColor::White] {
+            assert!(token.color.contains(&color), "{color:?} na ficha");
+        }
+    }
+}
+
+/// Controle: sem o terreno extra, X é dois.
+#[test]
+fn hazezon_tamar_without_the_extra_land_creates_two() {
+    let (_, at_own_upkeep, _) = hazezon_tamar(false);
+    assert_eq!(at_own_upkeep, 2);
+}
+
+/// Quando Hazezon sai do campo, os Sand Warriors são exilados; o Guerreiro
+/// (Warrior, mas não Sand) fica.
+#[test]
+fn hazezon_tamar_leaving_exiles_all_sand_warriors() {
+    let (_, _, mut runner) = hazezon_tamar(false);
+    let tokens = sand_warrior_tokens(&runner);
+    assert_eq!(tokens.len(), 2);
+    let hazezon = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].name == "Hazezon Tamar")
+        .expect("Hazezon em campo");
+    let mut events = Vec::new();
+    engine::game::zones::move_to_zone(runner.state_mut(), hazezon, Zone::Graveyard, &mut events);
+    engine::game::triggers::process_triggers(runner.state_mut(), &events);
+    resolve_stack(&mut runner);
+    assert!(sand_warrior_tokens(&runner).is_empty(), "fichas exiladas");
+    let warrior_stays = runner
+        .state()
+        .battlefield
+        .iter()
+        .any(|id| runner.state().objects[id].name == "Guerreiro");
+    assert!(warrior_stays, "o Guerreiro fica");
+    assert!(
+        tokens
+            .iter()
+            .all(|id| !runner.state().objects.contains_key(id)
+                || runner.state().objects[id].zone == Zone::Exile),
+        "as fichas foram para o exílio"
+    );
+}
