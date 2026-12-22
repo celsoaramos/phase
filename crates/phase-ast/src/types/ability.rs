@@ -16894,9 +16894,17 @@ pub enum QuantityRef {
     /// cast object `scope` names — Study Hall's "the number of times it's been
     /// cast from the command zone this game", where "it" is the commander spell
     /// the mana was spent on, so a partner's casts are not added in.
+    /// `player` is whose commanders `commander: None` sums: the controller
+    /// ("you've cast your commander"), or the player target ("they've cast a
+    /// commander" — Commander's Insight).
     CommanderCastFromCommandZoneCount {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         commander: Option<CastManaObjectScope>,
+        #[serde(
+            default = "player_scope_controller",
+            skip_serializing_if = "is_player_scope_controller"
+        )]
+        player: PlayerScope,
     },
     /// CR 202.3 + CR 903.3d (zone-qualified) / CR 903.3e (possessive
     /// all-zone): mana value of a commander the owner owns. Ownership, not

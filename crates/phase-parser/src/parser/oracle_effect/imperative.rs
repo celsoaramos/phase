@@ -36045,6 +36045,38 @@ mod tests {
         }
     }
 
+    /// CR 121.1 + CR 903.8: "draws X cards plus an additional card for each time
+    /// they've cast a commander …" adds the target player's command-zone casts
+    /// to X (Commander's Insight).
+    #[test]
+    fn draw_plus_an_additional_card_for_each_sums_the_counts() {
+        let def = crate::parser::oracle_effect::parse_effect_chain(
+            "Target player draws X cards plus an additional card for each time they've cast a commander from the command zone this game.",
+            AbilityKind::Spell,
+        );
+        let Effect::Draw { count, .. } = &*def.effect else {
+            panic!("expected Draw, got {:?}", def.effect);
+        };
+        let QuantityExpr::Sum { exprs } = count else {
+            panic!("expected a Sum, got {count:?}");
+        };
+        assert_eq!(exprs.len(), 2);
+        assert!(
+            matches!(exprs[0], QuantityExpr::Ref { .. }),
+            "{:?}",
+            exprs[0]
+        );
+        assert_eq!(
+            exprs[1],
+            QuantityExpr::Ref {
+                qty: QuantityRef::CommanderCastFromCommandZoneCount {
+                    commander: None,
+                    player: crate::types::ability::PlayerScope::Target,
+                }
+            }
+        );
+    }
+
     // CR 121.1 + CR 107.1: a trailing "for each …" multiplier must scale the draw
     // count off Fixed(1). Cluster-01 (Surge of Brilliance class).
     #[test]

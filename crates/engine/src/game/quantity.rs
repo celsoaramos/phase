@@ -7407,10 +7407,23 @@ fn resolve_ref(
         QuantityRef::ColorsInCommandersColorIdentity => usize_to_i32_saturating(
             super::commander::commander_color_identity(state, controller).len(),
         ),
-        QuantityRef::CommanderCastFromCommandZoneCount { commander } => match commander {
-            None => u32_to_i32_saturating(super::commander::commander_casts_from_command_zone(
-                state, controller,
-            )),
+        QuantityRef::CommanderCastFromCommandZoneCount { commander, player } => match commander {
+            // CR 903.8: every commander the scoped player owns — the controller
+            // ("you've cast your commander") or the player target ("they've
+            // cast a commander").
+            None => resolve_per_player_history_scalar(
+                state,
+                player,
+                controller,
+                ctx,
+                targets,
+                ability,
+                |p| {
+                    u32_to_i32_saturating(super::commander::commander_casts_from_command_zone(
+                        state, p.id,
+                    ))
+                },
+            ),
             // CR 903.8: one commander's own command-zone cast count ("the
             // number of times it's been cast"), keyed by the cast object.
             Some(scope) => cast_object_for_scope(state, *scope, &ctx, targets)
@@ -16912,7 +16925,10 @@ mod tests {
         record_commander_cast(&mut state, opponent_commander);
 
         let expr = QuantityExpr::Ref {
-            qty: QuantityRef::CommanderCastFromCommandZoneCount { commander: None },
+            qty: QuantityRef::CommanderCastFromCommandZoneCount {
+                commander: None,
+                player: PlayerScope::Controller,
+            },
         };
         assert_eq!(resolve_quantity(&state, &expr, PlayerId(0), ObjectId(0)), 3);
         assert_eq!(resolve_quantity(&state, &expr, PlayerId(1), ObjectId(0)), 1);

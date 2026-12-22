@@ -428,3 +428,66 @@ fn split_the_spoils_you_separate_the_exiled_cards_and_an_opponent_chooses() {
     assert_eq!(chose, vec![PlayerId(2)], "the picked opponent chooses");
     assert_eq!(zones[0], Zone::Hand);
 }
+
+// ---------------------------------------------------------------------------
+// The target player's commander casts (CR 903.8): Commander's Insight
+// ---------------------------------------------------------------------------
+
+const COMMANDERS_INSIGHT: &str = "Target player draws X cards plus an additional card for each time they've cast a commander from the command zone this game.";
+
+/// P0 casts Commander's Insight with X = 2 at `target`. P0's commander was cast
+/// once from the command zone, P1's three times. Returns the hand sizes gained
+/// by (P0, P1).
+fn commanders_insight(target: PlayerId) -> (usize, usize) {
+    use engine::types::mana::{ManaCostShard, ManaType, ManaUnit};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let deck: Vec<String> = (0..10).map(|i| format!("Card {i}")).collect();
+    let deck: Vec<&str> = deck.iter().map(String::as_str).collect();
+    scenario.with_library_top(P0, &deck);
+    scenario.with_library_top(P1, &deck);
+    let own_commander = scenario.add_creature(P0, "Own Commander", 2, 2).id();
+    let their_commander = scenario.add_creature(P1, "Their Commander", 2, 2).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Commander's Insight", false, COMMANDERS_INSIGHT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Blue],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    {
+        let state = runner.state_mut();
+        for (commander, owner, casts) in [(own_commander, P0, 1), (their_commander, P1, 3)] {
+            state.objects.get_mut(&commander).unwrap().is_commander = true;
+            state.commander_cast_count.insert(commander, casts);
+            state.commander_cast_owners.insert(commander, owner);
+        }
+        for color in [ManaType::Blue, ManaType::Colorless, ManaType::Colorless] {
+            state.players[0].mana_pool.add(ManaUnit::new(
+                color,
+                engine::types::identifiers::ObjectId(0),
+                false,
+                vec![],
+            ));
+        }
+    }
+    let before = (
+        runner.state().players[0].hand.len(),
+        runner.state().players[1].hand.len(),
+    );
+    runner.cast(spell).x(2).target_player(target).resolve();
+    let state = runner.state();
+    (
+        state.players[0].hand.len() + 1 - before.0,
+        state.players[1].hand.len() - before.1,
+    )
+}
+
+#[test]
+fn commanders_insight_adds_the_target_players_commander_casts_to_x() {
+    // P1 cast their commander three times: 2 + 3 cards.
+    assert_eq!(commanders_insight(P1), (0, 5));
+    // Control: P0 cast theirs once: 2 + 1 cards for P0, none for P1.
+    assert_eq!(commanders_insight(P0), (3, 0));
+}

@@ -31494,7 +31494,10 @@ fn resolve_mana_entry_counter_count(
     if matches!(
         count,
         QuantityExpr::Ref {
-            qty: QuantityRef::CommanderCastFromCommandZoneCount { commander: None }
+            qty: QuantityRef::CommanderCastFromCommandZoneCount {
+                commander: None,
+                player: PlayerScope::Controller,
+            }
         }
     ) && cast_origin == Some(Zone::Command)
     {
@@ -39674,9 +39677,10 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::VoteCount { .. } => false,
         // CR 903.8: a per-commander count reads the target only through an
         // `AbilityTarget` scope.
-        QuantityRef::CommanderCastFromCommandZoneCount { commander } => {
-            read.includes_bindable()
-                && *commander == Some(crate::types::ability::CastManaObjectScope::AbilityTarget)
+        QuantityRef::CommanderCastFromCommandZoneCount { commander, player } => {
+            (read.includes_bindable()
+                && *commander == Some(crate::types::ability::CastManaObjectScope::AbilityTarget))
+                || player_scope_reads_chosen_target(player, read)
         }
     }
 }
