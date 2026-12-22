@@ -11616,7 +11616,8 @@ fn parse_prevent_source_scope(text: &str, lower: &str) -> Option<TargetFilter> {
     // CR 601.2c: a counted target phrase ("X target creatures", "one or two
     // target creatures" — Serene Sunset, Soul Parry) announces several sources,
     // and this shield captures exactly one slot, so only the uncounted phrase
-    // ("… damage target creature would deal") is this form.
+    // ("… damage target creature would deal") is this form. The counted
+    // phrase lowers through `lower::try_parse_counted_source_prevent`.
     head.to_lowercase().trim_end().strip_suffix("damage")?;
     let (source_filter, rem) = parse_target(source_descriptor);
     // The candidate must consume the entire source descriptor and resolve to a
@@ -22033,7 +22034,11 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             {
                 return clause;
             }
-            if let Some(clause) = super::lower::try_parse_prevent_distribute(text) {
+            if let Some(clause) = super::lower::try_parse_prevent_distribute(text)
+                .or_else(|| super::lower::try_parse_counted_source_prevent(text))
+                .or_else(|| super::lower::try_parse_excluded_target_source_prevent(text))
+                .or_else(|| super::lower::try_parse_target_player_source_prevent(text))
+            {
                 return clause;
             }
             // Fallback: standard prevent with no distribution.

@@ -1313,6 +1313,9 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
                 // CR 702.6a: Equip activation.
                 AbilityTag::Equip => " activates equip: ",
                 AbilityTag::Augment => " activates augment: ",
+                // CR 716.2c: a class level activation emits no
+                // `KeywordAbilityActivated` event, so this arm is unreachable.
+                AbilityTag::ClassLevel => " gains a class level: ",
             };
             vec![
                 player_seg(state, *player_id),

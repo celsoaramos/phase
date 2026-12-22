@@ -540,7 +540,15 @@ mod tests {
             }
         ));
         assert!(state.pending_replacement.is_some());
-        assert!(events.is_empty());
+        // CR 118.11: the cost is paid while the replacement choice is pending,
+        // so the payment itself is published; the life loss waits for the choice.
+        assert_eq!(
+            events,
+            vec![GameEvent::LifePaid {
+                player_id: PlayerId(0),
+                amount: 3,
+            }]
+        );
     }
 
     /// CR 119.4b: Paying 0 life always succeeds, even under CantLoseLife.

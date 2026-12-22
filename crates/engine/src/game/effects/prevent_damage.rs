@@ -2,9 +2,9 @@ use crate::game::effects::choose_damage_source;
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::types::ability::{prevention_shield_is_refused, ReplacementDurationExpiry};
 use crate::types::ability::{
-    CombatDamageScope, DamageTargetFilter, DamageTargetPlayerScope, Effect, EffectError,
-    EffectKind, EffectScope, FilterProp, PreventionAmount, PreventionScope, ReplacementDefinition,
-    ResolvedAbility, SubAbilityLink, TargetFilter, TargetRef,
+    CombatDamageScope, ControllerRef, DamageTargetFilter, DamageTargetPlayerScope, Effect,
+    EffectError, EffectKind, EffectScope, FilterProp, PreventionAmount, PreventionScope,
+    ReplacementDefinition, ResolvedAbility, SubAbilityLink, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, PendingContinuation, WaitingFor};
@@ -29,6 +29,29 @@ fn resolve_and_prune_stack_spell_legs(
         .map(|inner| resolve_source_filter(inner, state, ability))
         .filter(|f| !matches!(f, TargetFilter::Any))
         .collect()
+}
+
+/// CR 609.7a + CR 115.1a + CR 109.4: whether a damage-source filter reads an
+/// object or player chosen for the spell or ability — the chosen source itself
+/// (`ParentTargetSlot`, `ParentTarget`, a tracked set), an object excluded from
+/// the sources, or the player whose permanents are the sources. Such a shield
+/// is source-scoped: the chosen targets must not host it as recipients.
+fn source_filter_reads_declared_choice(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::ParentTarget
+        | TargetFilter::ParentTargetSlot { .. }
+        | TargetFilter::TrackedSet { .. }
+        | TargetFilter::TrackedSetFiltered { .. } => true,
+        TargetFilter::Typed(tf) => matches!(
+            tf.controller,
+            Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)
+        ),
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            filters.iter().any(source_filter_reads_declared_choice)
+        }
+        TargetFilter::Not { filter } => source_filter_reads_declared_choice(filter),
+        _ => false,
+    }
 }
 
 /// CR 614.1a: Resolve a damage source filter, replacing dynamic references
@@ -104,6 +127,25 @@ pub(crate) fn resolve_source_filter(
                 _ => TargetFilter::And { filters: pruned },
             }
         }
+        // CR 109.4 + CR 115.1a: "creatures target opponent controls" — the shield
+        // outlives the resolving ability, so the targeted player is pinned now;
+        // which creatures that player controls is still read as damage is dealt.
+        TargetFilter::Typed(tf)
+            if matches!(
+                tf.controller,
+                Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)
+            ) =>
+        {
+            let Some(id) = ability_targets.iter().find_map(|target| match target {
+                TargetRef::Player(id) => Some(*id),
+                TargetRef::Object(_) => None,
+            }) else {
+                return TargetFilter::None;
+            };
+            let mut pinned = tf.clone();
+            pinned.controller = Some(ControllerRef::SpecificPlayer { id });
+            resolve_source_filter(&TargetFilter::Typed(pinned), state, ability)
+        }
         TargetFilter::Typed(tf) => {
             let has_chosen_ref = tf
                 .properties
@@ -134,9 +176,23 @@ pub(crate) fn resolve_source_filter(
         // half of a bidirectional Maze-of-Ith-class shield) captures the same
         // object the parent's own instruction selected, exactly like
         // ParentTargetSlot but without an explicit index. Issue #1094.
-        TargetFilter::ParentTarget => crate::game::effects::first_object_target(ability_targets)
-            .map(|id| TargetFilter::SpecificObject { id })
-            .unwrap_or(TargetFilter::None),
+        // CR 601.2c + CR 609.7a: a counted declaration ("one or two target
+        // creatures", Soul Parry) hands every chosen source down, so the shield
+        // pins each object target the parent selected.
+        TargetFilter::ParentTarget => {
+            let mut chosen: Vec<TargetFilter> = ability_targets
+                .iter()
+                .filter_map(|target| match target {
+                    TargetRef::Object(id) => Some(TargetFilter::SpecificObject { id: *id }),
+                    TargetRef::Player(_) => None,
+                })
+                .collect();
+            match chosen.len() {
+                0 => TargetFilter::None,
+                1 => chosen.remove(0),
+                _ => TargetFilter::Or { filters: chosen },
+            }
+        }
         _ => filter.clone(),
     }
 }
@@ -402,20 +458,14 @@ pub fn resolve(
     // inherited targets and wrongly hosted the shield ON the untapped
     // creature with a forced `valid_card: SelfRef` — recipient-scoping a
     // shield that was supposed to be source-scoped only.
-    let source_scoped_prevent = matches!(
-        &effect_source_filter,
-        Some(TargetFilter::And { filters })
-            if filters
-                .iter()
-                .any(|f| matches!(f, TargetFilter::ParentTargetSlot { .. }))
-    ) || matches!(
-        &effect_source_filter,
-        Some(
-            TargetFilter::ParentTarget
-                | TargetFilter::TrackedSet { .. }
-                | TargetFilter::TrackedSetFiltered { .. }
-        )
-    );
+    //
+    // CR 115.1a + CR 109.4: the same holds when the chosen object or player only
+    // shapes the source set — an exclusion ("creatures other than target
+    // creature", Terrifying Presence) or the sources' controller ("creatures
+    // target opponent controls", Encircling Fissure).
+    let source_scoped_prevent = effect_source_filter
+        .as_ref()
+        .is_some_and(source_filter_reads_declared_choice);
 
     // CR 615.7 + CR 107.3a + CR 602.2b + CR 107.3i: the shield size is the
     // announced value of X, snapshotted at effect resolution. `chosen_x` is the

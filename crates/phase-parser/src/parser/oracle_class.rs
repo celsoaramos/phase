@@ -6,9 +6,9 @@ use nom::bytes::complete::tag;
 use nom::Parser;
 
 use crate::types::ability::{
-    AbilityKind, ActivationRestriction, Effect, ReplacementCondition, ReplacementDefinition,
-    StaticCondition, StaticDefinition, TargetFilter, TriggerCondition, TriggerConstraint,
-    TriggerDefinition,
+    AbilityKind, AbilityTag, ActivationRestriction, Effect, ReplacementCondition,
+    ReplacementDefinition, StaticCondition, StaticDefinition, TargetFilter, TriggerCondition,
+    TriggerConstraint, TriggerDefinition,
 };
 use crate::types::triggers::TriggerMode;
 use crate::types::zones::Zone;
@@ -172,10 +172,11 @@ pub(crate) fn parse_class_oracle_text(
                 modal: None,
                 root_transforms: vec![],
             };
-            items.push((
-                *level_line,
-                OracleNodeIr::PreLoweredSpell(lower_ability_ir(&ir)),
-            ));
+            let mut level_ability = lower_ability_ir(&ir);
+            // CR 716.2 + CR 716.2c: the activated half of a class level bar is the
+            // ability "to gain a Class level" names (Sorcerer Class's mana).
+            level_ability.ability_tag = Some(AbilityTag::ClassLevel);
+            items.push((*level_line, OracleNodeIr::PreLoweredSpell(level_ability)));
         }
 
         // Parse ability lines for this level section
