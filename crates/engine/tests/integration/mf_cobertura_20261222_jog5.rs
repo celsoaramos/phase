@@ -133,3 +133,97 @@ fn niv_mizzet_guildpact_parses_without_gaps() {
     assert!(!debug.contains("Unimplemented"), "{debug}");
     assert!(debug.contains("ColorPairs"), "{debug}");
 }
+
+// ---------------------------------------------------------------------------
+// Required as-though-unblocked assignment (CR 510.1c): Outmaneuver
+// ---------------------------------------------------------------------------
+
+const OUTMANEUVER: &str = "X target blocked creatures assign their combat damage this turn as though they weren't blocked.";
+
+/// What combat did: life P1 lost and the damage marked on each blocker.
+struct CombatResult {
+    p1_lost: i32,
+    first_blocker_damage: u32,
+    second_blocker_damage: u32,
+    prompted: bool,
+}
+
+/// P0 attacks P1 with two 3/3s; P1 blocks each with a 1/4. With `cast`, P0
+/// casts Outmaneuver for X = 1 aimed at the first attacker after blocks.
+fn outmaneuver_combat(cast: bool) -> CombatResult {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaCostShard, ManaType, ManaUnit};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Top A", "Top B"]);
+    scenario.with_library_top(P1, &["Other A", "Other B"]);
+    let first = scenario.add_creature(P0, "First Attacker", 3, 3).id();
+    let second = scenario.add_creature(P0, "Second Attacker", 3, 3).id();
+    let first_blocker = scenario.add_creature(P1, "First Wall", 1, 4).id();
+    let second_blocker = scenario.add_creature(P1, "Second Wall", 1, 4).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Outmaneuver", true, OUTMANEUVER)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (first, AttackTarget::Player(P1)),
+            (second, AttackTarget::Player(P1)),
+        ])
+        .unwrap();
+    for _ in 0..8 {
+        if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).unwrap();
+    }
+    runner
+        .declare_blockers(&[(first_blocker, first), (second_blocker, second)])
+        .unwrap();
+    let life_before = runner.state().players[1].life;
+    if cast {
+        for color in [ManaType::Red, ManaType::Colorless] {
+            runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+                color,
+                engine::types::identifiers::ObjectId(0),
+                false,
+                vec![],
+            ));
+        }
+        runner.cast(spell).x(1).target_object(first).resolve();
+    }
+    let outcome = runner.combat_damage();
+    let state = outcome.state();
+    CombatResult {
+        p1_lost: life_before - state.players[1].life,
+        first_blocker_damage: state.objects[&first_blocker].damage_marked,
+        second_blocker_damage: state.objects[&second_blocker].damage_marked,
+        prompted: matches!(state.waiting_for, WaitingFor::AssignCombatDamage { .. }),
+    }
+}
+
+#[test]
+fn outmaneuver_makes_the_target_assign_its_damage_to_the_player() {
+    let result = outmaneuver_combat(true);
+    // The targeted attacker deals its 3 to P1, not to its blocker, without
+    // a choice; the other attacker still deals its damage to its blocker.
+    assert!(!result.prompted);
+    assert_eq!(result.p1_lost, 3);
+    assert_eq!(result.first_blocker_damage, 0);
+    assert_eq!(result.second_blocker_damage, 3);
+}
+
+#[test]
+fn without_outmaneuver_blocked_attackers_damage_their_blockers() {
+    let result = outmaneuver_combat(false);
+    assert_eq!(result.p1_lost, 0);
+    assert_eq!(result.first_blocker_damage, 3);
+    assert_eq!(result.second_blocker_damage, 3);
+}

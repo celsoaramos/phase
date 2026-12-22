@@ -14059,6 +14059,27 @@ impl PlayerScope {
     }
 }
 
+/// CR 510.1c: whether a creature told to assign its combat damage as though it
+/// weren't blocked may choose to (Thorn Elemental, Predatory Focus) or must
+/// (Outmaneuver).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UnblockedAssignment {
+    /// Its controller chooses, at combat damage, between the normal assignment
+    /// and the as-though-unblocked one.
+    #[default]
+    MayChoose,
+    /// The as-though-unblocked assignment is the only one.
+    Required,
+}
+
+impl UnblockedAssignment {
+    /// Skip-serialization predicate: the default is omitted from JSON so
+    /// existing card-data rows stay byte-identical.
+    pub fn is_may_choose(&self) -> bool {
+        matches!(self, Self::MayChoose)
+    }
+}
+
 /// CR 105.1 + CR 105.4: which colors an object-color count reads —
 /// [`QuantityRef::ObjectColorCount`]'s `among` axis.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -31981,7 +32002,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         | ContinuousModification::SetBasicLandType { .. }
@@ -50839,8 +50860,13 @@ pub enum ContinuousModification {
     /// CR 510.1c: This creature assigns combat damage equal to its toughness
     /// rather than its power.
     AssignDamageFromToughness,
-    /// CR 510.1c: This creature assigns combat damage as though it weren't blocked.
-    AssignDamageAsThoughUnblocked,
+    /// CR 510.1c: This creature assigns combat damage as though it weren't
+    /// blocked — at its controller's option ("may", the default, omitted from
+    /// JSON) or as a requirement (Outmaneuver).
+    AssignDamageAsThoughUnblocked {
+        #[serde(default, skip_serializing_if = "UnblockedAssignment::is_may_choose")]
+        assignment: UnblockedAssignment,
+    },
     /// CR 510.1a: This creature assigns no combat damage.
     AssignNoCombatDamage,
     /// CR 613.2 (Layer 2): Change the controller of the affected object to the

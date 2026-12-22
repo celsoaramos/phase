@@ -25576,7 +25576,7 @@ fn transient_preserves_cast_offer_targets(
             | GrantStaticAbility { .. }
             | SwitchPowerToughness
             | AssignDamageFromToughness
-            | AssignDamageAsThoughUnblocked
+            | AssignDamageAsThoughUnblocked { .. }
             | AssignNoCombatDamage
             | ChangeController
             | ChangeControllerToDesignation { .. }

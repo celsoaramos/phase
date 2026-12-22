@@ -1896,6 +1896,12 @@ pub struct GameObject {
     #[serde(default, skip_serializing_if = "is_false")]
     pub assigns_damage_as_though_unblocked: bool,
 
+    /// CR 510.1c: The as-though-unblocked assignment is required rather than
+    /// offered (Outmaneuver). Implies `assigns_damage_as_though_unblocked`.
+    /// Set after object-characteristic layers.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub assigns_damage_as_though_unblocked_required: bool,
+
     /// CR 510.1a: This creature assigns no combat damage.
     /// Set after object-characteristic layers (e.g., "~ assigns no combat damage").
     #[serde(default, skip_serializing_if = "is_false")]
@@ -2336,6 +2342,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         saddled_by: _,
         assigns_damage_from_toughness: _,
         assigns_damage_as_though_unblocked: _,
+        assigns_damage_as_though_unblocked_required: _,
         assigns_no_combat_damage: _,
         case_state: _,
         room_unlocks: _,
@@ -3768,6 +3775,7 @@ impl GameObject {
             saddled_by: Vec::new(),
             assigns_damage_from_toughness: false,
             assigns_damage_as_though_unblocked: false,
+            assigns_damage_as_though_unblocked_required: false,
             assigns_no_combat_damage: false,
             case_state: None,
             room_unlocks: None,
@@ -4379,6 +4387,7 @@ impl GameObject {
         self.controller = self.base_controller.unwrap_or(self.owner);
         self.assigns_damage_from_toughness = false;
         self.assigns_damage_as_though_unblocked = false;
+        self.assigns_damage_as_though_unblocked_required = false;
         self.assigns_no_combat_damage = false;
         // The copy marker is cleared above; restore the art baseline with it
         // so a departed copy never carries its source's descriptor with no

@@ -915,7 +915,7 @@ fn modification_can_add_keyword_kind(
         | ContinuousModification::GrantStaticAbility { .. }
         | ContinuousModification::SwitchPowerToughness
         | ContinuousModification::AssignDamageFromToughness
-        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignDamageAsThoughUnblocked { .. }
         | ContinuousModification::AssignNoCombatDamage
         | ContinuousModification::ChangeController
         // Designation-anchored control adds no keywords.
@@ -2696,7 +2696,9 @@ mod tests {
         let combat_assignment = || {
             vec![
                 ContinuousModification::AssignDamageFromToughness,
-                ContinuousModification::AssignDamageAsThoughUnblocked,
+                ContinuousModification::AssignDamageAsThoughUnblocked {
+                    assignment: crate::types::ability::UnblockedAssignment::MayChoose,
+                },
                 ContinuousModification::AssignNoCombatDamage,
             ]
         };

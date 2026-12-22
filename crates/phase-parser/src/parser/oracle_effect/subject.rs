@@ -3062,15 +3062,24 @@ fn try_parse_subject_restriction_clause(
     // engine offers that assignment as the controller's per-creature choice at
     // combat damage (`CombatDamageAssignmentMode::AsThoughUnblocked`), which is
     // exactly the causative "you may have" reading; the upstream optional strip
-    // leaves the bare "have" head. The mandatory form ("X target blocked
-    // creatures assign their combat damage ...", Outmaneuver) has no causative
-    // head and no forced-assignment modification, so it stays unparsed.
+    // leaves the bare "have" head. Without a causative head ("X target blocked
+    // creatures assign their combat damage this turn as though they weren't
+    // blocked", Outmaneuver) the subject must assign that way:
+    // `UnblockedAssignment::Required`.
     if let Some((head, duration, _)) =
         nom_primitives::scan_preceded(&lower, parse_assign_damage_unblocked_duration_predicate)
     {
-        if let Ok((subject_lower, _)) =
-            alt((tag::<_, _, OracleError<'_>>("you may have "), tag("have ")))
-                .parse(head.trim_end())
+        if let Ok((subject_lower, assignment)) = alt((
+            value(
+                crate::types::ability::UnblockedAssignment::MayChoose,
+                alt((tag::<_, _, OracleError<'_>>("you may have "), tag("have "))),
+            ),
+            value(
+                crate::types::ability::UnblockedAssignment::Required,
+                tag(""),
+            ),
+        ))
+        .parse(head.trim_end())
         {
             let subject_start = head.trim_end().len() - subject_lower.len();
             let subject = text[subject_start..head.trim_end().len()].trim();
@@ -3088,7 +3097,7 @@ fn try_parse_subject_restriction_clause(
                     static_abilities: vec![StaticDefinition::continuous()
                         .affected(affected)
                         .modifications(vec![
-                            ContinuousModification::AssignDamageAsThoughUnblocked,
+                            ContinuousModification::AssignDamageAsThoughUnblocked { assignment },
                         ])],
                     duration: Some(duration.clone()),
                     target: application.target,
