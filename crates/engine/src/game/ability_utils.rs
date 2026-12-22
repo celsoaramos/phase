@@ -7880,6 +7880,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
@@ -8240,7 +8241,9 @@ fn filter_needs_trigger_source(filter: &TargetFilter) -> bool {
             // CR 115.1d + CR 400.7: "other" in a triggered target clause is
             // relative to the event object, so enumeration must carry the
             // current trigger event into the filter context.
-            | FilterProp::OtherThanTriggerObject => true,
+            | FilterProp::OtherThanTriggerObject
+            // CR 603.2c: batch membership reads the resolving trigger's events.
+            | FilterProp::TriggerBatchMember => true,
             FilterProp::AnyOf { props } => props.iter().any(prop_needs),
             FilterProp::Not { prop } => prop_needs(prop),
             _ => false,

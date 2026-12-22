@@ -2803,6 +2803,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
@@ -3160,6 +3161,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
@@ -4704,6 +4706,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }

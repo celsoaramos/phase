@@ -362,6 +362,32 @@ pub(crate) fn trigger_batch_object_ids(state: &GameState) -> Vec<ObjectId> {
     ids
 }
 
+/// CR 603.2c + CR 400.7: Is `id`, as it exists now, a member of the resolving
+/// trigger's event batch — one of the objects a current trigger event carried,
+/// and still that same object? An event that records which incarnation it
+/// named (the combat-damage sources, a zone change's arrival) admits only that
+/// incarnation: an object that left and returned is a new object. Outside a
+/// resolving trigger there is no batch, and nothing is a member.
+pub(crate) fn is_current_trigger_batch_member(state: &GameState, id: ObjectId) -> bool {
+    state.current_trigger_events.iter().any(|event| {
+        if !crate::game::targeting::extract_sources_from_event(event).contains(&id) {
+            return false;
+        }
+        let recorded = match event {
+            GameEvent::CombatDamageDealtToPlayer {
+                source_incarnations,
+                ..
+            } => source_incarnations
+                .iter()
+                .find(|pin| pin.object_id == id)
+                .copied(),
+            _ => crate::game::targeting::zone_change_parent_target_pin(event)
+                .filter(|pin| pin.object_id == id),
+        };
+        recorded.is_none_or(|pin| pin.is_current(state))
+    })
+}
+
 pub(crate) fn resolved_effect_object_ids_with(
     state: &GameState,
     ability: &ResolvedAbility,

@@ -82683,6 +82683,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
         | FilterProp::PowerGTSource

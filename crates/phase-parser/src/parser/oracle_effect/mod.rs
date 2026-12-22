@@ -23653,7 +23653,27 @@ fn clause_is_timing_permission_grant(clause: &ParsedEffectClause) -> bool {
 /// resolves, so the grant lowers as mandatory. The parsed effect is the detector,
 /// so no clause text is inspected.
 fn clause_is_extra_loyalty_activation_grant(clause: &ParsedEffectClause) -> bool {
-    matches!(&clause.effect, Effect::GrantExtraLoyaltyActivations { .. })
+    match &clause.effect {
+        Effect::GrantExtraLoyaltyActivations { .. } => true,
+        // CR 606.3 + CR 611.2a: the resolution-created loyalty-activation cap
+        // ("you may activate loyalty abilities of ~ twice this turn rather than
+        // only once") — its "may" is likewise the later activation.
+        Effect::GenericEffect {
+            static_abilities, ..
+        } => static_abilities.iter().any(|grant| {
+            grant.modifications.iter().any(|modification| {
+                matches!(
+                    modification,
+                    ContinuousModification::GrantStaticAbility { definition }
+                        if matches!(
+                            &definition.mode,
+                            StaticMode::ModifyActivationLimit { keyword, .. } if keyword == "loyalty"
+                        )
+                )
+            })
+        }),
+        _ => false,
+    }
 }
 
 /// CR 116.2c: no longer the PRIMARY path for the mana-cost shape — that clause is

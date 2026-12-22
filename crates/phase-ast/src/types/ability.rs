@@ -8771,6 +8771,14 @@ pub enum FilterProp {
     /// (id + incarnation), not on its storage id — an object that left and
     /// returned is a new object and belongs back in the population.
     OtherThanTriggerObject,
+    /// CR 603.2c + CR 608.2d: a member of the resolving trigger's event batch —
+    /// "one of them" / "one of those Dragons" in the body of a batched trigger
+    /// ("Whenever one or more creatures you control deal combat damage to a
+    /// player, you may return one of them to its owner's hand" — Kaito, Dancing
+    /// Shadow). The objects the current trigger events carry, each still the
+    /// same object (CR 400.7); the player picks among them as the instruction
+    /// resolves. Matches nothing outside a resolving trigger.
+    TriggerBatchMember,
     /// Matches objects with a specific color (for "white creature", "red spell", etc.).
     HasColor {
         color: ManaColor,
@@ -9381,6 +9389,7 @@ impl FilterProp {
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PowerGTSource
             | FilterProp::ColorCount { .. }
@@ -10686,6 +10695,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
@@ -10959,6 +10969,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
         | FilterProp::PowerGTSource
@@ -11272,6 +11283,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::TriggerBatchMember
             | FilterProp::HasColor { .. }
             | FilterProp::PowerGTSource
             | FilterProp::ColorCount { .. }
@@ -11971,6 +11983,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
@@ -14643,6 +14656,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
@@ -32965,6 +32979,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ColorCount { .. }
@@ -33237,6 +33252,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::Unpaired
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::PtComparison { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ManaSymbolCount { .. }

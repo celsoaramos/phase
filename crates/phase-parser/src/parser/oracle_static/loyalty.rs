@@ -229,6 +229,18 @@ pub(crate) fn parse_tagged_ability_activation_timing_permission(
     ))
 }
 
+/// CR 606.3 + CR 611.2a: the printed window of a loyalty-activation cap —
+/// which continuous effect the cap is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoyaltyActivationCapWindow {
+    /// "each turn" — a printed static ability's continuous effect (Oath of
+    /// Teferi), in effect while its source is on the battlefield.
+    EachTurn,
+    /// "this turn" — the continuous effect a resolving instruction creates for
+    /// the rest of the turn (Kaito, Dancing Shadow; Urza Assembles the Titans).
+    ThisTurn,
+}
+
 /// CR 606.3: "You may activate [the] loyalty abilities of \<subject\> \<count\>
 /// each turn rather than only once" — the loyalty-activation SET-cap static
 /// (Oath of Teferi: subject "planeswalkers you control"; Urza, Planeswalker:
@@ -244,31 +256,53 @@ pub(crate) fn parse_tagged_ability_activation_timing_permission(
 ///
 /// Scope wording selects mechanism: only the "each turn" continuous scope is
 /// accepted. A "this turn" one-shot scope fails the tail and returns `None`,
-/// failing closed to today's honest `Unimplemented` so a future
-/// permanent-printed "twice this turn" line can never silently acquire
-/// permanent semantics. An unrecognized subject (including empty) is likewise
-/// rejected rather than emitting a match-anything filter.
+/// so a permanent-printed "twice this turn" line can never silently acquire
+/// permanent semantics; the resolution-created form is
+/// [`parse_loyalty_activation_cap`] with [`LoyaltyActivationCapWindow::ThisTurn`].
+/// An unrecognized subject (including empty) is likewise rejected rather than
+/// emitting a match-anything filter.
 pub(crate) fn parse_loyalty_activation_limit_static(
     tp: &TextPair<'_>,
     text: &str,
 ) -> Option<StaticDefinition> {
+    parse_loyalty_activation_cap(tp, text, LoyaltyActivationCapWindow::EachTurn)
+}
+
+/// CR 611.2a: the printed window phrase of a loyalty-activation cap.
+fn parse_cap_window(window: LoyaltyActivationCapWindow, input: &str) -> OracleResult<'_, &str> {
+    match window {
+        LoyaltyActivationCapWindow::EachTurn => tag("each turn").parse(input),
+        LoyaltyActivationCapWindow::ThisTurn => tag("this turn").parse(input),
+    }
+}
+
+/// CR 606.3: the loyalty-activation cap "activate [the] loyalty abilities of
+/// \<subject\> \<count\> \<window\> rather than [only] once", for either printed
+/// window. The static form keeps its printed "you may"; the "this turn" form
+/// is an instruction whose "you may" the effect chain has already peeled (the
+/// may is the later activation, not a choice made at resolution), so it is
+/// accepted with or without it.
+pub(crate) fn parse_loyalty_activation_cap(
+    tp: &TextPair<'_>,
+    text: &str,
+    window: LoyaltyActivationCapWindow,
+) -> Option<StaticDefinition> {
     let (subject, new_limit) = nom_on_lower(tp.original, tp.lower, |i| {
-        let (i, _) = tag("you may activate ").parse(i)?;
+        let (i, _) = match window {
+            LoyaltyActivationCapWindow::EachTurn => tag("you may activate ").parse(i)?,
+            LoyaltyActivationCapWindow::ThisTurn => {
+                preceded(opt(tag("you may ")), tag("activate ")).parse(i)?
+            }
+        };
         let (i, _) = opt(tag("the ")).parse(i)?;
         let (i, _) = tag("loyalty abilities of ").parse(i)?;
         let (i, (subject, new_limit)) = alt((
             map(
-                terminated(
-                    take_until(" twice each turn rather than "),
-                    tag(" twice each turn rather than "),
-                ),
+                terminated(take_until(" twice "), tag(" twice ")),
                 |subject: &str| (subject.to_string(), 2u8),
             ),
             map(
-                terminated(
-                    take_until(" thrice each turn rather than "),
-                    tag(" thrice each turn rather than "),
-                ),
+                terminated(take_until(" thrice "), tag(" thrice ")),
                 |subject: &str| (subject.to_string(), 3u8),
             ),
             map(
@@ -277,12 +311,14 @@ pub(crate) fn parse_loyalty_activation_limit_static(
                     map_opt(nom_primitives::parse_number, |n| {
                         u8::try_from(n).ok().filter(|&limit| limit != 0)
                     }),
-                    tag(" times each turn rather than "),
+                    tag(" times "),
                 ),
                 |(subject, new_limit, _)| (subject.to_string(), new_limit),
             ),
         ))
         .parse(i)?;
+        let (i, _) = parse_cap_window(window, i)?;
+        let (i, _) = tag(" rather than ").parse(i)?;
         let (i, _) = opt(tag("only ")).parse(i)?;
         let (i, _) = tag("once").parse(i)?;
         let (i, _) = opt(tag(".")).parse(i)?;

@@ -1168,6 +1168,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             }
             FilterProp::Another => parts.push("another".into()),
             FilterProp::OtherThanTriggerObject => parts.push("other".into()),
+            FilterProp::TriggerBatchMember => parts.push("one of them".into()),
             FilterProp::HasColor { color } => parts.push(format!("{color:?}").to_lowercase()),
             // CR 208 + CR 208.4b: unified power/toughness comparison display.
             FilterProp::PtComparison {

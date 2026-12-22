@@ -18958,6 +18958,7 @@ fn latched_property_kind(
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -21584,8 +21585,9 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
             // surveyed permanent) reads exactly as the real resolution does.
             BindingReader::HypotheticalResolution(_) => false,
         },
-        // CR 603.4: the OUTPUT of the `Another` rewrite.
-        FilterProp::OtherThanTriggerObject => match reader {
+        // CR 603.4: the OUTPUT of the `Another` rewrite. CR 603.2c: batch
+        // membership reads the same matched event's objects.
+        FilterProp::OtherThanTriggerObject | FilterProp::TriggerBatchMember => match reader {
             // Both fire-time legs read the matched event's object through the
             // same dual path, so a filter that already carries it is symmetric.
             BindingReader::DelayedTriggerFireTime => false,

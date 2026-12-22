@@ -18183,3 +18183,87 @@ fn jace_mirror_mage_loses_the_drawn_cards_mana_value() {
 fn jace_mirror_mage_drawing_a_zero_drop_keeps_its_loyalty() {
     assert_eq!(jace_mirror_mage_zero(0), (5, Zone::Hand));
 }
+
+// ---------------------------------------------------------------------------
+// Kaito, Dancing Shadow — Whenever one or more creatures you control deal combat
+// damage to a player, you may return one of them to its owner's hand. If you
+// do, you may activate loyalty abilities of Kaito twice this turn rather than
+// only once.
+// ---------------------------------------------------------------------------
+
+const KAITO_DANCING_SHADOW: &str = "Whenever one or more creatures you control deal combat damage to a player, you may return one of them to its owner's hand. If you do, you may activate loyalty abilities of Kaito twice this turn rather than only once.\n[+1]: Up to one target creature can't attack or block until your next turn.\n[0]: Draw a card.\n[\u{2212}2]: Create a 2/2 colorless Drone artifact creature token with deathtouch and \"When this token leaves the battlefield, each opponent loses 2 life and you gain 2 life.\"";
+
+/// P0 controla Kaito (lealdade 3), o Urso e o Lobo; os dois atacam P1 sem
+/// bloqueio. No gatilho, P0 devolve o Urso (`accept`) ou recusa. Já na
+/// segunda fase principal, P0 tenta o [0] de Kaito três vezes. Devolve (zona
+/// do Urso, zona do Lobo, ativações aceitas).
+fn kaito_dancing_shadow(accept: bool) -> (Zone, Zone, usize) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["C1", "C2", "C3", "C4"]);
+    let kaito = s
+        .add_planeswalker_from_oracle(
+            P0,
+            "Kaito, Dancing Shadow",
+            "Kaito",
+            3,
+            KAITO_DANCING_SHADOW,
+        )
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let wolf = s.add_creature(P0, "Lobo", 3, 3).id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (bear, AttackTarget::Player(P1)),
+            (wolf, AttackTarget::Player(P1)),
+        ])
+        .expect("Urso e Lobo atacam");
+    runner.combat_damage();
+    if accept {
+        drive_preferring(&mut runner, bear);
+    } else {
+        drive_answering(&mut runner, false);
+    }
+    runner.advance_to_phase(Phase::PostCombatMain);
+    let zero = ability_indices(&runner, kaito, "Draw a card");
+    assert_eq!(zero.len(), 1, "o [0] de Kaito");
+    let mut activations = 0;
+    for _ in 0..3 {
+        if runner
+            .act(GameAction::ActivateAbility {
+                source_id: kaito,
+                ability_index: zero[0],
+                payment_mode: Default::default(),
+            })
+            .is_ok()
+        {
+            activations += 1;
+            resolve_stack(&mut runner);
+        }
+    }
+    let st = runner.state();
+    (st.objects[&bear].zone, st.objects[&wolf].zone, activations)
+}
+
+/// CR 603.2c + CR 608.2d + CR 606.3: o gatilho em lote devolve só a criatura
+/// escolhida entre as que causaram dano; feito isso, Kaito ativa lealdade duas
+/// vezes no turno — e não três.
+#[test]
+fn kaito_returns_one_attacker_and_activates_twice() {
+    assert_eq!(
+        kaito_dancing_shadow(true),
+        (Zone::Hand, Zone::Battlefield, 2)
+    );
+}
+
+/// Controle: recusando, as duas criaturas ficam e Kaito ativa uma vez só.
+#[test]
+fn kaito_declined_keeps_both_and_activates_once() {
+    assert_eq!(
+        kaito_dancing_shadow(false),
+        (Zone::Battlefield, Zone::Battlefield, 1)
+    );
+}
