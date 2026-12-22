@@ -1627,6 +1627,7 @@ fn n_d2_commander_intervening_if_is_fed_by_a_sibling_membership_write() {
         count: qfix(1),
         extra_keywords: vec![],
         additional_modifications: vec![],
+        attach_to: None,
     };
     let ev = shared_etb_event();
 

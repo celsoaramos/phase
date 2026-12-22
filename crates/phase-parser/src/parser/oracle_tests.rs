@@ -37077,6 +37077,7 @@ fn render_net_reaches_every_nested_description_carrier() {
         count: QuantityExpr::Fixed { value: 1 },
         extra_keywords: vec![],
         additional_modifications: vec![granted("copy_token_of")],
+        attach_to: None,
     }));
     tags.push("copy_token_of");
 
@@ -37446,6 +37447,7 @@ fn guard_walk_reaches_every_continuous_modification_carrier() {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![marked()],
+                attach_to: None,
             },
         ),
         (

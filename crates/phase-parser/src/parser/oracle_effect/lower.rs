@@ -4962,6 +4962,7 @@ pub(crate) fn rewrite_those_tokens_from_antecedent(cur: &mut Effect, antecedent:
             count: count.clone(),
             extra_keywords: extra_keywords.clone(),
             additional_modifications: additional_modifications.clone(),
+            attach_to: None,
         }),
         Effect::Token {
             name,
@@ -22766,6 +22767,7 @@ mod token_anaphor_rewrite_tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: Vec::new(),
             additional_modifications: Vec::new(),
+            attach_to: None,
         };
         let mut cur = Effect::unimplemented("create", "create two of those tokens");
         rewrite_those_tokens_from_antecedent(&mut cur, &antecedent);

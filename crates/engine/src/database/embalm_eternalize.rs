@@ -189,6 +189,7 @@ fn token_copy_ability(
         count: QuantityExpr::Fixed { value: 1 },
         extra_keywords: vec![],
         additional_modifications: overrides,
+        attach_to: None,
     };
 
     let mut def = AbilityDefinition::new(AbilityKind::Activated, effect)

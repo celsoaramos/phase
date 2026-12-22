@@ -5646,6 +5646,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
             count,
             extra_keywords,
             additional_modifications,
+            attach_to: None,
         },
         SearchCreationImperativeAst::Token { token } => Effect::Token {
             name: token.name,

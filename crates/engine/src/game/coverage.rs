@@ -20220,6 +20220,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
 
         let unnamed = effect_details(&copy_token(TokenAttackDestination::ControllerChooses));

@@ -48758,6 +48758,7 @@ pub mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
         assert!(
             extract_target_filter_from_effect(&effect).is_none(),

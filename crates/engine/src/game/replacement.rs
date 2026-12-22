@@ -7171,6 +7171,7 @@ fn create_entry_copy_spec_for_replacement(
         // CR 707.8 + CR 707.8a: a token that enters as a copy of a double-faced object
         // through a replacement effect takes only the face that's up.
         double_faced: None,
+        attach_to: None,
     })
 }
 
@@ -22209,6 +22210,7 @@ mod tests {
             controller: PlayerId(0),
             // Test-only enter-as-copy fixture stages no donor.
             donor: None,
+            attach_to: None,
         };
         for (entrant_abilities, expected) in [
             (
@@ -22405,6 +22407,7 @@ mod tests {
             },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
 
         // Positive 1 — Moonlit Meditation's shape: the copy is the root effect.
@@ -35425,6 +35428,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            attach_to: None,
         };
         let rewritten = substitute_token_batch(view(), &TokenSubstitute::Copy(Box::new(copy)))
             .expect("a copy substitute rewrites its view");

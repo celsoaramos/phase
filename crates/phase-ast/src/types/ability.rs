@@ -27348,6 +27348,12 @@ pub enum Effect {
         /// baked in at creation rather than evaluated through the layer system.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         additional_modifications: Vec<ContinuousModification>,
+        /// CR 303.4f + CR 701.3a: "create a token that's a copy of that permanent
+        /// attached to that creature" — the host each copy enters attached to
+        /// (Arna Kennerüd, Skycaptain). Mirrors `Effect::Token.attach_to`.
+        /// `None` = the instruction names no host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attach_to: Option<TargetFilter>,
     },
     /// CR 707.2 + CR 111.1 + CR 701.9b (analogous): Create a token that's a copy
     /// of a creature card chosen from a format-defined pool whose mana value
@@ -51171,6 +51177,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         }
     }
 

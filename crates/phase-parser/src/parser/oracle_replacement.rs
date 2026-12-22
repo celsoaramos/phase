@@ -15401,6 +15401,7 @@ fn copy_token_of(target: TargetFilter) -> Effect {
         },
         extra_keywords: vec![],
         additional_modifications: vec![],
+        attach_to: None,
     }
 }
 

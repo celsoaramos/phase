@@ -533,6 +533,10 @@ pub struct CopyTokenSpec {
     /// an effect creating a token copy (each states why at its literal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub double_faced: Option<CopiedDoubleFaces>,
+    /// CR 303.4f + CR 701.3a: the host the creating instruction names ("a copy of
+    /// that permanent attached to that creature"); `None` when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach_to: Option<crate::game::game_object::AttachTarget>,
 }
 
 /// CR 707.8a: the faces of a token copy of a double-faced permanent, or of a
@@ -2980,6 +2984,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            attach_to: None,
         }
     }
 

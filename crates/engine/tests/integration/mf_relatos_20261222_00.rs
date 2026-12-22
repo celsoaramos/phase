@@ -258,3 +258,92 @@ fn bend_or_break_destroys_the_chosen_piles_and_taps_the_others() {
 fn bend_or_break_lets_each_player_name_the_choosing_opponent() {
     bend_or_break(3);
 }
+
+const ARNA: &str = "Flying, lifelink\nWard—Discard a card.\nWhenever a modified creature you control attacks, double the number of each kind of counter on it. Then for each nontoken permanent attached to it, create a token that's a copy of that permanent attached to that creature.";
+
+/// Arna Kennerüd, Skycaptain (relato b8d22b2f): no copies were created. Each
+/// nontoken Equipment and Aura on the ATTACKER is copied once, the copy enters
+/// attached to that creature (CR 303.4f + CR 701.3a), and an attached token isn't
+/// copied.
+#[test]
+fn arna_copies_each_nontoken_attachment_onto_the_attacker() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Arna Kennerüd, Skycaptain", 3, 5, ARNA);
+    let attacker = scenario.add_creature(P0, "Attacker", 2, 2).id();
+    let bystander = scenario.add_creature(P0, "Bystander", 2, 2).id();
+    let sword = {
+        let mut b = scenario.add_artifact_from_oracle(
+            P0,
+            "Plain Sword",
+            "Equipped creature gets +1/+1.\nEquip {1}",
+        );
+        b.with_subtypes(vec!["Equipment"]);
+        b.id()
+    };
+    let token_sword = {
+        let mut b = scenario.add_artifact_from_oracle(
+            P0,
+            "Token Sword",
+            "Equipped creature gets +1/+1.\nEquip {1}",
+        );
+        b.with_subtypes(vec!["Equipment"]);
+        b.id()
+    };
+    let loose = {
+        let mut b = scenario.add_artifact_from_oracle(P0, "Loose Sword", "Equip {1}");
+        b.with_subtypes(vec!["Equipment"]);
+        b.id()
+    };
+    let aura = {
+        let mut b = scenario.add_enchantment_from_oracle(
+            P0,
+            "Plain Aura",
+            "Enchant creature\nEnchanted creature gets +1/+1.",
+        );
+        b.with_subtypes(vec!["Aura"]);
+        b.id()
+    };
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&token_sword)
+        .unwrap()
+        .is_token = true;
+    for (attachment, host) in [
+        (sword, attacker),
+        (token_sword, attacker),
+        (aura, attacker),
+        (loose, bystander),
+    ] {
+        engine::game::effects::attach::attach_to(runner.state_mut(), attachment, host);
+    }
+
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("the equipped creature attacks");
+    for _ in 0..20 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass");
+    }
+
+    for name in ["Plain Sword", "Plain Aura"] {
+        let copies = tokens_named(&runner, name);
+        assert_eq!(copies.len(), 1, "one copy of {name}");
+        assert_eq!(
+            runner.state().objects[&copies[0]]
+                .attached_to
+                .and_then(|host| host.as_object()),
+            Some(attacker),
+            "the copy of {name} is attached to the attacker"
+        );
+    }
+    assert_eq!(tokens_named(&runner, "Token Sword").len(), 1, "not copied");
+    assert!(tokens_named(&runner, "Loose Sword").is_empty());
+    // Base 2/2, three originals and two copies at +1/+1 each.
+    assert_eq!(runner.state().objects[&attacker].power, Some(7));
+}

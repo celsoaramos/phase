@@ -90,6 +90,7 @@ pub fn create_token_copy(
             count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         },
         vec![TargetRef::Object(token_to_copy)],
         ability.source_id,
