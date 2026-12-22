@@ -18488,3 +18488,74 @@ fn jumbo_imp_end_step_removes_at_most_what_it_has() {
     let (rolled, left) = jumbo_imp_end_step(2);
     assert_eq!(left, 2u32.saturating_sub(u32::from(rolled)));
 }
+
+// ---------------------------------------------------------------------------
+// Altar of the Pantheon — "Your devotion to each color and each combination of
+// colors is increased by one."
+// ---------------------------------------------------------------------------
+
+const ALTAR_OF_THE_PANTHEON: &str = "Your devotion to each color and each combination of colors is increased by one.\n{T}: Add one mana of any color. If you control a God, a Demigod, or a legendary enchantment, you gain 1 life.";
+
+const EREBOS_GOD_OF_THE_DEAD: &str = "Indestructible\nAs long as your devotion to black is less than five, Erebos isn't a creature.\nYou can't gain life.\n{1}{B}, Pay 2 life: Draw a card.";
+
+/// Erebos ({3}{B}) e mais três símbolos {B} de P0: devoção a preto 4, uma a
+/// menos do que Erebos precisa. `altar` diz quem controla o Altar of the
+/// Pantheon, se alguém. Devolve se Erebos é criatura.
+fn erebos_with_altar(altar: Option<PlayerId>) -> bool {
+    use engine::types::card_type::CoreType;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let erebos = {
+        let mut card =
+            s.add_creature_from_oracle(P0, "Erebos, God of the Dead", 5, 7, EREBOS_GOD_OF_THE_DEAD);
+        card.as_enchantment()
+            .as_creature()
+            .as_legendary()
+            .with_subtypes(vec!["God"])
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Black],
+                generic: 3,
+            });
+        card.id()
+    };
+    s.add_creature(P0, "Cavaleiro Negro", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black, ManaCostShard::Black],
+            generic: 0,
+        });
+    s.add_creature(P0, "Escudeiro Negro", 1, 1)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black],
+            generic: 1,
+        });
+    if let Some(controller) = altar {
+        s.add_artifact_from_oracle(controller, "Altar of the Pantheon", ALTAR_OF_THE_PANTHEON)
+            .with_mana_cost(ManaCost::generic(3));
+    }
+    let mut runner = s.build();
+    engine::game::layers::flush_layers(runner.state_mut());
+    runner.state().objects[&erebos]
+        .card_types
+        .core_types
+        .contains(&CoreType::Creature)
+}
+
+/// CR 700.5 + CR 700.5a: com o Altar, a devoção a preto de P0 chega a 5 e
+/// Erebos vira criatura.
+#[test]
+fn altar_of_the_pantheon_increases_devotion_by_one() {
+    assert!(erebos_with_altar(Some(P0)));
+}
+
+/// Controle: sem o Altar, devoção 4 — Erebos não é criatura.
+#[test]
+fn erebos_without_altar_is_not_a_creature() {
+    assert!(!erebos_with_altar(None));
+}
+
+/// Controle: o Altar do oponente aumenta só a devoção dele.
+#[test]
+fn an_opponents_altar_does_not_increase_your_devotion() {
+    assert!(!erebos_with_altar(Some(P1)));
+}

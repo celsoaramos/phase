@@ -2800,6 +2800,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::EmblemStatic
         | StaticMode::NoMaximumHandSize
         | StaticMode::MaximumHandSize { .. }
+        | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantHaveKeyword { .. }
         | StaticMode::CantWinTheGame

@@ -14846,6 +14846,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::AdditionalLandDrop { .. }
         | StaticMode::EmblemStatic
         | StaticMode::NoMaximumHandSize
+        | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame

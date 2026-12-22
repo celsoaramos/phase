@@ -4724,6 +4724,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
             HandSizeModification::AdjustedBy(n) => HandSizeEffect::Adjustment(*n),
         }),
         StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::IncreaseDevotion { .. }
         | StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
         | StaticMode::LethalDamageDeterminedByPower

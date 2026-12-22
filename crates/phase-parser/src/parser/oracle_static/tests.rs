@@ -48015,3 +48015,25 @@ fn block_as_though_reach_reads_attacker_class() {
     );
     assert!(super::evasion::parse_block_as_though_reach(&tp, "d").is_none());
 }
+
+/// CR 700.5a: a devotion increase is a player-scoped static on the controller,
+/// carrying its amount.
+#[test]
+fn devotion_increase_reads_the_amount_for_the_controller() {
+    let def = parse_static_line(
+        "Your devotion to each color and each combination of colors is increased by two.",
+    )
+    .expect("devotion increase parses");
+    assert_eq!(def.mode, StaticMode::IncreaseDevotion { amount: 2 });
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You)
+        ))
+    );
+    // A devotion clause that names one color is not this static.
+    assert!(
+        parse_static_line("Your devotion to black is increased by one.")
+            .is_none_or(|def| !matches!(def.mode, StaticMode::IncreaseDevotion { .. }))
+    );
+}

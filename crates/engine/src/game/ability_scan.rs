@@ -9606,6 +9606,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::AdditionalLandDrop { .. }
         | StaticMode::EmblemStatic
         | StaticMode::NoMaximumHandSize
+        | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame

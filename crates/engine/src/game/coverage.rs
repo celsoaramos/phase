@@ -113,6 +113,10 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // plot activation and Room-door unlock payment sites. Not
             // registry-keyed (SpecialAction is open value space).
             | StaticMode::ReduceActionCost { .. }
+            // CR 700.5a: runtime enforcement is `devotion::count_devotion`, which
+            // adds every functioning increase applying to the counted player.
+            // Not registry-keyed.
+            | StaticMode::IncreaseDevotion { .. }
             | StaticMode::ModifyActivationLimit { .. }
             | StaticMode::AdditionalLandDrop { .. }
             | StaticMode::ModifyCost { .. }
@@ -15442,6 +15446,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             }
             StaticMode::NoMaximumHandSize => effective_lower.contains("no maximum hand size"),
             StaticMode::MaximumHandSize { .. } => effective_lower.contains("maximum hand size is"),
+            // CR 700.5a: "your devotion to … is increased by N".
+            StaticMode::IncreaseDevotion { .. } => {
+                effective_lower.contains("devotion") && effective_lower.contains("is increased by")
+            }
             StaticMode::CantUntap => {
                 effective_lower.contains("doesn't untap") || effective_lower.contains("don't untap")
             }
