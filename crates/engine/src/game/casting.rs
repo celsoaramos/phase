@@ -1418,6 +1418,8 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::SameName
@@ -17105,6 +17107,8 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::HasXInActivationCost
                 | FilterProp::WasKicked
                 | FilterProp::HasManaAbility
+                | FilterProp::CouldProduceMana { .. }
+                | FilterProp::TopOfLibrary
                 | FilterProp::HasActivatedAbility { .. }
                 | FilterProp::HasNoAbilities
                 | FilterProp::Named { .. }
@@ -39843,7 +39847,9 @@ fn object_scope_reads_chosen_target(scope: &ObjectScope, read: TargetRead) -> bo
 
 fn player_scope_reads_chosen_target(player: &PlayerScope, read: TargetRead) -> bool {
     match player {
-        PlayerScope::Target | PlayerScope::ParentObjectTarget { .. } => read.includes_bindable(),
+        PlayerScope::Target
+        | PlayerScope::TargetPlayers { .. }
+        | PlayerScope::ParentObjectTarget { .. } => read.includes_bindable(),
         PlayerScope::AllPlayers { exclude, .. } => exclude
             .as_deref()
             .is_some_and(|x| player_scope_reads_chosen_target(x, read)),
@@ -40208,6 +40214,8 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

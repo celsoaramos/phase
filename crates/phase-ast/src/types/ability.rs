@@ -9195,6 +9195,18 @@ pub enum FilterProp {
     /// mana ability by the engine's authoritative mana-ability classifier.
     /// Used for library filters such as "artifact card with a mana ability".
     HasManaAbility,
+    /// CR 106.7: Matches a permanent that could produce mana of `mana` right
+    /// now — any type its mana abilities could generate, ignoring whether
+    /// their costs could be paid. Obsidian Charmaw: "for each land your
+    /// opponents control that could produce {C}".
+    CouldProduceMana {
+        mana: ManaType,
+    },
+    /// CR 401.2 + CR 401.5: Matches the top card of its owner's library —
+    /// the reference of "the top card of a library" (Skybreen: "Spells that
+    /// share a card type with the top card of a library can't be cast").
+    /// Compose with `Owned` to name one player's library.
+    TopOfLibrary,
     /// CR 602.1 + CR 113.3b: Matches objects that have at least one activated
     /// ability ("nonlands with activated abilities", The Enigma Jewel's Craft
     /// materials). `kind: Some(k)` narrows to activated abilities of that
@@ -9429,6 +9441,8 @@ impl FilterProp {
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::CouldProduceMana { .. }
+            | FilterProp::TopOfLibrary
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -10740,6 +10754,8 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11009,6 +11025,8 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11322,6 +11340,8 @@ pub fn filter_prop_grammar_any(
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::CouldProduceMana { .. }
+            | FilterProp::TopOfLibrary
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -12023,6 +12043,8 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -13918,6 +13940,11 @@ pub enum PlayerScope {
     /// CR 109.4 + CR 113.6 + CR 115.1: The first player target of the
     /// resolving ability (read from `ability.targets`).
     Target,
+    /// CR 115.1 + CR 608.2c: Every player target of the resolving ability,
+    /// aggregated by `aggregate` — the plural anaphor "those players" after a
+    /// multi-player target ("Two target players exchange life totals … the
+    /// difference between those players' life totals": `Max` minus `Min`).
+    TargetPlayers { aggregate: AggregateFunction },
     /// CR 102.2 + CR 102.3: All opponents of the controller, aggregated by
     /// `aggregate`. Existing `OpponentLifeTotal` / `OpponentHandSize`
     /// semantics correspond to `aggregate = Max`.
@@ -14756,6 +14783,8 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -14866,6 +14895,7 @@ fn controller_ref_is_selected_dependent(reference: &ControllerRef, direct_member
 fn player_scope_is_selected_dependent(scope: &PlayerScope) -> bool {
     match scope {
         PlayerScope::Target
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::RecipientController
         | PlayerScope::ParentObjectTarget { .. } => true,
         PlayerScope::Controller
@@ -19913,6 +19943,7 @@ impl StaticMode {
             | PlayerScope::Target
             | PlayerScope::Opponent { .. }
             | PlayerScope::AllPlayers { .. }
+            | PlayerScope::TargetPlayers { .. }
             | PlayerScope::ParentObjectTarget { .. }
             | PlayerScope::SourceChosenPlayer
             | PlayerScope::AnyTurn
@@ -32883,6 +32914,7 @@ fn player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         PlayerScope::Controller
         | PlayerScope::ScopedPlayer
         | PlayerScope::Target
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::Opponent { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
@@ -32897,6 +32929,7 @@ fn single_player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         PlayerScope::RecipientController => RecipientRead::Characteristics,
         // resolve_single_player_scope does not descend into aggregate exclusions.
         PlayerScope::AllPlayers { .. }
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::Opponent { .. }
         | PlayerScope::Controller
         | PlayerScope::ScopedPlayer
@@ -33137,6 +33170,8 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -33421,6 +33456,8 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

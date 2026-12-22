@@ -10662,6 +10662,7 @@ fn declined_search_player_scope_dependency(
         | PlayerScope::ScopedPlayer
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
@@ -12023,6 +12024,7 @@ fn duration_outlives_declined_gate(duration: &Duration) -> bool {
                 aggregate: _,
                 exclude: _,
             }
+            | PlayerScope::TargetPlayers { .. }
             | PlayerScope::RecipientController
             | PlayerScope::DefendingPlayer { .. }
             | PlayerScope::ParentObjectTarget { .. }
@@ -40707,6 +40709,7 @@ fn resolve_grant_next_spell_ability(
         | PlayerScope::ScopedPlayer
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::RecipientController
         | PlayerScope::AnyTurn
         // CR 611.2 + CR 514.2: duration-timing-only, like `AnyTurn` — never reached

@@ -6892,6 +6892,8 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -7442,6 +7444,7 @@ fn scan_player_scope(x: &PlayerScope) -> Axes<'_> {
         PlayerScope::Controller => Axes::NONE,
         PlayerScope::ScopedPlayer => Axes::THAT_PLAYER,
         PlayerScope::Target => Axes::NONE,
+        PlayerScope::TargetPlayers { .. } => Axes::NONE,
         PlayerScope::Opponent { aggregate: _ } => Axes::NONE,
         PlayerScope::AllPlayers { exclude, .. } => {
             let mut acc = Axes::NONE;

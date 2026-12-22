@@ -1444,6 +1444,10 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::WasKicked => parts.push("kicked".into()),
             FilterProp::HasXInActivationCost => parts.push("with {X} in activation cost".into()),
             FilterProp::HasManaAbility => parts.push("with a mana ability".into()),
+            FilterProp::CouldProduceMana { mana } => {
+                parts.push(format!("that could produce {mana:?} mana"))
+            }
+            FilterProp::TopOfLibrary => parts.push("on top of a library".into()),
             FilterProp::HasActivatedAbility { kind } => match kind {
                 None => parts.push("with an activated ability".into()),
                 Some(kind) => parts.push(format!("with a {kind:?} activated ability")),
@@ -1707,6 +1711,9 @@ fn fmt_player_scope(scope: &PlayerScope) -> String {
         PlayerScope::Controller => "you".to_string(),
         PlayerScope::ScopedPlayer => "scoped player".to_string(),
         PlayerScope::Target => "target player".to_string(),
+        PlayerScope::TargetPlayers { aggregate } => {
+            format!("{} of target players", fmt_aggregate_function(*aggregate))
+        }
         PlayerScope::RecipientController => "recipient's controller".to_string(),
         PlayerScope::DefendingPlayer {
             reading: AttackRelationReading::Current,
@@ -1752,6 +1759,7 @@ fn fmt_player_is_poisoned(player: &PlayerScope) -> String {
             "that player is poisoned".into()
         }
         PlayerScope::Target
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
