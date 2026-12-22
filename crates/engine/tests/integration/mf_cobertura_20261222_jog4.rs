@@ -491,3 +491,80 @@ fn commanders_insight_adds_the_target_players_commander_casts_to_x() {
     // Control: P0 cast theirs once: 2 + 1 cards for P0, none for P1.
     assert_eq!(commanders_insight(P0), (3, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Keep N graveyard cards and exile the rest (CR 701.13a): Watchers of the Dead
+// ---------------------------------------------------------------------------
+
+const WATCHERS_OF_THE_DEAD: &str =
+    "Exile this creature: Each opponent chooses two cards in their graveyard and exiles the rest.";
+
+#[test]
+fn watchers_of_the_dead_leaves_each_opponent_two_graveyard_cards() {
+    let p2 = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let watchers = scenario
+        .add_creature_from_oracle(P0, "Watchers of the Dead", 2, 2, WATCHERS_OF_THE_DEAD)
+        .id();
+    let own: Vec<_> = (0..3)
+        .map(|i| {
+            scenario
+                .add_spell_to_graveyard(P0, &format!("Own {i}"), true)
+                .id()
+        })
+        .collect();
+    let p1_cards: Vec<_> = (0..4)
+        .map(|i| {
+            scenario
+                .add_spell_to_graveyard(P1, &format!("P1 card {i}"), true)
+                .id()
+        })
+        .collect();
+    let p2_card = scenario.add_spell_to_graveyard(p2, "P2 card", true).id();
+    let mut runner = scenario.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: watchers,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            // CR 701.13a: each opponent picks from their own graveyard; P1
+            // exiles two of four, P2 (one card) is never asked.
+            WaitingFor::EffectZoneChoice {
+                player,
+                cards,
+                count,
+                ..
+            } => {
+                assert_eq!((player, count), (P1, 2));
+                assert!(cards.iter().all(|c| p1_cards.contains(c)));
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![p1_cards[0], p1_cards[1]],
+                    })
+                    .expect("select");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let state = runner.state();
+    let in_zone = |ids: &[engine::types::identifiers::ObjectId], zone: Zone| {
+        ids.iter()
+            .filter(|id| state.objects[id].zone == zone)
+            .count()
+    };
+    // P1 keeps two of four; P2 keeps its only card; the controller keeps all.
+    assert_eq!(in_zone(&p1_cards, Zone::Graveyard), 2);
+    assert_eq!(state.objects[&p1_cards[0]].zone, Zone::Exile);
+    assert_eq!(state.objects[&p1_cards[1]].zone, Zone::Exile);
+    assert_eq!(state.objects[&p2_card].zone, Zone::Graveyard);
+    assert_eq!(in_zone(&own, Zone::Graveyard), 3);
+}
