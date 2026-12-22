@@ -53369,3 +53369,111 @@ fn that_excess_damage_without_an_excess_condition_reads_the_event() {
         "{execute:?}"
     );
 }
+
+#[test]
+fn damaged_object_head_hoists_the_damage_history_intervening_if() {
+    // CR 603.4 + CR 120.10 + CR 112.1: Aegar, the Freezing Flame — "it" is the
+    // object dealt excess damage, and "spell" is a source that was on the stack
+    // when it dealt the damage, not any card.
+    let def = parse_trigger_line(
+        "Whenever a creature or planeswalker an opponent controls is dealt excess damage, if a Giant, Wizard, or spell you controlled dealt damage to it this turn, draw a card.",
+        "Aegar, the Freezing Flame",
+    );
+    assert_eq!(def.mode, TriggerMode::ExcessDamageAll);
+    let Some(TriggerCondition::DealtDamageThisTurnBySource {
+        source: TargetFilter::Or { filters },
+    }) = &def.condition
+    else {
+        panic!("expected the damage-history gate, got {:?}", def.condition);
+    };
+    assert_eq!(filters.len(), 3);
+    let TargetFilter::Typed(spell) = &filters[2] else {
+        panic!("{:?}", filters[2]);
+    };
+    assert!(spell.type_filters.is_empty(), "{spell:?}");
+    assert!(spell
+        .properties
+        .contains(&FilterProp::InZone { zone: Zone::Stack }));
+    assert_eq!(spell.controller, Some(ControllerRef::You));
+    assert!(matches!(
+        &*def.execute.as_deref().expect("effect body").effect,
+        Effect::Draw { .. }
+    ));
+}
+
+#[test]
+fn damage_history_intervening_if_needs_a_damaged_or_dying_head() {
+    // Control: on an attack head "it" is not a damaged object, so the clause is
+    // not hoisted as the damage-history gate.
+    let def = parse_trigger_line(
+        "Whenever a creature an opponent controls attacks, if a spell you controlled dealt damage to it this turn, draw a card.",
+        "X",
+    );
+    assert!(
+        !matches!(
+            def.condition,
+            Some(TriggerCondition::DealtDamageThisTurnBySource { .. })
+        ),
+        "{:?}",
+        def.condition
+    );
+}
+
+#[test]
+fn no_other_creatures_attacking_that_player_is_the_alone_gate() {
+    // CR 506.6 + CR 603.4: Jin Sakai, Ghost of Tsushima — "that player" is the
+    // player the triggering creature attacks; no other attacker may share that
+    // attack target.
+    let def = parse_trigger_line(
+        "Whenever a creature you control attacks a player, if no other creatures are attacking that player, it gains double strike until end of turn.",
+        "Jin Sakai, Ghost of Tsushima",
+    );
+    assert_eq!(def.mode, TriggerMode::Attacks);
+    assert_eq!(
+        def.condition,
+        Some(TriggerCondition::Not {
+            condition: Box::new(TriggerCondition::MinCoAttackers {
+                minimum: 1,
+                filter: None,
+                scope: CoAttackerScope::SameAttackTarget,
+            }),
+        })
+    );
+    assert!(!has_unimplemented(def.execute.as_deref().expect("body")));
+}
+
+#[test]
+fn no_other_creatures_attacking_that_player_needs_an_attacks_a_player_head() {
+    // Control: with no attacked player in the head, "that player" names
+    // nothing the gate can anchor on, so it is not hoisted.
+    let def = parse_trigger_line(
+        "Whenever a creature you control attacks, if no other creatures are attacking that player, it gains double strike until end of turn.",
+        "X",
+    );
+    assert!(
+        !matches!(def.condition, Some(TriggerCondition::Not { .. })),
+        "{:?}",
+        def.condition
+    );
+}
+
+#[test]
+fn no_other_creatures_attacking_that_player_gates_a_modal_trigger() {
+    // CR 506.6 + CR 700.2b: the printed Jin Sakai header ends at the gate,
+    // before its "choose one —" modes.
+    let parsed = parse_oracle_text(
+        "Whenever a creature you control attacks a player, if no other creatures are attacking that player, choose one —\n• Standoff — It gains double strike until end of turn.\n• Ghost — It can't be blocked this turn.",
+        "Jin Sakai, Ghost of Tsushima",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let trigger = &parsed.triggers[0];
+    assert!(
+        matches!(trigger.condition, Some(TriggerCondition::Not { .. })),
+        "{:?}",
+        trigger.condition
+    );
+    let execute = trigger.execute.as_deref().expect("modal body");
+    assert!(!has_unimplemented(execute), "{execute:?}");
+}

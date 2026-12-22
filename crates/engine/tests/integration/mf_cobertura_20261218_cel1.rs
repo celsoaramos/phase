@@ -17006,3 +17006,121 @@ fn kambal_copies_each_opponent_token_and_drains_once() {
 fn kambal_copies_only_the_first_batch_each_turn() {
     assert_eq!(kambal_profiteering_mayor(2), (2, 19, 21));
 }
+
+// ---------------------------------------------------------------------------
+// Aegar, the Freezing Flame — "Whenever a creature or planeswalker an opponent
+// controls is dealt excess damage, if a Giant, Wizard, or spell you controlled
+// dealt damage to it this turn, draw a card."
+// ---------------------------------------------------------------------------
+
+const AEGAR_THE_FREEZING_FLAME: &str = "Whenever a creature or planeswalker an opponent controls is dealt excess damage, if a Giant, Wizard, or spell you controlled dealt damage to it this turn, draw a card.";
+
+/// P0 controla Aegar; um "Ogro" 2/2 de P1 recebe 3 de dano de uma mágica de
+/// P0 (`by_spell`) ou da habilidade de um artefato de P0. Devolve (cartas que
+/// P0 comprou, zona do Ogro).
+fn aegar_the_freezing_flame(by_spell: bool) -> (usize, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(
+        P0,
+        "Aegar, the Freezing Flame",
+        3,
+        3,
+        AEGAR_THE_FREEZING_FLAME,
+    );
+    let ogre = s.add_creature(P1, "Ogro", 2, 2).id();
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    let shock = by_spell.then(|| {
+        s.add_spell_to_hand_from_oracle(
+            P0,
+            "Choque",
+            true,
+            "Choque deals 3 damage to target creature.",
+        )
+        .with_mana_cost(ManaCost::generic(1))
+        .id()
+    });
+    let wand = (!by_spell).then(|| {
+        s.add_artifact_from_oracle(
+            P0,
+            "Varinha",
+            "{T}: This artifact deals 3 damage to target creature.",
+        )
+        .id()
+    });
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0);
+    if let Some(shock) = shock {
+        give_mana(&mut runner, 0, &[ManaType::Colorless]);
+        runner.cast(shock).target_object(ogre).resolve();
+    }
+    if let Some(wand) = wand {
+        runner.activate(wand, 0).target_object(ogre).resolve();
+    }
+    resolve_stack(&mut runner);
+    let drawn = hand_size(&runner, P0) + usize::from(by_spell) - before;
+    (drawn, runner.state().objects[&ogre].zone)
+}
+
+/// CR 120.10 + CR 603.4: 3 de dano de uma mágica de P0 num 2/2 são excedentes,
+/// e a mágica é de P0: Aegar compra uma carta, mesmo com o Ogro já morto
+/// quando a condição é conferida de novo.
+#[test]
+fn aegar_draws_when_your_spell_dealt_the_excess_damage() {
+    assert_eq!(aegar_the_freezing_flame(true), (1, Zone::Graveyard));
+}
+
+/// Controle (CR 608.2i + CR 112.1): o dano da habilidade de um artefato de P0
+/// não vem de Gigante, Mago nem mágica, então não há compra.
+#[test]
+fn aegar_does_not_draw_for_an_artifact_ability() {
+    assert_eq!(aegar_the_freezing_flame(false), (0, Zone::Graveyard));
+}
+
+// ---------------------------------------------------------------------------
+// Jin Sakai, Ghost of Tsushima — "Whenever a creature you control attacks a
+// player, if no other creatures are attacking that player, choose one —
+// • Standoff — It gains double strike until end of turn.
+// • Ghost — It can't be blocked this turn."
+// ---------------------------------------------------------------------------
+
+const JIN_SAKAI: &str = "Whenever Jin Sakai deals combat damage to a player, draw a card.\nWhenever a creature you control attacks a player, if no other creatures are attacking that player, choose one —\n• Standoff — It gains double strike until end of turn.\n• Ghost — It can't be blocked this turn.";
+
+/// P0 controla Jin Sakai e um "Urso" 2/2; o Urso ataca P1, e Jin também se
+/// `jin_attacks`. Resolve a pilha escolhendo o primeiro modo (Standoff).
+/// Devolve (Urso tem golpe duplo, Jin tem golpe duplo).
+fn jin_sakai(jin_attacks: bool) -> (bool, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let jin = s
+        .add_creature_from_oracle(P0, "Jin Sakai, Ghost of Tsushima", 2, 4, JIN_SAKAI)
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    let mut attackers = vec![(bear, AttackTarget::Player(P1))];
+    if jin_attacks {
+        attackers.push((jin, AttackTarget::Player(P1)));
+    }
+    runner.declare_attackers(&attackers).expect("ataca");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let double = |id| st.objects[&id].has_keyword(&Keyword::DoubleStrike);
+    (double(bear), double(jin))
+}
+
+/// CR 506.6 + CR 603.4: o Urso ataca P1 sozinho, então o gatilho resolve e o
+/// modo Standoff lhe dá golpe duplo.
+#[test]
+fn jin_sakai_gives_the_lone_attacker_its_mode() {
+    assert_eq!(jin_sakai(false), (true, false));
+}
+
+/// Controle: com Jin também atacando P1, nenhum dos dois ataca aquele jogador
+/// sozinho, e ninguém ganha golpe duplo.
+#[test]
+fn jin_sakai_does_nothing_when_two_creatures_attack_that_player() {
+    assert_eq!(jin_sakai(true), (false, false));
+}
