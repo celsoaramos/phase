@@ -6606,24 +6606,24 @@
   },
   {
    "carta": "Benalish Commander",
-   "estado": "bloqueada",
-   "grupo": 28,
-   "motivo": "\"Suspend X—{X}{W}{W}. X can't be 0\": Keyword::Suspend guarda a contagem como número fixo; falta suspender com X anunciado na ação especial (contagem variável + custo com X).",
-   "branch": "card/mf-cobertura-20261215-21"
+   "estado": "corrigida",
+   "motivo": "Suspend X com X anunciado: a ação especial do suspender paga {X} e exila com X marcadores de tempo, X nunca 0 (CR 702.62a, CR 107.3d); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261221-mec22",
+   "grupo": 28
   },
   {
    "carta": "Detritivore",
-   "estado": "bloqueada",
-   "grupo": 28,
-   "motivo": "\"Suspend X—{X}{3}{R}\": mesma peça da Benalish Commander (suspender com X anunciado).",
-   "branch": "card/mf-cobertura-20261215-21"
+   "estado": "corrigida",
+   "motivo": "Suspend X com X anunciado: a ação especial do suspender paga {X} e exila com X marcadores de tempo, X nunca 0 (CR 702.62a, CR 107.3d); teste joga a carta com caso de controle (cada marcador tirado destrói uma terra não básica alvo)",
+   "branch": "card/mf-cobertura-20261221-mec22",
+   "grupo": 28
   },
   {
    "carta": "Fungal Behemoth",
-   "estado": "bloqueada",
-   "grupo": 28,
-   "motivo": "\"Suspend X—{X}{G}{G}\": mesma peça da Benalish Commander (suspender com X anunciado).",
-   "branch": "card/mf-cobertura-20261215-21"
+   "estado": "corrigida",
+   "motivo": "Suspend X com X anunciado: a ação especial do suspender paga {X} e exila com X marcadores de tempo, X nunca 0 (CR 702.62a, CR 107.3d); teste joga a carta com caso de controle (cada marcador tirado deixa pôr um marcador +1/+1 numa criatura alvo)",
+   "branch": "card/mf-cobertura-20261221-mec22",
+   "grupo": 28
   },
   {
    "carta": "Savage Summoning",
