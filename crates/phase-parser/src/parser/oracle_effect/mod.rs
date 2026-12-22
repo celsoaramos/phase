@@ -20886,6 +20886,7 @@ fn player_filter_reads_chain_local_result(filter: &PlayerFilter) -> bool {
         | PlayerFilter::All
         | PlayerFilter::HighestSpeed
         | PlayerFilter::OwnersOfCardsExiledBySource
+        | PlayerFilter::SourceOwner
         | PlayerFilter::TriggeringPlayer
         | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
@@ -41480,6 +41481,7 @@ fn lower_subject_predicate_ast_body(
                     return clause;
                 }
             }
+            bind_source_for_unanchored_gain_control_pronoun(&mut clause.effect, ctx);
             inject_subject_target(&mut clause.effect, &subject, original_clause);
             // CR 608.2h + CR 608.2k: the entrant supplying characteristics
             // and the owner carrying out the instruction are separate antecedents.
@@ -43746,6 +43748,30 @@ fn stamp_zone_move_actor(effect: &mut Effect, subject: &TargetFilter) {
             *actor = crate::types::ability::LibraryInstructionActor::Player {
                 player: subject.clone(),
             };
+        }
+    }
+}
+
+/// CR 608.2k: "<player> gains control of it" with no earlier object referent
+/// in the chain ("{2}: Target player other than this artifact's owner gains
+/// control of it." — Crown of Doom). The subject is a player, so the only
+/// object "it" can name is the ability's own source; the generic anaphor's
+/// `ParentTarget` would bind nothing at resolution. Limited to a printed
+/// activated ability's body: a trigger or replacement supplies its own event
+/// object for "it" (Khârn the Betrayer's damage replacement).
+#[inline(never)]
+fn bind_source_for_unanchored_gain_control_pronoun(effect: &mut Effect, ctx: &ParseContext) {
+    if ctx.parent_target_available
+        || ctx.subject.is_some()
+        || ctx.in_trigger
+        || ctx.in_replacement
+        || ctx.current_ability_index.is_none()
+    {
+        return;
+    }
+    if let Effect::GainControl { target } = effect {
+        if *target == TargetFilter::ParentTarget {
+            *target = TargetFilter::SelfRef;
         }
     }
 }

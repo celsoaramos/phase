@@ -12140,6 +12140,10 @@ pub(crate) fn player_count_matching_ids(
                         crate::game::players::matches_relation(state, p.id, controller, *relation)
                             && crate::game::players::performed_action_this_way(state, p.id, *action)
                     }
+                    // CR 108.3: the owner of the ability's source.
+                    PlayerFilter::SourceOwner => {
+                        super::effects::object_owner_with_lki(state, source_id) == Some(p.id)
+                    }
                     PlayerFilter::OwnersOfCardsExiledBySource => {
                         ctx.trigger_source.as_ref().map_or_else(
                             || {

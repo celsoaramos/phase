@@ -439,6 +439,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
             | PlayerFilter::ZoneChangedThisWay
             | PlayerFilter::PerformedActionThisWay { .. }
             | PlayerFilter::OwnersOfCardsExiledBySource
+            | PlayerFilter::SourceOwner
             | PlayerFilter::TriggeringPlayer
             | PlayerFilter::TriggeringSourceController
             | PlayerFilter::OpponentOtherThanTriggering

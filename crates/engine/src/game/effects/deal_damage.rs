@@ -6835,6 +6835,10 @@ fn collect_matching_players(
                     PlayerFilter::OwnersOfCardsExiledBySource => {
                         crate::game::players::owns_card_exiled_by_source(state, p.id, source_id)
                     }
+                    // CR 108.3: the owner of the ability's source.
+                    PlayerFilter::SourceOwner => {
+                        super::object_owner_with_lki(state, source_id) == Some(p.id)
+                    }
                     PlayerFilter::TriggeringPlayer => state
                         .current_trigger_event
                         .as_ref()
@@ -7290,6 +7294,8 @@ fn collect_each_player_damage<'a>(
                             ability.source_id,
                         )
                     }
+                    // CR 108.3: the owner of the ability's source.
+                    PlayerFilter::SourceOwner => super::source_owner(state, ability) == Some(p.id),
                     PlayerFilter::TriggeringPlayer => state
                         .current_trigger_event
                         .as_ref()

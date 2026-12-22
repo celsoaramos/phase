@@ -1102,6 +1102,20 @@ impl ProtectionSourceRef<'_> {
         }
     }
 
+    /// CR 400.1 + CR 112.1: the zone a live source is in. A last-known or
+    /// name-only source has left its zone, so it is in none the check can name
+    /// (in particular it is no longer a spell).
+    pub(crate) fn zone(&self) -> Option<crate::types::zones::Zone> {
+        match self {
+            // CR 601.2a: an announced spell is on the stack while its targets
+            // are chosen, even though the engine keeps the stored zone for
+            // payment (the same read `with_colors` makes).
+            Self::Live(object) if object.spell_announcement.is_some() => Some(Zone::Stack),
+            Self::Live(object) => Some(object.zone),
+            Self::Lki(_) | Self::NameOnly => None,
+        }
+    }
+
     /// CR 205.4: supertypes, live or last-known.
     pub(crate) fn supertypes(&self) -> &[crate::types::card_type::Supertype] {
         match self {
@@ -1597,6 +1611,26 @@ pub fn resolve_granted_protection(
             .into_iter()
             .map(ProtectionTarget::Color)
             .collect(),
+        // CR 702.16a + CR 607.2d: a quality that names the GRANTING source's
+        // choice ("creatures of the chosen type" — Riders of Gavony; "each mana
+        // value other than the chosen number" — Haktos the Unscarred) becomes
+        // concrete when the grant is applied; no choice, no protection.
+        ProtectionTarget::Filter(crate::types::ability::TargetFilter::Typed(typed))
+            if typed
+                .properties
+                .iter()
+                .any(is_grant_resolved_protection_prop) =>
+        {
+            state
+                .objects
+                .get(&source_id)
+                .and_then(|source| resolve_grant_relative_protection(typed, source))
+                .map(|typed| {
+                    ProtectionTarget::Filter(crate::types::ability::TargetFilter::Typed(typed))
+                })
+                .into_iter()
+                .collect()
+        }
         // "The chosen player" and "the chosen card name" stay unresolved: they
         // are read off the protected permanent's own persisted choice, not the
         // granting source.
@@ -1611,6 +1645,61 @@ pub fn resolve_granted_protection(
         | ProtectionTarget::FromPlayer(_)
         | ProtectionTarget::RingBearers => vec![quality.clone()],
     }
+}
+
+/// CR 607.2d: a protection-filter part that reads the granting source's choice
+/// rather than the protection source's characteristics.
+fn is_grant_resolved_protection_prop(prop: &crate::types::ability::FilterProp) -> bool {
+    use crate::types::ability::{FilterProp, QuantityExpr, QuantityRef};
+    matches!(
+        prop,
+        FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenColor
+            | FilterProp::Cmc {
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::ChosenNumber
+                },
+                ..
+            }
+    )
+}
+
+/// CR 607.2d + CR 702.16a: substitute the granting `source`'s choices into a
+/// protection filter — the chosen creature type becomes a subtype, the last
+/// chosen color a color (the newest answer, as "the last chosen color" —
+/// Sanctuary Blade — says), the chosen number a fixed mana-value threshold.
+/// `None` when a needed choice is absent.
+fn resolve_grant_relative_protection(
+    typed: &crate::types::ability::TypedFilter,
+    source: &GameObject,
+) -> Option<crate::types::ability::TypedFilter> {
+    use crate::types::ability::{FilterProp, QuantityExpr, QuantityRef, TypeFilter};
+    let mut resolved = typed.clone();
+    resolved.properties.clear();
+    for prop in &typed.properties {
+        match prop {
+            FilterProp::IsChosenCreatureType => resolved.type_filters.push(TypeFilter::Subtype(
+                source.chosen_creature_type()?.to_string(),
+            )),
+            FilterProp::IsChosenColor => resolved.properties.push(FilterProp::HasColor {
+                color: source.current_chosen_color()?,
+            }),
+            FilterProp::Cmc {
+                comparator,
+                value:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::ChosenNumber,
+                    },
+            } => resolved.properties.push(FilterProp::Cmc {
+                comparator: *comparator,
+                value: QuantityExpr::Fixed {
+                    value: i32::try_from(source.chosen_number()?).ok()?,
+                },
+            }),
+            other => resolved.properties.push(other.clone()),
+        }
+    }
+    Some(resolved)
 }
 
 pub fn source_matches_card_type(source: &GameObject, type_name: &str) -> bool {
@@ -1929,6 +2018,9 @@ fn protection_prop_matches(
             .iter()
             .any(|inner| protection_prop_matches(inner, source)),
         FilterProp::Not { prop } => !protection_prop_matches(prop, source),
+        // CR 112.1 + CR 702.16a: "protection from [...] spells" — a spell is an
+        // object on the stack; a permanent or card elsewhere of that type is not.
+        FilterProp::InZone { zone } => source.zone() == Some(*zone),
         // Fork (MagicFinder) — CR 702.16a + CR 122.1: Geyadrone Dihada's
         // "permanents with corruption counters on them".
         FilterProp::Counters {
@@ -1979,7 +2071,6 @@ fn protection_prop_matches(
         | FilterProp::Counters { .. }
         | FilterProp::ManaValueParity { .. }
         | FilterProp::ManaCostIn { .. }
-        | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure

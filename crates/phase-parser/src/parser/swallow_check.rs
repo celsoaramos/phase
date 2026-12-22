@@ -6556,6 +6556,7 @@ fn detect_condition_if(
             StaticMode::MustAttack
                 | StaticMode::MustAttackDefender { .. }
                 | StaticMode::MustAttackIfControllerAttacks
+                | StaticMode::MustAttackWithAtLeastOneCreature { .. }
                 | StaticMode::MustBlock
                 | StaticMode::MustBeBlocked { .. }
                 | StaticMode::TopOfLibraryCastPermission { .. }

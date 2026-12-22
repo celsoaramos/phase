@@ -47926,3 +47926,79 @@ fn drawn_cards_spell_cost_modifier_reads_the_drawer() {
         })
     ));
 }
+
+/// CR 508.1d: the player-level attack requirement — "each opponent" is the
+/// affected player population; the optional defender phrase narrows which
+/// attacks obey it.
+#[test]
+fn player_attack_requirement_reads_population_and_defenders() {
+    let opponents = Some(TargetFilter::Typed(
+        TypedFilter::default().controller(ControllerRef::Opponent),
+    ));
+    let any = super::evasion::parse_player_attack_requirement_static(
+        "Each opponent must attack with at least one creature each combat if able.",
+    )
+    .expect("Seeker of Slaanesh parses");
+    assert_eq!(
+        any.mode,
+        StaticMode::MustAttackWithAtLeastOneCreature { defended: None }
+    );
+    assert_eq!(any.affected, opponents);
+
+    let narrowed = super::evasion::parse_player_attack_requirement_static(
+        "Each opponent must attack you or a planeswalker you control with at least one creature each combat if able.",
+    )
+    .expect("Trove of Temptation parses");
+    assert_eq!(
+        narrowed.mode,
+        StaticMode::MustAttackWithAtLeastOneCreature {
+            defended: Some(crate::types::triggers::AttackTargetFilter::PlayerOrPlaneswalker),
+        }
+    );
+
+    // A trailing rider is not consumed.
+    assert!(super::evasion::parse_player_attack_requirement_static(
+        "Each opponent must attack with at least one creature each combat if able this turn.",
+    )
+    .is_none());
+}
+
+/// CR 509.1b + CR 609.4 + CR 702.9b: "<subject> can block <attackers> as
+/// though it had reach" — the attacker class rides the shared block-object
+/// grammar; "creatures with flying" names every flier.
+#[test]
+fn block_as_though_reach_reads_attacker_class() {
+    let tp = TextPair::new(
+        "~ can block Dragons as though it had reach.",
+        "~ can block dragons as though it had reach.",
+    );
+    let def = super::evasion::parse_block_as_though_reach(&tp, "d").expect("Dragon Hunter");
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    let StaticMode::CanBlockAsThoughReach {
+        attackers: Some(TargetFilter::Typed(attackers)),
+    } = &def.mode
+    else {
+        panic!("expected a Dragon attacker filter, got {:?}", def.mode);
+    };
+    assert_eq!(
+        attackers.type_filters,
+        vec![TypeFilter::Subtype("Dragon".to_string())]
+    );
+
+    let tp = TextPair::new(
+        "~ can block creatures with flying as though it had reach.",
+        "~ can block creatures with flying as though it had reach.",
+    );
+    let any = super::evasion::parse_block_as_though_reach(&tp, "d").expect("any flier");
+    assert_eq!(
+        any.mode,
+        StaticMode::CanBlockAsThoughReach { attackers: None }
+    );
+
+    // Any other "as though" tail is not this permission.
+    let tp = TextPair::new(
+        "~ can block Dragons as though it had flying.",
+        "~ can block dragons as though it had flying.",
+    );
+    assert!(super::evasion::parse_block_as_though_reach(&tp, "d").is_none());
+}
