@@ -118305,7 +118305,9 @@ fn will_scion_of_peace_grant_has_resolution_origin() {
     assert_eq!(grants.len(), 1);
     for (target, definition) in grants {
         assert!(matches!(definition.mode, StaticMode::ModifyCost { .. }));
-        assert_eq!(*target, Some(TargetFilter::SelfRef));
+        // CR 611.2a: player-scoped grant — no object hosts it, so it
+        // outlives Will leaving the battlefield.
+        assert_eq!(*target, None);
         assert_eq!(definition.origin, DefinitionOrigin::Resolution);
     }
 }
@@ -118323,7 +118325,9 @@ fn legend_of_arena_grant_has_resolution_origin() {
     assert_eq!(grants.len(), 2);
     for (target, definition) in grants {
         assert!(matches!(definition.mode, StaticMode::ModifyCost { .. }));
-        assert_eq!(*target, Some(TargetFilter::LastCreated));
+        // CR 611.2a: player-scoped grant, not hosted by the created token, so
+        // the discount lasts the turn even if the Wizard leaves.
+        assert_eq!(*target, None);
         assert_eq!(definition.origin, DefinitionOrigin::Resolution);
     }
 }
