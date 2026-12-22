@@ -124265,3 +124265,36 @@ fn keeper_dispose_random_pick_destroys_the_rest() {
             .is_none()
     );
 }
+
+#[test]
+fn activation_trigger_that_targets_reads_the_ability_targets_at_the_event() {
+    // CR 115.9b + CR 602.2: Ertha Jo, Frontier Mentor.
+    use crate::types::ability::{TargetFilter, TriggerCondition};
+    let parsed = parse_oracle_text(
+        "Whenever you activate an ability that targets a creature or player, copy that ability. You may choose new targets for the copy.",
+        "Ertha Jo, Frontier Mentor",
+        &[],
+        &["Creature".into()],
+        &[],
+    );
+    assert_eq!(parsed.triggers.len(), 1, "{parsed:#?}");
+    let trigger = &parsed.triggers[0];
+    assert_eq!(
+        trigger.mode,
+        crate::types::triggers::TriggerMode::AbilityActivated
+    );
+    let Some(TriggerCondition::EventTime { condition }) = &trigger.condition else {
+        panic!("expected an event-time condition: {:?}", trigger.condition);
+    };
+    let TriggerCondition::TriggeringSpellTargetsFilter { filter } = condition.as_ref() else {
+        panic!("expected a targets filter: {condition:?}");
+    };
+    let TargetFilter::Or { filters } = filter else {
+        panic!("expected creature or player: {filter:?}");
+    };
+    assert!(filters.contains(&TargetFilter::Player), "{filters:?}");
+    assert!(matches!(
+        trigger.execute.as_deref().map(|e| &*e.effect),
+        Some(crate::types::ability::Effect::CopySpell { .. })
+    ));
+}

@@ -16352,3 +16352,59 @@ fn gimli_fights_when_the_ability_resolves_for_the_third_time() {
 fn gimli_does_not_fight_before_the_third_resolution() {
     assert_eq!(gimli(2), (2, true));
 }
+
+const ERTHA_JO: &str = "When Ertha Jo enters, create a 1/1 red Mercenary creature token with \"{T}: Target creature you control gets +1/+0 until end of turn. Activate only as a sorcery.\"\nWhenever you activate an ability that targets a creature or player, copy that ability. You may choose new targets for the copy.";
+
+/// P0 controls Ertha Jo, Frontier Mentor and a 2/2 with `ability`, activates it
+/// once (targeting the 2/2 when it targets) and lets everything resolve.
+/// Returns the 2/2's power and P0's life.
+fn ertha_jo(ability: &str) -> (i32, i32) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Ertha Jo, Frontier Mentor", 2, 4, ERTHA_JO);
+    let bear = s.add_creature_from_oracle(P0, "Urso", 2, 2, ability).id();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: bear,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(bear)],
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let state = runner.state();
+    (
+        state.objects[&bear].power.unwrap_or(0),
+        state.players[0].life,
+    )
+}
+
+/// CR 115.9b + CR 707.10: an ability that targets a creature is copied, so the
+/// 2/2 gets +1/+0 twice.
+#[test]
+fn ertha_jo_copies_an_ability_that_targets_a_creature() {
+    assert_eq!(
+        ertha_jo("{T}: Target creature you control gets +1/+0 until end of turn."),
+        (4, 20)
+    );
+}
+
+/// Controle: an ability with no target is not copied.
+#[test]
+fn ertha_jo_ignores_an_ability_without_targets() {
+    assert_eq!(ertha_jo("{T}: You gain 1 life."), (2, 21));
+}

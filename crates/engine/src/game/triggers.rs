@@ -26098,6 +26098,11 @@ fn evaluate_trigger_condition_with_source(
         TriggerCondition::TriggeringSpellTargetsFilter { filter } => trigger_event
             .and_then(|event| match event {
                 GameEvent::SpellCast { object_id, .. } => Some(*object_id),
+                // CR 115.9b + CR 602.2: the activated ability's own stack entry.
+                GameEvent::AbilityActivated {
+                    stack_entry: Some(entry),
+                    ..
+                } => Some(*entry),
                 _ => None,
             })
             .is_some_and(|spell_id| {

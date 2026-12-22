@@ -45911,6 +45911,11 @@ pub enum TriggerCondition {
     /// on a spell-cast trigger — true when the triggering spell's committed targets
     /// include at least one object matching `filter`. The trigger source is excluded
     /// when the filter carries `FilterProp::Another` / "other" (Orvar, the All-Form).
+    /// CR 115.9b + CR 602.2: on an activation trigger it reads the activated
+    /// ability's targets from the event's stack entry ("Whenever you activate an
+    /// ability that targets a creature or player" — Ertha Jo, Frontier Mentor),
+    /// where the parser wraps it in `EventTime`: it describes the activation,
+    /// not an intervening "if".
     TriggeringSpellTargetsFilter { filter: TargetFilter },
 
     /// CR 601.2a + CR 603.4: True when the spell object named by the triggering

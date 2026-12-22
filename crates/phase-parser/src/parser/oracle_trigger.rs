@@ -13313,6 +13313,12 @@ fn try_parse_keyword_activation_trigger(lower: &str) -> Option<(TriggerMode, Tri
 fn trigger_condition_excludes_mana_activations(condition: Option<&TriggerCondition>) -> bool {
     match condition {
         Some(TriggerCondition::ActivatedAbilityIsNonMana) => true,
+        // CR 605.1a: a mana ability doesn't require a target, so an activation
+        // that targets something is never a mana ability's.
+        Some(TriggerCondition::TriggeringSpellTargetsFilter { .. }) => true,
+        Some(TriggerCondition::EventTime { condition }) => {
+            trigger_condition_excludes_mana_activations(Some(condition))
+        }
         Some(TriggerCondition::And { conditions }) => conditions
             .iter()
             .any(|condition| trigger_condition_excludes_mana_activations(Some(condition))),
@@ -13484,9 +13490,28 @@ fn try_parse_ability_activation_trigger(lower: &str) -> Option<(TriggerMode, Tri
                 Some(TriggerCondition::ActivatedAbilityIsNonMana),
                 tag(" that isn't a mana ability"),
             ),
+            map(parse_targets_qualifier, Some),
             value(None, eof),
         ))
         .parse(input)
+    }
+
+    /// CR 115.9b + CR 602.2: "… an ability that targets a/an <type or player>"
+    /// (Ertha Jo, Frontier Mentor). The targets describe the activation — the
+    /// trigger event — so the condition is read at the event only (`EventTime`),
+    /// never rechecked as an intervening "if" (CR 603.4).
+    fn parse_targets_qualifier(input: &str) -> OracleResult<'_, TriggerCondition> {
+        let (rest, _) = (tag(" that targets "), alt((tag("an "), tag("a ")))).parse(input)?;
+        let (filter, consumed) = super::oracle_target::parse_targets_only_type_or_player(rest);
+        if consumed == 0 {
+            return Err(oracle_err(rest));
+        }
+        Ok((
+            &rest[consumed..],
+            TriggerCondition::EventTime {
+                condition: Box::new(TriggerCondition::TriggeringSpellTargetsFilter { filter }),
+            },
+        ))
     }
 
     fn parse_line(
