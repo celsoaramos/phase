@@ -4153,6 +4153,34 @@ impl GameObject {
         self.static_grant_timestamps.clear();
     }
 
+    /// CR 207.5: the mana symbols of the circled colors are part of the card's
+    /// printed rules text, so "one mana of either of the circled colors" offers
+    /// exactly those two. Written into the BASE abilities (and the live ones), so
+    /// layer recomputation, copies and a printed-card refresh keep them.
+    pub(crate) fn apply_circled_colors(&mut self) {
+        let Some(colors) = self.chosen_attributes.iter().rev().find_map(|a| match a {
+            ChosenAttribute::TwoColors(colors) => Some(*colors),
+            _ => None,
+        }) else {
+            return;
+        };
+        use crate::types::ability::{Effect, ManaProduction};
+        for abilities in [&mut self.base_abilities, &mut self.abilities] {
+            for ability in Arc::make_mut(abilities).iter_mut() {
+                if let Effect::Mana {
+                    produced: ManaProduction::AnyOneColor { color_options, .. },
+                    ..
+                } = ability.effect.as_mut()
+                {
+                    // Empty = not circled yet; two = circled by an earlier entry.
+                    if matches!(color_options.len(), 0 | 2) {
+                        *color_options = colors.to_vec();
+                    }
+                }
+            }
+        }
+    }
+
     /// CR 613.1a + CR 607.5: the copiable-value set that supplies this object's
     /// characteristic abilities this layer pass — the winning layer-1 copy
     /// effect's, else the object's own.

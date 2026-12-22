@@ -2666,7 +2666,8 @@ pub(crate) fn replacement_event_survives(state: &GameState, proposed: &ProposedE
         | ProposedEvent::BeginPhase { player_id, .. }
         | ProposedEvent::ProduceMana { player_id, .. }
         | ProposedEvent::EmptyManaPool { player_id, .. }
-        | ProposedEvent::Planeswalk { player_id, .. } => alive(*player_id),
+        | ProposedEvent::Planeswalk { player_id, .. }
+        | ProposedEvent::GameLoss { player_id, .. } => alive(*player_id),
     }
 }
 
@@ -7171,6 +7172,7 @@ fn create_entry_copy_spec_for_replacement(
         // CR 707.8 + CR 707.8a: a token that enters as a copy of a double-faced object
         // through a replacement effect takes only the face that's up.
         double_faced: None,
+        attach_to: None,
     })
 }
 
@@ -8175,6 +8177,51 @@ fn planeswalk_replacement_scope_matches(
     }
 }
 
+/// CR 104.3 + CR 614.1a: Match a pending game loss. Player scope
+/// (`valid_player`: "If YOU would lose the game") is enforced in
+/// `find_applicable_replacements`, like the other player events. A definition
+/// without an `execute` (the parser's stub for a body it can't read in full)
+/// never matches, so it can't stop a loss without doing its effect.
+fn game_loss_matcher(event: &ProposedEvent, source: ObjectId, state: &GameState) -> bool {
+    matches!(event, ProposedEvent::GameLoss { .. })
+        && state.objects.get(&source).is_some_and(|obj| {
+            // The pipeline already gated the candidate as functioning; this
+            // only reads whether its definition carries a body.
+            obj.replacement_definitions
+                .iter_all()
+                .any(|def| def.event == ReplacementEvent::GameLoss && def.execute.is_some())
+        })
+}
+
+/// CR 104.3 + CR 614.6: "If you would lose the game, instead [effect]" — the
+/// loss doesn't happen; the replacement's effect happens in its place
+/// (Exquisite Archangel exiles itself and resets its controller's life total;
+/// The Golden Throne exiles itself and sets it to 1). The effect resolves with
+/// the replacement's source as its source and that source's controller as
+/// "you", through the standard chain resolver (as the explore and connive
+/// substitutions do).
+fn game_loss_applier(
+    event: ProposedEvent,
+    rid: ReplacementId,
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+) -> ApplyResult {
+    let Some(source) = state.objects.get(&rid.source) else {
+        return ApplyResult::Modified(event);
+    };
+    let Some(execute) = source
+        .replacement_definitions
+        .get_by_rid(rid)
+        .and_then(|def| def.execute.clone())
+    else {
+        return ApplyResult::Modified(event);
+    };
+    let controller = source.controller;
+    let chain = build_resolved_from_def(&execute, rid.source, controller);
+    let _ = crate::game::effects::resolve_ability_chain(state, &chain, events, 1);
+    ApplyResult::Prevented
+}
+
 /// CR 701.31 + CR 901.9c: Match a pending planeswalk event. Player scope
 /// (`valid_player`) and cause scope (`planeswalk_scope`) are enforced in
 /// `find_applicable_replacements`, mirroring the `Draw` handler.
@@ -8711,8 +8758,17 @@ pub fn build_replacement_registry() -> IndexMap<ReplacementEvent, ReplacementHan
     // and `StaticMode::CantWinTheGame` (effects/win_lose.rs::resolve_win).
     // The replacement-pipeline stub here is redundant but kept registered
     // so the parser's replacement-path output doesn't hit a dispatch miss.
-    let stub_events: Vec<ReplacementEvent> =
-        vec![ReplacementEvent::GameLoss, ReplacementEvent::GameWin];
+    // CR 104.3 + CR 614.1a: GameLoss is a real event ("If you would lose the
+    // game, instead …" — Exquisite Archangel, The Golden Throne), proposed by
+    // `elimination::replace_game_losses` before any loss is applied.
+    registry.insert(
+        ReplacementEvent::GameLoss,
+        ReplacementHandlerEntry {
+            matcher: game_loss_matcher,
+            applier: game_loss_applier,
+        },
+    );
+    let stub_events: Vec<ReplacementEvent> = vec![ReplacementEvent::GameWin];
     for ev in stub_events {
         registry.insert(ev, stub());
     }
@@ -10380,6 +10436,9 @@ fn replacement_event_keys_for_event(event: &ProposedEvent) -> Vec<ReplacementEve
         ProposedEvent::Planeswalk { .. } => {
             push_replacement_event_key(&mut keys, ReplacementEvent::Planeswalk);
         }
+        ProposedEvent::GameLoss { .. } => {
+            push_replacement_event_key(&mut keys, ReplacementEvent::GameLoss);
+        }
         ProposedEvent::Attach { .. } => {
             push_replacement_event_key(&mut keys, ReplacementEvent::Attached);
         }
@@ -11130,7 +11189,8 @@ fn object_replacement_candidate_applies_on_entry_board(
     // arm `valid_player` would be silently inert and Barbarian Class would add a
     // die to an opponent's rolls too.
     | ProposedEvent::RollDice { player_id, .. }
-    | ProposedEvent::Planeswalk { player_id, .. } = event
+    | ProposedEvent::Planeswalk { player_id, .. }
+    | ProposedEvent::GameLoss { player_id, .. } = event
     {
         // CR 614.1a: player-scoped replacements apply only to matching player events.
         let player_ok = match &repl_def.valid_player {
@@ -13250,6 +13310,7 @@ pub(crate) fn event_is_accounted(event: &ProposedEvent) -> bool {
         | ProposedEvent::ProduceMana { .. }
         | ProposedEvent::EmptyManaPool { .. }
         | ProposedEvent::Planeswalk { .. }
+        | ProposedEvent::GameLoss { .. }
         | ProposedEvent::Attach { .. } => false,
     }
 }
@@ -14253,6 +14314,7 @@ fn entry_group_payment_entrant(proposed: &ProposedEvent) -> Option<ObjectId> {
         | ProposedEvent::ProduceMana { .. }
         | ProposedEvent::EmptyManaPool { .. }
         | ProposedEvent::Planeswalk { .. }
+        | ProposedEvent::GameLoss { .. }
         | ProposedEvent::Attach { .. } => None,
     }
 }
@@ -18316,6 +18378,7 @@ fn as_enters_payment_for_entry<'a>(
         | ProposedEvent::ProduceMana { .. }
         | ProposedEvent::EmptyManaPool { .. }
         | ProposedEvent::Planeswalk { .. }
+        | ProposedEvent::GameLoss { .. }
         | ProposedEvent::Attach { .. } => return None,
     };
     if rid.source != entrant_id {
@@ -18396,6 +18459,7 @@ fn as_enters_pay_terms_on_entry_board(
         | ProposedEvent::ProduceMana { .. }
         | ProposedEvent::EmptyManaPool { .. }
         | ProposedEvent::Planeswalk { .. }
+        | ProposedEvent::GameLoss { .. }
         | ProposedEvent::Attach { .. } => None,
     };
     let state = board.as_deref().unwrap_or(state);
@@ -18437,6 +18501,7 @@ fn as_enters_pay_terms_on_entry_board(
         | ProposedEvent::ProduceMana { .. }
         | ProposedEvent::EmptyManaPool { .. }
         | ProposedEvent::Planeswalk { .. }
+        | ProposedEvent::GameLoss { .. }
         | ProposedEvent::Attach { .. } => return None,
     };
     let entrant = state.entering_or_live_object(entrant_id)?;
@@ -18477,6 +18542,7 @@ fn as_enters_pay_terms_on_entry_board(
         | ProposedEvent::ProduceMana { .. }
         | ProposedEvent::EmptyManaPool { .. }
         | ProposedEvent::Planeswalk { .. }
+        | ProposedEvent::GameLoss { .. }
         | ProposedEvent::Attach { .. } => return None,
     };
     let pay_max = crate::game::effects::pay::max_pay_any_life_amount(state, payer);
@@ -22209,6 +22275,7 @@ mod tests {
             controller: PlayerId(0),
             // Test-only enter-as-copy fixture stages no donor.
             donor: None,
+            attach_to: None,
         };
         for (entrant_abilities, expected) in [
             (
@@ -22405,6 +22472,7 @@ mod tests {
             },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
 
         // Positive 1 — Moonlit Meditation's shape: the copy is the root effect.
@@ -35425,6 +35493,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            attach_to: None,
         };
         let rewritten = substitute_token_batch(view(), &TokenSubstitute::Copy(Box::new(copy)))
             .expect("a copy substitute rewrites its view");

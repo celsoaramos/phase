@@ -206,6 +206,7 @@ fn enchanted_filter() -> TargetFilter {
             kind: AttachmentKind::Aura,
             controller: None,
             exclude_source: SourceExclusion::Include,
+            supertype: None,
         }]),
     )
 }

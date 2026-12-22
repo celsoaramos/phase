@@ -79,7 +79,10 @@ fn repeated_reverberation_parses_as_a_delayed_copy_trigger() {
         condition, effect, ..
     } = &*parsed.abilities[0].effect
     else {
-        panic!("expected CreateDelayedTrigger, got {:?}", parsed.abilities[0].effect);
+        panic!(
+            "expected CreateDelayedTrigger, got {:?}",
+            parsed.abilities[0].effect
+        );
     };
     let DelayedTriggerCondition::WhenNextEvent {
         trigger,
@@ -93,7 +96,11 @@ fn repeated_reverberation_parses_as_a_delayed_copy_trigger() {
     let alt = or_trigger.as_ref().expect("loyalty leg");
     assert_eq!(alt.mode, TriggerMode::LoyaltyAbilityActivated);
     assert!(alt.valid_card.is_none());
-    assert!(matches!(*effect.effect, Effect::CopySpell { .. }), "{:?}", effect.effect);
+    assert!(
+        matches!(*effect.effect, Effect::CopySpell { .. }),
+        "{:?}",
+        effect.effect
+    );
 }
 
 #[test]
@@ -152,7 +159,13 @@ fn drive(runner: &mut GameRunner, answers: &Answers) -> Vec<String> {
     let mut seen = Vec::new();
     for _ in 0..64 {
         let wf = runner.state().waiting_for.clone();
-        seen.push(format!("{wf:?}").split([' ', '{', '(']).next().unwrap_or_default().to_string());
+        seen.push(
+            format!("{wf:?}")
+                .split([' ', '{', '('])
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+        );
         let action = match wf {
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return seen,
             WaitingFor::Priority { .. } => GameAction::PassPriority,
@@ -254,5 +267,3 @@ fn shellshock_damages_the_chosen_creature_and_makes_a_mutagen() {
         .count();
     assert_eq!(mutagens, 1);
 }
-
-

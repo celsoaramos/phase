@@ -14834,9 +14834,10 @@ impl PendingCostMoveResume {
             PendingCostMoveResume::CollectEvidencePayment { resume, .. } => match resume.as_ref() {
                 CollectEvidenceResume::Casting { .. }
                 | CollectEvidenceResume::ManaAbility { .. } => true,
-                CollectEvidenceResume::Effect { .. } | CollectEvidenceResume::Resolution { .. } => {
-                    false
-                }
+                // CR 118.12: an unless payment is made while an ability resolves.
+                CollectEvidenceResume::Effect { .. }
+                | CollectEvidenceResume::Resolution { .. }
+                | CollectEvidenceResume::UnlessPayment { .. } => false,
             },
             // Unless-costs and ward payments are made while an ability resolves
             // (CR 118.12), and a replacement's optional cost belongs to that
@@ -15751,7 +15752,8 @@ impl GameState {
                         CollectEvidenceResume::Casting { pending_cast, .. } => Some(pending_cast),
                         CollectEvidenceResume::Effect { .. }
                         | CollectEvidenceResume::Resolution { .. }
-                        | CollectEvidenceResume::ManaAbility { .. } => None,
+                        | CollectEvidenceResume::ManaAbility { .. }
+                        | CollectEvidenceResume::UnlessPayment { .. } => None,
                     }
                 }
                 PendingCostMoveResume::ActivationMillPayment { pending, .. } => Some(pending),
@@ -15802,7 +15804,8 @@ impl GameState {
                         CollectEvidenceResume::Casting { pending_cast, .. } => Some(pending_cast),
                         CollectEvidenceResume::Effect { .. }
                         | CollectEvidenceResume::Resolution { .. }
-                        | CollectEvidenceResume::ManaAbility { .. } => None,
+                        | CollectEvidenceResume::ManaAbility { .. }
+                        | CollectEvidenceResume::UnlessPayment { .. } => None,
                     }
                 }
                 PendingCostMoveResume::ActivationMillPayment { pending, .. } => Some(pending),
@@ -16053,6 +16056,16 @@ pub enum CollectEvidenceResume {
     ManaAbility {
         pending_mana_ability: Box<PendingManaAbility>,
     },
+    /// CR 118.12 + CR 702.21a + CR 701.59a: collect evidence paid as the
+    /// unless cost of a resolving instruction (Axebane Ferox's
+    /// "Ward—Collect evidence 4."). Once the evidence is exiled, the guarded
+    /// instruction (the ward counter) is suppressed as for every paid unless
+    /// cost.
+    UnlessPayment {
+        pending_effect: Box<PendingUnlessEffect>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger_event: Option<GameEvent>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -16290,9 +16303,17 @@ fn visit_cost_move_resume_events(
             CollectEvidenceResume::ManaAbility {
                 pending_mana_ability,
             } => visit_pending_mana_ability_events(pending_mana_ability, f),
+            CollectEvidenceResume::UnlessPayment {
+                trigger_event: Some(event),
+                ..
+            } => f(event),
             CollectEvidenceResume::Casting { .. }
             | CollectEvidenceResume::Effect { .. }
-            | CollectEvidenceResume::Resolution { .. } => {}
+            | CollectEvidenceResume::Resolution { .. }
+            | CollectEvidenceResume::UnlessPayment {
+                trigger_event: None,
+                ..
+            } => {}
         },
         PendingCostMoveResume::ManaAbilityPayment { pending, cursor } => {
             visit_pending_mana_ability_events(pending, f);
@@ -16395,6 +16416,13 @@ impl WaitingFor {
             | Self::WardSacrificeChoice { pending_effect, .. }
             | Self::UnlessBounceChoice { pending_effect, .. }
             | Self::UnlessBlightChoice { pending_effect, .. } => Some(pending_effect),
+            Self::CollectEvidenceChoice { resume, .. } => match resume.as_mut() {
+                CollectEvidenceResume::UnlessPayment { pending_effect, .. } => Some(pending_effect),
+                CollectEvidenceResume::Casting { .. }
+                | CollectEvidenceResume::Effect { .. }
+                | CollectEvidenceResume::Resolution { .. }
+                | CollectEvidenceResume::ManaAbility { .. } => None,
+            },
             _ => None,
         }
     }
@@ -16475,14 +16503,22 @@ impl WaitingFor {
                 resume: CostResume::ManaAbility { mana_ability },
                 ..
             } => visit_pending_mana_ability_events(mana_ability, f),
-            WaitingFor::CollectEvidenceChoice { resume, .. } => {
-                if let CollectEvidenceResume::ManaAbility {
+            WaitingFor::CollectEvidenceChoice { resume, .. } => match resume.as_mut() {
+                CollectEvidenceResume::ManaAbility {
                     pending_mana_ability,
-                } = resume.as_mut()
-                {
-                    visit_pending_mana_ability_events(pending_mana_ability, f);
-                }
-            }
+                } => visit_pending_mana_ability_events(pending_mana_ability, f),
+                CollectEvidenceResume::UnlessPayment {
+                    trigger_event: Some(event),
+                    ..
+                } => f(event),
+                CollectEvidenceResume::Casting { .. }
+                | CollectEvidenceResume::Effect { .. }
+                | CollectEvidenceResume::Resolution { .. }
+                | CollectEvidenceResume::UnlessPayment {
+                    trigger_event: None,
+                    ..
+                } => {}
+            },
             // Every other prompt holds no trigger event: it is a field-by-field choice with
             // no resolving trigger's event or paused mana ability behind it.
             _ => {}
@@ -18248,6 +18284,37 @@ pub struct PileResult {
     pub pile_a: im::Vector<ObjectId>,
     /// CR 700.3a: `eligible \ pile_a`, derived by the partition handler.
     pub pile_b: im::Vector<ObjectId>,
+}
+
+/// CR 700.3: Who chooses between a subject's two piles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum PileChooser {
+    /// One player chooses for every subject (Make an Example, Fact or Fiction).
+    #[default]
+    Fixed,
+    /// CR 102.2 + CR 608.2c: each subject's piles go to an opponent of that
+    /// subject's choice, and no pile is acted on until every pile has been
+    /// chosen (Bend or Break).
+    OpponentOfSubject,
+}
+
+impl PileChooser {
+    fn is_fixed(&self) -> bool {
+        matches!(self, Self::Fixed)
+    }
+}
+
+/// CR 608.2c: the pile choices still to make when a subject is asked which
+/// opponent chooses for them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingPileChoices {
+    /// The subject being asked, with its completed partition.
+    pub current: PileResult,
+    /// Subjects after it, in partition order.
+    pub pending: im::Vector<PileResult>,
+    /// Choices already made, applied together at the end.
+    pub decided: im::Vector<(PileResult, PileSide)>,
 }
 
 /// CR 118.9: Identifies which keyword ability granted an alternative casting
@@ -28971,6 +29038,10 @@ pub enum WaitingFor {
         /// CR 700.3: Where the objects originate (battlefield, library top, exile).
         #[serde(default = "default_pile_source_battlefield")]
         pile_source: PileSource,
+        /// `None`: the opponent is chosen to separate the piles. `Some`: the
+        /// subject chooses which opponent picks between their piles.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pending_choices: Option<Box<PendingPileChoices>>,
     },
     /// CR 700.3 + CR 700.3a + CR 101.4: A subject is partitioning their own
     /// objects into two piles for an `Effect::SeparateIntoPiles`. `pile_a`
@@ -29008,6 +29079,9 @@ pub enum WaitingFor {
         /// CR 700.3: Where the objects originate (battlefield, library top, exile).
         #[serde(default = "default_pile_source_battlefield")]
         pile_source: PileSource,
+        /// CR 700.3: who picks a pile once every subject has separated theirs.
+        #[serde(default, skip_serializing_if = "PileChooser::is_fixed")]
+        chooser_rule: PileChooser,
     },
     /// CR 700.3 + CR 101.4c: The chooser picks one pile (A or B) per
     /// completed `PileResult`. CR 101.4c allows the chooser to make
@@ -29033,6 +29107,13 @@ pub enum WaitingFor {
         /// CR 700.3: Where the objects originate (battlefield, library top, exile).
         #[serde(default = "default_pile_source_battlefield")]
         pile_source: PileSource,
+        /// CR 700.3: who picks a pile for the subjects still in `pending`.
+        #[serde(default, skip_serializing_if = "PileChooser::is_fixed")]
+        chooser_rule: PileChooser,
+        /// CR 608.2c: under [`PileChooser::OpponentOfSubject`], the choices
+        /// already made; every pile is acted on after the last one.
+        #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
+        decided: im::Vector<(PileResult, PileSide)>,
     },
     /// CR 702.106a / CR 702.106f: As a face-down agenda conspiracy is put into the
     /// command zone, its owner secretly chooses `name_count` card names.
@@ -30792,7 +30873,8 @@ impl WaitingFor {
                 CollectEvidenceResume::Casting { pending_cast, .. } => Some((pending_cast, Costs)),
                 CollectEvidenceResume::Effect { .. }
                 | CollectEvidenceResume::Resolution { .. }
-                | CollectEvidenceResume::ManaAbility { .. } => None,
+                | CollectEvidenceResume::ManaAbility { .. }
+                | CollectEvidenceResume::UnlessPayment { .. } => None,
             },
             _ => None,
         }
@@ -30833,7 +30915,8 @@ impl WaitingFor {
                 CollectEvidenceResume::Casting { pending_cast, .. } => Some(pending_cast),
                 CollectEvidenceResume::Effect { .. }
                 | CollectEvidenceResume::Resolution { .. }
-                | CollectEvidenceResume::ManaAbility { .. } => None,
+                | CollectEvidenceResume::ManaAbility { .. }
+                | CollectEvidenceResume::UnlessPayment { .. } => None,
             },
             _ => None,
         }
@@ -31105,7 +31188,8 @@ impl WaitingFor {
                 } => Some(pending_mana_ability),
                 CollectEvidenceResume::Casting { .. }
                 | CollectEvidenceResume::Effect { .. }
-                | CollectEvidenceResume::Resolution { .. } => None,
+                | CollectEvidenceResume::Resolution { .. }
+                | CollectEvidenceResume::UnlessPayment { .. } => None,
             },
             WaitingFor::PayAmountChoice {
                 pending_mana_ability,
@@ -38567,6 +38651,10 @@ fn visit_collect_evidence_resume_chains<'a>(
         CollectEvidenceResume::ManaAbility {
             pending_mana_ability,
         } => visit_pending_mana_ability_chains(pending_mana_ability, f),
+        // CR 118.12: the guarded instruction waiting on the unless payment.
+        CollectEvidenceResume::UnlessPayment { pending_effect, .. } => {
+            f(pending_effect, SuspendedChainEvent::Ambient)
+        }
     }
 }
 
@@ -42524,7 +42612,8 @@ impl GameState {
                         } => pending_matches(pending_mana_ability),
                         CollectEvidenceResume::Casting { .. }
                         | CollectEvidenceResume::Effect { .. }
-                        | CollectEvidenceResume::Resolution { .. } => false,
+                        | CollectEvidenceResume::Resolution { .. }
+                        | CollectEvidenceResume::UnlessPayment { .. } => false,
                     }
                 }
                 PendingCostMoveResume::Cast { .. }
@@ -55553,6 +55642,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            attach_to: None,
         });
         check(
             |attack_destination| CopyTokenEntryTail {
@@ -55918,6 +56008,7 @@ mod tests {
                         donor: None,
                         // Single-faced fixture values: no other face to carry.
                         double_faced: None,
+                        attach_to: None,
                     }),
                 }]),
                 effect_kind: EffectKind::CopyTokenOf,
@@ -66101,6 +66192,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
         a.stack.push_back(entry(20, copy_effect.clone()));
         a.lki_copiable_values_by_incarnation
@@ -66203,6 +66295,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
         let fixture = |effect: Effect| {
             let mut state = GameState::new_two_player(7);

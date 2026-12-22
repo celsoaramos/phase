@@ -13892,6 +13892,7 @@ fn try_parse_for_each_copy_token_source(
         count,
         extra_keywords,
         additional_modifications,
+        attach_to,
         ..
     } = body_effect
     else {
@@ -13907,6 +13908,7 @@ fn try_parse_for_each_copy_token_source(
         count,
         extra_keywords,
         additional_modifications,
+        attach_to,
     }))
 }
 
@@ -13986,6 +13988,7 @@ fn try_parse_for_each_target_copy_token(
         count,
         extra_keywords,
         additional_modifications,
+        attach_to: _,
     } = effect
     else {
         return None;
@@ -14001,6 +14004,7 @@ fn try_parse_for_each_target_copy_token(
         count,
         extra_keywords,
         additional_modifications,
+        attach_to: None,
     });
     clause.multi_target = Some(MultiTargetSpec::exact(target_count));
     Some(clause)
@@ -14259,6 +14263,37 @@ fn for_each_zone_card_copy_source(clause: &str) -> Option<TargetFilter> {
     (!zones.is_empty() && !zones.contains(&Zone::Battlefield)).then_some(filter)
 }
 
+/// CR 701.3a + CR 608.2c: "each [permanent] attached to it" as a copy population,
+/// with the creature "it" names (Arna Kennerüd, Skycaptain).
+fn for_each_attached_copy_source(
+    clause: &str,
+    ctx: &ParseContext,
+) -> Option<(TargetFilter, TargetFilter)> {
+    let (_, population) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" attached to "),
+        (
+            tag(" attached to "),
+            alt((tag("it"), tag("that creature"), tag("that permanent"))),
+        ),
+    ))
+    .parse(clause.trim())
+    .ok()?;
+    let (filter, rest) = parse_type_phrase_folding(population);
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let host = resolve_it_pronoun(ctx);
+    typed.properties.push(FilterProp::AttachedTo {
+        to: crate::types::ability::AttachmentReferent::Host {
+            filter: Box::new(host.clone()),
+        },
+    });
+    Some((TargetFilter::Typed(typed), host))
+}
+
 fn parse_for_each_object_copy_parts(
     text: &str,
     lower: &str,
@@ -14284,15 +14319,26 @@ fn parse_for_each_object_copy_parts(
         let body = text[body_start..].trim();
         let candidate_ctx = ctx.clone();
 
-        if let Some(source_filter) =
+        if let Some((source_filter, attached_host)) =
             parse_for_each_object_filter_clause_with_context(clause, &candidate_ctx)
                 .or_else(|| for_each_zone_card_copy_source(clause))
+                .map(|filter| (filter, None))
+                .or_else(|| {
+                    for_each_attached_copy_source(clause, &candidate_ctx)
+                        .map(|(filter, host)| (filter, Some(host)))
+                })
         {
             // Throwaway (`ChosenColorQualifierScope` rule 1) — only
             // `candidate_ctx` is merged back (`*ctx = candidate_ctx` below);
             // `body_ctx` itself never is.
             let mut body_ctx = candidate_ctx.clone_throwaway();
-            if let Some(effect) = token::try_parse_token(body_lower, body, &mut body_ctx) {
+            // CR 303.4f + CR 701.3a: "… attached to that creature" names the host
+            // of every copy (Arna Kennerüd, Skycaptain).
+            let (copy_body, host) =
+                token::split_token_attachment(body, &body.to_lowercase(), &candidate_ctx);
+            let copy_lower = copy_body.to_lowercase();
+            if let Some(mut effect) = token::try_parse_token(&copy_lower, copy_body, &mut body_ctx)
+            {
                 if matches!(
                     &effect,
                     Effect::CopyTokenOf {
@@ -14302,6 +14348,17 @@ fn parse_for_each_object_copy_parts(
                         ..
                     }
                 ) {
+                    if let Some(named) = host {
+                        // CR 608.2c: "that creature" is the creature the copied
+                        // permanents are attached to.
+                        let named = match attached_host {
+                            Some(host) if named.is_context_ref() => host,
+                            _ => named,
+                        };
+                        if let Effect::CopyTokenOf { attach_to, .. } = &mut effect {
+                            *attach_to = Some(named);
+                        }
+                    }
                     *ctx = candidate_ctx;
                     return Some((source_filter, effect));
                 }

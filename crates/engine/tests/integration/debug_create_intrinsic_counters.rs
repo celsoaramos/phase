@@ -1951,6 +1951,7 @@ fn raw_debug_token_leaves_a_parked_aura_authority_alone() {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: Vec::new(),
             additional_modifications: Vec::new(),
+            attach_to: None,
         })
         .id();
     let host_0 = scenario.add_creature(P0, "Host 0", 2, 2).id();

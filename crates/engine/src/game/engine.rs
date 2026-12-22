@@ -8473,6 +8473,7 @@ fn seed_representative_fodder(
             // that is double-faced by `transform::stored_double_face`, so no minted member
             // has an other face for CR 707.8a to carry.
             double_faced: None,
+            attach_to: None,
         }),
     };
     crate::game::effects::token_copy::drive_copy_token_batches(
@@ -10379,6 +10380,15 @@ pub(crate) fn resolution_instructions_are_done(state: &GameState) -> bool {
             | WaitingFor::UnlessBlightChoice { pending_effect, .. }
             if pending_effect.source_id == entry.source_id
                 && matches!(pending_effect.effect, Effect::Counter { .. } | Effect::CounterAll { .. })
+    ) || matches!(
+        &state.waiting_for,
+        WaitingFor::CollectEvidenceChoice { resume, .. }
+            if matches!(
+                resume.as_ref(),
+                crate::types::game_state::CollectEvidenceResume::UnlessPayment { pending_effect, .. }
+                    if pending_effect.source_id == entry.source_id
+                        && matches!(pending_effect.effect, Effect::Counter { .. } | Effect::CounterAll { .. })
+            )
     );
     !owns_pending_counter
         && state.active_ability_continuation().is_none()

@@ -299,6 +299,23 @@ pub fn parse_mana_ability(input: &str) -> OracleResult<'_, FilterProp> {
     .parse(input)
 }
 
+/// CR 602.1: an object with an activated ability, singular ("an activated
+/// ability") or plural ("activated abilities", The Enigma Jewel's Craft
+/// materials). Like [`parse_mana_ability`], the caller supplies the "with "
+/// and the predicate is "has ≥1", whatever the number. A qualified form
+/// ("activated abilities that aren't mana abilities") is refused here so the
+/// qualifier is never silently dropped.
+pub fn parse_activated_ability(input: &str) -> OracleResult<'_, FilterProp> {
+    value(
+        FilterProp::HasActivatedAbility { kind: None },
+        terminated(
+            alt((tag("an activated ability"), tag("activated abilities"))),
+            not(tag(" that ")),
+        ),
+    )
+    .parse(input)
+}
+
 /// Parse the inner content of a "with" clause.
 fn parse_with_inner(input: &str) -> OracleResult<'_, FilterProp> {
     alt((

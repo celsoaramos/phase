@@ -2580,6 +2580,7 @@ fn standalone_batch_record(state: &mut GameState, destination: Zone) -> PendingB
             | ProposedEvent::ProduceMana { .. }
             | ProposedEvent::EmptyManaPool { .. }
             | ProposedEvent::Planeswalk { .. }
+            | ProposedEvent::GameLoss { .. }
             | ProposedEvent::Attach { .. } => None,
         })
         .collect::<Vec<_>>();
@@ -11674,6 +11675,8 @@ pub(crate) fn install_battlefield_entry_characteristics(
     if let Some(choices) = enter_with_choices {
         if let Some(object) = state.objects.get_mut(&object_id) {
             object.chosen_attributes.extend(choices.0.iter().cloned());
+            // CR 207.5: the circled colors complete the entrant's own mana ability.
+            object.apply_circled_colors();
         }
         crate::game::layers::mark_layers_full(state);
     }

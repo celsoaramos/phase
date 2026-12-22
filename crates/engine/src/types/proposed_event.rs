@@ -533,6 +533,10 @@ pub struct CopyTokenSpec {
     /// an effect creating a token copy (each states why at its literal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub double_faced: Option<CopiedDoubleFaces>,
+    /// CR 303.4f + CR 701.3a: the host the creating instruction names ("a copy of
+    /// that permanent attached to that creature"); `None` when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach_to: Option<crate::game::game_object::AttachTarget>,
 }
 
 /// CR 707.8a: the faces of a token copy of a double-faced permanent, or of a
@@ -1239,6 +1243,16 @@ pub enum ProposedEvent {
     /// `planechase::resolve_planeswalk_via_replacements`. Encounter / SBA /
     /// leave-game paths use [`PlaneswalkCause::RulesProcess`]; ability
     /// resolutions use [`PlaneswalkCause::Instruction`] or [`PlaneswalkCause::PlanarDie`].
+    /// CR 104.3 + CR 614.1a: A player is about to lose the game (a
+    /// state-based loss, CR 104.3b-d / CR 704.5a-c / CR 704.6c, or an effect,
+    /// CR 104.3e). "If you would lose the game, instead [effect]" replacements
+    /// (Exquisite Archangel, The Golden Throne) apply here; a concession
+    /// (CR 104.3a) is never proposed, so it can't be replaced.
+    GameLoss {
+        player_id: PlayerId,
+        #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
+        applied: HashSet<AppliedReplacementKey>,
+    },
     Planeswalk {
         player_id: PlayerId,
         /// Distinguishes planar-die planeswalks (CR 901.9c) from ability-
@@ -1505,6 +1519,14 @@ impl ProposedEvent {
         }
     }
 
+    /// CR 104.3 + CR 614.1a: Construct a `GameLoss` proposed event.
+    pub fn game_loss(player_id: PlayerId) -> Self {
+        Self::GameLoss {
+            player_id,
+            applied: HashSet::new(),
+        }
+    }
+
     /// CR 500.1 + CR 614.1b: Construct a `BeginTurn` proposed event.
     pub fn begin_turn(player_id: PlayerId, is_extra_turn: bool) -> Self {
         Self::BeginTurn {
@@ -1623,6 +1645,7 @@ impl ProposedEvent {
             | ProposedEvent::ProduceMana { .. }
             | ProposedEvent::EmptyManaPool { .. }
             | ProposedEvent::Planeswalk { .. }
+            | ProposedEvent::GameLoss { .. }
             | ProposedEvent::Attach { .. } => None,
         }
     }
@@ -1666,6 +1689,7 @@ impl ProposedEvent {
             | ProposedEvent::ProduceMana { .. }
             | ProposedEvent::EmptyManaPool { .. }
             | ProposedEvent::Planeswalk { .. }
+            | ProposedEvent::GameLoss { .. }
             | ProposedEvent::Attach { .. } => None,
         }
     }
@@ -1712,6 +1736,7 @@ impl ProposedEvent {
             | ProposedEvent::ProduceMana { applied, .. }
             | ProposedEvent::EmptyManaPool { applied, .. }
             | ProposedEvent::Planeswalk { applied, .. }
+            | ProposedEvent::GameLoss { applied, .. }
             | ProposedEvent::Attach { applied, .. } => applied,
         }
     }
@@ -1748,6 +1773,7 @@ impl ProposedEvent {
             | ProposedEvent::ProduceMana { applied, .. }
             | ProposedEvent::EmptyManaPool { applied, .. }
             | ProposedEvent::Planeswalk { applied, .. }
+            | ProposedEvent::GameLoss { applied, .. }
             | ProposedEvent::Attach { applied, .. } => applied,
         }
     }
@@ -1863,6 +1889,7 @@ impl ProposedEvent {
             | ProposedEvent::ProduceMana { .. }
             | ProposedEvent::EmptyManaPool { .. }
             | ProposedEvent::Planeswalk { .. }
+            | ProposedEvent::GameLoss { .. }
             | ProposedEvent::Attach { .. } => None,
         }
     }
@@ -1937,6 +1964,7 @@ impl ProposedEvent {
             | ProposedEvent::ProduceMana { .. }
             | ProposedEvent::EmptyManaPool { .. }
             | ProposedEvent::Planeswalk { .. }
+            | ProposedEvent::GameLoss { .. }
             | ProposedEvent::Attach { .. }) => vec![event],
         }
     }
@@ -2112,7 +2140,8 @@ impl ProposedEvent {
             | ProposedEvent::BeginPhase { player_id, .. }
             | ProposedEvent::ProduceMana { player_id, .. }
             | ProposedEvent::EmptyManaPool { player_id, .. }
-            | ProposedEvent::Planeswalk { player_id, .. } => *player_id,
+            | ProposedEvent::Planeswalk { player_id, .. }
+            | ProposedEvent::GameLoss { player_id, .. } => *player_id,
             // CR 616.1: a card in a library has no controller, so its owner
             // chooses among applicable replacements. `None` is reserved for a
             // nonlibrary selection, where no SearchFound replacement applies.
@@ -2200,7 +2229,8 @@ impl ProposedEvent {
             | ProposedEvent::EmptyManaPool { .. }
             // CR 701.31: a planeswalk has no affected object — the planar deck
             // rotation is not an object-scoped event.
-            | ProposedEvent::Planeswalk { .. } => None,
+            | ProposedEvent::Planeswalk { .. }
+            | ProposedEvent::GameLoss { .. } => None,
             // CR 701.3a: the attaching Aura/Equipment is the object
             // `valid_card` filters (and "as it becomes attached" replacements)
             // match against.
@@ -2980,6 +3010,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            attach_to: None,
         }
     }
 

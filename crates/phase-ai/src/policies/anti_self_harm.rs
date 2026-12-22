@@ -1835,6 +1835,7 @@ fn score_target_object(ctx: &PolicyContext<'_>, object_id: ObjectId, beneficial:
                 }
                 WardCost::Discard { count, .. } => *count as f64 * 1.5,
                 WardCost::Blight(count) => f64::from(*count),
+                WardCost::CollectEvidence(amount) => (f64::from(*amount) / 3.0).min(2.0),
                 WardCost::Sacrifice { count, .. } => *count as f64 * 2.0,
                 WardCost::Waterbend(cost) => (cost.mana_value() as f64 / 2.0).min(2.0),
                 // CR 702.21a + CR 122.1 + CR 728.1: giving yourself
@@ -1886,6 +1887,7 @@ fn score_target_object(ctx: &PolicyContext<'_>, object_id: ObjectId, beneficial:
                         }
                         WardCost::Discard { count, .. } => *count as f64 * 1.5,
                         WardCost::Blight(count) => f64::from(*count),
+                        WardCost::CollectEvidence(amount) => (f64::from(*amount) / 3.0).min(2.0),
                         WardCost::Sacrifice { count, .. } => *count as f64 * 2.0,
                         WardCost::Waterbend(cost) => (cost.mana_value() as f64 / 2.0).min(2.0),
                         WardCost::GetPlayerCounters {
@@ -2401,7 +2403,11 @@ mod tests {
         let spell = state.objects.get_mut(&spell_id).unwrap();
         spell.card_types.core_types.push(CoreType::Creature);
         spell.mana_cost = ManaCost::zero();
-        spell.keywords.push(Keyword::Squad(ManaCost::zero()));
+        spell
+            .keywords
+            .push(Keyword::Squad(engine::types::ability::AbilityCost::Mana {
+                cost: ManaCost::zero(),
+            }));
 
         engine::game::apply_as_current(
             &mut state,

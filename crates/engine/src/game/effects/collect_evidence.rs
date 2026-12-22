@@ -58,7 +58,7 @@ fn total_mana_value(state: &GameState, cards: &[ObjectId]) -> u32 {
 
 /// CR 701.59b: Can't collect evidence if the total mana value of the cards
 /// that can be exiled as evidence ([`evidence_candidates`]) is less than N.
-pub(crate) fn can_collect_evidence(
+pub fn can_collect_evidence(
     state: &GameState,
     player: PlayerId,
     spell_being_priced: Option<ObjectId>,
@@ -149,6 +149,31 @@ pub(crate) fn begin_cost_payment(
             source,
         },
     ))
+}
+
+/// CR 118.12 + CR 702.21a + CR 701.59a: collect evidence N as the unless cost
+/// of a resolving instruction (Axebane Ferox's "Ward—Collect evidence 4."):
+/// the payer chooses the evidence, and the guarded instruction is suppressed
+/// once it is exiled. `None` when the payer can't collect that much evidence
+/// (CR 701.59b), so the unless cost is unpaid.
+pub(crate) fn begin_unless_payment(
+    state: &GameState,
+    player: PlayerId,
+    amount: u32,
+    pending_effect: Box<crate::types::game_state::PendingUnlessEffect>,
+    trigger_event: Option<GameEvent>,
+) -> Option<WaitingFor> {
+    can_collect_evidence(state, player, None, amount).then(|| {
+        waiting_state(
+            state,
+            player,
+            amount,
+            CollectEvidenceResume::UnlessPayment {
+                pending_effect,
+                trigger_event,
+            },
+        )
+    })
 }
 
 /// CR 701.59a: Collect evidence N as an effect — prompt player to exile cards.
@@ -244,6 +269,7 @@ fn cost_source_id(resume: &CollectEvidenceResume) -> ObjectId {
         CollectEvidenceResume::ManaAbility {
             pending_mana_ability,
         } => pending_mana_ability.source_id,
+        CollectEvidenceResume::UnlessPayment { pending_effect, .. } => pending_effect.source_id,
     }
 }
 
@@ -382,6 +408,22 @@ fn complete_cost_payment(
             let mut pending = *pending_mana_ability;
             pending.collected_evidence = chosen;
             super::super::mana_abilities::advance_mana_ability_activation(state, pending, events)
+        }
+        // CR 118.12: the unless cost is paid, so the guarded instruction (the
+        // ward counter) does not happen. The answering action's own pipeline
+        // scans the exile events, as for the other selection-paid unless costs.
+        CollectEvidenceResume::UnlessPayment {
+            pending_effect,
+            trigger_event,
+        } => {
+            super::super::engine_payment_choices::set_active_priority(state);
+            super::super::engine_payment_choices::finish_successful_unless_payment(
+                state,
+                pending_effect,
+                &trigger_event,
+                events,
+                None,
+            )
         }
     }
 }

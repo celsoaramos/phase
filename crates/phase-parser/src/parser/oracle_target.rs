@@ -4929,13 +4929,21 @@ fn parse_type_phrase_folding_unbound<'a>(
     {
         let after_ws = lower[pos..].trim_start();
         let ws = lower[pos..].len() - after_ws.len();
-        if let Ok((rest, _)) = terminated(
-            tag::<_, _, OracleError<'_>>("with a mana ability"),
+        // CR 602.1: "with activated abilities" / "with an activated ability"
+        // (The Enigma Jewel's Craft materials) shares the slot.
+        if let Ok((rest, prop)) = terminated(
+            preceded(
+                tag::<_, _, OracleError<'_>>("with "),
+                alt((
+                    value(FilterProp::HasManaAbility, tag("a mana ability")),
+                    nom_filter::parse_activated_ability,
+                )),
+            ),
             not(satisfy(|c: char| c.is_alphanumeric())),
         )
         .parse(after_ws)
         {
-            properties.push(FilterProp::HasManaAbility);
+            properties.push(prop);
             pos += ws + (after_ws.len() - rest.len());
         }
     }
@@ -6199,13 +6207,16 @@ fn classify_negation(negated: &str) -> NegationResult {
         // CR 205.2a + CR 205.3: Card-type / subtype negation → TypeFilter::Non
         _ => {
             let inner = match negated {
-                "creature" => TypeFilter::Creature,
-                "land" => TypeFilter::Land,
-                "artifact" => TypeFilter::Artifact,
-                "enchantment" => TypeFilter::Enchantment,
-                "instant" => TypeFilter::Instant,
-                "sorcery" => TypeFilter::Sorcery,
-                "planeswalker" => TypeFilter::Planeswalker,
+                // CR 205.2a: a negated card type may stand as a plural noun
+                // ("four or more nonlands", The Enigma Jewel); the plural
+                // names the same card type, never a "Lands" subtype.
+                "creature" | "creatures" => TypeFilter::Creature,
+                "land" | "lands" => TypeFilter::Land,
+                "artifact" | "artifacts" => TypeFilter::Artifact,
+                "enchantment" | "enchantments" => TypeFilter::Enchantment,
+                "instant" | "instants" => TypeFilter::Instant,
+                "sorcery" | "sorceries" => TypeFilter::Sorcery,
+                "planeswalker" | "planeswalkers" => TypeFilter::Planeswalker,
                 // CR 700.12: "outlaw" is not a subtype — it names the Assassin,
                 // Mercenary, Pirate, Rogue, and Warlock creature types. The
                 // catch-all below would emit `Non(Subtype("Outlaw"))`, which no
@@ -7250,6 +7261,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -12131,7 +12143,7 @@ fn parse_attachment_presence_suffix(text: &str) -> Option<(FilterProp, usize)> {
 
     let trimmed = text.trim_start();
     let ws = text.len() - trimmed.len();
-    let (rest, kind) = delimited(
+    let (rest, (supertype, kind)) = delimited(
         (
             tag::<_, _, OracleError<'_>>("with "),
             alt((
@@ -12141,7 +12153,15 @@ fn parse_attachment_presence_suffix(text: &str) -> Option<(FilterProp, usize)> {
                 tag("at least one "),
             )),
         ),
-        attachment_noun,
+        // CR 205.4a: an optional supertype on the attachment ("a legendary
+        // Equipment", Kassandra, Eagle Bearer).
+        (
+            opt(terminated(
+                super::oracle_effect::conditions::parse_supertype_word,
+                tag(" "),
+            )),
+            attachment_noun,
+        ),
         terminated(
             preceded(tag(" attached to "), alt((tag("them"), tag("it")))),
             not(satisfy(|c: char| c.is_alphanumeric() || c == '\'')),
@@ -12149,10 +12169,16 @@ fn parse_attachment_presence_suffix(text: &str) -> Option<(FilterProp, usize)> {
     )
     .parse(trimmed)
     .ok()?;
-    Some((
-        attachment_kinds_filter_prop(vec![kind], None),
-        ws + trimmed.len() - rest.len(),
-    ))
+    let prop = match supertype {
+        Some(supertype) => FilterProp::HasAttachment {
+            kind,
+            controller: None,
+            exclude_source: crate::types::ability::SourceExclusion::Include,
+            supertype: Some(supertype),
+        },
+        None => attachment_kinds_filter_prop(vec![kind], None),
+    };
+    Some((prop, ws + trimmed.len() - rest.len()))
 }
 
 pub(crate) fn attachment_kinds_filter_prop(
@@ -12164,6 +12190,7 @@ pub(crate) fn attachment_kinds_filter_prop(
             kind: kind.clone(),
             controller,
             exclude_source: crate::types::ability::SourceExclusion::Include,
+            supertype: None,
         },
         _ => FilterProp::HasAnyAttachmentOf { kinds, controller },
     }
@@ -21980,6 +22007,7 @@ mod tests {
                     kind: kind.clone(),
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 }),
                 "{phrase}: {:?}",
                 tf.properties
@@ -21987,6 +22015,36 @@ mod tests {
         }
         // A creature subtype is not an attachment.
         assert!(parse_attachment_presence_suffix(" with a human attached to it").is_none());
+    }
+
+    /// CR 205.4a: a supertype on the attachment noun ("a legendary Equipment",
+    /// Kassandra, Eagle Bearer) qualifies the attachment, not the host.
+    #[test]
+    fn attachment_presence_suffix_reads_attachment_supertype() {
+        let (f, rest) = parse_type_phrase_folding(
+            "creature you control with a legendary equipment attached to it",
+        );
+        assert!(rest.trim().is_empty(), "leftover {rest:?}");
+        let TargetFilter::Typed(tf) = f else {
+            panic!("expected Typed, got {f:?}");
+        };
+        assert!(
+            tf.properties.contains(&FilterProp::HasAttachment {
+                kind: AttachmentKind::Equipment,
+                controller: None,
+                exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: Some(Supertype::Legendary),
+            }),
+            "{:?}",
+            tf.properties
+        );
+        assert!(
+            !tf.properties
+                .iter()
+                .any(|p| matches!(p, FilterProp::HasSupertype { .. })),
+            "the host is not required to be legendary: {:?}",
+            tf.properties
+        );
     }
 
     #[test]
@@ -27269,6 +27327,7 @@ mod tests {
                     kind: AttachmentKind::Aura,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 }),
             }]
         );
@@ -27286,6 +27345,7 @@ mod tests {
                     kind: AttachmentKind::Equipment,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 }),
             }]
         );
@@ -27324,6 +27384,7 @@ mod tests {
                     kind: AttachmentKind::Aura,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 }),
             }]
         );
@@ -27346,6 +27407,7 @@ mod tests {
                     kind: AttachmentKind::Equipment,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 }),
             }]
         );

@@ -413,6 +413,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::WasKicked
         | FilterProp::HasXInActivationCost
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -843,6 +844,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::WithoutKeywordKind { .. }
         // CR 605.1 + CR 113.1: both read the live ability set.
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         // CR 602.1: activation costs live on the object's abilities.
         | FilterProp::HasXInActivationCost => CharacteristicKinds::ABILITIES,
@@ -1365,6 +1367,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::WasKicked
         | FilterProp::HasXInActivationCost
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -3463,6 +3466,7 @@ fn filter_prop_contains_input(
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
             | FilterProp::SameName
@@ -4284,6 +4288,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -4891,6 +4896,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -7677,6 +7683,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -11018,6 +11025,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
             | FilterProp::SameName
@@ -11495,6 +11503,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         // CR 605.1: Spell-cast records snapshot the spell object, not the
         // object's ability list. Fail closed for history predicates.
         FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Spell-cast records snapshot keywords but not
         // all ability lists, so "no abilities" cannot be proven here.
         | FilterProp::HasNoAbilities => false,
@@ -13459,6 +13468,16 @@ fn matches_filter_prop(
         // via the single activated classifier) or a triggered one (CR 605.1b,
         // via the static definition classifier over the live trigger list).
         // Both arms read live lists, so granted abilities count (R-PS3).
+        // CR 602.1 + CR 606.1: an activated ability on the object, printed or
+        // synthesized from a keyword (equip, cycling, …), optionally narrowed
+        // to one `ActivatedAbilityKind` — the classification the
+        // activated-ability grant already uses.
+        FilterProp::HasActivatedAbility { kind } => obj.abilities.iter().any(|ability| {
+            ability.kind == crate::types::ability::AbilityKind::Activated
+                && kind.is_none_or(|kind| {
+                    crate::types::event_kinds::ActivatedAbilityKind::of_definition(ability) == kind
+                })
+        }),
         FilterProp::HasManaAbility => {
             obj.abilities
                 .iter()
@@ -13695,15 +13714,19 @@ fn matches_filter_prop(
         // at least one attachment of the given kind whose controller satisfies
         // the optional `ControllerRef`. `exclude_source` preserves "another
         // Aura/Equipment" legality after the source becomes attached.
+        // CR 205.4a: a supertype qualifier ("a legendary Equipment") is read
+        // from the attachment's current type line.
         FilterProp::HasAttachment {
             kind,
             controller,
             exclude_source,
+            supertype,
         } => phased_in_attachment_of_kinds(state, obj, std::slice::from_ref(kind)).any(|att| {
             if exclude_source.is_exclude() && att.id == source.id {
                 return false;
             }
-            attachment_controller_matches(controller.as_ref(), att.controller, state, source)
+            supertype.is_none_or(|supertype| att.card_types.supertypes.contains(&supertype))
+                && attachment_controller_matches(controller.as_ref(), att.controller, state, source)
         }),
         // CR 303.4 + CR 301.5: Disjunctive attachment predicate — matches when the
         // object has at least one attachment whose kind is in `kinds` and whose
@@ -14769,12 +14792,17 @@ fn zone_change_record_matches_property(
         // zone change, captured by `capture_combat_status` before combat removal.
         FilterProp::AttackingAlone => record.combat_status.attacking_alone,
         FilterProp::BlockingAlone => record.combat_status.blocking_alone,
+        // CR 603.10a: the attachment snapshot records kind and controller
+        // only, so a supertype-qualified predicate is not decided from the
+        // look-back record and fails closed.
         FilterProp::HasAttachment {
             kind,
             controller,
             exclude_source,
+            supertype,
         } => record.attachments.iter().any(|att| {
-            (exclude_source.is_include() || att.object_id != source.id)
+            supertype.is_none()
+                && (exclude_source.is_include() || att.object_id != source.id)
                 && att.kind == *kind
                 && attachment_controller_matches(
                     controller.as_ref(),
@@ -15101,6 +15129,7 @@ fn zone_change_record_matches_property(
         | FilterProp::HasXInActivationCost
         // CR 605.1: Zone-change records do not snapshot ability lists.
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Zone-change records do not snapshot all
         // ability lists, so "no abilities" cannot be proven here.
         | FilterProp::HasNoAbilities
@@ -17887,6 +17916,7 @@ mod tests {
                 controller: PlayerId(0),
                 // Test-only enter-as-copy fixture stages no donor.
                 donor: None,
+                attach_to: None,
             }));
         }
         assert_projection_reads(
@@ -28398,6 +28428,7 @@ mod tests {
                 kind: AttachmentKind::Aura,
                 controller: Some(ControllerRef::You),
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
         ]));
         assert!(
@@ -29860,6 +29891,7 @@ mod tests {
                 kind: AttachmentKind::Aura,
                 controller: Some(ControllerRef::You),
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
             &state,
             &enchanted_record,
@@ -29870,6 +29902,7 @@ mod tests {
                 kind: AttachmentKind::Equipment,
                 controller: None,
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
             &state,
             &enchanted_record,
@@ -31471,6 +31504,7 @@ mod tests {
                 donor: None,
                 // Single-faced fixture values: no other face to carry.
                 double_faced: None,
+                attach_to: None,
             }));
             *face_down_profile = Some(Box::new(FaceDownProfile::vanilla_2_2()));
         } else {
@@ -31951,6 +31985,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
             | FilterProp::SameName
@@ -32060,6 +32095,7 @@ mod characteristic_read_classification_tests {
                 kind: AttachmentKind::Aura,
                 controller: Some(ControllerRef::You),
                 exclude_source: SourceExclusion::Include,
+                supertype: None,
             },
             FilterProp::HasAnyAttachmentOf {
                 kinds: vec![AttachmentKind::Aura],
@@ -32394,6 +32430,7 @@ mod declared_group_binder_tests {
                 kind: AttachmentKind::Aura,
                 controller: Some(with.clone()),
                 exclude_source: SourceExclusion::Include,
+                supertype: None,
             },
             FilterProp::HasAnyAttachmentOf {
                 kinds: vec![AttachmentKind::Aura],

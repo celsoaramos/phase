@@ -263,6 +263,7 @@ pub(crate) fn drive_from_copy(
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: params.copy_modifications.clone(),
+            attach_to: None,
         },
         vec![],
         params.source_id,

@@ -3276,6 +3276,13 @@ fn handle_replacement_choice_inner(
                         "handle_replacement_choice: Planeswalk is a mandatory full-replacement and should never surface as a choice"
                     );
                 }
+                // CR 104.3 + CR 616.1: the player chose which "if you would lose
+                // the game" replacement applies. Every one replaces the loss in
+                // full (its applier returns `Prevented`), so a surviving loss
+                // only means the chosen source left first; the next state-based
+                // action check finds the loss condition again and proposes a
+                // fresh loss.
+                ProposedEvent::GameLoss { .. } => {}
                 // CR 701.8a + CR 614: Destroy accepted after replacement choice —
                 // delegate to the shared helper so the inner ZoneChange (battlefield
                 // → graveyard) re-enters the replacement pipeline. Leaves-the-
@@ -5550,6 +5557,7 @@ fn apply_copy_target_choice(
                 controller: player,
                 donor: Some(ObjectIncarnationRef::from_object(target)),
                 double_faced: None,
+                attach_to: None,
             };
             let Some(crate::types::game_state::PendingLiminalEntryResume::OutsideGameCard {
                 mut event,
@@ -13981,6 +13989,7 @@ mod tests {
                 donor: None,
                 // Single-faced fixture values: no other face to carry.
                 double_faced: None,
+                attach_to: None,
             }),
             enter_tapped: EtbTapState::Unspecified,
             enter_with_counters: Vec::new(),

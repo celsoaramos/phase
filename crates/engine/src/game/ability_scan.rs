@@ -1575,6 +1575,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             enters_attacking: _,
             attack_destination,
             tapped: _,
+            attach_to: _,
         } => match mode {
             ScanMode::Conservative => Axes::CONSERVATIVE,
             ScanMode::LoopFirewall => {
@@ -5728,6 +5729,7 @@ fn scan_trigger_constraint(x: &TriggerConstraint, mode: ScanMode) -> Axes<'_> {
             filter,
             n: _,
             comparator: _,
+            window: _,
         }
         | TriggerConstraint::NthSpellOfTurn { filter, n: _ } => {
             filter.as_ref().map_or(Axes::NONE, |f| {
@@ -6872,6 +6874,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -8678,6 +8681,7 @@ fn scan_ward_cost(cost: &WardCost, mode: ScanMode) -> Axes<'_> {
         | WardCost::Discard { filter: None, .. }
         | WardCost::Waterbend(_)
         | WardCost::Blight(_)
+        | WardCost::CollectEvidence(_)
         | WardCost::GetPlayerCounters { .. } => Axes::NONE,
     }
 }
@@ -11999,6 +12003,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
 
         for (label, build) in [
@@ -12061,6 +12066,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
 
         for (label, build) in [
@@ -15791,6 +15797,7 @@ mod tests {
                 n: 1,
                 comparator: Comparator::EQ,
                 filter: Some(f),
+                window: crate::types::ability::SpellHistoryWindow::ThisTurn,
             }),
             ..bello_granted_trigger()
         };
@@ -16153,6 +16160,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         }
     }
 

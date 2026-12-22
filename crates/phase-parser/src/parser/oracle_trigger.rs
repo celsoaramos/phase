@@ -6351,6 +6351,7 @@ fn parse_nth_spell_this_turn_intervening_if(input: &str) -> OracleResult<'_, Tri
                 n,
                 comparator: Comparator::EQ,
                 filter: None,
+                window: crate::types::ability::SpellHistoryWindow::ThisTurn,
             },
         ));
     }
@@ -6368,6 +6369,7 @@ fn parse_nth_spell_this_turn_intervening_if(input: &str) -> OracleResult<'_, Tri
             n,
             comparator: Comparator::EQ,
             filter: Some(filter),
+            window: crate::types::ability::SpellHistoryWindow::ThisTurn,
         },
     ))
 }
@@ -9393,7 +9395,7 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
                 FilterProp::HasAttachment {
                     kind: AttachmentKind::Equipment,
                     controller: None,
-                    exclude_source: crate::types::ability::SourceExclusion::Include,
+                    exclude_source: crate::types::ability::SourceExclusion::Include, supertype: None,
                 },
             ])),
         }),
@@ -9408,7 +9410,7 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
                 FilterProp::HasAttachment {
                     kind: AttachmentKind::Aura,
                     controller: None,
-                    exclude_source: crate::types::ability::SourceExclusion::Include,
+                    exclude_source: crate::types::ability::SourceExclusion::Include, supertype: None,
                 },
             ])),
         }),
@@ -23674,6 +23676,7 @@ fn strip_attachment_relative_clause(subject: &str) -> (&str, Option<FilterProp>)
                 kind: AttachmentKind::Aura,
                 controller: Some(ControllerRef::You),
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
         ),
         (
@@ -23682,6 +23685,7 @@ fn strip_attachment_relative_clause(subject: &str) -> (&str, Option<FilterProp>)
                 kind: AttachmentKind::Aura,
                 controller: Some(ControllerRef::You),
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
         ),
         (
@@ -23690,6 +23694,7 @@ fn strip_attachment_relative_clause(subject: &str) -> (&str, Option<FilterProp>)
                 kind: AttachmentKind::Equipment,
                 controller: Some(ControllerRef::You),
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
         ),
         (
@@ -23698,6 +23703,7 @@ fn strip_attachment_relative_clause(subject: &str) -> (&str, Option<FilterProp>)
                 kind: AttachmentKind::Equipment,
                 controller: Some(ControllerRef::You),
                 exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
             },
         ),
     ];
@@ -27003,7 +27009,7 @@ fn parse_player_action_phrase_nom(input: &str) -> OracleResult<'_, PlayerActionK
 /// Parse "whenever you cast your Nth spell each turn" (or "in a turn") and
 /// "whenever an opponent casts their Nth [noncreature] spell each turn" into a SpellCast
 /// trigger with a NthSpellThisTurn constraint.
-fn try_parse_nth_spell_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
+pub(crate) fn try_parse_nth_spell_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
     match parse_other_than_first_spell_trigger(lower) {
         OtherThanFirstSpellParse::Accepted(def) => {
             return Some((TriggerMode::SpellCast, *def));
@@ -27266,6 +27272,7 @@ fn parse_other_than_first_spell_trigger(input: &str) -> OtherThanFirstSpellParse
         n: 1,
         comparator: Comparator::GT,
         filter: first_filter,
+        window: crate::types::ability::SpellHistoryWindow::ThisTurn,
     });
     OtherThanFirstSpellParse::Accepted(Box::new(def))
 }
@@ -27370,6 +27377,42 @@ fn classify_nth_event_timing(rest: &str) -> Option<NthEventTimingKind> {
     }
 }
 
+/// CR 603.2: the timing and count window of a per-caster spell ordinal, with
+/// its qualifier filter. "<qualifier> spell of the game" counts the caster's
+/// spells over the whole game (Chancellor of the Annex: "their first spell of
+/// the game") and carries no turn restriction; every other tail is a per-turn
+/// ordinal read by [`classify_nth_event_timing`].
+fn classify_nth_spell_window(
+    rest: &str,
+) -> Option<(
+    NthEventTimingKind,
+    crate::types::ability::SpellHistoryWindow,
+    Option<TargetFilter>,
+)> {
+    let trimmed = rest.trim();
+    if let Some((offset, (), _)) =
+        super::oracle_nom::primitives::scan_at_word_boundaries_with_offset(
+            trimmed,
+            |i: &str| -> OracleResult<'_, ()> {
+                value((), all_consuming(tag("of the game"))).parse(i)
+            },
+        )
+    {
+        let qualifier = trimmed[..offset].trim();
+        return Some((
+            NthEventTimingKind::Unrestricted,
+            crate::types::ability::SpellHistoryWindow::ThisGame,
+            parse_spell_qualifier_payload(qualifier),
+        ));
+    }
+    let timing = classify_nth_event_timing(rest)?;
+    Some((
+        timing,
+        crate::types::ability::SpellHistoryWindow::ThisTurn,
+        extract_spell_type_filter(rest),
+    ))
+}
+
 /// Parse the draw-trigger payload "card <timing>" into a timing kind.
 /// The literal "card" is consumed by a nom `tag()`, then the timing tail is
 /// dispatched via the shared `parse_timing_tail` combinator. Rejects the
@@ -27392,8 +27435,7 @@ fn try_parse_nth_spell_you(lower: &str) -> Option<(TriggerMode, TriggerDefinitio
     let prefix = "you cast your ";
     let after = strip_after(lower, prefix)?;
     let (n, rest) = parse_ordinal(after)?;
-    let timing = classify_nth_event_timing(rest)?;
-    let filter = extract_spell_type_filter(rest);
+    let (timing, window, filter) = classify_nth_spell_window(rest)?;
     let mut def = make_base();
     def.mode = TriggerMode::SpellCast;
     // CR 603.2: Trigger event must match — gate on caster=you so opponent's
@@ -27406,6 +27448,7 @@ fn try_parse_nth_spell_you(lower: &str) -> Option<(TriggerMode, TriggerDefinitio
         n,
         comparator: Comparator::EQ,
         filter,
+        window,
     });
     def.condition = timing_condition(timing);
     Some((TriggerMode::SpellCast, def))
@@ -27413,17 +27456,18 @@ fn try_parse_nth_spell_you(lower: &str) -> Option<(TriggerMode, TriggerDefinitio
 
 /// "an opponent casts their <ordinal> [qualifier] spell [post-spell modifier] each turn"
 fn try_parse_nth_spell_opponent(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
-    let prefix = "an opponent casts their ";
-    let after = strip_after(lower, prefix)?;
+    // "each opponent casts their first spell of the game" (Chancellor of the
+    // Annex) names the same per-opponent event as "an opponent casts …".
+    let after = strip_after(lower, "an opponent casts their ")
+        .or_else(|| strip_after(lower, "each opponent casts their "))?;
     let (n, rest) = parse_ordinal(after)?;
     // Opponents-path supports unrestricted timing and "during their turn" (the
     // opponent's own turn). "during each opponent's turn" is redundant wording
     // for an opponent-scoped trigger and is rejected.
-    let timing = classify_nth_event_timing(rest)?;
+    let (timing, window, filter) = classify_nth_spell_window(rest)?;
     if timing == NthEventTimingKind::Restricted(PlayerFilter::Opponent) {
         return None;
     }
-    let filter = extract_spell_type_filter(rest);
     let mut def = make_base();
     def.mode = TriggerMode::SpellCast;
     def.valid_target = Some(TargetFilter::Typed(
@@ -27433,6 +27477,7 @@ fn try_parse_nth_spell_opponent(lower: &str) -> Option<(TriggerMode, TriggerDefi
         n,
         comparator: Comparator::EQ,
         filter,
+        window,
     });
     def.condition = timing_condition(timing);
     Some((TriggerMode::SpellCast, def))
@@ -27449,17 +27494,17 @@ fn try_parse_nth_spell_any_player(lower: &str) -> Option<(TriggerMode, TriggerDe
     // "a player" can act on any turn — accept unrestricted timing and the
     // "during their turn" restriction (The Council of Four). "during each
     // opponent's turn" has no coherent meaning for an any-player subject.
-    let timing = classify_nth_event_timing(rest)?;
+    let (timing, window, filter) = classify_nth_spell_window(rest)?;
     if timing == NthEventTimingKind::Restricted(PlayerFilter::Opponent) {
         return None;
     }
-    let filter = extract_spell_type_filter(rest);
     let mut def = make_base();
     def.mode = TriggerMode::SpellCast;
     def.constraint = Some(TriggerConstraint::NthSpellThisTurn {
         n,
         comparator: Comparator::EQ,
         filter,
+        window,
     });
     def.condition = timing_condition(timing);
     Some((TriggerMode::SpellCast, def))

@@ -1,6 +1,6 @@
 use std::{borrow::Cow, num::NonZeroU8, ops::ControlFlow};
 
-use crate::parser::oracle_nom::error::{OracleError, OracleResult};
+use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till, take_until, take_while};
 use nom::character::complete::{anychar, multispace0};
@@ -989,6 +989,7 @@ fn try_parse_opening_hand_reveal_delayed_trigger(
                 },
                 tag("at the beginning of your first main phase of the game, "),
             ),
+            parse_opening_hand_game_spell_event,
         ))
         .parse(input)?;
         Ok((input, condition))
@@ -1031,6 +1032,36 @@ fn try_parse_opening_hand_reveal_delayed_trigger(
         value: def,
         history: lowered.history,
     })
+}
+
+/// CR 103.6 + CR 603.7b: "when each opponent casts their first spell of the
+/// game, " (Chancellor of the Annex). The event clause is read by the shared
+/// spell-ordinal trigger grammar; only a game-wide ordinal is accepted, because
+/// its stated scope is the whole game: per the card's rulings the delayed
+/// trigger fires once for each opponent's first spell, however many turns
+/// later, so it is a `WheneverEvent` that no cleanup prunes.
+fn parse_opening_hand_game_spell_event(input: &str) -> OracleResult<'_, DelayedTriggerCondition> {
+    let (rest, clause) = preceded(tag("when "), take_until(", ")).parse(input)?;
+    let (rest, _) = tag(", ").parse(rest)?;
+    let Some((_, trigger)) = super::oracle_trigger::try_parse_nth_spell_trigger(clause) else {
+        return Err(oracle_err(input));
+    };
+    if !matches!(
+        trigger.constraint,
+        Some(crate::types::ability::TriggerConstraint::NthSpellThisTurn {
+            window: crate::types::ability::SpellHistoryWindow::ThisGame,
+            ..
+        })
+    ) {
+        return Err(oracle_err(input));
+    }
+    Ok((
+        rest,
+        DelayedTriggerCondition::WheneverEvent {
+            trigger: Box::new(trigger),
+            expiry: crate::types::ability::WheneverEventExpiry::ThisGame,
+        },
+    ))
 }
 
 /// Fork (MagicFinder) — CR 603.7: the trailing form of the opening-hand reveal

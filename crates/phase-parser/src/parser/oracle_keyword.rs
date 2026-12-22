@@ -778,9 +778,9 @@ fn parse_ward_cost(cost_text: &str) -> Option<Keyword> {
                 .iter()
                 .map(|part| parse_ward_cost_single(part.trim()))
                 .collect::<Option<Vec<WardCost>>>()?;
-            // CR 702.21a + CR 616.1: only standalone Blight can resume its
-            // payment after a counter placement replacement choice.
-            if legs.iter().any(|leg| matches!(leg, WardCost::Blight(_))) {
+            // CR 702.21a + CR 616.1: only a standalone Blight or collect
+            // evidence cost can resume its payment after its player choice.
+            if legs.iter().any(ward_leg_requires_standalone_payment) {
                 return None;
             }
             return Some(Keyword::Ward(WardCost::Compound(legs)));
@@ -809,9 +809,10 @@ fn parse_alternative_ward_cost(lower: &str) -> Option<WardCost> {
         .into_iter()
         .map(|leg| parse_ward_cost_single(leg.trim()))
         .collect::<Option<Vec<WardCost>>>()?;
-    // CR 702.21a + CR 616.1: only standalone Blight can resume its payment
-    // after a counter placement replacement choice (same limit as `Compound`).
-    if legs.iter().any(|leg| matches!(leg, WardCost::Blight(_))) {
+    // CR 702.21a + CR 616.1: only a standalone Blight or collect evidence
+    // cost can resume its payment after its player choice (same limit as
+    // `Compound`).
+    if legs.iter().any(ward_leg_requires_standalone_payment) {
         return None;
     }
     Some(WardCost::OneOf(legs))
@@ -903,8 +904,31 @@ fn parse_ward_mana_leg(text: &str) -> Option<ManaCost> {
     parsed.ok().map(|(_, cost)| cost)
 }
 
+/// CR 702.21a + CR 701.59a: "collect evidence N" as a ward cost.
+#[inline(never)]
+fn parse_collect_evidence_ward_cost(lower: &str) -> Option<WardCost> {
+    all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("collect evidence "),
+        nom_primitives::parse_number,
+    ))
+    .parse(lower)
+    .ok()
+    .map(|(_, amount)| WardCost::CollectEvidence(amount))
+}
+
+/// CR 702.21a + CR 616.1: a ward leg whose payment pauses on its own player
+/// choice (Blight's counter placement, collect evidence's card selection) can
+/// only be paid as the whole ward cost, not as a leg of a compound or an
+/// alternative.
+fn ward_leg_requires_standalone_payment(leg: &WardCost) -> bool {
+    matches!(leg, WardCost::Blight(_) | WardCost::CollectEvidence(_))
+}
+
 /// Parse a single ward cost component (not compound).
 fn parse_ward_cost_single(lower: &str) -> Option<WardCost> {
+    if let Some(cost) = parse_collect_evidence_ward_cost(lower) {
+        return Some(cost);
+    }
     // CR 702.21a + CR 701.68a: Auntie Ool's Ward uses the same fixed Blight cost
     // grammar as a spell cost. An unrecognized Blight leg remains unsupported.
     if parse_blight_head(lower).is_ok() {
@@ -2249,6 +2273,12 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
     // non-mana part ("Warp—{B}, Pay 2 life." on Timeline Culler).
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("warp\u{2014}").parse(text) {
         return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Warp(cost), ""));
+    }
+
+    // CR 702.157a + CR 118.9: Squad with an em-dash cost that is not mana
+    // ("Squad—Exile four cards from your graveyard." on Ruthless Radrat).
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("squad\u{2014}").parse(text) {
+        return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Squad(cost), ""));
     }
 
     // CR 702.173a + CR 118.9: Freerunning with an em-dash cost that is not
@@ -4599,7 +4629,8 @@ mod tests {
         ));
 
         for unmodeled in [
-            "Collect evidence 4.",
+            // No printed Ward has this shape; extends Axebane Ferox's "Ward—Collect evidence 4.".
+            "Collect evidence 4 frob.",
             "Blight 2 nonsense.",
             // No printed Ward has this shape; extends Auntie Ool, Cursewretch's "Ward—Blight 2.".
             "{2}, Blight X.",
@@ -4629,6 +4660,18 @@ mod tests {
         assert_eq!(
             parse_granted_keyword_fragment("ward\u{2014}blight 2"),
             Some(Keyword::Ward(WardCost::Blight(2)))
+        );
+        // CR 702.21a + CR 701.59a: Axebane Ferox's "Ward—Collect evidence 4.".
+        assert_eq!(
+            parse_router_keyword_line("Ward\u{2014}Collect evidence 4.").and_then(|r| r.keyword),
+            Some(Keyword::Ward(WardCost::CollectEvidence(4)))
+        );
+        // No printed Ward has this shape: collect evidence's card selection
+        // pays only as the whole ward cost, so a compound leg declines.
+        assert_eq!(
+            parse_router_keyword_line("Ward\u{2014}{1}, Collect evidence 4.")
+                .and_then(|r| r.keyword),
+            None
         );
         for unread_tail in [
             // No printed Ward has this shape; extends Captain Howler, Sea Scourge's "Ward—{2}, Pay 2 life.".
@@ -5180,7 +5223,32 @@ mod tests {
     fn parse_granted_keyword_fragment_squad() {
         // CR 702.157: Squad {cost}
         let kw = parse_granted_keyword_fragment("squad {2}").unwrap();
-        assert!(matches!(kw, Keyword::Squad(ManaCost::Cost { .. })));
+        assert!(matches!(
+            kw,
+            Keyword::Squad(AbilityCost::Mana {
+                cost: ManaCost::Cost { .. }
+            })
+        ));
+    }
+
+    /// CR 702.157a + CR 118.9: Ruthless Radrat — "Squad—Exile four cards from
+    /// your graveyard." is a non-mana squad cost.
+    #[test]
+    fn parse_granted_keyword_fragment_squad_em_dash_exile_from_graveyard() {
+        let kw =
+            parse_granted_keyword_fragment("squad\u{2014}exile four cards from your graveyard")
+                .unwrap();
+        assert!(
+            matches!(
+                kw,
+                Keyword::Squad(AbilityCost::Exile {
+                    count: 4,
+                    zone: Some(Zone::Graveyard),
+                    ..
+                })
+            ),
+            "{kw:?}"
+        );
     }
 
     #[test]
@@ -6339,11 +6407,42 @@ mod tests {
         }
     }
 
+    /// CR 702.167b + CR 602.1: "four or more nonlands with activated
+    /// abilities" (The Enigma Jewel) — at least four materials, each a nonland
+    /// with an activated ability, from both Craft zones.
+    #[test]
+    fn parse_craft_materials_reads_activated_ability_qualifier() {
+        let (materials, count) =
+            craft_keyword("craft with four or more nonlands with activated abilities {8}{u}");
+        assert_eq!(count, CostObjectCount::at_least(4));
+        let TargetFilter::Or { filters } = &materials else {
+            panic!("expected the dual-zone Craft filter, got {materials:?}");
+        };
+        assert_eq!(filters.len(), 2);
+        for filter in filters {
+            let TargetFilter::Typed(typed) = filter else {
+                panic!("expected a typed material leg, got {filter:?}");
+            };
+            assert!(
+                typed
+                    .properties
+                    .contains(&FilterProp::HasActivatedAbility { kind: None }),
+                "{typed:?}"
+            );
+            assert!(
+                typed.type_filters.iter().any(|t| matches!(
+                    t,
+                    TypeFilter::Non(inner) if **inner == TypeFilter::Land
+                )),
+                "{typed:?}"
+            );
+        }
+    }
+
     #[test]
     fn parse_craft_materials_refuses_unmodeled_selection_constraints() {
         for text in [
             "craft with two that share a card type {6}",
-            "craft with four or more nonlands with activated abilities {8}{u}",
             "craft with a dinosaur, a merfolk, a pirate, and a vampire {4}",
         ] {
             let parsed = parse_granted_keyword_fragment(text);

@@ -11839,6 +11839,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {
@@ -13895,6 +13896,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {
@@ -14163,6 +14165,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             };
             let mut sub = ResolvedAbility::new(copy_effect, vec![], src, PlayerId(0));
             sub.condition = Some(AbilityCondition::ConditionInstead {

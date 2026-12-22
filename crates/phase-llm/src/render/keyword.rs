@@ -99,7 +99,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         | Keyword::Warp(AbilityCost::Mana { cost })
         | Keyword::Sneak(cost)
         | Keyword::WebSlinging(cost)
-        | Keyword::Squad(cost)
+        | Keyword::Squad(AbilityCost::Mana { cost })
         | Keyword::Transmute(cost)
         | Keyword::Transfigure(cost)
         | Keyword::Recover(AbilityCost::Mana { cost })
@@ -294,6 +294,9 @@ pub fn keyword_text(keyword: &Keyword) -> String {
 
         Keyword::Ward(WardCost::PayLife(life)) => format!("{name}—Pay {life} life"),
         Keyword::Ward(WardCost::Blight(count)) => format!("{name}—Blight {count}"),
+        Keyword::Ward(WardCost::CollectEvidence(amount)) => {
+            format!("{name}—Collect evidence {amount}")
+        }
         Keyword::Ward(WardCost::ManaDynamic { .. }) => format!("{name} {{X}}"),
         Keyword::Ward(WardCost::Waterbend(cost)) => {
             format!("{name}—Waterbend {}", mana_cost_text(cost))
@@ -478,6 +481,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         | Keyword::Madness(_)
         | Keyword::Freerunning(_)
         | Keyword::Warp(_)
+        | Keyword::Squad(_)
         | Keyword::Recover(_)
         | Keyword::Unearth(_)
         | Keyword::Ward(_)

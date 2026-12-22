@@ -226,7 +226,10 @@ pub fn classify_payment_continuation(state: &GameState) -> PaymentContinuationSt
             } => classify_pending_mana_ability(state, pending_mana_ability),
             CollectEvidenceResume::Casting { .. }
             | CollectEvidenceResume::Effect { .. }
-            | CollectEvidenceResume::Resolution { .. } => PaymentContinuationState::NotAffiliated,
+            | CollectEvidenceResume::Resolution { .. }
+            | CollectEvidenceResume::UnlessPayment { .. } => {
+                PaymentContinuationState::NotAffiliated
+            }
         },
         _ => classify_parked_cost_move_root(state),
     }
@@ -1323,9 +1326,10 @@ fn classify_parked_cost_move_root(state: &GameState) -> PaymentContinuationState
             CollectEvidenceResume::ManaAbility {
                 pending_mana_ability,
             } => classify_pending_mana_ability(state, pending_mana_ability),
-            CollectEvidenceResume::Casting { .. } | CollectEvidenceResume::Effect { .. } | CollectEvidenceResume::Resolution { .. } => {
-                PaymentContinuationState::NotAffiliated
-            }
+            CollectEvidenceResume::Casting { .. }
+            | CollectEvidenceResume::Effect { .. }
+            | CollectEvidenceResume::Resolution { .. }
+            | CollectEvidenceResume::UnlessPayment { .. } => PaymentContinuationState::NotAffiliated,
         },
         PendingCostMoveResume::Cast {
             player, pending: Some(pending), completion: PendingCostMoveCompletion::FinishPending,
@@ -1626,9 +1630,9 @@ fn waiting_for_contains_root(waiting_for: &WaitingFor, root: &PaymentContinuatio
             CollectEvidenceResume::ManaAbility {
                 pending_mana_ability,
             } => pending_mana_contains_root(pending_mana_ability, root),
-            CollectEvidenceResume::Effect { .. } | CollectEvidenceResume::Resolution { .. } => {
-                false
-            }
+            CollectEvidenceResume::Effect { .. }
+            | CollectEvidenceResume::Resolution { .. }
+            | CollectEvidenceResume::UnlessPayment { .. } => false,
         },
         _ => false,
     }
@@ -1664,7 +1668,9 @@ fn pending_cost_move_contains_root(
             CollectEvidenceResume::ManaAbility {
                 pending_mana_ability,
             } => pending_mana_contains_root(pending_mana_ability, root),
-            CollectEvidenceResume::Effect { .. } | CollectEvidenceResume::Resolution { .. } => false,
+            CollectEvidenceResume::Effect { .. }
+            | CollectEvidenceResume::Resolution { .. }
+            | CollectEvidenceResume::UnlessPayment { .. } => false,
         },
         Some(PendingCostMoveResume::Cast { pending: None, .. })
         | Some(PendingCostMoveResume::SacrificeForCost { pending: None, .. })

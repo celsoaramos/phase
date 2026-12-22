@@ -7252,6 +7252,10 @@ pub enum WheneverEventExpiry {
         #[serde(default, skip_serializing_if = "NextTurnExpiryBoundary::is_start")]
         ends: NextTurnExpiryBoundary,
     },
+    /// CR 603.7b: the stated duration is the whole game — "when each opponent
+    /// casts their first spell of the game" (Chancellor of the Annex) triggers
+    /// once for each opponent, however many turns later, so no cleanup prunes it.
+    ThisGame,
 }
 
 impl WheneverEventExpiry {
@@ -8717,6 +8721,11 @@ pub enum FilterProp {
             skip_serializing_if = "SourceExclusion::is_include"
         )]
         exclude_source: SourceExclusion,
+        /// CR 205.4a: a supertype the attachment must have — "with a legendary
+        /// Equipment attached to it" (Kassandra, Eagle Bearer). `None` admits
+        /// any attachment of `kind`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        supertype: Option<crate::types::card_type::Supertype>,
     },
     /// CR 303.4 + CR 301.5: Disjunctive attachment predicate — matches objects that
     /// have at least one attachment whose subtype is in `kinds` and whose controller
@@ -9186,6 +9195,15 @@ pub enum FilterProp {
     /// mana ability by the engine's authoritative mana-ability classifier.
     /// Used for library filters such as "artifact card with a mana ability".
     HasManaAbility,
+    /// CR 602.1 + CR 113.3b: Matches objects that have at least one activated
+    /// ability ("nonlands with activated abilities", The Enigma Jewel's Craft
+    /// materials). `kind: Some(k)` narrows to activated abilities of that
+    /// `ActivatedAbilityKind`; `None` admits any, mana and loyalty abilities
+    /// included (CR 605.1a, CR 606.1).
+    HasActivatedAbility {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<ActivatedAbilityKind>,
+    },
     /// CR 113.1 + CR 113.3: Matches objects that currently have no abilities:
     /// no keyword, activated, triggered, replacement, or static abilities.
     /// Used for library filters such as "creature card with no abilities".
@@ -9411,6 +9429,7 @@ impl FilterProp {
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
             | FilterProp::SameName
@@ -10721,6 +10740,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -10989,6 +11009,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -11300,6 +11321,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
+            | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
             | FilterProp::SameName
@@ -11998,6 +12020,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -13841,6 +13864,24 @@ impl TurnWindow {
     }
 }
 
+/// CR 603.2: time span of a per-caster spell ordinal ("their first spell each
+/// turn" vs. "their first spell of the game").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum SpellHistoryWindow {
+    /// The spells the caster has cast this turn.
+    #[default]
+    ThisTurn,
+    /// The spells the caster has cast this game.
+    ThisGame,
+}
+
+impl SpellHistoryWindow {
+    /// Serde skip helper: the per-turn window is the default.
+    pub fn is_this_turn(&self) -> bool {
+        matches!(self, SpellHistoryWindow::ThisTurn)
+    }
+}
+
 /// Time span of a completed-cycling history read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CyclingHistoryWindow {
@@ -14649,6 +14690,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -27436,6 +27478,12 @@ pub enum Effect {
         /// baked in at creation rather than evaluated through the layer system.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         additional_modifications: Vec<ContinuousModification>,
+        /// CR 303.4f + CR 701.3a: "create a token that's a copy of that permanent
+        /// attached to that creature" — the host each copy enters attached to
+        /// (Arna Kennerüd, Skycaptain). Mirrors `Effect::Token.attach_to`.
+        /// `None` = the instruction names no host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attach_to: Option<TargetFilter>,
     },
     /// CR 707.2 + CR 111.1 + CR 701.9b (analogous): Create a token that's a copy
     /// of a creature card chosen from a format-defined pool whose mana value
@@ -32958,6 +33006,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -33230,6 +33279,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
+        | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
         | FilterProp::SameName
@@ -46780,6 +46830,11 @@ pub enum TriggerConstraint {
         comparator: Comparator,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<TargetFilter>,
+        /// CR 603.2: the span the caster's spells are counted over. `ThisTurn`
+        /// (default) is "each turn"; `ThisGame` is "their first spell of the
+        /// game" (Chancellor of the Annex), read from the per-player game journal.
+        #[serde(default, skip_serializing_if = "SpellHistoryWindow::is_this_turn")]
+        window: SpellHistoryWindow,
     },
     /// "Whenever you draw your Nth card each turn" — the triggering draw event's
     /// per-turn ordinal satisfies `comparator` against `n`. `EQ` preserves exact
@@ -51299,6 +51354,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         }
     }
 
@@ -55203,6 +55259,7 @@ mod tests {
                         kind: AttachmentKind::Aura,
                         controller: None,
                         exclude_source: SourceExclusion::Include,
+                        supertype: None,
                     },
                 ])),
                 TargetFilter::Typed(TypedFilter::creature()),
@@ -55219,6 +55276,7 @@ mod tests {
                     kind: AttachmentKind::Aura,
                     controller: None,
                     exclude_source: SourceExclusion::Include,
+                    supertype: None,
                 }],
             })
         );

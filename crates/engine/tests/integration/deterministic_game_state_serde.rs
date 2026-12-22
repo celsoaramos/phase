@@ -1009,6 +1009,7 @@ fn expected_manifest() -> BTreeMap<String, OwnerSpec> {
         "BeginPhase",
         "ProduceMana",
         "EmptyManaPool",
+        "GameLoss",
         "Planeswalk",
         "Attach",
     ] {

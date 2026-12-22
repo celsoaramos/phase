@@ -9904,6 +9904,72 @@ fn non_spell_conditional_sentence_routes_to_effect_parser() {
     ));
 }
 
+/// CR 103.6 + CR 603.7b + CR 603.2: an opening-hand reveal whose delayed event
+/// is a game-wide spell ordinal ("when each opponent casts their first spell of
+/// the game") creates a `WheneverEvent` that lasts the game and is gated on the
+/// caster's first spell of the game.
+#[test]
+fn opening_hand_reveal_first_spell_of_the_game_is_a_game_long_delayed_trigger() {
+    let r = parse(
+        "You may reveal this card from your opening hand. If you do, when each opponent casts their first spell of the game, counter that spell unless that player pays {1}.",
+        "Chancellor of the Annex",
+        &[],
+        &["Creature"],
+        &["Phyrexian", "Angel"],
+    );
+    assert_eq!(r.abilities.len(), 1, "{:#?}", r.abilities);
+    let begin_game = &r.abilities[0];
+    assert_eq!(begin_game.kind, AbilityKind::BeginGame);
+    let delayed = begin_game.sub_ability.as_deref().expect("delayed trigger");
+    let Effect::CreateDelayedTrigger {
+        condition, effect, ..
+    } = &*delayed.effect
+    else {
+        panic!("expected CreateDelayedTrigger, got {:?}", delayed.effect);
+    };
+    let DelayedTriggerCondition::WheneverEvent { trigger, expiry } = condition else {
+        panic!("expected WheneverEvent, got {condition:?}");
+    };
+    assert_eq!(
+        *expiry,
+        crate::types::ability::WheneverEventExpiry::ThisGame
+    );
+    assert_eq!(trigger.mode, TriggerMode::SpellCast);
+    assert_eq!(
+        trigger.constraint,
+        Some(crate::types::ability::TriggerConstraint::NthSpellThisTurn {
+            n: 1,
+            comparator: crate::types::ability::Comparator::EQ,
+            filter: None,
+            window: crate::types::ability::SpellHistoryWindow::ThisGame,
+        })
+    );
+    assert!(
+        matches!(&*effect.effect, Effect::Counter { .. }),
+        "{:?}",
+        effect.effect
+    );
+    assert!(effect.unless_pay.is_some(), "{effect:?}");
+}
+
+/// A per-turn delayed event is not a game-long opening-hand trigger: the
+/// reveal grammar fails closed rather than inventing a duration.
+#[test]
+fn opening_hand_reveal_rejects_a_per_turn_spell_ordinal() {
+    let r = parse(
+        "You may reveal this card from your opening hand. If you do, when each opponent casts their first spell each turn, counter that spell unless that player pays {1}.",
+        "Hypothetical",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    assert!(
+        !r.abilities.iter().any(|a| a.kind == AbilityKind::BeginGame),
+        "{:#?}",
+        r.abilities
+    );
+}
+
 #[test]
 fn devourer_of_destiny_opening_hand_reveal_creates_first_upkeep_dig() {
     let r = parse(
@@ -37197,6 +37263,7 @@ fn render_net_reaches_every_nested_description_carrier() {
         count: QuantityExpr::Fixed { value: 1 },
         extra_keywords: vec![],
         additional_modifications: vec![granted("copy_token_of")],
+        attach_to: None,
     }));
     tags.push("copy_token_of");
 
@@ -37566,6 +37633,7 @@ fn guard_walk_reaches_every_continuous_modification_carrier() {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![marked()],
+                attach_to: None,
             },
         ),
         (
@@ -43554,7 +43622,7 @@ fn attachment_relative_clause_static_boundaries() {
                 FilterProp::HasAttachment {
                     kind: AttachmentKind::Aura,
                     controller: Some(ControllerRef::You),
-                    exclude_source: SourceExclusion::Include,
+                    exclude_source: SourceExclusion::Include, supertype: None,
                 },
                 FilterProp::Another,
             ],
@@ -43617,6 +43685,7 @@ fn attachment_relative_clause_qualified_body_preserves_predicate_remainder() {
                     kind: AttachmentKind::Aura,
                     controller: Some(ControllerRef::You),
                     exclude_source: SourceExclusion::Include,
+                    supertype: None,
                 }],
                 clause.len(),
             )),
@@ -43676,6 +43745,7 @@ fn attachment_relative_clause_kaima_preserves_both_controllers() {
             kind: AttachmentKind::Aura,
             controller: Some(ControllerRef::You),
             exclude_source: SourceExclusion::Include,
+            supertype: None,
         }],
         "Aura predicate"
     );

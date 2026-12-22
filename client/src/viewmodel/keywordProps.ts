@@ -342,7 +342,7 @@ const MANA_COST_KEYWORDS = new Set([
   "Prowl", "Megamorph", "Mayhem", "Miracle", "Dash",
   "Harmonize", "Foretell", "Mutate", "Disturb", "Overload",
   "Spectacle", "Surge", "Encore", "Outlast", "Scavenge", "Fortify",
-  "Plot", "Offspring", "LevelUp", "Sneak", "WebSlinging", "Squad",
+  "Plot", "Offspring", "LevelUp", "Sneak", "WebSlinging",
   "Transmute", "Transfigure", "Cleave",
   "MoreThanMeetsTheEye", "Specialize",
 ]);
@@ -359,6 +359,7 @@ const MANA_OR_NON_MANA_COST_KEYWORDS = new Set([
 /** Keywords whose payload is an AbilityCost. */
 const ABILITY_COST_KEYWORDS = new Set([
   "CumulativeUpkeep", "Escalate", "Recover", "Unearth", "Madness", "Warp", "Freerunning",
+  "Squad",
 ]);
 
 function formatManaOrNonManaCost(val: { type: string; data: unknown }): string | null {
@@ -681,6 +682,8 @@ function formatWard(val: unknown): string {
     return n > 1 ? `sacrifice ${n} permanents` : "sacrifice a permanent";
   }
   if (w.type === "Waterbend") return `waterbend ${formatKeywordManaCost(w.data as ManaCost)}`;
+  // CR 702.21a + CR 701.59a: "Ward—Collect evidence N" (Axebane Ferox).
+  if (w.type === "CollectEvidence") return `collect evidence ${w.data}`;
   // CR 702.21a: a compound ward cost is every sub-cost, all paid, so it shows
   // only when every leg can be shown; one blank leg would hide a mandatory cost.
   if (w.type === "Compound") {

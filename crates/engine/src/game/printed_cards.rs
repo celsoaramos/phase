@@ -2242,6 +2242,8 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
             if obj.zone == Zone::Battlefield && crate::game::room::is_room(obj) {
                 obj.install_room_door_text();
             }
+            // CR 207.5: the reapply restored the uncircled printed text.
+            obj.apply_circled_colors();
             if let Some(prohibition) = cast_prohibition {
                 if !obj
                     .static_definitions

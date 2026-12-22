@@ -490,6 +490,10 @@ pub(crate) fn bind_named_choice(
         state.last_named_choice = answer;
         return updated_context;
     }
+    let circled_source = exact_object_source
+        .as_ref()
+        .and_then(|source| source.context.as_ref())
+        .map(|context| context.identity.reference.object_id);
     if let Some(source) = exact_object_source {
         // CR 608.2d: A multi-keyword choice (`ChoiceType::Keyword { count > 1 }`,
         // e.g. Greymond's "choose two abilities from among ...") arrives as one
@@ -548,6 +552,13 @@ pub(crate) fn bind_named_choice(
                     crate::game::layers::mark_layers_full(state);
                 }
             }
+        }
+    }
+
+    // CR 207.5: the circled colors complete the source's own mana ability.
+    if matches!(choice_type, ChoiceType::TwoColors) {
+        if let Some(object) = circled_source.and_then(|id| state.objects.get_mut(&id)) {
+            object.apply_circled_colors();
         }
     }
 

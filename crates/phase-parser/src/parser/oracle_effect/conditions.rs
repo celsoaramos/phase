@@ -11837,6 +11837,7 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
                     kind: crate::types::ability::AttachmentKind::Equipment,
                     controller: None,
                     exclude_source: crate::types::ability::SourceExclusion::Include,
+                    supertype: None,
                 }],
                 ..Default::default()
             }),
@@ -13897,7 +13898,8 @@ fn parse_past_noun_quality(input: &str) -> OracleResult<'_, TypedFilter> {
     .parse(input)
 }
 
-fn parse_supertype_word(input: &str) -> nom::IResult<&str, Supertype, OracleError<'_>> {
+/// CR 205.4a: one supertype word ("legendary", "basic", "snow").
+pub(crate) fn parse_supertype_word(input: &str) -> nom::IResult<&str, Supertype, OracleError<'_>> {
     alt((
         value(
             Supertype::Legendary,

@@ -244,6 +244,11 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- "As you create your deck, circle two of the colors below." (CR 207.5) ---
+    if is_circled_colors_instruction(&norm_lower) {
+        return parse_as_enters_choose("as ~ enters, choose two colors", &text);
+    }
+
     // --- "As ~ enters, pay any amount of life" → Moved replacement whose
     //     execute is the life payment (Phyrexian Processor class). CR 614.1c +
     //     CR 614.12a: the payment is made before the permanent enters; the
@@ -2844,6 +2849,19 @@ fn front_opponent_choice_for_nontargeted_look(reveal: &Effect) -> Option<(Effect
         selection: crate::types::ability::TargetSelectionMode::Chosen,
     };
     Some((choose_opponent, rewritten_reveal))
+}
+
+/// CR 207.5: "As you create your deck, circle two of the colors below." The
+/// circled symbols become part of the card's rules text. The engine has no
+/// deck-construction choice, so the two colors are asked for once, as the
+/// permanent enters, and kept as its circled colors.
+pub(crate) fn is_circled_colors_instruction(lower: &str) -> bool {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("as you create your deck, circle two of the colors below"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .is_ok()
 }
 
 /// Parse "As ~ enters, choose a [type]" into a Moved replacement with persisted Choose.
@@ -8035,6 +8053,7 @@ fn parse_cast_enters_with_prefix(norm_lower: &str) -> Option<CastEntersWithShape
             n,
             comparator: Comparator::EQ,
             filter: Some(TargetFilter::Typed(counted_filter)),
+            window: crate::types::ability::SpellHistoryWindow::ThisTurn,
         })
     });
     let (after_that_text, prelude) =
@@ -11553,9 +11572,8 @@ fn parse_oneshot_source_anaphor(input: &str) -> OracleResult<'_, &str> {
 ///
 /// The subject of the "would deal" clause is a DECLARED TARGET ("target
 /// creature", "another target creature", "other target creature") or the
-/// non-trigger anaphor "that creature". Inside a trigger body (Ria Ivor) a
-/// proven declared-target prevention fails closed to `Effect::unimplemented`
-/// (see decline outcome 3). The prevention is source-scoped: the
+/// non-trigger anaphor "that creature". The declared-target form is admitted
+/// inside a trigger body too (Ria Ivor). The prevention is source-scoped: the
 /// chosen creature is captured as the damage source (CR 609.7a `ParentTargetSlot`
 /// sentinel, concretized to `SpecificObject` at resolution) with a typed
 /// CR 609.7b recheck leaf (`Typed(creature)`; CR 115.1: the target slot is
@@ -11579,10 +11597,6 @@ fn parse_oneshot_source_anaphor(input: &str) -> OracleResult<'_, &str> {
 ///    but the scope/recipient tail does not parse or names an unsupported
 ///    recipient: returns `Some(Effect::unimplemented(..))`, an honest gap that
 ///    never falls through to the generic branch's unscoped, source-less shield.
-/// 3. Trigger body, subject and result proven — returns
-///    `Some(Effect::unimplemented(..))`: the combat-damage pipeline cannot yet
-///    keep a one-shot shield bound to a whole redirected/split combat damage
-///    instance or pause for its replacement-ordering choice.
 #[cfg(test)]
 fn parse_oneshot_target_source_prevent(norm_lower: &str, ctx: &ParseContext) -> Option<Effect> {
     parse_oneshot_target_source_prevent_with_subject(norm_lower, ctx).map(|(effect, _)| effect)
@@ -11676,16 +11690,6 @@ fn parse_oneshot_target_source_prevent_with_subject(
     let (tail, result_clause) = split_would_deal_clause(post_would);
     if !is_complete_oneshot_prevention_result(result_clause) {
         return None;
-    }
-
-    // Trigger-body declared-target source prevention (Ria Ivor, Bane of
-    // Bladehold) stays an honest gap: the combat-damage pipeline does not yet
-    // preserve a replacement-ordering choice or treat a redirected/split combat
-    // damage instance as one instance for a one-shot shield, so a lowered shield
-    // could prevent only part of the instance or none of it. Fail closed rather
-    // than fall through to the generic branch's unscoped, source-less shield.
-    if ctx.in_trigger {
-        return Some((Effect::unimplemented("prevent", norm_lower), None));
     }
 
     // CR 511.2: "this turn" → UntilEndOfTurn (expires at cleanup, CR 514.2);
@@ -15497,6 +15501,7 @@ fn copy_token_of(target: TargetFilter) -> Effect {
         },
         extra_keywords: vec![],
         additional_modifications: vec![],
+        attach_to: None,
     }
 }
 
@@ -19172,6 +19177,13 @@ fn parse_event_substitution_replacement(
         );
     }
 
+    // CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]"
+    // (Exquisite Archangel, The Golden Throne) — the loss is replaced by the
+    // effect after "instead".
+    if let Some(def) = parse_you_would_lose_the_game_instead(norm_lower, original_text) {
+        return Some(def);
+    }
+
     // "would lose the game" — Platinum Angel, Lich's Mastery
     if nom_primitives::scan_contains(norm_lower, "would lose the game") {
         return Some(
@@ -19189,6 +19201,48 @@ fn parse_event_substitution_replacement(
     }
 
     None
+}
+
+/// CR 104.3 + CR 614.1a: "If you would lose the game, instead [effect]." The
+/// loss of the source's controller is replaced by the effect chain after
+/// "instead" (Exquisite Archangel: "instead exile this creature and your life
+/// total becomes equal to your starting life total"; The Golden Throne:
+/// "instead exile The Golden Throne and your life total becomes 1"). A leading
+/// ability word ("Arcane Life-support — ") is skipped by the word-boundary
+/// scan. Forms with a duration ("The next time you would lose the game this
+/// turn") don't match: the clause must open with "if".
+#[inline(never)]
+fn parse_you_would_lose_the_game_instead(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, (), rest) = nom_primitives::scan_at_word_boundaries_with_offset(norm_lower, |i| {
+        let (i, _) =
+            tag::<_, _, OracleError<'_>>("if you would lose the game, instead ").parse(i)?;
+        Ok((i, ()))
+    })?;
+    // Pull the effect from the original line (same normalization, original
+    // case) so card-name casing survives into the effect parser.
+    let body = original_text
+        .get(original_text.len().checked_sub(rest.len())?..)?
+        .trim()
+        .trim_end_matches('.');
+    if body.is_empty() {
+        return None;
+    }
+    let execute = super::oracle_effect::parse_effect_chain(body, AbilityKind::Spell);
+    // CR 614.6: the loss is replaced only by the whole effect. A body the
+    // parser can't read in full (Lich's Mirror's shuffle-everything chain)
+    // stays an executeless stub, which the engine never applies and coverage
+    // reports, instead of a replacement that stops the loss and does nothing.
+    if super::oracle::has_unimplemented(&execute) {
+        return None;
+    }
+    let mut def = ReplacementDefinition::new(ReplacementEvent::GameLoss)
+        .execute(execute)
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    Some(def)
 }
 
 /// CR 614.1a: Land Equilibrium — "If an opponent who controls at least as many
@@ -34257,6 +34311,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 filter: Some(TargetFilter::Typed(
                     TypedFilter::creature().subtype("Human".into())
                 )),
+                window: Default::default(),
             })
         );
         let replacement = cast_enters_install(trigger.execute.as_deref().expect("cast effect"));
@@ -34324,6 +34379,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                         n: actual,
                         comparator: Comparator::EQ,
                         filter: Some(TargetFilter::Typed(filter)),
+                        ..
                     }) = trigger.constraint.as_ref()
                     else {
                         panic!("expected ordinal constraint: {trigger:?}");
@@ -41642,14 +41698,10 @@ mod snapshot_tests {
     /// TRIGGER body ("At the beginning of combat on your turn, the next time
     /// target creature would deal combat damage to one or more players this
     /// combat, prevent that damage. If damage is prevented this way, create ...").
-    /// The sentence stays an honest `Unimplemented` gap: the combat-damage
-    /// pipeline cannot yet keep a one-shot shield bound to a whole
-    /// redirected/split combat damage instance or pause for its
-    /// replacement-ordering choice, so lowering the shield would be wrong for
-    /// part of the class. It must never fall through to the generic branch's
-    /// source-less `PreventDamage`.
+    /// CR 609.7a + CR 615.8: it lowers to the source-scoped one-shot shield,
+    /// never to the generic branch's source-less `PreventDamage`.
     #[test]
-    fn ria_ivor_trigger_body_target_source_prevention_stays_a_gap() {
+    fn ria_ivor_trigger_body_lowers_the_target_source_prevention() {
         use crate::types::triggers::TriggerMode;
 
         let parsed = parse_oracle_text(
@@ -41666,22 +41718,30 @@ mod snapshot_tests {
             .expect("reach guard: the beginning-of-combat trigger must exist");
         let body = trigger.execute.as_deref().expect("trigger body");
         assert!(
-            matches!(&*body.effect, Effect::Unimplemented { .. }),
-            "the trigger-body prevention must stay an honest Unimplemented gap, got {:?}",
+            matches!(
+                &*body.effect,
+                Effect::PreventDamage {
+                    amount: PreventionAmount::NextInstance,
+                    damage_source_filter: Some(TargetFilter::And { .. }),
+                    prevention_duration: Some(Duration::UntilEndOfCombat),
+                    ..
+                }
+            ),
+            "the trigger-body prevention is a source-scoped one-shot shield, got {:?}",
             body.effect
         );
     }
 
     /// CR 608.2c: inside a trigger body the "that creature" anaphor DECLINES
     /// (`None`, subject mismatch — Impulsive Maneuvers falls through to the
-    /// generic branch), while a proven declared "target creature" subject FAILS
-    /// CLOSED to `Unimplemented` (Ria Ivor's shield is not yet supported). The
+    /// generic branch), while a proven declared "target creature" subject
+    /// lowers to the source-scoped shield (Ria Ivor). The
     /// same "that creature" text outside a trigger lowers as the anaphor (reach
     /// guard). The `None` row discriminates the `!ctx.in_trigger` gate on
     /// `cond`: without it the trigger-body anaphor would lower as a
     /// target-source capture instead of declining.
     #[test]
-    fn trigger_context_declines_anaphor_and_fails_closed_on_declared_target() {
+    fn trigger_context_declines_anaphor_and_lowers_declared_target() {
         let source_scoped = Some(TargetFilter::And {
             filters: vec![
                 TargetFilter::ParentTargetSlot { index: 0 },
@@ -41698,8 +41758,12 @@ mod snapshot_tests {
             &trigger_ctx,
         );
         assert!(
-            matches!(&declared, Some(Effect::Unimplemented { .. })),
-            "a declared target subject inside a trigger body must fail closed, got {declared:?}"
+            matches!(
+                &declared,
+                Some(Effect::PreventDamage { damage_source_filter, .. })
+                    if *damage_source_filter == source_scoped
+            ),
+            "a declared target subject inside a trigger body is the damage source, got {declared:?}"
         );
 
         const IMPULSIVE: &str =

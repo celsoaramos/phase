@@ -475,10 +475,11 @@ describe("keyword detail over the engine's keyword payload golden", () => {
   const manaBearing = samples.filter((kw) => manaCostsIn(payloadOf(kw)).length > 0);
 
   it("reaches every mana-cost-bearing Keyword variant", () => {
-    // 35 bare ManaCost + 10 Mana/NonMana wrappers + 9 structs with a cost field
+    // 34 bare ManaCost + 10 Mana/NonMana wrappers + 9 structs with a cost field
     // + Disguise + Ward + 6 AbilityCost keywords with a mana leg (the
-    // Freerunning sample is Escape Detection's mana-free bounce cost).
-    expect(new Set(manaBearing.map(keyOf)).size).toBe(62);
+    // Freerunning and Squad samples are Escape Detection's and Ruthless
+    // Radrat's mana-free costs).
+    expect(new Set(manaBearing.map(keyOf)).size).toBe(61);
   });
 
   it("renders every sample's mana cost in its detail", () => {

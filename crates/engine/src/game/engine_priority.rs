@@ -719,6 +719,14 @@ fn run_post_action_pipeline_core(
             // `ProliferateChoice`, the resolution `PayCost`); the frame stack
             // answers structurally for all of them.
             || triggers::resolution_frame_is_live_off_priority(state)
+            // CR 603.3b + CR 603.3d: the resolution this action ran put a
+            // reflexive triggered ability on the stack and its target, mode or
+            // division is still being chosen. The other abilities that triggered
+            // meanwhile wait for that construction to end; dispatched now, one
+            // that needs a target would take over the pending-trigger cursors
+            // while the player is still asked about the reflexive (Earthbender
+            // Ascension's counter with All Will Be One).
+            || triggers::is_pending_trigger_construction_active(state)
             || state.waiting_for.is_mana_ability_continuation()
             || state.pending_replacement.is_some()
             || state.pending_resolution_completion.is_some()

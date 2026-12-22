@@ -251,8 +251,10 @@ fn skull_raid_draws_nothing_when_two_cards_were_discarded() {
 }
 
 // ---------------------------------------------------------------------------
-// "If you would lose the game, instead …" (CR 104.3 + CR 614.1a) — the
-// replacement is a stub in the engine, so coverage must report it.
+// "If you would lose the game, instead …" (CR 104.3 + CR 614.1a) — when the
+// parser can't read the whole "instead" body (Lich's Mirror's shuffle chain),
+// the replacement stays an executeless stub the engine never applies, so
+// coverage must report it.
 // ---------------------------------------------------------------------------
 
 #[test]

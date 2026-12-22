@@ -175,6 +175,7 @@ pub fn try_parse_token(_lower: &str, text: &str, ctx: &mut ParseContext) -> Opti
             count,
             extra_keywords,
             additional_modifications,
+            attach_to: None,
         });
     }
 
@@ -772,6 +773,22 @@ fn first_token_attachment_connector(lower: &str) -> Option<&'static str> {
     })
 }
 
+/// CR 303.4 + CR 701.3a: split a create-token instruction into the token it
+/// describes and the host it is created attached to.
+pub(super) fn split_token_attachment<'a>(
+    text: &'a str,
+    lower: &str,
+    ctx: &ParseContext,
+) -> (&'a str, Option<TargetFilter>) {
+    let Some((before, after)) = first_token_attachment_connector(lower)
+        .and_then(|connector| TextPair::new(text, lower).split_around(connector))
+    else {
+        return (text, None);
+    };
+    let (target, _) = parse_target_with_ctx(after.original, &mut ctx.clone_player_antecedents());
+    (&text[..before.original.len()], Some(target))
+}
+
 pub(super) fn parse_token_creation_member(
     original: &str,
     lower: &str,
@@ -837,14 +854,7 @@ fn parse_token_description_with_context(
     // the same `attach_to` field; only the printed surface differs. Keying on the
     // state form alone dropped the attachment entirely for the action form, and
     // CR 303.4i then says a hostless Aura token is not created at all (#7302).
-    let tp = TextPair::new(text, &lower);
-    let (text, attach_to) = first_token_attachment_connector(&lower)
-        .and_then(|connector| tp.split_around(connector))
-        .map_or((text, None), |(before, after)| {
-            let (target, _) =
-                parse_target_with_ctx(after.original, &mut ctx.clone_player_antecedents());
-            (before.original, Some(target))
-        });
+    let (text, attach_to) = split_token_attachment(text, &lower, ctx);
 
     let (text, rider_count) = split_token_for_each_rider(text);
     // CR 111.1 + CR 107.3c: the token count is the shared count position; its

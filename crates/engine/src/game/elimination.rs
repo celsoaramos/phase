@@ -345,6 +345,43 @@ pub fn eliminate_player(
     eliminate_players_simultaneously(state, &[player], reason, events);
 }
 
+/// Whether proposing a batch of losses settled or opened a CR 616.1 choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GameLossProposal {
+    Settled,
+    AwaitingChoice,
+}
+
+/// CR 104.3 + CR 614.1a + CR 614.6: propose each pending loss to the
+/// replacement pipeline before anyone is removed. A player whose loss an "If
+/// you would lose the game, instead …" replacement (Exquisite Archangel, The
+/// Golden Throne) replaces doesn't lose: they leave `losses`, and the
+/// replacement's effect has happened. CR 616.1: with two or more applicable
+/// replacements the losing player chooses one; the prompt is opened and the
+/// caller stops, and the next state-based action check proposes whatever loss
+/// is still pending.
+pub(crate) fn replace_game_losses(
+    state: &mut GameState,
+    losses: &mut BTreeMap<PlayerId, BTreeSet<LossReason>>,
+    events: &mut Vec<GameEvent>,
+) -> GameLossProposal {
+    let players: Vec<PlayerId> = losses.keys().copied().collect();
+    for player in players {
+        match super::replacement::replace_event(state, ProposedEvent::game_loss(player), events) {
+            super::replacement::ReplacementResult::Prevented => {
+                losses.remove(&player);
+            }
+            super::replacement::ReplacementResult::Execute(_) => {}
+            super::replacement::ReplacementResult::NeedsChoice(chooser) => {
+                state.waiting_for =
+                    super::replacement::replacement_choice_waiting_for(chooser, state);
+                return GameLossProposal::AwaitingChoice;
+            }
+        }
+    }
+    GameLossProposal::Settled
+}
+
 /// CR 104.3e + CR 104.4a + CR 614.6: players lose the game to an effect ("you lose the game").
 /// Inside a two-phase damage batch's simultaneous event (its damage and substitution actions:
 /// Nefarious Lich's "If you can't, you lose the game") the loss is recorded and settles with the
