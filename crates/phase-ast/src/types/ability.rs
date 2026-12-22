@@ -13933,6 +13933,11 @@ pub enum PlayerScope {
     /// CR 109.4 + CR 113.6 + CR 115.1: The first player target of the
     /// resolving ability (read from `ability.targets`).
     Target,
+    /// CR 115.1 + CR 608.2c: Every player target of the resolving ability,
+    /// aggregated by `aggregate` — the plural anaphor "those players" after a
+    /// multi-player target ("Two target players exchange life totals … the
+    /// difference between those players' life totals": `Max` minus `Min`).
+    TargetPlayers { aggregate: AggregateFunction },
     /// CR 102.2 + CR 102.3: All opponents of the controller, aggregated by
     /// `aggregate`. Existing `OpponentLifeTotal` / `OpponentHandSize`
     /// semantics correspond to `aggregate = Max`.
@@ -14882,6 +14887,7 @@ fn controller_ref_is_selected_dependent(reference: &ControllerRef, direct_member
 fn player_scope_is_selected_dependent(scope: &PlayerScope) -> bool {
     match scope {
         PlayerScope::Target
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::RecipientController
         | PlayerScope::ParentObjectTarget { .. } => true,
         PlayerScope::Controller
@@ -19894,6 +19900,7 @@ impl StaticMode {
             | PlayerScope::Target
             | PlayerScope::Opponent { .. }
             | PlayerScope::AllPlayers { .. }
+            | PlayerScope::TargetPlayers { .. }
             | PlayerScope::ParentObjectTarget { .. }
             | PlayerScope::SourceChosenPlayer
             | PlayerScope::AnyTurn
@@ -32855,6 +32862,7 @@ fn player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         PlayerScope::Controller
         | PlayerScope::ScopedPlayer
         | PlayerScope::Target
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::Opponent { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
@@ -32869,6 +32877,7 @@ fn single_player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         PlayerScope::RecipientController => RecipientRead::Characteristics,
         // resolve_single_player_scope does not descend into aggregate exclusions.
         PlayerScope::AllPlayers { .. }
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::Opponent { .. }
         | PlayerScope::Controller
         | PlayerScope::ScopedPlayer

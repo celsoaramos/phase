@@ -276,3 +276,50 @@ fn skybreen_forbids_spells_sharing_a_type_with_a_library_top() {
 fn skybreen_with_land_tops_lets_both_spells_through() {
     assert_eq!(skybreen_casts(false), (true, true));
 }
+
+// ---------------------------------------------------------------------------
+// Aggregate over the target players (CR 115.1): Profane Transfusion
+// ---------------------------------------------------------------------------
+
+const PROFANE_TRANSFUSION: &str = "Two target players exchange life totals. You create an X/X colorless Horror artifact creature token, where X is the difference between those players' life totals.";
+
+/// P0 casts Profane Transfusion targeting P0 (at `p0_life`) and P1 (at
+/// `p1_life`). Returns both life totals afterwards and the power and
+/// toughness of each Horror token P0 controls.
+fn transfusion(p0_life: i32, p1_life: i32) -> (i32, i32, Vec<(i32, i32)>) {
+    use engine::types::zones::Zone;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Top A", "Top B"]);
+    scenario.with_library_top(P1, &["Other A", "Other B"]);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Profane Transfusion", false, PROFANE_TRANSFUSION)
+        .id();
+    let mut state = scenario.build().state().clone();
+    state.players[0].life = p0_life;
+    state.players[1].life = p1_life;
+    let mut runner = GameRunner::from_state(state);
+    let _ = runner.cast(spell).target_players(&[P0, P1]).try_resolve();
+    let state = runner.state();
+    let horrors = state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|obj| obj.zone == Zone::Battlefield && obj.name.contains("Horror"))
+        .map(|obj| (obj.power.unwrap_or(0), obj.toughness.unwrap_or(0)))
+        .collect();
+    (state.players[0].life, state.players[1].life, horrors)
+}
+
+/// CR 119.1 + CR 115.1: 20 and 7 swap, and the Horror is 13/13 — the spread
+/// between the two target players' life totals.
+#[test]
+fn profane_transfusion_horror_is_the_life_total_spread() {
+    assert_eq!(transfusion(20, 7), (7, 20, vec![(13, 13)]));
+}
+
+/// Control: closer life totals make a smaller Horror (12 and 9 → 3/3).
+#[test]
+fn profane_transfusion_with_close_life_totals_makes_a_small_horror() {
+    assert_eq!(transfusion(12, 9), (9, 12, vec![(3, 3)]));
+}

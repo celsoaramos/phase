@@ -7424,6 +7424,7 @@ fn scan_player_scope(x: &PlayerScope) -> Axes<'_> {
         PlayerScope::Controller => Axes::NONE,
         PlayerScope::ScopedPlayer => Axes::THAT_PLAYER,
         PlayerScope::Target => Axes::NONE,
+        PlayerScope::TargetPlayers { .. } => Axes::NONE,
         PlayerScope::Opponent { aggregate: _ } => Axes::NONE,
         PlayerScope::AllPlayers { exclude, .. } => {
             let mut acc = Axes::NONE;

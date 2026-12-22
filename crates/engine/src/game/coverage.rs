@@ -1707,6 +1707,9 @@ fn fmt_player_scope(scope: &PlayerScope) -> String {
         PlayerScope::Controller => "you".to_string(),
         PlayerScope::ScopedPlayer => "scoped player".to_string(),
         PlayerScope::Target => "target player".to_string(),
+        PlayerScope::TargetPlayers { aggregate } => {
+            format!("{} of target players", fmt_aggregate_function(*aggregate))
+        }
         PlayerScope::RecipientController => "recipient's controller".to_string(),
         PlayerScope::DefendingPlayer {
             reading: AttackRelationReading::Current,
@@ -1752,6 +1755,7 @@ fn fmt_player_is_poisoned(player: &PlayerScope) -> String {
             "that player is poisoned".into()
         }
         PlayerScope::Target
+        | PlayerScope::TargetPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn

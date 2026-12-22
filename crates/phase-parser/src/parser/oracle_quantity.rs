@@ -1126,6 +1126,11 @@ pub(crate) fn parse_cda_quantity_with_context(
     if let Ok((_, expr)) = all_consuming(nom_quantity::parse_recipient_pt_difference).parse(text) {
         return Some(expr);
     }
+    if let Ok((_, expr)) =
+        all_consuming(nom_quantity::parse_target_players_life_difference).parse(text)
+    {
+        return Some(expr);
+    }
 
     // CR 208.1 / CR 107.1: General "the difference between A and B" over any
     // two independently parsed quantity expressions. The unsigned `.abs()`
