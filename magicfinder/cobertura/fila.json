@@ -306,10 +306,10 @@
   },
   {
    "carta": "Grothama, All-Devouring",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 10,
-   "motivo": "Quantidade 'damage dealt to ~ this turn by sources they controlled' por jogador não existe; falta histórico de dano por controlador da fonte.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"each player draws cards equal to the amount of damage dealt to Grothama this turn by sources they controlled\" soma, para cada jogador, o dano deste turno das fontes que ele controlava quando o dano foi causado (CR 120.1 + CR 608.2h) (teste: a criatura de P1 luta com Grothama e uma mágica de P0 causa 2; ao exilar Grothama, P0 compra 2 e P1 compra 4; sem dano, ninguém compra).",
+   "branch": "card/mf-cobertura-20261222-cel26"
   },
   {
    "carta": "Divergent Transformations",
@@ -4284,9 +4284,10 @@
   },
   {
    "carta": "Aegar, the Freezing Flame",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 522,
-   "motivo": "o \"if a Giant, Wizard, or spell you controlled dealt damage to it this turn\" só é lido em gatilho de morte, e \"spell\" vira qualquer carta sua (largo demais); falta ligar ao gatilho de dano excessivo e ler \"spell\" como mágica"
+   "motivo": "\"if a Giant, Wizard, or spell you controlled dealt damage to it this turn\" vira condição do gatilho de dano excedente, conferida no objeto que recebeu o dano (CR 603.4 + CR 120.10), e \"spell\" é uma fonte na pilha (CR 608.2i + CR 112.1) (teste: sua mágica causa dano excedente a uma criatura do oponente e você compra; o dano da habilidade de um artefato não compra).",
+   "branch": "card/mf-cobertura-20261222-cel26"
   },
   {
    "carta": "Fatespinner",
@@ -5447,9 +5448,10 @@
   },
   {
    "carta": "Hans Eriksson",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 310,
-   "motivo": "\"When you put a creature card onto the battlefield this way, it fights ~\": o produtor é condicional (só põe no campo se for criatura); o parser recusa de propósito o reflexo sobre produtor que nem sempre move"
+   "motivo": "\"When you put a creature card onto the battlefield this way, it fights ~\" depois de \"If it's a creature card, put it onto the battlefield tapped and attacking … Otherwise, put that card into your hand\" segue os dois ramos do \"Otherwise\" (CR 608.2c), o \"it\" é o card revelado que entrou (CR 400.7j) e a luta resolve (CR 701.14a) (teste: um 2/3 revelado entra atacando e troca dano com Hans 1/4; um terreno revelado vai para a mão e ninguém luta).",
+   "branch": "card/mf-cobertura-20261222-cel26"
   },
   {
    "carta": "Officious Interrogation",
@@ -6235,9 +6237,10 @@
   },
   {
    "carta": "Discerning Taste",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 126,
-   "motivo": "\"creature cards put into your graveyard this way\": o Dig não publica o conjunto das cartas mandadas ao cemitério (as causas carimbadas são exilar/descartar/sacrificar/moer)."
+   "motivo": "\"the greatest power among creature cards put into your graveyard this way\" lê só a pilha que foi para o cemitério, filtrada por criatura (CR 701.20e + CR 608.2c), e não a carta guardada na mão (teste: guardar a 2/2 manda a 5/5 ao cemitério e P0 ganha 5; guardar a 5/5 deixa só a 2/2 no cemitério e P0 ganha 2).",
+   "branch": "card/mf-cobertura-20261222-cel26"
   },
   {
    "carta": "Worldfire",
@@ -6430,9 +6433,10 @@
   },
   {
    "carta": "Lucy MacLean, Positively Armed",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 4,
-   "motivo": "\"draw a card if an opponent created a token this way\" não tem condição (alvo é oponente + a cópia foi criada) e \"target player other than its controller\" sai como qualquer jogador."
+   "motivo": "\"target player other than its controller\" exclui do alvo o controlador da ficha que entrou (CR 115.1 + CR 109.4), \"if an opponent created a token this way\" conta as fichas que a cópia criou e cujo dono é um oponente (CR 111.2 + CR 608.2c), e recusar a cópia esvazia o registro das fichas criadas, de modo que a compra não lê uma ficha de outra resolução (teste: a ficha de P0 entra, P1 cria a cópia e P0 compra; com Lucy em P1, a ficha de P0 é copiada para P1 sem compra e só uma vez por turno; recusar não cria nada nem compra).",
+   "branch": "card/mf-cobertura-20261222-cel26"
   },
   {
    "carta": "Jeska, Thrice Reborn",
@@ -7003,9 +7007,10 @@
   },
   {
    "carta": "Jin Sakai, Ghost of Tsushima",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 4,
-   "motivo": "\"if no other creatures are attacking that player\": falta condição de atacantes relativa à criatura do gatilho (não à fonte) e ao jogador atacado por ela"
+   "motivo": "\"if no other creatures are attacking that player\" vira condição de que nenhuma outra criatura ataca o mesmo jogador (CR 506.6 + CR 603.4), e o modo escolhido vale para a criatura que atacou sozinha (teste: a criatura que ataca P1 sozinha ganha golpe duplo; com duas criaturas atacando P1 nada acontece).",
+   "branch": "card/mf-cobertura-20261222-cel26"
   },
   {
    "carta": "The Ghoul, Gunslinger",
@@ -7666,8 +7671,9 @@
   },
   {
    "carta": "Kambal, Profiteering Mayor",
-   "estado": "bloqueada",
-   "motivo": "'for each of them, create a tapped token that's a copy of it' num gatilho em lote ('one or more tokens … enter'): o motor não tem alvo 'cada membro do lote do gatilho' (TriggeringSource lê um só evento) e só uma ficha seria copiada; precisa de filtro/iteração sobre os membros do lote"
+   "estado": "corrigida",
+   "motivo": "\"for each of them, create a tapped token that's a copy of it\" num gatilho em lote de fichas do oponente cria uma cópia virada de cada ficha do lote, e as cópias disparam a drenagem uma vez (CR 603.2c + CR 707.2) (teste: duas fichas do oponente viram duas cópias viradas e uma drenagem; um segundo lote no mesmo turno não é copiado).",
+   "branch": "card/mf-cobertura-20261222-cel26"
   },
   {
    "carta": "Titan's Presence",
