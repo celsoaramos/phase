@@ -35699,11 +35699,21 @@ fn replace_fight_subject_with_parent_if_anaphoric_subject(
         return false;
     }
 
-    if let Effect::Fight { subject, .. } = effect {
-        *subject = TargetFilter::ParentTarget;
-        true
-    } else {
-        false
+    match effect {
+        // CR 701.14a: "it fights ~" (Hans Eriksson) — fighting is symmetric
+        // (each creature deals damage equal to its power to the other), so the
+        // anaphor takes the fought-creature slot and the source fights it, the
+        // shape "~ fights that creature" already has.
+        Effect::Fight { subject, target } if matches!(target, TargetFilter::SelfRef) => {
+            *subject = TargetFilter::SelfRef;
+            *target = TargetFilter::ParentTarget;
+            true
+        }
+        Effect::Fight { subject, .. } => {
+            *subject = TargetFilter::ParentTarget;
+            true
+        }
+        _ => false,
     }
 }
 

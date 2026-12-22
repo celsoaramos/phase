@@ -6286,6 +6286,27 @@ fn zone_changed_this_way_referent(
         .map(ObjectIncarnationRef::from_object)
 }
 
+/// CR 400.7j + CR 603.12: "Put that card onto the battlefield … When you put a
+/// creature card onto the battlefield this way, it fights ~" (Hans Eriksson) —
+/// the parent named the card where it was, but the instruction moved it to a
+/// public zone, and "it" is the object it became there. The parent's
+/// occurrence of the one object the "this way" gate names is re-pinned to that
+/// object's current incarnation; every other occurrence keeps its own pin.
+fn follow_zone_changed_referent(state: &GameState, reflexive: &mut ResolvedAbility) {
+    let Some(moved) = zone_changed_this_way_referent(state, reflexive) else {
+        return;
+    };
+    let occurrences = reflexive
+        .target_occurrences()
+        .into_iter()
+        .map(|(target, pin)| match target {
+            TargetRef::Object(id) if id == moved.object_id => (target, Some(moved)),
+            _ => (target, pin),
+        })
+        .collect();
+    reflexive.replace_target_occurrences(occurrences);
+}
+
 fn try_materialize_reflexive_trigger_step(
     state: &mut GameState,
     reflexive: &ResolvedAbility,
@@ -6455,6 +6476,7 @@ fn try_materialize_reflexive_trigger_inner(
             && should_propagate_parent_targets(parent, &owned)
         {
             owned.mirror_targets_from(parent);
+            follow_zone_changed_referent(state, &mut owned);
             propagated_parent_targets = true;
         }
         apply_parent_chain_context(&mut owned, parent, effect_context_object, state);

@@ -17,8 +17,10 @@ use nom::Parser;
 use super::super::oracle_nom::condition::{ThisWayHead, ThisWayOccurrence, ThisWayVerb};
 use super::super::oracle_nom::error::OracleError;
 use super::super::oracle_nom::primitives as nom_primitives;
-use super::{has_typed_target_widened, ClauseDisposition, ClauseIr};
-use crate::types::ability::{AbilityCondition, Effect, PlayerFilter, QuantityExpr, TargetFilter};
+use super::{has_typed_target_widened, ClauseDisposition, ClauseIr, OtherwiseKind};
+use crate::types::ability::{
+    AbilityCondition, AbilityDefinition, Effect, PlayerFilter, QuantityExpr, TargetFilter,
+};
 use crate::types::zones::Zone;
 
 /// CR 608.2c: whether `effect` is an instruction whose every resolution path
@@ -53,13 +55,10 @@ fn publishes_event(effect: &Effect, verb: ThisWayVerb) -> bool {
 /// names one object. A target handed over by an earlier instruction (an
 /// inherited parent target, "them", the cards exiled with this) carries no
 /// cardinality the parser can prove at this boundary, so it fails closed.
-fn producer_moves_at_most_one(producer: &ClauseIr) -> bool {
+fn producer_moves_at_most_one(producer: &ProducerPath<'_>) -> bool {
     let one = |count: &QuantityExpr| matches!(count, QuantityExpr::Fixed { value: 1 });
-    let single_instruction = producer.multi_target.is_none()
-        && producer.parsed.multi_target.is_none()
-        && producer.repeat_for.is_none();
-    single_instruction
-        && match &producer.parsed.effect {
+    producer.single_instruction
+        && match producer.effect {
             Effect::Discard { count, .. } | Effect::ExileTop { count, .. } => one(count),
             Effect::Sacrifice { count, .. } => count.count_expr().is_some_and(one),
             // `keep_count: None` keeps one card, except in the all-seen
@@ -73,7 +72,81 @@ fn producer_moves_at_most_one(producer: &ClauseIr) -> bool {
                 Some(kept) => *kept == 1,
                 None => *destination != Some(Zone::Library),
             },
-            Effect::ChangeZone { target, .. } => target_names_one_object(target),
+            Effect::ChangeZone { target, .. } => {
+                target_names_one_object(target) || producer.moves_the_one_revealed_card()
+            }
+            _ => false,
+        }
+}
+
+/// CR 608.2c: one resolution path's moving instruction — the instruction just
+/// before the head, or, when that is an "Otherwise" else-branch, each of the
+/// two branches (the reflexive follows whichever one ran).
+struct ProducerPath<'a> {
+    effect: &'a Effect,
+    player_scoped: bool,
+    /// Not a multi-target list or a repeated instruction, and (for an
+    /// else-branch) not a chain the head would follow the end of.
+    single_instruction: bool,
+    /// CR 701.20a + CR 608.2c: the instruction before this one revealed exactly
+    /// one card ("reveal the top card of your library"), so a bare "it" operand
+    /// (`ParentTarget`) is that card: the resolver hands the revealed card down
+    /// as the instruction's object, and the instruction passes it on to the
+    /// reflexive it creates.
+    after_one_revealed_card: bool,
+}
+
+impl<'a> ProducerPath<'a> {
+    fn of_clause(clause: &'a ClauseIr, after_one_revealed_card: bool) -> Self {
+        Self {
+            effect: &clause.parsed.effect,
+            player_scoped: clause.player_scope.is_some(),
+            single_instruction: clause.multi_target.is_none()
+                && clause.parsed.multi_target.is_none()
+                && clause.repeat_for.is_none(),
+            after_one_revealed_card,
+        }
+    }
+
+    fn of_else_branch(def: &'a AbilityDefinition, after_one_revealed_card: bool) -> Self {
+        Self {
+            effect: &def.effect,
+            player_scoped: def.player_scope.is_some(),
+            single_instruction: def.multi_target.is_none()
+                && def.repeat_for.is_none()
+                && def.sub_ability.is_none(),
+            after_one_revealed_card,
+        }
+    }
+
+    /// A zone change of the one revealed card, named by "it".
+    fn moves_the_one_revealed_card(&self) -> bool {
+        self.after_one_revealed_card
+            && matches!(
+                self.effect,
+                Effect::ChangeZone {
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+            )
+    }
+}
+
+/// CR 701.20a + CR 701.20e: whether `clause` reveals or looks at exactly one
+/// card of one library without moving it ("reveal the top card of your
+/// library"): a `RevealTop` of one, or the `Dig` of one with no destination the
+/// chain parser holds it as before lowering.
+fn reveals_one_card(clause: &ClauseIr) -> bool {
+    let one = |count: &QuantityExpr| matches!(count, QuantityExpr::Fixed { value: 1 });
+    clause.player_scope.is_none()
+        && clause.repeat_for.is_none()
+        && match &clause.parsed.effect {
+            Effect::RevealTop { count, .. } => *count == 1,
+            Effect::Dig {
+                count,
+                destination: None,
+                ..
+            } => one(count),
             _ => false,
         }
 }
@@ -212,10 +285,38 @@ pub(super) fn unsupported_zone_change_reflexive(
     let (Some(producer), Some(head)) = (producer, head) else {
         return Some("zone_change_reflexive_event_source");
     };
-    if producer.player_scope.is_some() || !publishes_event(&producer.parsed.effect, head.verb) {
+    // CR 608.2c: "If <cond>, <move>. Otherwise, <move>. When <zone change> this
+    // way, …" — the reflexive follows the branch that ran, so each branch is a
+    // producer: the gate reads that branch's ledger, and a branch whose move the
+    // head doesn't name (Hans Eriksson's "put that card into your hand") leaves
+    // the gate unmet.
+    let paths = match &producer.disposition {
+        ClauseDisposition::BranchOtherwise {
+            else_def,
+            kind: OtherwiseKind::Bound,
+        } => {
+            let Some(then_branch) = preceding.next() else {
+                return Some("zone_change_reflexive_event_source");
+            };
+            let revealed = preceding.next().is_some_and(reveals_one_card);
+            vec![
+                ProducerPath::of_clause(then_branch, revealed),
+                ProducerPath::of_else_branch(else_def, revealed),
+            ]
+        }
+        _ => {
+            let revealed = preceding.next().is_some_and(reveals_one_card);
+            vec![ProducerPath::of_clause(producer, revealed)]
+        }
+    };
+    if paths
+        .iter()
+        .any(|path| path.player_scoped || !publishes_event(path.effect, head.verb))
+    {
         return Some("zone_change_reflexive_event_source");
     }
-    if head.occurrence == ThisWayOccurrence::Single && !producer_moves_at_most_one(producer) {
+    if head.occurrence == ThisWayOccurrence::Single && !paths.iter().all(producer_moves_at_most_one)
+    {
         return Some("zone_change_reflexive_occurrence");
     }
     if body_player_scope.is_some() {
@@ -225,7 +326,11 @@ pub(super) fn unsupported_zone_change_reflexive(
         tag::<_, _, OracleError<'_>>("target ").parse(input)
     })
     .is_some();
-    let parent_announced_a_target = has_typed_target_widened(&producer.parsed.effect);
+    // The stack object carries the object each branch moved: a target it
+    // announced, or the one revealed card it was handed.
+    let parent_announced_a_target = paths
+        .iter()
+        .all(|path| has_typed_target_widened(path.effect) || path.moves_the_one_revealed_card());
     // The body's object operands: its target, plus the fighting creature of a
     // fight ("it fights ~").
     let fight_subject = match effect {

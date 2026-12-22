@@ -16875,3 +16875,61 @@ fn overclocked_electromancer_gets_energy_equal_to_the_excess() {
 fn overclocked_electromancer_without_excess_gets_nothing() {
     assert_eq!(overclocked_electromancer(6), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Hans Eriksson — "Whenever Hans Eriksson attacks, reveal the top card of your
+// library. If it's a creature card, put it onto the battlefield tapped and
+// attacking defending player or a planeswalker they control. Otherwise, put
+// that card into your hand. When you put a creature card onto the battlefield
+// this way, it fights Hans Eriksson."
+// ---------------------------------------------------------------------------
+
+const HANS_ERIKSSON: &str = "Whenever Hans Eriksson attacks, reveal the top card of your library. If it's a creature card, put it onto the battlefield tapped and attacking defending player or a planeswalker they control. Otherwise, put that card into your hand. When you put a creature card onto the battlefield this way, it fights Hans Eriksson.";
+
+/// Hans (1/4) ataca; o topo do grimório de P0 é um "Urso" 2/3 se `creature`,
+/// ou um terreno. Devolve (zona da carta revelada, ela está atacando, dano em
+/// Hans, dano na carta).
+fn hans_eriksson(creature: bool) -> (Zone, bool, u32, u32) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let hans = s
+        .add_creature_from_oracle(P0, "Hans Eriksson", 1, 4, HANS_ERIKSSON)
+        .id();
+    let top = if creature {
+        s.add_creature_to_library_top(P0, "Urso", 2, 3).id()
+    } else {
+        s.add_land_to_library_top(P0, "Floresta").id()
+    };
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(hans, AttackTarget::Player(P1))])
+        .expect("ataca");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let attacking = st
+        .combat
+        .as_ref()
+        .is_some_and(|c| c.attackers.iter().any(|a| a.object_id == top));
+    (
+        st.objects[&top].zone,
+        attacking,
+        st.objects[&hans].damage_marked,
+        st.objects[&top].damage_marked,
+    )
+}
+
+/// CR 603.12 + CR 701.14a: a criatura revelada entra atacando e luta com Hans:
+/// o Urso causa 2 a Hans e Hans causa 1 ao Urso.
+#[test]
+fn hans_eriksson_puts_the_creature_attacking_and_it_fights_hans() {
+    assert_eq!(hans_eriksson(true), (Zone::Battlefield, true, 2, 1));
+}
+
+/// Controle: um terreno revelado vai para a mão e nada luta (CR 608.2c: o
+/// reflexo segue o ramo "Otherwise", que não pôs criatura no campo).
+#[test]
+fn hans_eriksson_puts_a_land_into_hand_without_a_fight() {
+    assert_eq!(hans_eriksson(false), (Zone::Hand, false, 0, 0));
+}
