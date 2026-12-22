@@ -14674,6 +14674,48 @@ pub fn parse_you_discard_this_way_head(
     ))
 }
 
+/// CR 701.17a: Parse "<player> mill[s] [quantifier] [type] this way" — the
+/// active-voice gate following a preceding mill instruction in the same
+/// ability (Anowon, the Ruin Thief: "that player mills a card for each 1 damage
+/// dealt to them. If the player mills at least one creature card this way, you
+/// draw a card"). The mill's library → graveyard move publishes the milled
+/// cards into `state.last_zone_changed_ids`, which `ZoneChangedThisWay` reads,
+/// exactly as the discard and sacrifice siblings do. The subject names the
+/// player who milled ("the player", "that player", "they", "you"); it carries
+/// no filter of its own because only that player's mill is tracked.
+pub fn parse_player_mills_this_way_head(
+    input: &str,
+) -> OracleResult<'_, (TargetFilter, bool, ThisWayHead)> {
+    let (rest, _) = alt((
+        tag("the player mills "),
+        tag("that player mills "),
+        tag("they mill "),
+        tag("you mill "),
+    ))
+    .parse(input)?;
+    let (rest, occurrence) = parse_active_this_way_quantifier(rest)?;
+    let (filter, after_filter) = parse_type_phrase_folding(rest);
+    if matches!(filter, TargetFilter::Any) {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        )));
+    }
+    let after_filter = after_filter.trim_start();
+    let (rest, _) = tag("this way").parse(after_filter)?;
+    Ok((
+        rest,
+        (
+            filter,
+            false,
+            ThisWayHead {
+                verb: ThisWayVerb::Mill,
+                occurrence,
+            },
+        ),
+    ))
+}
+
 /// CR 701.21a: Parse "you sacrifice [quantifier] [type] this way" — the
 /// active-voice condition following a preceding "sacrifice [quantifier] [type]"
 /// instruction in the same ability (Nyssa of Traken: "sacrifice any

@@ -507,7 +507,7 @@ pub enum BareCardAggregateBinding {
 /// CR 608.2c + CR 608.2k: what a bare "that spell" anaphor names in the body
 /// being parsed, for a body NOT itself flagged `in_trigger`. Read only through
 /// [`ParseContext::effective_spell_anaphor_binding`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub enum SpellAnaphorBinding {
     /// CR 608.2c: a resolving spell/ability instruction — the spell its earlier
     /// text announced (lowers to `TargetFilter::ParentTarget`).

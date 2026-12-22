@@ -3270,6 +3270,7 @@ fn chain_discards_chosen_color(def: &AbilityDefinition) -> bool {
         }
     }
     matches!(&*def.effect, Effect::Discard { filter: Some(filter), .. } if reads(filter))
+        || effect_counts_chosen_color(&def.effect)
         || def
             .sub_ability
             .as_deref()
@@ -3278,6 +3279,29 @@ fn chain_discards_chosen_color(def: &AbilityDefinition) -> bool {
             .else_ability
             .as_deref()
             .is_some_and(chain_discards_chosen_color)
+}
+
+/// CR 105.4 + CR 608.2c: a quantity of the effect counts objects of the chosen
+/// color — "create a 1/1 green Saproling creature token for each permanent of
+/// that color" (Rith, the Awakener). The count reads the color from the source
+/// (`FilterProp::IsChosenColor`), so the "choose a color" earlier in the chain
+/// must persist it there.
+fn effect_counts_chosen_color(effect: &Effect) -> bool {
+    fn reads(expr: &QuantityExpr) -> bool {
+        crate::types::ability::quantity_expr_grammar_any(expr, &|node| {
+            matches!(
+                node,
+                crate::types::ability::FilterGrammarNode::Prop(FilterProp::IsChosenColor)
+            )
+        })
+    }
+    if let Effect::Token { count, .. } = effect {
+        return reads(count);
+    }
+    let mut probe = effect.clone();
+    let mut found = false;
+    each_quantity_expr_mut(&mut probe, &mut |expr| found |= reads(expr));
+    found
 }
 
 fn persist_color_choices(def: &mut AbilityDefinition) {
@@ -20532,6 +20556,8 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::CountersOn { .. }
         | QuantityRef::CountersOnObjects { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::PlayerEnergy { .. }
+        | QuantityRef::CountersAmongPlayersAndPermanents
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power { .. }
@@ -24228,6 +24254,16 @@ enum KeeperQuantifier {
     UpTo(u32),
 }
 
+/// The keeper-selection axis: whether a player nominates the keepers or the
+/// game picks them. "<count> <domain> at random" (Last One Standing) moves the
+/// decision off the player, the way CR 701.9b lets an effect require a random
+/// discard instead of the default player choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeeperSelection {
+    Chosen,
+    AtRandom,
+}
+
 /// The disposal axis. CR 701.8a (destroy) and CR 701.21a (sacrifice) are
 /// different keyword actions with different replacement, regeneration and
 /// "who performs it" semantics, so the verb is typed rather than flagged.
@@ -24265,6 +24301,7 @@ struct KeeperDisposeHead {
     scope: KeeperChooserScope,
     head: KeeperHead,
     quantifier: KeeperQuantifier,
+    selection: KeeperSelection,
     filter: TargetFilter,
     verb: KeeperDisposalVerb,
     connector: KeeperTailConnector,
@@ -24293,10 +24330,10 @@ fn parse_keeper_count(input: &str) -> OracleResult<'_, u32> {
 /// Every axis is one `alt()`, chained in printed order. The disposal tail must
 /// follow the control clause IMMEDIATELY; that adjacency is what makes the
 /// declined classes decline at a step a test can name rather than being swept
-/// up by a `take_until` reach for the tail. It is why "Choose a creature at
-/// random, then destroy the rest" (Last One Standing) and "Each player chooses
-/// six lands they control. Destroy all other permanents" (Urza's Sylex) fail
-/// here, at the separator and at `" the rest"` respectively.
+/// up by a `take_until` reach for the tail. It is why "Each player chooses six
+/// lands they control. Destroy all other permanents" (Urza's Sylex) fails here,
+/// at `" the rest"`. The one modifier admitted between the domain and the tail
+/// is the selection axis's " at random" (Last One Standing).
 ///
 /// The supported-combination gate lives INSIDE this combinator, so the
 /// classifier predicate (`is_keeper_dispose_head`) — which runs this same
@@ -24392,6 +24429,11 @@ fn parse_keeper_dispose_head(input: &str) -> OracleResult<'_, KeeperDisposeHead>
         ]),
     ))
     .parse(rest)?;
+    let (rest, selection) = map(opt(tag(" at random")), |random| match random {
+        Some(_) => KeeperSelection::AtRandom,
+        None => KeeperSelection::Chosen,
+    })
+    .parse(rest)?;
     let keeper_end = offset(rest);
 
     let (rest, connector) = alt((
@@ -24426,6 +24468,24 @@ fn parse_keeper_dispose_head(input: &str) -> OracleResult<'_, KeeperDisposeHead>
         ),
     ))
     .parse(rest)?;
+
+    // CR 701.8a: the game, not a player, picks the keeper — admitted only for
+    // the controller-scope "choose <count> <domain> at random, then destroy
+    // the rest" (Last One Standing). Every other random keeper is a zero-card
+    // axis.
+    if selection == KeeperSelection::AtRandom
+        && !matches!(
+            (scope, &head, quantifier, verb),
+            (
+                KeeperChooserScope::Controller,
+                KeeperHead::Choose,
+                KeeperQuantifier::Exact(_),
+                KeeperDisposalVerb::Destroy,
+            )
+        )
+    {
+        return Err(oracle_err(start));
+    }
 
     // The supported-combination gate. Exhaustive on (scope, head, quantifier,
     // verb) with NO wildcard arm, so a future per-player keeper-and-destroy
@@ -24498,8 +24558,16 @@ fn parse_keeper_dispose_head(input: &str) -> OracleResult<'_, KeeperDisposeHead>
         // See `tests::keeper_dispose_gate_marks_a_controller_scope_counter_head_unimplemented`
         // for the pinned measurement and its mutation coverage.
         (KeeperChooserScope::Controller, KeeperHead::Counter { .. }, _, _) => {}
-        // Zero-card axis: every printed controller-scope keeper cardinality in
-        // this class is an "up to N". Accepting a bare count here would claim an
+        // CR 701.8a: an exact count picked at random (Last One Standing),
+        // admitted by the selection pre-gate above.
+        (
+            KeeperChooserScope::Controller,
+            KeeperHead::Choose,
+            KeeperQuantifier::Exact(_),
+            KeeperDisposalVerb::Destroy,
+        ) if selection == KeeperSelection::AtRandom => {}
+        // Zero-card axis: every printed controller-scope keeper a PLAYER
+        // chooses is an "up to N". Accepting a bare count here would claim an
         // instruction no card prints.
         (KeeperChooserScope::Controller, _, KeeperQuantifier::Exact(_), _) => {
             return Err(oracle_err(start))
@@ -24536,6 +24604,7 @@ fn parse_keeper_dispose_head(input: &str) -> OracleResult<'_, KeeperDisposeHead>
             scope,
             head,
             quantifier,
+            selection,
             filter,
             verb,
             connector,
@@ -24679,11 +24748,19 @@ fn parse_keeper_dispose_rest_ir(
                         id: TrackedSetId(0),
                     }),
                 });
-                // The gate admits only `UpTo` on this subject for a `Choose`
-                // head; `Exact` is its zero-card `Err` arm, so this cannot be
-                // reached from a parse.
-                let KeeperQuantifier::UpTo(max) = head.quantifier else {
-                    return None;
+                // The gate admits `UpTo` for a player's choice and `Exact`
+                // only for a random pick on this subject.
+                let (min, max, cardinality) = match (head.quantifier, head.selection) {
+                    (KeeperQuantifier::UpTo(max), KeeperSelection::Chosen) => (0, max, None),
+                    // CR 701.8a: the game picks exactly `n` of the domain at
+                    // random; no player chooses.
+                    (KeeperQuantifier::Exact(n), KeeperSelection::AtRandom) => (
+                        n,
+                        n,
+                        Some(ObjectSelectionCardinality::AtRandom { count: n }),
+                    ),
+                    (KeeperQuantifier::Exact(_), KeeperSelection::Chosen)
+                    | (KeeperQuantifier::UpTo(_), KeeperSelection::AtRandom) => return None,
                 };
                 builder
                     .clause(
@@ -24691,9 +24768,9 @@ fn parse_keeper_dispose_rest_ir(
                         parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
                             chooser: TargetFilter::Controller,
                             filter: head.filter,
-                            min: 0,
+                            min,
                             max: Some(max),
-                            cardinality: None,
+                            cardinality,
                             eligibility: None,
                         }),
                         Some(head.connector.boundary()),
@@ -30892,6 +30969,8 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::CountersOn { .. }
             | QuantityRef::CountersOnObjects { .. }
             | QuantityRef::PlayerCounter { .. }
+            | QuantityRef::PlayerEnergy { .. }
+            | QuantityRef::CountersAmongPlayersAndPermanents
             | QuantityRef::TargetControllerCounter { .. }
             | QuantityRef::Power { .. }
             | QuantityRef::BasePower { .. }
@@ -31978,6 +32057,97 @@ fn try_split_damage_compound(text: &str, ctx: &mut ParseContext) -> Option<Parse
     try_split_damage_compound_with_damage_context(text, ctx, DamageTargetContext::FreshClause)
 }
 
+/// CR 608.2c + CR 608.2f + CR 120.3: "deals N damage to that player and each
+/// <objects> that player controls", where "that player" names a player an
+/// earlier instruction of the same ability declared (Cerebral Eruption's
+/// "Target opponent reveals …"). The player and the objects are ONE action on
+/// both audiences, so this emits a single `DamageAll` whose player audience is
+/// the declared group and whose object population is bound to that same group.
+///
+/// Declines unless the primary recipient is the "that player" anaphor (an
+/// announced "target player" primary keeps its own target slot and is the
+/// splitter's business), and unless the object conjunct is wholly consumed and
+/// bound to one declared player.
+fn try_parse_declared_player_sweep_damage(
+    text: &str,
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let mut probe_ctx = ctx.clone_player_antecedents();
+    let (primary, remainder) = try_parse_damage_with_remainder(text, lower, &mut probe_ctx)?;
+    // The primary recipient is the "that player" anaphor: still the lexical
+    // `TriggeringPlayer` reading here (the chain rebinds it after this clause
+    // parses), or already the declared player.
+    let Effect::DealDamage {
+        amount,
+        target:
+            primary_target @ (TargetFilter::TriggeringPlayer | TargetFilter::DeclaredPlayer { .. }),
+        damage_source,
+        excess: None,
+        ..
+    } = primary
+    else {
+        return None;
+    };
+    let remainder_lower = remainder.to_lowercase();
+    let (objects, _) = (tag::<_, _, OracleError<'_>>(" and "), peek(tag("each ")))
+        .parse(remainder_lower.as_str())
+        .ok()?;
+    let objects = objects.trim_end().trim_end_matches('.');
+    let (object_filter, rem) = parse_target_with_ctx(objects, &mut probe_ctx);
+    if !rem.trim().is_empty() || !target_filter_names_a_type(&object_filter) {
+        return None;
+    }
+    // The object population must be one declared player's own permanents:
+    // `parse_target` binds "that player controls" to the chain's declared
+    // player, which names the group both audiences share.
+    fn bound_group(filter: &TargetFilter) -> Option<ChosenGroupId> {
+        match filter {
+            TargetFilter::Typed(typed) => match typed.controller {
+                Some(ControllerRef::DeclaredPlayer { group }) => Some(group),
+                _ => None,
+            },
+            TargetFilter::Or { filters } => {
+                let mut groups = filters.iter().map(bound_group);
+                let first = groups.next()??;
+                groups.all(|g| g == Some(first)).then_some(first)
+            }
+            _ => None,
+        }
+    }
+    let group = bound_group(&object_filter)?;
+    if let TargetFilter::DeclaredPlayer {
+        group: primary_group,
+    } = primary_target
+    {
+        if primary_group != group {
+            return None;
+        }
+    }
+    Some(ParsedEffectClause {
+        history: Vec::new(),
+        damage_source_subject: None,
+        head_text: None,
+        optional_targeting: false,
+        unlowered_guard: None,
+        linked_exile_return: None,
+        effect: Effect::DamageAll {
+            amount,
+            target: object_filter,
+            player_filter: Some(PlayerFilter::DeclaredPlayers { group }),
+            damage_source,
+        },
+        duration: None,
+        sub_ability: None,
+        distribute: None,
+        multi_target: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
 fn try_split_damage_compound_with_damage_context(
     text: &str,
     ctx: &mut ParseContext,
@@ -32017,6 +32187,14 @@ fn try_split_damage_compound_with_damage_context(
     // [with X | without X] and each player" (Pyrohemia / Earthquake / Hurricane
     // class). Must run before the general split so the player half isn't dropped.
     if let Some(clause) = try_parse_compound_object_player_damage(&lower, ctx) {
+        return Some(clause);
+    }
+
+    // CR 608.2c + CR 608.2f: same shape with an ANAPHORIC player conjunct —
+    // "deals N damage to that player and each creature that player controls"
+    // (Cerebral Eruption), where "that player" was declared by an earlier
+    // instruction. Both audiences belong to one simultaneous damage action.
+    if let Some(clause) = try_parse_declared_player_sweep_damage(text, &lower, ctx) {
         return Some(clause);
     }
 
@@ -50941,6 +51119,12 @@ fn nearest_self_move_destination(defs: &[AbilityDefinition]) -> Option<Zone> {
 fn publishes_aggregate_set_from_resolution(effect: &Effect) -> bool {
     publishes_tracked_set_from_resolution(effect)
         || matches!(effect, Effect::Sacrifice { .. })
+        // CR 608.2c + CR 701.8a: a destroy records the permanents it destroyed
+        // as the chain set, the antecedent of "their total power" in the next
+        // instruction (Angrath, Minotaur Pirate: "Destroy all creatures target
+        // opponent controls. Angrath deals damage to that player equal to their
+        // total power.").
+        || matches!(effect, Effect::Destroy { .. } | Effect::DestroyAll { .. })
         || matches!(effect, Effect::RevealTop { .. })
         || matches!(
             effect,
@@ -51137,18 +51321,15 @@ pub(crate) fn rebind_tracked_aggregate_to_chain_set(def: &mut AbilityDefinition)
 /// the card still rendered as fully supported. That is strictly worse than a
 /// gap, because a confident 0 is indistinguishable from a correct answer.
 ///
-/// This is a live shape, not a hypothetical. Angrath, Minotaur Pirate's
-/// "−11: Destroy all creatures target opponent controls. Angrath deals damage to
-/// that player equal to their total power." carries the possessive anaphor in a
-/// LOYALTY ability. Its true antecedent is the creatures the preceding clause
-/// destroyed — a CHAIN set — but the clause ALSO needs "that player" to bind to
-/// the targeted opponent, which is a separate (player-anaphor) binding gap. With
-/// only half the clause representable, the honest answer is a gap, not a
-/// confident 0. The `Unimplemented` marker is the single authority for that
+/// A possessive anaphor in a LOYALTY ability or a spell with no earlier
+/// publisher lands here. (Angrath, Minotaur Pirate's −11 no longer does: its
+/// "Destroy all creatures …" publishes the destroyed creatures as the chain set,
+/// which `rebind_tracked_aggregate_to_chain_set` binds first.) The
+/// `Unimplemented` marker is the single authority for the gap
 /// (`Effect::unimplemented`), never a hand-rolled sentinel.
 ///
 /// Demotes exactly the node that carries the unbindable anaphor, so sibling
-/// clauses that DID parse (Angrath's `DestroyAll`) are preserved.
+/// clauses that DID parse are preserved.
 pub(crate) fn demote_unbindable_batch_aggregate(def: &mut AbilityDefinition, fragment: &str) {
     if def_slots_reference_triggering_batch(def) {
         *def.effect = Effect::unimplemented("tracked_set_anaphor", fragment);

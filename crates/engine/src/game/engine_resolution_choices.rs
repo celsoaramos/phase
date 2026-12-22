@@ -13378,6 +13378,11 @@ pub(crate) fn run_batch_completion(
             // Peace) correctly fails the gate without any extra bookkeeping
             // here.
             state.last_zone_changed_ids = graveyard_bound;
+            // CR 701.25a + CR 608.2c: the cards the player kept are the ones
+            // put on top of the library; their number is this instruction's
+            // result, read by a later "for each card you put on top of your
+            // library" (Starving Revenant).
+            state.last_effect_count = Some(i32::try_from(top_cards.len()).unwrap_or(i32::MAX));
             surveil_keep_on_top(state, player, &top_cards);
             finish_with_continuation(state, player, events);
             crate::game::zone_pipeline::BatchMoveResult::Done

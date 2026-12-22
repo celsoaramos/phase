@@ -1534,6 +1534,9 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // CR 106.4: "the amount of unspent [color] mana you have" (Glissa
             // Sunseeker) — the same pool read as the "for each unspent mana" form.
             preceded(tag("the amount of "), parse_for_each_unspent_mana),
+            // CR 107.14 + CR 122.1: "the amount of {E} you have" (Razorfield
+            // Ripper) — the energy counters the player holds right now.
+            parse_player_energy_ref,
         )),
         parse_the_number_of,
         // The cast journal is an occurrence population, not a live-object type
@@ -3025,7 +3028,10 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
         // CR 604.3: "<type> of the chosen type on the battlefield" — global CDA
         // count; must precede `parse_number_of_controlled_type`, whose
         // " you control" suffix does not match the battlefield-wide form.
-        parse_number_of_chosen_type_on_battlefield,
+        alt((
+            parse_number_of_chosen_type_on_battlefield,
+            parse_number_of_chosen_color_on_battlefield,
+        )),
         // CR 604.3: "<type> on the battlefield with <keyword>" — global CDA
         // count restricted to a keyword; must precede
         // `parse_number_of_controlled_type`, whose " you control" suffix does
@@ -3640,6 +3646,30 @@ fn parse_number_of_chosen_type_on_battlefield(input: &str) -> OracleResult<'_, Q
                 type_filters: vec![head],
                 controller: None,
                 properties: vec![FilterProp::IsChosenCreatureType],
+            }),
+        },
+    ))
+}
+
+/// CR 105.4 + CR 608.2c: "<type> of that color" / "<type> of the chosen color"
+/// with no controller — every permanent of that type, whoever controls it,
+/// whose colors include the color the ability chose (Rith, the Awakener:
+/// "choose a color, then create a 1/1 green Saproling creature token for each
+/// permanent of that color"). The color is read from the source's chosen
+/// color (`FilterProp::IsChosenColor`); the clause that announces it persists
+/// it there (see `persist_color_choice_read_by_chain`).
+fn parse_number_of_chosen_color_on_battlefield(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, head) = parse_type_filter_word(input)?;
+    let (rest, _) = opt(tag("s")).parse(rest)?;
+    let (rest, prop) = parse_pre_controller_chosen_filter_suffix(rest)?;
+    let (rest, _) = opt(tag(" on the battlefield")).parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(TypedFilter {
+                type_filters: vec![head],
+                controller: None,
+                properties: vec![prop],
             }),
         },
     ))
@@ -5388,6 +5418,21 @@ fn parse_for_each_one_life_changed(input: &str) -> OracleResult<'_, QuantityRef>
     value(
         QuantityRef::EventContextAmount,
         alt((tag("gained"), tag("lost"))),
+    )
+    .parse(rest)
+}
+
+/// CR 120.1 + CR 603.2c: "1 damage dealt to <them|that player>" — the
+/// per-point distributive rider of a damage trigger (Anowon, the Ruin Thief:
+/// "that player mills a card for each 1 damage dealt to them"). The amount is
+/// the triggering damage event's amount, the same `EventContextAmount` the
+/// "that many" anaphor reads.
+fn parse_for_each_one_damage_dealt(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = alt((tag("1 damage "), tag("one damage "))).parse(input)?;
+    let (rest, _) = tag("dealt to ").parse(rest)?;
+    value(
+        QuantityRef::EventContextAmount,
+        alt((tag("them"), tag("that player"))),
     )
     .parse(rest)
 }
@@ -7450,6 +7495,21 @@ fn parse_for_each_card_drawn_this_way(input: &str) -> OracleResult<'_, QuantityR
     Ok((rest, QuantityRef::EventContextAmount))
 }
 
+/// CR 122.1: "counter[s] among players and permanents" (Lumbering Megasloth)
+/// counts every counter of every kind — on each player (energy included) and
+/// on each permanent.
+fn parse_counters_among_players_and_permanents(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::CountersAmongPlayersAndPermanents,
+        (
+            tag("counter"),
+            opt(tag("s")),
+            tag(" among players and permanents"),
+        ),
+    )
+    .parse(input)
+}
+
 /// CR 508.1a + CR 613.4c: "for each time it/they have attacked this turn"
 /// counts the recipient creature's own attack declarations. `Not(Another)` is
 /// the existing recipient-relative identity primitive: with the affected
@@ -7904,6 +7964,8 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
         parse_for_each_recipient_attack_count,
         // Nested to keep the outer `alt` within nom's tuple arity.
         alt((
+            parse_counters_among_players_and_permanents,
+            parse_number_of_chosen_color_on_battlefield,
             parse_for_each_spells_before_triggering_spell,
             parse_for_each_dilemma_faced_this_turn,
         )),
@@ -7911,6 +7973,7 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
             alt((
                 parse_for_each_one_life_changed_this_turn,
                 parse_for_each_one_life_changed,
+                parse_for_each_one_damage_dealt,
             )),
             alt((
                 parse_for_each_life_change_players,
@@ -10416,6 +10479,16 @@ fn assert_for_each_controlled_chosen_type(
         },
         other => panic!("expected ObjectCount, got {other:?}"),
     }
+}
+
+/// CR 107.14 + CR 122.1: "the amount of {E} <possessor>" → the energy counters
+/// the possessor holds. Shares the player-counter possessor grammar, so "you
+/// have", "each opponent has" and "that player has" read the same scopes the
+/// named kinds do.
+fn parse_player_energy_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = (opt(tag("the ")), tag("amount of {e} ")).parse(input)?;
+    let (rest, scope) = parse_player_counter_possessor(rest)?;
+    Ok((rest, QuantityRef::PlayerEnergy { scope }))
 }
 
 /// Parse "your speed" → the controller's speed (CR 702.179f).
@@ -12959,6 +13032,26 @@ mod tests {
                 qty: QuantityRef::EventContextAmount,
             }),
         );
+    }
+
+    /// CR 120.1 + CR 603.2c: "for each 1 damage dealt to them" — the per-point
+    /// rider of a damage trigger reads the triggering damage amount (Anowon,
+    /// the Ruin Thief).
+    #[test]
+    fn parse_for_each_one_damage_dealt_yields_event_amount() {
+        use crate::parser::oracle_quantity::parse_for_each_clause;
+
+        for clause in [
+            "1 damage dealt to them",
+            "one damage dealt to them",
+            "1 damage dealt to that player",
+        ] {
+            assert_eq!(
+                parse_for_each_clause(clause),
+                Some(QuantityRef::EventContextAmount),
+                "{clause:?}",
+            );
+        }
     }
 
     /// No-regression: "life you gained/lost this turn" (no leading "1 ") must
