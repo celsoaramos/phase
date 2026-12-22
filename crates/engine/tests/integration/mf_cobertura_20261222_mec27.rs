@@ -18,6 +18,9 @@
 //!   spell's target as you cast it." A restrição vale só ao conjurar
 //!   (CR 113.6e, CR 601.2c); na resolução o alvo é checado só pelo "Enchant
 //!   creature" (CR 303.4a, CR 608.2b).
+//! - **Enchanter's Bane**: "… to its controller unless that player sacrifices
+//!   it." Quem paga é o controlador do alvo e o "it" é o próprio alvo
+//!   (CR 118.12a, CR 701.21a, CR 115.1).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
@@ -615,4 +618,90 @@ fn enthralling_hold_cannot_be_cast_on_an_untapped_creature() {
         "{error}"
     );
     assert_eq!(runner.state().objects[&bear].controller, P1);
+}
+
+const ENCHANTERS_BANE: &str = "At the beginning of your end step, target enchantment deals damage equal to its mana value to its controller unless that player sacrifices it.";
+
+/// P0 controla Enchanter's Bane ({1}{R}); P1 controla um encantamento {2}{W}.
+/// Avança até a etapa final de P0 mirando o encantamento de P1 e devolve o
+/// prompt do "a menos que".
+fn bane_board() -> (GameRunner, ObjectId) {
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PostCombatMain);
+    for p in [P0, P1] {
+        s.with_library_top(p, &["Island"; 4]);
+    }
+    s.add_enchantment_from_oracle(P0, "Enchanter's Bane", ENCHANTERS_BANE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 1,
+        });
+    let ward = s
+        .add_enchantment_from_oracle(P1, "Glowing Ward", "")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 2,
+        })
+        .id();
+    let mut runner = s.build();
+    for _ in 0..20 {
+        match &runner.state().waiting_for {
+            WaitingFor::UnlessPayment { player, .. } => {
+                assert_eq!(*player, P1, "quem paga é o controlador do alvo");
+                return (runner, ward);
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(ward)),
+                    })
+                    .expect("mira o encantamento de P1")
+            }
+            WaitingFor::Priority { .. } => runner.act(GameAction::PassPriority).expect("passa"),
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+    }
+    panic!("o gatilho da etapa final não pediu o pagamento");
+}
+
+/// P1 sacrifica o próprio encantamento mirado e não toma dano.
+#[test]
+fn enchanters_bane_controller_may_sacrifice_the_target() {
+    let (mut runner, ward) = bane_board();
+    runner
+        .act(GameAction::PayUnlessCost { pay: true })
+        .expect("P1 aceita sacrificar");
+    // Com um único permanente elegível (o alvo) a escolha pode ser direta.
+    if let WaitingFor::WardSacrificeChoice { permanents, .. } = runner.state().waiting_for.clone() {
+        assert_eq!(
+            permanents,
+            vec![ward],
+            "só o encantamento mirado pode ser sacrificado"
+        );
+        runner
+            .act(GameAction::SelectCards { cards: vec![ward] })
+            .expect("sacrifica");
+    }
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&ward].zone,
+        engine::types::zones::Zone::Graveyard
+    );
+    assert_eq!(state.players[1].life, 20);
+}
+
+/// Controle: P1 recusa e toma dano igual ao valor de mana do alvo (3).
+#[test]
+fn enchanters_bane_deals_mana_value_damage_when_declined() {
+    let (mut runner, ward) = bane_board();
+    runner
+        .act(GameAction::PayUnlessCost { pay: false })
+        .expect("P1 recusa");
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&ward].zone,
+        engine::types::zones::Zone::Battlefield
+    );
+    assert_eq!(state.players[1].life, 17);
 }

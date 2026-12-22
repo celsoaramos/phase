@@ -7082,6 +7082,13 @@ fn hoist_unless_pay_modifier(
         return (text.to_string(), None);
     }
 
+    if let Some(modifier) =
+        parse_unless_sacrifice_declared_target(after_unless, &lower[..unless_pos])
+    {
+        let cleaned = text[..unless_pos].trim().to_string();
+        return (cleaned, Some(modifier));
+    }
+
     if let Some((cost, payer)) =
         parse_inferred_pronoun_unless_alt_cost(after_unless, &lower[..unless_pos], condition_lower)
     {
@@ -7805,6 +7812,49 @@ fn parse_inferred_pronoun_unless_alt_cost(
     };
     let payer = infer_pronoun_unless_payer(effect_before_unless, condition_lower)?;
     Some((cost, payer))
+}
+
+/// CR 118.12a + CR 701.21a + CR 115.1: "… target <object> deals damage … to
+/// its controller unless that player sacrifices it" (Enchanter's Bane). When
+/// the effect declares an object target and addresses that object's
+/// controller, the anaphor "it" is the declared target and "that player" /
+/// "they" its controller: the controller may sacrifice the targeted permanent
+/// itself instead of letting the effect happen.
+#[inline(never)]
+fn parse_unless_sacrifice_declared_target(
+    after_unless: &str,
+    effect_before_unless: &str,
+) -> Option<UnlessPayModifier> {
+    all_consuming(terminated(
+        (
+            alt((
+                tag::<_, _, OracleError<'_>>("they "),
+                tag("that player "),
+                tag("its controller "),
+            )),
+            alt((tag("sacrifices"), tag("sacrifice"))),
+            tag(" it"),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(after_unless.trim())
+    .ok()?;
+    // CR 115.1: the effect must declare an object target (not a player).
+    nom_primitives::scan_at_word_boundaries(effect_before_unless, |i| {
+        (
+            tag::<_, _, OracleError<'_>>("target "),
+            not(alt((tag("player"), tag("opponent")))),
+        )
+            .parse(i)
+    })?;
+    // CR 109.4: … and name that object's controller as the affected player.
+    nom_primitives::scan_at_word_boundaries(effect_before_unless, |i| {
+        tag::<_, _, OracleError<'_>>("its controller").parse(i)
+    })?;
+    Some(UnlessPayModifier {
+        cost: AbilityCost::Sacrifice(SacrificeCost::count(TargetFilter::ParentTarget, 1)),
+        payer: TargetFilter::ParentTargetController,
+    })
 }
 
 fn parse_unless_life_cost(rest: &str) -> Option<AbilityCost> {
