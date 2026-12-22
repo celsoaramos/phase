@@ -101777,6 +101777,152 @@ fn prevent_dealt_by_bare_target_creature_is_a_continuous_source_shield() {
     );
 }
 
+/// CR 601.2c + CR 609.7a: a counted source phrase — bounded ("one or two",
+/// Soul Parry), exact X (Serene Sunset) or optional ("up to two") — declares
+/// its sources on a `TargetOnly` head that carries the count, and the shield
+/// reads every chosen source through `ParentTarget`. The uncounted phrase keeps
+/// the single-slot source contract.
+#[test]
+fn counted_source_prevention_declares_every_source_on_a_target_head() {
+    let x = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    for (text, spec, scope) in [
+        (
+            "Prevent all damage one or two target creatures would deal this turn.",
+            MultiTargetSpec::fixed(1, 2),
+            PreventionScope::AllDamage,
+        ),
+        (
+            "Prevent all combat damage X target creatures would deal this turn.",
+            MultiTargetSpec::exact(x),
+            PreventionScope::CombatDamage,
+        ),
+        (
+            "Prevent all damage up to two target creatures would deal this turn.",
+            MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 2 }),
+            PreventionScope::AllDamage,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(
+            matches!(&*def.effect, Effect::TargetOnly { target: TargetFilter::Typed(tf) }
+                if tf.type_filters == vec![TypeFilter::Creature]),
+            "{text}: expected a creature target head, got {:#?}",
+            def.effect
+        );
+        assert_eq!(def.multi_target.as_ref(), Some(&spec), "{text}");
+        let sub = def
+            .sub_ability
+            .as_deref()
+            .expect("the shield follows the head");
+        assert!(
+            matches!(
+                &*sub.effect,
+                Effect::PreventDamage {
+                    amount: PreventionAmount::All,
+                    target: TargetFilter::Any,
+                    scope: s,
+                    damage_source_filter: Some(TargetFilter::ParentTarget),
+                    ..
+                } if *s == scope
+            ),
+            "{text}: expected a ParentTarget source shield, got {:#?}",
+            sub.effect
+        );
+    }
+    let single = parse_effect_chain(
+        "Prevent all damage target creature would deal this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*single.effect,
+            Effect::PreventDamage {
+                damage_source_filter: Some(TargetFilter::And { .. }),
+                ..
+            }
+        ),
+        "the uncounted phrase keeps the single-slot contract, got {:#?}",
+        single.effect
+    );
+}
+
+/// CR 115.1a + CR 615.1a: "dealt by ⟨sources⟩ other than target ⟨object⟩"
+/// declares the excluded object on a `TargetOnly` head; the shield's source
+/// filter is the source set minus that object.
+#[test]
+fn excluded_target_source_prevention_subtracts_the_declared_object() {
+    let def = parse_effect_chain(
+        "Prevent all combat damage that would be dealt by creatures other than target creature this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::TargetOnly { target: TargetFilter::Typed(tf) }
+            if tf.type_filters == vec![TypeFilter::Creature]),
+        "expected a creature target head, got {:#?}",
+        def.effect
+    );
+    assert_eq!(def.multi_target, None);
+    let sub = def
+        .sub_ability
+        .as_deref()
+        .expect("the shield follows the head");
+    let Effect::PreventDamage {
+        scope: PreventionScope::CombatDamage,
+        damage_source_filter: Some(TargetFilter::And { filters }),
+        ..
+    } = &*sub.effect
+    else {
+        panic!("expected a combat source shield, got {:#?}", sub.effect);
+    };
+    assert!(
+        matches!(
+            filters.as_slice(),
+            [TargetFilter::Typed(tf), TargetFilter::Not { filter }]
+                if tf.type_filters == vec![TypeFilter::Creature]
+                    && **filter == TargetFilter::ParentTarget
+        ),
+        "expected creatures minus the declared object, got {filters:#?}"
+    );
+}
+
+/// CR 109.4 + CR 115.1a: "dealt by ⟨sources⟩ target opponent controls" declares
+/// the opponent on a `TargetOnly` player head; the shield's source filter keeps
+/// the `TargetOpponent` controller the shield pins at creation.
+#[test]
+fn target_player_source_prevention_declares_the_controlling_player() {
+    let def = parse_effect_chain(
+        "Prevent all combat damage that would be dealt this turn by creatures target opponent controls.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::TargetOnly { target: TargetFilter::Typed(tf) }
+            if tf.controller == Some(ControllerRef::Opponent) && tf.type_filters.is_empty()),
+        "expected a target-opponent head, got {:#?}",
+        def.effect
+    );
+    let sub = def
+        .sub_ability
+        .as_deref()
+        .expect("the shield follows the head");
+    assert!(
+        matches!(
+            &*sub.effect,
+            Effect::PreventDamage {
+                scope: PreventionScope::CombatDamage,
+                damage_source_filter: Some(TargetFilter::Typed(tf)),
+                ..
+            } if tf.type_filters == vec![TypeFilter::Creature]
+                && tf.controller == Some(ControllerRef::TargetOpponent)
+        ),
+        "expected creatures the targeted opponent controls, got {:#?}",
+        sub.effect
+    );
+}
+
 /// CR 615 + CR 609.7: through the full spell-line router, the "dealt by target
 /// creature" line stays a spell ability with its source-scoped shield. It must
 /// not fall through to the replacement priority, which reads it as a blanket
@@ -105025,7 +105171,6 @@ fn prevent_unsupported_target_placements_fail_closed() {
     );
     for text in [
         "Prevent all damage that would be dealt to this creature by target creature this turn.",
-        "Prevent all combat damage that would be dealt by creatures other than target creature this turn.",
         "Prevent the next 1 damage that would be dealt to target creature and each other creature that shares a color with it this turn.",
     ] {
         let ability = parse_effect_chain(text, AbilityKind::Spell);
