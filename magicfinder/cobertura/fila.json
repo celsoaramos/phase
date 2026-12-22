@@ -443,10 +443,10 @@
   },
   {
    "carta": "Overclocked Electromancer",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 32,
-   "motivo": "'you get X {E}, where X is that excess damage' dentro de gatilho: o leitor de dano excedente (PreviousEffectAmount Excess) é recusado em corpo de gatilho de propósito; falta ler o excesso do evento que disparou",
-   "branch": "card/mf-cobertura-20261219-11"
+   "motivo": "\"you get X {E}, where X is that excess damage\" dá a P0 a energia igual ao dano excedente que aquela criatura recebeu no turno, o mesmo que a condição \"if that creature was dealt excess damage this turn\" conta (CR 603.4 + CR 120.10) (teste: 5 de dano de combate num bloqueador de resistência 2 dão 3 {E}; num de resistência 6, nenhuma).",
+   "branch": "card/mf-cobertura-20261222-cel25"
   },
   {
    "carta": "Auratouched Mage",
@@ -490,10 +490,10 @@
   },
   {
    "carta": "Keranos, God of Storms",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 39,
-   "motivo": "'Reveal the first card you draw on each of your turns' e o efeito conforme o tipo exigem rastrear a primeira compra do turno revelada.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Reveal the first card you draw on each of your turns\" revela a primeira carta comprada no seu turno, e cada \"Whenever you reveal a … card this way\" dispara nessa compra conforme o tipo da carta (CR 701.20a + CR 121.1 + CR 603.2) (teste: primeira compra no seu turno sendo terreno compra mais uma carta; não sendo terreno, causa 3 de dano; no turno do oponente não revela nem dispara; a segunda compra do turno não conta).",
+   "branch": "card/mf-cobertura-20261221-cel21"
   },
   {
    "carta": "Turtles Forever",
@@ -567,10 +567,10 @@
   },
   {
    "carta": "Ertha Jo, Frontier Mentor",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 50,
-   "motivo": "o gatilho \"Whenever you activate an ability that targets a creature or player\" não é reconhecido pelo parser.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Whenever you activate an ability that targets a creature or player, copy that ability\" lê os alvos da habilidade ativada no momento da ativação (CR 115.9b + CR 602.2) e copia a habilidade, podendo escolher novos alvos (teste: uma criatura com \"{T}: Target creature you control gets +1/+0\" ativada mirando a si mesma recebe +2/+0 com Ertha Jo; uma habilidade sem alvo, \"{T}: You gain 1 life\", não é copiada e dá só 1 de vida).",
+   "branch": "card/mf-cobertura-20261222-cel24"
   },
   {
    "carta": "Erestor of the Council",
@@ -727,10 +727,10 @@
   },
   {
    "carta": "Touch of Moonglove",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 73,
-   "motivo": "o gatilho atrasado \"a creature dealt damage by that creature dies this turn\" não é reconhecido, a ligação de \"that creature\" à criatura alvo não alcança a condição de dano do gatilho, e \"its controller\" sai como o controlador do alvo em vez do controlador da criatura que morreu",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "motivo": "o gatilho atrasado \"Whenever a creature dealt damage by that creature dies this turn, its controller loses 2 life\" lê \"that creature\" como a criatura alvo da mágica e \"its controller\" como o controlador da criatura que morreu, a cada disparo (CR 603.7c + CR 608.2k + CR 700.4) (teste: a criatura alvo de P0 causa 1 de dano a uma 3/3 de P1 que depois morre de outro dano, e P1 perde 2; uma criatura que a alvo não feriu morre e ninguém perde vida).",
+   "branch": "card/mf-cobertura-20261222-cel25"
   },
   {
    "carta": "Sanwell, Avenger Ace",
@@ -1117,10 +1117,10 @@
   },
   {
    "carta": "Firemind's Foresight",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 136,
-   "motivo": "o trecho \"repeat this process for instant cards with mana values 2 and 1\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Then repeat this process for instant cards with mana values 2 and 1\" repete a busca para valor de mana 2 e depois 1, na ordem impressa, antes do embaralhar (CR 608.2c) (teste: com instantâneas de valor de mana 4, 3, 2 e 1 no grimório, as de 3, 2 e 1 vão para a mão; sem a de 2, essa busca não acha nada e as outras duas ainda acham).",
+   "branch": "card/mf-cobertura-20261222-cel24"
   },
   {
    "carta": "Legion Angel",
@@ -1306,10 +1306,10 @@
   },
   {
    "carta": "Fall of Cair Andros",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 166,
-   "motivo": "'where X is that excess damage' num gatilho de dano excedente precisa ler o excesso do evento que disparou; a quantidade de contexto do evento só lê o dano total (o mesmo bloqueia Toralf).",
-   "branch": "card/mf-cobertura-20261220-cel12"
+   "motivo": "\"where X is that excess damage\" num gatilho de dano excedente lê o excesso do dano que disparou o gatilho (CR 120.10 + CR 603.7c) (teste: 5 de dano numa criatura 2/2 do oponente cria o Exército e põe 3 marcadores +1/+1; dano exatamente letal não cria nada).",
+   "branch": "card/mf-cobertura-20261221-cel22"
   },
   {
    "carta": "Alexander, Ship's Fool",
@@ -3063,10 +3063,10 @@
   },
   {
    "carta": "Gimli, Mournful Avenger",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 435,
-   "motivo": "o trecho \"When this ability resolves for the third time this turn, ~ fights up to one target…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"When this ability resolves for the third time this turn, Gimli fights up to one target creature you don't control\" vira gatilho reflexivo que só dispara na terceira resolução da habilidade no turno, com alvo escolhido quando vai para a pilha (CR 603.12 + CR 608.2c) (teste: com três criaturas suas morrendo uma a uma, Gimli ganha três marcadores e luta com a criatura do oponente, que morre; com duas mortes, não luta).",
+   "branch": "card/mf-cobertura-20261222-cel23"
   },
   {
    "carta": "Gluttonous Hellkite",
@@ -3161,10 +3161,10 @@
   },
   {
    "carta": "Bill Potts",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 451,
-   "motivo": "o gatilho \"Whenever you activate an ability that targets only ~\" não é reconhecido pelo parser.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a metade \"activate an ability that targets only Bill Potts\" lê o alvo da habilidade ativada (CR 115.9c + CR 602.2) e copia a habilidade, e o \"This ability triggers only once each turn\" vale para as duas metades juntas (CR 603.2) (teste: uma habilidade \"Target creature gets +1/+0\" mirando só Bill Potts é copiada e ele recebe +2/+0; mirando outra criatura não dispara; com uma mágica copiada antes no mesmo turno, a habilidade não é copiada de novo).",
+   "branch": "card/mf-cobertura-20261222-cel25"
   },
   {
    "carta": "Sharae of Numbing Depths",
@@ -3662,9 +3662,10 @@
   },
   {
    "carta": "Narset of the Ancient Way",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 71,
-   "motivo": "\"When you discard a nonland card this way, ~ deals damage … to target creature or planeswalker\": o gatilho reflexo precisaria escolher alvo próprio ao ir para a pilha (CR 603.12); o motor não dá alvo novo ao reflexo de \"desta forma\""
+   "motivo": "no [−2], \"When you discard a nonland card this way, Narset deals damage equal to that card's mana value to target creature or planeswalker\" usa a carta descartada só no valor do dano, e o gatilho reflexivo escolhe o próprio alvo ao ir para a pilha (CR 608.2c + CR 603.12) (teste: descartando uma carta que não é terreno, a criatura escolhida leva dano igual ao valor de mana dela; descartando um terreno, não há dano).",
+   "branch": "card/mf-cobertura-20261221-cel20"
   },
   {
    "carta": "Eumidian Wastewaker",
@@ -3680,10 +3681,10 @@
   },
   {
    "carta": "Enhanced Surveillance",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 80,
-   "motivo": "não existe estática \"you may look at an additional two cards each time you surveil\"",
-   "branch": "card/mf-cobertura-20261219-cel2"
+   "motivo": "nova habilidade estática \"você pode olhar N cartas a mais cada vez que vigiar\" (CR 701.25b), somada entre cópias, e as cartas a mais fazem parte do vigiar (teste: Surveil 1 mostra 3 cartas com uma cópia e 5 com duas; sem o encantamento, mostra 1).",
+   "branch": "card/mf-cobertura-20261222-cel23"
   },
   {
    "carta": "Sheltering Ancient",
@@ -4302,10 +4303,10 @@
   },
   {
    "carta": "Graceful Reprieve",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 553,
-   "motivo": "a linha de mágica 'When target creature dies this turn, …' é lida como gatilho da própria carta (modo desconhecido), sem alvo nem gatilho atrasado, então a criatura não volta",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "motivo": "\"When target creature dies this turn, return that card to the battlefield under its owner's control\" passa a escolher a criatura alvo ao conjurar e a criar o gatilho atrasado que observa só essa criatura (CR 115.1a + CR 603.7a + CR 603.7c) (teste: a criatura alvo destruída no turno volta ao campo sob o controle do dono, inclusive se for de um oponente; outra criatura que morre não volta).",
+   "branch": "card/mf-cobertura-20261221-cel21"
   },
   {
    "carta": "Sunken Palace",
@@ -4569,9 +4570,10 @@
   },
   {
    "carta": "Hate Mirage",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 160,
-   "motivo": "\"For each of those creatures, create a token that is a copy of that creature\" depois de alvos declarados: a admissão de população não aceita alvos como antecedente; ler o prefixo como distribuidor sem conferir o antecedente erraria calado em cartas com outro antecedente."
+   "motivo": "\"For each of those creatures, create a token that's a copy of that creature\" logo depois de \"Choose up to two target creatures\" cria uma cópia de cada alvo escolhido, com ímpeto, exiladas no começo da próxima etapa final (CR 115.1a + CR 601.2c + CR 707.2) (teste: com dois alvos, P0 recebe duas cópias com ímpeto que somem na etapa final, e as originais ficam com P1; com um alvo, uma cópia).",
+   "branch": "card/mf-cobertura-20261222-cel25"
   },
   {
    "carta": "Soul of Emancipation",
@@ -5387,9 +5389,10 @@
   },
   {
    "carta": "Rampaging Geoderm",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 223,
-   "motivo": "\"If it's attacking a battle\" precisa de uma propriedade de filtro \"atacando uma batalha\", que o motor não tem"
+   "motivo": "\"If it's attacking a battle, put a +1/+1 counter on it instead\" passa a checar se a criatura escolhida ataca uma batalha (CR 506.3) (teste: atacando uma batalha, a criatura ganha um marcador +1/+1 em vez do +1/+1 até o fim do turno; atacando um jogador, ganha só o +1/+1 até o fim do turno).",
+   "branch": "card/mf-cobertura-20261221-cel20"
   },
   {
    "carta": "Caravan Vigil",
@@ -5534,9 +5537,10 @@
   },
   {
    "carta": "Toralf, God of Fury",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 453,
-   "motivo": "precisa do EXCESSO do evento de dano como quantidade e de \"any target other than that permanent\" (alvo que exclui a criatura do evento)"
+   "motivo": "\"Toralf deals damage equal to the excess to any target other than that permanent\" lê o excesso do dano que disparou o gatilho (CR 120.10) e exclui do alvo a permanente que recebeu o dano (CR 115.4 + CR 109.1); \"is dealt excess noncombat damage\" passa a ligar \"that permanent\" à permanente que recebeu o dano (teste: 5 de dano numa criatura indestrutível 2/2 do oponente faz Toralf causar 3 de dano ao jogador escolhido, e a criatura danificada não aparece entre os alvos possíveis).",
+   "branch": "card/mf-cobertura-20261222-cel23"
   },
   {
    "carta": "Angel's Trumpet",
@@ -5617,9 +5621,10 @@
   },
   {
    "carta": "Nissa, Steward of Elements",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 600,
-   "motivo": "o [0] (\"or a creature card with mana value less than or equal to the number of loyalty counters on ~\") não é lido, e no [−6] o \"They're still lands\" cai na própria Nissa em vez dos terrenos"
+   "motivo": "no [0], \"If it's a land card or a creature card with mana value less than or equal to the number of loyalty counters on Nissa\" lê as duas descrições, cada uma com o próprio complemento (CR 608.2c); no [−6], \"They're still lands\" cai nos terrenos escolhidos (teste: uma criatura de valor de mana 4 com 4 marcadores de lealdade vai para o campo; um terreno vai para o campo; uma criatura de valor 5 fica no grimório; o [−6] desvira dois terrenos que viram criaturas 5/5 com voar e ímpeto e continuam terrenos).",
+   "branch": "card/mf-cobertura-20261221-cel20"
   },
   {
    "carta": "Sorcerer Class",
@@ -5939,9 +5944,10 @@
   },
   {
    "carta": "Invoke Despair",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 55,
-   "motivo": "'repeat this process for an enchantment and a planeswalker' exige clonar o processo inteiro (sacrifício + 'se não puder, perde 2 e você compra') por tipo; o 'do the same for' só clona o efeito anterior"
+   "motivo": "\"Then repeat this process for an enchantment and a planeswalker\" refaz o sacrifício e o \"If they can't, they lose 2 life and you draw a card\" para cada tipo, cada um lendo o próprio sacrifício (CR 608.2c) (teste: o oponente com criatura e planeswalker mas sem encantamento sacrifica os dois, perde 2 de vida e você compra 1 carta; com os três tipos, só sacrifica).",
+   "branch": "card/mf-cobertura-20261222-cel25"
   },
   {
    "carta": "Outmuscle",
@@ -6265,9 +6271,10 @@
   },
   {
    "carta": "Cut Short",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 179,
-   "motivo": "\"planeswalker that was activated this turn\" precisa de FilterProp nova (lida de `loyalty_activations_this_turn`), que passa por ~30 pontos exaustivos do motor."
+   "motivo": "\"planeswalker that was activated this turn or tapped creature\" admite as duas classes de alvo, e o planeswalker precisa ter tido uma habilidade ativada neste turno (CR 602.2 + CR 400.7) (teste: destrói um planeswalker ativado no turno; um planeswalker não ativado não pode ser alvo; destrói uma criatura virada; uma criatura desvirada não pode ser alvo).",
+   "branch": "card/mf-cobertura-20261221-cel20"
   },
   {
    "carta": "Stunning Reversal",
@@ -8002,8 +8009,9 @@
   },
   {
    "carta": "Font of Agonies",
-   "estado": "bloqueada",
-   "motivo": "não existe evento de \"pagar vida\" (LifeChanged não distingue pagamento de perda)"
+   "estado": "corrigida",
+   "motivo": "pagar vida como custo passa a gerar o evento \"vida paga\" com a quantia paga (CR 119.4 + CR 118.3b; pagar 0 de vida não gera nada, CR 119.4b), e \"Whenever you pay life, put that many blood counters on this enchantment\" dispara nesse momento e lê a quantia (teste: ativando \"Pay 3 life: Draw a card.\" Font of Agonies ganha 3 marcadores de sangue; perder 3 de vida por efeito não dá marcador).",
+   "branch": "card/mf-cobertura-20261221-cel22"
   },
   {
    "carta": "Great Unclean One",
@@ -8113,8 +8121,9 @@
   },
   {
    "carta": "Jolly Gerbils",
-   "estado": "bloqueada",
-   "motivo": "o motor não emite evento quando um presente (gift) é dado; TriggerMode::GiveGift não tem matcher"
+   "estado": "corrigida",
+   "motivo": "o motor passa a registrar quando um presente é dado e \"Whenever you give a gift\" dispara nesse momento (CR 702.174c) (teste: conjurando uma mágica com Gift prometendo o presente, Jolly Gerbils compra uma carta e o oponente recebe o presente; sem a promessa, ninguém compra).",
+   "branch": "card/mf-cobertura-20261221-cel21"
   },
   {
    "carta": "Kami of Transience",
