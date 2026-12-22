@@ -3759,7 +3759,7 @@ fn quantity_ref_contains_input(
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => card_type_set_source_contains_input(
+        | QuantityRef::DistinctColorsAmong { source, .. } => card_type_set_source_contains_input(
             source,
             predicate,
             raw_reference,
@@ -17346,7 +17346,10 @@ mod tests {
             .unwrap();
         }
         let quantity = QuantityExpr::Ref {
-            qty: QuantityRef::DistinctColorsAmong { source },
+            qty: QuantityRef::DistinctColorsAmong {
+                source,
+                unit: crate::types::ability::ColorTallyUnit::Colors,
+            },
         };
         let mut property_filter = TargetFilter::Typed(TypedFilter::creature().properties(vec![
             FilterProp::InTrackedSet {

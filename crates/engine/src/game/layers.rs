@@ -5157,7 +5157,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             characteristic_source_reads_zone(source, zone)
         }
         // CR 404.1 + CR 611.3a: a player-population census routes its
@@ -5573,7 +5573,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             characteristic_source_reads_life_total(source)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -15799,7 +15799,10 @@ mod tests {
                     exclude: SubtypeExclusion::None,
                     restrict: None,
                 },
-                QuantityRef::DistinctColorsAmong { source },
+                QuantityRef::DistinctColorsAmong {
+                    source,
+                    unit: crate::types::ability::ColorTallyUnit::Colors,
+                },
             ]
         };
         let body = |qty: QuantityRef| {

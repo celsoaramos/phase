@@ -26,8 +26,8 @@ use crate::types::ability::{
     filter_recipient_read, quantity_ref_object_scope_read, AbilityCondition, AbilityCost,
     AbilityDefinition, AggregateFunction, BasicLandType, CardTypeSetSource, CastManaObjectScope,
     CastManaSpentMetric, CastPermissionConstraint, CastingPermission, ColorCountPool,
-    CombatHistoryScope, ContinuousModification, ControllerRef, CountScope, CrewRelation,
-    DamageChannel, DieRollSet, Duration, Effect, FilterProp, ModalSelectionCondition,
+    ColorTallyUnit, CombatHistoryScope, ContinuousModification, ControllerRef, CountScope,
+    CrewRelation, DamageChannel, DieRollSet, Duration, Effect, FilterProp, ModalSelectionCondition,
     ModalSelectionConstraint, NameStickerSet, ObjectProperty, ObjectScope, ObjectScopeRead,
     ParsedCondition, PlayerFilter, PlayerScope, PossessionAxis, QuantityExpr, QuantityRef,
     RecipientRead, RepeatContinuation, ResolvedAbility, RoundingMode, SpellCastingOption,
@@ -3038,7 +3038,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             characteristic_source_reads_object_count(source)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -3310,7 +3310,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         QuantityRef::ControlledByEachPlayer { filter, .. } => CharacteristicKinds::CONTROLLER
             .union(target_filter_characteristic_reads_at(filter, depth)),
         // CR 105.1 + CR 105.2: distinct colors over the source population.
-        QuantityRef::DistinctColorsAmong { source } => CharacteristicKinds::COLOR
+        QuantityRef::DistinctColorsAmong { source, .. } => CharacteristicKinds::COLOR
             .union(characteristic_source_reads_at(source, depth)),
         // CR 205.2a / CR 205.3: the object-filter and journal-filter sources read
         // a live filter; the zone / linked-exile / tracked-set sources do not.
@@ -3671,7 +3671,7 @@ fn entered_object_perturbs_quantity_ref(
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             characteristic_source_perturbed_by_entry(state, entered, ctx, source)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -7489,8 +7489,11 @@ fn resolve_ref(
         // member and a colorless member contributes nothing. Because every member
         // tallies into one `HashSet`, an `AnyOf` union counts a color shared by two
         // populations once — `|A ∪ B| != |A| + |B|`.
-        QuantityRef::DistinctColorsAmong { source } => {
+        QuantityRef::DistinctColorsAmong { source, unit } => {
             let mut seen: HashSet<ManaColor> = HashSet::new();
+            // CR 105.1 + CR 105.2: a two-color member names one color pair;
+            // members of one, three or more colors (or none) name no pair.
+            let mut pairs: HashSet<[ManaColor; 2]> = HashSet::new();
             visit_characteristic_source(
                 state,
                 source,
@@ -7501,13 +7504,26 @@ fn resolve_ref(
                 },
                 controller,
                 controller,
-                &mut |_, view, _| {
-                    for color in view.colors() {
-                        seen.insert(*color);
+                &mut |_, view, _| match unit {
+                    ColorTallyUnit::Colors => {
+                        for color in view.colors() {
+                            seen.insert(*color);
+                        }
+                    }
+                    ColorTallyUnit::ColorPairs => {
+                        let mut colors: Vec<ManaColor> = view.colors().to_vec();
+                        colors.sort_unstable();
+                        colors.dedup();
+                        if let [first, second] = colors[..] {
+                            pairs.insert([first, second]);
+                        }
                     }
                 },
             );
-            usize_to_i32_saturating(seen.len())
+            usize_to_i32_saturating(match unit {
+                ColorTallyUnit::Colors => seen.len(),
+                ColorTallyUnit::ColorPairs => pairs.len(),
+            })
         }
         // CR 122.1: Count distinct counter kinds among permanents matching the
         // filter (controller-relative, CR 109.4). Counter-side dual of
@@ -13119,6 +13135,7 @@ mod tests {
                             }]),
                     ),
                 },
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert_eq!(
@@ -13138,6 +13155,7 @@ mod tests {
                         filters: vec![battlefield_creatures.clone(), graveyard_cards.clone()],
                     },
                 },
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert_eq!(
@@ -13170,6 +13188,7 @@ mod tests {
                     },
                 ])
                 .expect("two-member union"),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert_eq!(
@@ -13226,6 +13245,7 @@ mod tests {
                     },
                 ])
                 .expect("two-member union"),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert_eq!(
@@ -14897,6 +14917,7 @@ mod tests {
                         },
                     ])),
                 },
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(
@@ -14908,6 +14929,7 @@ mod tests {
         let source_fixed = QuantityExpr::Ref {
             qty: QuantityRef::DistinctColorsAmong {
                 source: CardTypeSetSource::ExiledBySource,
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(
@@ -15121,7 +15143,10 @@ mod tests {
                 )
                 .unwrap(),
             ),
-            QuantityRef::DistinctColorsAmong { source: objects() },
+            QuantityRef::DistinctColorsAmong {
+                source: objects(),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
+            },
             QuantityRef::DistinctCardTypes { source: union() },
             QuantityRef::SharedCardTypes { source: union() },
             QuantityRef::DistinctSubtypes {
@@ -15129,7 +15154,10 @@ mod tests {
                 exclude: SubtypeExclusion::None,
                 restrict: None,
             },
-            QuantityRef::DistinctColorsAmong { source: union() },
+            QuantityRef::DistinctColorsAmong {
+                source: union(),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
+            },
             QuantityRef::PropertyAggregate(
                 crate::types::ability::PropertyAggregate::new(
                     AggregateFunction::Sum,
@@ -24209,7 +24237,8 @@ mod tests {
         );
         assert_eq!(
             resolve(QuantityRef::DistinctColorsAmong {
-                source: poisoned.clone()
+                source: poisoned.clone(),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             }),
             0,
             "DistinctColorsAmong must not consume a filtered batch leaf"

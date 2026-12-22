@@ -2208,7 +2208,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 fmt_controller(controller)
             )
         }
-        QuantityRef::DistinctColorsAmong { source } => {
+        QuantityRef::DistinctColorsAmong { source, .. } => {
             format!(
                 "# of colors among {}",
                 fmt_characteristic_population_bounded(source)
@@ -13592,7 +13592,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::ExiledCardPower { .. } => ("ExiledCardPower", Handled),
         QuantityRef::ZoneCardCount { .. } => ("ZoneCardCount", Handled),
         QuantityRef::BasicLandTypeCount { .. } => ("BasicLandTypeCount", Handled),
-        QuantityRef::DistinctColorsAmong { source } => {
+        QuantityRef::DistinctColorsAmong { source, .. } => {
             ("DistinctColorsAmong", batch_filter_support(source))
         }
         QuantityRef::DistinctCounterKindsAmong { .. } => ("DistinctCounterKindsAmong", Handled),
@@ -26932,6 +26932,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 "DistinctColorsAmong",
                 QuantityRef::DistinctColorsAmong {
                     source: poisoned.clone(),
+                    unit: crate::types::ability::ColorTallyUnit::Colors,
                 },
             ),
         ] {

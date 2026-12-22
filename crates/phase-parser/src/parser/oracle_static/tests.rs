@@ -21185,6 +21185,7 @@ fn equipped_creature_gets_dynamic_pt_for_each_color_among_permanents() {
                     properties: Vec::new(),
                 }),
             },
+            unit: crate::types::ability::ColorTallyUnit::Colors,
         },
     };
     assert!(

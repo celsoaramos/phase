@@ -6643,6 +6643,7 @@ fn parse_you_control_permanent_of_each_color(input: &str) -> OracleResult<'_, St
         make_quantity_comparison(
             QuantityRef::DistinctColorsAmong {
                 source: crate::types::ability::CardTypeSetSource::Objects { filter },
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
             Comparator::GE,
             5,

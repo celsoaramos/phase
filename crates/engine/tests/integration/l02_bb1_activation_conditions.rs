@@ -322,6 +322,7 @@ fn s3_pucas_eye_parse_distinct_colors_eq_five() {
                     qty:
                         QuantityRef::DistinctColorsAmong {
                             source: CardTypeSetSource::Objects { filter },
+                            ..
                         },
                 },
             comparator: Comparator::EQ,

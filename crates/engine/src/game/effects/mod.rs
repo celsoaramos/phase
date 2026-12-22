@@ -10484,7 +10484,7 @@ fn declined_search_quantity_dependency(
             QuantityRef::DistinctCardTypes { source }
             | QuantityRef::SharedCardTypes { source }
             | QuantityRef::DistinctSubtypes { source, .. }
-            | QuantityRef::DistinctColorsAmong { source } => {
+            | QuantityRef::DistinctColorsAmong { source, .. } => {
                 declined_search_population_dependency(state, source, information, context)
             }
             QuantityRef::PropertyAggregate(aggregate) => declined_search_population_dependency(
@@ -19642,7 +19642,7 @@ fn quantity_ref_references_tracked_set(qty: &QuantityRef) -> bool {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             card_type_set_source_references_tracked_set(source)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -42724,7 +42724,10 @@ mod tests {
                         exclude: crate::types::ability::SubtypeExclusion::None,
                         restrict: None,
                     },
-                    QuantityRef::DistinctColorsAmong { source: journal },
+                    QuantityRef::DistinctColorsAmong {
+                        source: journal,
+                        unit: crate::types::ability::ColorTallyUnit::Colors,
+                    },
                     QuantityRef::ZoneCardCount {
                         filter: Some(filter.clone()),
                         zone: crate::types::ability::ZoneRef::Hand,
@@ -44825,6 +44828,7 @@ mod tests {
             },
             QuantityRef::DistinctColorsAmong {
                 source: source.clone(),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
             QuantityRef::PropertyAggregate(
                 crate::types::ability::PropertyAggregate::new(
@@ -44858,7 +44862,7 @@ mod tests {
                 QuantityRef::DistinctCardTypes { source }
                 | QuantityRef::SharedCardTypes { source }
                 | QuantityRef::DistinctSubtypes { source, .. }
-                | QuantityRef::DistinctColorsAmong { source } => source,
+                | QuantityRef::DistinctColorsAmong { source, .. } => source,
                 QuantityRef::PropertyAggregate(aggregate) => aggregate.source(),
                 _ => unreachable!(),
             };
@@ -45183,6 +45187,7 @@ mod tests {
                     },
                     QuantityRef::DistinctColorsAmong {
                         source: population.clone(),
+                        unit: crate::types::ability::ColorTallyUnit::Colors,
                     },
                 ] {
                     let mut independent = declined_search_test_ability(Effect::GainLife {
@@ -52389,6 +52394,7 @@ mod tests {
                     caused_by: None,
                     filter: None,
                 },
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(
@@ -52409,6 +52415,7 @@ mod tests {
                     ])
                     .expect("two-member union is valid"),
                 },
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(
@@ -52419,6 +52426,7 @@ mod tests {
         let unrelated = QuantityExpr::Ref {
             qty: QuantityRef::DistinctColorsAmong {
                 source: crate::types::ability::CardTypeSetSource::ExiledBySource,
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         };
         assert!(

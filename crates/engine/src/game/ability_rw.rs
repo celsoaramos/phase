@@ -7606,7 +7606,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => characteristic_source_read_bounded(source),
+        | QuantityRef::DistinctColorsAmong { source, .. } => characteristic_source_read_bounded(source),
         // CR 603.10a (PR-6.75 c5): promoted out of the fail-closed group below to
         // its own arm so the next field addition is compiler-visible (a read-bearing
         // field must force a re-audit). `bind_per_member()` is the HONEST
@@ -9110,6 +9110,7 @@ mod tests {
             },
             QuantityRef::DistinctColorsAmong {
                 source: journal.clone(),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
         ] {
             assert_eq!(

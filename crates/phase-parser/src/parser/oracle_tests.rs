@@ -24749,6 +24749,7 @@ fn vivid_spell_cost_reduction_uses_distinct_colors_quantity() {
                     crate::types::ability::CardTypeSetSource::Objects {
                         filter: TargetFilter::Typed(tf),
                     },
+                ..
             }),
         ..
     } = &r.statics[0].mode
@@ -30201,6 +30202,7 @@ fn activated_draw_for_each_color_among_permanents_uses_distinct_colors_quantity(
                             crate::types::ability::CardTypeSetSource::Objects {
                                 filter: TargetFilter::Typed(tf),
                             },
+                        ..
                     },
             },
         ..

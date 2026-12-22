@@ -11445,7 +11445,7 @@ pub fn quantity_ref_grammar_any(
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             card_type_set_source_grammar_any(source, visit)
         }
         QuantityRef::ZoneCardCount { filter, .. }
@@ -12306,15 +12306,17 @@ fn rewrite_quantity_ref_filter_props<C>(
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => rewrite_card_type_set_source_filter_props(
-            source,
-            rewrite_node,
-            rewrite,
-            post_property,
-            complete,
-            object_information_available,
-            slot_context,
-        ),
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
+            rewrite_card_type_set_source_filter_props(
+                source,
+                rewrite_node,
+                rewrite,
+                post_property,
+                complete,
+                object_information_available,
+                slot_context,
+            )
+        }
         QuantityRef::ZoneCardCount { filter, .. }
         | QuantityRef::SpellsCast { filter, .. }
         | QuantityRef::SpellsCastBeforeTriggeringSpell { filter, .. }
@@ -14074,6 +14076,26 @@ impl ColorCountPool {
     /// existing card-data rows stay byte-identical.
     pub fn is_all_colors(&self) -> bool {
         matches!(self, Self::AllColors)
+    }
+}
+
+/// CR 105.1 + CR 105.2: what [`QuantityRef::DistinctColorsAmong`] tallies.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorTallyUnit {
+    /// Each of W/U/B/R/G among the members, at most once ("colors among").
+    #[default]
+    Colors,
+    /// CR 105.1 + CR 105.2: each distinct pair of colors among the members that
+    /// are exactly two colors ("different color pairs among permanents you
+    /// control that are exactly two colors"); other members add nothing.
+    ColorPairs,
+}
+
+impl ColorTallyUnit {
+    /// Skip-serialization predicate: the default unit is omitted from JSON so
+    /// existing card-data rows stay byte-identical.
+    pub fn is_colors(&self) -> bool {
+        matches!(self, Self::Colors)
     }
 }
 
@@ -17001,6 +17023,10 @@ pub enum QuantityRef {
     /// which lifts it to `Objects { filter }`) are accepted on load, so an old
     /// snapshot rehydrates instead of failing with unknown-variant / missing-field.
     /// Serialization is unmigrated-only: output always uses the new tag and key.
+    ///
+    /// `unit` picks what is tallied: single colors (the default, omitted from
+    /// JSON) or the distinct two-color pairs among members that are exactly two
+    /// colors (Niv-Mizzet, Guildpact).
     #[serde(alias = "DistinctColorsAmongPermanents")]
     DistinctColorsAmong {
         #[serde(
@@ -17008,6 +17034,8 @@ pub enum QuantityRef {
             deserialize_with = "deserialize_distinct_colors_population"
         )]
         source: CardTypeSetSource,
+        #[serde(default, skip_serializing_if = "ColorTallyUnit::is_colors")]
+        unit: ColorTallyUnit,
     },
     /// CR 122.1: distinct counter kinds among filter-matched permanents
     /// (controller-relative, CR 109.4). Counter-side dual of
@@ -17303,7 +17331,7 @@ impl QuantityRef {
             QuantityRef::DistinctCardTypes { source }
             | QuantityRef::SharedCardTypes { source }
             | QuantityRef::DistinctSubtypes { source, .. }
-            | QuantityRef::DistinctColorsAmong { source } => source.references_cost_paid_object(),
+            | QuantityRef::DistinctColorsAmong { source, .. } => source.references_cost_paid_object(),
             QuantityRef::PropertyAggregate(aggregate) => {
                 aggregate.source().references_cost_paid_object()
             }
@@ -32315,7 +32343,7 @@ pub fn quantity_ref_target_slot_spec(qty: &QuantityRef) -> Option<QuantitySlotDe
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             characteristic_source_target_slot_filter(source)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -32650,7 +32678,7 @@ fn quantity_ref_recipient_read_with(
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => mode.nested(|| card_type_set_source_recipient_read(source)),
+        | QuantityRef::DistinctColorsAmong { source, .. } => mode.nested(|| card_type_set_source_recipient_read(source)),
         QuantityRef::PlayerCount { filter } => match filter {
             // Only this top-level player filter preserves the quantity context.
             PlayerFilter::PlayerAttribute { value, .. } => quantity_expr_recipient_read_with(value, mode),
@@ -52502,6 +52530,7 @@ mod tests {
                     TypedFilter::permanent().controller(ControllerRef::You),
                 ),
             },
+            unit: ColorTallyUnit::Colors,
         };
 
         let legacy = r#"{"filter":{"controller":"You","properties":[],"type":"Typed","type_filters":["Permanent"]},"type":"DistinctColorsAmongPermanents"}"#;
@@ -52647,6 +52676,7 @@ mod tests {
         ] {
             let node = QuantityRef::DistinctColorsAmong {
                 source: source.clone(),
+                unit: ColorTallyUnit::Colors,
             };
             let json = serde_json::to_string(&node).expect("serializes");
             assert_eq!(

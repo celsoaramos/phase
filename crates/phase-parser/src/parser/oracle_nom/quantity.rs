@@ -44,12 +44,13 @@ use crate::types::ability::AttackRelationReading;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AggregateFunction, AttachmentReferent, BlockPairDirection, CardTypeSetSource,
-    CastManaObjectScope, CastManaSpentMetric, CombatRelation, CombatRelationSubject, Comparator,
-    ControllerRef, CountBinding, CountScope, DamageChannel, DamageKindFilter, DevotionColors,
-    FilterProp, LetterQuery, NameStickerSet, ObjectProperty, ObjectScope, PlayerFilter,
-    PlayerRelation, PlayerScope, PropertyAggregate, PtStat, QuantityExpr, QuantityRef,
-    RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter, ThisWayCause,
-    TrackedAnaphorSource, TurnJournalKind, TurnStartValue, TypeFilter, TypedFilter, ZoneRef,
+    CastManaObjectScope, CastManaSpentMetric, ColorTallyUnit, CombatRelation,
+    CombatRelationSubject, Comparator, ControllerRef, CountBinding, CountScope, DamageChannel,
+    DamageKindFilter, DevotionColors, FilterProp, LetterQuery, NameStickerSet, ObjectProperty,
+    ObjectScope, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat,
+    QuantityExpr, QuantityRef, RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter,
+    ThisWayCause, TrackedAnaphorSource, TurnJournalKind, TurnStartValue, TypeFilter, TypedFilter,
+    ZoneRef,
 };
 use crate::types::card_type::SubtypeSet;
 use crate::types::counter::{CounterMatch, CounterType};
@@ -2662,6 +2663,7 @@ pub(crate) fn parse_restated_population_colors_ref<'a>(
             source: CardTypeSetSource::Objects {
                 filter: filter.clone(),
             },
+            unit: crate::types::ability::ColorTallyUnit::Colors,
         },
     ))
 }
@@ -3188,8 +3190,34 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
 /// ("permanents you control and spells you've cast this turn") is expressible;
 /// `|A ∪ B| != |A| + |B|`, so the union must be inside the population, not
 /// above it.
+///
+/// "different color pairs among <population> that are exactly two colors"
+/// (Niv-Mizzet, Guildpact) tallies distinct two-color pairs instead
+/// ([`ColorTallyUnit::ColorPairs`]); the "exactly two colors" restatement is
+/// what a color pair already means, so it is consumed with the population.
 fn parse_distinct_colors_among_tail(input: &str) -> OracleResult<'_, QuantityRef> {
-    let (rest, _) = tag("colors among ").parse(input)?;
+    let (rest, unit) = alt((
+        value(ColorTallyUnit::Colors, tag("colors among ")),
+        value(
+            ColorTallyUnit::ColorPairs,
+            tag("different color pairs among "),
+        ),
+    ))
+    .parse(input)?;
+    if unit == ColorTallyUnit::ColorPairs {
+        const EXACTLY_TWO_COLORS: &str = " that are exactly two colors";
+        let (after, population) = alt((
+            terminated(take_until(EXACTLY_TWO_COLORS), tag(EXACTLY_TWO_COLORS)),
+            nom::combinator::rest,
+        ))
+        .parse(rest)?;
+        let (remainder, source) =
+            parse_characteristic_set_source_list(population, TypePhraseGrammar::Strict)?;
+        if !matches!(remainder.trim(), "" | "." | ",") || !matches!(after.trim(), "" | "." | ",") {
+            return Err(oracle_err(input));
+        }
+        return Ok(("", QuantityRef::DistinctColorsAmong { source, unit }));
+    }
     // CR 702.167c + CR 105.1: "the number of colors among the exiled cards used
     // to craft it" — distinct colors over the craft-material linked-exile pool
     // (Sunbird Effigy P/T). Tried before the generic population grammar so the
@@ -3200,6 +3228,7 @@ fn parse_distinct_colors_among_tail(input: &str) -> OracleResult<'_, QuantityRef
                 "",
                 QuantityRef::DistinctColorsAmong {
                     source: CardTypeSetSource::Objects { filter },
+                    unit: crate::types::ability::ColorTallyUnit::Colors,
                 },
             ));
         }
@@ -3220,13 +3249,25 @@ fn parse_distinct_colors_among_tail(input: &str) -> OracleResult<'_, QuantityRef
         .parse(remainder)
         .is_ok()
     {
-        return Ok((remainder, QuantityRef::DistinctColorsAmong { source }));
+        return Ok((
+            remainder,
+            QuantityRef::DistinctColorsAmong {
+                source,
+                unit: crate::types::ability::ColorTallyUnit::Colors,
+            },
+        ));
     }
     // UNCHANGED head guard: this head owns the whole clause.
     if !matches!(remainder.trim(), "" | "." | ",") {
         return Err(oracle_err(input));
     }
-    Ok(("", QuantityRef::DistinctColorsAmong { source }))
+    Ok((
+        "",
+        QuantityRef::DistinctColorsAmong {
+            source,
+            unit: crate::types::ability::ColorTallyUnit::Colors,
+        },
+    ))
 }
 
 /// CR 202.3: Parse bare "mana value\[s\] among
@@ -7544,6 +7585,7 @@ fn parse_for_each_distinct_colors_among_permanents(input: &str) -> OracleResult<
         "",
         QuantityRef::DistinctColorsAmong {
             source: CardTypeSetSource::Objects { filter },
+            unit: crate::types::ability::ColorTallyUnit::Colors,
         },
     ))
 }
@@ -11134,6 +11176,7 @@ mod tests {
         assert_eq!(rest, "");
         let QuantityRef::DistinctColorsAmong {
             source: CardTypeSetSource::AnyOf { sources },
+            ..
         } = qty
         else {
             panic!("expected DistinctColorsAmong{{AnyOf}}, got {qty:?}");
@@ -11259,6 +11302,31 @@ mod tests {
     /// that only a downstream remainder or emptiness check catches). The second
     /// half pins that measured asymmetry so a future "let's unify the grammars"
     /// change has to confront it rather than assume equivalence.
+    /// CR 105.1 + CR 105.2: "different color pairs among <population> that
+    /// are exactly two colors" tallies color pairs over the population; the
+    /// restatement is optional and nothing may trail it.
+    #[test]
+    fn different_color_pairs_among_a_population_tallies_pairs() {
+        for text in [
+            "different color pairs among permanents you control that are exactly two colors",
+            "different color pairs among permanents you control",
+        ] {
+            let (rest, qty) = parse_distinct_colors_among_tail(text).unwrap();
+            assert_eq!(rest, "");
+            let QuantityRef::DistinctColorsAmong {
+                source: CardTypeSetSource::Objects { .. },
+                unit: ColorTallyUnit::ColorPairs,
+            } = qty
+            else {
+                panic!("expected a color-pair tally, got {qty:?}");
+            };
+        }
+        assert!(parse_distinct_colors_among_tail(
+            "different color pairs among permanents you control that are exactly two colors and tapped"
+        )
+        .is_err());
+    }
+
     #[test]
     fn an_anaphoric_population_is_refused_by_every_characteristic_head() {
         assert!(
@@ -12182,6 +12250,7 @@ mod tests {
         match q {
             QuantityRef::DistinctColorsAmong {
                 source: CardTypeSetSource::Objects { filter },
+                ..
             } => {
                 assert_eq!(filter, linked_exile_owned_filter())
             }
@@ -14206,6 +14275,7 @@ mod tests {
         match q {
             QuantityRef::DistinctColorsAmong {
                 source: CardTypeSetSource::Objects { filter },
+                ..
             } => match filter {
                 TargetFilter::Typed(tf) => {
                     assert_eq!(tf.type_filters, vec![TypeFilter::Permanent]);
@@ -14224,6 +14294,7 @@ mod tests {
         match q {
             QuantityRef::DistinctColorsAmong {
                 source: CardTypeSetSource::Objects { filter },
+                ..
             } => match filter {
                 TargetFilter::Typed(tf) => {
                     assert_eq!(tf.type_filters, vec![TypeFilter::Permanent]);

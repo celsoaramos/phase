@@ -20748,7 +20748,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         QuantityRef::DistinctCardTypes { source }
         | QuantityRef::SharedCardTypes { source }
         | QuantityRef::DistinctSubtypes { source, .. }
-        | QuantityRef::DistinctColorsAmong { source } => {
+        | QuantityRef::DistinctColorsAmong { source, .. } => {
             card_type_set_source_binding_diverges(source, reader)
         }
         QuantityRef::PropertyAggregate(aggregate) => {
@@ -36114,6 +36114,7 @@ pub mod tests {
         for qty in [
             QuantityRef::DistinctColorsAmong {
                 source: objects(TargetFilter::CostPaidObject),
+                unit: crate::types::ability::ColorTallyUnit::Colors,
             },
             QuantityRef::DistinctCardTypes {
                 source: objects(TargetFilter::CostPaidObject),

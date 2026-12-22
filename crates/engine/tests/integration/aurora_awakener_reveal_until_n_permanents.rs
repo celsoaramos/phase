@@ -49,6 +49,7 @@ fn distinct_colors_count() -> QuantityExpr {
                     TypedFilter::permanent().controller(ControllerRef::You),
                 ),
             },
+            unit: engine::types::ability::ColorTallyUnit::Colors,
         },
     }
 }
