@@ -33113,6 +33113,9 @@ fn nested_filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead
 
 fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
     match prop {
+        // CR 112.1 + CR 702.16a: "spells" — the source is on the stack, read
+        // from the live source ("protection from instant spells").
+        FilterProp::InZone { zone: Zone::Stack } => ProtectionSourceRead::SourceIntrinsic,
         // CR 205.4a: supertypes and CR 105: colors are the source's own.
         FilterProp::HasSupertype { value: _ }
         | FilterProp::NotSupertype { value: _ }
@@ -33191,7 +33194,15 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::Counters { .. }
         | FilterProp::ManaValueParity { .. }
         | FilterProp::ManaCostIn { .. }
-        | FilterProp::InZone { .. }
+        | FilterProp::InZone {
+            zone:
+                Zone::Battlefield
+                | Zone::Hand
+                | Zone::Graveyard
+                | Zone::Library
+                | Zone::Exile
+                | Zone::Command,
+        }
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure

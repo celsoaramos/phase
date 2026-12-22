@@ -32101,18 +32101,32 @@ mod typed_protection_fence_tests {
             .contains_key(TAG),
             "an opponent-controller quality is read against the bearer"
         );
+        // Fork (MagicFinder) — CR 112.1 + CR 702.16a: a spell-scoped quality
+        // lowers to the type plus `InZone { Stack }`, which the matcher reads
+        // from the live source, so the grant is not flagged.
+        assert!(
+            !features_of(&parsed_face(
+                // Printed text of Devoted Caretaker.
+                "Spell-Scoped Grant",
+                "{W}, {T}: Target permanent you control gains protection from instant spells and from sorcery spells until end of turn.",
+                &[],
+                &["Creature"],
+                &["Human", "Cleric"],
+            ))
+            .contains_key(TAG),
+            "a spell-scoped quality is read from the stack source"
+        );
         // Reach guard: a quality that stays raw text is still flagged.
         let features = features_of(&parsed_face(
-            // Printed text of Devoted Caretaker.
-            "Fenced Spell-Scoped Grant",
-            "{W}, {T}: Target permanent you control gains protection from instant spells and from sorcery spells until end of turn.",
+            "Fenced Cast-This-Turn Grant",
+            "{W}, {T}: Target permanent you control gains protection from permanents that were cast this turn until end of turn.",
             &[],
             &["Creature"],
             &["Human", "Cleric"],
         ));
         assert!(
             features.contains_key(TAG),
-            "a spell-scoped quality is not read by the matcher and must stay flagged"
+            "a cast-this-turn quality is not read by the matcher and must stay flagged"
         );
     }
 

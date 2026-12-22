@@ -13,6 +13,9 @@
 //! - **Dragon Hunter**: "This creature can block Dragons as though it had
 //!   reach." Só a restrição de voar é levantada, sem conceder alcance
 //!   (CR 609.4, CR 702.9b).
+//! - **Devoted Caretaker** / **Emrakul, the Aeons Torn**: proteção contra
+//!   mágicas ("instant spells", "spells that are one or more colors"): a fonte
+//!   tem de estar na pilha (CR 112.1, CR 702.16a).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -382,4 +385,190 @@ fn dragon_hunter_cannot_block_other_fliers_and_lends_nothing() {
     assert!(validate_blockers(state, &[(b.hunter, b.bird)]).is_err());
     assert!(!can_block_pair(state, b.soldier, b.dragon));
     assert!(validate_blockers(state, &[(b.soldier, b.dragon)]).is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Proteção contra MÁGICAS (CR 112.1 + CR 702.16a): Devoted Caretaker ("gains
+// protection from instant spells and from sorcery spells until end of turn")
+// e Emrakul, the Aeons Torn ("protection from spells that are one or more
+// colors"). Uma mágica é um objeto na pilha; a permanente do mesmo tipo e as
+// habilidades não são.
+// ---------------------------------------------------------------------------
+
+const DEVOTED_CARETAKER: &str = "{W}, {T}: Target permanent you control gains protection from instant spells and from sorcery spells until end of turn.";
+const EMRAKUL_AEONS_TORN: &str =
+    "Flying, protection from spells that are one or more colors, annihilator 6";
+const BOLT: &str = "Lightning Bolt deals 3 damage to any target.";
+const PINGER: &str = "{T}: This creature deals 1 damage to target creature.";
+
+/// Joga `action` (conjurar ou ativar) e devolve os alvos legais oferecidos no
+/// primeiro alvo; escolhe `prefer` quando oferecido (senão o primeiro) e
+/// resolve a pilha.
+fn offered_targets(
+    runner: &mut GameRunner,
+    action: GameAction,
+    prefer: engine::types::ability::TargetRef,
+) -> Vec<engine::types::ability::TargetRef> {
+    let mut offered = Vec::new();
+    runner.act(action).expect("ação inicial aceita");
+    for _ in 0..30 {
+        let st = runner.state();
+        let next = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => return offered,
+            WaitingFor::Priority { .. } => {
+                if offered.is_empty() {
+                    offered = st.stack[0].ability().expect("habilidade").targets.clone();
+                }
+                GameAction::PassPriority
+            }
+            WaitingFor::TargetSelection { target_slots, .. } => {
+                offered = target_slots[0].legal_targets.clone();
+                let pick = if offered.contains(&prefer) {
+                    prefer.clone()
+                } else {
+                    offered[0].clone()
+                };
+                GameAction::SelectTargets {
+                    targets: vec![pick],
+                }
+            }
+            other => engine::ai_support::legal_actions(st)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("sem ação para {other:?}")),
+        };
+        runner.act(next).expect("ação aceita");
+    }
+    panic!("a pilha não esvaziou");
+}
+
+fn white_mana() -> engine::types::mana::ManaUnit {
+    engine::types::mana::ManaUnit::new(
+        engine::types::mana::ManaType::White,
+        ObjectId(0),
+        false,
+        vec![],
+    )
+}
+
+fn cast(runner: &GameRunner, spell: ObjectId) -> GameAction {
+    GameAction::CastSpell {
+        object_id: spell,
+        card_id: runner.state().objects[&spell].card_id,
+        targets: vec![],
+        payment_mode: CastPaymentMode::Auto,
+    }
+}
+
+#[test]
+fn devoted_caretaker_shields_a_permanent_from_instant_spells_not_abilities() {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island"; 4]);
+    s.with_library_top(P1, &["Island"; 4]);
+    let caretaker = s
+        .add_creature_from_oracle(P0, "Devoted Caretaker", 1, 2, DEVOTED_CARETAKER)
+        .id();
+    let bear = s.add_creature(P0, "Test Bear", 2, 2).id();
+    let pinger = s
+        .add_creature_from_oracle(P0, "Test Pinger", 1, 1, PINGER)
+        .id();
+    let bolt = {
+        let mut b = s.add_spell_to_hand_from_oracle(P0, "Lightning Bolt", true, BOLT);
+        b.with_color(vec![engine::types::mana::ManaColor::Red]);
+        b.id()
+    };
+    s.with_mana_pool(P0, vec![white_mana()]);
+    let mut runner = s.build();
+
+    let offered = offered_targets(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: caretaker,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+        TargetRef::Object(bear),
+    );
+    assert!(offered.contains(&TargetRef::Object(bear)));
+
+    // A mágica instantânea não pode mirar o urso protegido; o Caretaker, sem
+    // proteção, continua alvo legal.
+    let action = cast(&runner, bolt);
+    let offered = offered_targets(&mut runner, action, TargetRef::Player(P1));
+    assert!(!offered.contains(&TargetRef::Object(bear)), "{offered:?}");
+    assert!(
+        offered.contains(&TargetRef::Object(caretaker)),
+        "{offered:?}"
+    );
+
+    // Controle: uma habilidade ainda mira o urso ("spells" não cobre
+    // habilidades, CR 702.16a).
+    let offered = offered_targets(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: pinger,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+        TargetRef::Object(bear),
+    );
+    assert!(offered.contains(&TargetRef::Object(bear)), "{offered:?}");
+    assert_eq!(runner.state().objects[&bear].damage_marked, 1);
+}
+
+#[test]
+fn emrakul_ignores_colored_spells_but_not_colorless_ones() {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island"; 4]);
+    s.with_library_top(P1, &["Island"; 4]);
+    // A linha de keywords pede os nomes MTGJSON, como no card-data.
+    let emrakul = {
+        let mut b = s.add_creature(P1, "Emrakul, the Aeons Torn", 15, 15);
+        b.from_oracle_text_with_keywords(
+            &["Flying", "Protection", "Annihilator"],
+            EMRAKUL_AEONS_TORN,
+        );
+        b.id()
+    };
+    let bear = s.add_creature(P1, "Test Bear", 2, 2).id();
+    // CR 105.2: a cor da mágica vem do custo de mana ({R}).
+    let red_bolt = {
+        let mut b = s.add_spell_to_hand_from_oracle(P0, "Lightning Bolt", true, BOLT);
+        b.with_mana_cost(engine::types::mana::ManaCost::Cost {
+            shards: vec![engine::types::mana::ManaCostShard::Red],
+            generic: 0,
+        })
+        .with_color(vec![engine::types::mana::ManaColor::Red]);
+        b.id()
+    };
+    s.with_mana_pool(
+        P0,
+        vec![engine::types::mana::ManaUnit::new(
+            engine::types::mana::ManaType::Red,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let colorless_bolt = s
+        .add_spell_to_hand_from_oracle(P0, "Lightning Bolt", true, BOLT)
+        .id();
+    let mut runner = s.build();
+
+    let action = cast(&runner, red_bolt);
+    let offered = offered_targets(&mut runner, action, TargetRef::Player(P1));
+    assert!(
+        !offered.contains(&TargetRef::Object(emrakul)),
+        "{offered:?}"
+    );
+    assert!(offered.contains(&TargetRef::Object(bear)));
+
+    // Controle: a mágica incolor mira a Emrakul.
+    let action = cast(&runner, colorless_bolt);
+    let offered = offered_targets(&mut runner, action, TargetRef::Player(P1));
+    assert!(offered.contains(&TargetRef::Object(emrakul)), "{offered:?}");
 }

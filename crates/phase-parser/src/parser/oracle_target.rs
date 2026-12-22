@@ -3270,7 +3270,10 @@ pub fn parse_type_phrase_folding(text: &str) -> (TargetFilter, &str) {
 /// - `TypedFilter::protection_source_read` finds a part the protection check
 ///   cannot read from the source (an unknown or plural subtype, counters, ...).
 pub(crate) fn lower_protection_card_type(raw: &str) -> Option<ProtectionTarget> {
-    if protection_card_type_is_satisfiable(raw) || names_spell_scope(raw) {
+    if names_spell_scope(raw) {
+        return lower_spell_scoped_protection(raw);
+    }
+    if protection_card_type_is_satisfiable(raw) {
         return None;
     }
     // CR 205.4a: a bare supertype ("snow") has no noun for the grammar to head.
@@ -3293,6 +3296,50 @@ pub(crate) fn lower_protection_card_type(raw: &str) -> Option<ProtectionTarget> 
     }
     if protection_quality_is_hidden_zone_fragile(&typed) {
         return None;
+    }
+    (typed.protection_source_read() == ProtectionSourceRead::SourceIntrinsic)
+        .then_some(ProtectionTarget::Filter(TargetFilter::Typed(typed)))
+}
+
+/// CR 702.16a + CR 112.1: a spell-scoped protection quality — "[<type phrase>]
+/// spells[ that are one or more colors]" (Devoted Caretaker's "instant spells",
+/// Emrakul, the Aeons Torn's "spells that are one or more colors"). A spell is a
+/// card or copy on the stack (CR 112.1), so the quality is the type phrase plus
+/// `InZone { Stack }`: an object of that type elsewhere (a permanent, a card in
+/// a graveyard) is not a spell. "One or more colors" is a colour count of at
+/// least one (CR 105.2). Declines on any other tail.
+#[inline(never)]
+fn lower_spell_scoped_protection(raw: &str) -> Option<ProtectionTarget> {
+    let lower = raw.to_ascii_lowercase();
+    let (head, tail) = nom_primitives::scan_split_at_phrase(&lower, |i| {
+        tag::<_, _, OracleError<'_>>("spells").parse(i)
+    })?;
+    let (_, colored) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("spells"),
+        opt(tag(" that are one or more colors")),
+    ))
+    .parse(tail)
+    .ok()?;
+    let mut typed = match head.trim_end() {
+        "" => TypedFilter::default(),
+        head => {
+            let (TargetFilter::Typed(typed), rest) = parse_type_phrase_folding(head) else {
+                return None;
+            };
+            if !rest.trim().is_empty() || typed.type_filters.is_empty() {
+                return None;
+            }
+            typed
+        }
+    };
+    typed
+        .properties
+        .push(FilterProp::InZone { zone: Zone::Stack });
+    if colored.is_some() {
+        typed.properties.push(FilterProp::ColorCount {
+            comparator: Comparator::GE,
+            count: 1,
+        });
     }
     (typed.protection_source_read() == ProtectionSourceRead::SourceIntrinsic)
         .then_some(ProtectionTarget::Filter(TargetFilter::Typed(typed)))
@@ -32386,6 +32433,43 @@ mod protection_quality_tests {
         assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
     }
 
+    /// Fork (MagicFinder) — CR 112.1 + CR 702.16a: a spell-scoped quality is
+    /// the type phrase plus `InZone { Stack }` (a spell is an object on the
+    /// stack); "one or more colors" adds a colour count of at least one.
+    #[test]
+    fn spell_scoped_qualities_lower_to_stack_filters() {
+        let stack = FilterProp::InZone { zone: Zone::Stack };
+        let lowered = |raw: &str| match lower_protection_card_type(raw) {
+            Some(ProtectionTarget::Filter(TargetFilter::Typed(typed))) => typed,
+            other => panic!("{raw:?} must lower to a typed filter, got {other:?}"),
+        };
+        let instant = lowered("instant spells");
+        assert_eq!(instant.type_filters, vec![TypeFilter::Instant]);
+        assert_eq!(instant.properties, vec![stack.clone()]);
+
+        let any = lowered("spells");
+        assert!(any.type_filters.is_empty());
+        assert_eq!(any.properties, vec![stack.clone()]);
+
+        let colored = lowered("spells that are one or more colors");
+        assert_eq!(
+            colored.properties,
+            vec![
+                stack.clone(),
+                FilterProp::ColorCount {
+                    comparator: Comparator::GE,
+                    count: 1,
+                },
+            ]
+        );
+
+        let noncreature = lowered("noncreature spells");
+        assert_eq!(
+            noncreature.type_filters,
+            vec![TypeFilter::Non(Box::new(TypeFilter::Creature))]
+        );
+    }
+
     /// A quality the matcher cannot evaluate, or cannot evaluate from a
     /// hidden-zone source, stays the raw text so
     /// `keyword_is_inert_protection_grant` keeps the card unsupported.
@@ -32410,12 +32494,8 @@ mod protection_quality_tests {
             // counter test ("permanents with corruption counters on them",
             // Geyadrone Dihada) is read from the source's counters.
             "modified creatures",
-            // spell scope: folding drops the word "spells"
-            "instant spells",
-            "sorcery spells",
-            "spells",
-            "noncreature spells",
-            "spells that are one or more colors",
+            // spell scope with a tail the spell grammar does not read
+            "spells your opponents control",
             // a landwalk swallowed into the quality
             "snow-covered plainswalk",
             // text left over / timing words

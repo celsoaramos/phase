@@ -1102,6 +1102,20 @@ impl ProtectionSourceRef<'_> {
         }
     }
 
+    /// CR 400.1 + CR 112.1: the zone a live source is in. A last-known or
+    /// name-only source has left its zone, so it is in none the check can name
+    /// (in particular it is no longer a spell).
+    pub(crate) fn zone(&self) -> Option<crate::types::zones::Zone> {
+        match self {
+            // CR 601.2a: an announced spell is on the stack while its targets
+            // are chosen, even though the engine keeps the stored zone for
+            // payment (the same read `with_colors` makes).
+            Self::Live(object) if object.spell_announcement.is_some() => Some(Zone::Stack),
+            Self::Live(object) => Some(object.zone),
+            Self::Lki(_) | Self::NameOnly => None,
+        }
+    }
+
     /// CR 205.4: supertypes, live or last-known.
     pub(crate) fn supertypes(&self) -> &[crate::types::card_type::Supertype] {
         match self {
@@ -1929,6 +1943,9 @@ fn protection_prop_matches(
             .iter()
             .any(|inner| protection_prop_matches(inner, source)),
         FilterProp::Not { prop } => !protection_prop_matches(prop, source),
+        // CR 112.1 + CR 702.16a: "protection from [...] spells" — a spell is an
+        // object on the stack; a permanent or card elsewhere of that type is not.
+        FilterProp::InZone { zone } => source.zone() == Some(*zone),
         // Fork (MagicFinder) — CR 702.16a + CR 122.1: Geyadrone Dihada's
         // "permanents with corruption counters on them".
         FilterProp::Counters {
@@ -1979,7 +1996,6 @@ fn protection_prop_matches(
         | FilterProp::Counters { .. }
         | FilterProp::ManaValueParity { .. }
         | FilterProp::ManaCostIn { .. }
-        | FilterProp::InZone { .. }
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
