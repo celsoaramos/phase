@@ -18559,3 +18559,80 @@ fn erebos_without_altar_is_not_a_creature() {
 fn an_opponents_altar_does_not_increase_your_devotion() {
     assert!(!erebos_with_altar(Some(P1)));
 }
+
+// ---------------------------------------------------------------------------
+// Vastwood Hydra — "When this creature dies, you may distribute a number of
+// +1/+1 counters equal to the number of +1/+1 counters on this creature among
+// any number of creatures you control."
+// ---------------------------------------------------------------------------
+
+const VASTWOOD_HYDRA: &str = "This creature enters with X +1/+1 counters on it.\nWhen this creature dies, you may distribute a number of +1/+1 counters equal to the number of +1/+1 counters on this creature among any number of creatures you control.";
+
+/// Vastwood Hydra (0/0) com `counters` marcadores +1/+1 morre por dano letal.
+/// `accept` responde ao "you may". Devolve o total de marcadores +1/+1 nas
+/// duas criaturas que P0 ainda controla.
+fn vastwood_hydra_dies(counters: u32, accept: bool) -> u32 {
+    use engine::types::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let hydra = s
+        .add_creature_from_oracle(P0, "Vastwood Hydra", 0, 0, VASTWOOD_HYDRA)
+        .with_subtypes(vec!["Hydra"])
+        .id();
+    s.with_counter(hydra, CounterType::Plus1Plus1, counters);
+    let a = s.add_creature(P0, "Bear A", 2, 2).id();
+    let b = s.add_creature(P0, "Bear B", 2, 2).id();
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&hydra)
+        .expect("Hydra")
+        .damage_marked = 99;
+    let mut events = Vec::new();
+    engine::game::sba::check_state_based_actions(runner.state_mut(), &mut events);
+    engine::game::triggers::process_triggers(runner.state_mut(), &events);
+    assert_eq!(runner.state().objects[&hydra].zone, Zone::Graveyard);
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        if runner.act(action).is_err() {
+            break;
+        }
+    }
+    let st = runner.state();
+    [a, b]
+        .iter()
+        .map(|id| {
+            st.objects[id]
+                .counters
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0)
+        })
+        .sum()
+}
+
+/// CR 601.2d + CR 608.2h: o número vem dos marcadores que a Hydra tinha ao
+/// morrer, e todos eles são distribuídos entre as criaturas de P0.
+#[test]
+fn vastwood_hydra_distributes_as_many_counters_as_it_had() {
+    assert_eq!(vastwood_hydra_dies(3, true), 3);
+    assert_eq!(vastwood_hydra_dies(5, true), 5);
+}
+
+/// Controle: recusando o "you may", nenhum marcador é distribuído.
+#[test]
+fn vastwood_hydra_declined_distributes_nothing() {
+    assert_eq!(vastwood_hydra_dies(3, false), 0);
+}
