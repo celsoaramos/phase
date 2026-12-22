@@ -32018,6 +32018,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
+            | FilterProp::TopOfLibrary
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
