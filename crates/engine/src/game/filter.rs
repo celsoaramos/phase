@@ -371,6 +371,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::PowerGTSource
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -882,6 +883,8 @@ fn filter_prop_characteristic_reads_at(
         },
         // CR 205.3m + CR 702.73a: creature-type reads see through Changeling, so
         // they read layer 6 as well as layer 4.
+        // CR 205.3j: planeswalker types are subtypes; Changeling doesn't grant them.
+        FilterProp::IsChosenPlaneswalkerType => CharacteristicKinds::SUBTYPES,
         FilterProp::IsChosenCreatureType | FilterProp::IsAnyChosenCreatureType => {
             CharacteristicKinds::SUBTYPES.union(CharacteristicKinds::ABILITIES)
         }
@@ -1325,6 +1328,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::PowerGTSource
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -3424,6 +3428,7 @@ fn filter_prop_contains_input(
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
@@ -4241,6 +4246,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -4848,6 +4854,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -7637,6 +7644,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -10076,6 +10084,20 @@ fn any_chosen_creature_type_matches(
         .any(|value| subtype_matches_with_changeling(value, subtypes, keywords, all_creature_types))
 }
 
+/// CR 205.3j + CR 608.2c: whether the planeswalker type chosen during this
+/// resolution is among `subtypes`. Changeling grants no planeswalker type.
+fn is_last_chosen_planeswalker_type(
+    choice: &Option<crate::types::ability::ChoiceValue>,
+    subtypes: &[String],
+) -> bool {
+    match choice {
+        Some(crate::types::ability::ChoiceValue::PlaneswalkerType(chosen)) => {
+            subtypes.iter().any(|subtype| subtype == chosen)
+        }
+        _ => false,
+    }
+}
+
 /// CR 702.73a: Changeling subtype matching for snapshots that may read
 /// unlayered characteristics.
 ///
@@ -10981,6 +11003,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
             | FilterProp::IsChosenCardType
@@ -11196,6 +11219,9 @@ fn spell_object_matches_property(
                 .and_then(|source| chosen_parity(&source.chosen_attributes));
             mana_value_matches_parity_source(record.mana_value, parity, choice, source_choice)
         }
+        FilterProp::IsChosenPlaneswalkerType => context.is_some_and(|context| {
+            is_last_chosen_planeswalker_type(&context.state.last_named_choice, &record.subtypes)
+        }),
         FilterProp::IsChosenCreatureType => context.is_some_and(|context| {
             context
                 .state
@@ -11586,6 +11612,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::PtComparison { .. }
         | FilterProp::PowerGTSource
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -13849,6 +13876,9 @@ fn matches_filter_prop(
             &state.all_creature_types,
         ),
         // CR 205.3e + CR 205.3m + CR 702.73a: Match the candidate's live subtype.
+        FilterProp::IsChosenPlaneswalkerType => {
+            is_last_chosen_planeswalker_type(&state.last_named_choice, &obj.card_types.subtypes)
+        }
         FilterProp::IsChosenCreatureType => source
             .chosen_creature_type
             .as_ref()
@@ -14623,6 +14653,9 @@ fn zone_change_record_matches_property(
             &record.keywords,
             &state.all_creature_types,
         ),
+        FilterProp::IsChosenPlaneswalkerType => {
+            is_last_chosen_planeswalker_type(&state.last_named_choice, &record.subtypes)
+        }
         FilterProp::IsChosenCreatureType => source.chosen_creature_type.as_ref().is_some_and(|chosen| {
             subtype_matches_with_changeling(
                 chosen,
@@ -31926,6 +31959,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::IsChosenColor
             | FilterProp::IsChosenCardType

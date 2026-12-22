@@ -13839,6 +13839,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::NumberRange { .. }
         | ChoiceType::Labeled { .. }
         | ChoiceType::LandType
+        | ChoiceType::PlaneswalkerType
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
         | ChoiceType::Player { .. }

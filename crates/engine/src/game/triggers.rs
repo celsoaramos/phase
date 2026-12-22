@@ -18788,6 +18788,8 @@ fn latched_property_kind(
     Some(match property {
         FilterProp::Another => Some(LatchedRelativeProperty::Another),
         FilterProp::IsChosenCreatureType => Some(LatchedRelativeProperty::ChosenCreatureType),
+        // Bound to a concrete subtype as the delayed trigger is created.
+        FilterProp::IsChosenPlaneswalkerType => return None,
         FilterProp::AttachedTo {
             to: AttachmentReferent::Source,
         } => Some(LatchedRelativeProperty::AttachedToDoubler),
@@ -21527,6 +21529,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // read live from the same place on both legs — the prop-level
         // counterpart of `TargetFilter::HasChosenName`.
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType

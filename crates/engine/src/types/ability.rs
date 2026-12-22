@@ -291,6 +291,7 @@ impl ChosenAttribute {
             ChoiceValue::Counter(counter_type) => Some(Self::Counter(counter_type)),
             ChoiceValue::CardPredicate(_) => None,
             ChoiceValue::LandType(_) => None,
+            ChoiceValue::PlaneswalkerType(_) => None,
         }
     }
 }

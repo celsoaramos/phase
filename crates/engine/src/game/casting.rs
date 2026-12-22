@@ -1371,6 +1371,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -3905,7 +3906,7 @@ pub(super) fn build_spell_meta(
     let has_no_abilities = object_has_no_abilities(obj) && keyword_kinds.is_empty();
     Some(SpellMeta {
         types: object_type_names(obj),
-        subtypes: obj.card_types.subtypes.clone(),
+        subtypes: mana_restriction_subtypes(state, obj),
         keyword_kinds,
         cast_origin: spell_cast_provenance(state, object_id),
         // CR 202.3d + CR 702.102b: a FUSED split spell's mana value / color count
@@ -4142,6 +4143,25 @@ fn object_type_names(obj: &crate::game::game_object::GameObject) -> Vec<String> 
         &obj.card_types.core_types,
         &obj.color,
     )
+}
+
+/// CR 604.3 + CR 702.73a: the subtypes a "spend this mana only" restriction reads.
+/// The layer pass expands "is every creature type" only on the battlefield, but the
+/// ability functions in every zone, so a changeling spell is of the chosen type
+/// (Mirror Entity paid for with Secluded Courtyard).
+fn mana_restriction_subtypes(
+    state: &GameState,
+    obj: &crate::game::game_object::GameObject,
+) -> Vec<String> {
+    let mut subtypes = obj.card_types.subtypes.clone();
+    if obj.has_keyword(&Keyword::Changeling) || super::layers::has_creature_subtype_cda(obj) {
+        for creature_type in &state.all_creature_types {
+            if !subtypes.contains(creature_type) {
+                subtypes.push(creature_type.clone());
+            }
+        }
+    }
+    subtypes
 }
 
 fn mana_restriction_type_names(
@@ -16973,6 +16993,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::ManaSymbolCount { .. }
                 | FilterProp::HasSupertype { .. }
                 | FilterProp::IsChosenCreatureType
+                | FilterProp::IsChosenPlaneswalkerType
                 | FilterProp::MostPrevalentCreatureTypeIn { .. }
                 | FilterProp::IsChosenColor
                 | FilterProp::IsChosenCardType
@@ -31335,7 +31356,7 @@ pub(super) fn announced_activation_payment_context(
             |object| {
                 Some((
                     object_type_names(object),
-                    object.card_types.subtypes.clone(),
+                    mana_restriction_subtypes(state, object),
                 ))
             },
             |lki| {
@@ -31433,7 +31454,7 @@ pub(super) fn activation_payment_context(
     let mana_color_constraint = activation_mana_color_constraint(source, ability.as_ref());
     ActivationPaymentContext::Ability {
         source_types: object_type_names(source),
-        source_subtypes: source.card_types.subtypes.clone(),
+        source_subtypes: mana_restriction_subtypes(state, source),
         granted_mana_spending: ability.as_ref().and_then(|ability| {
             ability.granted_activation_mana_spending(ObjectIncarnationRef::of(
                 source_id,
@@ -40039,6 +40060,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType

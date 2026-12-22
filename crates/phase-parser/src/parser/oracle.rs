@@ -6,7 +6,7 @@ use nom::bytes::complete::{tag, take_till, take_until, take_while};
 use nom::character::complete::{anychar, multispace0};
 use nom::combinator::{all_consuming, map, not, opt, recognize, value};
 use nom::multi::{many1, separated_list1};
-use nom::sequence::{preceded, terminated};
+use nom::sequence::{delimited, preceded, terminated};
 use nom::Parser;
 use serde::{Deserialize, Serialize};
 
@@ -16,8 +16,8 @@ use crate::types::ability::{
     retarget_chosen_card_type_to_creature_type, AbilityCondition, AbilityCost, AbilityDefinition,
     AbilityKind, AbilityTag, ActivationManaPaymentRestriction, ActivationRestriction,
     AdditionalCost, CardPlayMode, CastFromZoneDriver, CastManaSpentMetric, CastTimingPermission,
-    CastingPermission, CastingRestriction, ChoiceType, ChosenSubtypeKind, ContinuousModification,
-    ControllerRef, CostReduction, CounterSourceRider, DamageRedirectTarget,
+    CastingPermission, CastingRestriction, ChoiceType, ChosenSubtypeKind, Comparator,
+    ContinuousModification, ControllerRef, CostReduction, CounterSourceRider, DamageRedirectTarget,
     DelayedTriggerCondition, DelayedTriggerLifetime, Duration, Effect, EffectScope, FilterProp,
     GuardReading, LingeringCastBudget, ModalChoice, ParitySource, ParsedCondition,
     PermissionGrantee, PlayerFilter, QuantityExpr, QuantityRef, ReplacementDefinition,
@@ -5079,6 +5079,85 @@ fn is_self_exile_cleanup_line(line: &str, card_name: &str) -> bool {
         .parse(i)
     })
     .is_some()
+}
+
+/// The lines of a "If X is 1, … / If X is 2, … / If X is 4 or more, do all of the
+/// above." spell (Multiple Choice), read as gated instructions in printed order.
+struct PaidXLadder {
+    /// Source line, gate, and instruction text.
+    instructions: Vec<(usize, AbilityCondition, String)>,
+    lines_consumed: usize,
+}
+
+/// CR 107.3a + CR 608.2c: each exact line happens for its own X and also under the
+/// closing "do all of the above" threshold. An instruction printed before "Then do
+/// all of the above" on the closing line happens first, under the threshold alone.
+/// Declines unless the closing line is there: the exact lines alone keep their routing.
+fn parse_paid_x_ladder(lines: &[&str], start: usize) -> Option<PaidXLadder> {
+    let gate = |comparator, value: u32| AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::CostXPaid,
+        },
+        comparator,
+        rhs: QuantityExpr::Fixed {
+            value: value as i32,
+        },
+    };
+    let mut rungs: Vec<(usize, u32, String)> = Vec::new();
+    for (index, raw) in lines.iter().enumerate().skip(start) {
+        let line = strip_reminder_text(raw.trim());
+        let lower = line.to_lowercase();
+        if let Some((value, body)) = nom_on_lower(&line, &lower, |i| {
+            delimited(tag("if x is "), nom_parse_number, tag(", ")).parse(i)
+        }) {
+            rungs.push((index, value, body.to_string()));
+            continue;
+        }
+        let ((comparator, threshold), body) = nom_on_lower(&line, &lower, |i| {
+            delimited(
+                tag("if "),
+                super::oracle_nom::condition::parse_paid_x_comparison,
+                tag(", "),
+            )
+            .parse(i)
+        })?;
+        let body_lower = body.to_lowercase();
+        let (before, _) = nom_on_lower(body, &body_lower, |i| {
+            all_consuming(alt((
+                value(0usize, tag::<_, _, OracleError<'_>>("do all of the above.")),
+                map(
+                    terminated(
+                        take_until(" then do all of the above."),
+                        tag(" then do all of the above."),
+                    ),
+                    str::len,
+                ),
+            )))
+            .parse(i)
+        })?;
+        if rungs.is_empty() || comparator != Comparator::GE {
+            return None;
+        }
+        let mut instructions = Vec::new();
+        if before > 0 {
+            instructions.push((
+                index,
+                gate(Comparator::GE, threshold),
+                body[..before].to_string(),
+            ));
+        }
+        for (line_index, value, text) in rungs {
+            let condition = AbilityCondition::Or {
+                conditions: vec![gate(Comparator::EQ, value), gate(Comparator::GE, threshold)],
+            };
+            instructions.push((line_index, condition, text));
+        }
+        return Some(PaidXLadder {
+            instructions,
+            lines_consumed: index + 1 - start,
+        });
+    }
+    None
 }
 
 fn starts_with_until_duration(line: &str) -> bool {
@@ -10690,6 +10769,36 @@ fn parse_normalized_oracle_ir(
                     emitter.keyword_at(item_line, keyword);
                 }
                 i += 1;
+                continue;
+            }
+
+            if let Some(ladder) = parse_paid_x_ladder(&lines, i) {
+                let consumed = ladder.lines_consumed;
+                for (line_index, condition, body) in ladder.instructions {
+                    ctx.subject = None;
+                    ctx.actor = None;
+                    let ir = parse_spell_line_ir(
+                        &body,
+                        &mut ctx,
+                        card_spell_root,
+                        emitter.prior_spell_slot_seed(),
+                    );
+                    let mut def = lower_ability_ir(&ir);
+                    // CR 608.2c: the "if X is …" governs its whole line, so every
+                    // later sentence of the line is a step of the gated head.
+                    let mut step = def.sub_ability.as_deref_mut();
+                    while let Some(sub) = step {
+                        sub.sub_link = SubAbilityLink::ContinuationStep;
+                        step = sub.sub_ability.as_deref_mut();
+                    }
+                    def.condition = Some(match def.condition.take() {
+                        None => condition,
+                        Some(own) => merge_ability_condition(Some(condition), own),
+                    });
+                    def.description = Some(lines[line_index].trim().to_string());
+                    emitter.ability_at(line_index, def);
+                }
+                i += consumed;
                 continue;
             }
 

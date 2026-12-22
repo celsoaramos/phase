@@ -4244,6 +4244,25 @@ fn parse_delayed_player_damage_body(
     ))
 }
 
+/// CR 603.7 + CR 707.10: "copy it" / "copy that ability" in a delayed trigger on an
+/// activation names the activated ability (the trigger's event source), not a parent
+/// target (Pit Automaton, Leori).
+fn bind_activation_copy_to_event(mode: &TriggerMode, inner: &mut AbilityDefinition) {
+    if !matches!(
+        mode,
+        TriggerMode::AbilityActivated
+            | TriggerMode::LoyaltyAbilityActivated
+            | TriggerMode::KeywordAbilityActivated(_)
+    ) {
+        return;
+    }
+    if let Effect::CopySpell { target, .. } = &mut *inner.effect {
+        if matches!(target, TargetFilter::ParentTarget | TargetFilter::Any) {
+            *target = TargetFilter::TriggeringSource;
+        }
+    }
+}
+
 fn try_parse_whenever_this_turn_from<'a>(
     tp: TextPair<'a>,
     unwindowed: UnwindowedWhenever,
@@ -4504,6 +4523,7 @@ fn try_parse_whenever_this_turn_from<'a>(
     if super::oracle_trigger::delayed_head_names_a_fresh_event_subject(&trigger_def) {
         super::oracle_trigger::rebind_delayed_block_controller(&mut inner);
     }
+    bind_activation_copy_to_event(&trigger_def.mode, &mut inner);
 
     let clause = ParsedEffectClause {
         history: inner_lowered
@@ -5376,19 +5396,7 @@ fn try_parse_when_next_generic_event(tp: TextPair) -> Option<ParsedEffectClause>
         DamageTargetContext::InheritedTargets,
     );
     let mut inner = inner_lowered.value;
-    // CR 603.7 + CR 707.10: "copy it" in a next-activation delayed trigger names
-    // the activated ability (the trigger's event source), not a parent target.
-    if matches!(
-        mode,
-        crate::types::triggers::TriggerMode::AbilityActivated
-            | crate::types::triggers::TriggerMode::KeywordAbilityActivated(_)
-    ) {
-        if let Effect::CopySpell { target, .. } = &mut *inner.effect {
-            if matches!(target, TargetFilter::ParentTarget | TargetFilter::Any) {
-                *target = TargetFilter::TriggeringSource;
-            }
-        }
-    }
+    bind_activation_copy_to_event(&mode, &mut inner);
 
     Some(ParsedEffectClause {
         history: inner_lowered
@@ -50054,6 +50062,8 @@ pub(crate) fn parse_named_choice_object_with_text(
         Some(ChoiceType::color())
     } else if tag::<_, _, E>("odd or even").parse(rest).is_ok() {
         Some(ChoiceType::OddOrEven)
+    } else if tag::<_, _, E>("a planeswalker type").parse(rest).is_ok() {
+        Some(ChoiceType::PlaneswalkerType)
     } else if tag::<_, _, E>("a basic land type").parse(rest).is_ok() {
         Some(ChoiceType::BasicLandType)
     } else if tag::<_, _, E>("a card type other than ")

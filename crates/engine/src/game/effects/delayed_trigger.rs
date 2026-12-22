@@ -101,6 +101,33 @@ fn declared_death_watch_slot(condition: &DelayedTriggerCondition) -> Option<usiz
     (**trigger == expected).then_some(index)
 }
 
+/// CR 603.7c: "a planeswalker of that type" is fixed as the delayed trigger is
+/// created, so a second choice the same turn (double strike) leaves it alone.
+fn bind_chosen_planeswalker_type(
+    condition: &mut DelayedTriggerCondition,
+    choice: Option<&crate::types::ability::ChoiceValue>,
+) {
+    use crate::types::ability::{ChoiceValue, FilterProp, TypeFilter};
+    let (
+        DelayedTriggerCondition::WheneverEvent { trigger, .. },
+        Some(ChoiceValue::PlaneswalkerType(chosen)),
+    ) = (condition, choice)
+    else {
+        return;
+    };
+    if let Some(TargetFilter::Typed(filter)) = trigger.valid_card.as_mut() {
+        let before = filter.properties.len();
+        filter
+            .properties
+            .retain(|prop| !matches!(prop, FilterProp::IsChosenPlaneswalkerType));
+        if filter.properties.len() != before {
+            filter
+                .type_filters
+                .push(TypeFilter::Subtype(chosen.clone()));
+        }
+    }
+}
+
 fn bind_death_return_to_arrival(effect: &mut Effect) {
     // CR 400.7e + CR 603.7c: A direct return finds the object the death put
     // in the graveyard. Both spellings use the event-subject currency check.
@@ -197,6 +224,7 @@ pub fn resolve(
     // CR 603.7a: the origin is the parsed condition and effect, before any binder rewrites them,
     // so each resolution of one creating ability makes the same delayed ability.
     let parsed_origin = (condition.clone(), (*effect_def.effect).clone());
+    bind_chosen_planeswalker_type(&mut condition, state.last_named_choice.as_ref());
     let delayed_watch_incarnation = if let Some(index) = declared_death_watch_slot(&condition) {
         // CR 400.7 + CR 603.7c: The ID-level read can succeed for an inherited
         // operand after a blink. Check this exact declaration's pin as well.
