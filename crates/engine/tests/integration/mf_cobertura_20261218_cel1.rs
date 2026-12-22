@@ -18425,6 +18425,9 @@ fn wand_of_orcus_grants_deathtouch_and_creates_zombies_for_damage() {
 #[test]
 fn wand_of_orcus_ignores_an_unequipped_attacker() {
     assert_eq!(wand_of_orcus(false), (false, false, false, 0));
+}
+
+// ---------------------------------------------------------------------------
 // Jumbo Imp — "At the beginning of your end step, roll a six-sided die and
 // remove a number of +1/+1 counters from this creature equal to the result."
 // ---------------------------------------------------------------------------
