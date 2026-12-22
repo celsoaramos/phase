@@ -746,6 +746,29 @@ fn parse_reveal_hand_static(tp: &TextPair<'_>, text: &str) -> Option<StaticDefin
     )
 }
 
+/// CR 701.25b: "You may look at an additional <N> card(s) each time you
+/// surveil" (Enhanced Surveillance) — the surveil look count grows by N.
+fn parse_surveil_look_additional_static(tp: &TextPair<'_>, text: &str) -> Option<StaticDefinition> {
+    let (_, count) = all_consuming(terminated(
+        nom::sequence::delimited(
+            (opt(tag("you may ")), tag("look at an additional ")),
+            nom_primitives::parse_number,
+            (
+                alt((tag(" cards"), tag(" card"))),
+                tag(" each time you surveil"),
+            ),
+        ),
+        (opt(tag(".")), space0),
+    ))
+    .parse(tp.lower)
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::SurveilLookAdditional { count })
+            .affected(TargetFilter::SelfRef)
+            .description(text.to_string()),
+    )
+}
+
 /// CR 708.5: Single authority for the "[you may ]look at face-down [permanents]
 /// [you don't control | your opponents control] any time" permission phrase.
 /// Strips an optional `"you may "` prefix (the static-line surface form carries
@@ -1782,6 +1805,12 @@ pub(crate) fn parse_static_line_inner(
     // --- "Your opponents/Players play with their hands revealed" ---
     // CR 400.2 + CR 701.20a: continuous effect making hand cards public.
     if let Some(def) = parse_reveal_hand_static(&tp, &text) {
+        return Some(def);
+    }
+
+    // --- "You may look at an additional N cards each time you surveil" ---
+    // CR 701.25b. Runtime integration lives in `effects::surveil::resolve`.
+    if let Some(def) = parse_surveil_look_additional_static(&tp, &text) {
         return Some(def);
     }
 

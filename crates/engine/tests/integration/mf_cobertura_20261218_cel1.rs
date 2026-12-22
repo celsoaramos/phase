@@ -16166,3 +16166,52 @@ fn fall_of_cair_andros_amasses_the_excess_damage() {
 fn fall_of_cair_andros_ignores_damage_without_excess() {
     assert_eq!(fall_of_cair_andros(2), None);
 }
+
+const ENHANCED_SURVEILLANCE: &str = "You may look at an additional two cards each time you surveil.\nExile this enchantment: Shuffle your graveyard into your library.";
+
+/// P0 controls `copies` Enhanced Surveillance and casts "Surveil 1." with ten
+/// cards in the library. Returns how many cards the surveil choice shows.
+fn enhanced_surveillance(copies: usize) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for i in 0..copies {
+        s.add_enchantment_from_oracle(
+            P0,
+            &format!("Enhanced Surveillance {i}"),
+            ENHANCED_SURVEILLANCE,
+        );
+    }
+    for i in 0..10 {
+        s.add_card_to_library_top(P0, &format!("Carta {i}"));
+    }
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Vigia", true, "Surveil 1.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::SurveilChoice { cards, .. } => return cards.len(),
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("escolha inesperada: {other:?}"),
+        }
+    }
+    panic!("o vigiar não pediu escolha");
+}
+
+/// CR 701.25b: Surveil 1 looks at 1 + 2 cards; two copies add up (1 + 4).
+#[test]
+fn enhanced_surveillance_looks_at_two_more_cards_per_copy() {
+    assert_eq!(enhanced_surveillance(1), 3);
+    assert_eq!(enhanced_surveillance(2), 5);
+}
+
+/// Controle: without the enchantment Surveil 1 looks at one card.
+#[test]
+fn surveil_without_enhanced_surveillance_looks_at_one_card() {
+    assert_eq!(enhanced_surveillance(0), 1);
+}

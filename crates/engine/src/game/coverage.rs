@@ -274,6 +274,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // visibility sync is in derived.rs::sync_continuous_hand_reveals().
             | StaticMode::RevealHand { .. }
             | StaticMode::RevealFirstDraw
+            | StaticMode::SurveilLookAdditional { .. }
             // CR 614.1c + CR 122.1: EntersWithAdditionalCounters carries the
             // CounterType + fixed count. Runtime enforcement is in the
             // battlefield-entry counter hook in effects/change_zone.rs, which
@@ -15280,6 +15281,9 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     && effective_lower.contains("revealed")
             }
             StaticMode::RevealFirstDraw => effective_lower.contains("reveal the first card"),
+            StaticMode::SurveilLookAdditional { .. } => {
+                effective_lower.contains("each time you surveil")
+            }
             // CR 601.2f: ReduceCost / RaiseCost / MinimumCost coverage markers,
             // discriminated by the `mode` axis. Trinisphere's "would cost less than"
             // distinguishes Minimum from Reduce ("less to cast") and Raise ("more").

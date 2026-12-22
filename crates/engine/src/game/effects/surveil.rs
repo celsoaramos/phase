@@ -2,6 +2,7 @@ use crate::game::quantity::resolve_quantity_with_targets;
 use crate::types::ability::{Effect, EffectError, EffectKind, ResolvedAbility};
 use crate::types::events::{GameEvent, PlayerActionKind};
 use crate::types::game_state::{GameState, WaitingFor};
+use crate::types::statics::StaticMode;
 
 /// CR 701.25a: Surveil N — look at top N, put any number into graveyard, rest on top in any order.
 ///
@@ -41,7 +42,18 @@ pub fn resolve(
         .find(|p| p.id == surveil_player)
         .ok_or(EffectError::PlayerNotFound)?;
 
-    let count = surveil_num.min(state.library_of(player.id).len());
+    // CR 701.25b: additional cards the surveiling player may look at ("You may
+    // look at an additional two cards each time you surveil" — Enhanced
+    // Surveillance; copies add up). They are part of what is surveiled. Taking
+    // the optional look loses nothing: every looked-at card may go back on top
+    // in its original order. CR 701.25c: surveil 0 is no surveil, so it looks
+    // at nothing extra.
+    let additional = if surveil_num == 0 {
+        0
+    } else {
+        surveil_additional_look(state, surveil_player)
+    };
+    let count = (surveil_num + additional).min(state.library_of(player.id).len());
     // CR 701.25c: If a player is instructed to surveil 0, no surveil event occurs.
     if surveil_num == 0 {
         events.push(GameEvent::EffectResolved {
@@ -90,6 +102,18 @@ pub fn resolve(
     });
 
     Ok(())
+}
+
+/// CR 701.25b: how many additional cards `player` looks at when surveiling —
+/// the sum of the `StaticMode::SurveilLookAdditional` statics they control.
+fn surveil_additional_look(state: &GameState, player: crate::types::player::PlayerId) -> usize {
+    crate::game::functioning_abilities::game_active_statics(state)
+        .filter(|(source, _)| source.controller == player)
+        .map(|(_, def)| match def.mode {
+            StaticMode::SurveilLookAdditional { count } => count as usize,
+            _ => 0,
+        })
+        .sum()
 }
 
 #[cfg(test)]

@@ -124028,3 +124028,20 @@ fn excess_damage_trigger_reads_that_excess_damage_from_its_antecedent() {
         "{execute:#?}"
     );
 }
+
+#[test]
+fn surveil_look_additional_static_reads_its_count() {
+    // CR 701.25b: Enhanced Surveillance.
+    let parsed = parse_oracle_text(
+        "You may look at an additional two cards each time you surveil.",
+        "Enhanced Surveillance",
+        &[],
+        &["Enchantment".into()],
+        &[],
+    );
+    assert_eq!(parsed.statics.len(), 1, "{parsed:#?}");
+    assert_eq!(
+        parsed.statics[0].mode,
+        crate::types::statics::StaticMode::SurveilLookAdditional { count: 2 }
+    );
+}
