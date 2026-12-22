@@ -2672,6 +2672,15 @@ pub enum StaticMode {
     /// modification `IgnoreLandwalkForBlocking` uses). Enforced inside the shadow
     /// block-legality seam in `combat.rs`, not as a layer-6 keyword grant.
     CanBlockShadow,
+    /// CR 509.1b + CR 609.4 + CR 702.9b + CR 702.17b: the affected creature may
+    /// block a flying attacker matching `attackers` as though it had reach
+    /// ("This creature can block Dragons as though it had reach." — Dragon
+    /// Hunter); `None` = any flying attacker. Only the CR 702.9b block
+    /// restriction is lifted — it grants no reach (no layer-6 keyword).
+    /// Enforced in the flying block-legality seam in `combat.rs`.
+    CanBlockAsThoughReach {
+        attackers: Option<TargetFilter>,
+    },
     /// CR 510.1a: This creature assigns no combat damage.
     /// Used for creatures like Ornithopter of Paradise and various Walls that can
     /// attack/block but deal 0 combat damage.
@@ -2936,6 +2945,7 @@ pub enum StaticModeKind {
     IgnoreLandwalkForBlocking,
     CanActivateAbilitiesAsThoughHaste,
     CanBlockShadow,
+    CanBlockAsThoughReach,
     AssignNoCombatDamage,
     UntapsDuringEachOtherPlayersUntapStep,
     DrawsDuringEachOtherPlayersDrawStep,
@@ -3127,6 +3137,7 @@ impl StaticMode {
                 StaticModeKind::CanActivateAbilitiesAsThoughHaste
             }
             StaticMode::CanBlockShadow => StaticModeKind::CanBlockShadow,
+            StaticMode::CanBlockAsThoughReach { .. } => StaticModeKind::CanBlockAsThoughReach,
             StaticMode::AssignNoCombatDamage => StaticModeKind::AssignNoCombatDamage,
             StaticMode::UntapsDuringEachOtherPlayersUntapStep => {
                 StaticModeKind::UntapsDuringEachOtherPlayersUntapStep
@@ -3284,6 +3295,7 @@ impl StaticMode {
             | StaticMode::IgnoreLandwalkForBlocking { .. }
             | StaticMode::CanActivateAbilitiesAsThoughHaste
             | StaticMode::CanBlockShadow
+            | StaticMode::CanBlockAsThoughReach { .. }
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -3685,6 +3697,7 @@ impl StaticMode {
             | StaticMode::IgnoreLandwalkForBlocking { .. }
             | StaticMode::CanActivateAbilitiesAsThoughHaste
             | StaticMode::CanBlockShadow
+            | StaticMode::CanBlockAsThoughReach { .. }
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
             | StaticMode::DrawsDuringEachOtherPlayersDrawStep
@@ -4210,6 +4223,12 @@ impl fmt::Display for StaticMode {
                 write!(f, "CanActivateAbilitiesAsThoughHaste")
             }
             StaticMode::CanBlockShadow => write!(f, "CanBlockShadow"),
+            StaticMode::CanBlockAsThoughReach { attackers: None } => {
+                write!(f, "CanBlockAsThoughReach")
+            }
+            StaticMode::CanBlockAsThoughReach {
+                attackers: Some(attackers),
+            } => write!(f, "CanBlockAsThoughReach({attackers:?})"),
             StaticMode::AssignNoCombatDamage => write!(f, "AssignNoCombatDamage"),
             StaticMode::UntapsDuringEachOtherPlayersUntapStep => {
                 write!(f, "UntapsDuringEachOtherPlayersUntapStep")
@@ -4775,6 +4794,7 @@ impl FromStr for StaticMode {
             }
             "CanActivateAbilitiesAsThoughHaste" => StaticMode::CanActivateAbilitiesAsThoughHaste,
             "CanBlockShadow" => StaticMode::CanBlockShadow,
+            "CanBlockAsThoughReach" => StaticMode::CanBlockAsThoughReach { attackers: None },
             s if s.starts_with("StepEndUnspentMana(") => StaticMode::Other(s.to_string()),
             "UnspentManaLossCausesLifeLoss" => StaticMode::UnspentManaLossCausesLifeLoss,
             "WinFirstCoinFlipSetEachTurn" => StaticMode::WinFirstCoinFlipSetEachTurn,

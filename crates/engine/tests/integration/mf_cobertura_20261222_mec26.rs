@@ -10,6 +10,9 @@
 //! - **Seeker of Slaanesh** / **Trove of Temptation**: "Each opponent must
 //!   attack [you or a planeswalker you control] with at least one creature each
 //!   combat if able." Exigência de ataque do jogador (CR 508.1d).
+//! - **Dragon Hunter**: "This creature can block Dragons as though it had
+//!   reach." Só a restrição de voar é levantada, sem conceder alcance
+//!   (CR 609.4, CR 702.9b).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -313,4 +316,70 @@ fn trove_of_temptation_requires_attacking_its_controller() {
     )
     .is_ok());
     assert!(validate_attack_declaration(state, &[(b, AttackTarget::Player(P0))], &[]).is_ok());
+}
+
+// ---------------------------------------------------------------------------
+// Dragon Hunter: "This creature can block Dragons as though it had reach."
+// (CR 509.1b + CR 609.4 + CR 702.9b + CR 702.17b).
+// ---------------------------------------------------------------------------
+
+const DRAGON_HUNTER: &str =
+    "Protection from Dragons\nThis creature can block Dragons as though it had reach.";
+
+struct HunterBoard {
+    runner: GameRunner,
+    hunter: ObjectId,
+    dragon: ObjectId,
+    bird: ObjectId,
+    soldier: ObjectId,
+}
+
+/// P0 ataca com um Dragão voador e um Pássaro voador; P1 tem Dragon Hunter e
+/// um soldado sem alcance.
+fn hunter_board() -> HunterBoard {
+    let mut s = GameScenario::new();
+    let dragon = {
+        let mut b = s.add_creature(P0, "Shivan Test Dragon", 5, 5);
+        b.flying().with_subtypes(vec!["Dragon"]);
+        b.id()
+    };
+    let bird = {
+        let mut b = s.add_creature(P0, "Test Bird", 1, 1);
+        b.flying().with_subtypes(vec!["Bird"]);
+        b.id()
+    };
+    let hunter = s
+        .add_creature_from_oracle(P1, "Dragon Hunter", 2, 1, DRAGON_HUNTER)
+        .id();
+    let soldier = s.add_creature(P1, "Test Soldier", 2, 2).id();
+    HunterBoard {
+        runner: s.build(),
+        hunter,
+        dragon,
+        bird,
+        soldier,
+    }
+}
+
+#[test]
+fn dragon_hunter_blocks_a_flying_dragon() {
+    use engine::game::combat::{can_block_pair, validate_blockers};
+    let b = hunter_board();
+    let state = b.runner.state();
+    assert!(can_block_pair(state, b.hunter, b.dragon));
+    assert!(validate_blockers(state, &[(b.hunter, b.dragon)]).is_ok());
+    // "As though" não concede alcance (CR 609.4).
+    assert!(!state.objects[&b.hunter].has_keyword(&engine::types::keywords::Keyword::Reach));
+}
+
+/// Controle: o Pássaro voador não é Dragão, e o soldado não tem a permissão.
+#[test]
+fn dragon_hunter_cannot_block_other_fliers_and_lends_nothing() {
+    use engine::game::combat::{can_block_pair, validate_blockers};
+    let b = hunter_board();
+    let state = b.runner.state();
+    assert!(!can_block_pair(state, b.hunter, b.bird));
+    assert!(validate_blockers(state, &[(b.hunter, b.bird)]).is_err());
+    assert!(!can_block_pair(state, b.soldier, b.dragon));
+    assert!(validate_blockers(state, &[(b.soldier, b.dragon)]).is_err());
 }

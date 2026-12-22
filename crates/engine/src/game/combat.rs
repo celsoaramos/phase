@@ -3137,6 +3137,41 @@ fn blocker_filter_context(
     )
 }
 
+/// CR 509.1b + CR 609.4 + CR 702.9b + CR 702.17b: whether a functioning
+/// `CanBlockAsThoughReach` static lets `blocker` block the flying `attacker`
+/// ("can block Dragons as though it had reach" — Dragon Hunter). Only this
+/// "as though" permission applies (CR 609.4): the blocker gains no reach.
+/// The attacker filter is read from the carrier's point of view. Gated on the
+/// static's presence so boards without one never sweep.
+fn blocker_can_block_as_though_reach(
+    state: &GameState,
+    blocker: &GameObject,
+    attacker: &GameObject,
+) -> bool {
+    if !static_kind_present(state, StaticModeKind::CanBlockAsThoughReach) {
+        return false;
+    }
+    let context = crate::game::static_abilities::StaticCheckContext {
+        target_id: Some(blocker.id),
+        ..Default::default()
+    };
+    super::functioning_abilities::game_functioning_statics(state).any(|(carrier, def)| {
+        let StaticMode::CanBlockAsThoughReach { attackers } = &def.mode else {
+            return false;
+        };
+        crate::game::static_abilities::static_ability_match_applies(
+            state, &def.mode, &context, carrier, def,
+        ) && attackers.as_ref().is_none_or(|filter| {
+            matches_target_filter(
+                state,
+                attacker.id,
+                filter,
+                &FilterContext::from_source(state, carrier.id),
+            )
+        })
+    })
+}
+
 /// CR 509.1b + CR 609.4 + CR 702.28b: A creature without shadow normally can't
 /// block a creature with shadow. This returns `true` when the blocker has a
 /// functioning `CanBlockShadow` static — "~ can block creatures with shadow as
@@ -4270,6 +4305,7 @@ fn validate_blockers_core(
         if attacker.has_keyword(&Keyword::Flying)
             && !blocker.has_keyword(&Keyword::Flying)
             && !blocker.has_keyword(&Keyword::Reach)
+            && !blocker_can_block_as_though_reach(state, blocker, attacker)
         {
             return Err(format!(
                 "{:?} cannot block {:?} (flying, no flying/reach)",
@@ -9383,6 +9419,7 @@ pub fn can_block_pair_with_precomputed(
     if attacker.has_keyword(&Keyword::Flying)
         && !blocker.has_keyword(&Keyword::Flying)
         && !blocker.has_keyword(&Keyword::Reach)
+        && !blocker_can_block_as_though_reach(state, blocker, attacker)
     {
         return false;
     }

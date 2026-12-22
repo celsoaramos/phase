@@ -3715,6 +3715,54 @@ pub(crate) fn parse_block_shadow_as_though(
     )
 }
 
+/// CR 509.1b + CR 609.4 + CR 702.9b + CR 702.17b: parse "<subject> can block
+/// <attackers> as though <it|they> had reach" (Dragon Hunter: "This creature
+/// can block Dragons as though it had reach.") into a
+/// `StaticMode::CanBlockAsThoughReach` on `affected`. The attacker class goes
+/// through the shared block-object grammar; `creatures with flying` names every
+/// flier and lowers to `attackers: None`. Declines (graceful fall-through) when
+/// the tail is not exactly the reach permission.
+#[inline(never)]
+pub(crate) fn parse_block_as_though_reach(
+    tp: &TextPair<'_>,
+    description: &str,
+) -> Option<StaticDefinition> {
+    type VE<'a> = OracleError<'a>;
+
+    let (subject_prefix, after_block) =
+        nom_primitives::scan_split_at_phrase(tp.lower, |i| tag::<_, _, VE>("can block ").parse(i))?;
+    let (rest, attackers) = preceded(
+        tag::<_, _, VE>("can block "),
+        alt((
+            value(None, tag("creatures with flying")),
+            map(super::shared::parse_block_object_filter, Some),
+        )),
+    )
+    .parse(after_block)
+    .ok()?;
+    let (rest, _) = (
+        tag::<_, _, VE>(" as though "),
+        alt((tag("it"), tag("they"))),
+        tag(" had reach"),
+        opt(tag(".")),
+        space0,
+    )
+        .parse(rest)
+        .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+
+    let subject_original = tp.original[..subject_prefix.len()].trim();
+    let affected = parse_continuous_subject_filter(subject_original)?;
+
+    Some(
+        StaticDefinition::new(StaticMode::CanBlockAsThoughReach { attackers })
+            .affected(affected)
+            .description(description.to_string()),
+    )
+}
+
 /// CR 508.1d / CR 509.1c: Parse subject-scoped "attack/block each combat if able" patterns.
 ///
 /// Handles "All creatures attack each combat if able", "Creatures you control attack each

@@ -205,6 +205,9 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // declare-attackers validation.
             | StaticMode::MustAttackDefender { .. }
             | StaticMode::MustAttackWithAtLeastOneCreature { .. }
+            // CR 509.1b + CR 702.9b: CanBlockAsThoughReach carries the attacker
+            // filter (Dragon Hunter). Enforced in combat.rs block legality.
+            | StaticMode::CanBlockAsThoughReach { .. }
             // CR 509.1b: CantBeBlockedByMoreThan carries the blocker maximum
             // (Stalking Tiger). Enforced in combat.rs declare-blockers validation.
             | StaticMode::CantBeBlockedByMoreThan { .. }

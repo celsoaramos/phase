@@ -1481,6 +1481,7 @@ impl LegalityPoisonGates {
                     | StaticMode::MaxBlockersEachCombat { .. }
                     | StaticMode::ExtraBlockers { .. }
                     | StaticMode::CanBlockShadow
+                    | StaticMode::CanBlockAsThoughReach { .. }
                     | StaticMode::IgnoreLandwalkForBlocking { .. }
                     | StaticMode::Menace
             ) {
