@@ -1448,6 +1448,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 parts.push(format!("that could produce {mana:?} mana"))
             }
             FilterProp::TopOfLibrary => parts.push("on top of a library".into()),
+            FilterProp::CardDirectlyAbove { filter } => {
+                parts.push(format!("with {} directly above it", fmt_target(filter)))
+            }
             FilterProp::HasActivatedAbility { kind } => match kind {
                 None => parts.push("with an activated ability".into()),
                 Some(kind) => parts.push(format!("with a {kind:?} activated ability")),

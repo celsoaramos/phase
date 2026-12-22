@@ -8570,6 +8570,33 @@ fn parse_source_in_zone_condition(input: &str) -> OracleResult<'_, StaticConditi
     } else {
         (rest, None)
     };
+    // CR 404.1 + CR 404.2: "this card is in your graveyard with a creature
+    // card directly above it" (Death Spark, Krovikan Horror) — the graveyard
+    // gate plus the card directly above the source in that ordered pile.
+    let (rest, card_above) = if !negated
+        && first == Zone::Graveyard
+        && matches!(condition, StaticCondition::SourceInZone { .. })
+    {
+        opt(parse_card_directly_above_suffix).parse(rest)?
+    } else {
+        (rest, None)
+    };
+    let condition = match card_above {
+        Some(filter) => StaticCondition::And {
+            conditions: vec![
+                condition,
+                StaticCondition::SourceMatchesFilter {
+                    filter: TargetFilter::Typed(TypedFilter {
+                        properties: vec![FilterProp::CardDirectlyAbove {
+                            filter: Box::new(filter),
+                        }],
+                        ..TypedFilter::default()
+                    }),
+                },
+            ],
+        },
+        None => condition,
+    };
     let condition = match with_counter {
         Some(counter) => StaticCondition::And {
             conditions: vec![
@@ -8593,6 +8620,21 @@ fn parse_source_in_zone_condition(input: &str) -> OracleResult<'_, StaticConditi
         condition
     };
     Ok((rest, condition))
+}
+
+/// CR 404.2: " with <a card type phrase> directly above it" — the card on top
+/// of the source in its graveyard pile, read as a type filter.
+fn parse_card_directly_above_suffix(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, phrase) = preceded(
+        tag(" with "),
+        terminated(take_until(" directly above it"), tag(" directly above it")),
+    )
+    .parse(input)?;
+    let (filter, remainder) = parse_type_phrase_folding(phrase);
+    if matches!(filter, TargetFilter::Any) || !remainder.trim().is_empty() {
+        return Err(oracle_err(input));
+    }
+    Ok((rest, filter))
 }
 
 fn parse_zone_list_separator(input: &str) -> OracleResult<'_, ()> {
@@ -17323,6 +17365,39 @@ mod tests {
             }
             _ => panic!("expected QuantityComparison"),
         }
+    }
+
+    /// CR 404.2: "this card is in your graveyard with a creature card directly
+    /// above it" is the graveyard gate plus the card on top of the source.
+    #[test]
+    fn source_in_graveyard_with_a_card_directly_above_it() {
+        let (rest, c) = parse_inner_condition(
+            "this card is in your graveyard with a creature card directly above it",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        let StaticCondition::And { conditions } = c else {
+            panic!("expected And, got {c:?}");
+        };
+        assert_eq!(
+            conditions[0],
+            StaticCondition::SourceInZone {
+                zone: Zone::Graveyard
+            }
+        );
+        let StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(tf),
+        } = &conditions[1]
+        else {
+            panic!("expected SourceMatchesFilter, got {:?}", conditions[1]);
+        };
+        let [FilterProp::CardDirectlyAbove { filter }] = tf.properties.as_slice() else {
+            panic!("expected CardDirectlyAbove, got {:?}", tf.properties);
+        };
+        assert!(matches!(
+            filter.as_ref(),
+            TargetFilter::Typed(inner) if inner.type_filters == vec![TypeFilter::Creature]
+        ));
     }
 
     #[test]

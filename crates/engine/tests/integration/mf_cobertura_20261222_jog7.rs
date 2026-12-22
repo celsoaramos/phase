@@ -83,3 +83,79 @@ fn isildurs_fateful_strike_spares_a_hand_of_four() {
     assert_eq!(asked, None, "four cards is not more than four");
     assert_eq!(in_zone(&runner, &hand, Zone::Hand), 4);
 }
+
+// ---------------------------------------------------------------------------
+// The card directly above in a graveyard (CR 404.1 + CR 404.2): Death Spark
+// ---------------------------------------------------------------------------
+
+const DEATH_SPARK: &str = "Death Spark deals 1 damage to any target.\nAt the beginning of your upkeep, if this card is in your graveyard with a creature card directly above it, you may pay {1}. If you do, return this card to your hand.";
+
+/// P1 owns Death Spark in the graveyard with `above_is_creature` deciding
+/// whether a creature card or an instant card was put on top of it; a
+/// creature card lies beneath it either way. Runs P1's upkeep, accepting the
+/// optional payment, and returns Death Spark's zone, whether the trigger
+/// offered the payment, and whether P1's land was tapped to pay it.
+fn death_spark_after_upkeep(above_is_creature: bool) -> (Zone, bool, bool) {
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::End);
+    scenario.with_library_top(P0, &["P0 Top A", "P0 Top B"]);
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B"]);
+    let land = scenario.add_basic_land(P1, ManaColor::Black);
+    scenario.add_creature_to_graveyard(P1, "Buried Bear", 2, 2);
+    let spark = scenario
+        .add_spell_to_graveyard(P1, "Death Spark", true)
+        .from_oracle_text(DEATH_SPARK)
+        .id();
+    if above_is_creature {
+        scenario.add_creature_to_graveyard(P1, "Fallen Ogre", 3, 3);
+    } else {
+        scenario.add_spell_to_graveyard(P1, "Spent Shock", true);
+    }
+    let mut runner = scenario.build();
+    runner.advance_to_upkeep();
+    let mut offered = false;
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty() {
+                    break;
+                }
+                runner.resolve_top();
+            }
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                assert_eq!(player, P1, "Death Spark's owner decides");
+                offered = true;
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept the payment");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("the prompt has an answer");
+                runner.act(action).expect("answer the prompt");
+            }
+        }
+    }
+    let state = runner.state();
+    (
+        state.objects[&spark].zone,
+        offered,
+        state.objects[&land].tapped,
+    )
+}
+
+#[test]
+fn death_spark_returns_under_a_creature_card() {
+    assert_eq!(death_spark_after_upkeep(true), (Zone::Hand, true, true));
+}
+
+#[test]
+fn death_spark_stays_under_a_noncreature_card() {
+    assert_eq!(
+        death_spark_after_upkeep(false),
+        (Zone::Graveyard, false, false)
+    );
+}

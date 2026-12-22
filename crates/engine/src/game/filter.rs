@@ -291,6 +291,9 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         // (Reflecting Pool); CR 401.2: a permanent put on top of a library
         // changes which card is on top. Conservatively escalate both.
         FilterProp::CouldProduceMana { .. } | FilterProp::TopOfLibrary => true,
+        // CR 404.2: which card sits directly above this one depends on the
+        // rest of the pile.
+        FilterProp::CardDirectlyAbove { .. } => true,
         // CR 603.4: "shares a quality with" a reference set is population
         // dependent ONLY when a reference filter is present — the reference set
         // is battlefield-derived. The multi-target group-share form
@@ -1069,6 +1072,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::WasKicked
         // CR 401.2: library position, not a characteristic.
         | FilterProp::TopOfLibrary
+        | FilterProp::CardDirectlyAbove { .. }
         | FilterProp::InZone { .. }
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
         | FilterProp::AttachedTo { to: AttachmentReferent::Recipient }
@@ -1237,6 +1241,8 @@ fn entered_object_perturbs_filter_prop(
         // CR 401.2: an object entering the battlefield never joins a library
         // and leaves none of them, so the top cards are unchanged.
         FilterProp::TopOfLibrary => false,
+        // CR 404.2: an object entering the battlefield joins no graveyard.
+        FilterProp::CardDirectlyAbove { .. } => false,
         // The entered object's name joins the comparison set, so any entry
         // matching the inner filter changes the "different name than each X"
         // membership for pre-existing objects. No inner filter ⇒ conservatively
@@ -3482,6 +3488,7 @@ fn filter_prop_contains_input(
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
+            | FilterProp::CardDirectlyAbove { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -4308,6 +4315,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
+        | FilterProp::CardDirectlyAbove { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -4918,6 +4926,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
+        | FilterProp::CardDirectlyAbove { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -7735,6 +7744,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
+        | FilterProp::CardDirectlyAbove { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11079,6 +11089,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
+            | FilterProp::CardDirectlyAbove { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -11563,6 +11574,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
+        | FilterProp::CardDirectlyAbove { .. }
         | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Spell-cast records snapshot keywords but not
         // all ability lists, so "no abilities" cannot be proven here.
@@ -13557,6 +13569,28 @@ fn matches_filter_prop(
         FilterProp::TopOfLibrary => {
             obj.zone == Zone::Library && state.library_of(obj.owner).front() == Some(&object_id)
         }
+        // CR 404.1 + CR 404.2: a graveyard is one ordered pile whose newest
+        // card is on top (the back of the pile), so the card "directly above"
+        // this one is the next card toward the top.
+        FilterProp::CardDirectlyAbove { filter } => {
+            if obj.zone != Zone::Graveyard {
+                return false;
+            }
+            let pile = state.graveyard_of(obj.owner);
+            let Some(index) = pile.iter().position(|id| *id == object_id) else {
+                return false;
+            };
+            let Some(&above) = pile.get(index + 1) else {
+                return false;
+            };
+            let nested_ctx = match source.controller {
+                Some(controller) => {
+                    FilterContext::from_source_with_controller(source.id, controller)
+                }
+                None => FilterContext::from_source(state, source.id),
+            };
+            matches_target_filter(state, above, filter, &nested_ctx)
+        }
         // CR 113.1 + CR 113.3: "no abilities" means no keyword abilities and
         // no activated, triggered, replacement, or static abilities.
         FilterProp::HasNoAbilities => object_has_no_abilities(obj),
@@ -15199,6 +15233,7 @@ fn zone_change_record_matches_property(
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
+        | FilterProp::CardDirectlyAbove { .. }
         | FilterProp::HasActivatedAbility { .. }
         // CR 113.1 + CR 113.3: Zone-change records do not snapshot all
         // ability lists, so "no abilities" cannot be proven here.
@@ -32060,6 +32095,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
+            | FilterProp::CardDirectlyAbove { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
