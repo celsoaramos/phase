@@ -1899,8 +1899,10 @@ pub enum Keyword {
     /// The ledger is cleared at cleanup (CR 514) by `turns::run_cleanup`.
     /// `casting::casting_variant_candidates` checks the ledger to surface
     /// `CastingVariant::Freerunning`; `casting_costs` substitutes the
-    /// Freerunning cost for the printed cost. Fully wired.
-    Freerunning(ManaCost),
+    /// Freerunning cost for the printed cost. Fully wired. The cost is usually
+    /// mana, but can be any cost ("Freerunning—Return a blue creature you
+    /// control to its owner's hand." on Escape Detection).
+    Freerunning(AbilityCost),
 
     /// CR 702.191a: Increment — spell-cast trigger synthesized in
     /// `database::synthesis::synthesize_increment`.
@@ -3551,7 +3553,11 @@ impl FromStr for Keyword {
                 }
                 "spectacle" => return Ok(Keyword::Spectacle(parse_keyword_mana_cost(p))),
                 // CR 702.173a: Freerunning alternative cost.
-                "freerunning" => return Ok(Keyword::Freerunning(parse_keyword_mana_cost(p))),
+                "freerunning" => {
+                    return Ok(Keyword::Freerunning(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 "surge" => return Ok(Keyword::Surge(parse_keyword_mana_cost(p))),
                 "encore" => return Ok(Keyword::Encore(parse_keyword_mana_cost(p))),
                 "buyback" => {
@@ -4667,7 +4673,16 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
         "MoreThanMeetsTheEye" => Ok(Keyword::MoreThanMeetsTheEye(mana(data)?)),
         "Spectacle" => Ok(Keyword::Spectacle(mana(data)?)),
         // CR 702.173a: Freerunning alternative cost.
-        "Freerunning" => Ok(Keyword::Freerunning(mana(data)?)),
+        // Accepts both the legacy ManaCost payload and the AbilityCost one.
+        "Freerunning" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Freerunning(cost))
+            } else {
+                Ok(Keyword::Freerunning(AbilityCost::Mana {
+                    cost: mana(data)?,
+                }))
+            }
+        }
         "Surge" => Ok(Keyword::Surge(mana(data)?)),
         // CR 702.59a: Recover {cost}
         // CR 702.59a: accept both the legacy ManaCost payload and the AbilityCost one.
@@ -5220,7 +5235,11 @@ pub mod test_helpers {
                 cost: mc("{5}{W}{W}{W}"),
             },
             Keyword::MoreThanMeetsTheEye(mc("{2}{R}")),
-            Keyword::Freerunning(mc("{2}{R}")),
+            Keyword::Freerunning(AbilityCost::ReturnToHand {
+                count: 1,
+                filter: None,
+                from_zone: None,
+            }),
             Keyword::Specialize(mc("{2}{R}")),
             Keyword::Offering("Fox".to_string()),
             Keyword::Unknown("Xyzzy".to_string()),
@@ -7155,7 +7174,9 @@ mod tests {
     #[test]
     fn freerunning_from_str_parses_cost() {
         let parsed = Keyword::from_str("freerunning:{3}{B}{B}").unwrap();
-        let expected_cost = parse_keyword_mana_cost("{3}{B}{B}");
+        let expected_cost = AbilityCost::Mana {
+            cost: parse_keyword_mana_cost("{3}{B}{B}"),
+        };
         match parsed {
             Keyword::Freerunning(cost) => {
                 assert_eq!(cost, expected_cost, "Freerunning cost mismatch");
@@ -7167,7 +7188,9 @@ mod tests {
     /// CR 702.173a: Freerunning keyword discriminant and serde round-trip.
     #[test]
     fn freerunning_kind_and_round_trip() {
-        let kw = Keyword::Freerunning(parse_keyword_mana_cost("{3}{B}{B}"));
+        let kw = Keyword::Freerunning(AbilityCost::Mana {
+            cost: parse_keyword_mana_cost("{3}{B}{B}"),
+        });
         assert_eq!(kw.kind(), KeywordKind::Freerunning);
         let json = serde_json::to_value(&kw).unwrap();
         let deserialized: Keyword = serde_json::from_value(json.clone()).unwrap();
@@ -7186,7 +7209,8 @@ mod tests {
         let kw = keyword_from_tagged("Freerunning", &data).unwrap();
         assert_eq!(kw.kind(), KeywordKind::Freerunning);
         match kw {
-            Keyword::Freerunning(_) => {} // cost shape validated by ManaCost deser
+            // The legacy bare ManaCost payload reads as a mana cost.
+            Keyword::Freerunning(AbilityCost::Mana { .. }) => {}
             other => panic!("expected Keyword::Freerunning, got {other:?}"),
         }
     }

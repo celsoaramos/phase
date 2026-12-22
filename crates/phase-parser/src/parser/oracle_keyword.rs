@@ -2245,6 +2245,13 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
         return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Madness(cost), ""));
     }
 
+    // CR 702.173a + CR 118.9: Freerunning with an em-dash cost that is not
+    // mana ("Freerunning—Return a blue creature you control to its owner's
+    // hand." on Escape Detection).
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("freerunning\u{2014}").parse(text) {
+        return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Freerunning(cost), ""));
+    }
+
     // CR 702.34a: Flashback with em-dash cost — covers single non-mana costs
     // ("flashback—tap N untapped white creatures you control"), single mana costs
     // ("flashback—{2}{R}"), and compound costs ("flashback—{1}{U}, Pay 3 life").
@@ -6946,6 +6953,23 @@ mod tests {
         assert!(matches!(&costs[1], AbilityCost::PayLife { .. }));
     }
 
+    /// CR 702.173a + CR 118.9: Escape Detection — "Freerunning—Return a blue
+    /// creature you control to its owner's hand." is a non-mana freerunning cost.
+    #[test]
+    fn parse_granted_keyword_fragment_freerunning_em_dash_bounce() {
+        let kw = parse_granted_keyword_fragment(
+            "freerunning\u{2014}return a blue creature you control to its owner's hand",
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                kw,
+                Keyword::Freerunning(AbilityCost::ReturnToHand { count: 1, .. })
+            ),
+            "got {kw:?}"
+        );
+    }
+
     /// CR 702.152a: Sabin, Master Monk — "Blitz—{2}{R}{R}, Discard a card."
     /// The em-dash blitz form is a compound alternative cost (CR 118.9): the
     /// mana sub-cost is paid as the spell's total cost and the discard is an
@@ -7393,9 +7417,7 @@ mod tests {
         use crate::types::keywords::Keyword;
         let kw = parse_granted_keyword_fragment("freerunning {3}{b}{b}").unwrap();
         match kw {
-            Keyword::Freerunning(_cost) => {
-                // Successfully parsed — cost structure validated by ManaCost parser
-            }
+            Keyword::Freerunning(AbilityCost::Mana { .. }) => {}
             other => panic!("expected Keyword::Freerunning, got {other:?}"),
         }
     }

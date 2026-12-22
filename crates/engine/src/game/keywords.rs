@@ -856,8 +856,10 @@ pub(crate) fn resolve_self_cost_spell_keyword(
         Keyword::Dash(cost) => Keyword::Dash(resolve_keyword_mana_cost(state, object_id, cost)),
         Keyword::Prowl(cost) => Keyword::Prowl(resolve_keyword_mana_cost(state, object_id, cost)),
         Keyword::Surge(cost) => Keyword::Surge(resolve_keyword_mana_cost(state, object_id, cost)),
-        Keyword::Freerunning(cost) => {
-            Keyword::Freerunning(resolve_keyword_mana_cost(state, object_id, cost))
+        Keyword::Freerunning(AbilityCost::Mana { cost }) => {
+            Keyword::Freerunning(AbilityCost::Mana {
+                cost: resolve_keyword_mana_cost(state, object_id, cost),
+            })
         }
         Keyword::Evoke(EvokeCost::Mana(cost)) => Keyword::Evoke(EvokeCost::Mana(
             resolve_keyword_mana_cost(state, object_id, cost),

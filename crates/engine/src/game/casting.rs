@@ -12556,7 +12556,14 @@ fn prepare_spell_cast_announced_inner(
         effective_spell_keywords(state, player, object_id)
             .iter()
             .find_map(|k| match k {
-                crate::types::keywords::Keyword::Freerunning(cost) => Some(cost.clone()),
+                // CR 601.2g: the mana part replaces the mana cost (none at all
+                // is {0}: Escape Detection's bounce); a non-mana part is the
+                // residual `alternative_cost_residual` charges (CR 601.2h).
+                crate::types::keywords::Keyword::Freerunning(cost) => Some(
+                    split_alt_cost_components(cost)
+                        .0
+                        .unwrap_or_else(crate::types::mana::ManaCost::zero),
+                ),
                 _ => None,
             })
     } else {
@@ -26659,6 +26666,29 @@ fn can_cast_prepared_now_with_probe(
             Ok(Some(FlashbackCost::NonMana(ref cost)))
                 if !cost.is_payable_for_spell(state, player, prepared.object_id) =>
             {
+                return false;
+            }
+            Err(_) => return false,
+            Ok(_) => {}
+        }
+    }
+
+    // CR 118.9 + CR 601.2h: the non-mana part of a madness or freerunning cost
+    // (`alternative_cost_residual`, the authority payment charges) must be
+    // payable in full, so legal actions never offer a cast whose payment must
+    // fail (Escape Detection with no blue creature to return).
+    if matches!(
+        prepared.casting_variant,
+        CastingVariant::Madness | CastingVariant::Freerunning
+    ) {
+        match casting_costs::alternative_cost_residual(
+            state,
+            player,
+            prepared.object_id,
+            prepared.casting_variant,
+            prepared.alternative_cost_keyword.as_ref(),
+        ) {
+            Ok(Some(ref cost)) if !cost.is_payable_for_spell(state, player, prepared.object_id) => {
                 return false;
             }
             Err(_) => return false,

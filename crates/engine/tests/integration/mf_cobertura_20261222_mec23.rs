@@ -4,12 +4,15 @@
 //!   loucura era só mana, e a linha composta caía em `Unimplemented`. Agora o
 //!   custo é um `AbilityCost`: a parte de mana vira o custo do feitiço
 //!   (CR 601.2g) e a vida é paga junto (CR 601.2h, CR 119.4).
+//! - **Escape Detection**: "Freerunning—Return a blue creature you control to
+//!   its owner's hand." O custo de freerunning era só mana; agora é um
+//!   `AbilityCost`, e um custo sem mana custa {0} de mana mais o devolver.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+use engine::types::mana::{ManaColor, ManaCost, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -131,4 +134,69 @@ fn shadowgrange_archfiend_madness_needs_eight_life() {
     assert_eq!(out.pool, 3);
     assert_eq!(out.life, 7);
     assert_eq!(out.opponent_creatures.len(), 2);
+}
+
+const ESCAPE_DETECTION: &str = "Freerunning\u{2014}Return a blue creature you control to its owner's hand. (You may cast this spell for its freerunning cost if you dealt combat damage to a player this turn with an Assassin or commander.)\nReturn target creature to its owner's hand.\nDraw a card.";
+
+/// P0 has no mana, controls `own` (a 1/1 of `own_color`) and has dealt combat
+/// damage with an Assassin this turn (CR 702.173a); P1 controls a 2/2.
+fn escape_detection_board(own_color: ManaColor) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PostCombatMain);
+    scenario.with_library_top(P0, &["Island", "Island", "Island"]);
+    scenario.with_library_top(P1, &["Island", "Island", "Island"]);
+    let spell = scenario
+        .add_spell_to_hand(P0, "Escape Detection", true)
+        .from_oracle_text_with_keywords(&["Freerunning"], ESCAPE_DETECTION)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let own = scenario
+        .add_creature(P0, "Own Creature", 1, 1)
+        .with_color(vec![own_color])
+        .id();
+    let target = scenario.add_creature(P1, "Opposing Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .assassin_or_commander_dealt_combat_damage_this_turn
+        .insert(P0);
+    (runner, spell, own, target)
+}
+
+/// CR 702.173a + CR 601.2h: with no mana at all, Escape Detection is cast for
+/// its freerunning cost by returning P0's blue creature; it resolves, bouncing
+/// the 2/2 and drawing a card.
+#[test]
+fn escape_detection_is_cast_by_returning_a_blue_creature() {
+    let (mut runner, spell, own, target) = escape_detection_board(ManaColor::Blue);
+    let hand_before = runner.state().players[0].hand.len();
+    runner
+        .cast(spell)
+        .target_object(target)
+        .pay_cost_with(&[own])
+        .commit();
+    runner.resolve_top();
+    let state = runner.state();
+    assert_eq!(state.objects[&own].zone, Zone::Hand, "the cost bounced it");
+    assert_eq!(
+        state.objects[&target].zone,
+        Zone::Hand,
+        "the effect bounced it"
+    );
+    assert_eq!(state.objects[&spell].zone, Zone::Graveyard);
+    // -1 Escape Detection, +1 own creature, +1 drawn card.
+    assert_eq!(state.players[0].hand.len(), hand_before + 1);
+}
+
+/// Control: with only a green creature the freerunning cost can't be paid, and
+/// with no mana the printed {3} can't either, so Escape Detection is not a
+/// legal cast.
+#[test]
+fn escape_detection_freerunning_needs_a_blue_creature() {
+    let (runner, spell, own, _) = escape_detection_board(ManaColor::Green);
+    let castable = engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(|a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == spell));
+    assert!(!castable, "no legal way to pay for Escape Detection");
+    assert_eq!(runner.state().objects[&own].zone, Zone::Battlefield);
 }

@@ -4810,8 +4810,9 @@ fn add_freerunning_instant(state: &mut GameState) -> ObjectId {
         shards: vec![ManaCostShard::Black, ManaCostShard::Black],
         generic: 6,
     };
-    obj.keywords
-        .push(Keyword::Freerunning(freerunning_test_cost()));
+    obj.keywords.push(Keyword::Freerunning(AbilityCost::Mana {
+        cost: freerunning_test_cost(),
+    }));
     object_id
 }
 
@@ -5340,9 +5341,11 @@ fn granted_freerunning_static_surfaces_freerunning_variant() {
 
         // "Assassin spells you cast have freerunning {B}{B}." —
         // affected = (Instant ∨ Sorcery) ∧ Assassin ∧ controller-you.
-        let granted_kw = Keyword::Freerunning(ManaCost::Cost {
-            shards: vec![ManaCostShard::Black, ManaCostShard::Black],
-            generic: 0,
+        let granted_kw = Keyword::Freerunning(AbilityCost::Mana {
+            cost: ManaCost::Cost {
+                shards: vec![ManaCostShard::Black, ManaCostShard::Black],
+                generic: 0,
+            },
         });
         let affected = TargetFilter::Or {
             filters: vec![
