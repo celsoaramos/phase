@@ -4,6 +4,9 @@
 //!   evidência: quem mirou exila do próprio cemitério cartas com valor de
 //!   mana total 4 ou mais, ou a mágica é anulada (CR 702.21a, CR 701.59a,
 //!   CR 701.59b, CR 118.12).
+//! - **Ruthless Radrat**: "Squad—Exile four cards from your graveyard." O
+//!   Squad passa a guardar `AbilityCost`; cada pagamento exila quatro cartas
+//!   do cemitério e cria uma cópia (CR 702.157a, CR 601.2f).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -138,4 +141,84 @@ fn axebane_ferox_ward_counters_without_enough_evidence() {
     for card in evidence {
         assert_eq!(runner.state().objects[&card].zone, Zone::Graveyard);
     }
+}
+
+const RUTHLESS_RADRAT: &str = "Squad\u{2014}Exile four cards from your graveyard. (As an additional cost to cast this spell, you may pay its squad cost any number of times. When this creature enters, create that many tokens that are copies of it.)\nMenace (This creature can't be blocked except by two or more creatures.)";
+
+/// Cast Ruthless Radrat ({1}{B}{B}) with `graveyard` cards in P0's graveyard,
+/// answering "pay" to every squad prompt and choosing the first offered cards
+/// to exile. Returns (Radrats on the battlefield, squad prompts, cards left in
+/// the graveyard).
+fn radrat_paying_every_squad(graveyard: usize) -> (usize, usize, usize) {
+    use engine::types::game_state::CastPaymentMode;
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Swamp", "Swamp", "Swamp"]);
+    sc.with_library_top(P1, &["Swamp", "Swamp", "Swamp"]);
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::Black);
+    }
+    for i in 0..graveyard {
+        sc.add_spell_to_graveyard(P0, &format!("Spent Spell {i}"), true);
+    }
+    let radrat = sc
+        .add_creature_to_hand(P0, "Ruthless Radrat", 2, 2)
+        .with_subtypes(vec!["Rat", "Mutant"])
+        .with_mana_cost(parse_mtgjson_mana_cost("{1}{B}{B}"))
+        .from_oracle_text_with_keywords(&["Menace", "Squad"], RUTHLESS_RADRAT)
+        .id();
+    let mut r = sc.build();
+    let card_id = r.state().objects[&radrat].card_id;
+    r.act(GameAction::CastSpell {
+        object_id: radrat,
+        card_id,
+        targets: vec![],
+        payment_mode: CastPaymentMode::Auto,
+    })
+    .expect("Ruthless Radrat is castable");
+    let mut prompts = 0;
+    for _ in 0..24 {
+        match r.state().waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => {
+                prompts += 1;
+                r.act(GameAction::DecideOptionalCost { index: 0 })
+                    .expect("an offered squad payment must be payable");
+            }
+            WaitingFor::PayCost { choices, count, .. } => {
+                r.act(GameAction::SelectCards {
+                    cards: choices.into_iter().take(count).collect(),
+                })
+                .expect("the squad exile is paid");
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt while casting: {other:?}"),
+        }
+    }
+    r.advance_until_stack_empty();
+    let radrats = r
+        .battlefield_names()
+        .iter()
+        .filter(|n| *n == "Ruthless Radrat")
+        .count();
+    let left = r.state().players[0].graveyard.len();
+    (radrats, prompts, left)
+}
+
+/// CR 702.157a + CR 601.2f + CR 601.2h: Ruthless Radrat's squad cost is
+/// "Exile four cards from your graveyard", paid once per declaration. With nine
+/// cards it is paid twice (eight exiled), and two token copies enter.
+#[test]
+fn ruthless_radrat_squad_exiles_four_cards_per_copy() {
+    let (radrats, prompts, left) = radrat_paying_every_squad(9);
+    assert_eq!(prompts, 2, "a third payment needs four more cards");
+    assert_eq!(left, 1, "eight cards exiled for two squad payments");
+    assert_eq!(radrats, 3, "the Radrat and two token copies");
+}
+
+/// Control (CR 601.2f): with three cards in the graveyard the squad cost can't
+/// be paid even once, so it isn't offered and the Radrat enters alone.
+#[test]
+fn ruthless_radrat_squad_needs_four_cards() {
+    assert_eq!(radrat_paying_every_squad(3), (1, 0, 3));
 }

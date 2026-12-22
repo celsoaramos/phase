@@ -17336,7 +17336,7 @@ pub(super) fn effective_squad_additional_cost_instances(
                 AdditionalCostOrigin::Squad,
                 u32::try_from(ordinal).unwrap_or(u32::MAX),
                 AdditionalCost::Optional {
-                    cost: AbilityCost::Mana { cost },
+                    cost,
                     printed_additional_cost_ordinal: None,
                     repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
                 },

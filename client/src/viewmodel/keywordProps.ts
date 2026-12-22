@@ -342,7 +342,7 @@ const MANA_COST_KEYWORDS = new Set([
   "Prowl", "Megamorph", "Mayhem", "Miracle", "Dash",
   "Harmonize", "Foretell", "Mutate", "Disturb", "Overload",
   "Spectacle", "Surge", "Encore", "Outlast", "Scavenge", "Fortify",
-  "Plot", "Offspring", "LevelUp", "Sneak", "WebSlinging", "Squad",
+  "Plot", "Offspring", "LevelUp", "Sneak", "WebSlinging",
   "Transmute", "Transfigure", "Cleave",
   "MoreThanMeetsTheEye", "Specialize",
 ]);
@@ -359,6 +359,7 @@ const MANA_OR_NON_MANA_COST_KEYWORDS = new Set([
 /** Keywords whose payload is an AbilityCost. */
 const ABILITY_COST_KEYWORDS = new Set([
   "CumulativeUpkeep", "Escalate", "Recover", "Unearth", "Madness", "Warp", "Freerunning",
+  "Squad",
 ]);
 
 function formatManaOrNonManaCost(val: { type: string; data: unknown }): string | null {

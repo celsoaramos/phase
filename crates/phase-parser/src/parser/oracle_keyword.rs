@@ -2275,6 +2275,12 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
         return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Warp(cost), ""));
     }
 
+    // CR 702.157a + CR 118.9: Squad with an em-dash cost that is not mana
+    // ("Squad—Exile four cards from your graveyard." on Ruthless Radrat).
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("squad\u{2014}").parse(text) {
+        return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Squad(cost), ""));
+    }
+
     // CR 702.173a + CR 118.9: Freerunning with an em-dash cost that is not
     // mana ("Freerunning—Return a blue creature you control to its owner's
     // hand." on Escape Detection).
@@ -5217,7 +5223,32 @@ mod tests {
     fn parse_granted_keyword_fragment_squad() {
         // CR 702.157: Squad {cost}
         let kw = parse_granted_keyword_fragment("squad {2}").unwrap();
-        assert!(matches!(kw, Keyword::Squad(ManaCost::Cost { .. })));
+        assert!(matches!(
+            kw,
+            Keyword::Squad(AbilityCost::Mana {
+                cost: ManaCost::Cost { .. }
+            })
+        ));
+    }
+
+    /// CR 702.157a + CR 118.9: Ruthless Radrat — "Squad—Exile four cards from
+    /// your graveyard." is a non-mana squad cost.
+    #[test]
+    fn parse_granted_keyword_fragment_squad_em_dash_exile_from_graveyard() {
+        let kw =
+            parse_granted_keyword_fragment("squad\u{2014}exile four cards from your graveyard")
+                .unwrap();
+        assert!(
+            matches!(
+                kw,
+                Keyword::Squad(AbilityCost::Exile {
+                    count: 4,
+                    zone: Some(Zone::Graveyard),
+                    ..
+                })
+            ),
+            "{kw:?}"
+        );
     }
 
     #[test]

@@ -1750,8 +1750,10 @@ pub enum Keyword {
     /// instance (origin: `AdditionalCostOrigin::Squad`) and an ETB copy trigger
     /// keyed on `QuantityRef::AdditionalCostPaymentCountFor { origin: Squad }`.
     /// `casting_costs::effective_squad_additional_cost_instances` surfaces the
-    /// per-instance additional costs during casting. Fully wired.
-    Squad(ManaCost),
+    /// per-instance additional costs during casting. Fully wired. The cost is
+    /// usually mana, but can be any cost ("Squad—Exile four cards from your
+    /// graveyard." on Ruthless Radrat), so it is an `AbilityCost`.
+    Squad(AbilityCost),
 
     /// CR 702.29: Typecycling — "{subtype}cycling {cost}": discard this card and pay {cost}
     /// to search your library for a card with the specified subtype.
@@ -3703,7 +3705,11 @@ impl FromStr for Keyword {
                 // CR 702.165
                 "backup" => return Ok(Keyword::Backup(p.parse().unwrap_or(1))),
                 // CR 702.157
-                "squad" => return Ok(Keyword::Squad(parse_keyword_mana_cost(p))),
+                "squad" => {
+                    return Ok(Keyword::Squad(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 // CR 702.56a: Replicate {cost} — repeatable optional additional
                 // cost paid at cast; copy the spell once per payment.
                 "replicate" => {
@@ -4956,7 +4962,15 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
             }
         }
         // CR 702.157
-        "Squad" => Ok(Keyword::Squad(mana(data)?)),
+        // CR 702.157a: Squad cost. Accepts both the legacy ManaCost payload
+        // and the AbilityCost one.
+        "Squad" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Squad(cost))
+            } else {
+                Ok(Keyword::Squad(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         // CR 702.56a: Replicate {cost}
         "Replicate" => serde_json::from_value(data.clone())
             .map(Keyword::Replicate)
@@ -5233,7 +5247,11 @@ pub mod test_helpers {
             Keyword::Teamwork(3),
             Keyword::Soulshift(3),
             Keyword::Backup(3),
-            Keyword::Squad(mc("{2}{R}")),
+            Keyword::Squad(AbilityCost::Exile {
+                count: 4,
+                zone: Some(crate::types::zones::Zone::Graveyard),
+                filter: None,
+            }),
             Keyword::Typecycling {
                 cost: mc("{2}"),
                 subtype: "Plains".to_string(),
@@ -6721,7 +6739,12 @@ mod tests {
 
         // CR 702.157: Squad
         let squad = Keyword::from_str("Squad:{2}").unwrap();
-        assert!(matches!(squad, Keyword::Squad(ManaCost::Cost { .. })));
+        assert!(matches!(
+            squad,
+            Keyword::Squad(AbilityCost::Mana {
+                cost: ManaCost::Cost { .. }
+            })
+        ));
     }
 
     #[test]
@@ -6876,9 +6899,11 @@ mod tests {
             Keyword::Saddle(3),
             Keyword::Soulshift(5),
             Keyword::Backup(1),
-            Keyword::Squad(ManaCost::Cost {
-                shards: vec![],
-                generic: 2,
+            Keyword::Squad(AbilityCost::Mana {
+                cost: ManaCost::Cost {
+                    shards: vec![],
+                    generic: 2,
+                },
             }),
             Keyword::Typecycling {
                 cost: ManaCost::Cost {

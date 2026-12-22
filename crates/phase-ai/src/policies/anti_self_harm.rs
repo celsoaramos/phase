@@ -2403,7 +2403,11 @@ mod tests {
         let spell = state.objects.get_mut(&spell_id).unwrap();
         spell.card_types.core_types.push(CoreType::Creature);
         spell.mana_cost = ManaCost::zero();
-        spell.keywords.push(Keyword::Squad(ManaCost::zero()));
+        spell
+            .keywords
+            .push(Keyword::Squad(engine::types::ability::AbilityCost::Mana {
+                cost: ManaCost::zero(),
+            }));
 
         engine::game::apply_as_current(
             &mut state,

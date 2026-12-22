@@ -4324,8 +4324,11 @@ pub fn synthesize_squad(face: &mut CardFace) {
     for (squad_ordinal, squad_cost) in squad_costs.into_iter().enumerate() {
         let squad_ordinal = u32::try_from(squad_ordinal).unwrap_or(u32::MAX);
         install_etb_copy_on_additional_cost(face, EtbCopyOnAdditionalCost {
+            // CR 702.157a + CR 601.2f: the squad cost (mana or not, Ruthless
+            // Radrat's "Exile four cards from your graveyard") is the
+            // repeatable additional cost itself.
             additional_cost: AdditionalCost::Optional {
-                cost: AbilityCost::Mana { cost: squad_cost },
+                cost: squad_cost,
                 printed_additional_cost_ordinal: None,
                 repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
             },
@@ -22482,7 +22485,9 @@ mod squad_synthesis_tests {
             shards: vec![ManaCostShard::White],
         };
         let mut face = CardFace {
-            keywords: vec![Keyword::Squad(squad_cost.clone())],
+            keywords: vec![Keyword::Squad(AbilityCost::Mana {
+                cost: squad_cost.clone(),
+            })],
             ..CardFace::default()
         };
 
@@ -22533,9 +22538,11 @@ mod squad_synthesis_tests {
     #[test]
     fn synthesize_squad_is_idempotent() {
         let mut face = CardFace {
-            keywords: vec![Keyword::Squad(ManaCost::Cost {
-                generic: 2,
-                shards: vec![],
+            keywords: vec![Keyword::Squad(AbilityCost::Mana {
+                cost: ManaCost::Cost {
+                    generic: 2,
+                    shards: vec![],
+                },
             })],
             ..CardFace::default()
         };
@@ -22553,13 +22560,17 @@ mod squad_synthesis_tests {
     fn synthesize_squad_emits_one_trigger_per_instance() {
         let mut face = CardFace {
             keywords: vec![
-                Keyword::Squad(ManaCost::Cost {
-                    generic: 1,
-                    shards: vec![],
+                Keyword::Squad(AbilityCost::Mana {
+                    cost: ManaCost::Cost {
+                        generic: 1,
+                        shards: vec![],
+                    },
                 }),
-                Keyword::Squad(ManaCost::Cost {
-                    generic: 2,
-                    shards: vec![],
+                Keyword::Squad(AbilityCost::Mana {
+                    cost: ManaCost::Cost {
+                        generic: 2,
+                        shards: vec![],
+                    },
                 }),
             ],
             ..CardFace::default()
@@ -24901,9 +24912,11 @@ mod bloodthirst_synthesis_tests {
     /// and parser-extracted Oracle keyword.
     #[test]
     fn merge_extracted_keywords_does_not_duplicate_equal_parameterized_keyword() {
-        let squad_cost = ManaCost::Cost {
-            shards: vec![ManaCostShard::White],
-            generic: 1,
+        let squad_cost = AbilityCost::Mana {
+            cost: ManaCost::Cost {
+                shards: vec![ManaCostShard::White],
+                generic: 1,
+            },
         };
         let mut base = vec![Keyword::Squad(squad_cost.clone())];
         merge_extracted_keywords(&mut base, vec![Keyword::Squad(squad_cost.clone())]);

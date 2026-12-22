@@ -855,11 +855,10 @@
     },
     {
       "Squad": {
-        "generic": 2,
-        "shards": [
-          "Red"
-        ],
-        "type": "Cost"
+        "count": 4,
+        "filter": null,
+        "type": "Exile",
+        "zone": "Graveyard"
       }
     },
     {
