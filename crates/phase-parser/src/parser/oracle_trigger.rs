@@ -1155,16 +1155,30 @@ pub(crate) fn parse_trigger_lines_at_index_ir(
         // (`constraint_counts_per_definition`) spans both halves of the one
         // printed ability (CR 113.2c + CR 603.2h): "Do this only once each turn"
         // (Glava, Five-Advents Mage) and "This ability triggers only once each
-        // turn" (Bill Potts). The shared-limit marker (`share_split_limit`) would
-        // key both halves' ledgers on the spell half, but the activation half's
-        // runtime is not yet covered by tests, so it stays a strict failure: the
-        // spell half keeps the constraint and is the one live counted definition.
-        // Lifting this is gated on activation-half runtime tests.
-        if results.iter().any(|ir| {
-            lowered_trigger_constraint(&ir.modifiers, &ir.partial_def)
-                .as_ref()
-                .is_some_and(constraint_counts_per_definition)
-        }) {
+        // turn" (Bill Potts). `share_split_limit` keys both halves' ledgers on the
+        // spell half. CR 603.2: a firing spends "triggers only once each turn"
+        // whichever half fired, and the activation half's runtime is pinned by
+        // `bill_potts_triggers_once_each_turn_across_spell_and_ability`. Every
+        // other per-definition limit (CR 603.2h's indicated action among them)
+        // has no activation-half runtime test yet, so it stays a strict failure:
+        // the spell half keeps the constraint and is the one live counted
+        // definition.
+        let constraints: Vec<_> = results
+            .iter()
+            .filter_map(|ir| lowered_trigger_constraint(&ir.modifiers, &ir.partial_def))
+            .filter(constraint_counts_per_definition)
+            .collect();
+        let only_triggering_limits = constraints.iter().all(|constraint| {
+            matches!(
+                constraint,
+                TriggerConstraint::OncePerTurn {
+                    spent_by: TriggerLimitSpend::Triggering
+                }
+            )
+        });
+        if only_triggering_limits {
+            share_split_limit(&mut results);
+        } else {
             let (mode, def) = unknown_trigger_definition(&split.halves[1].condition);
             let activation_half = &mut results[1];
             activation_half.condition = mode;
@@ -13337,6 +13351,17 @@ fn trigger_condition_excludes_mana_activations(condition: Option<&TriggerConditi
         // CR 605.1a: a mana ability doesn't require a target, so an activation
         // that targets something is never a mana ability's.
         Some(TriggerCondition::TriggeringSpellTargetsFilter { .. }) => true,
+        Some(TriggerCondition::TriggeringSpellMatchesFilter {
+            filter: TargetFilter::Typed(typed),
+        }) if typed.properties.iter().any(|prop| {
+            matches!(
+                prop,
+                FilterProp::TargetsOnly { .. } | FilterProp::Targets { .. }
+            )
+        }) =>
+        {
+            true
+        }
         Some(TriggerCondition::EventTime { condition }) => {
             trigger_condition_excludes_mana_activations(Some(condition))
         }
@@ -13511,10 +13536,33 @@ fn try_parse_ability_activation_trigger(lower: &str) -> Option<(TriggerMode, Tri
                 Some(TriggerCondition::ActivatedAbilityIsNonMana),
                 tag(" that isn't a mana ability"),
             ),
+            map(parse_targets_only_qualifier, Some),
             map(parse_targets_qualifier, Some),
             value(None, eof),
         ))
         .parse(input)
+    }
+
+    /// CR 115.9c + CR 602.2: "that targets only <filter>" — every target the
+    /// activated ability chose is one object or player matching the filter
+    /// (Bill Potts). The relative clause is the shared spell-side grammar.
+    fn parse_targets_only_qualifier(input: &str) -> OracleResult<'_, TriggerCondition> {
+        tag(" that targets only ").parse(input)?;
+        let (props, consumed) = super::oracle_target::parse_that_clause_suffix(input, None)
+            .filter(|(props, _)| {
+                props
+                    .iter()
+                    .any(|prop| matches!(prop, FilterProp::TargetsOnly { .. }))
+            })
+            .ok_or_else(|| oracle_err(input))?;
+        Ok((
+            &input[consumed..],
+            TriggerCondition::EventTime {
+                condition: Box::new(TriggerCondition::TriggeringSpellMatchesFilter {
+                    filter: TargetFilter::Typed(TypedFilter::default().properties(props)),
+                }),
+            },
+        ))
     }
 
     /// CR 115.9b + CR 602.2: "… an ability that targets a/an <type or player>"

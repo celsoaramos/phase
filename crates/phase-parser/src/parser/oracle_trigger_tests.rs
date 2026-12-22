@@ -47034,11 +47034,12 @@ fn cast_or_activate_split_distributes_an_x_cost_condition_only_by_anaphor() {
     assert_eq!(triggers[1].valid_card, Some(x_in_activation_cost()));
 }
 
-/// Bill Potts: "This ability triggers only once each turn" must count across
-/// both events, so the activation half stays a strict failure and the spell
-/// half keeps the card's spell trigger unchanged.
+/// Bill Potts: "This ability triggers only once each turn" counts across both
+/// events (CR 603.2): the activation half reads "targets only ~" from the
+/// activated ability's stack entry (CR 115.9c + CR 602.2) and keys its limit
+/// on the spell half's ledger.
 #[test]
-fn bill_potts_activation_half_stays_strict_until_one_counter_spans_both_halves() {
+fn bill_potts_halves_share_one_once_each_turn_counter() {
     let triggers = cast_or_activate_triggers(BILL_POTTS, "Bill Potts", "Creature");
     assert_eq!(triggers.len(), 2, "{triggers:#?}");
 
@@ -47069,12 +47070,21 @@ fn bill_potts_activation_half_stays_strict_until_one_counter_spans_both_halves()
     );
     assert_copies_triggering_source(spell_half, "Bill Potts spell half");
 
-    assert!(
-        matches!(&triggers[1].mode, TriggerMode::Unknown(text)
-            if text == "Whenever you activate an ability that targets only ~"),
-        "{:?}",
-        triggers[1].mode
+    let activation_half = &triggers[1];
+    assert_eq!(activation_half.mode, TriggerMode::AbilityActivated);
+    assert_eq!(activation_half.valid_target, Some(TargetFilter::Controller));
+    assert_eq!(
+        activation_half.condition,
+        Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::TriggeringSpellMatchesFilter {
+                filter: TargetFilter::Typed(
+                    TypedFilter::default().properties(vec![targets_only_self()])
+                ),
+            }),
+        })
     );
+    assert_copies_triggering_source(activation_half, "Bill Potts activation half");
+    assert_eq!(leader_offsets(&triggers), vec![None, Some(1)]);
 }
 
 /// Glava: the spell half gains its "{X} in its mana cost" qualifier (it fired on
@@ -47231,11 +47241,11 @@ fn spell_or_activation_disjunction_splits_at_a_word_boundary() {
     assert!(split_spell_or_activation_disjunction("a spell or activate an abilityx").is_none());
 }
 
-/// SYNTHETIC (no printed card reaches the marker discriminatingly: Bill Potts'
-/// and Glava's activation halves do not lower on their own): a counted
-/// constraint is never shipped on two lowered halves.
+/// SYNTHETIC: a counted constraint is never shipped on two lowered halves that
+/// keep separate ledgers. "Triggers only once each turn" (CR 603.2) ships on
+/// both halves with the activation half keyed on the spell half's ledger.
 #[test]
-fn cast_or_activate_split_never_ships_two_counted_halves() {
+fn cast_or_activate_split_never_ships_two_separately_counted_halves() {
     // Reach guard: the activation half alone lowers to a counted activation trigger.
     let lone = cast_or_activate_triggers(
         "Whenever you activate an ability, draw a card. This ability triggers only once each turn.",
@@ -47268,12 +47278,8 @@ fn cast_or_activate_split_never_ships_two_counted_halves() {
             spent_by: TriggerLimitSpend::Triggering
         })
     );
-    assert!(
-        matches!(&triggers[1].mode, TriggerMode::Unknown(text)
-            if text == "Whenever you activate an ability"),
-        "{:?}",
-        triggers[1].mode
-    );
+    assert_eq!(triggers[1].mode, TriggerMode::AbilityActivated);
+    assert_eq!(leader_offsets(&triggers), vec![None, Some(1)]);
 }
 
 // ---------------------------------------------------------------------------

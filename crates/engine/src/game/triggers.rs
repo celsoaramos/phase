@@ -26118,18 +26118,29 @@ fn evaluate_trigger_condition_with_source(
         // own characteristics — true when the spell object named by the SpellCast
         // event matches `filter`. Anchors to the event's `object_id` (not the live
         // stack top) so the CR 603.4 resolution re-check evaluates the correct spell.
-        TriggerCondition::TriggeringSpellMatchesFilter { filter } => trigger_event
-            .and_then(|event| match event {
-                GameEvent::SpellCast { object_id, .. } => Some(*object_id),
-                _ => None,
-            })
-            .is_some_and(|spell_id| {
+        TriggerCondition::TriggeringSpellMatchesFilter { filter } => match trigger_event {
+            Some(GameEvent::SpellCast { object_id, .. }) => {
                 let context = source_context.map_or_else(
-                    || FilterContext::from_source(state, spell_id),
+                    || FilterContext::from_source(state, *object_id),
                     FilterContext::from_trigger_source,
                 );
-                matches_target_filter(state, spell_id, filter, &context)
-            }),
+                matches_target_filter(state, *object_id, filter, &context)
+            }
+            // CR 602.2 + CR 115.9c: an activation trigger reads the activated
+            // ability's own stack entry ("Whenever you activate an ability that
+            // targets only ~" — Bill Potts).
+            Some(GameEvent::AbilityActivated {
+                stack_entry: Some(entry),
+                ..
+            }) => {
+                let context = source_context.map_or_else(
+                    || FilterContext::from_source(state, *entry),
+                    FilterContext::from_trigger_source,
+                );
+                super::filter::matches_stack_target_filter(state, *entry, filter, &context)
+            }
+            _ => false,
+        },
     }
 }
 

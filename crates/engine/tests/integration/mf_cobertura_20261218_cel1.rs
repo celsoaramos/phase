@@ -16573,3 +16573,98 @@ fn touch_of_moonglove_makes_the_dead_creatures_controller_lose_two() {
 fn touch_of_moonglove_ignores_a_creature_the_target_did_not_damage() {
     assert_eq!(touch_of_moonglove(false), (20, 20));
 }
+
+const BILL_POTTS: &str = "Whenever you cast an instant or sorcery spell that targets only Bill Potts or activate an ability that targets only Bill Potts, copy that spell or ability. You may choose new targets for the copy. This ability triggers only once each turn.";
+
+/// P0 controls Bill Potts and a 2/2 with "{T}: Target creature gets +1/+0".
+/// When `spell_first`, P0 first casts a +1/+0 instant on Bill. Then P0
+/// activates the 2/2's ability on Bill (`on_bill`) or on the 2/2 itself.
+/// Returns Bill's and the 2/2's power.
+fn bill_potts(spell_first: bool, on_bill: bool) -> (i32, i32) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bill = s
+        .add_creature_from_oracle(P0, "Bill Potts", 2, 4, BILL_POTTS)
+        .id();
+    let bear = s
+        .add_creature_from_oracle(
+            P0,
+            "Urso",
+            2,
+            2,
+            "{T}: Target creature gets +1/+0 until end of turn.",
+        )
+        .id();
+    let instant = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Empurrão",
+            true,
+            "Target creature gets +1/+0 until end of turn.",
+        )
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    let drive = |runner: &mut GameRunner, target: ObjectId| {
+        for _ in 0..60 {
+            let action = match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(target)],
+                },
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                _ => engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal"),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    };
+    if spell_first {
+        let card_id = runner.state().objects[&instant].card_id;
+        runner
+            .act(GameAction::CastSpell {
+                object_id: instant,
+                card_id,
+                targets: vec![],
+                payment_mode: Default::default(),
+            })
+            .expect("conjura");
+        drive(&mut runner, bill);
+    }
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: bear,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    drive(&mut runner, if on_bill { bill } else { bear });
+    let state = runner.state();
+    (
+        state.objects[&bill].power.unwrap_or(0),
+        state.objects[&bear].power.unwrap_or(0),
+    )
+}
+
+/// CR 115.9c + CR 707.10: an ability that targets only Bill Potts is copied,
+/// so Bill gets +1/+0 twice.
+#[test]
+fn bill_potts_copies_an_ability_that_targets_only_him() {
+    assert_eq!(bill_potts(false, true), (4, 2));
+}
+
+/// Controle: an ability that targets another creature is not copied.
+#[test]
+fn bill_potts_ignores_an_ability_that_targets_another_creature() {
+    assert_eq!(bill_potts(false, false), (2, 3));
+}
+
+/// CR 603.2: "This ability triggers only once each turn" covers both halves:
+/// after the instant was copied, the ability that turn is not.
+#[test]
+fn bill_potts_triggers_once_each_turn_across_spell_and_ability() {
+    assert_eq!(bill_potts(true, true), (5, 2));
+}

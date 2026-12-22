@@ -45925,7 +45925,10 @@ pub enum TriggerCondition {
     /// "match-event-subject" cluster. Composes with `QuantityComparison` over
     /// `QuantityRef::SpellsCast` to express "if it's the n-th [type] spell
     /// you've cast this turn" without a bundled ordinal variant (Alania, Divergent
-    /// Storm's disjunctive first-of-type intervening-if).
+    /// Storm's disjunctive first-of-type intervening-if). CR 602.2 + CR 115.9c:
+    /// for a `GameEvent::AbilityActivated` event it reads the activated
+    /// ability's stack entry instead ("an ability that targets only ~" — Bill
+    /// Potts).
     TriggeringSpellMatchesFilter { filter: TargetFilter },
 
     // -- Combinators --
