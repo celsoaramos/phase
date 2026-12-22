@@ -101,6 +101,7 @@ mod mf_flags_1205;
 mod mf_flags_1209;
 mod mf_flags_1209b;
 mod mf_flags_1222;
+mod mf_flags_1222b;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -565,6 +566,18 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // Beating with no creature of its own. Proof-backed; both fail open.
     if let Some(decision) = mf_flags_1222::assess_early_step_trick(ctx)
         .or_else(|| mf_flags_1222::assess_own_creatures_spell_without_creatures(ctx))
+    {
+        return decision;
+    }
+
+    // 22/12/2026 ("jogada ruim do robô" a4671171): Path to Exile on a 1/1 Goblin token
+    // with no text gives the opponent a land for it. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1222b::assess_compensated_removal_on_tokens(ctx)
+        // Flag 1650d63d: Thrashing Brontodon sacrificed with only an indestructible
+        // permanent and the robot's own as targets.
+        .or_else(|| mf_flags_1222b::assess_sacrifice_to_destroy_nothing(ctx))
+        // Flag 12835245: Monstrous Rage on an attacker Path to Exile is exiling.
+        .or_else(|| mf_flags_1222b::assess_pump_on_a_doomed_combatant(ctx))
     {
         return decision;
     }
@@ -1645,6 +1658,11 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     // 09/12/2026 (flag 2e46b33e): a copied pure creature boon retargeted onto
     // the opponent's creature while the robot's own stays a legal target.
     if mf_flags_1209::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 22/12/2026 (flag a4671171): removal that hands back a land aimed at a small
+    // textless token while an opposing creature worth the card is a legal target.
+    if mf_flags_1222b::reject_target(ctx, target) {
         return Some(GateDecision::Reject);
     }
     None
