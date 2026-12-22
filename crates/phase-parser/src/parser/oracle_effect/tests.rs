@@ -39682,6 +39682,61 @@ fn strip_unless_cast_using_teamwork() {
     assert_eq!(text, "discard a card");
 }
 
+/// CR 205.3i + CR 608.2k: Wonderscape Sage — "that land" names the land
+/// returned as the activation cost; the gate is its land-type class.
+#[test]
+fn unless_that_land_had_a_nonbasic_land_type_reads_the_returned_land() {
+    let parsed = parse_oracle_text(
+        "{T}, Return a land you control to its owner's hand: Draw a card. Then discard a card unless that land had a nonbasic land type.",
+        "Wonderscape Sage",
+        &[],
+        &["Creature".into()],
+        &["Merfolk".into(), "Wizard".into()],
+    );
+    let discard = parsed.abilities[0]
+        .sub_ability
+        .as_deref()
+        .expect("the discard rider");
+    let Some(AbilityCondition::Not { condition }) = &discard.condition else {
+        panic!(
+            "expected a negated land-type gate, got {:?}",
+            discard.condition
+        );
+    };
+    let AbilityCondition::CostPaidObjectMatchesFilter {
+        filter: TargetFilter::Typed(filter),
+    } = condition.as_ref()
+    else {
+        panic!("expected a cost-paid land filter, got {condition:?}");
+    };
+    let Some(TypeFilter::AnyOf(types)) = filter.type_filters.get(1) else {
+        panic!("expected a land-type disjunction, got {filter:?}");
+    };
+    let names: Vec<_> = types
+        .iter()
+        .map(|t| match t {
+            TypeFilter::Subtype(name) => name.as_str(),
+            other => panic!("expected land subtypes, got {other:?}"),
+        })
+        .collect();
+    assert!(names.contains(&"Desert") && names.contains(&"Gate"));
+    assert!(!names.contains(&"Forest") && !names.contains(&"Island"));
+}
+
+/// Without a cost that binds a paid object, "that land" has no referent and
+/// the clause stays an honest gap.
+#[test]
+fn unless_that_land_had_a_land_type_needs_a_cost_referent() {
+    let (strip, _) = strip_unless_entered_suffix(
+        "discard a card unless that land had a nonbasic land type",
+        &mut ParseContext::default(),
+    );
+    assert!(
+        !matches!(strip, UnlessSuffixStrip::Parsed(_)),
+        "no cost referent: {strip:?}"
+    );
+}
+
 #[test]
 fn strip_unless_general_your_turn() {
     // "unless it's your turn" → Not(DuringYourTurn) → IsYourTurn { negated: true }
