@@ -9,6 +9,10 @@
 //!   daquele comandante (CR 601.2f, CR 903.8), e "Whenever your commander is
 //!   put into the command zone from anywhere, draw a card" dispara na volta
 //!   para a zona de comando (CR 903.9a, CR 603.2).
+//! - **Blazing Torch**: na habilidade concedida "Sacrifice Blazing Torch:
+//!   Blazing Torch deals 2 damage to any target", a Tocha sacrificada é a fonte
+//!   do dano, lida pela última informação conhecida (CR 201.5a, CR 113.7a,
+//!   CR 608.2h).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -228,4 +232,94 @@ fn myth_unbound_draws_when_commander_returns_to_command_zone() {
 #[test]
 fn myth_unbound_no_draw_when_commander_stays_in_graveyard() {
     assert_eq!(myth_unbound_cards_drawn(false), 0);
+}
+
+const BLAZING_TORCH: &str = "Equipped creature can't be blocked by Vampires or Zombies.\nEquipped creature has \"{T}, Sacrifice Blazing Torch: Blazing Torch deals 2 damage to any target.\"\nEquip {1} ({1}: Attach to target creature you control. Equip only as a sorcery.)";
+
+/// P0 tem um Portador 2/2 com vínculo com a vida e toque mortífero, equipado
+/// com `name`, e `lands` Florestas; P1 tem uma Muralha 4/4. Devolve o jogo, o
+/// Portador, o equipamento, a Muralha e o índice da habilidade concedida.
+fn equipped_bearer(
+    name: &str,
+    oracle: &str,
+    lands: usize,
+) -> (GameRunner, ObjectId, ObjectId, ObjectId, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1] {
+        s.with_library_top(p, &["Island"; 5]);
+    }
+    let host = s
+        .add_creature(P0, "Portador", 2, 2)
+        .lifelink()
+        .deathtouch()
+        .id();
+    let equipment = s
+        .add_artifact_from_oracle(P0, name, oracle)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    for _ in 0..lands {
+        s.add_basic_land(P0, ManaColor::Green);
+    }
+    let wall = s.add_creature(P1, "Muralha", 4, 4).id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), equipment, host);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let index = runner.state().objects[&host]
+        .abilities
+        .iter()
+        .position(|a| a.cost.is_some())
+        .expect("o Portador recebe a habilidade do equipamento");
+    (runner, host, equipment, wall, index)
+}
+
+/// A Tocha é sacrificada e é ela quem causa o dano (CR 201.5a, CR 113.7a,
+/// CR 608.2h): sem o vínculo com a vida nem o toque mortífero do Portador, a
+/// Muralha fica com 2 de dano e P0 não ganha vida.
+#[test]
+fn blazing_torch_deals_the_damage_itself_after_being_sacrificed() {
+    let (mut runner, host, torch, wall, index) = equipped_bearer("Blazing Torch", BLAZING_TORCH, 0);
+    let outcome = runner
+        .activate(host, index)
+        .target_object(wall)
+        .pay_with(&[torch])
+        .resolve();
+    assert_eq!(
+        outcome.zone_of(torch),
+        engine::types::zones::Zone::Graveyard
+    );
+    assert_eq!(
+        outcome.zone_of(wall),
+        engine::types::zones::Zone::Battlefield
+    );
+    assert_eq!(runner.state().objects[&wall].damage_marked, 2);
+    assert_eq!(runner.life(P0), 20, "a Tocha não tem vínculo com a vida");
+    assert!(runner.state().objects[&host].tapped);
+}
+
+/// Controle da medida: a mesma habilidade impressa no próprio Portador faz
+/// dele a fonte, e o toque mortífero e o vínculo com a vida valem.
+#[test]
+fn a_bearer_sourced_ping_carries_its_lifelink_and_deathtouch() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1] {
+        s.with_library_top(p, &["Island"; 5]);
+    }
+    let host = s
+        .add_creature_from_oracle(
+            P0,
+            "Portador Feroz",
+            2,
+            2,
+            "{T}: This creature deals 2 damage to any target.",
+        )
+        .lifelink()
+        .deathtouch()
+        .id();
+    let wall = s.add_creature(P1, "Muralha", 4, 4).id();
+    let mut runner = s.build();
+    let outcome = runner.activate(host, 0).target_object(wall).resolve();
+    assert_eq!(outcome.zone_of(wall), engine::types::zones::Zone::Graveyard);
+    assert_eq!(runner.life(P0), 22);
 }

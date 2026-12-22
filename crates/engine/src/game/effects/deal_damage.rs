@@ -5985,6 +5985,18 @@ fn single_damage_source(
                 None => latched_damage_context(snap.object_id, snap.incarnation, &snap.lki),
             }
         }),
+        // CR 201.5a + CR 113.7a + CR 608.2h: the object that granted this
+        // ability deals the damage, live while it is still that object,
+        // otherwise through its last known information (Blazing Torch is
+        // sacrificed as the cost). No granter stamp means no source.
+        Some(DamageSource::GrantingObject) => ability.context.granting_object.and_then(|pin| {
+            filter::read_pinned_permanent(
+                state,
+                pin,
+                |live| Some(exact_live_damage_context(state, live)),
+                |lki| Some(latched_damage_context(pin.object_id, pin.incarnation, lki)),
+            )
+        }),
         None => Some(damage_context_from_ability(state, ability)),
         // CR 120.1: multi-source per-power damage is dispatched to
         // `resolve_each_target_power_damage` (each source has its own
@@ -6027,7 +6039,8 @@ pub fn division_source_has_deathtouch(state: &GameState, scope: &DistributionSco
                     | DamageSource::EventTarget
                     | DamageSource::BlockedAttacker
                     | DamageSource::Referent { .. }
-                    | DamageSource::AmassedArmy,
+                    | DamageSource::AmassedArmy
+                    | DamageSource::GrantingObject,
                 )
                 | None => single_damage_source(state, pending_effect, *damage_source)
                     .is_some_and(|ctx| ctx.has_deathtouch),

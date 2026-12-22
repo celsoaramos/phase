@@ -24793,6 +24793,13 @@ pub enum DamageSource {
     /// the damage, read from the resolving ability's amassed-army binding; once
     /// that Army has left the battlefield, its last known information is used.
     AmassedArmy,
+    /// CR 201.5a + CR 113.7a + CR 608.2h: a granted ability's by-name reference
+    /// to the object that granted it ("Equipped creature has \"{T}, Sacrifice
+    /// Blazing Torch: Blazing Torch deals 2 damage to any target.\"") — the
+    /// granter deals the damage, read live while it is still that object,
+    /// otherwise through its last known information (it may have been
+    /// sacrificed to pay the cost).
+    GrantingObject,
 }
 
 /// Reject `DamageSource::EachTarget` during deserialization of single-source

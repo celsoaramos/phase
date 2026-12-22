@@ -21751,7 +21751,8 @@ pub(crate) fn validate_or_recover_legacy_damage_each_player_source(
                 DamageSource::EachTarget
                 | DamageSource::Referent { .. }
                 | DamageSource::BlockedAttacker
-                | DamageSource::AmassedArmy => {
+                | DamageSource::AmassedArmy
+                | DamageSource::GrantingObject => {
                     return Err(format!(
                         "legacy persisted damage trigger cannot carry DamageSource::{expected:?}"
                     ));
