@@ -2642,6 +2642,10 @@ fn fmt_player_filter(pf: &PlayerFilter) -> String {
             (AttackSubject::Source, CombatHistoryScope::LastCombat) => {
                 "each opponent this source attacked during your last combat"
             }
+            (AttackSubject::You, CombatHistoryScope::Now) => "each opponent you're attacking",
+            (AttackSubject::Source, CombatHistoryScope::Now) => {
+                "each opponent this source is attacking"
+            }
             (AttackSubject::EventAttackers, _) => "each player those attackers attacked",
         },
         PlayerFilter::OpponentAttackingEnchantedPlayer => {

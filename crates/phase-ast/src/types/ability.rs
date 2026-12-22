@@ -17843,6 +17843,12 @@ pub enum CombatHistoryScope {
     /// Read through `GameState::creature_attacked_player_last_combat` /
     /// `player_attacked_player_last_combat`.
     LastCombat,
+    /// CR 508.6: the live relation — "is attacking", not "has attacked": a
+    /// creature the subject controls is attacking that player right now
+    /// ("only if you're attacking two or more opponents", Nemesis Phoenix). A
+    /// creature removed from combat no longer counts; a planeswalker or battle
+    /// attack attacks no player.
+    Now,
 }
 
 /// A filter matching players by game-state conditions.

@@ -40,6 +40,7 @@ use crate::types::ability::{
     QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, SourceExclusion,
     StaticCondition, TargetFilter, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
 };
+use crate::types::ability::{AttackSubject, CombatHistoryScope};
 use crate::types::ability::{TurnStartValue, TurnWindow};
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterMatch;
@@ -368,6 +369,7 @@ fn parse_condition_connector(input: &str) -> OracleResult<'_, ConditionConnectiv
 fn parse_single_inner_condition(input: &str) -> OracleResult<'_, StaticCondition> {
     alt((
         parse_you_attacked_with_total_power_this_combat,
+        parse_you_are_attacking_opponent_count,
         // CR 500.8 + CR 506.1 + CR 109.5 + CR 608.2c: the first-combat-phase
         // occurrence gate, scope-composed (non-possessive "the turn" vs
         // possessive "your turn"). The single shared recognizer for this
@@ -412,6 +414,33 @@ fn parse_first_combat_phase_of_turn(input: &str) -> OracleResult<'_, StaticCondi
             }
         } else {
             StaticCondition::FirstCombatPhaseOfTurn
+        },
+    ))
+}
+
+/// CR 508.6: "you're attacking two or more opponents" (Nemesis Phoenix) — the
+/// live count of opponents a creature you control is attacking right now.
+fn parse_you_are_attacking_opponent_count(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (threshold, comparator)) = delimited(
+        alt((tag("you're attacking "), tag("you are attacking "))),
+        parse_numeric_threshold_suffix,
+        alt((tag(" opponents"), tag(" opponent"))),
+    )
+    .parse(input)?;
+    let value = i32::try_from(threshold).map_err(|_| oracle_err(input))?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount {
+                    filter: PlayerFilter::OpponentAttacked {
+                        subject: AttackSubject::You,
+                        scope: CombatHistoryScope::Now,
+                    },
+                },
+            },
+            comparator,
+            rhs: QuantityExpr::Fixed { value },
         },
     ))
 }
@@ -29410,6 +29439,35 @@ mod tests {
     }
 
     // -- "have total {power|toughness|mana value} N or {greater|less}" predicate --
+
+    #[test]
+    fn attacking_n_or_more_opponents_counts_live_attacked_opponents() {
+        let live = |n: i32| StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount {
+                    filter: PlayerFilter::OpponentAttacked {
+                        subject: AttackSubject::You,
+                        scope: CombatHistoryScope::Now,
+                    },
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: n },
+        };
+        for (text, n) in [
+            ("you're attacking two or more opponents", 2),
+            ("you are attacking 3 or more opponents", 3),
+            ("you're attacking one or more opponent", 1),
+        ] {
+            let (rest, condition) = parse_inner_condition(text).expect(text);
+            assert_eq!(rest, "", "{text}");
+            assert_eq!(condition, live(n), "{text}");
+        }
+        // "attacked" (history) is a different relation and must not match here.
+        assert!(
+            parse_you_are_attacking_opponent_count("you attacked two or more opponents").is_err()
+        );
+    }
 
     #[test]
     fn pack_tactics_total_power_uses_triggering_batch() {

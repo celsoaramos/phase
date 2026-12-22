@@ -11,6 +11,9 @@
 //! - **Hinata, Dawn-Crowned**: "Spells you cast cost {1} less to cast for each
 //!   target. Spells your opponents cast cost {1} more to cast for each target."
 //!   Um mesmo alvo escolhido duas vezes conta uma (CR 115.3, CR 601.2f).
+//! - **Nemesis Phoenix**: "Activate only during the declare attackers step and
+//!   only if you're attacking two or more opponents." Conta os oponentes que
+//!   uma criatura sua está atacando agora (CR 508.6, CR 602.5).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
@@ -389,4 +392,108 @@ fn hinata_taxes_opponents_per_target() {
     ));
     assert!(runner.state().objects[&bear].tapped);
     assert!(runner.state().players[1].mana_pool.is_empty());
+}
+
+const NEMESIS_PHOENIX: &str = "Flying\n{2}{R}: Return this card from your graveyard to the battlefield tapped and attacking. Activate only during the declare attackers step and only if you're attacking two or more opponents.";
+
+/// Partida de três: P0 ataca com duas criaturas, P1 e P2 (`split`) ou só P1.
+/// Devolve o runner com prioridade na etapa de declarar atacantes e a Fênix
+/// no cemitério.
+fn phoenix_board(split: bool) -> (GameRunner, ObjectId, [ObjectId; 2]) {
+    use engine::game::combat::{build_declare_attackers_waiting_for, AttackTarget};
+    use engine::types::player::PlayerId;
+    let p2 = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::DeclareAttackers);
+    for p in 0..3 {
+        s.with_library_top(PlayerId(p), &["Island"; 4]);
+    }
+    let a = s.add_creature(P0, "Raider A", 2, 2).id();
+    let b = s.add_creature(P0, "Raider B", 2, 2).id();
+    let phoenix = {
+        let mut card = s.add_creature_to_graveyard(P0, "Nemesis Phoenix", 2, 2);
+        card.from_oracle_text(NEMESIS_PHOENIX);
+        card.id()
+    };
+    s.with_mana_pool(
+        P0,
+        mana(ManaType::Red, 1)
+            .into_iter()
+            .chain(mana(ManaType::Colorless, 2))
+            .collect(),
+    );
+    let mut runner = s.build();
+    let prompt = build_declare_attackers_waiting_for(runner.state());
+    runner.state_mut().waiting_for = prompt;
+    let second = if split { p2 } else { P1 };
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![
+                (a, AttackTarget::Player(P1)),
+                (b, AttackTarget::Player(second)),
+            ],
+            bands: vec![],
+        })
+        .expect("declara os atacantes");
+    for _ in 0..10 {
+        if matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P0) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    assert_eq!(runner.state().phase, Phase::DeclareAttackers);
+    (runner, phoenix, [a, b])
+}
+
+fn activate_phoenix(runner: &mut GameRunner, phoenix: ObjectId) -> bool {
+    if runner
+        .act(GameAction::ActivateAbility {
+            source_id: phoenix,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_err()
+    {
+        return false;
+    }
+    for _ in 0..10 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            // CR 508.4: quem a controla escolhe quem a Fênix está atacando.
+            WaitingFor::EntryAttackTargetChoice { valid_targets, .. } => {
+                GameAction::ChooseEntryAttackTarget {
+                    target: valid_targets[0],
+                }
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    runner.state().objects[&phoenix].zone == engine::types::zones::Zone::Battlefield
+}
+
+#[test]
+fn nemesis_phoenix_returns_when_attacking_two_opponents() {
+    let (mut runner, phoenix, _) = phoenix_board(true);
+    assert!(activate_phoenix(&mut runner, phoenix));
+    let state = runner.state();
+    assert!(state.objects[&phoenix].tapped);
+    assert!(state.combat.as_ref().is_some_and(|combat| combat
+        .attackers
+        .iter()
+        .any(|info| info.object_id == phoenix)));
+}
+
+#[test]
+fn nemesis_phoenix_stays_when_attacking_one_opponent() {
+    // Controle: dois atacantes no mesmo oponente não bastam.
+    let (mut runner, phoenix, _) = phoenix_board(false);
+    assert!(!activate_phoenix(&mut runner, phoenix));
+    assert_eq!(
+        runner.state().objects[&phoenix].zone,
+        engine::types::zones::Zone::Graveyard
+    );
+    assert_eq!(runner.state().players[0].mana_pool.total(), 3);
 }

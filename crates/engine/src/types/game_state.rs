@@ -46572,6 +46572,14 @@ impl GameState {
             (AttackSubject::Source, CombatHistoryScope::LastCombat) => {
                 self.creature_attacked_player_last_combat(controller, source_id, target)
             }
+            // CR 508.6: "attacking [a player]" is the live relation — a
+            // creature the subject controls is attacking that player now.
+            (AttackSubject::You, CombatHistoryScope::Now) => {
+                crate::game::combat::player_is_attacking_player(self, controller, target)
+            }
+            (AttackSubject::Source, CombatHistoryScope::Now) => {
+                crate::game::combat::creature_is_attacking_player(self, source_id, target)
+            }
             // CR 508.6: one declaration is one combat, so the scope does not
             // narrow the event's attacked players.
             (AttackSubject::EventAttackers, _) => {
@@ -46616,6 +46624,14 @@ impl GameState {
             // Hellkite); no printed "blocked during your last combat" exists,
             // so no block ledger is kept for it.
             CombatHistoryScope::LastCombat => false,
+            // CR 509.1: the live block relation — `blocker` is blocking
+            // `attacker` right now.
+            CombatHistoryScope::Now => self.combat.as_ref().is_some_and(|combat| {
+                combat
+                    .blocker_to_attacker
+                    .get(&blocker.object_id)
+                    .is_some_and(|attackers| attackers.contains(&attacker.object_id))
+            }),
         }
     }
 
