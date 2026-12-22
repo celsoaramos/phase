@@ -5506,8 +5506,29 @@ fn lift_dealer_turn_face_up_to_triggering_source(ability: &mut AbilityDefinition
     }
 }
 
+/// CR 603.7c + CR 608.2k: does a delayed trigger's head name a fresh object as
+/// the subject of each firing — "whenever a creature blocks this turn"
+/// (CR 509.3a), "whenever a creature dealt damage by that creature dies this
+/// turn" (CR 700.4, Touch of Moonglove)? Its payload's "its controller" is
+/// then that object's controller, read from the firing event, never the
+/// creating spell's target. A head whose subject is the creating ability's
+/// own referent ("when that creature dies") is not fresh: both readings name
+/// the same object there, and the parent-target binding keeps its LKI.
+pub(crate) fn delayed_head_names_a_fresh_event_subject(trigger: &TriggerDefinition) -> bool {
+    match trigger.mode {
+        TriggerMode::Blocks => true,
+        TriggerMode::ChangesZone => {
+            trigger.origin == Some(Zone::Battlefield)
+                && trigger.destination == Some(Zone::Graveyard)
+                && matches!(trigger.valid_card, Some(TargetFilter::Typed(_)))
+        }
+        _ => false,
+    }
+}
+
 /// CR 509.3a + CR 603.7b + CR 608.2c: In a delayed "whenever a creature
-/// blocks this turn" payload, the possessive "its controller" names the
+/// blocks this turn" payload (or another head
+/// [`delayed_head_names_a_fresh_event_subject`] accepts), the possessive "its controller" names the
 /// creature that caused the firing, not the spell's destroyed target. The
 /// ordinary delayed-body anaphor lowering has no announced parent target for
 /// this spell clause, so it conservatively emits `ParentTargetController`.
@@ -23041,16 +23062,35 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
     // the shared damage-history grammar names — CR 303.4b / CR 301.5a "enchanted
     // creature" / "equipped creature" (Vampiric Embrace, Scythe of the Wretched) —
     // is matched through `DealtDamageThisTurnBySource`.
+    //
+    // CR 603.7c + CR 608.2k: inside a delayed trigger, "that creature" names the
+    // object the creating ability chose ("Whenever a creature dealt damage by
+    // that creature dies this turn" — Touch of Moonglove); the delayed trigger's
+    // own "this turn" is its lifetime, so the head ends at "dies". A delayed
+    // head reaches this matcher without its "whenever", hence the optional
+    // keyword.
     if let Ok((rest, _)) = (
-        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        opt(alt((
+            tag::<_, _, OracleError<'_>>("whenever "),
+            tag("when "),
+        ))),
         tag("a creature dealt damage by "),
     )
         .parse(lower)
     {
-        if let Some((after_source, source)) =
-            super::oracle_replacement::parse_damage_history_source(rest)
-        {
-            if tag::<_, _, OracleError<'_>>(" this turn dies")
+        let source = super::oracle_replacement::parse_damage_history_source(rest)
+            .map(|(after, source)| (after, source, " this turn dies"))
+            .or_else(|| {
+                value(
+                    TargetFilter::ParentTarget,
+                    tag::<_, _, OracleError<'_>>("that creature"),
+                )
+                .parse(rest)
+                .ok()
+                .map(|(after, source)| (after, source, " dies"))
+            });
+        if let Some((after_source, source, ending)) = source {
+            if tag::<_, _, OracleError<'_>>(ending)
                 .parse(after_source)
                 .is_ok()
             {

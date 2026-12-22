@@ -16483,3 +16483,93 @@ fn fireminds_foresight_finds_an_instant_of_each_mana_value() {
 fn fireminds_foresight_skips_a_missing_mana_value() {
     assert_eq!(fireminds_foresight(&[4, 3, 1]), (2, vec![1, 3]));
 }
+
+const TOUCH_OF_MOONGLOVE: &str = "Target creature you control gets +1/+0 and gains deathtouch until end of turn. Whenever a creature dealt damage by that creature dies this turn, its controller loses 2 life. (Any amount of damage a creature with deathtouch deals to a creature is enough to destroy it.)";
+const PINGER: &str = "{T}: This creature deals 1 damage to target creature.";
+
+/// P0 casts Touch of Moonglove on a pinger, then kills P1's 3/3 either with the
+/// pinger (`by_the_target`) or with a 3-damage spell. Returns both life totals.
+fn touch_of_moonglove(by_the_target: bool) -> (i32, i32) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let pinger = s
+        .add_creature_from_oracle(P0, "Atiradora", 1, 1, PINGER)
+        .id();
+    let victim = s.add_creature(P1, "Vítima", 3, 3).id();
+    let touch = s
+        .add_spell_to_hand_from_oracle(P0, "Touch of Moonglove", true, TOUCH_OF_MOONGLOVE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let bolt = s
+        .add_spell_to_hand_from_oracle(P0, "Raio", true, "Raio deals 3 damage to target creature.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    let drive = |runner: &mut GameRunner, target: ObjectId| {
+        for _ in 0..40 {
+            let action = match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(target)],
+                },
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                _ => engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal"),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    };
+    let card_id = runner.state().objects[&touch].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: touch,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("conjura o Toque");
+    drive(&mut runner, pinger);
+    if by_the_target {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: pinger,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("ativa");
+    } else {
+        let card_id = runner.state().objects[&bolt].card_id;
+        runner
+            .act(GameAction::CastSpell {
+                object_id: bolt,
+                card_id,
+                targets: vec![],
+                payment_mode: Default::default(),
+            })
+            .expect("conjura o Raio");
+    }
+    drive(&mut runner, victim);
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&victim].zone,
+        Zone::Graveyard,
+        "a vítima morreu"
+    );
+    (state.players[0].life, state.players[1].life)
+}
+
+/// CR 603.7c + CR 702.2b: the creature the target dealt damage to dies, so its
+/// controller (P1) loses 2 life.
+#[test]
+fn touch_of_moonglove_makes_the_dead_creatures_controller_lose_two() {
+    assert_eq!(touch_of_moonglove(true), (20, 18));
+}
+
+/// Controle: a creature killed by another source makes no one lose life.
+#[test]
+fn touch_of_moonglove_ignores_a_creature_the_target_did_not_damage() {
+    assert_eq!(touch_of_moonglove(false), (20, 20));
+}

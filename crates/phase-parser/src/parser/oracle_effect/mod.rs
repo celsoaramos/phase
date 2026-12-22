@@ -4445,7 +4445,7 @@ fn try_parse_whenever_this_turn_from<'a>(
         inner
     };
 
-    if trigger_def.mode == TriggerMode::Blocks {
+    if super::oracle_trigger::delayed_head_names_a_fresh_event_subject(&trigger_def) {
         super::oracle_trigger::rebind_delayed_block_controller(&mut inner);
     }
 

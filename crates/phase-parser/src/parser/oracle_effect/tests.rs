@@ -124376,3 +124376,44 @@ fn repeat_process_for_mana_values_re_emits_the_search_per_value() {
     assert_eq!(searched, vec![3, 2, 1], "{def:#?}");
     assert!(matches!(last, Some(Effect::Shuffle { .. })), "{def:#?}");
 }
+
+#[test]
+fn delayed_death_of_a_creature_dealt_damage_by_that_creature_binds_the_target() {
+    // CR 603.7c + CR 608.2k: Touch of Moonglove.
+    let def = parse_effect_chain(
+        "Target creature you control gets +1/+0 and gains deathtouch until end of turn. Whenever a creature dealt damage by that creature dies this turn, its controller loses 2 life.",
+        AbilityKind::Spell,
+    );
+    let delayed = def.sub_ability.as_deref().expect("delayed trigger clause");
+    let Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WheneverEvent { trigger, .. },
+        effect,
+        ..
+    } = &*delayed.effect
+    else {
+        panic!(
+            "expected a WheneverEvent delayed trigger, got {:?}",
+            delayed.effect
+        );
+    };
+    assert_eq!(trigger.mode, TriggerMode::ChangesZone);
+    assert_eq!(trigger.destination, Some(Zone::Graveyard));
+    assert_eq!(
+        trigger.condition,
+        Some(TriggerCondition::DealtDamageThisTurnBySource {
+            source: TargetFilter::ParentTarget
+        })
+    );
+    // "its controller" is the dying creature's controller, read per firing.
+    assert!(
+        matches!(
+            &*effect.effect,
+            Effect::LoseLife {
+                target: Some(TargetFilter::TriggeringSourceController),
+                ..
+            }
+        ),
+        "expected LoseLife for the dying creature's controller, got {:?}",
+        effect.effect
+    );
+}
