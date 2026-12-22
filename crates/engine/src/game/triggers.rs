@@ -21049,8 +21049,9 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::CommanderManaValue { .. } => false,
         // CR 903.8: the per-commander read binds like `ManaSpentToCast` — only
         // an `AbilityTarget` scope is a target-slot read.
-        QuantityRef::CommanderCastFromCommandZoneCount { commander } => {
+        QuantityRef::CommanderCastFromCommandZoneCount { commander, player } => {
             *commander == Some(crate::types::ability::CastManaObjectScope::AbilityTarget)
+                || player_scope_unbound(player, reader)
         }
     }
 }

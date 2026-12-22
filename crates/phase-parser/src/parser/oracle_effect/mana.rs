@@ -14,7 +14,7 @@ use crate::parser::oracle_nom::target::parse_type_phrase;
 use crate::types::ability::{
     AbilityKind, AbilityTag, Comparator, Duration, Effect, FilterProp, LinkedExileScope,
     ManaContribution, ManaProduction, ManaSpendRestriction, ManaTargetRole, ObjectScope,
-    QuantityExpr, QuantityRef, TypeFilter, TypedFilter,
+    PlayerScope, QuantityExpr, QuantityRef, TypeFilter, TypedFilter,
 };
 use crate::types::keywords::KeywordKind;
 use crate::types::mana::{
@@ -3017,7 +3017,10 @@ pub(crate) fn parse_conditional_enters_with_counters_grant(lower: &str) -> Optio
                     (
                         counter_type,
                         QuantityExpr::Ref {
-                            qty: QuantityRef::CommanderCastFromCommandZoneCount { commander: None },
+                            qty: QuantityRef::CommanderCastFromCommandZoneCount {
+                                commander: None,
+                                player: PlayerScope::Controller,
+                            },
                         },
                     )
                 },
@@ -4847,7 +4850,10 @@ mod tests {
                 filter: TargetFilter::Typed(TypedFilter { properties, .. }),
                 counter_type: CounterType::Plus1Plus1,
                 count: QuantityExpr::Ref {
-                    qty: QuantityRef::CommanderCastFromCommandZoneCount { commander: None },
+                    qty: QuantityRef::CommanderCastFromCommandZoneCount {
+                commander: None,
+                player: PlayerScope::Controller,
+            },
                 },
             }] if properties == &[FilterProp::IsCommander]
         ));

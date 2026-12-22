@@ -15939,9 +15939,11 @@ fn parse_effect_clause_inner_with_damage_context(
         });
     }
     // CR 705.1 + CR 608.2c: a set chosen by each object's own coin flip ("Destroy
-    // each creature whose coin comes up tails" — Rakdos, the Showstopper; "each
-    // player whose coin comes up tails" — Goblin Assassin, Mana Clash) needs a
-    // per-object flip outcome the engine doesn't model. The type phrase would
+    // each creature whose coin comes up tails" — Rakdos, the Showstopper; "deals
+    // 1 damage to each player whose coin comes up tails" — Mana Clash) needs a
+    // per-object flip outcome the engine doesn't model. (The player SUBJECT
+    // form, "each player whose coin comes up tails sacrifices …" — Goblin
+    // Assassin — is read by `lower::strip_coin_flip_result_clause`.) The type phrase would
     // otherwise stop before the relative clause and drop it silently, applying
     // the effect to EVERY object, so the clause fails closed.
     let lower_head = text.to_lowercase();
@@ -60500,6 +60502,7 @@ fn parse_effect_chain_ir_body(
             if chunk_lower.starts_with("an opponent separates")
                 // allow-noncombinator: pre-tokenized chunk dispatch on IR-classified clause text
                 || chunk_lower.starts_with("target opponent separates")
+                || crate::parser::oracle_separate_piles::is_controller_separates_head(&chunk_lower)
             {
                 // Join this chunk with all remaining chunks to give the
                 // parser the full multi-sentence text it needs.
@@ -63112,7 +63115,7 @@ fn parse_effect_chain_ir_body(
             Prepositional,
             SubjectOnly,
         }
-        let (text, condition, decline_dispatch) =
+        let (text, mut condition, decline_dispatch) =
             if let Some((body, decline_condition)) = strip_for_each_opponent_who_doesnt(&text) {
                 // CR 608.2e + CR 101.3: Do NOT stamp `player_scope` on the body
                 // — it inherits the parent's `player_scope: Opponent` iteration
@@ -63528,6 +63531,16 @@ fn parse_effect_chain_ir_body(
             TargetFilter::DeclaredPlayer { group } => Some(ControllerRef::DeclaredPlayer { group }),
             _ => None,
         });
+        // CR 608.2c + CR 115.1: the anaphoric count gate of this chunk ("If they
+        // control fewer lands than you", after "Choose target opponent") names
+        // the declared player, not a per-player iteration this chunk lacks.
+        if player_scope.is_none() {
+            if let (Some(declared), Some(gate)) =
+                (declared_player_scope.as_ref(), condition.as_mut())
+            {
+                conditions::rebind_scoped_count_gate_to_declared_player(gate, declared);
+            }
+        }
         // CR 608.2c + CR 607.2a: every earlier clause of this chain (joined with
         // the enclosing chain's state) classified as a publisher, exile or not.
         let chain_prior_publishers = builder

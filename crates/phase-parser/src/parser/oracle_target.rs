@@ -5589,21 +5589,31 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     }
 
+    // CR 205.3m + CR 608.2c: "that aren't / that isn't / not of the chosen
+    // type" excludes the creature type chosen for the source, in the plural
+    // (Patriarch's Bidding class) and the singular target form (Callous
+    // Oppressor: "target creature that isn't of the chosen type").
     let remaining = lower[pos..].trim_start();
     let remaining_offset = lower[pos..].len() - remaining.len();
-    for suffix in &[
-        "that aren't of the chosen type",
-        "that are not of the chosen type",
-        "not of the chosen type",
-    ] {
-        if tag::<_, _, OracleError<'_>>(*suffix)
-            .parse(remaining)
-            .is_ok()
-        {
-            exclude_chosen_type = true;
-            pos += remaining_offset + suffix.len();
-            break;
-        }
+    if let Ok((after, ())) = value(
+        (),
+        (
+            alt((
+                (
+                    tag::<_, _, OracleError<'_>>("that "),
+                    alt((tag("aren't"), tag("are not"), tag("isn't"), tag("is not"))),
+                    tag(" "),
+                )
+                    .map(|_| ()),
+                value((), tag("not ")),
+            )),
+            tag("of the chosen type"),
+        ),
+    )
+    .parse(remaining)
+    {
+        exclude_chosen_type = true;
+        pos += remaining_offset + (remaining.len() - after.len());
     }
 
     // CR 406.6 + CR 607.2a: "exiled with [source]" / "exiled this way" linkage
@@ -20550,6 +20560,34 @@ mod tests {
                     .properties(vec![FilterProp::IsChosenCreatureType])
             )
         );
+    }
+
+    /// CR 205.3m: the singular relative form "that isn't of the chosen type"
+    /// excludes the chosen creature type exactly as the plural does.
+    #[test]
+    fn target_creature_that_isnt_of_the_chosen_type() {
+        for text in [
+            "target creature that isn't of the chosen type",
+            "target creature that is not of the chosen type",
+            "target creature that aren't of the chosen type",
+        ] {
+            let (f, rest) = parse_target(text);
+            assert!(rest.trim().is_empty(), "{text}: leftover {rest:?}");
+            let TargetFilter::And { filters } = f else {
+                panic!("{text}: expected And, got {f:?}");
+            };
+            assert!(
+                filters.iter().any(|f| matches!(
+                    f,
+                    TargetFilter::Not { filter } if matches!(
+                        filter.as_ref(),
+                        TargetFilter::Typed(tf)
+                            if tf.properties == vec![FilterProp::IsChosenCreatureType]
+                    )
+                )),
+                "{text}: missing chosen-type exclusion in {filters:?}"
+            );
+        }
     }
 
     #[test]

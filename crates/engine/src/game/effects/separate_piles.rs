@@ -83,7 +83,9 @@ pub fn resolve(
             state,
             ability,
             events,
+            partition_subject,
             chooser_id,
+            chooser_rule,
             chosen_pile_effect,
             unchosen_pile_effect,
         ),
@@ -133,6 +135,8 @@ fn resolve_battlefield(
                 // CR 800.4g: `EachOpponent` excludes the controller.
                 VoterScope::EachOpponent | VoterScope::AnOpponent => *pid != controller,
                 VoterScope::AllPlayers => true,
+                // CR 700.3: the controller separates their own permanents.
+                VoterScope::Controller => *pid == controller,
                 VoterScope::ControllerLabels | VoterScope::TargetPlayerByController => false,
             })
             .map(|pid| (pid, pid))
@@ -318,11 +322,14 @@ fn resolve_revealed_from_library_top(
 /// path. The eligible set is derived from `exile_links` keyed on the
 /// ability's source, which were populated by the preceding exile instruction
 /// in the same resolution chain.
+#[allow(clippy::too_many_arguments)]
 fn resolve_exiled_this_way(
     state: &mut GameState,
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
+    partition_subject: &VoterScope,
     chooser_id: PlayerId,
+    chooser_rule: PileChooser,
     chosen_pile_effect: &crate::types::ability::AbilityDefinition,
     unchosen_pile_effect: &Option<Box<crate::types::ability::AbilityDefinition>>,
 ) -> Result<(), EffectError> {
@@ -343,6 +350,25 @@ fn resolve_exiled_this_way(
             source_id: ability.source_id,
             subject: None,
         });
+        return Ok(());
+    }
+
+    // CR 700.3 + CR 608.2d: "separate them into two piles. An opponent chooses
+    // one of those piles" (Split the Spoils) — the controller partitions; under
+    // `OpponentOfSubject` the controller then picks which opponent chooses.
+    if matches!(partition_subject, VoterScope::Controller) {
+        state.waiting_for = WaitingFor::SeparatePilesPartition {
+            player: controller,
+            eligible,
+            remaining_subjects: crate::im::Vector::new(),
+            completed: crate::im::Vector::new(),
+            chooser: chooser_id,
+            chosen_pile_effect: Box::new(chosen_pile_effect.clone()),
+            unchosen_pile_effect: unchosen_pile_effect.clone(),
+            source_id: ability.source_id,
+            pile_source: PileSource::ExiledThisWay,
+            chooser_rule,
+        };
         return Ok(());
     }
 

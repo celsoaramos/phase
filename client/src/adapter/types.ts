@@ -4142,7 +4142,8 @@ export type PlayerActionKind =
   | "Draw"
   | "Forage"
   | "FaceDilemma"
-  | "TurnFaceUp";
+  | "TurnFaceUp"
+  | { FlippedCoin: { result: "Won" | "Lost" } };
 
 /** CR 602.2 + CR 605.1a + CR 606.1: which kind of activated ability was activated. */
 export type ActivatedAbilityKind = "Normal" | "Loyalty" | "Mana";

@@ -124510,3 +124510,40 @@ fn leading_duration_causative_you_may_become_is_optional_animation() {
     );
     assert!(!mandatory.abilities[0].optional);
 }
+
+/// CR 705.1 + CR 705.2 + CR 608.2c: "whose coin comes up {tails|heads}" after
+/// an "each player" / "each opponent" subject scopes the effect to the players
+/// whose flip of this resolution came up with that result (Goblin Assassin).
+#[test]
+fn strip_each_player_subject_coin_flip_result_clause() {
+    use crate::types::ability::{CoinFlipResult, PlayerRelation};
+    use crate::types::event_kinds::PlayerActionKind;
+
+    let (scope, result) = strip_each_player_subject(
+        "each player whose coin comes up tails sacrifices a creature of their choice",
+        false,
+    );
+    assert_eq!(result, "sacrifice a creature of their choice");
+    assert_eq!(
+        scope,
+        Some(PlayerFilter::PerformedActionThisWay {
+            relation: PlayerRelation::All,
+            action: PlayerActionKind::FlippedCoin {
+                result: CoinFlipResult::Lost,
+            },
+        })
+    );
+
+    let (scope, result) =
+        strip_each_player_subject("each opponent whose coin came up heads draws a card", false);
+    assert_eq!(result, "draw a card");
+    assert_eq!(
+        scope,
+        Some(PlayerFilter::PerformedActionThisWay {
+            relation: PlayerRelation::Opponent,
+            action: PlayerActionKind::FlippedCoin {
+                result: CoinFlipResult::Won,
+            },
+        })
+    );
+}

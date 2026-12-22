@@ -4983,6 +4983,17 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // first `alt()` tuple is at nom's 21-arm limit.
     .or(value((), tag("untaps ")))
     .or(value((), tag("taps ")))
+    // CR 700.3: "<exile …> and separate them into two piles" (Split the
+    // Spoils) — the controller's pile separation is its own instruction; split
+    // it off so the chunk loop hands the pile block to the pile parser.
+    .or(value(
+        (),
+        (
+            tag("separate "),
+            alt((tag("them "), tag("those cards "))),
+            tag("into two piles"),
+        ),
+    ))
     // CR 122.1 + CR 608.2c: third-person "puts" conjugation. Oversimplify
     // class: "Each player creates a … token and puts a number of +1/+1
     // counters on it equal to …" — the subject ("Each player") iterates and

@@ -9287,9 +9287,9 @@ fn parse_for_each_commander_cast_count(input: &str) -> OracleResult<'_, Quantity
     // trigger event carries (Study Hall: "When you spend this mana to cast your
     // commander, scry X, where X is the number of times it's been cast from the
     // command zone this game"), so a partner's casts are not added in.
-    let (rest, commander) = alt((
+    let (rest, (commander, player)) = alt((
         value(
-            None,
+            (None, PlayerScope::Controller),
             (
                 alt((tag("you've"), tag("youve"))),
                 tag(" cast "),
@@ -9297,8 +9297,25 @@ fn parse_for_each_commander_cast_count(input: &str) -> OracleResult<'_, Quantity
                 tag(" commander"),
             ),
         ),
+        // Fork (MagicFinder) — CR 903.8 + CR 115.1: "they've cast a commander"
+        // names the ability's player target (Commander's Insight: "Target player
+        // draws X cards plus an additional card for each time they've cast a
+        // commander from the command zone this game"), as "they've drawn this
+        // turn" does.
         value(
-            Some(CastManaObjectScope::TriggeringSpell),
+            (None, PlayerScope::Target),
+            (
+                alt((tag("they've"), tag("theyve"), tag("they have"))),
+                tag(" cast "),
+                alt((tag("their"), tag("a"))),
+                tag(" commander"),
+            ),
+        ),
+        value(
+            (
+                Some(CastManaObjectScope::TriggeringSpell),
+                PlayerScope::Controller,
+            ),
             (
                 alt((tag("it's been"), tag("its been"), tag("it has been"))),
                 tag(" cast"),
@@ -9309,7 +9326,7 @@ fn parse_for_each_commander_cast_count(input: &str) -> OracleResult<'_, Quantity
     let (rest, _) = tag(" from the command zone this game").parse(rest)?;
     Ok((
         rest,
-        QuantityRef::CommanderCastFromCommandZoneCount { commander },
+        QuantityRef::CommanderCastFromCommandZoneCount { commander, player },
     ))
 }
 
@@ -17533,7 +17550,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             q,
-            QuantityRef::CommanderCastFromCommandZoneCount { commander: None }
+            QuantityRef::CommanderCastFromCommandZoneCount {
+                commander: None,
+                player: PlayerScope::Controller,
+            }
         );
         assert_eq!(rest, "");
 
@@ -17543,7 +17563,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             q,
-            QuantityRef::CommanderCastFromCommandZoneCount { commander: None }
+            QuantityRef::CommanderCastFromCommandZoneCount {
+                commander: None,
+                player: PlayerScope::Controller,
+            }
         );
         assert_eq!(rest, "");
     }
@@ -17558,7 +17581,10 @@ mod tests {
             let (rest, q) = parse_for_each_clause_ref(text).unwrap();
             assert_eq!(
                 q,
-                QuantityRef::CommanderCastFromCommandZoneCount { commander: None },
+                QuantityRef::CommanderCastFromCommandZoneCount {
+                    commander: None,
+                    player: PlayerScope::Controller,
+                },
                 "{text}"
             );
             assert_eq!(rest, "");

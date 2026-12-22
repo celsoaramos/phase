@@ -8472,6 +8472,15 @@ fn strip_each_player_subject_with_discard_antecedent(
         return (Some(action_scope), deconjugated);
     }
 
+    // CR 705.1 + CR 705.2 + CR 608.2c: "each player whose coin comes up tails
+    // <verb>s …" (Goblin Assassin) restricts the set to the players whose flip
+    // of this resolution came up with that result. Dropping the clause would
+    // apply the effect to every player of the scope.
+    if let Some((flip_scope, after_clause)) = strip_coin_flip_result_clause(&scope, rest) {
+        let deconjugated = subject::deconjugate_verb(&after_clause);
+        return (Some(flip_scope), deconjugated);
+    }
+
     // CR 508.6 + CR 104.3e: A "[source] attacked this turn" relative clause after
     // "each player" / "each opponent" restricts the affected set to the players
     // the ability source creature attacked this turn — Angel of Destiny: "each
@@ -9504,6 +9513,51 @@ fn strip_chosen_number_clause(base: &PlayerFilter, rest: &str) -> Option<(Player
 /// Meddler ("each player who drew a card this way gains 1 life") is the
 /// subject-scope sibling of Cut a Deal's quantity-path "for each opponent who
 /// drew a card this way".
+/// CR 705.1 + CR 705.2: "whose coin comes up {tails|heads} " after an "each
+/// player" / "each opponent" subject → the players of that relation whose flip
+/// of this resolution came up with that result, read from the per-resolution
+/// action ledger (`PlayerActionKind::FlippedCoin`). In the engine's flip
+/// vocabulary heads is `Won` and tails is `Lost`.
+#[inline(never)]
+fn strip_coin_flip_result_clause(
+    base: &PlayerFilter,
+    rest: &str,
+) -> Option<(PlayerFilter, String)> {
+    use crate::types::ability::{CoinFlipResult, PlayerRelation};
+    use crate::types::event_kinds::PlayerActionKind;
+    let relation = match base {
+        PlayerFilter::Opponent => PlayerRelation::Opponent,
+        PlayerFilter::All => PlayerRelation::All,
+        _ => return None,
+    };
+    let lower = rest.to_lowercase();
+    let (result, after) = nom_on_lower(rest, &lower, |i| {
+        preceded(
+            (
+                tag("whose "),
+                alt((tag("coins "), tag("coin "))),
+                alt((tag("comes "), tag("come "), tag("came "))),
+                tag("up "),
+            ),
+            terminated(
+                alt((
+                    value(CoinFlipResult::Lost, tag("tails")),
+                    value(CoinFlipResult::Won, tag("heads")),
+                )),
+                tag(" "),
+            ),
+        )
+        .parse(i)
+    })?;
+    Some((
+        PlayerFilter::PerformedActionThisWay {
+            relation,
+            action: PlayerActionKind::FlippedCoin { result },
+        },
+        after.to_string(),
+    ))
+}
+
 fn strip_performed_action_this_way_clause(
     base: &PlayerFilter,
     rest: &str,

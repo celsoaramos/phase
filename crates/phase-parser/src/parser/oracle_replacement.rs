@@ -2866,6 +2866,37 @@ pub(crate) fn is_circled_colors_instruction(lower: &str) -> bool {
 
 /// Parse "As ~ enters, choose a [type]" into a Moved replacement with persisted Choose.
 /// Skips lines that also contain shock land markers (handled by parse_shock_land).
+/// CR 608.2d + CR 102.3 + CR 614.1c: "As ~ enters, an opponent chooses
+/// <attribute>" — the controller chooses one opponent, and that opponent makes
+/// the persisted choice. Composed from the fronted `Choose(Opponent)` the
+/// opponent-hand look uses (`front_opponent_choice_for_nontargeted_look`) and a
+/// `Choose` whose chooser is that chosen player. The opponent choice persists
+/// for the same reason as there: a persisted choice defers the permanent's
+/// entry events across the prompt.
+fn opponent_entry_choice(
+    choice_type: ChoiceType,
+    selection: crate::types::ability::TargetSelectionMode,
+) -> AbilityDefinition {
+    AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Choose {
+            chooser: ControllerRef::You,
+            choice_type: ChoiceType::opponent(),
+            persist: true,
+            selection: crate::types::ability::TargetSelectionMode::Chosen,
+        },
+    )
+    .sub_ability(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Choose {
+            chooser: ControllerRef::ChosenPlayer { index: 0 },
+            choice_type,
+            persist: true,
+            selection,
+        },
+    ))
+}
+
 fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
     let has_phrase = |phrase: &'static str| {
         nom_primitives::scan_at_word_boundaries(norm_lower, |input| {
@@ -2887,9 +2918,16 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
     // Extract the "choose a ..." clause — `scan_preceded` yields the suffix
     // AFTER `choose ` so named-choice parsing receives the object table with
     // "choose " already stripped.
-    let (prefix_lower, _, choose_suffix) = nom_primitives::scan_preceded(norm_lower, |i| {
-        tag::<_, _, OracleError<'_>>("choose ").parse(i)
-    })?;
+    // CR 608.2d: "an opponent chooses …" is the same entry choice made by an
+    // opponent of the controller's choosing (Callous Oppressor).
+    let (prefix_lower, opponent_chooses, choose_suffix) =
+        nom_primitives::scan_preceded(norm_lower, |i| {
+            alt((
+                value(true, tag::<_, _, OracleError<'_>>("an opponent chooses ")),
+                value(false, tag("choose ")),
+            ))
+            .parse(i)
+        })?;
     // Structural trailing-period cleanup before the named-choice object table
     // (not parsing dispatch). `parse_named_choice_object` expects the phrase
     // with "choose " already stripped.
@@ -2950,15 +2988,19 @@ fn parse_as_enters_choose(norm_lower: &str, original_text: &str) -> Option<Repla
         }
     };
 
-    let choose = AbilityDefinition::new(
-        AbilityKind::Spell,
-        Effect::Choose {
-            chooser: crate::types::ability::ControllerRef::You,
-            choice_type,
-            persist: true,
-            selection,
-        },
-    );
+    let choose = if opponent_chooses {
+        opponent_entry_choice(choice_type, selection)
+    } else {
+        AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::Choose {
+                chooser: crate::types::ability::ControllerRef::You,
+                choice_type,
+                persist: true,
+                selection,
+            },
+        )
+    };
 
     // CR 614.1c + CR 614.1d: Some "as ~ enters" replacements carry a leading
     // imperative before the choice (Anointed Peacekeeper: "As ~ enters the
@@ -25015,6 +25057,38 @@ mod tests {
                 persist: true,
                 ..
             } if excluded == &vec![ManaColor::White]
+        ));
+    }
+
+    /// CR 608.2d + CR 614.1c: "an opponent chooses a creature type" — the
+    /// controller picks an opponent, who then makes the persisted choice.
+    #[test]
+    fn as_enters_an_opponent_chooses_a_creature_type() {
+        let def = parse_replacement_line(
+            "As this creature enters, an opponent chooses a creature type.",
+            "Callous Oppressor",
+        )
+        .unwrap();
+        assert_eq!(def.event, ReplacementEvent::Moved);
+        let execute = def.execute.as_ref().unwrap();
+        assert!(matches!(
+            *execute.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::Opponent { .. },
+                chooser: ControllerRef::You,
+                persist: true,
+                ..
+            }
+        ));
+        let named = execute.sub_ability.as_ref().unwrap();
+        assert!(matches!(
+            *named.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::CreatureType { .. },
+                chooser: ControllerRef::ChosenPlayer { index: 0 },
+                persist: true,
+                ..
+            }
         ));
     }
 

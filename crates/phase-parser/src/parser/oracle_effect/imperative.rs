@@ -6337,6 +6337,85 @@ fn parse_choose_discard_rest_of_hand(text: &str, lower: &str) -> Option<Targeted
     })
 }
 
+/// CR 701.13a + CR 107.1b + CR 608.2c: "choose[s] <N> cards in <possessive>
+/// graveyard and exile[s] the rest" (Watchers of the Dead). Keeping N and
+/// exiling the rest is exiling all but N of that graveyard's cards, chosen by
+/// that graveyard's owner at resolution: the counted graveyard exile with a
+/// `graveyard size - N` (floored at 0) count.
+fn parse_choose_exile_rest_of_graveyard(
+    text: &str,
+    lower: &str,
+) -> Option<ZoneCounterImperativeAst> {
+    let ((kept, owner), _) = nom_on_lower(text, lower, |input| {
+        let (input, _) = tag("choose").parse(input)?;
+        let (input, _) = opt(tag("s")).parse(input)?;
+        let (input, _) = tag(" ").parse(input)?;
+        let (input, kept) = alt((
+            value(
+                QuantityExpr::Fixed { value: 1 },
+                alt((tag("a card"), tag("one card"))),
+            ),
+            terminated(nom_quantity::parse_quantity_expr_number, tag(" cards")),
+        ))
+        .parse(input)?;
+        let (input, _) = tag(" in ").parse(input)?;
+        let (input, owner) = alt((
+            value(
+                (ControllerRef::You, PlayerScope::Controller),
+                tag("your graveyard"),
+            ),
+            value(
+                (ControllerRef::ScopedPlayer, PlayerScope::ScopedPlayer),
+                tag("their graveyard"),
+            ),
+        ))
+        .parse(input)?;
+        let (input, _) = tag(" and exile").parse(input)?;
+        let (input, _) = opt(tag("s")).parse(input)?;
+        let (input, _) = tag(" the rest").parse(input)?;
+        let (input, _) = opt(tag(".")).parse(input)?;
+        let (input, _) = eof.parse(input)?;
+        Ok((input, (kept, owner)))
+    })?;
+    let (owner_ref, owner_scope) = owner;
+    let graveyard_size = QuantityExpr::Ref {
+        qty: QuantityRef::GraveyardSize {
+            player: owner_scope,
+        },
+    };
+    // CR 107.1b: the cards not kept, floored at 0.
+    let exiled = QuantityExpr::ClampMin {
+        inner: Box::new(QuantityExpr::Sum {
+            exprs: vec![
+                graveyard_size,
+                QuantityExpr::Multiply {
+                    factor: -1,
+                    inner: Box::new(kept),
+                },
+            ],
+        }),
+        minimum: 0,
+    };
+    Some(ZoneCounterImperativeAst::Exile {
+        origin: Some(Zone::Graveyard),
+        target: TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::Card],
+            controller: None,
+            properties: vec![
+                FilterProp::Owned {
+                    controller: owner_ref,
+                },
+                FilterProp::InZone {
+                    zone: Zone::Graveyard,
+                },
+            ],
+        }),
+        all: false,
+        enter_with_counters: vec![],
+        multi_target: Some(MultiTargetSpec::exact(exiled)),
+    })
+}
+
 /// CR 701.9a + CR 107.1b: the keeper head of a "choose … in <hand> and discard
 /// the rest" instruction — "choose[s] a card" (Monomania) or "choose[s] <N|X>
 /// cards" (Breakthrough) "in your|their hand". Returns the number of cards
@@ -19002,6 +19081,9 @@ pub(super) fn parse_imperative_family_ast(
         "choose" | "secretly" => parse_choose_discard_rest_of_hand(text, lower)
             .map(|ast| ImperativeFamilyAst::Structured(ImperativeAst::Targeted(ast)))
             .or_else(|| {
+                parse_choose_exile_rest_of_graveyard(text, lower).map(ImperativeFamilyAst::ZoneCounter)
+            })
+            .or_else(|| {
                 parse_choose_ast(text, lower, ctx)
                     .map(|ast| ImperativeFamilyAst::Structured(ImperativeAst::Choose(ast)))
             }),
@@ -30200,6 +30282,57 @@ mod tests {
         }
     }
 
+    /// CR 701.13a + CR 107.1b: "choose two cards in their graveyard and exiles
+    /// the rest" is a counted graveyard exile of all but two cards, owned by
+    /// the scoped player; a hand zone or a different disposal is not this arm.
+    #[test]
+    fn parse_choose_exile_rest_of_graveyard_keeps_n() {
+        let text = "choose two cards in their graveyard and exiles the rest";
+        let Some(ZoneCounterImperativeAst::Exile {
+            origin: Some(Zone::Graveyard),
+            target: TargetFilter::Typed(filter),
+            multi_target: Some(spec),
+            all: false,
+            ..
+        }) = parse_choose_exile_rest_of_graveyard(text, text)
+        else {
+            panic!("expected a counted graveyard exile");
+        };
+        assert!(filter.properties.contains(&FilterProp::Owned {
+            controller: ControllerRef::ScopedPlayer
+        }));
+        assert_eq!(spec.min, spec.max.clone().unwrap());
+        let QuantityExpr::ClampMin { inner, minimum: 0 } = spec.min else {
+            panic!("expected ClampMin, got {:?}", spec.min);
+        };
+        assert_eq!(
+            *inner,
+            QuantityExpr::Sum {
+                exprs: vec![
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::GraveyardSize {
+                            player: PlayerScope::ScopedPlayer
+                        }
+                    },
+                    QuantityExpr::Multiply {
+                        factor: -1,
+                        inner: Box::new(QuantityExpr::Fixed { value: 2 }),
+                    },
+                ]
+            }
+        );
+        for near_miss in [
+            "choose two cards in their hand and exile the rest",
+            "choose two cards in their graveyard and discard the rest",
+            "choose two cards in their graveyard",
+        ] {
+            assert!(
+                parse_choose_exile_rest_of_graveyard(near_miss, near_miss).is_none(),
+                "{near_miss}"
+            );
+        }
+    }
+
     /// Whole-clause anchoring guard: near-miss clauses that share the "choose"
     /// / "the rest" tokens must NOT be captured by the keep-and-discard
     /// recognizer. A bare "choose a card in their hand" (no disposal), a
@@ -36035,6 +36168,38 @@ mod tests {
             },
             other => panic!("expected GainLife imperative, got {other:?}"),
         }
+    }
+
+    /// CR 121.1 + CR 903.8: "draws X cards plus an additional card for each time
+    /// they've cast a commander …" adds the target player's command-zone casts
+    /// to X (Commander's Insight).
+    #[test]
+    fn draw_plus_an_additional_card_for_each_sums_the_counts() {
+        let def = crate::parser::oracle_effect::parse_effect_chain(
+            "Target player draws X cards plus an additional card for each time they've cast a commander from the command zone this game.",
+            AbilityKind::Spell,
+        );
+        let Effect::Draw { count, .. } = &*def.effect else {
+            panic!("expected Draw, got {:?}", def.effect);
+        };
+        let QuantityExpr::Sum { exprs } = count else {
+            panic!("expected a Sum, got {count:?}");
+        };
+        assert_eq!(exprs.len(), 2);
+        assert!(
+            matches!(exprs[0], QuantityExpr::Ref { .. }),
+            "{:?}",
+            exprs[0]
+        );
+        assert_eq!(
+            exprs[1],
+            QuantityExpr::Ref {
+                qty: QuantityRef::CommanderCastFromCommandZoneCount {
+                    commander: None,
+                    player: crate::types::ability::PlayerScope::Target,
+                }
+            }
+        );
     }
 
     // CR 121.1 + CR 107.1: a trailing "for each …" multiplier must scale the draw
