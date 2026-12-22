@@ -161,3 +161,100 @@ fn cryptic_spires_adds_either_circled_color() {
         );
     }
 }
+
+const BEND_OR_BREAK: &str = "Each player separates all nontoken lands they control into two piles. For each player, one of their piles is chosen by one of their opponents of their choice. Destroy all lands in the chosen piles. Tap all lands in the other piles.";
+
+fn bend_or_break(players: u8) {
+    let mut scenario = if players == 2 {
+        GameScenario::new()
+    } else {
+        GameScenario::new_n_player(players, 7)
+    };
+    scenario.at_phase(Phase::PreCombatMain);
+    let lands: Vec<Vec<ObjectId>> = (0..players)
+        .map(|seat| {
+            (0..3)
+                .map(|_| scenario.add_basic_land(PlayerId(seat), ManaColor::Green))
+                .collect()
+        })
+        .collect();
+    let bear = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Bend or Break", false, BEND_OR_BREAK)
+        .id();
+    let mut runner = scenario.build();
+    cast(&mut runner, spell);
+    let (mut separated, mut chosen, mut named) = (vec![], vec![], vec![]);
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::SeparatePilesPartition {
+                player, eligible, ..
+            } => {
+                assert_eq!(eligible.len(), 3, "only that player's lands");
+                separated.push(player);
+                runner
+                    .act(GameAction::SubmitPilePartition {
+                        pile_a: vec![lands[usize::from(player.0)][0]],
+                    })
+                    .expect("the piles are accepted");
+            }
+            WaitingFor::SeparatePilesChooseOpponent {
+                player, candidates, ..
+            } => {
+                assert!(!candidates.contains(&player));
+                named.push(player);
+                runner
+                    .act(GameAction::ChoosePileOpponent {
+                        opponent: *candidates.last().unwrap(),
+                    })
+                    .expect("the opponent is accepted");
+            }
+            WaitingFor::SeparatePilesChoice {
+                player, current, ..
+            } => {
+                assert_ne!(player, current.subject, "an opponent chooses");
+                assert!(
+                    lands
+                        .iter()
+                        .flatten()
+                        .all(|id| runner.state().objects[id].zone == Zone::Battlefield),
+                    "CR 608.2c: nothing is destroyed before every pile is chosen"
+                );
+                chosen.push(current.subject);
+                runner
+                    .act(GameAction::ChoosePile { pile: PileSide::B })
+                    .expect("the pile is accepted");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let seats: Vec<PlayerId> = (0..players).map(PlayerId).collect();
+    assert_eq!(separated, seats);
+    assert_eq!(chosen, seats);
+    assert_eq!(named, if players == 2 { vec![] } else { seats });
+    for own in &lands {
+        let state = runner.state();
+        assert_eq!(state.objects[&own[0]].zone, Zone::Battlefield);
+        assert!(state.objects[&own[0]].tapped, "the other pile is tapped");
+        assert_eq!(state.objects[&own[1]].zone, Zone::Graveyard);
+        assert_eq!(state.objects[&own[2]].zone, Zone::Graveyard);
+    }
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+}
+
+/// Bend or Break (relato aefd8fbc): the spell resolved with no effect.
+/// CR 700.3 + CR 102.2: each player's piles are chosen by an opponent.
+#[test]
+fn bend_or_break_destroys_the_chosen_piles_and_taps_the_others() {
+    bend_or_break(2);
+}
+
+/// With more than one opponent, each player also says which one chooses.
+#[test]
+fn bend_or_break_lets_each_player_name_the_choosing_opponent() {
+    bend_or_break(3);
+}

@@ -20,7 +20,9 @@ use crate::types::ability::{
     Effect, EffectError, EffectKind, PileSource, PlayerScope, ResolvedAbility, VoterScope,
 };
 use crate::types::events::GameEvent;
-use crate::types::game_state::{GameState, PileResult, WaitingFor};
+use crate::types::game_state::{
+    GameState, PendingPileChoices, PileChooser, PileResult, PileSide, WaitingFor,
+};
 use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
 
@@ -48,6 +50,13 @@ pub fn resolve(
 
     let controller = ability.controller;
     let chooser_id = resolve_chooser(state, ability, chooser.clone()).unwrap_or(controller);
+    // CR 102.2: in the chooser position `Opponent` names an opponent of the
+    // SUBJECT, picked by that subject ("one of their piles is chosen by one of
+    // their opponents of their choice"), so there is no single chooser here.
+    let chooser_rule = match chooser {
+        PlayerScope::Opponent { .. } => PileChooser::OpponentOfSubject,
+        _ => PileChooser::Fixed,
+    };
 
     match pile_source {
         PileSource::Battlefield => resolve_battlefield(
@@ -57,6 +66,7 @@ pub fn resolve(
             partition_subject,
             object_filter,
             chooser_id,
+            chooser_rule,
             chosen_pile_effect,
             unchosen_pile_effect,
         ),
@@ -89,6 +99,7 @@ fn resolve_battlefield(
     partition_subject: &VoterScope,
     object_filter: &crate::types::ability::TargetFilter,
     chooser_id: PlayerId,
+    chooser_rule: PileChooser,
     chosen_pile_effect: &crate::types::ability::AbilityDefinition,
     unchosen_pile_effect: &Option<Box<crate::types::ability::AbilityDefinition>>,
 ) -> Result<(), EffectError> {
@@ -193,6 +204,7 @@ fn resolve_battlefield(
         unchosen_pile_effect: unchosen_pile_effect.clone(),
         source_id: ability.source_id,
         pile_source: PileSource::Battlefield,
+        chooser_rule,
     };
 
     Ok(())
@@ -280,6 +292,7 @@ fn resolve_revealed_from_library_top(
             unchosen_pile_effect: unchosen_pile_effect.clone(),
             source_id: ability.source_id,
             pile_source: ps,
+            pending_choices: None,
         };
     } else {
         // Two-player game: single opponent, no decision needed.
@@ -294,6 +307,7 @@ fn resolve_revealed_from_library_top(
             unchosen_pile_effect: unchosen_pile_effect.clone(),
             source_id: ability.source_id,
             pile_source: ps,
+            chooser_rule: PileChooser::Fixed,
         };
     }
 
@@ -355,6 +369,7 @@ fn resolve_exiled_this_way(
             unchosen_pile_effect: unchosen_pile_effect.clone(),
             source_id: ability.source_id,
             pile_source: PileSource::ExiledThisWay,
+            pending_choices: None,
         };
     } else {
         let partitioner = candidates.into_iter().next().unwrap_or(controller);
@@ -368,6 +383,7 @@ fn resolve_exiled_this_way(
             unchosen_pile_effect: unchosen_pile_effect.clone(),
             source_id: ability.source_id,
             pile_source: PileSource::ExiledThisWay,
+            chooser_rule: PileChooser::Fixed,
         };
     }
 
@@ -464,6 +480,78 @@ pub fn apply_unchosen_pile_effect(
         }
     }
     Ok(())
+}
+
+/// The parts of a pile effect that every choice prompt carries unchanged.
+pub(crate) struct PileChoiceTail {
+    pub chosen_pile_effect: Box<crate::types::ability::AbilityDefinition>,
+    pub unchosen_pile_effect: Option<Box<crate::types::ability::AbilityDefinition>>,
+    pub source_id: ObjectId,
+    pub pile_source: PileSource,
+}
+
+/// CR 102.2 + CR 608.2c: open the next pile choice when each subject's piles are
+/// chosen by an opponent of that subject. With one opponent there is nothing to
+/// ask the subject; with more, the subject first says who chooses. Returns the
+/// decided choices when no subject is left.
+///
+/// CR 700.3d: a subject whose piles are both empty has nothing to act on, so no
+/// choice is offered for them.
+pub(crate) fn open_opponent_pile_choice(
+    state: &GameState,
+    mut pending: crate::im::Vector<PileResult>,
+    decided: crate::im::Vector<(PileResult, PileSide)>,
+    tail: PileChoiceTail,
+) -> Result<WaitingFor, crate::im::Vector<(PileResult, PileSide)>> {
+    while let Some(current) = pending.pop_front() {
+        if current.pile_a.is_empty() && current.pile_b.is_empty() {
+            continue;
+        }
+        let candidates: Vec<PlayerId> = crate::game::players::opponents(state, current.subject)
+            .into_iter()
+            .filter(|pid| crate::game::players::player_exists_for_choice(state, *pid))
+            .collect();
+        let PileChoiceTail {
+            chosen_pile_effect,
+            unchosen_pile_effect,
+            source_id,
+            pile_source,
+        } = tail;
+        return Ok(match candidates.as_slice() {
+            [] | [_] => WaitingFor::SeparatePilesChoice {
+                player: candidates.first().copied().unwrap_or(current.subject),
+                pending,
+                current,
+                chosen_pile_effect,
+                unchosen_pile_effect,
+                source_id,
+                pile_source,
+                chooser_rule: PileChooser::OpponentOfSubject,
+                decided,
+            },
+            _ => WaitingFor::SeparatePilesChooseOpponent {
+                player: current.subject,
+                eligible: current
+                    .pile_a
+                    .iter()
+                    .chain(current.pile_b.iter())
+                    .copied()
+                    .collect(),
+                chooser: candidates[0],
+                candidates,
+                chosen_pile_effect,
+                unchosen_pile_effect,
+                source_id,
+                pile_source,
+                pending_choices: Some(Box::new(PendingPileChoices {
+                    current,
+                    pending,
+                    decided,
+                })),
+            },
+        });
+    }
+    Err(decided)
 }
 
 /// Convert a parsed `AbilityDefinition` into a `ResolvedAbility`.

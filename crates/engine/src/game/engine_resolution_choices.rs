@@ -5444,6 +5444,7 @@ pub(super) fn handle_resolution_choice(
                                         // member that is double-faced by `transform::stored_double_face`, so no
                                         // minted member has an other face for CR 707.8a to carry.
                                         double_faced: None,
+                                        attach_to: None,
                                     }),
                                 };
                                 crate::game::effects::token_copy::drive_copy_token_batches(
@@ -6228,6 +6229,7 @@ pub(super) fn handle_resolution_choice(
                 unchosen_pile_effect,
                 source_id,
                 pile_source,
+                pending_choices,
             },
             GameAction::ChoosePileOpponent { opponent },
         ) => {
@@ -6235,6 +6237,27 @@ pub(super) fn handle_resolution_choice(
                 return Err(EngineError::InvalidAction(format!(
                     "Chosen pile opponent {opponent:?} is not a legal opponent"
                 )));
+            }
+            if let Some(choices) = pending_choices {
+                let crate::types::game_state::PendingPileChoices {
+                    current,
+                    pending,
+                    decided,
+                } = *choices;
+                state.waiting_for = WaitingFor::SeparatePilesChoice {
+                    player: opponent,
+                    pending,
+                    current,
+                    chosen_pile_effect,
+                    unchosen_pile_effect,
+                    source_id,
+                    pile_source,
+                    chooser_rule: crate::types::game_state::PileChooser::OpponentOfSubject,
+                    decided,
+                };
+                return Ok(ResolutionChoiceOutcome::WaitingFor(
+                    state.waiting_for.clone(),
+                ));
             }
             state.waiting_for = WaitingFor::SeparatePilesPartition {
                 player: opponent,
@@ -6246,6 +6269,7 @@ pub(super) fn handle_resolution_choice(
                 unchosen_pile_effect,
                 source_id,
                 pile_source,
+                chooser_rule: crate::types::game_state::PileChooser::Fixed,
             };
             ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
         }
@@ -6267,6 +6291,7 @@ pub(super) fn handle_resolution_choice(
                 unchosen_pile_effect,
                 source_id,
                 pile_source,
+                chooser_rule,
             },
             GameAction::SubmitPilePartition { pile_a },
         ) => {
@@ -6310,7 +6335,26 @@ pub(super) fn handle_resolution_choice(
                     unchosen_pile_effect: unchosen_pile_effect.clone(),
                     source_id,
                     pile_source,
+                    chooser_rule,
                 };
+                ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
+            } else if chooser_rule == crate::types::game_state::PileChooser::OpponentOfSubject {
+                let Ok(next) = effects::separate_piles::open_opponent_pile_choice(
+                    state,
+                    completed,
+                    crate::im::Vector::new(),
+                    effects::separate_piles::PileChoiceTail {
+                        chosen_pile_effect,
+                        unchosen_pile_effect,
+                        source_id,
+                        pile_source,
+                    },
+                ) else {
+                    return Ok(ResolutionChoiceOutcome::WaitingFor(
+                        finish_with_continuation(state, player, events),
+                    ));
+                };
+                state.waiting_for = next;
                 ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
             } else {
                 // All subjects partitioned. Transition to chooser phase.
@@ -6323,6 +6367,8 @@ pub(super) fn handle_resolution_choice(
                     unchosen_pile_effect,
                     source_id,
                     pile_source,
+                    chooser_rule,
+                    decided: crate::im::Vector::new(),
                 };
                 ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
             }
@@ -6342,9 +6388,60 @@ pub(super) fn handle_resolution_choice(
                 unchosen_pile_effect,
                 source_id,
                 pile_source,
+                chooser_rule,
+                mut decided,
             },
             GameAction::ChoosePile { pile },
         ) => {
+            // CR 608.2c: "For each player, one of their piles is chosen … Destroy
+            // all lands in the chosen piles. Tap all lands in the other piles." —
+            // every pile is chosen before any is acted on.
+            if chooser_rule == crate::types::game_state::PileChooser::OpponentOfSubject {
+                decided.push_back((current, pile));
+                let decided = match effects::separate_piles::open_opponent_pile_choice(
+                    state,
+                    pending,
+                    decided,
+                    effects::separate_piles::PileChoiceTail {
+                        chosen_pile_effect: chosen_pile_effect.clone(),
+                        unchosen_pile_effect: unchosen_pile_effect.clone(),
+                        source_id,
+                        pile_source,
+                    },
+                ) {
+                    Ok(next) => {
+                        state.waiting_for = next;
+                        return Ok(ResolutionChoiceOutcome::WaitingFor(
+                            state.waiting_for.clone(),
+                        ));
+                    }
+                    Err(decided) => decided.into_iter().collect::<Vec<_>>(),
+                };
+                effects::separate_piles::apply_pile_effect(
+                    state,
+                    source_id,
+                    &chosen_pile_effect,
+                    &decided,
+                    events,
+                )
+                .map_err(|e| EngineError::InvalidAction(format!("pile sub-effect: {e:?}")))?;
+                if let Some(unchosen_def) = &unchosen_pile_effect {
+                    effects::separate_piles::apply_unchosen_pile_effect(
+                        state,
+                        source_id,
+                        unchosen_def,
+                        &decided,
+                        events,
+                    )
+                    .map_err(|e| {
+                        EngineError::InvalidAction(format!("unchosen pile sub-effect: {e:?}"))
+                    })?;
+                }
+                let active = state.active_player;
+                return Ok(ResolutionChoiceOutcome::WaitingFor(
+                    finish_with_continuation(state, active, events),
+                ));
+            }
             // CR 101.4c: Resolve this subject's chosen pile NOW (one
             // `Sacrifice` per object), then either park for the next
             // subject's choice or finish. Per-decision resolution matches
@@ -6380,6 +6477,8 @@ pub(super) fn handle_resolution_choice(
                     unchosen_pile_effect,
                     source_id,
                     pile_source,
+                    chooser_rule,
+                    decided,
                 };
                 ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
             } else {
