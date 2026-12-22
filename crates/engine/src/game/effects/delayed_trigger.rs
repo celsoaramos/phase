@@ -2602,7 +2602,7 @@ fn bind_tracked_set_to_effect(effect: &mut Effect, real_id: TrackedSetId) {
 /// same mass move the creation-time binding makes of a set published before
 /// the trigger was created (`bind_tracked_set_to_effect`), keeping the
 /// sentinel so the move reads the payload's own publication.
-pub(crate) fn upgrade_in_payload_tracked_set_returns(payload: &mut AbilityDefinition) {
+fn upgrade_in_payload_tracked_set_returns(payload: &mut AbilityDefinition) {
     let mut seen_zone_move = false;
     let mut node = Some(payload);
     while let Some(current) = node {

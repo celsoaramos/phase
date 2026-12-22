@@ -12162,11 +12162,25 @@ fn substitute_can_remove_other_permanent(def: &AbilityDefinition) -> bool {
 /// The state is propagated rather than tested only at the delayed trigger's
 /// IMMEDIATE effect: a return nested in the body's `sub_ability` (or in any
 /// payload beneath it) strands its objects exactly the same way.
-fn scan_stranded_tracked_set(def: &AbilityDefinition, inside_unbound_delayed: bool) -> bool {
+/// Where a node of the walk stands relative to an unbound delayed payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StrandScope {
+    /// Outside any unbound delayed payload (or inside a bound one).
+    Bound,
+    /// Inside an unbound payload, before any zone move of that payload.
+    UnboundBeforePublication,
+    /// CR 603.7a + CR 608.2c: inside an unbound payload, after a zone move of
+    /// the SAME payload published the set ("exile it …, then return it" —
+    /// Conqueror's Galleon, Fortune, Loyal Steed). A later return reads that
+    /// publication: nothing else publishes between the two instructions.
+    UnboundAfterPublication,
+}
+
+fn scan_stranded_tracked_set(def: &AbilityDefinition, scope: StrandScope) -> bool {
     // An explicit origin fixes the scan zone, but an unbound delayed return
     // still resolves its sentinel against the latest set when it fires. A
     // later publisher can replace the set the creating effect meant.
-    if inside_unbound_delayed
+    if scope == StrandScope::UnboundBeforePublication
         && matches!(
             &*def.effect,
             Effect::ChangeZone { target, .. } if matches!(
@@ -12190,24 +12204,14 @@ fn scan_stranded_tracked_set(def: &AbilityDefinition, inside_unbound_delayed: bo
     );
     let mut found = false;
     visit_direct_effect_ability_payloads(&def.effect, |edge, payload| {
-        let payload_state = match edge {
-            DirectEffectPayloadEdge::CreateDelayedTriggerEffect => delayed_payload_is_unbound,
-            _ => inside_unbound_delayed,
+        let payload_scope = match edge {
+            DirectEffectPayloadEdge::CreateDelayedTriggerEffect if delayed_payload_is_unbound => {
+                StrandScope::UnboundBeforePublication
+            }
+            DirectEffectPayloadEdge::CreateDelayedTriggerEffect => StrandScope::Bound,
+            _ => scope,
         };
-        // CR 603.7a + CR 608.2c: an unbound payload is scanned as the runtime
-        // creates it — a return of the set an earlier move of the SAME payload
-        // published is a mass move then (Fortune, Loyal Steed), not a strand.
-        if matches!(edge, DirectEffectPayloadEdge::CreateDelayedTriggerEffect)
-            && delayed_payload_is_unbound
-        {
-            let mut created = payload.clone();
-            crate::game::effects::delayed_trigger::upgrade_in_payload_tracked_set_returns(
-                &mut created,
-            );
-            found |= scan_stranded_tracked_set(&created, payload_state);
-        } else {
-            found |= scan_stranded_tracked_set(payload, payload_state);
-        }
+        found |= scan_stranded_tracked_set(payload, payload_scope);
     });
     // Replacement-owned payloads carry the same executable bodies: an unbound
     // delayed tracked-set return nested in an `AddTargetReplacement` body
@@ -12219,26 +12223,35 @@ fn scan_stranded_tracked_set(def: &AbilityDefinition, inside_unbound_delayed: bo
     // State passes through unchanged: entering a replacement body neither
     // enters nor exits a delayed trigger.
     visit_effect_replacement_ability_payloads(&def.effect, |_, payload| {
-        found |= scan_stranded_tracked_set(payload, inside_unbound_delayed);
+        found |= scan_stranded_tracked_set(payload, scope);
     });
 
+    // CR 608.2c: the next instruction runs after this node's zone move, which
+    // published the set a later "those cards" / "it" return reads.
+    let sub_scope = match (scope, &*def.effect) {
+        (
+            StrandScope::UnboundBeforePublication,
+            Effect::ChangeZone { .. } | Effect::ChangeZoneAll { .. },
+        ) => StrandScope::UnboundAfterPublication,
+        _ => scope,
+    };
     found
         || def
             .sub_ability
             .as_deref()
-            .is_some_and(|sub| scan_stranded_tracked_set(sub, inside_unbound_delayed))
+            .is_some_and(|sub| scan_stranded_tracked_set(sub, sub_scope))
         || def
             .else_ability
             .as_deref()
-            .is_some_and(|branch| scan_stranded_tracked_set(branch, inside_unbound_delayed))
+            .is_some_and(|branch| scan_stranded_tracked_set(branch, scope))
         || def
             .mode_abilities
             .iter()
-            .any(|mode| scan_stranded_tracked_set(mode, inside_unbound_delayed))
+            .any(|mode| scan_stranded_tracked_set(mode, scope))
 }
 
 fn delayed_trigger_strands_a_tracked_set(def: &AbilityDefinition) -> bool {
-    scan_stranded_tracked_set(def, false)
+    scan_stranded_tracked_set(def, StrandScope::Bound)
 }
 
 /// CR 608.2c + CR 614.1a: true when `def` is a counter whose graveyard-exile
@@ -18148,12 +18161,29 @@ mod tests {
 
     /// CR 603.7a + CR 608.2c: a delayed payload whose own earlier move publishes
     /// the set it returns (Fortune, Loyal Steed: "at end of combat, exile it and
-    /// up to one creature that saddled it this turn, then return those cards")
-    /// is created as a mass return and does not strand; a payload that only
-    /// returns a set published before the trigger was created still does.
+    /// up to one creature that saddled it this turn, then return those cards";
+    /// Conqueror's Galleon: "exile it at end of combat, then return it …
+    /// transformed") does not strand; a payload that only returns a set
+    /// published before the trigger was created still does.
     #[test]
     fn in_payload_published_tracked_set_return_is_not_stranded() {
         const FORTUNE: &str = "Whenever Fortune attacks while saddled, at end of combat, exile it and up to one creature that saddled it this turn, then return those cards to the battlefield under their owner's control.";
+        const GALLEON: &str = "When this Vehicle attacks, exile it at end of combat, then return it to the battlefield transformed under your control.";
+        let galleon = crate::parser::parse_oracle_text(
+            GALLEON,
+            "Conqueror's Galleon",
+            &[],
+            &["Artifact".to_string()],
+            &["Vehicle".to_string()],
+        );
+        let galleon_body = galleon.triggers[0]
+            .execute
+            .as_deref()
+            .expect("trigger body");
+        assert!(
+            !super::delayed_trigger_strands_a_tracked_set(galleon_body),
+            "the payload's own exile publishes the set its transformed return reads"
+        );
         let parsed = crate::parser::parse_oracle_text(
             FORTUNE,
             "Fortune, Loyal Steed",
