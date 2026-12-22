@@ -16451,6 +16451,7 @@ mod entry_continuation_release_tests {
             player_id: P0,
             sides: 6,
             result: Some(4),
+            natural: Some(4),
             pre_entry_source: Some(entrant),
         };
         let (roll_a, roll_b) = (roll(a), roll(b));
@@ -16696,6 +16697,7 @@ mod entry_continuation_release_tests {
             player_id: P1,
             sides: 6,
             result: Some(4),
+            natural: Some(4),
             pre_entry_source: Some(ObjectId(900)),
         };
         let mut state = board();

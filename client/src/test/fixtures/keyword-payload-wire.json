@@ -380,11 +380,26 @@
     },
     {
       "Madness": {
-        "generic": 2,
-        "shards": [
-          "Red"
+        "costs": [
+          {
+            "cost": {
+              "generic": 2,
+              "shards": [
+                "Black"
+              ],
+              "type": "Cost"
+            },
+            "type": "Mana"
+          },
+          {
+            "amount": {
+              "type": "Fixed",
+              "value": 3
+            },
+            "type": "PayLife"
+          }
         ],
-        "type": "Cost"
+        "type": "Composite"
       }
     },
     {
@@ -749,11 +764,26 @@
     },
     {
       "Warp": {
-        "generic": 2,
-        "shards": [
-          "Red"
+        "costs": [
+          {
+            "cost": {
+              "generic": 0,
+              "shards": [
+                "Black"
+              ],
+              "type": "Cost"
+            },
+            "type": "Mana"
+          },
+          {
+            "amount": {
+              "type": "Fixed",
+              "value": 3
+            },
+            "type": "PayLife"
+          }
         ],
-        "type": "Cost"
+        "type": "Composite"
       }
     },
     {
@@ -942,11 +972,9 @@
     },
     {
       "Freerunning": {
-        "generic": 2,
-        "shards": [
-          "Red"
-        ],
-        "type": "Cost"
+        "count": 1,
+        "filter": null,
+        "type": "ReturnToHand"
       }
     },
     {

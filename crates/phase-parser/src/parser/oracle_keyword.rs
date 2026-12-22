@@ -2235,10 +2235,27 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
     // spell the mana cost {C}{C}{C}{C}{C}{C}; only a single colored or
     // colorless symbol is accepted, so a generic "{2}" (whose shard sentinel is
     // also `Colorless`) can never be multiplied into the wrong cost.
+    // CR 702.35a + CR 118.9: any other em-dash madness cost is a full cost
+    // ("Madness—{2}{B}, Pay 8 life." on Shadowgrange Archfiend): the mana part is
+    // paid as the spell's cost (CR 601.2g), the rest with it (CR 601.2h).
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("madness\u{2014}").parse(text) {
         if let Some((cost, remainder)) = parse_pay_n_mana_symbol(rest) {
-            return Some((Keyword::Madness(cost), remainder));
+            return Some((Keyword::Madness(AbilityCost::Mana { cost }), remainder));
         }
+        return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Madness(cost), ""));
+    }
+
+    // CR 702.185a + CR 118.9: Warp with an em-dash cost that carries a
+    // non-mana part ("Warp—{B}, Pay 2 life." on Timeline Culler).
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("warp\u{2014}").parse(text) {
+        return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Warp(cost), ""));
+    }
+
+    // CR 702.173a + CR 118.9: Freerunning with an em-dash cost that is not
+    // mana ("Freerunning—Return a blue creature you control to its owner's
+    // hand." on Escape Detection).
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("freerunning\u{2014}").parse(text) {
+        return parse_dashed_ability_cost(rest).map(|cost| (Keyword::Freerunning(cost), ""));
     }
 
     // CR 702.34a: Flashback with em-dash cost — covers single non-mana costs
@@ -6929,6 +6946,49 @@ mod tests {
         assert!(matches!(&costs[1], AbilityCost::Discard { .. }));
     }
 
+    /// CR 702.35a + CR 118.9: Shadowgrange Archfiend — "Madness—{2}{B}, Pay 8
+    /// life." reads as a madness cost with a mana part and a life part.
+    #[test]
+    fn parse_granted_keyword_fragment_madness_em_dash_pay_life() {
+        let kw = parse_granted_keyword_fragment("madness\u{2014}{2}{b}, pay 8 life").unwrap();
+        let Keyword::Madness(AbilityCost::Composite { costs }) = kw else {
+            panic!("expected Madness(Composite), got {kw:?}");
+        };
+        assert_eq!(costs.len(), 2, "mana + life");
+        assert!(matches!(&costs[0], AbilityCost::Mana { .. }));
+        assert!(matches!(&costs[1], AbilityCost::PayLife { .. }));
+    }
+
+    /// CR 702.173a + CR 118.9: Escape Detection — "Freerunning—Return a blue
+    /// creature you control to its owner's hand." is a non-mana freerunning cost.
+    #[test]
+    fn parse_granted_keyword_fragment_freerunning_em_dash_bounce() {
+        let kw = parse_granted_keyword_fragment(
+            "freerunning\u{2014}return a blue creature you control to its owner's hand",
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                kw,
+                Keyword::Freerunning(AbilityCost::ReturnToHand { count: 1, .. })
+            ),
+            "got {kw:?}"
+        );
+    }
+
+    /// CR 702.185a + CR 118.9: Timeline Culler — "Warp—{B}, Pay 2 life." reads
+    /// as a warp cost with a mana part and a life part.
+    #[test]
+    fn parse_granted_keyword_fragment_warp_em_dash_pay_life() {
+        let kw = parse_granted_keyword_fragment("warp\u{2014}{b}, pay 2 life").unwrap();
+        let Keyword::Warp(AbilityCost::Composite { costs }) = kw else {
+            panic!("expected Warp(Composite), got {kw:?}");
+        };
+        assert_eq!(costs.len(), 2, "mana + life");
+        assert!(matches!(&costs[0], AbilityCost::Mana { .. }));
+        assert!(matches!(&costs[1], AbilityCost::PayLife { .. }));
+    }
+
     /// CR 702.152a: Sabin, Master Monk — "Blitz—{2}{R}{R}, Discard a card."
     /// The em-dash blitz form is a compound alternative cost (CR 118.9): the
     /// mana sub-cost is paid as the spell's total cost and the discard is an
@@ -7376,9 +7436,7 @@ mod tests {
         use crate::types::keywords::Keyword;
         let kw = parse_granted_keyword_fragment("freerunning {3}{b}{b}").unwrap();
         match kw {
-            Keyword::Freerunning(_cost) => {
-                // Successfully parsed — cost structure validated by ManaCost parser
-            }
+            Keyword::Freerunning(AbilityCost::Mana { .. }) => {}
             other => panic!("expected Keyword::Freerunning, got {other:?}"),
         }
     }

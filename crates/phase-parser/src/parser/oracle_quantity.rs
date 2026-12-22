@@ -48,9 +48,10 @@ use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AggregateFunction, AttackSubject, CardTypeSetSource, CombatHistoryScope, Comparator,
     ControllerRef, CountScope, CrewRelation, DamageChannel, DamageKindFilter, DevotionColors,
-    DieResultCount, FilterProp, ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation,
-    PlayerScope, PossessionAxis, PropertyAggregate, QuantityExpr, QuantityRef, RoundingMode,
-    TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
+    DieResultCount, DieRollSet, FilterProp, ObjectProperty, ObjectScope, PlayerFilter,
+    PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, QuantityExpr, QuantityRef,
+    RoundingMode, TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter,
+    ZoneRef,
 };
 use crate::types::counter::CounterType;
 use crate::types::event_kinds::PlayerActionKind;
@@ -4268,7 +4269,10 @@ fn parse_for_each_clause_with_they_controller(
     }
 
     if let Ok((_, count)) = all_consuming(parse_die_result_count).parse(lower.as_str()) {
-        return Some(QuantityRef::DieRollResults { count });
+        return Some(QuantityRef::DieRollResults {
+            count,
+            rolls: DieRollSet::ThisResolution,
+        });
     }
 
     if let Ok((rest, qty)) =

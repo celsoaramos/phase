@@ -176,6 +176,7 @@ pub fn roll_planar_die(
         player_id,
         sides: 6,
         result: None,
+        natural: None,
         pre_entry_source: None,
     });
     match face {

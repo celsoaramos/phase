@@ -28330,6 +28330,7 @@ pub mod tests {
             player_id: PlayerId(0),
             sides: 6,
             result: Some(3),
+            natural: Some(3),
             pre_entry_source,
         };
         let no_entries = std::collections::HashMap::new();
@@ -30641,7 +30642,9 @@ pub mod tests {
         let normal_card = make_creature(&mut state, PlayerId(0), "Grizzly Bears", 2, 2);
 
         if let Some(obj) = state.objects.get_mut(&madness_card) {
-            obj.keywords.push(Keyword::Madness(ManaCost::default()));
+            obj.keywords.push(Keyword::Madness(AbilityCost::Mana {
+                cost: ManaCost::default(),
+            }));
         }
 
         let condition = TriggerCondition::EventObjectMatchesFilter {
@@ -55681,6 +55684,7 @@ pub mod tests {
                 player_id: PlayerId(0),
                 sides: 6,
                 result: Some(rolled),
+                natural: Some(rolled),
                 pre_entry_source: None,
             }];
             process_triggers(&mut state, &events);
@@ -70721,6 +70725,7 @@ mod entry_continuation_hold_tests {
             player_id: P0,
             sides: 6,
             result: Some(4),
+            natural: Some(4),
             pre_entry_source,
         };
         let roll_a = roll(Some(ObjectId(900)));

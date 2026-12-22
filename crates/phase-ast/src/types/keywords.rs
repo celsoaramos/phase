@@ -803,7 +803,7 @@ impl CostBearingKeywordKind {
     pub fn with_cost(&self, cost: ManaCost) -> Keyword {
         match self {
             Self::Foretell => Keyword::Foretell(cost),
-            Self::Madness => Keyword::Madness(cost),
+            Self::Madness => Keyword::Madness(AbilityCost::Mana { cost }),
             Self::Disturb => Keyword::Disturb(cost),
             Self::Mayhem => Keyword::Mayhem(cost),
             Self::Dash => Keyword::Dash(cost),
@@ -1494,7 +1494,11 @@ pub enum Keyword {
     /// CR 702.187b: Mayhem {cost} — cast from graveyard if you discarded this
     /// card this turn, paying the mayhem cost rather than its mana cost.
     Mayhem(ManaCost),
-    Madness(ManaCost),
+    /// CR 702.35a: Madness [cost]. The cost is usually mana, but can carry a
+    /// non-mana part ("Madness—{2}{B}, Pay 8 life." on Shadowgrange Archfiend);
+    /// the cast splits it like Unearth/Recover, mana first (CR 601.2g) and the
+    /// rest as part of the total cost (CR 601.2h).
+    Madness(AbilityCost),
     /// CR 702.94a: Miracle {cost} — static ability linked (CR 603.11) to a
     /// triggered ability. Static: "You may reveal this card from your hand as
     /// you draw it if it's the first card you've drawn this turn." Linked
@@ -1636,9 +1640,11 @@ pub enum Keyword {
         cost: ManaCost,
     },
     Totem,
-    /// Warp {cost}: alternative casting cost. Cast from hand for warp cost,
-    /// exile at next end step, then may cast from exile later.
-    Warp(ManaCost),
+    /// CR 702.185a: Warp [cost]: alternative casting cost. Cast from hand for
+    /// warp cost, exile at next end step, then may cast from exile later. The
+    /// cost is usually mana, but can carry a non-mana part ("Warp—{B}, Pay 2
+    /// life." on Timeline Culler), paid with the mana (CR 601.2h).
+    Warp(AbilityCost),
     /// CR 702.190a: Sneak {cost} — alternative cost to cast this card from
     /// graveyard during the declare-blockers step by returning an unblocked
     /// attacker. CR 702.190b: the resulting permanent enters tapped and
@@ -1895,8 +1901,10 @@ pub enum Keyword {
     /// The ledger is cleared at cleanup (CR 514) by `turns::run_cleanup`.
     /// `casting::casting_variant_candidates` checks the ledger to surface
     /// `CastingVariant::Freerunning`; `casting_costs` substitutes the
-    /// Freerunning cost for the printed cost. Fully wired.
-    Freerunning(ManaCost),
+    /// Freerunning cost for the printed cost. Fully wired. The cost is usually
+    /// mana, but can be any cost ("Freerunning—Return a blue creature you
+    /// control to its owner's hand." on Escape Detection).
+    Freerunning(AbilityCost),
 
     /// CR 702.191a: Increment — spell-cast trigger synthesized in
     /// `database::synthesis::synthesize_increment`.
@@ -3510,7 +3518,11 @@ impl FromStr for Keyword {
                 "morph" => return Ok(Keyword::Morph(MorphCost::Mana(parse_keyword_mana_cost(p)))),
                 "megamorph" => return Ok(Keyword::Megamorph(parse_keyword_mana_cost(p))),
                 "mayhem" => return Ok(Keyword::Mayhem(parse_keyword_mana_cost(p))),
-                "madness" => return Ok(Keyword::Madness(parse_keyword_mana_cost(p))),
+                "madness" => {
+                    return Ok(Keyword::Madness(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 "miracle" => return Ok(Keyword::Miracle(parse_keyword_mana_cost(p))),
                 "dash" => return Ok(Keyword::Dash(parse_keyword_mana_cost(p))),
                 // CR 702.119a: Bare Emerge defaults to sacrificing a creature.
@@ -3543,7 +3555,11 @@ impl FromStr for Keyword {
                 }
                 "spectacle" => return Ok(Keyword::Spectacle(parse_keyword_mana_cost(p))),
                 // CR 702.173a: Freerunning alternative cost.
-                "freerunning" => return Ok(Keyword::Freerunning(parse_keyword_mana_cost(p))),
+                "freerunning" => {
+                    return Ok(Keyword::Freerunning(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 "surge" => return Ok(Keyword::Surge(parse_keyword_mana_cost(p))),
                 "encore" => return Ok(Keyword::Encore(parse_keyword_mana_cost(p))),
                 "buyback" => {
@@ -3643,7 +3659,11 @@ impl FromStr for Keyword {
                 }
                 "levelup" | "level up" => return Ok(Keyword::LevelUp(parse_keyword_mana_cost(p))),
                 "specialize" => return Ok(Keyword::Specialize(parse_keyword_mana_cost(p))),
-                "warp" => return Ok(Keyword::Warp(parse_keyword_mana_cost(p))),
+                "warp" => {
+                    return Ok(Keyword::Warp(AbilityCost::Mana {
+                        cost: parse_keyword_mana_cost(p),
+                    }))
+                }
                 "sneak" => return Ok(Keyword::Sneak(parse_keyword_mana_cost(p))),
                 "web-slinging" | "webslinging" => {
                     return Ok(Keyword::WebSlinging(parse_keyword_mana_cost(p)))
@@ -4511,7 +4531,14 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
             .map_err(|error| format!("Ripple: {error}")),
         "Totem" => Ok(Keyword::Totem),
         // Parameterized: ManaCost (new keywords)
-        "Warp" => Ok(Keyword::Warp(mana(data)?)),
+        // CR 702.185a: accept both the legacy ManaCost payload and the AbilityCost one.
+        "Warp" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Warp(cost))
+            } else {
+                Ok(Keyword::Warp(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         "Sneak" => Ok(Keyword::Sneak(mana(data)?)),
         "WebSlinging" => Ok(Keyword::WebSlinging(mana(data)?)),
         // Parameterized: u32 (new keywords)
@@ -4600,7 +4627,14 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
         // CR 702.187b: MTGJSON may provide bare "Mayhem"; the Oracle parser
         // overwrites with the real mana cost extracted from reminder text.
         "Mayhem" => Ok(Keyword::Mayhem(mana(data)?)),
-        "Madness" => Ok(Keyword::Madness(mana(data)?)),
+        // CR 702.35a: accept both the legacy ManaCost payload and the AbilityCost one.
+        "Madness" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Madness(cost))
+            } else {
+                Ok(Keyword::Madness(AbilityCost::Mana { cost: mana(data)? }))
+            }
+        }
         "Miracle" => Ok(Keyword::Miracle(mana(data)?)),
         "Dash" => Ok(Keyword::Dash(mana(data)?)),
         // CR 702.119a: Historic bare Emerge payloads use only the mana cost,
@@ -4652,7 +4686,16 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
         "MoreThanMeetsTheEye" => Ok(Keyword::MoreThanMeetsTheEye(mana(data)?)),
         "Spectacle" => Ok(Keyword::Spectacle(mana(data)?)),
         // CR 702.173a: Freerunning alternative cost.
-        "Freerunning" => Ok(Keyword::Freerunning(mana(data)?)),
+        // Accepts both the legacy ManaCost payload and the AbilityCost one.
+        "Freerunning" => {
+            if let Ok(cost) = serde_json::from_value::<AbilityCost>(data.clone()) {
+                Ok(Keyword::Freerunning(cost))
+            } else {
+                Ok(Keyword::Freerunning(AbilityCost::Mana {
+                    cost: mana(data)?,
+                }))
+            }
+        }
         "Surge" => Ok(Keyword::Surge(mana(data)?)),
         // CR 702.59a: Recover {cost}
         // CR 702.59a: accept both the legacy ManaCost payload and the AbilityCost one.
@@ -5082,7 +5125,9 @@ pub mod test_helpers {
             Keyword::morph(pay_life_cost()),
             Keyword::Megamorph(mc("{2}{R}")),
             Keyword::Mayhem(mc("{2}{R}")),
-            Keyword::Madness(mc("{2}{R}")),
+            Keyword::Madness(AbilityCost::Composite {
+                costs: vec![AbilityCost::Mana { cost: mc("{2}{B}") }, pay_life_cost()],
+            }),
             Keyword::Miracle(mc("{2}{R}")),
             Keyword::Dash(mc("{2}{R}")),
             Keyword::Emerge(EmergeCost::from_quality(
@@ -5158,7 +5203,9 @@ pub mod test_helpers {
                 count: 2,
                 cost: mc("{1}{R}"),
             },
-            Keyword::Warp(mc("{2}{R}")),
+            Keyword::Warp(AbilityCost::Composite {
+                costs: vec![AbilityCost::Mana { cost: mc("{B}") }, pay_life_cost()],
+            }),
             Keyword::Sneak(mc("{2}{R}")),
             Keyword::WebSlinging(mc("{2}{R}")),
             Keyword::Mobilize(QuantityExpr::Fixed { value: 3 }),
@@ -5203,7 +5250,11 @@ pub mod test_helpers {
                 cost: mc("{5}{W}{W}{W}"),
             },
             Keyword::MoreThanMeetsTheEye(mc("{2}{R}")),
-            Keyword::Freerunning(mc("{2}{R}")),
+            Keyword::Freerunning(AbilityCost::ReturnToHand {
+                count: 1,
+                filter: None,
+                from_zone: None,
+            }),
             Keyword::Specialize(mc("{2}{R}")),
             Keyword::Offering("Fox".to_string()),
             Keyword::Unknown("Xyzzy".to_string()),
@@ -7138,7 +7189,9 @@ mod tests {
     #[test]
     fn freerunning_from_str_parses_cost() {
         let parsed = Keyword::from_str("freerunning:{3}{B}{B}").unwrap();
-        let expected_cost = parse_keyword_mana_cost("{3}{B}{B}");
+        let expected_cost = AbilityCost::Mana {
+            cost: parse_keyword_mana_cost("{3}{B}{B}"),
+        };
         match parsed {
             Keyword::Freerunning(cost) => {
                 assert_eq!(cost, expected_cost, "Freerunning cost mismatch");
@@ -7150,7 +7203,9 @@ mod tests {
     /// CR 702.173a: Freerunning keyword discriminant and serde round-trip.
     #[test]
     fn freerunning_kind_and_round_trip() {
-        let kw = Keyword::Freerunning(parse_keyword_mana_cost("{3}{B}{B}"));
+        let kw = Keyword::Freerunning(AbilityCost::Mana {
+            cost: parse_keyword_mana_cost("{3}{B}{B}"),
+        });
         assert_eq!(kw.kind(), KeywordKind::Freerunning);
         let json = serde_json::to_value(&kw).unwrap();
         let deserialized: Keyword = serde_json::from_value(json.clone()).unwrap();
@@ -7169,7 +7224,8 @@ mod tests {
         let kw = keyword_from_tagged("Freerunning", &data).unwrap();
         assert_eq!(kw.kind(), KeywordKind::Freerunning);
         match kw {
-            Keyword::Freerunning(_) => {} // cost shape validated by ManaCost deser
+            // The legacy bare ManaCost payload reads as a mana cost.
+            Keyword::Freerunning(AbilityCost::Mana { .. }) => {}
             other => panic!("expected Keyword::Freerunning, got {other:?}"),
         }
     }

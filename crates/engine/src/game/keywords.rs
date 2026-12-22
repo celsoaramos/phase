@@ -856,8 +856,10 @@ pub(crate) fn resolve_self_cost_spell_keyword(
         Keyword::Dash(cost) => Keyword::Dash(resolve_keyword_mana_cost(state, object_id, cost)),
         Keyword::Prowl(cost) => Keyword::Prowl(resolve_keyword_mana_cost(state, object_id, cost)),
         Keyword::Surge(cost) => Keyword::Surge(resolve_keyword_mana_cost(state, object_id, cost)),
-        Keyword::Freerunning(cost) => {
-            Keyword::Freerunning(resolve_keyword_mana_cost(state, object_id, cost))
+        Keyword::Freerunning(AbilityCost::Mana { cost }) => {
+            Keyword::Freerunning(AbilityCost::Mana {
+                cost: resolve_keyword_mana_cost(state, object_id, cost),
+            })
         }
         Keyword::Evoke(EvokeCost::Mana(cost)) => Keyword::Evoke(EvokeCost::Mana(
             resolve_keyword_mana_cost(state, object_id, cost),
@@ -865,9 +867,9 @@ pub(crate) fn resolve_self_cost_spell_keyword(
         Keyword::Bestow(BestowCost::Mana(cost)) => Keyword::Bestow(BestowCost::Mana(
             resolve_keyword_mana_cost(state, object_id, cost),
         )),
-        Keyword::Madness(cost) => {
-            Keyword::Madness(resolve_keyword_mana_cost(state, object_id, cost))
-        }
+        Keyword::Madness(AbilityCost::Mana { cost }) => Keyword::Madness(AbilityCost::Mana {
+            cost: resolve_keyword_mana_cost(state, object_id, cost),
+        }),
         Keyword::Miracle(cost) => {
             Keyword::Miracle(resolve_keyword_mana_cost(state, object_id, cost))
         }

@@ -16795,8 +16795,15 @@ fn parse_effect_clause_inner_with_damage_context(
         // dispatch recurses, and a nested clause that states its own duration must not
         // leave it standing for the enclosing one.
         let restore = ctx.stated_clause_duration.replace(duration.clone());
-        let body = parse_effect_clause_with_damage_context(rest, ctx, damage_context);
+        // CR 608.2d: "<duration>, you may have <you | ~> <predicate>" — the
+        // causative may-choice behind a leading duration (Ebony Fly: "Until end
+        // of turn, you may have this artifact become an X/X …"). The optional
+        // shell cannot see the "you may" past the duration, so it is peeled here
+        // and the body keeps the causative "have" head its parser reads.
+        let (causative_may, rest) = peel_causative_you_may(rest);
+        let mut body = parse_effect_clause_with_damage_context(rest, ctx, damage_context);
         ctx.stated_clause_duration = restore;
+        body.optional |= causative_may;
         return with_clause_chain_duration(body, duration);
     }
 
@@ -42972,6 +42979,23 @@ impl CarriedPlayerSubject {
 fn non_controller_subject_chooser(subject: &TargetFilter) -> Option<ClauseChooser> {
     (!matches!(subject, TargetFilter::Controller | TargetFilter::SelfRef))
         .then_some(ClauseChooser::Subject)
+}
+
+/// CR 608.2d: peel the "you may " of a causative "you may have <you | ~> …"
+/// body, returning whether it was there. Only the causative head is peeled; any
+/// other "you may" body keeps its full surface for its own parser.
+fn peel_causative_you_may(body: &str) -> (bool, &str) {
+    let lower = body.to_lowercase();
+    match nom_on_lower(body, &lower, |i| {
+        value(
+            (),
+            terminated(tag("you may "), peek(subject::parse_causative_head)),
+        )
+        .parse(i)
+    }) {
+        Some(((), rest)) => (true, rest),
+        None => (false, body),
+    }
 }
 
 /// CR 608.2c + CR 608.2d: the chooser a chunk that names no subject of its own

@@ -267,6 +267,7 @@ mod tests {
             player_id: PlayerId(0),
             sides: 6,
             result: Some(3),
+            natural: Some(3),
             pre_entry_source: None,
         }
     }

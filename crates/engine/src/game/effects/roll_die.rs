@@ -940,6 +940,7 @@ pub(crate) fn resume_after_ignore(
             player_id: roller,
             sides,
             result: Some(actual),
+            natural: Some(natural),
             pre_entry_source,
         };
         // CR 603.2 + CR 113.6 + CR 614.1c: an entrant's own as-enters roll is part
@@ -1357,6 +1358,7 @@ mod tests {
             player_id: PlayerId(0),
             sides: 6,
             result: Some(3),
+            natural: Some(3),
             pre_entry_source,
         };
         let stamped = roll(Some(ObjectId(7)));

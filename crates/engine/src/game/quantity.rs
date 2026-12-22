@@ -26,14 +26,14 @@ use crate::types::ability::{
     filter_recipient_read, quantity_ref_object_scope_read, AbilityCondition, AbilityCost,
     AbilityDefinition, AggregateFunction, BasicLandType, CardTypeSetSource, CastManaObjectScope,
     CastManaSpentMetric, CastPermissionConstraint, CastingPermission, CombatHistoryScope,
-    ContinuousModification, ControllerRef, CountScope, CrewRelation, DamageChannel, Duration,
-    Effect, FilterProp, ModalSelectionCondition, ModalSelectionConstraint, NameStickerSet,
-    ObjectProperty, ObjectScope, ObjectScopeRead, ParsedCondition, PlayerFilter, PlayerScope,
-    PossessionAxis, QuantityExpr, QuantityRef, RecipientRead, RepeatContinuation, ResolvedAbility,
-    RoundingMode, SpellCastingOption, StaticCondition, StaticDefinition, SubtypeExclusion,
-    TargetDamageSourceBinding, TargetFilter, TargetRef, ThisWayCause, TrackedAnaphorSource,
-    TriggerCondition, TriggerDefinition, TurnJournalKind, TurnWindow, TypeFilter, TypedFilter,
-    ZoneRef,
+    ContinuousModification, ControllerRef, CountScope, CrewRelation, DamageChannel, DieRollSet,
+    Duration, Effect, FilterProp, ModalSelectionCondition, ModalSelectionConstraint,
+    NameStickerSet, ObjectProperty, ObjectScope, ObjectScopeRead, ParsedCondition, PlayerFilter,
+    PlayerScope, PossessionAxis, QuantityExpr, QuantityRef, RecipientRead, RepeatContinuation,
+    ResolvedAbility, RoundingMode, SpellCastingOption, StaticCondition, StaticDefinition,
+    SubtypeExclusion, TargetDamageSourceBinding, TargetFilter, TargetRef, ThisWayCause,
+    TrackedAnaphorSource, TriggerCondition, TriggerDefinition, TurnJournalKind, TurnWindow,
+    TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::card_type::{noncreature_subtype_set, CoreType, SubtypeSet};
 use crate::types::counter::{positive_counter_types, CounterType};
@@ -7211,7 +7211,17 @@ fn resolve_ref(
         QuantityRef::PreviousEffectCount => state.last_effect_count.unwrap_or(0),
         // CR 706.4 + CR 706.5 + CR 706.6: a count over the surviving results of
         // the die-roll instruction this resolution most recently made.
-        QuantityRef::DieRollResults { count } => count.count(state.die_results()),
+        QuantityRef::DieRollResults {
+            count,
+            rolls: DieRollSet::ThisResolution,
+        } => count.count(state.die_results()),
+        // CR 603.2c + CR 706.2: the results of the rolls the resolving trigger
+        // fired on. An ignored roll never emits `DieRolled` (CR 706.6), and the
+        // symbolic planar die has no numeric result (CR 706.7).
+        QuantityRef::DieRollResults {
+            count,
+            rolls: DieRollSet::TriggeringEvents,
+        } => count.count(&triggering_die_results(state)),
         // CR 705.2: only the player who flips wins or loses the flip, so the
         // count is the controller's won flips on the resolution's coin record.
         QuantityRef::CoinFlipsWon => state
@@ -12265,6 +12275,26 @@ fn player_attribute_container_zone(attr: &QuantityRef) -> Option<Zone> {
 /// CR 603.2c + CR 608.2c: a resolving triggered ability that says "for each
 /// [player] dealt damage" counts distinct players from the triggering event
 /// context, not the whole turn ledger.
+/// CR 603.2c + CR 706.2: the numeric results of the `DieRolled` events the
+/// resolving trigger fired on, in roll order.
+fn triggering_die_results(state: &GameState) -> Vec<i32> {
+    let events: &[crate::types::events::GameEvent] = if state.current_trigger_events.is_empty() {
+        state.current_trigger_event.as_slice()
+    } else {
+        &state.current_trigger_events
+    };
+    events
+        .iter()
+        .filter_map(|event| match event {
+            crate::types::events::GameEvent::DieRolled {
+                result: Some(result),
+                ..
+            } => Some(i32::from(*result)),
+            _ => None,
+        })
+        .collect()
+}
+
 fn resolve_event_context_player_count(
     state: &GameState,
     filter: &PlayerFilter,

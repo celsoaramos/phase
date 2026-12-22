@@ -6,8 +6,8 @@ use crate::game::game_object::LinkedAbilitySource;
 use crate::types::ability::{
     rewrite_filter_props, AbilityTag, BlockerCountThreshold, CoinFlipResult, ControllerRef,
     DamageKindFilter, DestinationConstraint, DieResultFilter, EffectKind, FilterProp,
-    ManaAbilityProducedFilter, OriginConstraint, PlayOriginQualifier, TargetFilter, TargetRef,
-    TriggerDefinition, TypedFilter,
+    ManaAbilityProducedFilter, NaturalDieFace, OriginConstraint, PlayOriginQualifier, TargetFilter,
+    TargetRef, TriggerDefinition, TypedFilter,
 };
 use crate::types::events::{
     BoundActivationCost, ExertOrigin, GameEvent, PlayerActionKind, TriggeredAbilityOrigin,
@@ -6137,6 +6137,7 @@ pub(super) fn match_rolled_die(
         player_id,
         sides,
         result,
+        natural,
         ..
     } = event
     {
@@ -6152,6 +6153,13 @@ pub(super) fn match_rolled_die(
             let ok = match filter {
                 DieResultFilter::Exact(faces) => faces.contains(&rolled),
                 DieResultFilter::AtLeast(min) => rolled >= *min,
+                // CR 706.2: the natural result is the face before modifiers; a
+                // roll recorded without one never matches.
+                DieResultFilter::Natural(face) => natural.is_some_and(|natural| match face {
+                    NaturalDieFace::Value(value) => natural == *value,
+                    // CR 706.1a: an N-sided die's faces run from 1 to N.
+                    NaturalDieFace::Highest => natural == *sides,
+                }),
             };
             if !ok {
                 return false;
@@ -8572,6 +8580,7 @@ mod tests {
                 player_id: PlayerId(0),
                 sides: 20,
                 result: Some(13),
+                natural: Some(13),
                 pre_entry_source: None,
             },
             &trigger,
@@ -8583,6 +8592,7 @@ mod tests {
                 player_id: PlayerId(0),
                 sides: 6,
                 result: Some(4),
+                natural: Some(4),
                 pre_entry_source: None,
             },
             &trigger,
@@ -8594,6 +8604,7 @@ mod tests {
                 player_id: PlayerId(1),
                 sides: 20,
                 result: Some(13),
+                natural: Some(13),
                 pre_entry_source: None,
             },
             &trigger,
@@ -8616,6 +8627,7 @@ mod tests {
             player_id: PlayerId(0),
             sides: 6,
             result,
+            natural: result,
             pre_entry_source: None,
         };
 

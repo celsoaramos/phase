@@ -17791,7 +17791,9 @@ mod tests {
         {
             let obj = state.objects.get_mut(&card).expect("just created");
             obj.face_down = true;
-            obj.keywords = vec![Keyword::Madness(crate::types::mana::ManaCost::zero())];
+            obj.keywords = vec![Keyword::Madness(crate::types::ability::AbilityCost::Mana {
+                cost: crate::types::mana::ManaCost::zero(),
+            })];
         }
 
         let live = state.objects.get(&card).expect("live");
@@ -18361,6 +18363,7 @@ mod tests {
             player_id: PlayerId(0),
             sides: 6,
             result: Some(4),
+            natural: Some(4),
             pre_entry_source: Some(permanent),
         };
         let mut parked = crate::types::game_state::ParkedEntry::occurred(roll);

@@ -293,6 +293,8 @@ pub(crate) fn complete_roll_to_visit(
             player_id: player,
             sides: 6,
             result: Some(roll),
+            // CR 706.2: the attraction roll carries no modifier.
+            natural: Some(roll),
             pre_entry_source: None,
         });
     }

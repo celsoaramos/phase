@@ -79,7 +79,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         | Keyword::Prowl(cost)
         | Keyword::Megamorph(cost)
         | Keyword::Mayhem(cost)
-        | Keyword::Madness(cost)
+        | Keyword::Madness(AbilityCost::Mana { cost })
         | Keyword::Miracle(cost)
         | Keyword::Dash(cost)
         | Keyword::Harmonize(cost)
@@ -96,7 +96,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         | Keyword::Plot(cost)
         | Keyword::Offspring(cost)
         | Keyword::LevelUp(cost)
-        | Keyword::Warp(cost)
+        | Keyword::Warp(AbilityCost::Mana { cost })
         | Keyword::Sneak(cost)
         | Keyword::WebSlinging(cost)
         | Keyword::Squad(cost)
@@ -106,7 +106,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         | Keyword::Cleave(cost)
         | Keyword::Replicate(ReplicateCost::Mana(cost))
         | Keyword::MoreThanMeetsTheEye(cost)
-        | Keyword::Freerunning(cost)
+        | Keyword::Freerunning(AbilityCost::Mana { cost })
         | Keyword::Specialize(cost)
         | Keyword::Cycling(CyclingCost::Mana(cost))
         | Keyword::Flashback(FlashbackCost::Mana(cost))
@@ -475,6 +475,9 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         | Keyword::Echo(EchoCost::NonMana(_))
         | Keyword::Entwine(EntwineCost::NonMana(_))
         | Keyword::Escalate(_)
+        | Keyword::Madness(_)
+        | Keyword::Freerunning(_)
+        | Keyword::Warp(_)
         | Keyword::Recover(_)
         | Keyword::Unearth(_)
         | Keyword::Ward(_)
@@ -731,7 +734,12 @@ mod tests {
                 "Ward {2}",
             ),
             (Keyword::Ward(WardCost::PayLife(3)), "Ward—Pay 3 life"),
-            (Keyword::Warp(cost(1, &[White])), "Warp {1}{W}"),
+            (
+                Keyword::Warp(AbilityCost::Mana {
+                    cost: cost(1, &[White]),
+                }),
+                "Warp {1}{W}",
+            ),
             (
                 Keyword::Prototype {
                     cost: cost(1, &[White, White]),
