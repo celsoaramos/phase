@@ -3106,10 +3106,10 @@ fn mask_granting_self_reference_in_quotes(
                 &[]
             };
             self_grant = names_self_grant(&lower, &variants);
-            head = if !self_grant && ends_in_position(&lower, &["has ", "have "]) {
-                QuotedHead::Grant
-            } else {
+            head = if self_grant {
                 QuotedHead::Other
+            } else {
+                quoted_head_for(&lower, &variants)
             };
         }
         line += segment.matches('\n').count();
@@ -3121,9 +3121,35 @@ fn mask_granting_self_reference_in_quotes(
 /// the card granting the quoted ability to ITSELF (Iron Fist, Living Weapon; Ms. Marvel,
 /// Kamala Khan), where every by-name reference in the body names the host.
 fn names_self_grant(lower_prefix: &str, variants: &[(String, bool)]) -> bool {
-    let Some(head) = lower_prefix.strip_suffix("gains ") else {
-        return false;
-    };
+    lower_prefix
+        .strip_suffix("gains ")
+        .is_some_and(|head| ends_in_card_name(head, variants))
+}
+
+/// CR 201.5a: the quoted body introduced by "has "/"have " whose subject is NOT the card
+/// itself ("Equipped creature has \"…\""): a static grant to another object, where the
+/// granter's name in the body names the granting object. "<card name> has \"…\"" is the
+/// card's own ability and stays [`QuotedHead::Other`].
+fn quoted_head_for(lower_prefix: &str, variants: &[(String, bool)]) -> QuotedHead {
+    let subject = lower_prefix
+        .strip_suffix("has ")
+        .or_else(|| lower_prefix.strip_suffix("have "));
+    match subject {
+        Some(subject)
+            if !subject
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+                && !ends_in_card_name(subject, variants) =>
+        {
+            QuotedHead::Grant
+        }
+        _ => QuotedHead::Other,
+    }
+}
+
+/// Whether `head` ends in one of the card-name `variants` at a word boundary.
+fn ends_in_card_name(head: &str, variants: &[(String, bool)]) -> bool {
     let head = head.trim_end();
     variants.iter().any(|(name, _)| {
         head.strip_suffix(name.to_ascii_lowercase().as_str())
@@ -4972,6 +4998,14 @@ mod tests {
                 "Foo Bar",
             ),
             "Equipped creature has \"{T}: ~ gains flying until end of turn.\""
+        );
+        // The card's own "has" body names the card itself, not a granter.
+        assert_eq!(
+            normalize_card_name_refs(
+                "Foo Bar has \"{T}: Foo Bar deals 1 damage to any target.\"",
+                "Foo Bar",
+            ),
+            "~ has \"{T}: ~ deals 1 damage to any target.\""
         );
     }
 
