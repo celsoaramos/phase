@@ -7,9 +7,11 @@
 //! - **Ruthless Radrat**: "Squad—Exile four cards from your graveyard." O
 //!   Squad passa a guardar `AbilityCost`; cada pagamento exila quatro cartas
 //!   do cemitério e cria uma cópia (CR 702.157a, CR 601.2f).
-//! - **Exquisite Archangel**: "If you would lose the game, instead …". A
-//!   derrota passa pelo pipeline de substituição; a substituição troca a
-//!   derrota pelo efeito (CR 104.3, CR 614.1a, CR 614.6).
+//! - **Exquisite Archangel** e **The Golden Throne**: "If you would lose the
+//!   game, instead …". A derrota (por ação de estado ou por efeito) passa pelo
+//!   pipeline de substituição; a substituição troca a derrota pelo efeito
+//!   (CR 104.3, CR 614.1a, CR 614.6) e, com as duas, o jogador escolhe qual
+//!   aplica (CR 616.1).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -227,11 +229,18 @@ fn ruthless_radrat_squad_needs_four_cards() {
 }
 
 const EXQUISITE_ARCHANGEL: &str = "Flying\nIf you would lose the game, instead exile this creature and your life total becomes equal to your starting life total.";
+const GOLDEN_THRONE: &str = "Arcane Life-support \u{2014} If you would lose the game, instead exile The Golden Throne and your life total becomes 1.\nA Thousand Souls Die Every Day \u{2014} {T}, Sacrifice a creature: Add three mana in any combination of colors.";
+
 fn add_archangel(sc: &mut GameScenario, controller: engine::types::player::PlayerId) -> ObjectId {
     sc.add_creature(controller, "Exquisite Archangel", 5, 5)
         .with_subtypes(vec!["Angel"])
         .with_mana_cost(parse_mtgjson_mana_cost("{5}{W}{W}"))
         .from_oracle_text_with_keywords(&["Flying"], EXQUISITE_ARCHANGEL)
+        .id()
+}
+
+fn add_throne(sc: &mut GameScenario, controller: engine::types::player::PlayerId) -> ObjectId {
+    sc.add_artifact_from_oracle(controller, "The Golden Throne", GOLDEN_THRONE)
         .id()
 }
 
@@ -279,5 +288,70 @@ fn exquisite_archangel_only_replaces_its_controllers_loss() {
     run_sba(&mut r);
 
     assert!(r.state().players[0].is_eliminated, "P0 still loses");
+    assert_eq!(r.state().objects[&angel].zone, Zone::Battlefield);
+}
+
+/// CR 104.3e + CR 614.6: an effect-stated loss ("You lose the game.") is
+/// replaced too: The Golden Throne is exiled and its controller's life total
+/// becomes 1.
+#[test]
+fn the_golden_throne_replaces_a_lose_the_game_effect() {
+    let mut sc = loss_board();
+    let throne = add_throne(&mut sc, P0);
+    let doom = sc
+        .add_spell_to_hand_from_oracle(P0, "Test Doom", true, "You lose the game.")
+        .id();
+    let mut r = sc.build();
+    r.state_mut().players[0].life = 15;
+    r.cast(doom).resolve();
+
+    assert!(!r.state().players[0].is_eliminated, "the loss is replaced");
+    assert_eq!(r.state().players[0].life, 1);
+    assert_eq!(r.state().objects[&throne].zone, Zone::Exile);
+}
+
+/// CR 616.1: with both replacements the losing player chooses which one
+/// applies. Choosing the Throne exiles it and sets life to 1; the Archangel
+/// stays to replace a later loss.
+#[test]
+fn losing_player_chooses_between_archangel_and_throne() {
+    let mut sc = loss_board();
+    let angel = add_archangel(&mut sc, P0);
+    let throne = add_throne(&mut sc, P0);
+    let mut r = sc.build();
+    r.state_mut().players[0].life = 0;
+    run_sba(&mut r);
+
+    let WaitingFor::ReplacementChoice {
+        player,
+        candidate_count,
+        ..
+    } = r.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected a replacement choice, got {:?}",
+            r.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0);
+    assert_eq!(candidate_count, 2);
+    let throne_index = r
+        .state()
+        .pending_replacement
+        .as_ref()
+        .expect("pending loss")
+        .candidates
+        .iter()
+        .position(|c| c.source == throne)
+        .expect("the Throne is a candidate");
+    r.act(GameAction::ChooseReplacement {
+        index: throne_index,
+    })
+    .expect("choice accepted");
+    run_sba(&mut r);
+
+    assert!(!r.state().players[0].is_eliminated);
+    assert_eq!(r.state().players[0].life, 1);
+    assert_eq!(r.state().objects[&throne].zone, Zone::Exile);
     assert_eq!(r.state().objects[&angel].zone, Zone::Battlefield);
 }

@@ -5415,6 +5415,34 @@ fn strip_represented_replacement_instead_sentences(
         !after_leading_if.contains(" if ") // allow-noncombinator: swallow detector marker scan on classified text
     }
 
+    // CR 201.5: the description has the card's own name collapsed to `~`
+    // ("instead exile ~ and your life total becomes 1"), while the clause
+    // still reads it ("instead exile the golden throne and …"). Each `~` in
+    // the description stands for one non-empty run of the clause; the rest
+    // must match exactly, in order. A description with no `~` matches only
+    // the identical clause.
+    // allow-noncombinator: structural self-name wildcard comparison on normalized text
+    fn matches_with_self_name(description: &str, clause: &str) -> bool {
+        let mut pieces = description.split('~');
+        let Some(first) = pieces.next() else {
+            return false;
+        };
+        let Some(mut rest) = clause.strip_prefix(first) else {
+            return false;
+        };
+        let pieces: Vec<&str> = pieces.collect();
+        for (i, piece) in pieces.iter().enumerate() {
+            if i + 1 == pieces.len() {
+                return rest.len() > piece.len() && rest.ends_with(piece);
+            }
+            match rest.get(1..).and_then(|after| after.find(piece)) {
+                Some(pos) => rest = &rest[1 + pos + piece.len()..],
+                None => return false,
+            }
+        }
+        rest.is_empty()
+    }
+
     // Condition (d): match against a parsed replacement's description, or
     // fall back to the target-replacement carve-out. `clause_norm` is the
     // normalized *antecedent clause* (ability-word / keyword-line prefix
@@ -5428,7 +5456,12 @@ fn strip_represented_replacement_instead_sentences(
             r.description.as_deref().is_some_and(|d| {
                 let d_norm = normalize_for_match(d);
                 // allow-noncombinator: swallow detector description-vs-clause containment check
-                d_norm.contains(clause_norm) || clause_norm.contains(&d_norm)
+                d_norm.contains(clause_norm)
+                    || clause_norm.contains(&d_norm)
+                    || matches_with_self_name(
+                        &d_norm[antecedent_clause_start(&d_norm)..],
+                        clause_norm,
+                    )
             })
         });
         if matched_by_description {
@@ -8980,6 +9013,25 @@ mod tests {
             parsed.parse_warnings
         );
         found[0]
+    }
+
+    /// CR 201.5 + CR 614.1a: a replacement antecedent behind an ability word
+    /// whose "instead" body names the card (The Golden Throne) is represented by
+    /// the parsed replacement, whose description reads the name as `~`.
+    #[test]
+    fn replacement_antecedent_naming_its_card_is_not_a_swallowed_condition() {
+        let parsed = parse_named(
+            "Arcane Life-support \u{2014} If you would lose the game, instead exile The \
+             Golden Throne and your life total becomes 1.",
+            "The Golden Throne",
+            &["Artifact"],
+        );
+        assert_eq!(parsed.replacements.len(), 1, "{parsed:#?}");
+        assert!(
+            swallows_for(&parsed, "Condition_If").is_empty(),
+            "{:?}",
+            parsed.parse_warnings
+        );
     }
 
     /// `Condition_If` reports the first `if`-guard its ladder rejects, in both
