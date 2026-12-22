@@ -2126,6 +2126,16 @@ pub enum StaticMode {
     /// CR 101.2 + CR 707.10: This spell can't be copied by spells or abilities.
     /// Enforced in `copy_spell::resolve` when selecting the spell to copy.
     CantBeCopied,
+    /// CR 113.6e + CR 601.2c: "You can't choose <filter> as this spell's
+    /// target as you cast it" (Enthralling Hold, Dream Leash). A restriction
+    /// on how this object is cast: an object or player matching `filter` is
+    /// not a legal choice for the spell's target when it is announced. It
+    /// narrows nothing afterwards — the CR 608.2b legality check on
+    /// resolution reads only the spell's own target requirement, so a target
+    /// that changes after the cast stays legal.
+    CantChooseAsCastTarget {
+        filter: TargetFilter,
+    },
     /// CR 615.12: Damage the affected object deals can't be prevented: any
     /// applicable prevention effect still applies but prevents none of it.
     /// A spell's own "the damage can't be prevented" (Banefire, Demonfire) is a
@@ -2890,6 +2900,7 @@ pub enum StaticModeKind {
     CountersPersistAcrossZones,
     CantBeCountered,
     CantBeCopied,
+    CantChooseAsCastTarget,
     DamageCantBePrevented,
     CantEnterBattlefieldFrom,
     CantCastFrom,
@@ -3074,6 +3085,7 @@ impl StaticMode {
             }
             StaticMode::CantBeCountered => StaticModeKind::CantBeCountered,
             StaticMode::CantBeCopied => StaticModeKind::CantBeCopied,
+            StaticMode::CantChooseAsCastTarget { .. } => StaticModeKind::CantChooseAsCastTarget,
             StaticMode::DamageCantBePrevented => StaticModeKind::DamageCantBePrevented,
             StaticMode::CantEnterBattlefieldFrom => StaticModeKind::CantEnterBattlefieldFrom,
             StaticMode::CantCastFrom { .. } => StaticModeKind::CantCastFrom,
@@ -3257,6 +3269,7 @@ impl StaticMode {
             | StaticMode::CountersPersistAcrossZones { .. }
             | StaticMode::CantBeCountered
             | StaticMode::CantBeCopied
+            | StaticMode::CantChooseAsCastTarget { .. }
             | StaticMode::DamageCantBePrevented
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
@@ -3662,6 +3675,7 @@ impl StaticMode {
             | StaticMode::CountersPersistAcrossZones { .. }
             | StaticMode::CantBeCountered
             | StaticMode::CantBeCopied
+            | StaticMode::CantChooseAsCastTarget { .. }
             | StaticMode::DamageCantBePrevented
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
@@ -4052,6 +4066,7 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::CantBeCountered => write!(f, "CantBeCountered"),
             StaticMode::CantBeCopied => write!(f, "CantBeCopied"),
+            StaticMode::CantChooseAsCastTarget { .. } => write!(f, "CantChooseAsCastTarget"),
             StaticMode::DamageCantBePrevented => write!(f, "DamageCantBePrevented"),
             StaticMode::CantEnterBattlefieldFrom => write!(f, "CantEnterBattlefieldFrom"),
             StaticMode::CantCastFrom {

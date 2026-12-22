@@ -24235,6 +24235,43 @@ fn pending_cast_from_prepared(
     pending
 }
 
+/// CR 113.6e + CR 601.2c: the targets `object_id` may be announced with for its
+/// keyword target (the enchant ability of an Aura, CR 303.4a): the legal targets
+/// of `filter`, less those its own "you can't choose … as this spell's target as
+/// you cast it" restriction excludes (Enthralling Hold, Dream Leash). The
+/// restriction functions wherever the object can be cast from and on the stack
+/// (CR 113.6e), so it is read from the object itself, not from the functioning
+/// statics. Retargeting a spell already cast (CR 115.7) does not go through
+/// here: the restriction only governs the choice made as it is cast.
+pub(super) fn cast_keyword_target_pool(
+    state: &GameState,
+    filter: &TargetFilter,
+    controller: PlayerId,
+    object_id: ObjectId,
+) -> Vec<TargetRef> {
+    let mut legal = targeting::find_legal_targets(state, filter, controller, object_id);
+    let Some(obj) = state.objects.get(&object_id) else {
+        return legal;
+    };
+    let excluded: Vec<&TargetFilter> =
+        super::functioning_abilities::active_static_definitions(state, obj)
+            .filter_map(|def| match &def.mode {
+                StaticMode::CantChooseAsCastTarget { filter } => Some(filter),
+                _ => None,
+            })
+            .collect();
+    if !excluded.is_empty() {
+        legal.retain(|target| {
+            !excluded.iter().any(|filter| {
+                super::filter::chosen_target_matches_filter(
+                    state, target, filter, object_id, controller,
+                )
+            })
+        });
+    }
+    legal
+}
+
 /// CR 115.1b + CR 115.1e + CR 601.2c: the selected spell form can require a target
 /// independently of its effect chain. `None` means no keyword declaration;
 /// an empty pool in `Some` means that its required target cannot be chosen.
@@ -24258,7 +24295,7 @@ pub(super) fn keyword_spell_target_slot(
         (mutate_target_filter(obj.owner), EffectKind::NoOp)
     };
     Some(TargetSelectionSlot {
-        legal_targets: targeting::find_legal_targets(state, &filter, controller, object_id),
+        legal_targets: cast_keyword_target_pool(state, &filter, controller, object_id),
         optional: false,
         chooser: None,
         effect_kind,
@@ -25425,7 +25462,7 @@ fn legal_target_slots_for_castable_spell_in_flushed_state(
             .find_map(|keyword| {
                 if let Keyword::Enchant(filter) = keyword {
                     Some(TargetSelectionSlot {
-                        legal_targets: targeting::find_legal_targets(
+                        legal_targets: cast_keyword_target_pool(
                             target_state,
                             filter,
                             player,
@@ -25766,7 +25803,7 @@ fn spell_has_legal_targets_in_flushed_state(
     // Aura spells target via the Enchant keyword rather than the effect's target field.
     if is_aura {
         return spell_enchant_filter(obj).is_some_and(|filter| {
-            !targeting::find_legal_targets(state, filter, player, obj.id).is_empty()
+            !cast_keyword_target_pool(state, filter, player, obj.id).is_empty()
         });
     }
 
@@ -33725,7 +33762,7 @@ fn bestowed_aura_targets(
                 _ => None,
             })
         })
-        .map(|filter| targeting::find_legal_targets(bestowed, &filter, player, object_id))
+        .map(|filter| cast_keyword_target_pool(bestowed, &filter, player, object_id))
         .unwrap_or_default()
 }
 

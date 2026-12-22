@@ -6795,6 +6795,38 @@ fn static_this_spell_cant_be_copied() {
 }
 
 #[test]
+fn static_cant_choose_as_cast_target() {
+    // CR 113.6e + CR 601.2c: Enthralling Hold / Dream Leash.
+    for (line, core) in [
+        (
+            "You can't choose an untapped creature as this spell's target as you cast it.",
+            TypeFilter::Creature,
+        ),
+        (
+            "You can't choose an untapped permanent as this spell's target as you cast it.",
+            TypeFilter::Permanent,
+        ),
+    ] {
+        let def = parse_static_line(line).expect(line);
+        assert_eq!(def.affected, Some(TargetFilter::SelfRef), "{line}");
+        let StaticMode::CantChooseAsCastTarget {
+            filter: TargetFilter::Typed(tf),
+        } = &def.mode
+        else {
+            panic!("{line}: {:?}", def.mode);
+        };
+        assert_eq!(tf.type_filters, vec![core], "{line}");
+        assert!(tf.properties.contains(&FilterProp::Untapped), "{line}");
+    }
+    // Without the cast-time anchor the line is a different restriction.
+    assert!(!matches!(
+        parse_static_line("You can't choose an untapped creature as this spell's target.")
+            .map(|def| def.mode),
+        Some(StaticMode::CantChooseAsCastTarget { .. })
+    ));
+}
+
+#[test]
 fn static_cant_be_countered_typed_subject() {
     // Allosaurus Shepherd: "Green spells you control can't be countered."
     let def = parse_static_line("Green spells you control can't be countered.").unwrap();

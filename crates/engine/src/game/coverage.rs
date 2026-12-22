@@ -15375,6 +15375,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             },
             StaticMode::CantBeCountered => effective_lower.contains("can't be countered"),
             StaticMode::CantBeCopied => effective_lower.contains("can't be copied"),
+            // CR 113.6e + CR 601.2c: "you can't choose … as this spell's target".
+            StaticMode::CantChooseAsCastTarget { .. } => {
+                effective_lower.contains("as this spell's target")
+            }
             // CR 615.12: "the damage can't be prevented" (Banefire, Demonfire).
             StaticMode::DamageCantBePrevented => effective_lower.contains("can't be prevented"),
             // CR 701.32a + CR 904.9: "Schemes can't be set in motion"

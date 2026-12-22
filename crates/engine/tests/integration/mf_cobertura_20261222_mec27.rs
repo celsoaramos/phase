@@ -14,6 +14,10 @@
 //! - **Nemesis Phoenix**: "Activate only during the declare attackers step and
 //!   only if you're attacking two or more opponents." Conta os oponentes que
 //!   uma criatura sua está atacando agora (CR 508.6, CR 602.5).
+//! - **Enthralling Hold**: "You can't choose an untapped creature as this
+//!   spell's target as you cast it." A restrição vale só ao conjurar
+//!   (CR 113.6e, CR 601.2c); na resolução o alvo é checado só pelo "Enchant
+//!   creature" (CR 303.4a, CR 608.2b).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
@@ -496,4 +500,119 @@ fn nemesis_phoenix_stays_when_attacking_one_opponent() {
         engine::types::zones::Zone::Graveyard
     );
     assert_eq!(runner.state().players[0].mana_pool.total(), 3);
+}
+
+const ENTHRALLING_HOLD: &str = "Enchant creature\nYou can't choose an untapped creature as this spell's target as you cast it.\nYou control enchanted creature.";
+
+/// P0 com Enthralling Hold na mão e {3}{U}{U}; P1 controla `bear` (virado
+/// quando `bear_tapped`) e `rival` (desvirado).
+fn hold_board(bear_tapped: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1] {
+        s.with_library_top(p, &["Island"; 4]);
+    }
+    let hold = s
+        .add_enchantment_to_hand_from_oracle(P0, "Enthralling Hold", "")
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(&["Enchant"], ENTHRALLING_HOLD)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 3,
+        })
+        .id();
+    let bear = s.add_creature(P1, "Bear", 2, 2).id();
+    let rival = s.add_creature(P1, "Rival", 3, 3).id();
+    s.with_mana_pool(
+        P0,
+        mana(ManaType::Blue, 2)
+            .into_iter()
+            .chain(mana(ManaType::Colorless, 3))
+            .collect(),
+    );
+    let mut runner = s.build();
+    runner.state_mut().objects.get_mut(&bear).unwrap().tapped = bear_tapped;
+    (runner, hold, bear, rival)
+}
+
+fn begin_cast(runner: &mut GameRunner, spell: ObjectId) -> bool {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_ok()
+}
+
+fn resolve_stack(runner: &mut GameRunner) {
+    for _ in 0..10 {
+        let st = runner.state();
+        match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => return,
+            WaitingFor::Priority { .. } => runner.act(GameAction::PassPriority).expect("passa"),
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+    }
+}
+
+/// Só a criatura virada pode ser escolhida ao conjurar; desvirá-la depois,
+/// com a Aura já na pilha, não a torna ilegal (CR 601.2c, CR 608.2b).
+#[test]
+fn enthralling_hold_targets_only_a_tapped_creature_as_cast() {
+    let (mut runner, hold, bear, rival) = hold_board(true);
+    assert!(begin_cast(&mut runner, hold));
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        assert!(runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(rival)),
+            })
+            .is_err());
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(bear)),
+            })
+            .expect("a criatura virada é escolhível");
+    }
+    assert_eq!(runner.state().stack.len(), 1);
+    // O alvo desvira antes da resolução: a Aura resolve mesmo assim.
+    runner.state_mut().objects.get_mut(&bear).unwrap().tapped = false;
+    resolve_stack(&mut runner);
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&hold].zone,
+        engine::types::zones::Zone::Battlefield
+    );
+    assert_eq!(
+        state.objects[&hold].attached_to,
+        Some(engine::game::game_object::AttachTarget::Object(bear))
+    );
+    assert_eq!(state.objects[&bear].controller, P0);
+    assert_eq!(state.objects[&rival].controller, P1);
+}
+
+/// Controle: sem criatura virada não há alvo, e o conjurar é recusado.
+#[test]
+fn enthralling_hold_cannot_be_cast_on_an_untapped_creature() {
+    let (mut runner, hold, bear, _) = hold_board(false);
+    let card_id = runner.state().objects[&hold].card_id;
+    let error = runner
+        .act(GameAction::CastSpell {
+            object_id: hold,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect_err("nenhuma criatura virada para mirar");
+    assert!(
+        error.to_string().contains("No legal targets for Aura"),
+        "{error}"
+    );
+    assert_eq!(runner.state().objects[&bear].controller, P1);
 }
