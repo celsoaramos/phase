@@ -2561,6 +2561,9 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
     // CR 702.62a: Suspend N—{cost} — "suspend N—{cost}" with em-dash or ascii dash.
     // Format: "suspend 4—{u}" or "suspend 1—{r}".
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("suspend ").parse(text) {
+        if let Some(keyword) = parse_suspend_x(rest) {
+            return Some((keyword, &text[text.len()..]));
+        }
         // Parse the count (digits before the em-dash)
         if let Ok((after_count, count)) = nom_primitives::parse_number.parse(rest.trim()) {
             // Strip em-dash (U+2014) or ASCII dash separators
@@ -2899,6 +2902,31 @@ fn parse_pay_n_mana_symbol(text: &str) -> Option<(ManaCost, &str)> {
     }
     let shards = vec![shard; count as usize];
     Some((ManaCost::Cost { shards, generic: 0 }, rest))
+}
+
+/// CR 702.62a + CR 107.3d: "Suspend X—[cost]". The time-counter count is the X
+/// announced as the special action is taken, so the keyword keeps the count `0`
+/// (the Reinforce X convention) and the `{X}` in its cost.
+///
+/// The line loop strips the "X can't be 0" annotation every Suspend X card
+/// prints before routing; the engine's synthesized hand action carries that
+/// floor (`synthesize_suspend`).
+#[inline(never)]
+fn parse_suspend_x(rest: &str) -> Option<Keyword> {
+    let (cost_text, _) = (
+        tag::<_, _, OracleError<'_>>("x"),
+        alt((tag("\u{2014}"), tag("\u{2013}"), tag("--"), tag("-"))),
+    )
+        .parse(rest.trim())
+        .ok()?;
+    let upper = cost_text.to_ascii_uppercase();
+    let (_, cost) = all_consuming(terminated(
+        nom_primitives::parse_mana_cost,
+        (opt(tag(".")), space0),
+    ))
+    .parse(upper.as_str())
+    .ok()?;
+    cost.has_x().then_some(Keyword::Suspend { count: 0, cost })
 }
 
 fn mana_cost_remainder(param: &str) -> &str {
@@ -4222,6 +4250,36 @@ mod tests {
             "expected Suspend {{ count: 17, .. }}, got {:?}",
             routed.keyword
         );
+    }
+
+    /// CR 702.62a + CR 107.3d: "Suspend X—[cost]" keeps the count 0 and the
+    /// {X} in its cost; a cost without {X} is not an X-suspend.
+    #[test]
+    fn suspend_x_routes_with_x_in_its_cost() {
+        for (line, shards, generic) in [
+            (
+                "Suspend X\u{2014}{X}{W}{W}",
+                vec![ManaCostShard::X, ManaCostShard::White, ManaCostShard::White],
+                0,
+            ),
+            (
+                "Suspend X\u{2014}{X}{3}{R}.",
+                vec![ManaCostShard::X, ManaCostShard::Red],
+                3,
+            ),
+        ] {
+            let routed = parse_router_keyword_line(line).expect("Suspend X routes");
+            assert_eq!(
+                routed.keyword,
+                Some(Keyword::Suspend {
+                    count: 0,
+                    cost: ManaCost::Cost { shards, generic },
+                }),
+                "{line}"
+            );
+        }
+        assert!(parse_suspend_x("x\u{2014}{w}{w}").is_none());
+        assert!(parse_suspend_x("x\u{2014}{x}{w} if you control a plains").is_none());
     }
 
     #[test]
