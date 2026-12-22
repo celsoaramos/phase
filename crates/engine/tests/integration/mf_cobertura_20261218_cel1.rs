@@ -16668,3 +16668,71 @@ fn bill_potts_ignores_an_ability_that_targets_another_creature() {
 fn bill_potts_triggers_once_each_turn_across_spell_and_ability() {
     assert_eq!(bill_potts(true, true), (5, 2));
 }
+
+const INVOKE_DESPAIR: &str = "Target opponent sacrifices a creature of their choice. If they can't, they lose 2 life and you draw a card. Then repeat this process for an enchantment and a planeswalker.";
+
+/// P0 casts Invoke Despair at P1, who controls a creature, a planeswalker and
+/// (when `with_enchantment`) an enchantment. Returns (P1's life, cards P0
+/// drew, P1's permanents left on the battlefield).
+fn invoke_despair(with_enchantment: bool) -> (i32, usize, usize) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature(P1, "Urso", 2, 2);
+    s.add_planeswalker_from_oracle(P1, "Andarilho", "Teste", 3, "+1: You gain 1 life.");
+    if with_enchantment {
+        s.add_enchantment_from_oracle(P1, "Encanto", "");
+    }
+    for _ in 0..3 {
+        s.add_spell_to_library_top(P0, "Compra", false);
+    }
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Invoke Despair", false, INVOKE_DESPAIR)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    let hand_before = hand_size(&runner, P0) - 1;
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Player(P1)],
+            },
+            WaitingFor::EffectZoneChoice { cards, count, .. } => GameAction::SelectCards {
+                cards: cards.into_iter().take(count).collect(),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let state = runner.state();
+    let left = state
+        .battlefield
+        .iter()
+        .filter(|id| state.objects[*id].controller == P1)
+        .count();
+    (
+        life(&runner, P1),
+        hand_size(&runner, P0) - hand_before,
+        left,
+    )
+}
+
+/// CR 608.2c: the process runs for creature, enchantment and planeswalker in
+/// turn; only the missing enchantment costs P1 2 life and draws P0 a card.
+#[test]
+fn invoke_despair_repeats_the_process_for_each_permanent_type() {
+    assert_eq!(invoke_despair(false), (18, 1, 0));
+}
+
+/// Controle: with all three types present, every sacrifice happens and no
+/// life is lost.
+#[test]
+fn invoke_despair_with_every_type_only_sacrifices() {
+    assert_eq!(invoke_despair(true), (20, 0, 0));
+}
