@@ -7073,6 +7073,7 @@ pub(super) fn apply_clause_continuation(
             card_filter,
             choice_optional,
             binding: _,
+            cardinality: choice_cardinality,
         } => {
             let Some(previous) = defs.last_mut() else {
                 return;
@@ -7083,6 +7084,7 @@ pub(super) fn apply_clause_continuation(
                 card_filter: existing,
                 choice_optional: existing_choice_optional,
                 count,
+                cardinality: existing_cardinality,
                 ..
             } = &mut *previous.effect
             else {
@@ -7104,7 +7106,7 @@ pub(super) fn apply_clause_continuation(
                             selection: crate::types::ability::CardSelectionMode::Chosen,
                             choice_optional,
                             reveal: false,
-                            cardinality: crate::types::ability::ObjectSelectionCardinality::SINGLE,
+                            cardinality: choice_cardinality,
                         },
                     );
                     choice.player_scope = Some(scope);
@@ -7116,6 +7118,11 @@ pub(super) fn apply_clause_continuation(
                 _ => {
                     *existing = card_filter;
                     *existing_choice_optional = choice_optional;
+                    if choice_cardinality
+                        != crate::types::ability::ObjectSelectionCardinality::SINGLE
+                    {
+                        *existing_cardinality = choice_cardinality;
+                    }
                     None
                 }
             };
@@ -11962,6 +11969,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         }
         Effect::RevealHand { .. }
             if nom_primitives::scan_contains(&lower, "card from it")
+                || nom_primitives::scan_contains(&lower, "cards from it")
                 || nom_primitives::scan_contains(&lower, "card from among")
                 || nom_primitives::scan_contains(&lower, "one of them")
                 || nom_primitives::scan_contains(&lower, "one of those")
@@ -11992,10 +12000,18 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 Some(super::parse_choose_filter_from_sentence(&lower, ctx))
             };
             let choice_optional = reveal_choice_is_optional(&lower);
+            // CR 608.2d: "you choose two cards from it" selects exactly that
+            // many cards (fewer only when fewer are eligible — the resolver's
+            // achievable cardinality); every other shape chooses one.
+            let cardinality =
+                crate::types::ability::ObjectSelectionCardinality::Exactly {
+                    count: super::parse_choose_card_count(&lower),
+                };
             Some(ContinuationAst::RevealHandFilter {
                 card_filter,
                 choice_optional,
                 binding: RevealChoiceBinding::FromIt,
+                cardinality,
             })
         }
         // CR 608.2c + CR 701.20a: "<verb> a <type> card [they] revealed this way"
@@ -12008,6 +12024,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 card_filter: Some(card_filter),
                 choice_optional: reveal_choice_is_optional(&lower),
                 binding: RevealChoiceBinding::RevealedThisWay,
+                cardinality: crate::types::ability::ObjectSelectionCardinality::SINGLE,
             })
         }
         Effect::Mana { .. } => {

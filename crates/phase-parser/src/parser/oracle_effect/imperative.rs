@@ -7218,8 +7218,12 @@ pub(super) fn parse_choose_ast(
         });
     }
 
+    // CR 608.2d: "choose a [descriptor] card from it" picks one card from the
+    // revealed hand; the counted plural "choose two cards from it" picks that
+    // many (the count is the selection's exact size).
+    let choose_card_count = super::parse_choose_card_count(lower);
     if nom_on_lower(text, lower, |input| value((), tag("choose ")).parse(input)).is_some()
-        && nom_primitives::scan_contains(lower, "card from it")
+        && (nom_primitives::scan_contains(lower, "card from it") || choose_card_count >= 2)
     {
         let choice_optional = nom_on_lower(text, lower, |input| {
             value((), tag("you may choose ")).parse(input)
@@ -7228,6 +7232,9 @@ pub(super) fn parse_choose_ast(
         return Some(ChooseImperativeAst::RevealHandFilter {
             card_filter: super::parse_choose_filter(lower, ctx),
             choice_optional,
+            cardinality: ObjectSelectionCardinality::Exactly {
+                count: choose_card_count,
+            },
         });
     }
 
@@ -9714,6 +9721,7 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
         ChooseImperativeAst::RevealHandFilter {
             card_filter,
             choice_optional,
+            cardinality,
         } => Effect::RevealHand {
             target: TargetFilter::Any,
             card_filter,
@@ -9721,7 +9729,7 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
             selection: crate::types::ability::CardSelectionMode::Chosen,
             choice_optional,
             reveal: true,
-            cardinality: ObjectSelectionCardinality::SINGLE,
+            cardinality,
         },
         // CR 608.2d: Anaphoric "choose N of them/those" → select from the tracked set
         // populated by the preceding effect (RevealTop, RevealHand, ExileTop, etc.).

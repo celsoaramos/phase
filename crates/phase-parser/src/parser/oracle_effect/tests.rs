@@ -124647,3 +124647,58 @@ fn remove_a_number_of_counters_reads_the_equal_to_quantity() {
     );
     assert!(!matches!(&*def.effect, Effect::RemoveCounter { .. }));
 }
+
+/// CR 608.2d: the counted plural "you choose two cards from it" after a hand
+/// reveal sets the reveal's selection to exactly two cards and leaves no gap;
+/// the following "discards those cards" consumes the chosen pair.
+#[test]
+fn reveal_hand_counted_plural_choice_selects_exactly_that_many() {
+    let def = parse_effect_chain(
+        "Target opponent reveals their hand, you choose two cards from it, then that player discards those cards.",
+        AbilityKind::Spell,
+    );
+    let Effect::RevealHand {
+        cardinality,
+        card_filter,
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected RevealHand, got {:?}", def.effect);
+    };
+    assert_eq!(
+        *cardinality,
+        ObjectSelectionCardinality::Exactly { count: 2 }
+    );
+    assert_eq!(*card_filter, TargetFilter::Any);
+    let discard = def.sub_ability.as_deref().expect("discard follows");
+    assert!(
+        matches!(
+            &*discard.effect,
+            Effect::DiscardCard {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "got {:?}",
+        discard.effect
+    );
+}
+
+/// Control: the single-card form keeps the one-card choice and its filter.
+#[test]
+fn reveal_hand_single_card_choice_keeps_one_card() {
+    let def = parse_effect_chain(
+        "Target opponent reveals their hand, you choose a nonland card from it, then that player discards that card.",
+        AbilityKind::Spell,
+    );
+    let Effect::RevealHand {
+        cardinality,
+        card_filter,
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected RevealHand, got {:?}", def.effect);
+    };
+    assert_eq!(*cardinality, ObjectSelectionCardinality::SINGLE);
+    assert_ne!(*card_filter, TargetFilter::Any);
+}

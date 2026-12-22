@@ -18267,3 +18267,87 @@ fn kaito_declined_keeps_both_and_activates_once() {
         (Zone::Battlefield, Zone::Battlefield, 1)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Gruesome Discovery — "Target player discards two cards. Morbid — If a
+// creature died this turn, instead that player reveals their hand, you choose
+// two cards from it, then that player discards those cards."
+// ---------------------------------------------------------------------------
+
+const GRUESOME_DISCOVERY: &str = "Target player discards two cards.\nMorbid — If a creature died this turn, instead that player reveals their hand, you choose two cards from it, then that player discards those cards.";
+
+/// P1 tem três cartas na mão. Com `morbid`, uma criatura morre antes (Destroy
+/// all creatures). P0 conjura Gruesome Discovery em P1; numa escolha de P0
+/// sobre a mão revelada, P0 pega "Alvo A" e "Alvo B". Devolve (zona de Alvo A,
+/// zona de Alvo B, zona de Fica, P0 escolheu na mão revelada).
+fn gruesome_discovery(morbid: bool) -> (Zone, Zone, Zone, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let alvo_a = s.add_card_to_hand(P1, "Alvo A");
+    let alvo_b = s.add_card_to_hand(P1, "Alvo B");
+    let fica = s.add_card_to_hand(P1, "Fica");
+    s.add_creature(P1, "Vítima", 2, 2);
+    let wrath = s
+        .add_spell_to_hand(P0, "Ira", false)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy all creatures.")
+        .id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Gruesome Discovery", false, GRUESOME_DISCOVERY)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if morbid {
+        assert!(try_cast(&mut runner, wrath), "conjura a Ira");
+        resolve_stack(&mut runner);
+    }
+    assert!(try_cast(&mut runner, spell), "conjura Gruesome Discovery");
+    let mut chose_from_revealed = false;
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::RevealChoice { player, cards, .. } => {
+                assert_eq!(player, P0, "quem conjura escolhe na mão revelada");
+                assert_eq!(cards.len(), 3, "a mão inteira é elegível");
+                chose_from_revealed = true;
+                GameAction::SelectCards {
+                    cards: vec![alvo_a, alvo_b],
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    (zone(alvo_a), zone(alvo_b), zone(fica), chose_from_revealed)
+}
+
+/// CR 608.2d: com mórbido, quem conjura escolhe duas cartas da mão revelada e
+/// são essas que vão para o cemitério.
+#[test]
+fn gruesome_discovery_morbid_discards_the_two_cards_the_caster_chose() {
+    assert_eq!(
+        gruesome_discovery(true),
+        (Zone::Graveyard, Zone::Graveyard, Zone::Hand, true)
+    );
+}
+
+/// Controle: sem criatura morta, o alvo descarta duas cartas à sua escolha e
+/// quem conjura não escolhe nada.
+#[test]
+fn gruesome_discovery_without_morbid_lets_the_player_discard_two() {
+    let (a, b, keep, chose) = gruesome_discovery(false);
+    assert!(!chose, "sem mórbido não há escolha na mão revelada");
+    let discarded = [a, b, keep]
+        .iter()
+        .filter(|zone| **zone == Zone::Graveyard)
+        .count();
+    assert_eq!(discarded, 2, "o alvo descarta duas cartas");
+}

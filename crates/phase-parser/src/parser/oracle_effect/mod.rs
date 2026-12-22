@@ -50694,6 +50694,9 @@ fn refine_damage_target_remainder(target: TargetFilter, remainder: &str) -> (Tar
 struct ChooseCardObject<'a> {
     descriptor: &'a str,
     restriction: &'a str,
+    /// CR 608.2d: how many cards the phrase asks for — 1 for "a [descriptor]
+    /// card from it", N for the counted plural "N [descriptor] cards from it".
+    count: u32,
 }
 
 /// Source anaphor of a choose-from-revealed-cards object phrase: "card from it",
@@ -50703,7 +50706,7 @@ fn parse_choose_card_source(input: &str) -> OracleResult<'_, ()> {
         (),
         terminated(
             preceded(
-                tag("card from "),
+                alt((tag("cards from "), tag("card from "))),
                 alt((
                     tag("it"),
                     preceded(tag("among "), alt((tag("them"), tag("those")))),
@@ -50722,6 +50725,15 @@ fn parse_choose_card_source(input: &str) -> OracleResult<'_, ()> {
 /// CR 702.148a: cleave brackets are removed at build time, so the restriction
 /// is plain text.
 fn parse_choose_card_object(input: &str) -> OracleResult<'_, ChooseCardObject<'_>> {
+    alt((
+        parse_counted_choose_card_object,
+        parse_single_choose_card_object,
+    ))
+    .parse(input)
+}
+
+/// "<article> [descriptor] card from {it | among them | among those}".
+fn parse_single_choose_card_object(input: &str) -> OracleResult<'_, ChooseCardObject<'_>> {
     let (input, _) = opt(nom_primitives::parse_article).parse(input)?;
     let (input, descriptor) = alt((
         value("", peek(parse_choose_card_source)),
@@ -50735,8 +50747,49 @@ fn parse_choose_card_object(input: &str) -> OracleResult<'_, ChooseCardObject<'_
         ChooseCardObject {
             descriptor: descriptor.trim(),
             restriction: restriction.trim(),
+            count: 1,
         },
     ))
+}
+
+/// CR 608.2d: the counted plural "<N> [descriptor] cards from {it | among them
+/// | among those}" ("you choose two cards from it" — Gruesome Discovery), N ≥ 2.
+/// The count is an exact selection size; "up to"/"any number of" are not this
+/// shape and stay unrecognized here.
+fn parse_counted_choose_card_object(input: &str) -> OracleResult<'_, ChooseCardObject<'_>> {
+    let (input, count) =
+        terminated(verify(nom_primitives::parse_number, |n| *n >= 2), tag(" ")).parse(input)?;
+    let (input, descriptor) = alt((
+        value("", peek(parse_choose_card_source)),
+        terminated(take_until(" cards from "), tag(" ")),
+    ))
+    .parse(input)?;
+    let (input, ()) = parse_choose_card_source(input)?;
+    let (input, restriction) = rest(input)?;
+    Ok((
+        input,
+        ChooseCardObject {
+            descriptor: descriptor.trim(),
+            restriction: restriction.trim(),
+            count,
+        },
+    ))
+}
+
+/// CR 608.2d: how many cards a "[you] [may] choose <object> from it" clause
+/// selects from the revealed set — the counted plural's N, otherwise one.
+fn parse_choose_card_count(lower: &str) -> u32 {
+    preceded(
+        alt((
+            tag::<_, _, OracleError<'_>>("you choose "),
+            tag("you may choose "),
+            tag("may choose "),
+            tag("choose "),
+        )),
+        parse_choose_card_object,
+    )
+    .parse(lower)
+    .map_or(1, |(_, object)| object.count)
 }
 
 fn parse_choose_filter_leading_body(input: &str) -> &str {
@@ -50802,6 +50855,7 @@ fn parse_choose_filter(lower: &str, ctx: &mut ParseContext) -> TargetFilter {
         .unwrap_or_else(|_| ChooseCardObject {
             descriptor: parse_choose_filter_leading_body(after_choose),
             restriction: "",
+            count: 1,
         });
     let combined = combine_choose_filter_parts(&object);
 
