@@ -18425,4 +18425,63 @@ fn wand_of_orcus_grants_deathtouch_and_creates_zombies_for_damage() {
 #[test]
 fn wand_of_orcus_ignores_an_unequipped_attacker() {
     assert_eq!(wand_of_orcus(false), (false, false, false, 0));
+// Jumbo Imp — "At the beginning of your end step, roll a six-sided die and
+// remove a number of +1/+1 counters from this creature equal to the result."
+// ---------------------------------------------------------------------------
+
+const JUMBO_IMP_END_STEP: &str = "Flying\nAt the beginning of your end step, roll a six-sided die and remove a number of +1/+1 counters from this creature equal to the result.";
+
+/// Jumbo Imp (base 1/1, para sobreviver sem marcadores) com `counters`
+/// marcadores +1/+1 chega à etapa final de P0.
+/// Devolve (resultado do dado, marcadores depois).
+fn jumbo_imp_end_step(counters: u32) -> (u8, u32) {
+    use engine::types::counter::CounterType;
+    use engine::types::events::GameEvent;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PostCombatMain);
+    let imp = s
+        .add_creature_from_oracle(P0, "Jumbo Imp", 1, 1, JUMBO_IMP_END_STEP)
+        .id();
+    s.with_counter(imp, CounterType::Plus1Plus1, counters);
+    let mut runner = s.build();
+    let mut events = runner.advance_to_phase_collecting_events(Phase::End);
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                events.extend(runner.act(GameAction::PassPriority).expect("passa").events);
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let rolled = events
+        .iter()
+        .find_map(|event| match event {
+            GameEvent::DieRolled {
+                result: Some(r), ..
+            } => Some(*r),
+            _ => None,
+        })
+        .expect("o dado foi rolado");
+    let left = runner.state().objects[&imp]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (rolled, left)
+}
+
+/// CR 706.2: o resultado do dado é quantos marcadores +1/+1 saem.
+#[test]
+fn jumbo_imp_end_step_removes_counters_equal_to_the_roll() {
+    let (rolled, left) = jumbo_imp_end_step(10);
+    assert!((1..=6).contains(&rolled));
+    assert_eq!(left, 10 - u32::from(rolled));
+}
+
+/// Controle: com dois marcadores, um resultado maior tira só os dois.
+#[test]
+fn jumbo_imp_end_step_removes_at_most_what_it_has() {
+    let (rolled, left) = jumbo_imp_end_step(2);
+    assert_eq!(left, 2u32.saturating_sub(u32::from(rolled)));
 }
