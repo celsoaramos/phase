@@ -18361,6 +18361,7 @@ mod tests {
             player_id: PlayerId(0),
             sides: 6,
             result: Some(4),
+            natural: Some(4),
             pre_entry_source: Some(permanent),
         };
         let mut parked = crate::types::game_state::ParkedEntry::occurred(roll);

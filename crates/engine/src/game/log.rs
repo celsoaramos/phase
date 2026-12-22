@@ -3613,6 +3613,7 @@ mod tests {
                 player_id: PlayerId(0),
                 sides: 20,
                 result: Some(17),
+                natural: Some(17),
                 pre_entry_source: None,
             },
             GameEvent::StartingPlayerContest {

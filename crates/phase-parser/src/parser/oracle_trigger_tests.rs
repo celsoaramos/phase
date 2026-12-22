@@ -23251,6 +23251,40 @@ fn trigger_rolled_die_result_at_least_more() {
     assert_eq!(def.die_result, Some(DieResultFilter::AtLeast(4)));
 }
 
+/// CR 706.2: "a natural N" reads the face before modifiers (Critical Hit).
+#[test]
+fn trigger_rolled_die_natural_value() {
+    let def = parse_trigger_line(
+        "When you roll a natural 20, return this card from your graveyard to your hand.",
+        "Critical Hit",
+    );
+    assert_eq!(def.mode, TriggerMode::RolledDieOnce);
+    assert_eq!(def.valid_target, Some(TargetFilter::Controller));
+    assert_eq!(def.die_sides, None);
+    assert_eq!(
+        def.die_result,
+        Some(DieResultFilter::Natural(NaturalDieFace::Value(20)))
+    );
+}
+
+/// CR 706.1a + CR 706.2: "a die's highest natural result" is the die's top
+/// face before modifiers, whatever the die (Netherese Puzzle-Ward). The bare
+/// "a die" arm must not claim its "a die" and leave "'s highest …" behind.
+#[test]
+fn trigger_rolled_die_highest_natural_result() {
+    let def = parse_trigger_line(
+        "Whenever you roll a die's highest natural result, draw a card.",
+        "Netherese Puzzle-Ward",
+    );
+    assert_eq!(def.mode, TriggerMode::RolledDieOnce);
+    assert_eq!(def.valid_target, Some(TargetFilter::Controller));
+    assert_eq!(def.die_sides, None);
+    assert_eq!(
+        def.die_result,
+        Some(DieResultFilter::Natural(NaturalDieFace::Highest))
+    );
+}
+
 #[test]
 fn trigger_rolled_die_no_result_filter_is_none() {
     // Regression: the bare "a die" form classifies as RolledDieOnce with no

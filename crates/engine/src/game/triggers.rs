@@ -28309,6 +28309,7 @@ pub mod tests {
             player_id: PlayerId(0),
             sides: 6,
             result: Some(3),
+            natural: Some(3),
             pre_entry_source,
         };
         let no_entries = std::collections::HashMap::new();
@@ -55660,6 +55661,7 @@ pub mod tests {
                 player_id: PlayerId(0),
                 sides: 6,
                 result: Some(rolled),
+                natural: Some(rolled),
                 pre_entry_source: None,
             }];
             process_triggers(&mut state, &events);
@@ -70700,6 +70702,7 @@ mod entry_continuation_hold_tests {
             player_id: P0,
             sides: 6,
             result: Some(4),
+            natural: Some(4),
             pre_entry_source,
         };
         let roll_a = roll(Some(ObjectId(900)));

@@ -46995,10 +46995,25 @@ pub struct BlockerCountThreshold {
 /// or 2") — a set, which no single Comparator can express; `AtLeast` is the GE
 /// threshold special case ("roll a N or higher"), folded in for ergonomics rather
 /// than reusing `(Comparator, u8)` so the valid design space stays exact.
+///
+/// `Natural` reads the roll's natural result instead (CR 706.2: the face the die
+/// showed before any modifier): "Whenever you roll a natural 20" (Critical Hit),
+/// "Whenever you roll a die's highest natural result" (Netherese Puzzle-Ward).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DieResultFilter {
     Exact(Vec<u8>),
     AtLeast(u8),
+    Natural(NaturalDieFace),
+}
+
+/// CR 706.2: which natural face a `DieResultFilter::Natural` trigger requires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NaturalDieFace {
+    /// A fixed face ("a natural 20").
+    Value(u8),
+    /// The die's highest face — its number of sides ("a die's highest natural
+    /// result"; CR 706.1a numbers an N-sided die from 1 to N).
+    Highest,
 }
 
 /// CR 603.2c: How a damage trigger groups recipient occurrences.
@@ -55895,6 +55910,8 @@ mod tests {
             DieResultFilter::Exact(vec![1]),
             DieResultFilter::Exact(vec![1, 2]),
             DieResultFilter::AtLeast(3),
+            DieResultFilter::Natural(NaturalDieFace::Value(20)),
+            DieResultFilter::Natural(NaturalDieFace::Highest),
         ] {
             let json = serde_json::to_string(&filter).unwrap();
             let deserialized: DieResultFilter = serde_json::from_str(&json).unwrap();
