@@ -82,34 +82,28 @@ fn excess_damage_this_way_reads_the_excess_not_the_total_and_not_zero() {
     );
 }
 
-/// NEGATIVE CONTROL — the bare demonstrative "that excess damage" must stay an
-/// honest red. This is a correctness constraint, not a coverage gap.
+/// CR 120.10 + CR 608.2c: the bare demonstrative "that excess damage" with no
+/// licensing "dealt this way" condition binds to its ANTECEDENT, never to the
+/// resolution-local tally alone.
 ///
-/// Its antecedent is fixed by the sibling clause, and the two readings resolve
-/// from DIFFERENT state:
+/// Its antecedent is fixed by context, and the two readings resolve from
+/// different state:
 ///
 ///   - Contest of Claws — "If excess damage was dealt THIS WAY, … where X is that
-///     excess damage." Same resolution, so `last_effect_excess_amount` is live and
-///     `PreviousEffectAmount { Excess }` would be correct.
+///     excess damage." Same resolution: the def-level licence
+///     (`rebind_context_dependent_where_x`) normalizes it onto
+///     `PreviousEffectAmount { Excess }`.
 ///   - Fall of Cair Andros — "Whenever a creature an opponent controls is dealt
 ///     excess noncombat damage, amass Orcs X, where X is that excess damage." The
-///     antecedent is the TRIGGERING EVENT. The triggered ability resolves as its own
-///     top-level chain and the depth-0 prelude CLEARS `last_effect_excess_amount`,
-///     so `PreviousEffectAmount { Excess }` would read None -> 0 and silently amass
-///     nothing — while rendering as fully supported.
+///     antecedent is the TRIGGERING EVENT; the depth-0 prelude clears
+///     `last_effect_excess_amount`, so `PreviousEffectAmount { Excess }` would read
+///     0. `QuantityRef::AntecedentExcessDamage` reads the resolution's own excess
+///     first and the triggering damage event's otherwise (CR 603.7c).
 ///
-/// A context-free leaf combinator cannot separate them; the disambiguator (the
-/// sibling "dealt this way" condition vs. the trigger condition) lives one layer up.
-/// Binding the bare demonstrative here would have swapped a crude raw-text
-/// fabrication for a better-disguised one.
-///
-/// The def-level licence now EXISTS (`rebind_context_dependent_where_x`), so this
-/// case is no longer "pending" — it is the standing NEGATIVE side of that licence.
-/// This oracle text carries NO condition, so nothing licences a resolution-local
-/// read and CR 107.3c keeps it a gap. If the licence were ever widened to bind the
-/// demonstrative unconditionally, this test is what turns red.
+/// An unlicensed demonstrative must therefore bind to `AntecedentExcessDamage`,
+/// never to the resolution-local `PreviousEffectAmount { Excess }`.
 #[test]
-fn bare_that_excess_damage_stays_an_honest_red_without_a_licensing_condition() {
+fn bare_that_excess_damage_binds_to_its_antecedent_without_a_licensing_condition() {
     let parsed = parse_oracle_text(
         "You gain X life, where X is that excess damage.",
         "~",
@@ -117,18 +111,15 @@ fn bare_that_excess_damage_stays_an_honest_red_without_a_licensing_condition() {
         &["Creature".to_string()],
         &[],
     );
-    let has_unimplemented = parsed
-        .abilities
-        .iter()
-        .any(|def| matches!(&*def.effect, Effect::Unimplemented { .. }));
-
+    let rendered = format!("{:?}", parsed.abilities);
     assert!(
-        has_unimplemented,
-        "the bare \"that excess damage\" demonstrative must remain an honest \
-         Effect::unimplemented gap: in a TRIGGER context (Fall of Cair Andros) the \
-         resolution-local excess channel is already cleared, so binding it would \
-         resolve to 0 while rendering as supported. Parsed: {:?}",
-        parsed.abilities
+        rendered.contains("AntecedentExcessDamage"),
+        "the unlicensed demonstrative names its antecedent's excess: {rendered}"
+    );
+    assert!(
+        !rendered.contains("channel: Excess"),
+        "without a \"dealt this way\" licence it must not read the resolution-local \
+         excess channel alone: {rendered}"
     );
 }
 
@@ -373,19 +364,14 @@ fn contest_of_claws_discovers_for_the_resolution_chain_excess() {
     }
 }
 
-/// GATE — Fall of Cair Andros must stay an HONEST RED (Oracle text verbatim).
-///
-/// Its "that excess damage" reads the TRIGGERING EVENT, and the def carries no
-/// "dealt this way" condition to licence a resolution-local read. The licence
-/// check is the condition, so this face has none and must not bind. Binding it
-/// would silently amass 0 while rendering as fully supported — strictly worse
-/// than the gap node.
-///
-/// This is the negative control that keeps the def-level rebind honest: a fix that
-/// bound the demonstrative unconditionally would turn this red green and pass every
-/// positive witness above.
+/// Fall of Cair Andros (Oracle text verbatim): its "that excess damage" reads the
+/// TRIGGERING EVENT (CR 603.7c), and the def carries no "dealt this way"
+/// condition to licence a resolution-local read. It must bind to
+/// `AntecedentExcessDamage`, never to `PreviousEffectAmount { Excess }`, which the
+/// depth-0 prelude clears (that would amass 0 while rendering as supported). The
+/// runtime witness lives in `mf_cobertura_20261218_cel1.rs`.
 #[test]
-fn fall_of_cair_andros_trigger_excess_stays_an_honest_red() {
+fn fall_of_cair_andros_trigger_excess_reads_the_triggering_event() {
     let parsed = parse_oracle_text(
         "Whenever a creature an opponent controls is dealt excess noncombat damage, amass Orcs X, \
          where X is that excess damage. (Put X +1/+1 counters on an Army you control. It's also an \
@@ -395,26 +381,16 @@ fn fall_of_cair_andros_trigger_excess_stays_an_honest_red() {
         &["Enchantment".to_string()],
         &[],
     );
-
-    // The clause lives in the trigger's execute step, so look there as well as in
-    // the top-level abilities — a gap in either place is the honest red.
-    let has_gap = parsed
-        .abilities
-        .iter()
-        .any(|def| matches!(&*def.effect, Effect::Unimplemented { .. }))
-        || parsed
-            .triggers
-            .iter()
-            .filter_map(|t| t.execute.as_ref())
-            .any(|e| matches!(&*e.effect, Effect::Unimplemented { .. }));
-
+    assert_eq!(parsed.triggers.len(), 1, "{:?}", parsed.triggers);
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
     assert!(
-        has_gap,
-        "Fall of Cair Andros' \"that excess damage\" names the TRIGGERING EVENT's excess, not a \
-         resolution-local tally, and the def carries no \"dealt this way\" condition to licence \
-         one. It must stay an Effect::unimplemented gap — binding it would amass 0 while \
-         rendering as supported. Parsed abilities: {:?} triggers: {:?}",
-        parsed.abilities, parsed.triggers,
+        !matches!(&*execute.effect, Effect::Unimplemented { .. }),
+        "the amass body must parse: {execute:?}"
+    );
+    let rendered = format!("{execute:?}");
+    assert!(
+        rendered.contains("AntecedentExcessDamage") && !rendered.contains("channel: Excess"),
+        "X names the triggering event's excess, not the cleared resolution tally: {rendered}"
     );
 }
 

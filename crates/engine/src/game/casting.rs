@@ -1405,6 +1405,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -17003,6 +17004,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
                 | FilterProp::FoughtThisTurn
+                | FilterProp::ActivatedThisTurn
                 | FilterProp::TurnedFaceUpThisTurn
                 | FilterProp::AttackedOrBlockedThisTurn
                 | FilterProp::CountersPutOnThisTurn { .. }
@@ -39654,6 +39656,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::CrimesCommittedThisTurn
@@ -40065,6 +40068,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }

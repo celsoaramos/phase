@@ -1354,8 +1354,38 @@ fn record_drawn_card(
         nth_in_step,
     });
     if established_first_draw {
+        reveal_first_draw(state, player_id, obj_id, events);
         enqueue_miracle_offer_for_first_draw(state, player_id, obj_id);
     }
+}
+
+/// CR 701.20a + CR 121.1: a functioning "Reveal the first card you draw each
+/// turn" static (`StaticMode::RevealFirstDraw`) its drawing player controls
+/// reveals that player's first card of the turn as it is drawn. A "your turns
+/// only" wording is the static's condition, already applied by
+/// `game_active_statics`.
+fn reveal_first_draw(
+    state: &GameState,
+    player: crate::types::player::PlayerId,
+    object_id: crate::types::identifiers::ObjectId,
+    events: &mut Vec<GameEvent>,
+) {
+    let revealed =
+        crate::game::functioning_abilities::game_active_statics(state).any(|(source, def)| {
+            matches!(def.mode, StaticMode::RevealFirstDraw) && source.controller == player
+        });
+    if !revealed {
+        return;
+    }
+    let Some(name) = state.objects.get(&object_id).map(|obj| obj.name.clone()) else {
+        return;
+    };
+    events.push(GameEvent::CardsRevealed {
+        player,
+        occurrences: state.disclosed_occurrences(&[object_id]),
+        card_ids: vec![object_id],
+        card_names: vec![name],
+    });
 }
 
 /// CR 702.94a + CR 603.11: Continuation-only first-draw hook. The ledger edit

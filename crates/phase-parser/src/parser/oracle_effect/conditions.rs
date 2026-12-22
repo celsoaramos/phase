@@ -47,12 +47,12 @@ use crate::types::ability::{
     damage_replacement_source_slot_filter, effect_references_target_player,
     effect_stack_target_declaration_matching, payer_is_declared_target, AbilityCondition,
     AbilityDefinition, AbilityKind, AbilityUseTally, AdditionalCostOrigin, AttachCardinality,
-    AttachSelection, CastManaObjectScope, CastManaSpentMetric, CastVariantPaid, CoinFlipResult,
-    Comparator, ControllerRef, CostCategory, CountScope, DamageChannel, DieResultCount, DieRollSet,
-    DigSource, Duration, Effect, EffectOutcomeSignal, FilterProp, GuessOutcome, LibraryPosition,
-    ObjectScope, ParsedCondition, PlayerScope, PtStat, PtValueScope, QuantityExpr, QuantityRef,
-    SharedQuality, SpentColor, StaticCondition, TargetChoiceTiming, TargetFilter,
-    TargetSelectionMode, TypeFilter, TypedFilter,
+    AttachSelection, AttackDefenderMatch, CastManaObjectScope, CastManaSpentMetric,
+    CastVariantPaid, CoinFlipResult, Comparator, ControllerRef, CostCategory, CountScope,
+    DamageChannel, DieResultCount, DieRollSet, DigSource, Duration, Effect, EffectOutcomeSignal,
+    FilterProp, GuessOutcome, LibraryPosition, ObjectScope, ParsedCondition, PlayerScope, PtStat,
+    PtValueScope, QuantityExpr, QuantityRef, SharedQuality, SpentColor, StaticCondition,
+    TargetChoiceTiming, TargetFilter, TargetSelectionMode, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::{CounterMatch, CounterType};
@@ -1476,6 +1476,26 @@ pub(super) fn strip_if_you_do_conditional_with_head(
         // attach that attached nothing did not happen (the `WhenYouDo`
         // parent-performed check reads the attach's own outcome).
         if matches!(connector, ThisWayConnector::When) {
+            // CR 603.12 + CR 608.2c: "When this ability resolves for the third
+            // time this turn, <body>" (Gimli, Mournful Avenger) is a reflexive
+            // trigger keyed on this resolution being the Nth one this turn — the
+            // "When you do" marker guarded by the shared resolution tally.
+            if let Ok((after_clause, n)) = parse_nth_resolution_reflexive_head(rest) {
+                let body_lower = strip_reflexive_conditional_body_separator(after_clause);
+                let offset = text.len() - body_lower.len();
+                return (
+                    Some(AbilityCondition::when_you_do_with_guard(
+                        AbilityCondition::AbilityUseCountThisTurn {
+                            tally: AbilityUseTally::Resolved,
+                            comparator: Comparator::EQ,
+                            n,
+                        },
+                    )),
+                    None,
+                    None,
+                    text[offset..].to_string(),
+                );
+            }
             if let Ok((after_clause, ())) = parse_attached_this_way_head(rest) {
                 let body_lower = strip_reflexive_conditional_body_separator(after_clause);
                 let offset = text.len() - body_lower.len();
@@ -1492,6 +1512,15 @@ pub(super) fn strip_if_you_do_conditional_with_head(
         }
     }
     (None, None, None, text.to_string())
+}
+
+/// CR 603.12 + CR 608.2c: "this ability resolves for the <ordinal> time this
+/// turn" — the head after "when ", returning the ordinal.
+fn parse_nth_resolution_reflexive_head(input: &str) -> OracleResult<'_, u32> {
+    let (rest, _) = tag("this ability resolves for the ").parse(input)?;
+    let (rest, n) = parse_ordinal_word(rest)?;
+    let (rest, _) = tag(" time this turn").parse(rest)?;
+    Ok((rest, n))
 }
 
 /// CR 701.3b + CR 603.12: "[one or more|a|an] <attachments> become[s] attached
@@ -3022,7 +3051,46 @@ fn parse_revealed_card_gate_suffix<'a>(
 /// CR 608.2c: Shared body for `"[non]<type> card[...suffix]"` gates after the
 /// `"it's a/an "` or `"if it's a/an "` prefix. Returns the condition and the
 /// unconsumed remainder (effect body for leading-if forms).
+///
+/// CR 608.2c: an affirmative gate may name a DISJUNCTION of whole card
+/// descriptions, each with its own article and property suffix — "if it's a
+/// land card or a creature card with mana value less than or equal to the
+/// number of loyalty counters on ~" (Nissa, Steward of Elements). The suffix
+/// binds only to its own disjunct, so each side is a full gate and the pair
+/// folds into `AbilityCondition::Or`. Without this the first disjunct ended the
+/// gate and the "or a creature card …" tail fell into the effect body as an
+/// unrecognized clause. A negated head ("if it's a nonland card or …") is not
+/// read this way: the printed scope of the "non" over the second disjunct is
+/// ambiguous, so it keeps its single-gate reading.
+#[inline(never)]
 fn parse_its_a_card_type_gate_body<'a>(
+    rest: &'a str,
+    negated: bool,
+    ctx: &mut ParseContext,
+) -> Option<(AbilityCondition, &'a str)> {
+    let (first, after_first) = parse_its_a_card_type_gate_single(rest, negated, ctx)?;
+    if negated {
+        return Some((first, after_first));
+    }
+    let Ok((after_or, _)) =
+        alt((tag::<_, _, OracleError<'_>>(" or a "), tag(" or an "))).parse(after_first)
+    else {
+        return Some((first, after_first));
+    };
+    match parse_its_a_card_type_gate_body(after_or, false, ctx) {
+        Some((second, after_second)) => {
+            let mut conditions = vec![first];
+            match second {
+                AbilityCondition::Or { conditions: nested } => conditions.extend(nested),
+                other => conditions.push(other),
+            }
+            Some((AbilityCondition::Or { conditions }, after_second))
+        }
+        None => Some((first, after_first)),
+    }
+}
+
+fn parse_its_a_card_type_gate_single<'a>(
     rest: &'a str,
     negated: bool,
     ctx: &mut ParseContext,
@@ -10829,6 +10897,15 @@ fn parse_anaphoric_status_predicate(
         // CR 701.60b: suspected designation. CR 110.5: tapped status.
         value(FilterProp::Suspected, tag("suspected")),
         value(FilterProp::Tapped, tag("tapped")),
+        // CR 506.3: "attacking a battle" — the combat status whose attack
+        // target is a battle (Rampaging Geoderm). Any protector qualifies.
+        value(
+            FilterProp::Attacking {
+                scope: AttackDefenderMatch::Battle,
+                defender: None,
+            },
+            tag("attacking a battle"),
+        ),
     ))
     .parse(rest)?;
     Ok((rest, (subject, negated, prop)))
@@ -22272,6 +22349,31 @@ mod tests {
                     })
                 );
             }
+            other => panic!("expected TargetMatchesFilter, got {other:?}"),
+        }
+    }
+
+    /// CR 506.3 + CR 115.1: "it's attacking a battle" (Rampaging Geoderm) binds the
+    /// battle attack status to the chosen target; "a battle" is the attack-target
+    /// axis (`AttackDefenderMatch::Battle`), with no named protector.
+    #[test]
+    fn anaphoric_status_its_attacking_a_battle_targets_chosen_creature() {
+        let cond = try_nom_condition_as_ability_condition(
+            "it's attacking a battle",
+            &mut ParseContext::default(),
+        )
+        .expect("'it's attacking a battle' should parse");
+        match cond {
+            AbilityCondition::TargetMatchesFilter { filter, .. } => assert_eq!(
+                filter,
+                TargetFilter::Typed(TypedFilter {
+                    properties: vec![FilterProp::Attacking {
+                        scope: AttackDefenderMatch::Battle,
+                        defender: None,
+                    }],
+                    ..Default::default()
+                })
+            ),
             other => panic!("expected TargetMatchesFilter, got {other:?}"),
         }
     }

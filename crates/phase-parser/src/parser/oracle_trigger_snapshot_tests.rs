@@ -1539,6 +1539,52 @@ fn hidetsugu_and_kairi_instant_or_sorcery_gate_keeps_both_legs() {
     );
 }
 
+/// CR 608.2c: an affirmative "if it's a … card or a … card" gate names two
+/// whole card descriptions, each with its own property suffix, and folds them
+/// into `Or`. The mana-value suffix binds only to the creature disjunct; the land
+/// disjunct stays unrestricted (the Nissa, Steward of Elements [0] shape).
+#[test]
+fn revealed_card_gate_disjunction_keeps_each_description() {
+    let def = parse_trigger_line(
+        "When this creature enters, look at the top card of your library. If it's a land card or a creature card with mana value 2 or less, you may put that card onto the battlefield.",
+        "Gate Tester",
+    );
+    let execute = def.execute.as_deref().expect("ETB keeps an effect");
+    let put = execute
+        .sub_ability
+        .as_deref()
+        .expect("look chains into the put");
+    assert!(
+        matches!(&*put.effect, Effect::ChangeZone { .. }),
+        "second clause should be the put, got {:?}",
+        put.effect
+    );
+    let Some(AbilityCondition::Or { conditions }) = &put.condition else {
+        panic!("expected an Or gate, got {:?}", put.condition);
+    };
+    assert_eq!(
+        conditions[0],
+        AbilityCondition::RevealedHasCardType {
+            card_types: vec![CoreType::Land],
+            additional_filter: None,
+            subtype_filter: None,
+        }
+    );
+    assert!(
+        matches!(
+            &conditions[1],
+            AbilityCondition::RevealedHasCardType {
+                card_types,
+                additional_filter: Some(FilterProp::Cmc { .. }),
+                subtype_filter: None,
+            } if card_types == &vec![CoreType::Creature]
+        ),
+        "the mana-value suffix belongs to the creature disjunct, got {:?}",
+        conditions[1]
+    );
+    assert_eq!(conditions.len(), 2);
+}
+
 /// CR 603.2 + CR 603.3b (#11338): Firebender Ascension's observer trigger —
 /// full verbatim Oracle ability. Mode/source/valid_card pinned structurally
 /// in `oracle_trigger_tests.rs`; this snapshot pins the whole definition.

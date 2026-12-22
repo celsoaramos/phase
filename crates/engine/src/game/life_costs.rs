@@ -220,7 +220,7 @@ pub(crate) fn pay_life_as_cost_with_prohibition_board(
     // but a nested player-counter or energy settlement the engine cannot record
     // leaves life and counters untouched and is reported through the existing
     // unpayable variant.
-    match try_apply_life_loss_with_prohibition_board(
+    let result = match try_apply_life_loss_with_prohibition_board(
         state,
         player,
         amount,
@@ -245,7 +245,22 @@ pub(crate) fn pay_life_as_cost_with_prohibition_board(
         Err(LifeChangeError::Deferred(ReplacementDeferred::SubstitutionContinuation {
             ..
         })) => PayLifeCostResult::PaidWithDeferredSubstitution { amount },
+    };
+    // CR 119.4 + CR 118.11: the cost is paid even while a replacement of the
+    // life loss is still resolving, so every paid outcome publishes the payment
+    // ("Whenever you pay life, … that many").
+    if matches!(
+        result,
+        PayLifeCostResult::Paid { .. }
+            | PayLifeCostResult::PaidWithDeferredSubstitution { .. }
+            | PayLifeCostResult::DeferredReplacementChoice { .. }
+    ) {
+        events.push(GameEvent::LifePaid {
+            player_id: player,
+            amount,
+        });
     }
+    result
 }
 
 /// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b: Can this player pay `amount`
@@ -525,7 +540,15 @@ mod tests {
             }
         ));
         assert!(state.pending_replacement.is_some());
-        assert!(events.is_empty());
+        // CR 118.11: the cost is paid while the replacement choice is pending,
+        // so the payment itself is published; the life loss waits for the choice.
+        assert_eq!(
+            events,
+            vec![GameEvent::LifePaid {
+                player_id: PlayerId(0),
+                amount: 3,
+            }]
+        );
     }
 
     /// CR 119.4b: Paying 0 life always succeeds, even under CantLoseLife.

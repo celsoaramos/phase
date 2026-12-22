@@ -1715,7 +1715,7 @@ fn condition_filter_groups(condition: &mut DelayedTriggerCondition) -> Vec<Vec<&
     fn trigger_filters(
         trigger: &mut crate::types::ability::TriggerDefinition,
     ) -> Vec<&mut TargetFilter> {
-        [
+        let mut filters: Vec<&mut TargetFilter> = [
             &mut trigger.valid_card,
             &mut trigger.valid_source,
             &mut trigger.valid_target,
@@ -1723,7 +1723,29 @@ fn condition_filter_groups(condition: &mut DelayedTriggerCondition) -> Vec<Vec<&
         ]
         .into_iter()
         .flatten()
-        .collect()
+        .collect();
+        if let Some(condition) = trigger.condition.as_mut() {
+            condition_object_filters(condition, &mut filters);
+        }
+        filters
+    }
+    /// CR 603.7c + CR 608.2k: an object the embedded trigger's condition names
+    /// ("a creature dealt damage by that creature dies" — Touch of Moonglove) is
+    /// bound like the trigger's own object filters.
+    fn condition_object_filters<'a>(
+        condition: &'a mut crate::types::ability::TriggerCondition,
+        out: &mut Vec<&'a mut TargetFilter>,
+    ) {
+        use crate::types::ability::TriggerCondition;
+        match condition {
+            TriggerCondition::DealtDamageThisTurnBySource { source } => out.push(source),
+            TriggerCondition::And { conditions } => {
+                for inner in conditions {
+                    condition_object_filters(inner, out);
+                }
+            }
+            _ => {}
+        }
     }
     match condition {
         DelayedTriggerCondition::WhenDies { filter, .. }

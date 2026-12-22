@@ -11707,14 +11707,7 @@ fn parse_prevent_source_scope(text: &str, lower: &str) -> Option<TargetFilter> {
     // and this shield captures exactly one slot, so only the uncounted phrase
     // ("… damage target creature would deal") is this form. The counted
     // phrase lowers through `lower::try_parse_counted_source_prevent`.
-    if head
-        .to_lowercase()
-        .trim_end()
-        .strip_suffix("damage")
-        .is_none()
-    {
-        return None;
-    }
+    head.to_lowercase().trim_end().strip_suffix("damage")?;
     let (source_filter, rem) = parse_target(source_descriptor);
     // The candidate must consume the entire source descriptor and resolve to a
     // choosable spell on the stack — otherwise this is not the source-scoped
@@ -38106,12 +38099,28 @@ mod tests {
         );
     }
 
-    /// CR 107.3c + CR 120.10: a where-X definition the clause-level count grammar
-    /// declines (the context-dependent demonstrative) is stripped so the keyword
-    /// action parses; binding is deferred to the definition-level pass.
+    /// CR 107.3c + CR 120.10 + CR 608.2c: the demonstrative "that excess damage"
+    /// binds at the clause level to its antecedent's excess.
     #[test]
-    fn parse_empower_jace_defers_a_context_dependent_where_x() {
+    fn parse_empower_jace_binds_that_excess_damage_to_its_antecedent() {
         let text = "Empower Jace X, where X is that excess damage";
+        let lower = text.to_lowercase();
+        assert_eq!(
+            parse_empower_jace(text, &lower),
+            Some(Effect::EmpowerJace {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::AntecedentExcessDamage
+                }
+            })
+        );
+    }
+
+    /// CR 107.3c: a where-X definition the clause-level count grammar declines
+    /// is stripped so the keyword action parses; binding is deferred to the
+    /// definition-level pass.
+    #[test]
+    fn parse_empower_jace_defers_an_unbound_where_x() {
+        let text = "Empower Jace X, where X is the number of glorbs";
         let lower = text.to_lowercase();
         assert_eq!(
             parse_empower_jace(text, &lower),

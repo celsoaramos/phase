@@ -75,10 +75,11 @@ use crate::types::zones::{EtbTapState, Zone};
 // These are private to oracle_effect but accessible here as a descendant module.
 use super::subject;
 use super::{
-    declared_player_controller_ref, each_target_filter_mut, has_typed_target,
-    is_broadcast_population_filter, parse_effect_clause, parse_event_context_ref_with_ctx,
-    parse_for_each_object_copy_parts, refine_damage_target_remainder, replace_player_anaphor,
-    scan_contains_phrase, target_filter_controller_ref, ParsedEffectClause,
+    apply_other_than_that_object_suffix, declared_player_controller_ref, each_target_filter_mut,
+    has_typed_target, is_broadcast_population_filter, parse_effect_clause,
+    parse_event_context_ref_with_ctx, parse_for_each_object_copy_parts,
+    refine_damage_target_remainder, replace_player_anaphor, scan_contains_phrase,
+    target_filter_controller_ref, ParsedEffectClause,
 };
 use crate::types::ability::filter_contains_filter_prop;
 use crate::types::ability::generic_effect_population_filter;
@@ -3945,10 +3946,10 @@ fn fold_rider_into_delayed_return(def: &mut AbilityDefinition) -> bool {
 /// ("...this creature deals damage equal to that card's power to target
 /// player or planeswalker") and Narset of the Ancient Way's -2 ("...Narset
 /// deals damage equal to that card's mana value to target creature or
-/// planeswalker") both parse to `DealDamage { target: ParentTarget, .. }`
-/// under the very same `ZoneChangedThisWay { destination: None, .. }` gate as
-/// Silvan Reveler's `ChangeZone` — confirmed against `parse_effect_chain`'s
-/// output before this pass runs. A blanket `each_target_filter_mut` walk over
+/// planeswalker") sit under the very same `ZoneChangedThisWay { destination:
+/// None, .. }` gate as Silvan Reveler's `ChangeZone`, with a `DealDamage`
+/// recipient of their own (now kept as the declared filter by
+/// `this_way_demonstrative_amount_keeps_declared_recipient`). A blanket `each_target_filter_mut` walk over
 /// `sub.effect` cannot distinguish "the bare moved-object pronoun" from "this
 /// effect's own freshly-chosen target that merely happens to reuse the
 /// `ParentTarget` sentinel", and previously rewrote both, redirecting
@@ -14456,6 +14457,9 @@ pub(super) fn try_parse_damage_with_remainder<'a>(
     }
     let (target, rem) = parse_target_with_ctx(after_to, ctx);
     let (target, rem) = refine_damage_target_remainder(target, rem);
+    // CR 115.1 + CR 109.1: "any target other than that permanent" (Toralf, God
+    // of Fury) excludes the clause's object antecedent from the recipient.
+    let (target, rem) = apply_other_than_that_object_suffix(target, rem, ctx);
     let rem = trim_dangling_target_word(rem);
     Some((
         Effect::DealDamage {
@@ -17630,10 +17634,9 @@ fn apply_where_x_to_filter_prop(
 /// CR 120.10: the BARE demonstrative "that excess damage" — no subject, no
 /// "dealt this way" tail to anchor it.
 ///
-/// The shared quantity grammar deliberately declines this phrase, because out of
-/// context its antecedent is ambiguous and the two readings resolve from DIFFERENT
-/// state (see [`rebind_context_dependent_where_x`]). Only the def-level licence can
-/// bind it, so it is recognised here rather than in the leaf combinators.
+/// Under the def-level licence (see [`rebind_context_dependent_where_x`]) it is
+/// normalized onto the explicit resolution-local phrase; without it, the shared
+/// grammar's `QuantityRef::AntecedentExcessDamage` reading applies.
 fn parse_bare_excess_demonstrative(input: &str) -> OracleResult<'_, ()> {
     all_consuming(value((), (tag("that "), tag("excess damage")))).parse(input)
 }
@@ -17657,8 +17660,10 @@ fn parse_bare_excess_demonstrative(input: &str) -> OracleResult<'_, ()> {
 ///     antecedent is the TRIGGERING EVENT. The triggered ability resolves as its own
 ///     top-level chain and the depth-0 prelude has already CLEARED
 ///     `last_effect_excess_amount`, so the resolution-local read would silently
-///     amass 0 while rendering as supported. It carries no such condition, so it is
-///     not licensed, and CR 107.3c keeps it an honest gap.
+///     amass 0. It carries no such condition, so it is not licensed here; the tail
+///     falls through to the shared grammar, which binds the bare demonstrative to
+///     `QuantityRef::AntecedentExcessDamage` (resolution excess first, else the
+///     triggering damage event's — CR 603.7c).
 ///
 /// The disambiguator therefore lives exactly one layer above the leaf — on the def,
 /// next to the effect — which is why this runs here and not in `oracle_nom`.

@@ -1155,16 +1155,30 @@ pub(crate) fn parse_trigger_lines_at_index_ir(
         // (`constraint_counts_per_definition`) spans both halves of the one
         // printed ability (CR 113.2c + CR 603.2h): "Do this only once each turn"
         // (Glava, Five-Advents Mage) and "This ability triggers only once each
-        // turn" (Bill Potts). The shared-limit marker (`share_split_limit`) would
-        // key both halves' ledgers on the spell half, but the activation half's
-        // runtime is not yet covered by tests, so it stays a strict failure: the
-        // spell half keeps the constraint and is the one live counted definition.
-        // Lifting this is gated on activation-half runtime tests.
-        if results.iter().any(|ir| {
-            lowered_trigger_constraint(&ir.modifiers, &ir.partial_def)
-                .as_ref()
-                .is_some_and(constraint_counts_per_definition)
-        }) {
+        // turn" (Bill Potts). `share_split_limit` keys both halves' ledgers on the
+        // spell half. CR 603.2: a firing spends "triggers only once each turn"
+        // whichever half fired, and the activation half's runtime is pinned by
+        // `bill_potts_triggers_once_each_turn_across_spell_and_ability`. Every
+        // other per-definition limit (CR 603.2h's indicated action among them)
+        // has no activation-half runtime test yet, so it stays a strict failure:
+        // the spell half keeps the constraint and is the one live counted
+        // definition.
+        let constraints: Vec<_> = results
+            .iter()
+            .filter_map(|ir| lowered_trigger_constraint(&ir.modifiers, &ir.partial_def))
+            .filter(constraint_counts_per_definition)
+            .collect();
+        let only_triggering_limits = constraints.iter().all(|constraint| {
+            matches!(
+                constraint,
+                TriggerConstraint::OncePerTurn {
+                    spent_by: TriggerLimitSpend::Triggering
+                }
+            )
+        });
+        if only_triggering_limits {
+            share_split_limit(&mut results);
+        } else {
             let (mode, def) = unknown_trigger_definition(&split.halves[1].condition);
             let activation_half = &mut results[1];
             activation_half.condition = mode;
@@ -3971,6 +3985,11 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // not the spell that caused a SpellCast trigger.
     rebind_source_counter_condition_recipient(&mut def);
 
+    // CR 603.4 + CR 120.10: "if that creature was dealt excess damage this
+    // turn, you get X {E}, where X is that excess damage" — the demonstrative
+    // names the excess the intervening-if counted.
+    rebind_excess_demonstrative_to_condition(&mut def);
+
     // CR 120.3 + CR 608.2c + CR 603.2: "~ deals 2 damage to it. If a Dinosaur is
     // dealt damage this way, …" — the damage recipient is the triggering object,
     // not a chosen target, so the rider's object-target guard must not suppress it.
@@ -4840,6 +4859,58 @@ fn drop_object_target_guard_after_event_source_damage(ability: &mut AbilityDefin
     }
 }
 
+/// The excess-damage history quantity an intervening-if counts ("if that
+/// creature was dealt excess damage this turn"), if any.
+fn condition_excess_damage_quantity(condition: &TriggerCondition) -> Option<QuantityRef> {
+    match condition {
+        TriggerCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        qty @ QuantityRef::DamageDealtThisTurn {
+                            channel: DamageChannel::Excess,
+                            ..
+                        },
+                },
+            ..
+        } => Some(qty.clone()),
+        TriggerCondition::And { conditions } => {
+            conditions.iter().find_map(condition_excess_damage_quantity)
+        }
+        _ => None,
+    }
+}
+
+/// CR 603.4 + CR 120.10 + CR 608.2c: when an intervening-if counts the excess
+/// damage an object was dealt this turn, the instruction's bare demonstrative
+/// "that excess damage" (`AntecedentExcessDamage`) names that same excess — the
+/// nearest antecedent — not only the triggering event's share of it
+/// (Overclocked Electromancer). Only the instruction the condition gates is
+/// rebound.
+fn rebind_excess_demonstrative_to_condition(def: &mut TriggerDefinition) {
+    let Some(excess) = def
+        .condition
+        .as_ref()
+        .and_then(condition_excess_damage_quantity)
+    else {
+        return;
+    };
+    let Some(execute) = def.execute.as_deref_mut() else {
+        return;
+    };
+    let mut rebind = |expr: &mut QuantityExpr| {
+        expr.each_ref_mut(&mut |qty: &mut QuantityRef| {
+            if matches!(qty, QuantityRef::AntecedentExcessDamage) {
+                *qty = excess.clone();
+            }
+        });
+    };
+    match execute.effect.as_mut() {
+        Effect::GainEnergy { amount } => rebind(amount),
+        effect => super::oracle_effect::each_quantity_expr_mut(effect, &mut rebind),
+    }
+}
+
 fn rebind_source_counter_condition_recipient(def: &mut TriggerDefinition) {
     if !def
         .condition
@@ -5506,8 +5577,29 @@ fn lift_dealer_turn_face_up_to_triggering_source(ability: &mut AbilityDefinition
     }
 }
 
+/// CR 603.7c + CR 608.2k: does a delayed trigger's head name a fresh object as
+/// the subject of each firing — "whenever a creature blocks this turn"
+/// (CR 509.3a), "whenever a creature dealt damage by that creature dies this
+/// turn" (CR 700.4, Touch of Moonglove)? Its payload's "its controller" is
+/// then that object's controller, read from the firing event, never the
+/// creating spell's target. A head whose subject is the creating ability's
+/// own referent ("when that creature dies") is not fresh: both readings name
+/// the same object there, and the parent-target binding keeps its LKI.
+pub(crate) fn delayed_head_names_a_fresh_event_subject(trigger: &TriggerDefinition) -> bool {
+    match trigger.mode {
+        TriggerMode::Blocks => true,
+        TriggerMode::ChangesZone => {
+            trigger.origin == Some(Zone::Battlefield)
+                && trigger.destination == Some(Zone::Graveyard)
+                && matches!(trigger.valid_card, Some(TargetFilter::Typed(_)))
+        }
+        _ => false,
+    }
+}
+
 /// CR 509.3a + CR 603.7b + CR 608.2c: In a delayed "whenever a creature
-/// blocks this turn" payload, the possessive "its controller" names the
+/// blocks this turn" payload (or another head
+/// [`delayed_head_names_a_fresh_event_subject`] accepts), the possessive "its controller" names the
 /// creature that caused the firing, not the spell's destroyed target. The
 /// ordinary delayed-body anaphor lowering has no announced parent target for
 /// this spell clause, so it conservatively emits `ParentTargetController`.
@@ -13315,6 +13407,23 @@ fn try_parse_keyword_activation_trigger(lower: &str) -> Option<(TriggerMode, Tri
 fn trigger_condition_excludes_mana_activations(condition: Option<&TriggerCondition>) -> bool {
     match condition {
         Some(TriggerCondition::ActivatedAbilityIsNonMana) => true,
+        // CR 605.1a: a mana ability doesn't require a target, so an activation
+        // that targets something is never a mana ability's.
+        Some(TriggerCondition::TriggeringSpellTargetsFilter { .. }) => true,
+        Some(TriggerCondition::TriggeringSpellMatchesFilter {
+            filter: TargetFilter::Typed(typed),
+        }) if typed.properties.iter().any(|prop| {
+            matches!(
+                prop,
+                FilterProp::TargetsOnly { .. } | FilterProp::Targets { .. }
+            )
+        }) =>
+        {
+            true
+        }
+        Some(TriggerCondition::EventTime { condition }) => {
+            trigger_condition_excludes_mana_activations(Some(condition))
+        }
         Some(TriggerCondition::And { conditions }) => conditions
             .iter()
             .any(|condition| trigger_condition_excludes_mana_activations(Some(condition))),
@@ -13486,9 +13595,51 @@ fn try_parse_ability_activation_trigger(lower: &str) -> Option<(TriggerMode, Tri
                 Some(TriggerCondition::ActivatedAbilityIsNonMana),
                 tag(" that isn't a mana ability"),
             ),
+            map(parse_targets_only_qualifier, Some),
+            map(parse_targets_qualifier, Some),
             value(None, eof),
         ))
         .parse(input)
+    }
+
+    /// CR 115.9c + CR 602.2: "that targets only <filter>" — every target the
+    /// activated ability chose is one object or player matching the filter
+    /// (Bill Potts). The relative clause is the shared spell-side grammar.
+    fn parse_targets_only_qualifier(input: &str) -> OracleResult<'_, TriggerCondition> {
+        tag(" that targets only ").parse(input)?;
+        let (props, consumed) = super::oracle_target::parse_that_clause_suffix(input, None)
+            .filter(|(props, _)| {
+                props
+                    .iter()
+                    .any(|prop| matches!(prop, FilterProp::TargetsOnly { .. }))
+            })
+            .ok_or_else(|| oracle_err(input))?;
+        Ok((
+            &input[consumed..],
+            TriggerCondition::EventTime {
+                condition: Box::new(TriggerCondition::TriggeringSpellMatchesFilter {
+                    filter: TargetFilter::Typed(TypedFilter::default().properties(props)),
+                }),
+            },
+        ))
+    }
+
+    /// CR 115.9b + CR 602.2: "… an ability that targets a/an <type or player>"
+    /// (Ertha Jo, Frontier Mentor). The targets describe the activation — the
+    /// trigger event — so the condition is read at the event only (`EventTime`),
+    /// never rechecked as an intervening "if" (CR 603.4).
+    fn parse_targets_qualifier(input: &str) -> OracleResult<'_, TriggerCondition> {
+        let (rest, _) = (tag(" that targets "), alt((tag("an "), tag("a ")))).parse(input)?;
+        let (filter, consumed) = super::oracle_target::parse_targets_only_type_or_player(rest);
+        if consumed == 0 {
+            return Err(oracle_err(rest));
+        }
+        Ok((
+            &rest[consumed..],
+            TriggerCondition::EventTime {
+                condition: Box::new(TriggerCondition::TriggeringSpellTargetsFilter { filter }),
+            },
+        ))
     }
 
     fn parse_line(
@@ -17079,9 +17230,12 @@ fn parse_passive_dealt_damage(input: &str) -> OracleResult<'_, ()> {
     // Axis 1 — grammatical number.
     let (input, _) = alt((tag("is "), tag("are "))).parse(input)?;
     let (input, _) = tag("dealt ").parse(input)?;
-    // Axis 2 — CR 120.2a/120.2b damage class, plus the CR 120.10 excess
-    // qualifier. Absent on the bare form, which is the corpus majority.
-    let (input, _) = opt(alt((tag("combat "), tag("noncombat "), tag("excess ")))).parse(input)?;
+    // Axis 2 — the CR 120.10 excess qualifier, then axis 3 — the CR
+    // 120.2a/120.2b damage class. Independent axes that compose ("is dealt
+    // excess noncombat damage" — Fall of Cair Andros, Toralf, God of Fury); each
+    // is absent on the bare form, which is the corpus majority.
+    let (input, _) = opt(tag("excess ")).parse(input)?;
+    let (input, _) = opt(alt((tag("combat "), tag("noncombat ")))).parse(input)?;
     let (input, _) = tag("damage").parse(input)?;
     Ok((input, ()))
 }
@@ -23043,16 +23197,35 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
     // the shared damage-history grammar names — CR 303.4b / CR 301.5a "enchanted
     // creature" / "equipped creature" (Vampiric Embrace, Scythe of the Wretched) —
     // is matched through `DealtDamageThisTurnBySource`.
+    //
+    // CR 603.7c + CR 608.2k: inside a delayed trigger, "that creature" names the
+    // object the creating ability chose ("Whenever a creature dealt damage by
+    // that creature dies this turn" — Touch of Moonglove); the delayed trigger's
+    // own "this turn" is its lifetime, so the head ends at "dies". A delayed
+    // head reaches this matcher without its "whenever", hence the optional
+    // keyword.
     if let Ok((rest, _)) = (
-        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        opt(alt((
+            tag::<_, _, OracleError<'_>>("whenever "),
+            tag("when "),
+        ))),
         tag("a creature dealt damage by "),
     )
         .parse(lower)
     {
-        if let Some((after_source, source)) =
-            super::oracle_replacement::parse_damage_history_source(rest)
-        {
-            if tag::<_, _, OracleError<'_>>(" this turn dies")
+        let source = super::oracle_replacement::parse_damage_history_source(rest)
+            .map(|(after, source)| (after, source, " this turn dies"))
+            .or_else(|| {
+                value(
+                    TargetFilter::ParentTarget,
+                    tag::<_, _, OracleError<'_>>("that creature"),
+                )
+                .parse(rest)
+                .ok()
+                .map(|(after, source)| (after, source, " dies"))
+            });
+        if let Some((after_source, source, ending)) = source {
+            if tag::<_, _, OracleError<'_>>(ending)
                 .parse(after_source)
                 .is_ok()
             {
@@ -25088,6 +25261,31 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         def.mode = TriggerMode::TakesInitiative;
         def.valid_target = valid_target;
         return Some((TriggerMode::TakesInitiative, def));
+    }
+
+    // CR 702.174c: "Whenever you give a gift" / "Whenever a player gives a gift"
+    // — fires as a gift-promised instant or sorcery that player controls resolves
+    // or as the gift triggered ability of a permanent they control resolves.
+    if let Some((valid_target, after)) = parse_give_gift_trigger(lower) {
+        if !after.trim().is_empty() {
+            return None;
+        }
+        let mut def = make_base();
+        def.mode = TriggerMode::GiveGift;
+        def.valid_target = valid_target;
+        return Some((TriggerMode::GiveGift, def));
+    }
+
+    // CR 119.4: "Whenever you pay life" / "Whenever a player pays life" /
+    // "Whenever an opponent pays life" — fires each time that player pays life.
+    if let Ok((after, valid_target)) = parse_pay_life_trigger(lower) {
+        if !after.trim().is_empty() {
+            return None;
+        }
+        let mut def = make_base();
+        def.mode = TriggerMode::PayLife;
+        def.valid_target = Some(valid_target);
+        return Some((TriggerMode::PayLife, def));
     }
 
     // CR 309.4c + CR 701.49: "Whenever you venture into the dungeon" — fires each
@@ -27636,6 +27834,104 @@ fn try_parse_nth_draw_any_player(lower: &str) -> Option<(TriggerMode, TriggerDef
     def.constraint = Some(TriggerConstraint::NthDrawThisTurn { n, comparator });
     def.condition = timing_condition(timing);
     Some((TriggerMode::Drawn, def))
+}
+
+/// CR 701.20a + CR 121.1: "Reveal the first card you draw each turn" /
+/// "… on each of your turns" — the lead sentence of the reveal-first-draw
+/// class (Keranos, God of Storms; Primitive Etchings; Rowen). Returns the turn
+/// restriction: `None` for every turn, `Some(Controller)` for your turns only.
+/// Only the mandatory wording is claimed — "You may reveal …" (God-Eternal
+/// Kefnet, Inquisitor Eisenhorn) is an optional reveal the engine does not offer.
+fn parse_reveal_first_draw_lead(i: &str) -> OracleResult<'_, Option<PlayerFilter>> {
+    delimited(
+        tag("reveal the first card you draw "),
+        alt((
+            value(None, tag("each turn")),
+            value(Some(PlayerFilter::Controller), tag("on each of your turns")),
+        )),
+        pair(opt(tag(".")), eof),
+    )
+    .parse(i)
+}
+
+/// "whenever you reveal a/an <type phrase> card this way, " — returns the type
+/// phrase text (e.g. "land card", "basic land card").
+fn parse_reveal_this_way_condition(i: &str) -> OracleResult<'_, &str> {
+    delimited(
+        pair(tag("whenever you reveal "), alt((tag("an "), tag("a ")))),
+        take_until(" this way, "),
+        tag(" this way, "),
+    )
+    .parse(i)
+}
+
+/// CR 701.20a + CR 121.1 + CR 603.2: A reveal-first-draw line — "Reveal the
+/// first card you draw each turn. Whenever you reveal a <type> card this way,
+/// <effect>." — is one static (`StaticMode::RevealFirstDraw`) plus one
+/// triggered ability per "Whenever you reveal …" sentence. Each trigger fires on
+/// the controller's first draw of the turn (the draw that is revealed) when the
+/// drawn card matches the sentence's type phrase; "on each of your turns" adds
+/// the matching turn gate to the static and to every trigger.
+///
+/// Returns `None` unless every sentence of the line is claimed, so a partially
+/// understood line keeps its honest gap.
+pub(crate) fn parse_reveal_first_draw_line(
+    text: &str,
+    card_name: &str,
+    base_trigger_index: Option<PrintedTriggerIndex>,
+    ctx: &mut ParseContext,
+) -> Option<(crate::types::ability::StaticDefinition, Vec<TriggerIr>)> {
+    let sentences = split_sentence_units(text);
+    let (lead, rest) = sentences.split_first()?;
+    let (_, turn) = parse_reveal_first_draw_lead(&lead.to_lowercase()).ok()?;
+    if rest.is_empty() {
+        return None;
+    }
+    let mut triggers = Vec::with_capacity(rest.len());
+    for (offset, sentence) in rest.iter().enumerate() {
+        let lower = sentence.to_lowercase();
+        let (_, type_text) = parse_reveal_this_way_condition(&lower).ok()?;
+        let (filter, remainder) = parse_type_phrase_folding(type_text);
+        if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+            return None;
+        }
+        let mut parsed = parse_trigger_lines_at_index_ir(
+            sentence,
+            card_name,
+            base_trigger_index.map(|b| b.offset(offset)),
+            ctx,
+        );
+        let [mut ir] = <[TriggerIr; 1]>::try_from(std::mem::take(&mut parsed)).ok()?;
+        if !matches!(ir.condition, TriggerMode::Unknown(_)) || ir.body.is_none() {
+            return None;
+        }
+        // CR 121.1 + CR 603.2: the revealed card is the controller's first draw
+        // of the turn; the trigger matches that draw and the drawn card's type.
+        ir.condition = TriggerMode::Drawn;
+        ir.partial_def.mode = TriggerMode::Drawn;
+        ir.partial_def.valid_target = Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ));
+        ir.partial_def.valid_card = Some(filter);
+        ir.partial_def.constraint = Some(TriggerConstraint::NthDrawThisTurn {
+            n: 1,
+            comparator: Comparator::EQ,
+        });
+        ir.partial_def.condition = turn
+            .clone()
+            .map(|player| TriggerCondition::DuringPlayersTurn { player });
+        triggers.push(ir);
+    }
+    let mut reveal = crate::types::ability::StaticDefinition::new(
+        crate::types::statics::StaticMode::RevealFirstDraw,
+    );
+    reveal.description = Some(text.trim().to_string());
+    if turn.is_some() {
+        // CR 121.1: "on each of your turns" — the reveal applies only while it
+        // is the controller's turn.
+        reveal = reveal.condition(StaticCondition::DuringYourTurn);
+    }
+    Some((reveal, triggers))
 }
 
 /// Parse counter-placement triggers from Oracle text.
@@ -30387,6 +30683,48 @@ fn parse_takes_initiative_trigger(lower: &str) -> Option<(Option<TargetFilter>, 
     .parse(after_prefix)
     .ok()?;
     Some((valid_target, after_initiative))
+}
+
+/// CR 702.174c: Parse "when/whenever you give a gift" and "… a player gives a
+/// gift". The subject scopes whose gift fires the trigger.
+fn parse_give_gift_trigger(lower: &str) -> Option<(Option<TargetFilter>, &str)> {
+    let (after_prefix, _) = alt((
+        tag::<_, _, OracleError<'_>>("whenever "),
+        tag::<_, _, OracleError<'_>>("when "),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (after_subject, valid_target) = alt((
+        value(
+            Some(TargetFilter::Controller),
+            tag::<_, _, OracleError<'_>>("you give "),
+        ),
+        value(
+            Some(TargetFilter::Player),
+            tag::<_, _, OracleError<'_>>("a player gives "),
+        ),
+    ))
+    .parse(after_prefix)
+    .ok()?;
+    let (after_gift, _) = tag::<_, _, OracleError<'_>>("a gift")
+        .parse(after_subject)
+        .ok()?;
+    Some((valid_target, after_gift))
+}
+
+/// CR 119.4: Parse "when/whenever <player> pay(s) life", returning the paying
+/// player's scope.
+fn parse_pay_life_trigger(lower: &str) -> OracleResult<'_, TargetFilter> {
+    delimited(
+        alt((tag("whenever "), tag("when "))),
+        alt((
+            value(TargetFilter::Controller, tag("you pay ")),
+            value(TargetFilter::Player, tag("a player pays ")),
+            value(TargetFilter::Opponent, tag("an opponent pays ")),
+        )),
+        tag("life"),
+    )
+    .parse(lower)
 }
 
 /// CR 309.4c + CR 701.49: Parse "when/whenever you venture into the dungeon"

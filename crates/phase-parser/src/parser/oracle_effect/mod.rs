@@ -1910,6 +1910,62 @@ fn admitted_population_producer(clauses: &[ClauseIr]) -> Option<AdmittedPopulati
     None
 }
 
+/// CR 115.1a + CR 601.2c + CR 707.2: "For each of those <noun>, create a token
+/// that's a copy of that <noun>" directly after a "Choose <N> target <noun>"
+/// head (Hate Mirage). The chosen targets are the population, and the
+/// `CopyTokenOf` resolver already creates one copy of each chosen target of its
+/// `ParentTarget` source (the same reading as Twinflame's "for each of them"),
+/// so the prefix is a rhetorical distributor: it is peeled and the body kept.
+/// Only a copy body is claimed. Any other body over chosen targets ("its
+/// controller may pay {1} or {2}" — Winter's Chill) needs a per-target
+/// iteration the resolver does not perform and keeps its prior parse, as does
+/// a noun the target filter does not restate.
+#[inline(never)]
+fn strip_for_each_chosen_target_copy_prefix(
+    text: &str,
+    clauses: &[ClauseIr],
+    ctx: &ParseContext,
+) -> Option<String> {
+    let (anaphor, body) = lower::strip_for_each_population_prefix(text)?;
+    let head = clauses.last()?;
+    if !matches!(head.disposition, ClauseDisposition::Emit { .. })
+        || (head.multi_target.is_none() && head.parsed.multi_target.is_none())
+    {
+        return None;
+    }
+    let Effect::TargetOnly {
+        target: TargetFilter::Typed(typed),
+    } = &head.parsed.effect
+    else {
+        return None;
+    };
+    let restated = match &anaphor {
+        nom_quantity::PopulationAnaphor::Pronoun => true,
+        nom_quantity::PopulationAnaphor::Restated(TypeFilter::Subtype(subtype)) => {
+            typed.get_subtype() == Some(subtype.as_str())
+        }
+        // non-dispatch: membership in the typed filter's Vec<TypeFilter>
+        nom_quantity::PopulationAnaphor::Restated(type_filter) => {
+            typed.type_filters.contains(type_filter)
+        }
+        nom_quantity::PopulationAnaphor::Tokens => false,
+    };
+    if !restated {
+        return None;
+    }
+    let body_lower = body.to_lowercase();
+    let mut body_ctx = ctx.clone_throwaway();
+    matches!(
+        token::try_parse_token(&body_lower, &body, &mut body_ctx),
+        Some(Effect::CopyTokenOf {
+            target: TargetFilter::ParentTarget | TargetFilter::TriggeringSource,
+            source_filter: None,
+            ..
+        })
+    )
+    .then_some(body)
+}
+
 /// Classify one emitted clause for [`admitted_population_producer`].
 /// `patches` are the later continuations that patch this clause's definition
 /// (latest first); `intrinsic` is the clause's own self-patch. Fail-closed.
@@ -4445,7 +4501,7 @@ fn try_parse_whenever_this_turn_from<'a>(
         inner
     };
 
-    if trigger_def.mode == TriggerMode::Blocks {
+    if super::oracle_trigger::delayed_head_names_a_fresh_event_subject(&trigger_def) {
         super::oracle_trigger::rebind_delayed_block_controller(&mut inner);
     }
 
@@ -5602,6 +5658,7 @@ pub(crate) fn try_parse_temporal_delayed_trigger_ability(
             try_parse_when_next_event(tp)
                 .or_else(|| try_parse_copy_next_spell_when_cast(tp))
                 .or_else(|| try_parse_at_next_phase_delayed_trigger(text, kind, antecedents))
+                .or_else(|| try_parse_announced_target_delayed_trigger(tp, antecedents))
                 .map(|clause| (clause, None))
         })?;
     let root_transforms = description
@@ -5616,6 +5673,21 @@ pub(crate) fn try_parse_temporal_delayed_trigger_ability(
         root_transforms,
         modal: None,
     })
+}
+
+/// CR 115.1a + CR 603.7a: an instant or sorcery paragraph "When target <X>
+/// <event> this turn, …" (Graceful Reprieve) is the spell's own instruction, not a
+/// printed trigger of the card: the spell targets <X> as it is cast and creates the
+/// delayed trigger as it resolves. Claimed only when the subject is an announced
+/// target, so every other trigger-shaped paragraph keeps its route.
+fn try_parse_announced_target_delayed_trigger(
+    tp: TextPair,
+    antecedents: &ParseContext,
+) -> Option<ParsedEffectClause> {
+    let mut ctx = antecedents.clone_player_antecedents();
+    parse_announced_delayed_subject(tp, &ctx)?;
+    try_parse_inline_delayed_trigger(tp, &mut ctx)
+        .filter(|clause| matches!(clause.effect, Effect::TargetOnly { .. }))
 }
 
 /// CR 603.7a: Pact-cycle instants ("At the beginning of your next upkeep, pay
@@ -7880,7 +7952,62 @@ fn parse_declared_creature_death_this_turn<'a>(
 
 /// CR 603.7c: Parse inline delayed triggers like "when that creature dies, draw a card".
 /// Returns a `CreateDelayedTrigger` wrapping the parsed inner effect.
+///
+/// CR 115.1a + CR 601.2c + CR 602.2b: a condition whose subject is "target <X>"
+/// ("When target creature dies this turn, …", Graceful Reprieve; Adarkar
+/// Valkyrie's activated form) names a target the spell or ability announces as it
+/// is cast or activated, not one the delayed trigger chooses. The clause becomes
+/// `TargetOnly` on that target, and the delayed trigger, whose subject already
+/// reads the announced target as `ParentTarget`, rides as its sub-ability
+/// (CR 603.7a: created on resolution, CR 603.7c: it still follows that object).
 fn try_parse_inline_delayed_trigger(
+    tp: TextPair,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let announced = parse_announced_delayed_subject(tp, ctx);
+    let mut clause = try_parse_inline_delayed_trigger_body(tp, ctx)?;
+    let Some(target) = announced else {
+        return Some(clause);
+    };
+    let reads_announced_target = matches!(
+        &clause.effect,
+        Effect::CreateDelayedTrigger { condition, .. }
+            if matches!(
+                condition,
+                DelayedTriggerCondition::WhenDies { filter: TargetFilter::ParentTarget, .. }
+                    | DelayedTriggerCondition::WhenLeavesPlayFiltered {
+                        filter: TargetFilter::ParentTarget,
+                        ..
+                    }
+                    | DelayedTriggerCondition::WhenEntersBattlefield {
+                        filter: TargetFilter::ParentTarget,
+                        ..
+                    }
+            )
+    );
+    if !reads_announced_target {
+        return Some(clause);
+    }
+    let delayed = std::mem::replace(&mut clause.effect, Effect::TargetOnly { target });
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        delayed,
+    )));
+    Some(clause)
+}
+
+/// The announced target a "when target <X> <event>, …" condition names: the
+/// target phrase after "when ", read by the shared target grammar.
+#[inline(never)]
+fn parse_announced_delayed_subject(tp: TextPair, ctx: &ParseContext) -> Option<TargetFilter> {
+    let ((), subject) = nom_on_lower(tp.original, tp.lower, |input| {
+        value((), pair(tag("when "), peek(tag("target ")))).parse(input)
+    })?;
+    let (filter, _) = parse_target_with_ctx(subject, &mut ctx.clone_throwaway());
+    (!matches!(filter, TargetFilter::Any)).then_some(filter)
+}
+
+fn try_parse_inline_delayed_trigger_body(
     tp: TextPair,
     ctx: &mut ParseContext,
 ) -> Option<ParsedEffectClause> {
@@ -20540,6 +20667,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::TrackedSetSize
         | QuantityRef::FilteredTrackedSetSize { .. } => true,
         QuantityRef::PropertyAggregate(aggregate) => source_reads_chain_set(aggregate.source()),
@@ -26289,6 +26417,22 @@ fn try_parse_gain_energy(
     if rest.is_empty() || rest == "." {
         return Some(clause);
     }
+    // CR 107.3c: "get X {E}, where X is <quantity>" — the trailing definition
+    // belongs to the chain, which binds X at lowering from the clause text
+    // (`apply_where_x_ability_expression`), as for "gain X life, where X is …".
+    if matches!(
+        &clause.effect,
+        Effect::GainEnergy {
+            amount: QuantityExpr::Ref {
+                qty: QuantityRef::Variable { .. }
+            }
+        }
+    ) && tag::<_, _, OracleError<'_>>(", where x is ")
+        .parse(rest)
+        .is_ok()
+    {
+        return Some(clause);
+    }
     if let Some(continuation) = parse_energy_gain_continuation(rest) {
         let lowered = {
             let ir = parse_effect_chain_ir_with_damage_context(
@@ -31021,6 +31165,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::Speed { .. }
             | QuantityRef::EventContextAmount
+            | QuantityRef::AntecedentExcessDamage
             | QuantityRef::EventContextPlayerCount { .. }
             | QuantityRef::AttachmentsOnLeavingObject { .. }
             | QuantityRef::EventContextSourceCostX
@@ -34481,7 +34626,10 @@ fn explicit_any_target_clause(effect: &Effect, lower: &str) -> bool {
 /// earlier object, so object-target rewrites must preserve their operand.
 /// A new explicit target stays independent when an earlier target already
 /// exists (Pyretic Rebirth); without one, it is promoted to the enclosing
-/// ability's announced target (Cragganwick Cremator).
+/// ability's announced target, except under a "this way" zone-change gate,
+/// where the clause keeps its own declared target
+/// (`this_way_demonstrative_amount_keeps_declared_recipient`, Cragganwick
+/// Cremator).
 fn self_damage_subject_has_independent_recipient(
     effect: &Effect,
     lower: &str,
@@ -35977,6 +36125,61 @@ fn bind_self_ref_damage_subject(effect: &mut Effect) -> bool {
         return false;
     }
     bind_anaphoric_damage_subject_keep_recipient(effect)
+}
+
+/// CR 608.2c + CR 601.2c + CR 603.12: in a clause gated by a "this way" zone
+/// change ("If/When you discard a nonland card this way, ~ deals damage equal to
+/// that card's mana value to target creature or planeswalker" — Narset of the
+/// Ancient Way, Fiery Encore, Cragganwick Cremator), the demonstrative names the
+/// card the earlier instruction moved and is read only by the damage AMOUNT. The
+/// recipient is a fresh target the clause itself declares, never that moved card,
+/// so the clause keeps its declared target instead of being rebound to the parent
+/// target (which, with no earlier target in the chain, leaves nothing to choose).
+/// Returns whether the clause keeps its recipient, so the caller skips the
+/// parent-target rewrite.
+fn this_way_demonstrative_amount_keeps_declared_recipient(
+    condition: Option<&AbilityCondition>,
+    effect: &Effect,
+    lower: &str,
+) -> bool {
+    if condition
+        .and_then(AbilityCondition::zone_changed_this_way_head)
+        .is_none()
+    {
+        return false;
+    }
+    let Effect::DealDamage {
+        amount,
+        target,
+        damage_source: None,
+        ..
+    } = effect
+    else {
+        return false;
+    };
+    if matches!(
+        target,
+        TargetFilter::ParentTarget
+            | TargetFilter::ParentTargetController
+            | TargetFilter::ParentTargetOwner
+            | TargetFilter::SelfRef
+    ) {
+        return false;
+    }
+    let amount_reads_demonstrative = amount.any_ref(&mut |qty| {
+        matches!(
+            crate::types::ability::quantity_ref_object_scope_read(qty),
+            crate::types::ability::ObjectScopeRead::ObjectInformation(ObjectScope::Demonstrative)
+        )
+    });
+    if !amount_reads_demonstrative {
+        return false;
+    }
+    let Some(Some(recipient)) = self_named_damage_recipient_segment(lower) else {
+        return false;
+    };
+    !has_anaphoric_reference(recipient)
+        && nom_target::parse_declared_target_prefix(recipient).is_ok()
 }
 
 /// CR 603.12 + CR 120.1 + CR 608.2c: "When a creature is put onto the
@@ -48757,6 +48960,92 @@ fn attach_repeat_process_keywords(
     }
 }
 
+/// CR 608.2c: "[then] repeat this process for <list>" (Firemind's Foresight,
+/// Invoke Despair) re-follows the whole process written so far once per listed
+/// substitution, in the printed order, with the substitution applied to the
+/// process's first instruction — the one that selects what the process acts on.
+/// The repetitions are the same instructions (Invoke Despair: "When you repeat
+/// the process, you don't choose a new player"), so a process that announces a
+/// target declines rather than announcing it again. A chain that already repeats
+/// a process, or whose first instruction has no selection the substitution can
+/// rewrite, declines too, leaving the generic directive's gap.
+#[inline(never)]
+fn try_push_repeat_process_for_substitutions(builder: &mut ClauseIrBuilder, text: &str) -> bool {
+    if builder.is_empty() || builder.repeats_a_process() {
+        return false;
+    }
+    let Some(substitutions) = sequence::try_parse_repeat_process_for_substitutions(text) else {
+        return false;
+    };
+    let process = builder.clauses().to_vec();
+    if process
+        .iter()
+        .any(|clause| extract_target_filter_from_effect(&clause.parsed.effect).is_some())
+    {
+        return false;
+    }
+    let mut repetitions = Vec::with_capacity(substitutions.len());
+    for substitution in substitutions {
+        let mut repetition = process.clone();
+        let Some(head) = repetition.first_mut() else {
+            return false;
+        };
+        if !substitute_into_process_head(&mut head.parsed.effect, substitution) {
+            return false;
+        }
+        repetitions.push(repetition);
+    }
+    for clause in repetitions.into_iter().flatten() {
+        builder.absorb_clause(clause);
+    }
+    true
+}
+
+/// CR 608.2c: rewrite the selection of a repeated process's first instruction
+/// for one repetition. A card-type substitution replaces the selection's card
+/// types; a mana-value substitution replaces its fixed "mana value N". Returns
+/// whether the selection carried what the substitution replaces.
+fn substitute_into_process_head(
+    effect: &mut Effect,
+    substitution: sequence::ProcessSubstitution,
+) -> bool {
+    let mut substituted = false;
+    let mut rewrite = |filter: &mut TargetFilter| {
+        substituted |= match substitution {
+            sequence::ProcessSubstitution::CardType(core) => {
+                replace_type_filters(filter, &[conditions::core_type_to_type_filter(core)])
+            }
+            sequence::ProcessSubstitution::ManaValue(value) => {
+                replace_fixed_mana_value(filter, value)
+            }
+        };
+    };
+    match effect {
+        Effect::SearchLibrary { filter, .. } => rewrite(filter),
+        other => each_target_filter_mut(other, &mut rewrite),
+    }
+    substituted
+}
+
+/// CR 202.3: replace a selection's fixed "mana value N" with `value`.
+fn replace_fixed_mana_value(filter: &mut TargetFilter, value: u32) -> bool {
+    let TargetFilter::Typed(typed) = filter else {
+        return false;
+    };
+    let mut replaced = false;
+    for prop in &mut typed.properties {
+        if let FilterProp::Cmc {
+            comparator: Comparator::EQ,
+            value: QuantityExpr::Fixed { value: fixed },
+        } = prop
+        {
+            *fixed = value as i32;
+            replaced = true;
+        }
+    }
+    replaced
+}
+
 /// The chain shape every clone pushed by [`attach_repeat_process_keywords`]
 /// carries: a verbatim copy of the template that is its own sequential
 /// instruction with no sub-chain of its own.
@@ -50171,6 +50460,94 @@ fn validate_and_capitalize_labels(labels: &[&str]) -> Option<Vec<String>> {
         }
     }
     Some(labels.iter().map(|l| capitalize(l)).collect())
+}
+
+/// CR 115.1 + CR 109.1 + CR 608.2k: consume an object-anaphoric distinctness
+/// rider ("other than that creature / permanent / token / card") left after a
+/// target or recipient phrase, excluding the clause's object antecedent
+/// (`resolve_it_pronoun`) from the phrase's objects — "put a +1/+1 counter on
+/// target creature you control other than that creature", "Toralf deals damage
+/// equal to the excess to any target other than that permanent".
+///
+/// The exclusion attaches to every object leg: a `Typed` phrase gains
+/// `FilterProp::DistinctFrom`; "any target" is spelled out as a player or a
+/// creature, planeswalker, or battle (CR 115.4) whose permanent leg gains it; an
+/// `Or` gains it on each typed leg, and its player legs are untouched (a player
+/// is never "that permanent"). Any other shape declines, leaving the target and
+/// the rider unconsumed, so the caller's remainder handling still sees the text.
+pub(super) fn apply_other_than_that_object_suffix<'a>(
+    target: TargetFilter,
+    remainder: &'a str,
+    ctx: &ParseContext,
+) -> (TargetFilter, &'a str) {
+    let lower = remainder.to_lowercase();
+    let Ok((remaining, ())) = parse_other_than_that_object_suffix(&lower) else {
+        return (target, remainder);
+    };
+    let reference = resolve_it_pronoun(ctx);
+    match exclude_object_antecedent(&target, &reference) {
+        Some(excluded) => (excluded, &remainder[lower.len() - remaining.len()..]),
+        None => (target, remainder),
+    }
+}
+
+fn parse_other_than_that_object_suffix(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        terminated(
+            preceded(
+                space1,
+                preceded(
+                    tag("other than that "),
+                    alt((tag("creature"), tag("permanent"), tag("token"), tag("card"))),
+                ),
+            ),
+            peek(alt((eof, tag(" "), tag(","), tag(".")))),
+        ),
+    )
+    .parse(input)
+}
+
+/// The object legs of `target` with `reference` excluded, or `None` when the
+/// phrase has no object leg the exclusion can attach to.
+fn exclude_object_antecedent(
+    target: &TargetFilter,
+    reference: &TargetFilter,
+) -> Option<TargetFilter> {
+    let distinct = || FilterProp::DistinctFrom {
+        reference: Box::new(reference.clone()),
+    };
+    match target {
+        TargetFilter::Typed(typed) => {
+            let mut typed = typed.clone();
+            typed.properties.push(distinct());
+            Some(TargetFilter::Typed(typed))
+        }
+        // CR 115.4: "any target" is a player, or a creature, planeswalker, or battle.
+        TargetFilter::Any => Some(TargetFilter::Or {
+            filters: vec![
+                TargetFilter::Player,
+                TargetFilter::Typed(
+                    TypedFilter::any_target_permanent().properties(vec![distinct()]),
+                ),
+            ],
+        }),
+        TargetFilter::Or { filters } => {
+            let mut excluded_any = false;
+            let legs = filters
+                .iter()
+                .map(|leg| match leg {
+                    TargetFilter::Player | TargetFilter::PlayerMatching { .. } => Some(leg.clone()),
+                    other => {
+                        excluded_any = true;
+                        exclude_object_antecedent(other, reference)
+                    }
+                })
+                .collect::<Option<Vec<_>>>()?;
+            excluded_any.then_some(TargetFilter::Or { filters: legs })
+        }
+        _ => None,
+    }
 }
 
 /// Refine a damage target based on remainder text left after `parse_target`.
@@ -60622,6 +60999,14 @@ fn parse_effect_chain_ir_body(
             }
         }
 
+        // CR 608.2c: "Repeat this process for <card types | mana values>." —
+        // Firemind's Foresight, Invoke Despair. Re-emits the process once per
+        // listed substitution; must precede the generic "repeat this process"
+        // directive, which would otherwise swallow the list.
+        if try_push_repeat_process_for_substitutions(&mut builder, normalized_text) {
+            continue;
+        }
+
         // CR 702.62a + CR 702.62b + CR 611.2a + CR 608.2c: "Cards exiled this
         // way gain <kw>." — the plural / set-referencing sibling of the singular
         // "If it doesn't have suspend, it gains suspend" keyword grant (Jhoira of
@@ -62415,6 +62800,10 @@ fn parse_effect_chain_ir_body(
             // copy clause reaches `CopyTokenOf` instead of an `Unimplemented` "for"
             // fallback (#5966).
             (None, stripped, None, None, None)
+        } else if let Some(body) =
+            strip_for_each_chosen_target_copy_prefix(&text, builder.clauses(), ctx)
+        {
+            (None, body, None, None, None)
         } else if let Some((producer, body)) = lower::strip_for_each_population_prefix(&text)
             // CR 608.2c: each iteration binds ONE member; a plural object
             // anaphor in the body names a set, not that member, so the clause is
@@ -64864,6 +65253,11 @@ fn parse_effect_chain_ir_body(
                 condition.as_ref(),
                 &text_lower,
                 &mut clause.effect,
+            )
+            && !this_way_demonstrative_amount_keeps_declared_recipient(
+                condition.as_ref(),
+                &clause.effect,
+                &text_lower,
             )
             && !bind_demonstrative_subject_damage_to_fresh_target(
                 &mut clause.effect,

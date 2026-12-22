@@ -24,13 +24,14 @@ use crate::types::ability::{
     filter_contains, filter_grammar_any, filter_prop_grammar_any, player_filter_grammar_any,
     quantity_expr_grammar_any, quantity_ref_grammar_any, rewrite_filter_prop, rewrite_filter_props,
     rewrite_player_filter_props, rewrite_quantity_expr_filter_props, AbilityCondition,
-    AttachmentKind, AttachmentReferent, AttackerBlockStatus, BlockPairDirection, CardTypeSetSource,
-    CastManaSpentMetric, ChoiceValue, ChosenAttribute, CombatRelation, CombatRelationSubject,
-    ContinuousModification, ControllerRef, CountScope, CrewRelation, FilterGrammarNode, FilterProp,
-    Parity, ParitySource, PlayerFilter, PtStat, PtValueScope, QuantityExpr, QuantityRef,
-    ReplacementDefinition, ResolvedAbility, SharedQuality, SharedQualityRelation, TargetFilter,
-    TargetRef, ThisTurnCardAction, TypeFilter, TypedFilter,
+    AttachmentKind, AttachmentReferent, AttackDefenderMatch, AttackerBlockStatus,
+    BlockPairDirection, CardTypeSetSource, CastManaSpentMetric, ChoiceValue, ChosenAttribute,
+    CombatRelation, CombatRelationSubject, ContinuousModification, ControllerRef, CountScope,
+    CrewRelation, FilterGrammarNode, FilterProp, Parity, ParitySource, PlayerFilter, PtStat,
+    PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition, ResolvedAbility, SharedQuality,
+    SharedQualityRelation, TargetFilter, TargetRef, ThisTurnCardAction, TypeFilter, TypedFilter,
 };
+use crate::types::attack_target::AttackTarget;
 use crate::types::card::CardFace;
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::CounterMatch;
@@ -402,6 +403,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -1080,6 +1082,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::HasSingleTarget
@@ -1354,6 +1357,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -3451,6 +3455,7 @@ fn filter_prop_contains_input(
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
@@ -3867,6 +3872,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::Speed { .. }
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::EventContextAmount
+        | QuantityRef::AntecedentExcessDamage
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::CrimesCommittedThisTurn
@@ -4269,6 +4275,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -4876,6 +4883,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -7662,6 +7670,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -11003,6 +11012,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
@@ -11609,6 +11619,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         // CR 122.6: A spell on the stack hasn't received counters as a
@@ -13231,11 +13242,19 @@ fn matches_filter_prop(
                 .iter()
                 .filter(|attacker| attacker.object_id == object_id)
                 .any(|attacker| {
-                    let defending_player = if scope.is_defending_side() {
-                        Some(attacker.defending_player)
-                    } else {
-                        combat::active_attack_target(state, attacker)
-                            .and_then(|(target, _)| combat::attacked_player_for_target(target))
+                    let defending_player = match scope {
+                        AttackDefenderMatch::DefendingSide => Some(attacker.defending_player),
+                        AttackDefenderMatch::DirectPlayer => {
+                            combat::active_attack_target(state, attacker)
+                                .and_then(|(target, _)| combat::attacked_player_for_target(target))
+                        }
+                        // CR 506.3: only an attack on a battle qualifies; its
+                        // protector is the defending player (CR 506.2).
+                        AttackDefenderMatch::Battle => matches!(
+                            combat::active_attack_target(state, attacker),
+                            Some((AttackTarget::Battle(_), _))
+                        )
+                        .then_some(attacker.defending_player),
                     };
                     defending_player.is_some_and(|player| {
                         attacking_defender_matches(state, source, player, defender.as_ref())
@@ -14107,6 +14126,14 @@ fn matches_filter_prop(
         FilterProp::FoughtThisTurn => state
             .creatures_fought_this_turn
             .contains(&ObjectIncarnationRef::from_object(obj)),
+        // CR 602.2 + CR 400.7: an ability of this object was activated this turn.
+        // The live tally holds only the current incarnation's activations (a
+        // departure migrates them to the departed table), and it is keyed by
+        // the holding object, so losing the ability later doesn't erase it.
+        FilterProp::ActivatedThisTurn => state
+            .activated_abilities_this_turn
+            .iter()
+            .any(|(key, &count)| key.source == object_id && count > 0),
         // CR 708.8 + CR 400.7: turned face up during this turn, as this object.
         FilterProp::TurnedFaceUpThisTurn => obj.turned_face_up_turn == Some(state.turn_number),
         // CR 508.1a + CR 509.1a: Creature attacked or blocked this turn.
@@ -14668,13 +14695,19 @@ fn zone_change_record_matches_property(
         // Live combat maps are cleared when an object leaves combat (CR 506.4),
         // so look-back filters must read the zone-change snapshot.
         FilterProp::Attacking { defender, scope } => {
-            let defending_player = if scope.is_defending_side() {
-                record.combat_status.defending_player
-            } else {
-                record
+            let defending_player = match scope {
+                AttackDefenderMatch::DefendingSide => record.combat_status.defending_player,
+                AttackDefenderMatch::DirectPlayer => record
                     .combat_status
                     .attack_target
-                    .and_then(combat::attacked_player_for_target)
+                    .and_then(combat::attacked_player_for_target),
+                // CR 506.3: the snapshot's attack target must be a battle.
+                AttackDefenderMatch::Battle => matches!(
+                    record.combat_status.attack_target,
+                    Some(AttackTarget::Battle(_))
+                )
+                .then_some(record.combat_status.defending_player)
+                .flatten(),
             };
             record.combat_status.attacking
                 && match defender {
@@ -14908,6 +14941,22 @@ fn zone_change_record_matches_property(
             .trigger_source_context()
             .map(|context| context.identity.reference)
             .is_some_and(|candidate| state.creatures_fought_this_turn.contains(&candidate)),
+        // CR 602.2 + CR 608.2h: the departed incarnation's activations moved to
+        // the departed tally tagged with that incarnation; a record without its
+        // departing incarnation fails closed.
+        FilterProp::ActivatedThisTurn => record
+            .trigger_source_context()
+            .map(|context| context.identity.reference)
+            .is_some_and(|departed| {
+                state
+                    .departed_activated_abilities_this_turn
+                    .iter()
+                    .any(|((key, incarnation), &count)| {
+                        key.source == departed.object_id
+                            && *incarnation == departed.incarnation
+                            && count > 0
+                    })
+            }),
         // CR 708.8 + CR 608.2h: a zone-change record keeps no face-up history, so
         // it fails closed rather than guess.
         FilterProp::TurnedFaceUpThisTurn => false,
@@ -31912,6 +31961,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::CardActionThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
