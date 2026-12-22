@@ -100,6 +100,7 @@ mod mf_flags_1203;
 mod mf_flags_1205;
 mod mf_flags_1209;
 mod mf_flags_1209b;
+mod mf_flags_1222;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -556,6 +557,15 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // grant (Supernatural Stamina) cast in the AI's own precombat main phase does the
     // same work in combat and only shows the trick. Proof-backed; fails open.
     if let Some(decision) = mf_flags_1124::assess_precombat_trick(ctx) {
+        return decision;
+    }
+
+    // 22/12/2026 ("jogada ruim do robô" 3eb59981, 230a6cb7): Turn Inside Out in the
+    // robot's own draw step, with the whole turn still ahead. And cf46fb35: Savage
+    // Beating with no creature of its own. Proof-backed; both fail open.
+    if let Some(decision) = mf_flags_1222::assess_early_step_trick(ctx)
+        .or_else(|| mf_flags_1222::assess_own_creatures_spell_without_creatures(ctx))
+    {
         return decision;
     }
 
