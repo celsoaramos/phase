@@ -1,6 +1,7 @@
 //! Cobertura (faixa A, bloco jog4): cartas da fila jogadas pelo motor.
 
 use engine::game::scenario::{GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{CastPaymentMode, GameRng, PileSide, WaitingFor};
@@ -177,4 +178,129 @@ fn bend_or_break_leaves_land_tokens_out_of_the_piles() {
         !state.objects[&token].tapped,
         "the land token is not tapped"
     );
+}
+
+// ---------------------------------------------------------------------------
+// An opponent makes the entry choice (CR 608.2d + CR 614.1c): Callous Oppressor
+// ---------------------------------------------------------------------------
+
+const CALLOUS_OPPRESSOR: &str = "You may choose not to untap this creature during your untap step.\nAs this creature enters, an opponent chooses a creature type.\n{T}: Gain control of target creature that isn't of the chosen type for as long as this creature remains tapped.";
+
+/// P0 casts Callous Oppressor in a three-player game. P0 picks P2 as the
+/// opponent, and P2 — not P0 — names the creature type. P1 controls a Goblin
+/// and an Elf; P2 names Elf.
+#[test]
+fn callous_oppressor_lets_the_chosen_opponent_name_the_type_it_cannot_steal() {
+    let p2 = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let goblin = scenario
+        .add_creature(P1, "Goblin Raider", 2, 2)
+        .with_subtypes(vec!["Goblin"])
+        .id();
+    let elf = scenario
+        .add_creature(P1, "Elf Scout", 1, 1)
+        .with_subtypes(vec!["Elf"])
+        .id();
+    let oppressor = scenario
+        .add_creature_to_hand_from_oracle(P0, "Callous Oppressor", 1, 2, CALLOUS_OPPRESSOR)
+        .with_subtypes(vec!["Octopus"])
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&oppressor].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: oppressor,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Callous Oppressor");
+    runner.advance_until_stack_empty();
+
+    // The controller first chooses which opponent makes the choice.
+    let WaitingFor::NamedChoice {
+        player, options, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the opponent choice, got {}",
+            runner.waiting_for_kind()
+        );
+    };
+    assert_eq!(player, P0);
+    assert!(options.contains(&P1.0.to_string()) && options.contains(&p2.0.to_string()));
+    assert!(!options.contains(&P0.0.to_string()));
+    runner
+        .act(GameAction::ChooseOption {
+            choice: p2.0.to_string(),
+        })
+        .expect("choose P2");
+
+    // That opponent, not the controller, names the creature type.
+    let WaitingFor::NamedChoice {
+        player,
+        choice_type,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the creature type choice, got {}",
+            runner.waiting_for_kind()
+        );
+    };
+    assert_eq!(player, p2, "the chosen opponent names the type");
+    assert!(matches!(
+        choice_type,
+        engine::types::ability::ChoiceType::CreatureType { .. }
+    ));
+    runner
+        .act(GameAction::ChooseOption {
+            choice: "Elf".to_string(),
+        })
+        .expect("P2 names Elf");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    assert_eq!(runner.state().objects[&oppressor].zone, Zone::Battlefield);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&oppressor)
+        .unwrap()
+        .summoning_sick = false;
+
+    // Control case: a creature of the chosen type is not a legal target.
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: oppressor,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate Callous Oppressor");
+    let WaitingFor::TargetSelection { target_slots, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected target selection, got {}",
+            runner.waiting_for_kind()
+        );
+    };
+    let legal = &target_slots[0].legal_targets;
+    assert!(
+        !legal.contains(&TargetRef::Object(elf)),
+        "an Elf is of the chosen type and cannot be targeted"
+    );
+    assert!(legal.contains(&TargetRef::Object(goblin)));
+
+    // A creature of another type is stolen.
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(goblin)],
+        })
+        .expect("target the Goblin");
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().objects[&goblin].controller, P0);
+    assert_eq!(runner.state().objects[&elf].controller, P1);
 }
