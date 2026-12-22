@@ -165,9 +165,10 @@ pub(crate) fn resolve_pronoun_target(ctx: &mut ParseContext, pronoun: &str) -> T
 /// target spell. … counter that spell": Denied!, Mages' Contest, the "… instead"
 /// counter bodies; "… counter the spell": Split Decision's vote outcome). Only
 /// the consumers that both thread `ctx` and can carry a bare anaphor apply this
-/// refinement — today the counter and change-targets parsers — so a
-/// context-dropping parser (and the copy / gain-control consumers) keeps the
-/// historical event-source reading instead of silently re-binding.
+/// refinement — today the counter, change-targets and copy parsers ("You copy
+/// that spell", Tempt with Mayhem) — so a context-dropping parser (and the
+/// gain-control consumer) keeps the historical event-source reading instead of
+/// silently re-binding.
 pub(crate) fn bind_spell_anaphor_to_context(
     ctx: &ParseContext,
     filter: TargetFilter,

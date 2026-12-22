@@ -482,6 +482,8 @@ mod mf_cobertura_20261220_mec12;
 mod mf_cobertura_20261220_mec7;
 mod mf_cobertura_20261220_mec8;
 mod mf_cobertura_20261220_mec9;
+mod mf_cobertura_20261221_jog1;
+mod mf_cobertura_20261221_jog2;
 mod mf_cobertura_20261221_mec13;
 mod mf_cobertura_20261221_mec14;
 mod mf_cobertura_20261221_mec15;

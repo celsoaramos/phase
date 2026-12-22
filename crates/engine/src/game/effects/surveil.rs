@@ -44,6 +44,8 @@ pub fn resolve(
     let count = surveil_num.min(state.library_of(player.id).len());
     // CR 701.25c: If a player is instructed to surveil 0, no surveil event occurs.
     if surveil_num == 0 {
+        // CR 608.2c: no card was put on top of the library by this instruction.
+        state.last_effect_count = Some(0);
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::from(&ability.effect),
             source_id: ability.source_id,
@@ -63,6 +65,8 @@ pub fn resolve(
     // CR 701.25a + CR 701.25d: with no cards to look at the surveil still
     // completes, so the event above stands; there is nothing to choose.
     if count == 0 {
+        // CR 608.2c: with no card looked at, none was put on top.
+        state.last_effect_count = Some(0);
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::from(&ability.effect),
             source_id: ability.source_id,

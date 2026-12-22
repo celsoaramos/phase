@@ -6732,9 +6732,14 @@ pub(super) fn parse_copy_retarget_clause(input: &str) -> OracleResult<'_, bool> 
                 value(true, tag("the copies")),
                 value(false, alt((tag("the copy"), tag("that copy")))),
             )),
+            // CR 707.10c: the copy's controller chooses its new targets. A
+            // qualifier naming that controller ("the copy they control",
+            // "the copies you control" — Tempt with Mayhem) restates who
+            // already holds the permission; it adds no restriction.
+            opt(alt((tag(" they control"), tag(" you control")))),
             opt(alt((tag("."), tag(",")))),
         ),
-        |(_, _, _, _, _, _, all_copies, _)| all_copies,
+        |(_, _, _, _, _, _, all_copies, _, _)| all_copies,
     )
     .parse(input)
 }
@@ -16960,6 +16965,35 @@ mod tests {
             result,
             Some(ContinuationAst::CopyMayRetarget { all_copies: false })
         );
+    }
+
+    /// CR 707.10c: a qualifier naming the copy's controller ("the copy they
+    /// control", "the copies you control") is part of the retarget clause.
+    #[test]
+    fn copy_retarget_clause_accepts_controller_qualifier() {
+        for (text, all) in [
+            ("may choose new targets for the copy they control", false),
+            (
+                "you may choose new targets for the copies you control.",
+                true,
+            ),
+            (
+                "and may choose new targets for the copy they control",
+                false,
+            ),
+        ] {
+            assert!(recognize_copy_retarget_clause(text), "{text:?}");
+            assert_eq!(
+                all_consuming(parse_copy_retarget_clause)
+                    .parse(text)
+                    .map(|(_, a)| a),
+                Ok(all),
+                "{text:?}"
+            );
+        }
+        assert!(!recognize_copy_retarget_clause(
+            "may choose new targets for the copy they own"
+        ));
     }
 
     /// CR 707.10c: `set_copy_retarget_in_ability` must descend the sub-ability

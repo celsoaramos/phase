@@ -36350,6 +36350,30 @@ fn wandering_archaic_they_pay_as_triggering_player() {
     }
 }
 
+/// CR 608.2k + CR 603.5: a subject-scoped "each other player may copy that
+/// spell" in a spell-cast trigger re-parses its "may" body after the clause is
+/// recognized; the body keeps the trigger's reading of "that spell" (the
+/// triggering spell), never the announced-target reading of a resolving
+/// spell's own instructions.
+#[test]
+fn player_scoped_may_copy_keeps_the_triggering_spell() {
+    let def = parse_trigger_line(
+        "Whenever enchanted player casts an instant or sorcery spell, each other player may copy that spell and may choose new targets for the copy they control.",
+        "Curse of Echoes",
+    );
+    let execute = def.execute.as_ref().expect("should have execute");
+    assert!(execute.optional, "each other player may copy");
+    match &*execute.effect {
+        Effect::CopySpell {
+            target, retarget, ..
+        } => {
+            assert_eq!(target, &TargetFilter::TriggeringSource);
+            assert_eq!(retarget, &CopyRetargetPermission::MayChooseNewTargets);
+        }
+        other => panic!("expected CopySpell, got: {other:?}"),
+    }
+}
+
 /// CR 603.4: Wedding Ring — "an opponent who controls F draws
 /// a card" parses the relative clause into an `ObjectCount >= 1`
 /// intervening-if scoped to the triggering player, ANDed with the
