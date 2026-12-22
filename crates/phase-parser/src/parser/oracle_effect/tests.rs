@@ -124759,3 +124759,40 @@ fn target_player_who_was_dealt_combat_damage_by_self_narrows_the_slot() {
     );
 }
 
+/// CR 601.2f + CR 608.2c + CR 611.2a: "spells they cast this turn cost {2}
+/// more" under a scoped player (Academy Loremaster's "each player's draw
+/// step") grants the raise to that player, not to the ability's controller.
+#[test]
+fn scoped_player_spells_cast_this_turn_raise_targets_the_scoped_player() {
+    let parsed = crate::parser::oracle::parse_oracle_text(
+        "At the beginning of each player's draw step, that player may draw an additional card. If they do, spells they cast this turn cost {2} more to cast.",
+        "Academy Loremaster",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let trigger = parsed.triggers.first().expect("draw-step trigger");
+    let mut node = trigger.execute.as_deref();
+    let mut grant = None;
+    while let Some(def) = node {
+        if let Effect::GenericEffect {
+            static_abilities, ..
+        } = &*def.effect
+        {
+            grant = static_abilities.first().cloned();
+        }
+        node = def.sub_ability.as_deref();
+    }
+    let grant = grant.expect("transient spell-cost grant");
+    assert_eq!(grant.affected, Some(TargetFilter::ScopedPlayer));
+    let ContinuousModification::GrantStaticAbility { definition } = &grant.modifications[0] else {
+        panic!("expected GrantStaticAbility");
+    };
+    assert!(matches!(
+        definition.mode,
+        StaticMode::ModifyCost {
+            mode: CostModifyMode::Raise,
+            ..
+        }
+    ));
+}

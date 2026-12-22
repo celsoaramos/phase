@@ -16462,7 +16462,15 @@ fn collect_battlefield_cost_modifiers(
                 }) {
                     continue;
                 }
-                if !modifier.caster_scope.admits(caster, tce.controller) {
+                // CR 608.2c: a player-wide grant's "you" is the
+                // player it was granted to (Academy Loremaster: "spells they
+                // cast this turn" bound to the draw step's player), which for
+                // a grant to its own controller is that controller.
+                let grantee = match tce.affected {
+                    TargetFilter::SpecificPlayer { id } => id,
+                    _ => tce.controller,
+                };
+                if !modifier.caster_scope.admits(caster, grantee) {
                     continue;
                 }
                 let BoardWideCostModifier {
