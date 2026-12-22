@@ -123878,3 +123878,50 @@ fn keeper_dispose_random_pick_destroys_the_rest() {
             .is_none()
     );
 }
+
+/// CR 608.2d + CR 611.2a: a causative "you may have ~ become …" behind a
+/// leading duration (Ebony Fly) is an optional animation with that duration,
+/// not an unparsed "have" clause; X reads the roll's result.
+#[test]
+fn leading_duration_causative_you_may_become_is_optional_animation() {
+    let parsed = parse_card(
+        "{4}: Roll a d6. Until end of turn, you may have this artifact become an X/X Insect artifact creature with flying, where X is the result.",
+        "Ebony Fly",
+        &[],
+        &["Artifact"],
+    );
+    let ability = &parsed.abilities[0];
+    assert!(matches!(*ability.effect, Effect::RollDie { sides: 6, .. }));
+    let animate = ability
+        .sub_ability
+        .as_deref()
+        .expect("animation follows the roll");
+    assert!(animate.optional, "the animation is a may-choice");
+    assert_eq!(animate.duration, Some(Duration::UntilEndOfTurn));
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = animate.effect.as_ref()
+    else {
+        panic!("expected an animation, got {:?}", animate.effect);
+    };
+    let x = QuantityExpr::Ref {
+        qty: QuantityRef::EventContextAmount,
+    };
+    assert!(static_abilities[0]
+        .modifications
+        .contains(&ContinuousModification::SetPowerDynamic { value: x.clone() }));
+    assert!(static_abilities[0]
+        .modifications
+        .contains(&ContinuousModification::AddKeyword {
+            keyword: Keyword::Flying
+        }));
+
+    // Control: the same body without "you may" stays mandatory.
+    let mandatory = parse_card(
+        "{4}: Until end of turn, this artifact becomes a 3/3 Insect artifact creature with flying.",
+        "Ebony Probe",
+        &[],
+        &["Artifact"],
+    );
+    assert!(!mandatory.abilities[0].optional);
+}
