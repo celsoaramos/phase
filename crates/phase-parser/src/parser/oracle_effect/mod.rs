@@ -54191,11 +54191,48 @@ pub(crate) fn resolve_difference_anaphor_in_ability(
     bound: Option<&QuantityExpr>,
 ) {
     resolve_difference_anaphor_in_effect(&mut def.effect, bound);
+    // CR 107.1 + CR 608.2c: an exact-count selection ("exile cards from their
+    // hand equal to the difference") carries the count on the target spec.
+    if let Some(spec) = def.multi_target.as_mut() {
+        match bound {
+            Some(count) => bind_difference_anaphor_in_multi_target(spec, count),
+            None if multi_target_holds_difference_anaphor(spec) => {
+                def.effect = Box::new(Effect::unimplemented(
+                    "choose",
+                    "cards equal to the difference",
+                ));
+                def.multi_target = None;
+            }
+            None => {}
+        }
+    }
     if let Some(sub) = def.sub_ability.as_deref_mut() {
         resolve_difference_anaphor_in_ability(sub, bound);
     }
     if let Some(els) = def.else_ability.as_deref_mut() {
         resolve_difference_anaphor_in_ability(els, bound);
+    }
+}
+
+/// True when either bound of `spec` is the deferred "the difference" placeholder.
+fn multi_target_holds_difference_anaphor(spec: &MultiTargetSpec) -> bool {
+    is_difference_anaphor_placeholder(&spec.min)
+        || spec
+            .max
+            .as_ref()
+            .is_some_and(is_difference_anaphor_placeholder)
+}
+
+/// CR 608.2c: bind each "the difference" placeholder bound of an exact-count
+/// selection to the comparison's `Difference`.
+fn bind_difference_anaphor_in_multi_target(spec: &mut MultiTargetSpec, count: &QuantityExpr) {
+    if is_difference_anaphor_placeholder(&spec.min) {
+        spec.min = count.clone();
+    }
+    if let Some(max) = spec.max.as_mut() {
+        if is_difference_anaphor_placeholder(max) {
+            *max = count.clone();
+        }
     }
 }
 
@@ -54259,14 +54296,41 @@ pub(super) fn reject_unbound_life_loss_in_effect(effect: &mut Effect) -> std::op
     std::ops::ControlFlow::Continue(())
 }
 
+/// CR 608.2c: an exact-count selection whose "the difference" count no
+/// comparison bound reaches the final ability boundary as an honest gap, never
+/// as a count that silently resolves to zero.
+fn reject_unbound_multi_target_difference(def: &mut AbilityDefinition) {
+    if def
+        .multi_target
+        .as_ref()
+        .is_some_and(multi_target_holds_difference_anaphor)
+    {
+        def.effect = Box::new(Effect::unimplemented(
+            "choose",
+            "cards equal to the difference",
+        ));
+        def.multi_target = None;
+    }
+    if let Some(sub) = def.sub_ability.as_deref_mut() {
+        reject_unbound_multi_target_difference(sub);
+    }
+    if let Some(els) = def.else_ability.as_deref_mut() {
+        reject_unbound_multi_target_difference(els);
+    }
+}
+
 pub(crate) fn reject_unbound_life_loss_difference(parsed: &mut super::oracle::ParsedAbilities) {
     use crate::types::ability_visit::effects_mut;
 
     let mut reject = reject_unbound_life_loss_in_effect;
     for ability in &mut parsed.abilities {
+        reject_unbound_multi_target_difference(ability);
         let _ = effects_mut::visit_ability_def(ability, &mut reject);
     }
     for trigger in &mut parsed.triggers {
+        if let Some(execute) = trigger.execute.as_deref_mut() {
+            reject_unbound_multi_target_difference(execute);
+        }
         let _ = effects_mut::visit_trigger(trigger, &mut reject);
     }
     for definition in &mut parsed.statics {
@@ -65062,6 +65126,9 @@ fn parse_effect_chain_ir_body(
                 .or(repeat_for_difference)
             {
                 resolve_difference_anaphor_in_effect(&mut clause.effect, Some(&bound));
+                if let Some(spec) = clause.multi_target.as_mut() {
+                    bind_difference_anaphor_in_multi_target(spec, &bound);
+                }
                 if let Some(sub) = clause.sub_ability.as_deref_mut() {
                     resolve_difference_anaphor_in_ability(sub, Some(&bound));
                 }

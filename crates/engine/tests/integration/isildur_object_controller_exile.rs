@@ -13,11 +13,10 @@
 //! `ParentTargetController` ref carries the object anchor the resolver
 //! needs, including its LKI fallback for the already-destroyed target.
 //!
-//! Two behaviors this file deliberately does NOT pin: the "more than four
-//! cards in hand" gate and the "equal to the difference" count are both
-//! unlowered (pre-existing gaps, out of R2's scope). Both real-cast tests
-//! hold six cards so the gate-true case is observed; the count asserted is
-//! the engine's honest current behavior, documented at the assertion.
+//! The "more than four cards in hand" gate reads the targeted creature's
+//! controller's hand (CR 402.1), and "equal to the difference" is that hand
+//! size minus four (CR 608.2c). Both real-cast tests hold six cards, so the
+//! gate is true and the chooser exiles exactly two.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::parser::parse_oracle_text;
@@ -174,8 +173,8 @@ fn cast_and_answer_exile(
                     cards.iter().all(|c| hand.contains(c)),
                     "only the chooser's hand cards may be offered, got {cards:?}"
                 );
-                // The "equal to the difference" count is unlowered
-                // (pre-existing gap): answer the engine's honest count.
+                // CR 608.2c: "equal to the difference" — six in hand
+                // minus four.
                 let chosen: Vec<ObjectId> = cards.into_iter().take(count).collect();
                 exiled.clone_from(&chosen);
                 runner
@@ -214,9 +213,8 @@ fn isildur_real_cast_opponents_creature_controller_exiles() {
     );
     assert_eq!(
         exiled.len(),
-        1,
-        "engine's honest count for the unlowered difference (6 in hand); \
-         Oracle demands 2 — the difference-count gap, not R2's subject"
+        2,
+        "six cards in hand exile the difference over four"
     );
     for id in &exiled {
         assert_eq!(zone_of(&runner, *id), Zone::Exile, "chosen cards exiled");
@@ -250,7 +248,11 @@ fn isildur_real_cast_own_creature_caster_exiles() {
         Zone::Graveyard,
         "the targeted creature must be destroyed"
     );
-    assert!(!exiled.is_empty(), "the caster must exile something");
+    assert_eq!(
+        exiled.len(),
+        2,
+        "the caster exiles the difference over four"
+    );
     for id in &exiled {
         assert_eq!(zone_of(&runner, *id), Zone::Exile, "chosen cards exiled");
     }
