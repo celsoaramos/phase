@@ -9202,6 +9202,11 @@ pub enum FilterProp {
     CouldProduceMana {
         mana: ManaType,
     },
+    /// CR 401.2 + CR 401.5: Matches the top card of its owner's library —
+    /// the reference of "the top card of a library" (Skybreen: "Spells that
+    /// share a card type with the top card of a library can't be cast").
+    /// Compose with `Owned` to name one player's library.
+    TopOfLibrary,
     /// CR 602.1 + CR 113.3b: Matches objects that have at least one activated
     /// ability ("nonlands with activated abilities", The Enigma Jewel's Craft
     /// materials). `kind: Some(k)` narrows to activated abilities of that
@@ -9437,6 +9442,7 @@ impl FilterProp {
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
+            | FilterProp::TopOfLibrary
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -10745,6 +10751,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11015,6 +11022,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11328,6 +11336,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::WasKicked
             | FilterProp::HasManaAbility
             | FilterProp::CouldProduceMana { .. }
+            | FilterProp::TopOfLibrary
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -12028,6 +12037,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -14762,6 +14772,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -33099,6 +33110,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -33373,6 +33385,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

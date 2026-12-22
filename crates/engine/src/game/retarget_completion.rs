@@ -378,6 +378,7 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

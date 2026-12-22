@@ -82736,6 +82736,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

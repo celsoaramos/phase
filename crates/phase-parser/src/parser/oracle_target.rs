@@ -7272,6 +7272,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11406,6 +11407,32 @@ pub(crate) fn parse_shared_quality(
     .parse(input)
 }
 
+/// CR 401.2 + CR 401.5: "the top card of a library" (any player's) or "the
+/// top card of your library" as a reference object — the current top card of
+/// each library, or of yours (Skybreen: "Spells that share a card type with the
+/// top card of a library can't be cast").
+fn parse_library_top_card_reference(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, _) = tag("the top card of ").parse(input)?;
+    let (rest, owner) = alt((
+        value(None, alt((tag("a library"), tag("any library")))),
+        value(Some(ControllerRef::You), tag("your library")),
+    ))
+    .parse(rest)?;
+    let mut properties = vec![
+        FilterProp::InZone {
+            zone: Zone::Library,
+        },
+        FilterProp::TopOfLibrary,
+    ];
+    if let Some(controller) = owner {
+        properties.push(FilterProp::Owned { controller });
+    }
+    Ok((
+        rest,
+        TargetFilter::Typed(TypedFilter::default().properties(properties)),
+    ))
+}
+
 pub(crate) fn parse_shared_quality_reference<'a>(
     input: &'a str,
     ctx: &ParseContext,
@@ -11414,6 +11441,10 @@ pub(crate) fn parse_shared_quality_reference<'a>(
     // cost-paid object ("the sacrificed creature"; "the exiled card" for
     // exile-cost abilities), so preserve the caller's cost context.
     if let Ok((rest, filter)) = parse_cost_paid_object_reference(input, ctx) {
+        return Ok((rest, filter));
+    }
+
+    if let Ok((rest, filter)) = parse_library_top_card_reference(input) {
         return Ok((rest, filter));
     }
 

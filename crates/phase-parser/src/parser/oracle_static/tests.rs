@@ -26700,6 +26700,63 @@ fn cant_cast_opponents_same_name() {
     );
 }
 
+/// CR 101.2 + CR 401.2: "[type] spells that share a card type with the top
+/// card of a library / of your library can't be cast" — the shared-quality
+/// clause as a casting-prohibition subject, its reference the library top.
+#[test]
+fn cant_cast_spells_sharing_a_quality_with_a_library_top() {
+    let top = |owner: Option<ControllerRef>| {
+        let mut properties = vec![
+            FilterProp::InZone {
+                zone: Zone::Library,
+            },
+            FilterProp::TopOfLibrary,
+        ];
+        if let Some(controller) = owner {
+            properties.push(FilterProp::Owned { controller });
+        }
+        TargetFilter::Typed(TypedFilter::default().properties(properties))
+    };
+    let shares = |reference: TargetFilter| FilterProp::SharesQuality {
+        quality: SharedQuality::CardType,
+        reference: Some(Box::new(reference)),
+        relation: SharedQualityRelation::Shares,
+    };
+    let def = parse_static_line(
+        "Spells that share a card type with the top card of a library can't be cast.",
+    )
+    .unwrap();
+    assert_eq!(
+        def.mode,
+        StaticMode::CantBeCast {
+            who: ProhibitionScope::AllPlayers
+        }
+    );
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![shares(top(None))])
+        ))
+    );
+    let def = parse_static_line(
+        "Noncreature spells that share a card type with the top card of your library can't be cast.",
+    )
+    .unwrap();
+    let Some(TargetFilter::Typed(tf)) = def.affected else {
+        panic!("typed spell filter expected");
+    };
+    assert_eq!(tf.properties, vec![shares(top(Some(ControllerRef::You)))]);
+    assert!(
+        !tf.type_filters.is_empty(),
+        "the noncreature prefix is kept"
+    );
+    // Without a reference the clause names no prohibition.
+    assert!(
+        parse_static_line("Spells that share a card type can't be cast.")
+            .is_none_or(|def| !matches!(def.mode, StaticMode::CantBeCast { .. }))
+    );
+}
+
 #[test]
 fn cant_cast_noncreature_mv4_or_greater() {
     // CR 101.2: Passive voice with mana value filter

@@ -205,3 +205,74 @@ fn obsidian_charmaw_counts_opponent_lands_that_could_produce_colorless() {
 fn obsidian_charmaw_with_one_colorless_land_costs_too_much() {
     assert!(!charmaw_cast_with(1));
 }
+
+// ---------------------------------------------------------------------------
+// "The top card of a library" as a shared-quality reference (CR 401.2): Skybreen
+// ---------------------------------------------------------------------------
+
+const SKYBREEN: &str = "Players play with the top card of their libraries revealed.\nSpells that share a card type with the top card of a library can't be cast.\nWhenever chaos ensues, target player loses life equal to the number of cards in their hand.";
+
+/// Skybreen is the active plane (CR 311.2: in the command zone). P1's library
+/// has a creature card on top when `creature_on_top`, else a land; P0's has a
+/// land on top. P0 tries a creature spell and then a sorcery. Returns whether
+/// each one left P0's hand.
+fn skybreen_casts(creature_on_top: bool) -> (bool, bool) {
+    use engine::types::card_type::CoreType;
+    use engine::types::zones::Zone;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let plane = scenario
+        .add_enchantment_from_oracle(P0, "Skybreen", SKYBREEN)
+        .id();
+    scenario.with_library_top(P1, &["Below A"]);
+    if creature_on_top {
+        scenario.add_creature_to_library_top(P1, "Top Beast", 3, 3);
+    } else {
+        scenario.add_land_to_library_top(P1, "Top Land");
+    }
+    scenario.with_library_top(P0, &["Below B"]);
+    scenario.add_land_to_library_top(P0, "Own Top Land");
+    let bear = scenario.add_creature_to_hand(P0, "Bear", 2, 2).id();
+    let sorcery = scenario.add_spell_to_hand(P0, "Plan", false).id();
+    let mut state = scenario.build().state().clone();
+    // Move the plane into the command zone as the active plane; like the
+    // card-data planechase synthesis, its statics function from there
+    // (CR 113.6b).
+    state.battlefield.retain(|id| *id != plane);
+    let obj = state.objects.get_mut(&plane).unwrap();
+    obj.zone = Zone::Command;
+    obj.card_types.core_types = vec![CoreType::Plane];
+    obj.base_card_types = obj.card_types.clone();
+    let statics: Vec<_> = obj
+        .static_definitions
+        .iter_all()
+        .cloned()
+        .map(|mut def| {
+            def.active_zones.push(Zone::Command);
+            def
+        })
+        .collect();
+    obj.static_definitions = statics.clone().into();
+    obj.base_static_definitions = std::sync::Arc::new(statics);
+    state.command_zone.push_back(plane);
+    evaluate_layers(&mut state);
+    let mut runner = GameRunner::from_state(state);
+    let _ = runner.cast(bear).try_resolve();
+    let bear_cast = runner.state().objects[&bear].zone != Zone::Hand;
+    let _ = runner.cast(sorcery).try_resolve();
+    let sorcery_cast = runner.state().objects[&sorcery].zone != Zone::Hand;
+    (bear_cast, sorcery_cast)
+}
+
+/// A creature card on top of P1's library forbids creature spells for every
+/// player; the sorcery shares no card type with it and is cast.
+#[test]
+fn skybreen_forbids_spells_sharing_a_type_with_a_library_top() {
+    assert_eq!(skybreen_casts(true), (false, true));
+}
+
+/// Control: with lands on top of both libraries both spells are cast.
+#[test]
+fn skybreen_with_land_tops_lets_both_spells_through() {
+    assert_eq!(skybreen_casts(false), (true, true));
+}

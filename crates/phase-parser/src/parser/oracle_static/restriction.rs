@@ -1815,6 +1815,50 @@ pub(crate) fn parse_cant_cast_type_spells(
     attach_parsed_static_gate(def, gate_condition_text)
 }
 
+/// CR 101.2 + CR 601.2: "[type] spells that share a <quality> with
+/// <reference>" as a casting-prohibition subject (Skybreen: "Spells that share
+/// a card type with the top card of a library can't be cast"). The relation is
+/// the shared-quality clause every other "that share(s) …" filter uses; a
+/// clause without a reference names no prohibition and is refused.
+fn parse_spells_sharing_quality_subject(before_cant: &str) -> Option<TargetFilter> {
+    let (rest, type_text) = alt((
+        value("", tag::<_, _, OracleError<'_>>("spells ")),
+        terminated(take_until(" spells that "), tag(" spells ")),
+    ))
+    .parse(before_cant)
+    .ok()?;
+    let ctx = crate::parser::oracle_ir::context::ParseContext::default();
+    let (rest, prop) =
+        crate::parser::oracle_target::parse_shared_quality_clause(rest, &ctx).ok()?;
+    if !rest.trim().is_empty()
+        || !matches!(
+            &prop,
+            FilterProp::SharesQuality {
+                reference: Some(_),
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    let typed = if type_text.is_empty() {
+        TypedFilter::default()
+    } else {
+        let (filter, remainder) = parse_type_phrase_folding(type_text);
+        match filter {
+            TargetFilter::Typed(tf)
+                if !tf.type_filters.is_empty() && remainder.trim().is_empty() =>
+            {
+                tf
+            }
+            _ => return None,
+        }
+    };
+    let mut properties = typed.properties.clone();
+    properties.push(prop);
+    Some(TargetFilter::Typed(typed.properties(properties)))
+}
+
 /// CR 101.2: Shared passive-voice "`<subject>` can't be cast" SUBJECT filter
 /// parser — `<subject>` may be "[type] spells", "[type] spells with mana value
 /// N or greater/less", "[type] spells with {X} in their mana cost[s]", or
@@ -1828,6 +1872,9 @@ pub(crate) fn parse_cant_cast_type_spells(
 /// is identical; only the produced ability type (`StaticDefinition` vs
 /// `Effect::AddRestriction`) differs.
 pub(crate) fn parse_passive_cant_be_cast_spell_filter(before_cant: &str) -> Option<TargetFilter> {
+    if let Some(filter) = parse_spells_sharing_quality_subject(before_cant) {
+        return Some(filter);
+    }
     // Check for "spells with mana value N or less/greater" pattern
     // E.g., "noncreature spells with mana value 4 or greater can't be cast"
     // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
@@ -4457,6 +4504,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         // Mana / value.

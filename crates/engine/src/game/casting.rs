@@ -1419,6 +1419,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::SameName
@@ -17019,6 +17020,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::WasKicked
                 | FilterProp::HasManaAbility
                 | FilterProp::CouldProduceMana { .. }
+                | FilterProp::TopOfLibrary
                 | FilterProp::HasActivatedAbility { .. }
                 | FilterProp::HasNoAbilities
                 | FilterProp::Named { .. }
@@ -40082,6 +40084,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::WasKicked
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
+        | FilterProp::TopOfLibrary
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
