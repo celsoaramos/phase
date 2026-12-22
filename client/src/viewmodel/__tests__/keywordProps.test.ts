@@ -475,9 +475,10 @@ describe("keyword detail over the engine's keyword payload golden", () => {
   const manaBearing = samples.filter((kw) => manaCostsIn(payloadOf(kw)).length > 0);
 
   it("reaches every mana-cost-bearing Keyword variant", () => {
-    // 38 bare ManaCost + 10 Mana/NonMana wrappers + 9 structs with a cost field
-    // + Disguise + Ward + 4 AbilityCost keywords.
-    expect(new Set(manaBearing.map(keyOf)).size).toBe(63);
+    // 35 bare ManaCost + 10 Mana/NonMana wrappers + 9 structs with a cost field
+    // + Disguise + Ward + 6 AbilityCost keywords with a mana leg (the
+    // Freerunning sample is Escape Detection's mana-free bounce cost).
+    expect(new Set(manaBearing.map(keyOf)).size).toBe(62);
   });
 
   it("renders every sample's mana cost in its detail", () => {

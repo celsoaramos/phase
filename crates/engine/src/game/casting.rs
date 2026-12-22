@@ -11859,10 +11859,22 @@ fn prepare_spell_cast_announced_inner(
     } else {
         None
     };
-    // Warp: when casting from hand with Keyword::Warp, use the warp mana cost.
-    let warp_cost = if obj.zone == Zone::Hand {
+    // CR 702.185a + CR 601.2g: Warp — the warp cost's mana part replaces the
+    // mana cost when cast from hand, or from the graveyard under the permission
+    // resolved for this Warp cast above (Timeline Culler: "using its warp
+    // ability"). A non-mana part ("Pay 2 life") is the residual
+    // `alternative_cost_residual` charges (CR 601.2h).
+    let warp_cost = if obj.zone == Zone::Hand
+        || (obj.zone == Zone::Graveyard
+            && variant_override == Some(CastingVariant::Warp)
+            && rider_graveyard_authority.is_some())
+    {
         obj.keywords.iter().find_map(|k| match k {
-            crate::types::keywords::Keyword::Warp(cost) => Some(cost.clone()),
+            crate::types::keywords::Keyword::Warp(cost) => Some(
+                split_alt_cost_components(cost)
+                    .0
+                    .unwrap_or_else(crate::types::mana::ManaCost::zero),
+            ),
             _ => None,
         })
     } else {
@@ -12530,7 +12542,14 @@ fn prepare_spell_cast_announced_inner(
     };
     let madness_cost = if casting_variant == CastingVariant::Madness {
         obj.keywords.iter().find_map(|k| match k {
-            crate::types::keywords::Keyword::Madness(cost) => Some(cost.clone()),
+            // CR 601.2g: the mana part replaces the mana cost (none at all is
+            // {0}); a non-mana part is the residual `alternative_cost_residual`
+            // charges (CR 601.2h).
+            crate::types::keywords::Keyword::Madness(cost) => Some(
+                split_alt_cost_components(cost)
+                    .0
+                    .unwrap_or_else(crate::types::mana::ManaCost::zero),
+            ),
             _ => None,
         })
     } else {
@@ -12549,7 +12568,14 @@ fn prepare_spell_cast_announced_inner(
         effective_spell_keywords(state, player, object_id)
             .iter()
             .find_map(|k| match k {
-                crate::types::keywords::Keyword::Freerunning(cost) => Some(cost.clone()),
+                // CR 601.2g: the mana part replaces the mana cost (none at all
+                // is {0}: Escape Detection's bounce); a non-mana part is the
+                // residual `alternative_cost_residual` charges (CR 601.2h).
+                crate::types::keywords::Keyword::Freerunning(cost) => Some(
+                    split_alt_cost_components(cost)
+                        .0
+                        .unwrap_or_else(crate::types::mana::ManaCost::zero),
+                ),
                 _ => None,
             })
     } else {
@@ -19631,7 +19657,7 @@ pub fn handle_warp_cost_choice_with_payment_mode(
     state: &mut GameState,
     player: PlayerId,
     object_id: ObjectId,
-    _card_id: CardId,
+    card_id: CardId,
     decision: crate::types::actions::AlternativeCastDecision,
     payment_mode: CastPaymentMode,
     events: &mut Vec<GameEvent>,
@@ -19645,6 +19671,24 @@ pub fn handle_warp_cost_choice_with_payment_mode(
         AlternativeCastDecision::Alternative => false,
     };
     if normal_path {
+        // CR 601.2a + CR 118.9b: a printed-cost cast from the graveyard (an
+        // unconstrained permission beside a warp card) is announced under the
+        // permission that admits it, as the Blitz handler does; the warp
+        // variant is never inferred there.
+        if state
+            .objects
+            .get(&object_id)
+            .is_some_and(|obj| obj.zone == Zone::Graveyard)
+        {
+            return continue_graveyard_cast_with_slot_choice(
+                state,
+                player,
+                object_id,
+                card_id,
+                payment_mode,
+                events,
+            );
+        }
         // Temporarily remove Warp keyword so prepare_spell_cast picks Normal.
         // Restore immediately after preparation to preserve the keyword for
         // future casting (e.g., if the spell is countered and returns to hand).
@@ -19674,7 +19718,25 @@ pub fn handle_warp_cost_choice_with_payment_mode(
         return result;
     }
 
-    // Alternative (Warp): prepare_spell_cast naturally picks CastingVariant::Warp
+    // CR 601.2a + CR 118.9b: from the graveyard the warp cast is announced
+    // under the permission that admits it, so the variant is elected
+    // explicitly (Timeline Culler).
+    if state
+        .objects
+        .get(&object_id)
+        .is_some_and(|obj| obj.zone == Zone::Graveyard)
+    {
+        let mut prepared = prepare_spell_cast_with_variant_override(
+            state,
+            player,
+            object_id,
+            Some(CastingVariant::Warp),
+        )?;
+        prepared.payment_mode = payment_mode;
+        return continue_with_prepared(state, player, prepared, events);
+    }
+    // Alternative (Warp) from the hand: prepare_spell_cast naturally picks
+    // CastingVariant::Warp
     continue_cast_from_prepared(state, player, object_id, payment_mode, events)
 }
 
@@ -22803,52 +22865,78 @@ fn continue_cast_after_face_choice(
         );
     }
 
-    // Warp: when a hand card has Keyword::Warp and both costs are affordable,
-    // present a choice. Auto-skip when only one cost is viable.
+    // CR 702.185a + CR 118.9: Warp — when the card has Keyword::Warp and both
+    // costs are affordable, present a choice; auto-skip when only one cost is
+    // viable. Offered from the hand, and from the GRAVEYARD when a permission
+    // lets the card be cast from there using its warp ability (Timeline
+    // Culler): that permission grants only the warp cast, so there is no
+    // printed-cost branch unless another permission is unconstrained. The
+    // (possibly compound) cost is priced by `warp_offer`: its mana part, and a
+    // non-mana part ("Pay 2 life") shown and paid with it (CR 601.2h). Mirrors
+    // the Blitz block below.
     if let Some(obj) = state.objects.get(&object_id) {
-        if obj.zone == Zone::Hand {
-            if let Some(warp_cost) = obj.keywords.iter().find_map(|k| match k {
-                crate::types::keywords::Keyword::Warp(cost) => Some(cost.clone()),
-                _ => None,
-            }) {
-                let (normal_cost, normal_affordable) =
-                    normal_cast_choice_cost_and_affordability(state, player, object_id, obj);
-                let warp_cost_eff =
-                    apply_cost_modifiers_to_base(state, player, object_id, warp_cost.clone())
-                        .unwrap_or_else(|| warp_cost.clone());
-                let warp_affordable =
-                    alternative_cost_mana_affordable(state, player, object_id, &warp_cost);
-                if normal_affordable && warp_affordable {
-                    return Ok(WaitingFor::AlternativeCastChoice {
-                        player,
-                        object_id,
-                        card_id,
-                        payment_mode,
-                        keyword: crate::types::game_state::AlternativeCastKeyword::Warp,
-                        normal_cost,
-                        alternative_cost: Some(warp_cost_eff),
-                        alternative_additional_cost: None,
-                        alternative_additional_cost_description: None,
-                    });
-                }
-                // If only normal is affordable, skip warp — prepare_spell_cast will
-                // still detect Warp keyword but the player chose normal by necessity.
-                // We handle this in handle_warp_cost_choice's override logic.
-                if normal_affordable && !warp_affordable {
-                    // Force normal cast by proceeding through handle_warp_cost_choice
-                    return handle_warp_cost_choice_with_payment_mode(
-                        state,
-                        player,
-                        object_id,
-                        card_id,
-                        crate::types::actions::AlternativeCastDecision::Normal,
-                        payment_mode,
-                        events,
-                    );
-                }
-                // If only warp or neither, let prepare_spell_cast handle it normally
-                // (it will pick CastingVariant::Warp via precedence)
+        if let Some(AlternativeCostOffer {
+            mana: warp_mana_eff,
+            residual: warp_non_mana_part,
+            affordable: warp_affordable,
+        }) = warp_offer(state, player, object_id, obj, OfferRoute::Unannounced)
+        {
+            let from_hand = obj.zone == Zone::Hand;
+            let printed_terms = graveyard_printed_cast_terms_state(state, player, object_id);
+            let printed_state = printed_terms.as_ref().unwrap_or(state);
+            let (normal_cost, normal_cost_affordable) =
+                normal_cast_choice_cost_and_affordability(printed_state, player, object_id, obj);
+            let printed_cost_cast_allowed =
+                from_hand || graveyard_printed_cast_allowed(state, player, object_id);
+            let normal_affordable = printed_cost_cast_allowed && normal_cost_affordable;
+            if normal_affordable && warp_affordable {
+                return Ok(WaitingFor::AlternativeCastChoice {
+                    player,
+                    object_id,
+                    card_id,
+                    payment_mode,
+                    keyword: crate::types::game_state::AlternativeCastKeyword::Warp,
+                    normal_cost,
+                    alternative_cost: Some(
+                        warp_mana_eff.unwrap_or_else(crate::types::mana::ManaCost::zero),
+                    ),
+                    alternative_additional_cost: warp_non_mana_part,
+                    alternative_additional_cost_description: None,
+                });
             }
+            // If only normal is affordable, skip warp: `handle_warp_cost_choice`
+            // casts for the printed cost.
+            if normal_affordable && !warp_affordable {
+                return handle_warp_cost_choice_with_payment_mode(
+                    state,
+                    player,
+                    object_id,
+                    card_id,
+                    crate::types::actions::AlternativeCastDecision::Normal,
+                    payment_mode,
+                    events,
+                );
+            }
+            // CR 601.2a + CR 118.9b: from the graveyard the warp cast is the
+            // only one the permission grants, so it is elected explicitly.
+            if !from_hand && warp_affordable {
+                return handle_warp_cost_choice_with_payment_mode(
+                    state,
+                    player,
+                    object_id,
+                    card_id,
+                    crate::types::actions::AlternativeCastDecision::Alternative,
+                    payment_mode,
+                    events,
+                );
+            }
+            if !printed_cost_cast_allowed {
+                return Err(EngineError::InvalidAction(
+                    "No legal warp cast from graveyard".to_string(),
+                ));
+            }
+            // From the hand with only warp (or neither) affordable,
+            // prepare_spell_cast picks CastingVariant::Warp via precedence.
         }
     }
 
@@ -23018,7 +23106,7 @@ fn continue_cast_after_face_choice(
     // blitz cast, so there is no printed-cost branch to compare against and the
     // blitz path is taken directly. Mirrors the Bestow zone gate.
     if let Some(obj) = state.objects.get(&object_id) {
-        if let Some(BlitzOffer {
+        if let Some(AlternativeCostOffer {
             mana: blitz_mana_eff,
             residual: blitz_non_mana_part,
             affordable: blitz_affordable,
@@ -26652,6 +26740,29 @@ fn can_cast_prepared_now_with_probe(
             Ok(Some(FlashbackCost::NonMana(ref cost)))
                 if !cost.is_payable_for_spell(state, player, prepared.object_id) =>
             {
+                return false;
+            }
+            Err(_) => return false,
+            Ok(_) => {}
+        }
+    }
+
+    // CR 118.9 + CR 601.2h: the non-mana part of a madness, freerunning or warp cost
+    // (`alternative_cost_residual`, the authority payment charges) must be
+    // payable in full, so legal actions never offer a cast whose payment must
+    // fail (Escape Detection with no blue creature to return).
+    if matches!(
+        prepared.casting_variant,
+        CastingVariant::Madness | CastingVariant::Freerunning | CastingVariant::Warp
+    ) {
+        match casting_costs::alternative_cost_residual(
+            state,
+            player,
+            prepared.object_id,
+            prepared.casting_variant,
+            prepared.alternative_cost_keyword.as_ref(),
+        ) {
+            Ok(Some(ref cost)) if !cost.is_payable_for_spell(state, player, prepared.object_id) => {
                 return false;
             }
             Err(_) => return false,
@@ -33531,9 +33642,10 @@ fn bestowed_aura_targets(
         .unwrap_or_default()
 }
 
-/// A Blitz cast on offer for this object: its effective mana sub-cost, its
-/// non-mana residual, and whether both are payable now.
-struct BlitzOffer {
+/// An alternative-cost cast (Blitz, Warp) on offer for this object: its
+/// effective mana sub-cost, its non-mana residual, and whether both are
+/// payable now.
+struct AlternativeCostOffer {
     mana: Option<crate::types::mana::ManaCost>,
     residual: Option<AbilityCost>,
     affordable: bool,
@@ -33553,10 +33665,7 @@ fn blitz_offer(
     object_id: ObjectId,
     obj: &GameObject,
     route: OfferRoute<'_>,
-) -> Option<BlitzOffer> {
-    let authority = route
-        .authority(state, player, object_id, obj, CastingVariant::Blitz)
-        .ok()?;
+) -> Option<AlternativeCostOffer> {
     // CR 604.1: honor a Blitz cost granted by a static, not only printed Blitz.
     // CR 702.152b makes Blitz single-instance, so the dedup-by-kind
     // `effective_spell_keywords` collector is correct here.
@@ -33566,14 +33675,64 @@ fn blitz_offer(
             crate::types::keywords::Keyword::Blitz(cost) => Some(cost.clone()),
             _ => None,
         })?;
-    // CR 601.2f-h + CR 118.9d: split the (possibly compound) blitz cost into its
-    // mana sub-cost and non-mana residual ("Discard a card" / "Pay 2 life"), then
-    // apply active cost modifiers to the mana sub-cost only — CR 118.9d applies
-    // modifiers to the alternative cost that is actually being paid.
-    //
+    alternative_cost_offer(
+        state,
+        player,
+        object_id,
+        obj,
+        route,
+        CastingVariant::Blitz,
+        split_blitz_cost_components(&blitz_cost),
+    )
+}
+
+/// CR 702.185a + CR 601.2f-h + CR 118.9d: the Warp alternative this object can
+/// be cast for from its current zone under `route`, or `None` when it has no
+/// Warp or the zone doesn't allow it: the hand, or the graveyard under a
+/// `GraveyardCastPermission` that admits it ("You may cast this card from your
+/// graveyard using its warp ability." — Timeline Culler). Mirrors
+/// `blitz_offer`.
+fn warp_offer(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    obj: &GameObject,
+    route: OfferRoute<'_>,
+) -> Option<AlternativeCostOffer> {
+    let warp_cost = obj.keywords.iter().find_map(|k| match k {
+        crate::types::keywords::Keyword::Warp(cost) => Some(cost.clone()),
+        _ => None,
+    })?;
+    alternative_cost_offer(
+        state,
+        player,
+        object_id,
+        obj,
+        route,
+        CastingVariant::Warp,
+        split_alt_cost_components(&warp_cost),
+    )
+}
+
+/// CR 601.2f-h + CR 118.9d: an alternative cost already split into its mana
+/// sub-cost and non-mana residual ("Discard a card" / "Pay 2 life"), priced
+/// for `variant` under `route`. Active cost modifiers apply to the mana
+/// sub-cost only — CR 118.9d applies modifiers to the alternative cost that is
+/// actually being paid.
+fn alternative_cost_offer(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    obj: &GameObject,
+    route: OfferRoute<'_>,
+    variant: CastingVariant,
+    (mana_part, residual): (Option<crate::types::mana::ManaCost>, Option<AbilityCost>),
+) -> Option<AlternativeCostOffer> {
+    let authority = route
+        .authority(state, player, object_id, obj, variant)
+        .ok()?;
     // CR 611.2f + CR 118.9d: priced under the permission's terms, so a reduction
     // reads the spell as the grant's rider makes it (a Vampire through the Tomb).
-    let (mana_part, residual) = split_blitz_cost_components(&blitz_cost);
     let terms_state = authority
         .as_deref()
         .and_then(|authority| authority.payment_terms_state(state));
@@ -33582,19 +33741,19 @@ fn blitz_offer(
         apply_cost_modifiers_to_base(state, player, object_id, m.clone())
             .unwrap_or_else(|| m.clone())
     });
-    // CR 601.2c: a creature spell cast for its blitz cost has no targets, so
-    // its total is priced against the one empty target assignment.
+    // CR 601.2c: a creature spell cast for its blitz or warp cost has no
+    // targets, so its total is priced against the one empty target assignment.
     let affordable = alternative_cost_offer_payable(
         state,
         player,
         object_id,
-        CastingVariant::Blitz,
+        variant,
         authority.as_deref(),
         &mana_part,
         &residual,
         &[Vec::new()],
     );
-    Some(BlitzOffer {
+    Some(AlternativeCostOffer {
         mana,
         residual,
         affordable,
@@ -33774,7 +33933,7 @@ fn alternative_cost_offer_payable(
 
 /// CR 601.2a + CR 601.2f + CR 118.9: the single graveyard-permission casting
 /// candidate is prepared against the printed cost, but the cast handler also
-/// takes it for the card's own Blitz or Bestow cost from the graveyard. It is
+/// takes it for the card's own Blitz, Warp or Bestow cost from the graveyard. It is
 /// castable when that alternative is on offer and payable, judged by the same
 /// offers the handler reads.
 fn graveyard_alternative_cost_castable(
@@ -33787,13 +33946,15 @@ fn graveyard_alternative_cost_castable(
     }
     blitz_offer(state, player, obj.id, obj, OfferRoute::Unannounced)
         .is_some_and(|offer| offer.affordable)
+        || warp_offer(state, player, obj.id, obj, OfferRoute::Unannounced)
+            .is_some_and(|offer| offer.affordable)
         || bestow_offer(state, player, obj.id, obj, OfferRoute::Unannounced)
             .is_some_and(|offer| offer.offerable)
 }
 
 /// CR 601.2a + CR 601.2b + CR 118.9b: the card's own alternative-cost casts
-/// from the graveyard, one casting option per method and announcement: Blitz
-/// and Bestow, each under every permission that admits the method (for a
+/// from the graveyard, one casting option per method and announcement: Blitz,
+/// Warp and Bestow, each under every permission that admits the method (for a
 /// per-type permission, once per slot of the spell as it will be cast; see
 /// `graveyard_authority_announcements`). Whether each is payable is
 /// castability's question, judged by the offer under that announcement.
@@ -33823,6 +33984,16 @@ fn graveyard_rider_candidates(
             }),
         );
     }
+    // CR 702.185a + CR 118.9b: Timeline Culler's "using its warp ability".
+    if has(KeywordKind::Warp) {
+        riders.extend(
+            graveyard_authority_announcements(state, player, object_id, Some(CastingVariant::Warp))
+                .into_iter()
+                .map(|authority| {
+                    CastingCandidate::announced(CastingVariant::Warp, authority.announcement)
+                }),
+        );
+    }
     if has(KeywordKind::Bestow) {
         if let Some(bestowed) = bestowed_form(state, object_id) {
             riders.extend(
@@ -33844,7 +34015,7 @@ fn graveyard_rider_candidates(
 
 /// CR 601.2b: is the graveyard's printed-cost option also standing for the
 /// card's one alternative (see the fold in `casting_variant_candidates`)? True
-/// when no Blitz / Bestow option was added beside it, so the cast handler's
+/// when no Blitz / Warp / Bestow option was added beside it, so the cast handler's
 /// two-way `AlternativeCastChoice` makes that choice.
 fn graveyard_permission_option_folds_rider(
     state: &GameState,
@@ -33853,10 +34024,15 @@ fn graveyard_permission_option_folds_rider(
 ) -> bool {
     !casting_variant_candidates(state, player, object_id)
         .iter()
-        .any(|variant| matches!(variant, CastingVariant::Blitz | CastingVariant::Bestow))
+        .any(|variant| {
+            matches!(
+                variant,
+                CastingVariant::Blitz | CastingVariant::Warp | CastingVariant::Bestow
+            )
+        })
 }
 
-/// CR 601.2f + CR 118.9: castability of the card's own Blitz / Bestow option
+/// CR 601.2f + CR 118.9: castability of the card's own Blitz / Warp / Bestow option
 /// from the graveyard is the offer the cast handler reads, under the
 /// permission the option is announced under (`authority`, from the prepared
 /// cast): mana with any Defiler reduction and its combined life, the non-mana
@@ -33876,6 +34052,9 @@ fn graveyard_rider_option_castable(
     match variant {
         CastingVariant::Blitz => Some(route.is_some_and(|route| {
             blitz_offer(state, player, obj.id, obj, route).is_some_and(|offer| offer.affordable)
+        })),
+        CastingVariant::Warp => Some(route.is_some_and(|route| {
+            warp_offer(state, player, obj.id, obj, route).is_some_and(|offer| offer.affordable)
         })),
         CastingVariant::Bestow => Some(route.is_some_and(|route| {
             bestow_offer(state, player, obj.id, obj, route).is_some_and(|offer| offer.offerable)
@@ -33908,7 +34087,7 @@ pub(super) fn split_blitz_cost_components(
 /// pure non-mana, or `(Some(mana), Some(residual))` for compound costs like
 /// "Flashback—{1}{U}, Pay 3 life". Lifted out of
 /// `split_flashback_cost_components` so flashback/evoke share one walker.
-pub(super) fn split_alt_cost_components(
+pub fn split_alt_cost_components(
     cost: &AbilityCost,
 ) -> (Option<crate::types::mana::ManaCost>, Option<AbilityCost>) {
     match cost {

@@ -339,12 +339,12 @@ export function formatKeywordManaCost(cost: ManaCost): string {
 /** Keywords whose payload is a bare ManaCost. */
 const MANA_COST_KEYWORDS = new Set([
   "Reconfigure", "Kicker", "Equip", "Ninjutsu", "CommanderNinjutsu",
-  "Prowl", "Megamorph", "Mayhem", "Madness", "Miracle", "Dash",
+  "Prowl", "Megamorph", "Mayhem", "Miracle", "Dash",
   "Harmonize", "Foretell", "Mutate", "Disturb", "Overload",
   "Spectacle", "Surge", "Encore", "Outlast", "Scavenge", "Fortify",
-  "Plot", "Offspring", "LevelUp", "Warp", "Sneak", "WebSlinging", "Squad",
+  "Plot", "Offspring", "LevelUp", "Sneak", "WebSlinging", "Squad",
   "Transmute", "Transfigure", "Cleave",
-  "MoreThanMeetsTheEye", "Freerunning", "Specialize",
+  "MoreThanMeetsTheEye", "Specialize",
 ]);
 
 /**
@@ -357,7 +357,9 @@ const MANA_OR_NON_MANA_COST_KEYWORDS = new Set([
 ]);
 
 /** Keywords whose payload is an AbilityCost. */
-const ABILITY_COST_KEYWORDS = new Set(["CumulativeUpkeep", "Escalate", "Recover", "Unearth"]);
+const ABILITY_COST_KEYWORDS = new Set([
+  "CumulativeUpkeep", "Escalate", "Recover", "Unearth", "Madness", "Warp", "Freerunning",
+]);
 
 function formatManaOrNonManaCost(val: { type: string; data: unknown }): string | null {
   if (val.type === "Mana") return formatKeywordManaCost(val.data as ManaCost);
