@@ -8,6 +8,9 @@
 //! - **Battlefield Thaumaturge**: "Each instant and sorcery spell you cast
 //!   costs {1} less to cast for each creature it targets." Conta só alvos
 //!   criatura distintos da mágica (CR 115.3, CR 601.2c, CR 601.2f).
+//! - **Hinata, Dawn-Crowned**: "Spells you cast cost {1} less to cast for each
+//!   target. Spells your opponents cast cost {1} more to cast for each target."
+//!   Um mesmo alvo escolhido duas vezes conta uma (CR 115.3, CR 601.2f).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
@@ -134,6 +137,7 @@ fn wayta_fight_against_an_opponents_creature_pays_full_cost() {
 }
 
 const THAUMATURGE: &str = "Each instant and sorcery spell you cast costs {1} less to cast for each creature it targets.\nHeroic — Whenever you cast a spell that targets this creature, this creature gains hexproof until end of turn.";
+const HINATA: &str = "Flying, trample\nSpells you cast cost {1} less to cast for each target.\nSpells your opponents cast cost {1} more to cast for each target.";
 /// Dois alvos de classes diferentes: uma criatura e um jogador.
 const TAP_AND_DRAW: &str = "Tap target creature. Target player draws a card.";
 /// Dois alvos criatura, que podem ser a mesma.
@@ -287,4 +291,102 @@ fn thaumaturge_two_creature_targets_cost_only_blue() {
         &[TargetRef::Object(bear), TargetRef::Object(rival)],
     ));
     assert!(runner.state().objects[&rival].tapped);
+}
+
+#[test]
+fn hinata_counts_each_distinct_target_once() {
+    // Dois alvos distintos (criatura e jogador): {2}{U} vira {U}.
+    let SpellBoard {
+        mut runner,
+        spell,
+        rival,
+        ..
+    } = spell_board(
+        ("Hinata, Dawn-Crowned", HINATA),
+        P0,
+        TAP_AND_DRAW,
+        blue_plus(0),
+    );
+    assert!(cast_with_targets(
+        &mut runner,
+        spell,
+        &[TargetRef::Object(rival), TargetRef::Player(P0)],
+    ));
+    assert!(runner.state().objects[&rival].tapped);
+
+    // A mesma criatura nas duas instâncias de "target" conta uma vez: {1}{U}.
+    let SpellBoard {
+        mut runner,
+        spell,
+        rival,
+        ..
+    } = spell_board(
+        ("Hinata, Dawn-Crowned", HINATA),
+        P0,
+        PUMP_AND_TAP,
+        blue_plus(0),
+    );
+    assert!(!cast_with_targets(
+        &mut runner,
+        spell,
+        &[TargetRef::Object(rival), TargetRef::Object(rival)],
+    ));
+    let SpellBoard {
+        mut runner,
+        spell,
+        rival,
+        ..
+    } = spell_board(
+        ("Hinata, Dawn-Crowned", HINATA),
+        P0,
+        PUMP_AND_TAP,
+        blue_plus(1),
+    );
+    assert!(cast_with_targets(
+        &mut runner,
+        spell,
+        &[TargetRef::Object(rival), TargetRef::Object(rival)],
+    ));
+    assert!(runner.state().objects[&rival].tapped);
+}
+
+#[test]
+fn hinata_taxes_opponents_per_target() {
+    // O oponente paga {2}{U} + {2}: com {4}{U} não basta.
+    let SpellBoard {
+        mut runner,
+        spell,
+        bear,
+        ..
+    } = spell_board(
+        ("Hinata, Dawn-Crowned", HINATA),
+        P1,
+        TAP_AND_DRAW,
+        blue_plus(3),
+    );
+    assert!(!cast_with_targets(
+        &mut runner,
+        spell,
+        &[TargetRef::Object(bear), TargetRef::Player(P1)],
+    ));
+    assert!(!runner.state().objects[&bear].tapped);
+
+    let SpellBoard {
+        mut runner,
+        spell,
+        bear,
+        ..
+    } = spell_board(
+        ("Hinata, Dawn-Crowned", HINATA),
+        P1,
+        TAP_AND_DRAW,
+        blue_plus(4),
+    );
+    assert!(cast_with_targets(
+        &mut runner,
+        spell,
+        &[TargetRef::Object(bear), TargetRef::Player(P1)],
+    ));
+    assert!(runner.state().objects[&bear].tapped);
+    assert!(runner.state().players[1].mana_pool.is_empty());
 }

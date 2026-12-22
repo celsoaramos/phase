@@ -592,11 +592,18 @@ pub(crate) fn try_parse_commander_tax_life_replacement(
     )
 }
 
-/// CR 115.1 + CR 601.2c + CR 601.2f: "for each <type phrase> it targets"
-/// (Battlefield Thaumaturge) counts the distinct targets of that type
-/// announced for the spell being cast.
+/// CR 115.1 + CR 601.2c + CR 601.2f: "for each target" (Hinata, Dawn-Crowned)
+/// and "for each <type phrase> it targets" (Battlefield Thaumaturge) count the
+/// distinct targets announced for the spell being cast, restricted to the type
+/// phrase when one is printed.
 #[inline(never)]
 fn parse_for_each_spell_target(count_lower: &str) -> Option<QuantityRef> {
+    if all_consuming(tag::<_, _, OracleError<'_>>("target"))
+        .parse(count_lower)
+        .is_ok()
+    {
+        return Some(QuantityRef::TargetCount { filter: None });
+    }
     let (_, (phrase, _)) = all_consuming((
         take_until::<_, _, OracleError<'_>>(" it targets"),
         tag(" it targets"),

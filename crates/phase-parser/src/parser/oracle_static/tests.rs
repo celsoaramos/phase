@@ -6840,7 +6840,8 @@ fn static_this_spell_cost_less_self_scoped_in_castable_zones() {
 }
 
 /// CR 115.1 + CR 601.2c + CR 601.2f: "for each <type> it targets" counts the
-/// spell's distinct targets of that type (Battlefield Thaumaturge).
+/// spell's distinct targets of that type (Battlefield Thaumaturge); a bare
+/// "for each target" counts every target (Hinata, Dawn-Crowned).
 #[test]
 fn static_spell_cost_per_chosen_target() {
     let thaumaturge = parse_static_line(
@@ -6863,6 +6864,30 @@ fn static_spell_cost_per_chosen_target() {
     };
     assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
 
+    for (line, mode) in [
+        (
+            "Spells you cast cost {1} less to cast for each target.",
+            CostModifyMode::Reduce,
+        ),
+        (
+            "Spells your opponents cast cost {1} more to cast for each target.",
+            CostModifyMode::Raise,
+        ),
+    ] {
+        let def = parse_static_line(line).expect("Hinata line should parse");
+        assert!(
+            matches!(
+                &def.mode,
+                StaticMode::ModifyCost {
+                    mode: m,
+                    dynamic_count: Some(QuantityRef::TargetCount { filter: None }),
+                    ..
+                } if *m == mode
+            ),
+            "{line}: {:?}",
+            def.mode
+        );
+    }
     // "for each target beyond the first" (Strive) is not this count.
     assert!(!matches!(
         parse_static_line("This spell costs {1} more to cast for each target beyond the first.")
