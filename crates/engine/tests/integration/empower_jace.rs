@@ -21,9 +21,9 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::token_presets::known_token_preset_by_id;
 use engine::parser::oracle::{parse_oracle_text, ParsedAbilities};
 use engine::types::ability::{
-    AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AggregateFunction,
-    ControllerRef, DamageChannel, Effect, EffectKind, QuantityExpr, QuantityModification,
-    QuantityRef, ReplacementDefinition, ReplacementMode, TargetFilter,
+    AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, ControllerRef, DamageChannel,
+    Effect, EffectKind, QuantityExpr, QuantityModification, QuantityRef, ReplacementDefinition,
+    ReplacementMode, TargetFilter,
 };
 use engine::types::actions::{DebugAction, DebugTokenRequest, GameAction};
 use engine::types::card_type::CoreType;
@@ -700,7 +700,9 @@ fn assert_root_empower(def: &AbilityDefinition, card: &str) {
 
 /// Violent Echoes (C2.7 / M6): the Empower consequent is the damage's
 /// `sub_ability`, gated on `PreviousEffectAmount { channel: Excess }`, and its N
-/// is bound to the resolution-local excess read.
+/// is bound to "that excess damage" — `QuantityRef::AntecedentExcessDamage`,
+/// which reads this resolution's recorded excess first (CR 120.10 + CR 608.2c),
+/// the same value the gate tested.
 fn assert_violent_echoes_consequent_is_bound_and_nested() {
     let p = parse(
         VIOLENT_ECHOES,
@@ -738,10 +740,7 @@ fn assert_violent_echoes_consequent_is_bound_and_nested() {
     assert_eq!(
         count,
         &QuantityExpr::Ref {
-            qty: QuantityRef::PreviousEffectAmount {
-                channel: DamageChannel::Excess,
-                aggregate: AggregateFunction::Sum,
-            },
+            qty: QuantityRef::AntecedentExcessDamage,
         },
         "CR 107.3c + CR 120.10: X is the excess this resolution dealt"
     );
@@ -950,9 +949,8 @@ fn a2_6_every_host_shape_parses_to_the_empower_leaf() {
 
     // Conditional consequent (C2.7 / M6): the Empower clause sits nested under
     // the excess-damage condition, not as a sibling of the damage. Its "where X
-    // is that excess damage" definition is declined by the clause-level count
-    // grammar, deferred by the recogniser, and bound at definition assembly
-    // under the condition's licence.
+    // is that excess damage" definition binds to the antecedent's excess, which
+    // under the condition reads this resolution's excess.
     assert_violent_echoes_consequent_is_bound_and_nested();
 }
 
@@ -1004,9 +1002,8 @@ fn a2_12_where_x_binders_bind_or_stay_honest() {
         ),
         "Overwrite: N is the exiled-this-way count, got {count:?}"
     );
-    // A2.12a: "that excess damage" (M6 direction): `parse_count_expr` cannot
-    // bind this description, so the recogniser defers it and definition
-    // assembly binds it under the excess-damage condition's licence.
+    // A2.12a: "that excess damage" (M6 direction) binds to its antecedent's
+    // excess (`AntecedentExcessDamage`, CR 120.10 + CR 608.2c).
     assert_violent_echoes_consequent_is_bound_and_nested();
 
     // A2.12b (synthetic grammar row): a definition the def-level binder cannot

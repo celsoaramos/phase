@@ -37895,12 +37895,28 @@ mod tests {
         );
     }
 
-    /// CR 107.3c + CR 120.10: a where-X definition the clause-level count grammar
-    /// declines (the context-dependent demonstrative) is stripped so the keyword
-    /// action parses; binding is deferred to the definition-level pass.
+    /// CR 107.3c + CR 120.10 + CR 608.2c: the demonstrative "that excess damage"
+    /// binds at the clause level to its antecedent's excess.
     #[test]
-    fn parse_empower_jace_defers_a_context_dependent_where_x() {
+    fn parse_empower_jace_binds_that_excess_damage_to_its_antecedent() {
         let text = "Empower Jace X, where X is that excess damage";
+        let lower = text.to_lowercase();
+        assert_eq!(
+            parse_empower_jace(text, &lower),
+            Some(Effect::EmpowerJace {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::AntecedentExcessDamage
+                }
+            })
+        );
+    }
+
+    /// CR 107.3c: a where-X definition the clause-level count grammar declines
+    /// is stripped so the keyword action parses; binding is deferred to the
+    /// definition-level pass.
+    #[test]
+    fn parse_empower_jace_defers_an_unbound_where_x() {
+        let text = "Empower Jace X, where X is the number of glorbs";
         let lower = text.to_lowercase();
         assert_eq!(
             parse_empower_jace(text, &lower),

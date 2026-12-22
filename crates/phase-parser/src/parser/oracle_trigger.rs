@@ -25083,6 +25083,7 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
 
     // CR 309.4c + CR 701.49: "Whenever you venture into the dungeon" — fires each
     // time the controller's venture marker enters a dungeon room.
+    if let Some(after) = parse_venture_into_dungeon_trigger(lower) {
         if !after.trim().is_empty() {
             return None;
         }

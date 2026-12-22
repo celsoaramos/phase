@@ -2486,7 +2486,10 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         // above → true); classified with the newer event-live
         // TimesCostPaidThisResolution twin → false.
         | QuantityRef::EventContextSourceModesChosen
-        | QuantityRef::TimesCostPaidThisResolution => false,
+        | QuantityRef::TimesCostPaidThisResolution
+        // CR 120.10: newer than the frozen 12 — classified with the event-live
+        // twins above → false.
+        | QuantityRef::AntecedentExcessDamage => false,
     }
 }
 
