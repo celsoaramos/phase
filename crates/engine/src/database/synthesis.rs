@@ -9913,9 +9913,15 @@ pub fn synthesize_suspend(face: &mut CardFace) {
                     if *counter_type == CounterType::Time
             )
     });
-    // CR 702.62a: no card prints suspend 0 ("X can't be 0", Aeon Chronicler); a count of 0 is
-    // the placeholder for an unread X, whose cost reads {0} too.
-    if time_counters > 0 && !already_has_activation {
+    // CR 702.62a: no card prints suspend 0. A count of 0 is either the bare
+    // granted/placeholder "suspend" (no cost to pay, so no hand action) or a
+    // printed "Suspend X—[cost]", whose cost carries the {X}.
+    // CR 107.3d: that X is announced as the special action is taken. Every
+    // Suspend X card (Aeon Chronicler, Benalish Commander, Detritivore, Fungal
+    // Behemoth, Roiling Horror) prints "X can't be 0" with it; the line loop
+    // strips that annotation before keyword routing, so the floor rides here.
+    let x_suspend = time_counters == 0 && suspend_cost.has_x();
+    if (time_counters > 0 || x_suspend) && !already_has_activation {
         let composite_cost = AbilityCost::Composite {
             costs: vec![
                 AbilityCost::Mana {
@@ -9936,8 +9942,16 @@ pub fn synthesize_suspend(face: &mut CardFace) {
             // takes the canonical `as_str()` value ("time").
             Effect::PutCounter {
                 counter_type: CounterType::Time,
-                count: QuantityExpr::Fixed {
-                    value: time_counters as i32,
+                count: if x_suspend {
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::Variable {
+                            name: "X".to_string(),
+                        },
+                    }
+                } else {
+                    QuantityExpr::Fixed {
+                        value: time_counters as i32,
+                    }
                 },
                 target: TargetFilter::SelfRef,
             },
@@ -9945,6 +9959,10 @@ pub fn synthesize_suspend(face: &mut CardFace) {
         .cost(composite_cost)
         .activation_restrictions(vec![ActivationRestriction::MatchesCardCastTiming]);
         def.activation_zone = Some(Zone::Hand);
+        if x_suspend {
+            // "X can't be 0."
+            def.min_x_value = 1;
+        }
         face.abilities.push(def);
     }
 
