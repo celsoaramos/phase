@@ -264,7 +264,6 @@ fn source_scoped(id: ObjectId) -> Option<TargetFilter> {
 /// created for Ria's controller. Ria does not attack, so battle cry never pumps
 /// the Bear (power stays 3).
 #[test]
-#[ignore = "Ria's prevention clause is an honest parser gap until combat damage keeps a one-shot shield bound to a whole redirected/split instance and preserves the replacement-ordering choice"]
 fn ria_prevents_targeted_creatures_player_damage_and_creates_that_many_mites() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -384,7 +383,6 @@ fn ria_prevents_targeted_creatures_player_damage_and_creates_that_many_mites() {
 /// destroyed), no Mites are created, P1 takes no damage, and the unused
 /// shield is gone after combat.
 #[test]
-#[ignore = "Ria's prevention clause is an honest parser gap until combat damage keeps a one-shot shield bound to a whole redirected/split instance and preserves the replacement-ordering choice"]
 fn ria_shield_does_not_prevent_damage_to_a_blocker_and_ends_with_combat() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -438,7 +436,6 @@ fn ria_shield_does_not_prevent_damage_to_a_blocker_and_ends_with_combat() {
 /// targeted, the untargeted 2/2's damage is dealt and only the Bear's 3 is
 /// prevented (Ria does not attack, so the Bear's power stays 3).
 #[test]
-#[ignore = "Ria's prevention clause is an honest parser gap until combat damage keeps a one-shot shield bound to a whole redirected/split instance and preserves the replacement-ordering choice"]
 fn ria_shield_binds_only_the_targeted_attacker() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -471,7 +468,6 @@ fn ria_shield_binds_only_the_targeted_attacker() {
 /// 1 to the blocker (dealt) and 3 to P1 (prevented); "that many" is the 3
 /// prevented, not the Bear's full 4.
 #[test]
-#[ignore = "Ria's prevention clause is an honest parser gap until combat damage keeps a one-shot shield bound to a whole redirected/split instance and preserves the replacement-ordering choice"]
 fn ria_prevents_trample_excess_and_creates_mites_for_the_prevented_amount() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -510,7 +506,6 @@ fn ria_prevents_trample_excess_and_creates_mites_for_the_prevented_amount() {
 /// independently of Ria; Ria leaving the battlefield before damage does not
 /// remove it, and the tokens are still created for Ria's controller (CR 111.2).
 #[test]
-#[ignore = "Ria's prevention clause is an honest parser gap until combat damage keeps a one-shot shield bound to a whole redirected/split instance and preserves the replacement-ordering choice"]
 fn ria_shield_survives_ria_leaving_the_battlefield() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -564,12 +559,10 @@ fn chain_has_unimplemented(def: &AbilityDefinition) -> bool {
 }
 
 /// T6 — full-card parse: battle cry is recognized (CR 702.91) and the
-/// beginning-of-combat trigger's prevention sentence is an honest
-/// `Unimplemented` gap, never the generic branch's source-less shield. T1–T5
-/// are ignored until the combat damage-instance/ordering contract lands; flip
-/// this test back to "no gaps" with them.
+/// beginning-of-combat trigger's prevention sentence lowers to the
+/// source-scoped one-shot shield, never the generic branch's source-less one.
 #[test]
-fn ria_prevention_clause_is_an_honest_gap() {
+fn ria_card_parses_without_gaps() {
     let parsed = parse_oracle_text(
         RIA_ORACLE,
         RIA_NAME,
@@ -592,11 +585,18 @@ fn ria_prevention_clause_is_an_honest_gap() {
         .as_deref()
         .expect("reach guard: the trigger has a body");
     assert!(
-        matches!(&*body.effect, Effect::Unimplemented { .. }),
-        "the prevention sentence must stay an honest gap, got {:?}",
+        matches!(
+            &*body.effect,
+            Effect::PreventDamage {
+                amount: PreventionAmount::NextInstance,
+                damage_source_filter: Some(_),
+                ..
+            }
+        ),
+        "the prevention sentence is a source-scoped one-shot shield, got {:?}",
         body.effect
     );
-    assert!(chain_has_unimplemented(body));
+    assert!(!chain_has_unimplemented(body), "{body:?}");
     for trigger in &parsed.triggers {
         assert!(
             !matches!(trigger.mode, TriggerMode::Unknown(_)),
@@ -613,8 +613,7 @@ fn ria_prevention_clause_is_an_honest_gap() {
 
 /// CR 601.2c + CR 115.10a + CR 609.7a: this typed primitive declares its
 /// creature damage source, while Player is an untargeted recipient scope.
-/// This synthetic fixture exercises the supported primitive, not Ria's
-/// unsupported Oracle clause or its prevented-damage token rider.
+/// This synthetic fixture exercises the primitive outside a trigger body.
 #[test]
 fn source_scoped_player_prevention_cast_captures_only_the_creature_source() {
     let mut scenario = GameScenario::new();

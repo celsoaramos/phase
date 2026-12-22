@@ -5557,6 +5557,7 @@ fn apply_copy_target_choice(
                 controller: player,
                 donor: Some(ObjectIncarnationRef::from_object(target)),
                 double_faced: None,
+                attach_to: None,
             };
             let Some(crate::types::game_state::PendingLiminalEntryResume::OutsideGameCard {
                 mut event,
@@ -13978,6 +13979,7 @@ mod tests {
                 donor: None,
                 // Single-faced fixture values: no other face to carry.
                 double_faced: None,
+                attach_to: None,
             }),
             enter_tapped: EtbTapState::Unspecified,
             enter_with_counters: Vec::new(),

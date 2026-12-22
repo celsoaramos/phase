@@ -4563,6 +4563,7 @@ fn try_resolve_copy_batch(
         count: QuantityExpr::Fixed { value: 1 },
         extra_keywords,
         additional_modifications,
+        attach_to: _,
     } = &sub.effect
     else {
         return false;
@@ -5063,7 +5064,7 @@ pub(super) fn place_token_blocking(
     }
 }
 
-fn resolve_attach_host(
+pub(super) fn resolve_attach_host(
     state: &GameState,
     ability: &ResolvedAbility,
     filter: &TargetFilter,
@@ -9538,6 +9539,7 @@ mod tests {
                 source_id: voice,
                 controller: PlayerId(0),
                 donor: None,
+                attach_to: None,
             };
             let spec = copy_probe_spec_for(voice, PlayerId(0), None, &copy.values);
             let delivery = PendingTokenEventDelivery {
@@ -11628,6 +11630,7 @@ mod tests {
                     donor: None,
                     // Single-faced fixture values: no other face to carry.
                     double_faced: None,
+                    attach_to: None,
                 })),
                 spec_resume: None,
                 enter_tapped: EtbTapState::Unspecified,

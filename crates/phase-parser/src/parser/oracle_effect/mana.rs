@@ -1594,6 +1594,18 @@ fn scan_mana_production_type(
                     })
                 },
             ),
+            // CR 207.5: "one mana of either of the circled colors" (Cryptic
+            // Spires). The circled symbols are written into `color_options` when
+            // the two colors are recorded; until then no type is defined and the
+            // ability produces no mana (CR 106.5).
+            value(
+                ManaProduction::AnyOneColor {
+                    count: count.clone(),
+                    color_options: Vec::new(),
+                    contribution,
+                },
+                tag("mana of either of the circled colors"),
+            ),
             value(
                 ManaProduction::AnyOneColor {
                     count: count.clone(),

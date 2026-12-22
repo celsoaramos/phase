@@ -361,6 +361,7 @@ fn cross_controller_copy_scenario(p0_creature: Option<&str>) -> (GameRunner, Obj
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: Vec::new(),
             additional_modifications: Vec::new(),
+            attach_to: None,
         })
         .id();
 
@@ -679,6 +680,7 @@ fn aura_creature_copy_is_created_then_swept() {
             additional_modifications: vec![ContinuousModification::AddType {
                 core_type: CoreType::Creature,
             }],
+            attach_to: None,
         })
         .id();
     let aura = scenario
@@ -821,6 +823,7 @@ fn two_copies_each_choose_their_own_host() {
             count: QuantityExpr::Fixed { value: 2 },
             extra_keywords: Vec::new(),
             additional_modifications: Vec::new(),
+            attach_to: None,
         })
         .id();
     let host_a = scenario.add_creature(P0, "Host A", 2, 2).id();
@@ -1031,6 +1034,7 @@ fn fylgja_copy_scenario_with(
             count: QuantityExpr::Fixed { value: count },
             extra_keywords: Vec::new(),
             additional_modifications,
+            attach_to: None,
         })
         .id();
     let host_ids: Vec<ObjectId> = (0..hosts)
@@ -1330,6 +1334,7 @@ fn recolored_fylgja_scenario(
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: Vec::new(),
             additional_modifications: vec![recolored_blue()],
+            attach_to: None,
         })
         .id();
     let host_ids: Vec<ObjectId> = host_protections
@@ -1470,6 +1475,7 @@ fn chosen_player_host_resume_survives_the_color_exception() {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: Vec::new(),
             additional_modifications: vec![recolored_blue()],
+            attach_to: None,
         })
         .id();
     // Fylgja's verbatim CR 614.1c "enters with four healing counters"

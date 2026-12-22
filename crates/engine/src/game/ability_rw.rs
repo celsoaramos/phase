@@ -6437,6 +6437,7 @@ fn rw_effect(
             count,
             extra_keywords: _,
             additional_modifications: _,
+            attach_to: _,
         } => {
             let mut p = RwProfile::empty();
             p.writes_external.set(StateKind::SetMembership);
@@ -9443,6 +9444,7 @@ mod tests {
             count: qfix(1),
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
 
         for (label, build) in [
@@ -9501,6 +9503,7 @@ mod tests {
             count: qfix(1),
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
 
         for (label, build) in [

@@ -1200,7 +1200,9 @@ fn is_replacement_pattern_head_scoped(lower: &str) -> bool {
 }
 
 fn is_replacement_compound_pattern(lower: &str) -> bool {
-    if is_as_enters_choose_pattern(lower) {
+    if is_as_enters_choose_pattern(lower)
+        || super::oracle_replacement::is_circled_colors_instruction(lower)
+    {
         return true;
     }
     // CR 614.1c + CR 614.12: "You may have ~ enter tapped. If you do, …"

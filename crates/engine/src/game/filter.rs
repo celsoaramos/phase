@@ -17856,6 +17856,7 @@ mod tests {
                 controller: PlayerId(0),
                 // Test-only enter-as-copy fixture stages no donor.
                 donor: None,
+                attach_to: None,
             }));
         }
         assert_projection_reads(
@@ -31443,6 +31444,7 @@ mod tests {
                 donor: None,
                 // Single-faced fixture values: no other face to carry.
                 double_faced: None,
+                attach_to: None,
             }));
             *face_down_profile = Some(Box::new(FaceDownProfile::vanilla_2_2()));
         } else {

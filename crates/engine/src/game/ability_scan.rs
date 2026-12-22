@@ -1575,6 +1575,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             enters_attacking: _,
             attack_destination,
             tapped: _,
+            attach_to: _,
         } => match mode {
             ScanMode::Conservative => Axes::CONSERVATIVE,
             ScanMode::LoopFirewall => {
@@ -11999,6 +12000,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
 
         for (label, build) in [
@@ -12061,6 +12063,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
 
         for (label, build) in [
@@ -16154,6 +16157,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         }
     }
 

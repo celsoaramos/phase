@@ -202,7 +202,9 @@ fn welding_jar_shields_a_blocked_artifact_creature_before_combat_damage() {
 /// Puts a destroy spell controlled by OPP on the stack, aimed at `target`
 /// (`mass`: "Destroy all artifacts" instead, with no target).
 fn push_destroy(board: &mut Board, target: Option<ObjectId>) {
-    use engine::types::ability::{Effect, ResolvedAbility, TargetFilter, TargetRef, TypeFilter, TypedFilter};
+    use engine::types::ability::{
+        Effect, ResolvedAbility, TargetFilter, TargetRef, TypeFilter, TypedFilter,
+    };
     use engine::types::game_state::{StackEntry, StackEntryKind};
     let state = &mut board.state;
     let source = create_object(

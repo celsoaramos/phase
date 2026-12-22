@@ -31,8 +31,9 @@ use crate::parser::oracle_nom::error::OracleError;
 use crate::parser::oracle_nom::primitives::parse_number;
 use crate::parser::oracle_nom::target::{controller_phrase_among_mixed_case, ControllerPhrase};
 use crate::types::ability::{
-    AbilityDefinition, AbilityKind, ControllerRef, Effect, LibraryPosition, PileSource,
-    PlayerScope, QuantityExpr, TargetFilter, TypeFilter, TypedFilter, VoterScope,
+    AbilityDefinition, AbilityKind, AggregateFunction, ControllerRef, Effect, EffectScope,
+    LibraryPosition, PileSource, PlayerScope, QuantityExpr, TargetFilter, TypeFilter, TypedFilter,
+    VoterScope,
 };
 use crate::types::zones::{EtbTapState, Zone};
 
@@ -40,6 +41,7 @@ use super::oracle_effect::parse_effect_chain_with_context_and_provenance;
 use super::oracle_ir::context::ParseContext;
 use super::oracle_ir::history_provenance::{InstructionStep, PendingHistory, PileDisposition};
 use super::oracle_ir::trigger::PileIr;
+use super::oracle_target::parse_type_phrase_folding;
 
 /// CR 700.3: Detect and parse the full pile-separation block into typed trigger
 /// IR, or return `None` if the input doesn't match.
@@ -66,6 +68,7 @@ pub(crate) fn parse_separate_into_piles_ir(
     let mut history = Vec::new();
     let effect = try_parse_reveal_separate(text, kind)
         .or_else(|| try_parse_target_player_separate(text, kind))
+        .or_else(|| try_parse_each_player_separate(text, kind))
         .or_else(|| {
             // Fall through to the battlefield partition shape (Make an Example family).
             let (rest, partition_subject) = parse_separates_line(text)?;
@@ -185,6 +188,95 @@ fn try_parse_target_player_separate(text: &str, kind: AbilityKind) -> Option<Eff
         pile_source: PileSource::Battlefield,
         unchosen_pile_effect: None,
     })
+}
+
+/// CR 700.3 + CR 102.2 + CR 608.2c: "Each player separates all [permanents] they
+/// control into two piles. For each player, one of their piles is chosen by one
+/// of their opponents of their choice. [Verb] all [permanents] in the chosen
+/// piles. [Verb] all [permanents] in the other piles." (Bend or Break).
+///
+/// `PlayerScope::Opponent` in the chooser position names an opponent of the
+/// partitioning subject, picked by that subject.
+fn try_parse_each_player_separate(text: &str, kind: AbilityKind) -> Option<Effect> {
+    let res: nom::IResult<&str, (&str, &str), OracleError<'_>> = (
+        nom::sequence::delimited(
+            tag_no_case("each player separates all "),
+            nom::bytes::complete::take_until(" they control into two piles"),
+            tag(" they control into two piles. "),
+        ),
+        nom::sequence::preceded(
+            tag_no_case(
+                "for each player, one of their piles is chosen by one of their opponents of their choice. ",
+            ),
+            nom::combinator::rest,
+        ),
+    )
+        .parse(text);
+    let (_, (population, dispositions)) = res.ok()?;
+    let (object_filter, tail) = parse_type_phrase_folding(population);
+    if !tail.trim().is_empty() || !matches!(object_filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let res: nom::IResult<&str, (&str, &str), OracleError<'_>> = (
+        nom::sequence::terminated(
+            nom::bytes::complete::take_until(" in the chosen piles. "),
+            tag(" in the chosen piles. "),
+        ),
+        nom::sequence::terminated(
+            nom::bytes::complete::take_until(" in the other piles"),
+            (tag(" in the other piles"), opt(tag("."))),
+        ),
+    )
+        .parse(dispositions);
+    let (after, (chosen, other)) = res.ok()?;
+    if !after.trim().is_empty() {
+        return None;
+    }
+    Some(Effect::SeparateIntoPiles {
+        partition_subject: VoterScope::AllPlayers,
+        object_filter,
+        chooser: PlayerScope::Opponent {
+            aggregate: AggregateFunction::Max,
+        },
+        chosen_pile_effect: Box::new(parse_mass_pile_disposition(chosen, kind)?),
+        pile_source: PileSource::Battlefield,
+        unchosen_pile_effect: Some(Box::new(parse_mass_pile_disposition(other, kind)?)),
+    })
+}
+
+/// CR 700.3 + CR 608.2c: "Destroy all lands" / "Tap all lands", said of a pile,
+/// acts on the pile's members. The resolver applies the instruction to each
+/// member, so the mass form is lowered to its single-object form.
+fn parse_mass_pile_disposition(clause: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
+    let mut parsed = parse_effect_chain_with_context_and_provenance(
+        &format!("{clause}."),
+        kind,
+        &mut ParseContext::default(),
+    )
+    .value;
+    if parsed.sub_ability.is_some() {
+        return None;
+    }
+    let single = match parsed.effect.as_ref() {
+        Effect::DestroyAll {
+            cant_regenerate, ..
+        } => Effect::Destroy {
+            target: TargetFilter::ParentTarget,
+            cant_regenerate: *cant_regenerate,
+        },
+        Effect::SetTapState {
+            scope: EffectScope::All,
+            state,
+            ..
+        } => Effect::SetTapState {
+            target: TargetFilter::ParentTarget,
+            scope: EffectScope::Single,
+            state: *state,
+        },
+        _ => return None,
+    };
+    parsed.effect = Box::new(single);
+    Some(parsed)
 }
 
 /// CR 700.3 + CR 700.3a: Consume the "Each opponent separates the creatures

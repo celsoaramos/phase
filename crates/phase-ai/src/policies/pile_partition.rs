@@ -214,6 +214,7 @@ mod tests {
                 unchosen_pile_effect: None,
                 source_id: ObjectId(1),
                 pile_source,
+                chooser_rule: engine::types::game_state::PileChooser::Fixed,
             },
             candidates: Vec::new(),
         }

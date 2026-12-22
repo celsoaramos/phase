@@ -1,4 +1,5 @@
 use crate::game::filter::{matches_target_filter, FilterContext};
+use crate::game::game_object::AttachTarget;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::game_object::{
     BackFaceData, DisplayIdentity, DisplaySource, GameObject, MergeKind,
@@ -373,6 +374,15 @@ pub(crate) fn resolve_copy_token_specs(
         return Ok(Vec::new());
     }
 
+    // CR 303.4f + CR 701.3a: "attached to that creature" — one host for the batch.
+    let attach_to = match &ability.effect {
+        Effect::CopyTokenOf {
+            attach_to: Some(filter),
+            ..
+        } => super::token::resolve_attach_host(state, ability, filter),
+        _ => None,
+    };
+
     // CR 707.2 + CR 115.1d: Build one spec per copy source. All source values
     // were read in Step 1, before the first creation, so later SBAs (e.g.,
     // legendary rule) see identical copies.
@@ -413,6 +423,7 @@ pub(crate) fn resolve_copy_token_specs(
             // bound so donor-referential exceptions halve donor values.
             donor: Some(source.incarnation),
             double_faced,
+            attach_to,
         });
     }
     Ok(specs)
@@ -1781,6 +1792,7 @@ fn apply_copy_token_batch_on_board(
         controller,
         donor,
         double_faced,
+        attach_to,
     } = copy;
     let name = values.name.clone();
     // CR 508.4: a resume carries the earlier ids so they are republished, but a
@@ -1897,6 +1909,7 @@ fn apply_copy_token_batch_on_board(
                 controller,
                 donor,
                 double_faced: double_faced.clone(),
+                attach_to,
             });
             // CR 707.9b/9c: this seam only runs when every exception is
             // stampable onto copiable values before entry, so the body is
@@ -1933,7 +1946,7 @@ fn apply_copy_token_batch_on_board(
                     enters_attacking,
                     attack_destination: attack_destination.clone(),
                     blocking_attacker,
-                    attach_to: None,
+                    attach_to,
                     sacrifice_at: sacrifice_at.clone(),
                     remaining_count: final_count.saturating_sub(index + 1),
                     created_ids: created_ids.clone(),
@@ -2032,6 +2045,7 @@ fn apply_copy_token_batch_on_board(
             controller,
             donor,
             double_faced: double_faced.clone(),
+            attach_to,
         });
         // CR 707.9: unlike the liminal seam, this one applies its exceptions
         // AFTER the birth through `apply_token_modifications`, which is pausable,
@@ -2257,6 +2271,7 @@ fn apply_copy_token_batch_on_board(
             ),
             None => crate::game::zone_pipeline::EnteringAuraHosts::NotApplicable,
         };
+        let hosts = restrict_to_named_host(hosts, attach_to);
         if matches!(
             &hosts,
             crate::game::zone_pipeline::EnteringAuraHosts::Hosts { legal_targets, .. }
@@ -2314,9 +2329,11 @@ fn apply_copy_token_batch_on_board(
 
         match crate::game::zone_pipeline::apply_entering_aura_hosts(state, token_id, hosts, events)
         {
+            crate::game::zone_pipeline::EnteringAuraAttachment::NotApplicable => {
+                attach_entered_copy_to_named_host(state, token_id, attach_to, events);
+            }
             // `NoLegalHost` is unreachable here — the empty-host arm above `continue`d.
-            crate::game::zone_pipeline::EnteringAuraAttachment::NotApplicable
-            | crate::game::zone_pipeline::EnteringAuraAttachment::Attached
+            crate::game::zone_pipeline::EnteringAuraAttachment::Attached
             | crate::game::zone_pipeline::EnteringAuraAttachment::NoLegalHost => {}
             crate::game::zone_pipeline::EnteringAuraAttachment::NeedsChoice {
                 controller: chooser,
@@ -2486,6 +2503,36 @@ impl CopyBatchIdSink<'_> {
             CopyBatchIdSink::BatchLocal(ids) => (**ids).clone(),
             CopyBatchIdSink::ResumedBatch => state.last_created_token_ids.clone(),
         }
+    }
+}
+
+/// CR 303.4f: an Aura copy created "attached to that creature" has that one host;
+/// when it can't legally enchant it, there is no legal host (CR 303.4g).
+fn restrict_to_named_host(
+    mut hosts: crate::game::zone_pipeline::EnteringAuraHosts,
+    named: Option<AttachTarget>,
+) -> crate::game::zone_pipeline::EnteringAuraHosts {
+    if let (
+        crate::game::zone_pipeline::EnteringAuraHosts::Hosts { legal_targets, .. },
+        Some(named),
+    ) = (&mut hosts, named)
+    {
+        let named = super::attach::target_ref_from_attach_target(named);
+        legal_targets.retain(|target| *target == named);
+    }
+    hosts
+}
+
+/// CR 701.3a + CR 701.3b: an Equipment (or Fortification) copy created "attached
+/// to that creature" is attached as it is created; an illegal host does nothing.
+fn attach_entered_copy_to_named_host(
+    state: &mut GameState,
+    token_id: ObjectId,
+    named: Option<AttachTarget>,
+    events: &mut Vec<GameEvent>,
+) {
+    if let Some(AttachTarget::Object(host)) = named {
+        super::attach::attach_to_with_events(state, token_id, host, events);
     }
 }
 
@@ -2740,6 +2787,7 @@ pub(crate) fn continue_copy_token_after_entry_payment(
             ),
             None => crate::game::zone_pipeline::EnteringAuraHosts::NotApplicable,
         };
+        let hosts = restrict_to_named_host(hosts, tail.copy.attach_to);
         if matches!(
             &hosts,
             crate::game::zone_pipeline::EnteringAuraHosts::Hosts { legal_targets, .. }
@@ -2801,8 +2849,10 @@ pub(crate) fn continue_copy_token_after_entry_payment(
             match crate::game::zone_pipeline::apply_entering_aura_hosts(
                 state, token_id, hosts, events,
             ) {
-                crate::game::zone_pipeline::EnteringAuraAttachment::NotApplicable
-                | crate::game::zone_pipeline::EnteringAuraAttachment::Attached
+                crate::game::zone_pipeline::EnteringAuraAttachment::NotApplicable => {
+                    attach_entered_copy_to_named_host(state, token_id, tail.copy.attach_to, events);
+                }
+                crate::game::zone_pipeline::EnteringAuraAttachment::Attached
                 | crate::game::zone_pipeline::EnteringAuraAttachment::NoLegalHost => {}
                 crate::game::zone_pipeline::EnteringAuraAttachment::NeedsChoice {
                     controller: chooser,
@@ -3809,6 +3859,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            attach_to: None,
         };
         let mut events = Vec::new();
         let status = apply_copy_token_after_replacement(
@@ -3927,6 +3978,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            attach_to: None,
         }
     }
 
@@ -4277,6 +4329,7 @@ mod tests {
                         subtype: "Zombie".to_string(),
                     },
                 ],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -4353,6 +4406,7 @@ mod tests {
                 additional_modifications: vec![ContinuousModification::SetCardTypes {
                     core_types: vec![CoreType::Enchantment],
                 }],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -4450,6 +4504,7 @@ mod tests {
                     additional_modifications: vec![ContinuousModification::RemoveType {
                         core_type: CoreType::Creature,
                     }],
+                    attach_to: None,
                 },
                 vec![],
                 source_id,
@@ -4596,6 +4651,7 @@ mod tests {
                         count: QuantityExpr::Fixed { value: 1 },
                         extra_keywords: vec![],
                         additional_modifications: vec![modification.clone()],
+                        attach_to: None,
                     },
                     vec![],
                     source_id,
@@ -4681,6 +4737,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -4762,6 +4819,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -4856,6 +4914,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -4978,6 +5037,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5113,6 +5173,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5171,6 +5232,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 3 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5223,6 +5285,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5290,6 +5353,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(target_id)],
             source_id,
@@ -5369,6 +5433,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(food)],
             source_id,
@@ -5419,6 +5484,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             // The chosen opponent target.
             vec![TargetRef::Player(PlayerId(1))],
@@ -5469,6 +5535,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5509,6 +5576,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5584,6 +5652,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 2 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5653,6 +5722,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5715,6 +5785,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -5754,6 +5825,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -5809,6 +5881,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![Keyword::Haste],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -5877,6 +5950,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![Keyword::Haste],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(bear_a), TargetRef::Object(bear_b)],
             twinflame_src,
@@ -5939,6 +6013,7 @@ mod tests {
             count: QuantityExpr::Fixed { value: 1 },
             extra_keywords: vec![],
             additional_modifications: vec![],
+            attach_to: None,
         };
         let ability = ResolvedAbility::new(effect, targets, vat, PlayerId(0));
         let (_, entry) = CopyEntryState::resolve(&state, &ability).unwrap();
@@ -6015,6 +6090,7 @@ mod tests {
                 count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -6087,6 +6163,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -6189,6 +6266,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -6276,6 +6354,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -6335,6 +6414,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -6415,6 +6495,7 @@ mod tests {
                 additional_modifications: vec![ContinuousModification::RemoveSupertype {
                     supertype: Supertype::Legendary,
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -6482,6 +6563,7 @@ mod tests {
                 additional_modifications: vec![ContinuousModification::AddSupertype {
                     supertype: Supertype::Legendary,
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -6546,6 +6628,7 @@ mod tests {
                 additional_modifications: vec![ContinuousModification::RemoveSupertype {
                     supertype: Supertype::Legendary,
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -6851,6 +6934,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     if_type: None,
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -6929,6 +7013,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     if_type: None,
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             ObjectId(100),
@@ -7049,6 +7134,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     if_type: Some(CoreType::Creature),
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -7114,6 +7200,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -7190,6 +7277,7 @@ mod tests {
                     },
                     ContinuousModification::SetStartingLoyalty { value: 1 },
                 ],
+                attach_to: None,
             },
             vec![TargetRef::Object(source_id)],
             source_id,
@@ -7311,6 +7399,7 @@ mod tests {
                 additional_modifications: vec![ContinuousModification::RemoveSupertype {
                     supertype: Supertype::Legendary,
                 }],
+                attach_to: None,
             },
             vec![TargetRef::Object(equipped_id)],
             helm_id,
@@ -7423,6 +7512,7 @@ mod tests {
                     ContinuousModification::SetPower { value: 1 },
                     ContinuousModification::SetToughness { value: 1 },
                 ],
+                attach_to: None,
             },
             vec![],
             parent_id,
@@ -7538,6 +7628,7 @@ mod tests {
                 count: QuantityExpr::Fixed { value: 1 },
                 extra_keywords: vec![],
                 additional_modifications: vec![],
+                attach_to: None,
             },
             vec![],
             parent_id,
@@ -7634,6 +7725,7 @@ mod tests {
                         },
                     },
                 ],
+                attach_to: None,
             },
             vec![],
             source_id,
@@ -7951,6 +8043,7 @@ mod tests {
                     count: QuantityExpr::Fixed { value: 1 },
                     extra_keywords: vec![],
                     additional_modifications: vec![],
+                    attach_to: None,
                 },
                 vec![],
                 source,
@@ -8490,6 +8583,7 @@ mod tests {
             source_id,
             controller: PlayerId(0),
             donor: None,
+            attach_to: None,
         };
         let mut events = Vec::new();
         let status = apply_copy_token_after_replacement_with_created_ids(
