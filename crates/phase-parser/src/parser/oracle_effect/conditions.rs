@@ -9682,6 +9682,42 @@ fn counter_threshold_to_condition(
 /// are cloned directly — no fresh `Ref`/`Fixed` reconstruction. `Difference`
 /// resolves via `.abs()` (`fold_compose`), so operand order and comparator
 /// direction are irrelevant. Returns `None` for non-comparison conditions.
+/// CR 608.2c + CR 115.1: rebind the anaphoric player of a count gate ("If they
+/// control fewer lands than you", parsed with `ControllerRef::ScopedPlayer`) to
+/// the player an earlier clause of the chain declared ("Choose target
+/// opponent." — Waking the Trolls). Only object counts whose controller is the
+/// scoped anaphor move; every other operand is left as written.
+pub(super) fn rebind_scoped_count_gate_to_declared_player(
+    cond: &mut AbilityCondition,
+    declared: &ControllerRef,
+) {
+    let rebind = |expr: &mut QuantityExpr| {
+        if let QuantityExpr::Ref {
+            qty:
+                QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(filter),
+                },
+        } = expr
+        {
+            if filter.controller == Some(ControllerRef::ScopedPlayer) {
+                filter.controller = Some(declared.clone());
+            }
+        }
+    };
+    match cond {
+        AbilityCondition::QuantityCheck { lhs, rhs, .. } => {
+            rebind(lhs);
+            rebind(rhs);
+        }
+        AbilityCondition::And { conditions } => {
+            for condition in conditions {
+                rebind_scoped_count_gate_to_declared_player(condition, declared);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn difference_expr(cond: &AbilityCondition) -> Option<QuantityExpr> {
     match cond {
         AbilityCondition::QuantityCheck { lhs, rhs, .. } => Some(QuantityExpr::Difference {

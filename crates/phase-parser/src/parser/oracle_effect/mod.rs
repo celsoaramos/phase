@@ -62673,7 +62673,7 @@ fn parse_effect_chain_ir_body(
             Prepositional,
             SubjectOnly,
         }
-        let (text, condition, decline_dispatch) =
+        let (text, mut condition, decline_dispatch) =
             if let Some((body, decline_condition)) = strip_for_each_opponent_who_doesnt(&text) {
                 // CR 608.2e + CR 101.3: Do NOT stamp `player_scope` on the body
                 // — it inherits the parent's `player_scope: Opponent` iteration
@@ -63089,6 +63089,16 @@ fn parse_effect_chain_ir_body(
             TargetFilter::DeclaredPlayer { group } => Some(ControllerRef::DeclaredPlayer { group }),
             _ => None,
         });
+        // CR 608.2c + CR 115.1: the anaphoric count gate of this chunk ("If they
+        // control fewer lands than you", after "Choose target opponent") names
+        // the declared player, not a per-player iteration this chunk lacks.
+        if player_scope.is_none() {
+            if let (Some(declared), Some(gate)) =
+                (declared_player_scope.as_ref(), condition.as_mut())
+            {
+                conditions::rebind_scoped_count_gate_to_declared_player(gate, declared);
+            }
+        }
         // CR 608.2c + CR 607.2a: every earlier clause of this chain (joined with
         // the enclosing chain's state) classified as a publisher, exile or not.
         let chain_prior_publishers = builder

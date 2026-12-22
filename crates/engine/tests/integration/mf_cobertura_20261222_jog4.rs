@@ -568,3 +568,60 @@ fn watchers_of_the_dead_leaves_each_opponent_two_graveyard_cards() {
     assert_eq!(state.objects[&p2_card].zone, Zone::Graveyard);
     assert_eq!(in_zone(&own, Zone::Graveyard), 3);
 }
+
+// ---------------------------------------------------------------------------
+// A count gate on the declared opponent and "the difference" (CR 608.2c):
+// Waking the Trolls, chapter III
+// ---------------------------------------------------------------------------
+
+const WAKING_THE_TROLLS: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Destroy target land.\nII — Put target land card from a graveyard onto the battlefield under your control.\nIII — Choose target opponent. If they control fewer lands than you, create a number of 4/4 green Troll Warrior creature tokens with trample equal to the difference.";
+const WAKING_THE_TROLLS_III: &str = "Choose target opponent. If they control fewer lands than you, create a number of 4/4 green Troll Warrior creature tokens with trample equal to the difference.";
+
+/// P0 controls five lands, P1 `p1_lands` and P2 four. P0 casts chapter III's
+/// text at `target`; returns how many Troll Warriors P0 then controls.
+fn trolls_against(target: PlayerId, p1_lands: usize) -> usize {
+    let p2 = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    for (player, lands) in [(P0, 5), (P1, p1_lands), (p2, 4)] {
+        for _ in 0..lands {
+            scenario.add_basic_land(player, ManaColor::Green);
+        }
+    }
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Waking the Trolls III", false, WAKING_THE_TROLLS_III)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).target_player(target).resolve();
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &state.objects[*id];
+            obj.name == "Troll Warrior" && obj.controller == P0
+        })
+        .count()
+}
+
+#[test]
+fn waking_the_trolls_creates_the_land_difference_against_the_chosen_opponent() {
+    let parsed = engine::parser::oracle::parse_oracle_text(
+        WAKING_THE_TROLLS,
+        "Waking the Trolls",
+        &[],
+        &["Enchantment".to_string()],
+        &["Saga".to_string()],
+    );
+    assert!(
+        !format!("{parsed:?}").contains("Unimplemented"),
+        "the Saga parses whole"
+    );
+    // 5 lands against 2: three Trolls; against 4: one (the target, not the
+    // other opponent, is counted).
+    assert_eq!(trolls_against(P1, 2), 3);
+    assert_eq!(trolls_against(PlayerId(2), 2), 1);
+    // Control: a target with more lands than you gets no Trolls.
+    assert_eq!(trolls_against(P1, 7), 0);
+}

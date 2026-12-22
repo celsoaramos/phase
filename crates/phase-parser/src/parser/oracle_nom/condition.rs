@@ -13211,11 +13211,19 @@ fn parse_scoped_player_controls_lead(input: &str) -> OracleResult<'_, StaticCond
 /// CR 115.1 + CR 109.4: the targeted subjects ("If target opponent controls more
 /// lands than you", Tithe) read the player chosen as the ability's target; the
 /// `TargetOpponent` / `TargetPlayer` controller surfaces that target slot.
+/// Fork (MagicFinder) — CR 608.2c: "fewer" is the same comparison with `LT`,
+/// and "they control" is the anaphor "that player controls" in the plural
+/// pronoun ("Choose target opponent. If they control fewer lands than you, …" —
+/// Waking the Trolls); the effect chain rebinds the scoped reference to the
+/// player an earlier clause declared.
 fn parse_that_player_controls_more_comparison(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, controller) = alt((
         value(
             ControllerRef::ScopedPlayer,
-            controller_phrase_among(&[ControllerPhrase::THAT_PLAYER_CONTROLS]),
+            controller_phrase_among(&[
+                ControllerPhrase::THAT_PLAYER_CONTROLS,
+                ControllerPhrase::THEY_CONTROL,
+            ]),
         ),
         value(
             ControllerRef::TargetOpponent,
@@ -13224,7 +13232,11 @@ fn parse_that_player_controls_more_comparison(input: &str) -> OracleResult<'_, S
         value(ControllerRef::TargetPlayer, tag("target player controls")),
     ))
     .parse(input)?;
-    let (rest, _) = tag(" more ").parse(rest)?;
+    let (rest, comparator) = alt((
+        value(Comparator::GT, tag(" more ")),
+        value(Comparator::LT, tag(" fewer ")),
+    ))
+    .parse(rest)?;
     let (rest, type_text) = take_until::<_, _, OracleError<'_>>(" than you").parse(rest)?;
     let (rest, _) = tag(" than you").parse(rest)?;
 
@@ -13246,7 +13258,7 @@ fn parse_that_player_controls_more_comparison(input: &str) -> OracleResult<'_, S
                     filter: scoped_filter,
                 },
             },
-            comparator: Comparator::GT,
+            comparator,
             rhs: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectCount { filter: you_filter },
             },
@@ -15471,8 +15483,28 @@ mod tests {
             filter,
             TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::ScopedPlayer))
         );
+        // "they control" is the same anaphor; "fewer" is the `LT` comparison
+        // (Waking the Trolls).
+        let (rest, condition) =
+            parse_that_player_controls_more_comparison("they control fewer lands than you")
+                .unwrap();
+        assert_eq!(rest, "");
+        let StaticCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCount { filter },
+                },
+            comparator: Comparator::LT,
+            ..
+        } = condition
+        else {
+            panic!("comparison: {condition:?}");
+        };
+        assert_eq!(
+            filter,
+            TargetFilter::Typed(TypedFilter::land().controller(ControllerRef::ScopedPlayer))
+        );
         for declined in [
-            "they control",
             "you control",
             "controlled by that player",
             "the chosen player controls",
