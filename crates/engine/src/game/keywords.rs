@@ -1654,6 +1654,7 @@ fn is_grant_resolved_protection_prop(prop: &crate::types::ability::FilterProp) -
     matches!(
         prop,
         FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenColor
             | FilterProp::Cmc {
                 value: QuantityExpr::Ref {
                     qty: QuantityRef::ChosenNumber
@@ -1664,8 +1665,10 @@ fn is_grant_resolved_protection_prop(prop: &crate::types::ability::FilterProp) -
 }
 
 /// CR 607.2d + CR 702.16a: substitute the granting `source`'s choices into a
-/// protection filter — the chosen creature type becomes a subtype, the chosen
-/// number a fixed mana-value threshold. `None` when a needed choice is absent.
+/// protection filter — the chosen creature type becomes a subtype, the last
+/// chosen color a color (the newest answer, as "the last chosen color" —
+/// Sanctuary Blade — says), the chosen number a fixed mana-value threshold.
+/// `None` when a needed choice is absent.
 fn resolve_grant_relative_protection(
     typed: &crate::types::ability::TypedFilter,
     source: &GameObject,
@@ -1678,6 +1681,9 @@ fn resolve_grant_relative_protection(
             FilterProp::IsChosenCreatureType => resolved.type_filters.push(TypeFilter::Subtype(
                 source.chosen_creature_type()?.to_string(),
             )),
+            FilterProp::IsChosenColor => resolved.properties.push(FilterProp::HasColor {
+                color: source.current_chosen_color()?,
+            }),
             FilterProp::Cmc {
                 comparator,
                 value:

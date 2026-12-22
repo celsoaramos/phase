@@ -20,6 +20,8 @@
 //!   tipo escolhido pela fonte da concessão (CR 607.2d, CR 702.16a).
 //! - **Haktos the Unscarred**: "protection from each mana value other than the
 //!   chosen number" (CR 607.2d, CR 702.16i, CR 202.3).
+//! - **Sanctuary Blade**: "protection from the last chosen color" lê a escolha
+//!   de cor mais recente do Equipamento (CR 607.2d, CR 702.16a).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -735,4 +737,86 @@ fn haktos_is_targetable_only_by_its_chosen_mana_value() {
         runner.state_mut().priority_player = P0;
         runner.state_mut().waiting_for = WaitingFor::Priority { player: P0 };
     }
+}
+
+// ---------------------------------------------------------------------------
+// Sanctuary Blade: "As this Equipment becomes attached to a creature, choose a
+// color. Equipped creature gets +2/+0 and has protection from the last chosen
+// color." (CR 607.2d + CR 702.16a). A ÚLTIMA cor escolhida vale.
+// ---------------------------------------------------------------------------
+
+const SANCTUARY_BLADE: &str = "As this Equipment becomes attached to a creature, choose a color.\nEquipped creature gets +2/+0 and has protection from the last chosen color.\nEquip {3}";
+
+/// Equipa `blade` em `creature` respondendo `color` à escolha.
+fn equip_choosing(runner: &mut GameRunner, blade: ObjectId, creature: ObjectId, color: &str) {
+    use engine::types::ability::TargetRef;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: blade,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("ativa o equipar");
+    for _ in 0..30 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => return,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(creature)],
+            },
+            WaitingFor::NamedChoice { .. } => GameAction::ChooseOption {
+                choice: color.to_string(),
+            },
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!("o equipar não terminou");
+}
+
+fn has_protection_from(
+    state: &engine::types::game_state::GameState,
+    id: ObjectId,
+    color: engine::types::mana::ManaColor,
+) -> bool {
+    use engine::game::keywords::source_matches_protection_target;
+    let mut probe = state.objects[&id].clone();
+    probe.color = vec![color];
+    state.objects[&id].keywords.iter().any(|kw| match kw {
+        engine::types::keywords::Keyword::Protection(target) => {
+            source_matches_protection_target(state, target, &state.objects[&id], &probe)
+        }
+        _ => false,
+    })
+}
+
+#[test]
+fn sanctuary_blade_protects_from_the_last_chosen_color() {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island"; 4]);
+    s.with_library_top(P1, &["Island"; 4]);
+    let blade = {
+        let mut b = s.add_artifact_from_oracle(P0, "Sanctuary Blade", SANCTUARY_BLADE);
+        b.with_subtypes(vec!["Equipment"]);
+        b.id()
+    };
+    let first = s.add_creature(P0, "Test Squire", 1, 1).id();
+    let second = s.add_creature(P0, "Test Knight", 2, 2).id();
+    s.with_mana_pool(P0, colorless(6));
+    let mut runner = s.build();
+
+    equip_choosing(&mut runner, blade, first, "Red");
+    assert!(has_protection_from(runner.state(), first, ManaColor::Red));
+    assert!(!has_protection_from(runner.state(), first, ManaColor::Blue));
+
+    // Reequipada: a nova escolha (azul) é a última; o vermelho não vale mais.
+    equip_choosing(&mut runner, blade, second, "Blue");
+    let state = runner.state();
+    assert!(has_protection_from(state, second, ManaColor::Blue));
+    assert!(!has_protection_from(state, second, ManaColor::Red));
+    // Controle: a primeira criatura, desequipada, perdeu a proteção.
+    assert!(!has_protection_from(state, first, ManaColor::Red));
 }

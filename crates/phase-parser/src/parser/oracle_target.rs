@@ -3276,7 +3276,9 @@ pub(crate) fn lower_protection_card_type(raw: &str) -> Option<ProtectionTarget> 
     if protection_card_type_is_satisfiable(raw) {
         return None;
     }
-    if let Some(lowered) = lower_chosen_number_mana_value_protection(raw) {
+    if let Some(lowered) = lower_chosen_number_mana_value_protection(raw)
+        .or_else(|| lower_last_chosen_color_protection(raw))
+    {
         return Some(lowered);
     }
     // CR 205.4a: a bare supertype ("snow") has no noun for the grammar to head.
@@ -3313,6 +3315,7 @@ fn grant_resolved_protection_filter(typed: TypedFilter) -> Option<ProtectionTarg
         !matches!(
             prop,
             FilterProp::IsChosenCreatureType
+                | FilterProp::IsChosenColor
                 | FilterProp::Cmc {
                     value: QuantityExpr::Ref {
                         qty: QuantityRef::ChosenNumber
@@ -3323,6 +3326,18 @@ fn grant_resolved_protection_filter(typed: TypedFilter) -> Option<ProtectionTarg
     });
     (intrinsic.protection_source_read() == ProtectionSourceRead::SourceIntrinsic)
         .then_some(ProtectionTarget::Filter(TargetFilter::Typed(typed)))
+}
+
+/// CR 607.2d + CR 105.1: "the last chosen color" (Sanctuary Blade) — the
+/// granting source's newest color choice, resolved when the grant is applied.
+fn lower_last_chosen_color_protection(raw: &str) -> Option<ProtectionTarget> {
+    let lower = raw.to_ascii_lowercase();
+    all_consuming(tag::<_, _, OracleError<'_>>("the last chosen color"))
+        .parse(lower.as_str())
+        .ok()?;
+    grant_resolved_protection_filter(
+        TypedFilter::default().properties(vec![FilterProp::IsChosenColor]),
+    )
 }
 
 /// CR 702.16i + CR 202.3: "each mana value other than the chosen number"
@@ -32637,6 +32652,10 @@ mod protection_quality_tests {
                 },
             }]
         );
+
+        // CR 607.2d: the newest color choice of the granting source.
+        let blade = lowered("the last chosen color");
+        assert_eq!(blade.properties, vec![FilterProp::IsChosenColor]);
 
         let noncreature = lowered("noncreature spells");
         assert_eq!(
