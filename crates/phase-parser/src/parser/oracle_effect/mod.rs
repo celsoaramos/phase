@@ -50043,6 +50043,94 @@ fn validate_and_capitalize_labels(labels: &[&str]) -> Option<Vec<String>> {
     Some(labels.iter().map(|l| capitalize(l)).collect())
 }
 
+/// CR 115.1 + CR 109.1 + CR 608.2k: consume an object-anaphoric distinctness
+/// rider ("other than that creature / permanent / token / card") left after a
+/// target or recipient phrase, excluding the clause's object antecedent
+/// (`resolve_it_pronoun`) from the phrase's objects — "put a +1/+1 counter on
+/// target creature you control other than that creature", "Toralf deals damage
+/// equal to the excess to any target other than that permanent".
+///
+/// The exclusion attaches to every object leg: a `Typed` phrase gains
+/// `FilterProp::DistinctFrom`; "any target" is spelled out as a player or a
+/// creature, planeswalker, or battle (CR 115.4) whose permanent leg gains it; an
+/// `Or` gains it on each typed leg, and its player legs are untouched (a player
+/// is never "that permanent"). Any other shape declines, leaving the target and
+/// the rider unconsumed, so the caller's remainder handling still sees the text.
+pub(super) fn apply_other_than_that_object_suffix<'a>(
+    target: TargetFilter,
+    remainder: &'a str,
+    ctx: &ParseContext,
+) -> (TargetFilter, &'a str) {
+    let lower = remainder.to_lowercase();
+    let Ok((remaining, ())) = parse_other_than_that_object_suffix(&lower) else {
+        return (target, remainder);
+    };
+    let reference = resolve_it_pronoun(ctx);
+    match exclude_object_antecedent(&target, &reference) {
+        Some(excluded) => (excluded, &remainder[lower.len() - remaining.len()..]),
+        None => (target, remainder),
+    }
+}
+
+fn parse_other_than_that_object_suffix(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        terminated(
+            preceded(
+                space1,
+                preceded(
+                    tag("other than that "),
+                    alt((tag("creature"), tag("permanent"), tag("token"), tag("card"))),
+                ),
+            ),
+            peek(alt((eof, tag(" "), tag(","), tag(".")))),
+        ),
+    )
+    .parse(input)
+}
+
+/// The object legs of `target` with `reference` excluded, or `None` when the
+/// phrase has no object leg the exclusion can attach to.
+fn exclude_object_antecedent(
+    target: &TargetFilter,
+    reference: &TargetFilter,
+) -> Option<TargetFilter> {
+    let distinct = || FilterProp::DistinctFrom {
+        reference: Box::new(reference.clone()),
+    };
+    match target {
+        TargetFilter::Typed(typed) => {
+            let mut typed = typed.clone();
+            typed.properties.push(distinct());
+            Some(TargetFilter::Typed(typed))
+        }
+        // CR 115.4: "any target" is a player, or a creature, planeswalker, or battle.
+        TargetFilter::Any => Some(TargetFilter::Or {
+            filters: vec![
+                TargetFilter::Player,
+                TargetFilter::Typed(
+                    TypedFilter::any_target_permanent().properties(vec![distinct()]),
+                ),
+            ],
+        }),
+        TargetFilter::Or { filters } => {
+            let mut excluded_any = false;
+            let legs = filters
+                .iter()
+                .map(|leg| match leg {
+                    TargetFilter::Player | TargetFilter::PlayerMatching { .. } => Some(leg.clone()),
+                    other => {
+                        excluded_any = true;
+                        exclude_object_antecedent(other, reference)
+                    }
+                })
+                .collect::<Option<Vec<_>>>()?;
+            excluded_any.then_some(TargetFilter::Or { filters: legs })
+        }
+        _ => None,
+    }
+}
+
 /// Refine a damage target based on remainder text left after `parse_target`.
 /// Handles common patterns:
 /// - "'s controller" → `ParentTargetController` (CR 608.2c)

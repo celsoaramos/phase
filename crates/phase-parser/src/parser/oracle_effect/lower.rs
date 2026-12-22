@@ -75,10 +75,11 @@ use crate::types::zones::{EtbTapState, Zone};
 // These are private to oracle_effect but accessible here as a descendant module.
 use super::subject;
 use super::{
-    declared_player_controller_ref, each_target_filter_mut, has_typed_target,
-    is_broadcast_population_filter, parse_effect_clause, parse_event_context_ref_with_ctx,
-    parse_for_each_object_copy_parts, refine_damage_target_remainder, replace_player_anaphor,
-    scan_contains_phrase, target_filter_controller_ref, ParsedEffectClause,
+    apply_other_than_that_object_suffix, declared_player_controller_ref, each_target_filter_mut,
+    has_typed_target, is_broadcast_population_filter, parse_effect_clause,
+    parse_event_context_ref_with_ctx, parse_for_each_object_copy_parts,
+    refine_damage_target_remainder, replace_player_anaphor, scan_contains_phrase,
+    target_filter_controller_ref, ParsedEffectClause,
 };
 use crate::types::ability::filter_contains_filter_prop;
 use crate::types::ability::generic_effect_population_filter;
@@ -14364,6 +14365,9 @@ pub(super) fn try_parse_damage_with_remainder<'a>(
     }
     let (target, rem) = parse_target_with_ctx(after_to, ctx);
     let (target, rem) = refine_damage_target_remainder(target, rem);
+    // CR 115.1 + CR 109.1: "any target other than that permanent" (Toralf, God
+    // of Fury) excludes the clause's object antecedent from the recipient.
+    let (target, rem) = apply_other_than_that_object_suffix(target, rem, ctx);
     let rem = trim_dangling_target_word(rem);
     Some((
         Effect::DealDamage {

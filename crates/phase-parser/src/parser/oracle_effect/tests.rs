@@ -124045,3 +124045,101 @@ fn surveil_look_additional_static_reads_its_count() {
         crate::types::statics::StaticMode::SurveilLookAdditional { count: 2 }
     );
 }
+
+#[test]
+fn excess_damage_trigger_deals_the_excess_to_any_target_other_than_that_permanent() {
+    use crate::types::triggers::TriggerMode;
+    // CR 120.10 + CR 115.4 + CR 109.1: Toralf, God of Fury — the amount is the
+    // triggering event's excess and "any target other than that permanent"
+    // excludes the damaged permanent (`EventTarget`) from the permanent leg.
+    let parsed = parse_oracle_text(
+        "Trample\nWhenever a creature or planeswalker an opponent controls is dealt excess noncombat damage, Toralf deals damage equal to the excess to any target other than that permanent.",
+        "Toralf, God of Fury",
+        &["Trample".into()],
+        &["Creature".into()],
+        &["God".into()],
+    );
+    assert_eq!(parsed.triggers.len(), 1, "{:#?}", parsed.triggers);
+    let trigger = &parsed.triggers[0];
+    assert_eq!(trigger.mode, TriggerMode::ExcessDamageAll);
+    let execute = trigger.execute.as_deref().expect("body");
+    let Effect::DealDamage { amount, target, .. } = execute.effect.as_ref() else {
+        panic!("Toralf deals damage: {execute:#?}");
+    };
+    assert_eq!(
+        amount,
+        &QuantityExpr::Ref {
+            qty: QuantityRef::AntecedentExcessDamage
+        }
+    );
+    assert_eq!(
+        target,
+        &TargetFilter::Or {
+            filters: vec![
+                TargetFilter::Player,
+                TargetFilter::Typed(TypedFilter::any_target_permanent().properties(vec![
+                    FilterProp::DistinctFrom {
+                        reference: Box::new(TargetFilter::EventTarget),
+                    }
+                ])),
+            ],
+        }
+    );
+}
+
+#[test]
+fn other_than_that_rider_excludes_the_antecedent_from_object_legs_only() {
+    // CR 115.1 + CR 109.1: the shared distinctness rider attaches to typed legs
+    // and to "any target"'s permanent leg; player legs are untouched, and a
+    // phrase with no object leg declines.
+    let mut ctx = ParseContext::default();
+    ctx.object_pronoun_ref = Some(TargetFilter::EventTarget);
+    let distinct = || FilterProp::DistinctFrom {
+        reference: Box::new(TargetFilter::EventTarget),
+    };
+    let (target, rest) = super::apply_other_than_that_object_suffix(
+        TargetFilter::Typed(TypedFilter::creature()),
+        " other than that creature.",
+        &ctx,
+    );
+    assert_eq!(
+        (target, rest),
+        (
+            TargetFilter::Typed(TypedFilter::creature().properties(vec![distinct()])),
+            "."
+        )
+    );
+    let player_or_creature = TargetFilter::Or {
+        filters: vec![
+            TargetFilter::Player,
+            TargetFilter::Typed(TypedFilter::creature()),
+        ],
+    };
+    let (target, rest) = super::apply_other_than_that_object_suffix(
+        player_or_creature,
+        " other than that permanent",
+        &ctx,
+    );
+    assert_eq!(
+        (target, rest),
+        (
+            TargetFilter::Or {
+                filters: vec![
+                    TargetFilter::Player,
+                    TargetFilter::Typed(TypedFilter::creature().properties(vec![distinct()])),
+                ],
+            },
+            ""
+        )
+    );
+    // Control: a player-only phrase has nothing to exclude, so the rider stays.
+    let (target, rest) = super::apply_other_than_that_object_suffix(
+        TargetFilter::Player,
+        " other than that permanent",
+        &ctx,
+    );
+    assert_eq!(
+        (target, rest),
+        (TargetFilter::Player, " other than that permanent")
+    );
+}

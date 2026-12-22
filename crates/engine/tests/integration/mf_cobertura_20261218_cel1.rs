@@ -16215,3 +16215,66 @@ fn enhanced_surveillance_looks_at_two_more_cards_per_copy() {
 fn surveil_without_enhanced_surveillance_looks_at_one_card() {
     assert_eq!(enhanced_surveillance(0), 1);
 }
+
+const TORALF: &str = "Trample\nWhenever a creature or planeswalker an opponent controls is dealt excess noncombat damage, Toralf deals damage equal to the excess to any target other than that permanent.";
+
+/// P0 controls Toralf, God of Fury and casts "deals 5 damage to target
+/// creature" at P1's indestructible 2/2 (3 excess, and it survives). Toralf's
+/// trigger targets P1. Returns (the 2/2 was offered as the trigger's target,
+/// P1's life change).
+fn toralf_excess_to_any_other_target() -> (bool, i32) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Toralf, God of Fury", 5, 4, TORALF);
+    let wall = s.add_creature(P1, "Muralha", 2, 2).indestructible().id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Choque",
+            true,
+            "This spell deals 5 damage to target creature.",
+        )
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    let before = life(&runner, P1);
+    assert!(try_cast(&mut runner, spell), "conjura");
+    let mut offered_wall = None;
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(wall)],
+            },
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                offered_wall = Some(
+                    target_slots
+                        .iter()
+                        .any(|slot| slot.legal_targets.contains(&TargetRef::Object(wall))),
+                );
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(P1)),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        offered_wall.expect("o gatilho de Toralf pede um alvo"),
+        life(&runner, P1) - before,
+    )
+}
+
+/// CR 120.10 + CR 115.1: 5 damage to a 2/2 is 3 excess; Toralf deals 3 to the
+/// chosen target, and "other than that permanent" keeps the damaged creature
+/// out of the legal targets.
+#[test]
+fn toralf_deals_the_excess_to_another_target() {
+    assert_eq!(toralf_excess_to_any_other_target(), (false, -3));
+}

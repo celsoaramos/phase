@@ -26,7 +26,7 @@ use super::lower::{
     parse_bounded_target_cardinality, parse_for_each_multiplier_prefix,
     strip_optional_target_prefix,
 };
-use super::{resolve_it_pronoun, ParseContext};
+use super::{apply_other_than_that_object_suffix, resolve_it_pronoun, ParseContext};
 #[cfg(debug_assertions)]
 use crate::parser::oracle_ir::ast::assert_no_compound_remainder;
 use crate::parser::oracle_ir::ast::replace_fixed_quantity;
@@ -519,50 +519,10 @@ fn resolve_counter_placement_target<'a>(
     let target_text =
         strip_where_x_tail_ascii(target_text, &lower[lower.len() - target_text.len()..]);
     let (target, remainder) = parse_target_with_ctx(target_text, ctx);
-    let (target, remainder) = apply_other_than_that_recipient_suffix(target, remainder, ctx);
+    // The shared target parser stops after the recipient phrase, leaving
+    // `other than that creature` for the shared distinctness rider.
+    let (target, remainder) = apply_other_than_that_object_suffix(target, remainder, ctx);
     (target, remainder, multi)
-}
-
-/// Consume an object-anaphoric distinctness rider on a counter recipient.
-///
-/// The shared target parser correctly stops after the recipient phrase, leaving
-/// `other than that creature` for the counter grammar. Keep the restriction on
-/// the typed recipient so ordinary follow-up suffixes (such as `equal to …` or
-/// `for each …`) still receive the remaining text.
-fn apply_other_than_that_recipient_suffix<'a>(
-    target: TargetFilter,
-    remainder: &'a str,
-    ctx: &mut ParseContext,
-) -> (TargetFilter, &'a str) {
-    let TargetFilter::Typed(mut typed) = target else {
-        return (target, remainder);
-    };
-    let lower = remainder.to_lowercase();
-    let Ok((remaining, ())) = parse_other_than_that_recipient_suffix(&lower) else {
-        return (TargetFilter::Typed(typed), remainder);
-    };
-    let consumed = lower.len() - remaining.len();
-    typed.properties.push(FilterProp::DistinctFrom {
-        reference: Box::new(resolve_it_pronoun(ctx)),
-    });
-    (TargetFilter::Typed(typed), &remainder[consumed..])
-}
-
-fn parse_other_than_that_recipient_suffix(input: &str) -> OracleResult<'_, ()> {
-    value(
-        (),
-        terminated(
-            preceded(
-                space1,
-                preceded(
-                    tag("other than that "),
-                    alt((tag("creature"), tag("permanent"), tag("token"), tag("card"))),
-                ),
-            ),
-            peek(alt((eof, tag(" "), tag(","), tag(".")))),
-        ),
-    )
-    .parse(input)
 }
 
 /// CR 107.3i: Trim a trailing `, where X is …` or ` where X is …` binding

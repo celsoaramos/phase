@@ -17077,9 +17077,12 @@ fn parse_passive_dealt_damage(input: &str) -> OracleResult<'_, ()> {
     // Axis 1 — grammatical number.
     let (input, _) = alt((tag("is "), tag("are "))).parse(input)?;
     let (input, _) = tag("dealt ").parse(input)?;
-    // Axis 2 — CR 120.2a/120.2b damage class, plus the CR 120.10 excess
-    // qualifier. Absent on the bare form, which is the corpus majority.
-    let (input, _) = opt(alt((tag("combat "), tag("noncombat "), tag("excess ")))).parse(input)?;
+    // Axis 2 — the CR 120.10 excess qualifier, then axis 3 — the CR
+    // 120.2a/120.2b damage class. Independent axes that compose ("is dealt
+    // excess noncombat damage" — Fall of Cair Andros, Toralf, God of Fury); each
+    // is absent on the bare form, which is the corpus majority.
+    let (input, _) = opt(tag("excess ")).parse(input)?;
+    let (input, _) = opt(alt((tag("combat "), tag("noncombat ")))).parse(input)?;
     let (input, _) = tag("damage").parse(input)?;
     Ok((input, ()))
 }
