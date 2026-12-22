@@ -264,24 +264,24 @@
   },
   {
    "carta": "Riders of Gavony",
-   "estado": "bloqueada",
-   "grupo": 6,
-   "motivo": "a proteção \"from creatures of the chosen type\" concedida fica como qualidade textual inerte; não há proteção ligada ao tipo de criatura escolhido",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "\"protection from creatures of the chosen type\" vira filtro com o tipo escolhido pela fonte da concessão, resolvido em subtipo ao aplicar (CR 607.2d, CR 702.16a); teste conjura a carta escolhendo o tipo, com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec26",
+   "grupo": 6
   },
   {
    "carta": "Emrakul, the Aeons Torn",
-   "estado": "bloqueada",
-   "grupo": 6,
-   "motivo": "a proteção \"from spells that are one or more colors\" fica como qualidade textual inerte: o motor não tem qualidade de proteção restrita a mágicas (zona da pilha) com predicado de cor",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "\"protection from spells that are one or more colors\" vira mágica na pilha com contagem de cores >= 1 (CR 112.1, CR 105.2, CR 702.16a); teste joga a carta com caso de controle (mágica incolor mira)",
+   "branch": "card/mf-cobertura-20261222-mec26",
+   "grupo": 6
   },
   {
    "carta": "Haktos the Unscarred",
-   "estado": "bloqueada",
-   "grupo": 6,
-   "motivo": "a proteção \"from each mana value other than the chosen number\" fica como qualidade textual inerte; não há variante de proteção ligada ao número escolhido",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "\"protection from each mana value other than the chosen number\" vira valor de mana != número escolhido pela fonte, resolvido ao aplicar (CR 607.2d, CR 702.16i, CR 202.3); teste conjura a carta e só a mágica com o valor sorteado a mira",
+   "branch": "card/mf-cobertura-20261222-mec26",
+   "grupo": 6
   },
   {
    "carta": "Rex, Cyber-Hound",
@@ -532,10 +532,10 @@
   },
   {
    "carta": "Ria Ivor, Bane of Bladehold",
-   "estado": "bloqueada",
-   "grupo": 45,
-   "motivo": "Escudo 'the next time target creature would deal combat damage to one or more players this combat, prevent that damage' com tokens pela quantidade prevenida não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "corrigida pela card/mf-relatos-20261222-00 (escudo de prevenção do próximo dano de combate a jogadores com tokens pela quantidade prevenida), já mesclada nesta branch",
+   "branch": "card/mf-cobertura-20261222-mec26",
+   "grupo": 45
   },
   {
    "carta": "Elrond of the White Council",
@@ -873,10 +873,10 @@
   },
   {
    "carta": "Trove of Temptation",
-   "estado": "bloqueada",
-   "grupo": 98,
-   "motivo": "\"Each opponent must attack you or a planeswalker you control with at least one creature each combat if able\": falta a exigência de ataque por jogador (pelo menos uma criatura) na declaração de atacantes.",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "a mesma exigência de ataque do jogador, restrita a atacar você ou um planeswalker seu (defended PlayerOrPlaneswalker, CR 508.1d); atacar um terceiro jogador não obedece; teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec26",
+   "grupo": 98
   },
   {
    "carta": "Herigast, Erupting Nullkite",
@@ -1665,10 +1665,10 @@
   },
   {
    "carta": "Seeker of Slaanesh",
-   "estado": "bloqueada",
-   "grupo": 216,
-   "motivo": "\"Each opponent must attack with at least one creature each combat if able\": o motor não tem exigência de ataque por jogador (pelo menos uma criatura) na declaração de atacantes.",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "novo StaticMode::MustAttackWithAtLeastOneCreature: na declaração de atacantes cada oponente obedece à exigência atacando com pelo menos uma criatura se puder (CR 508.1d); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec26",
+   "grupo": 216
   },
   {
    "carta": "Turtle Tracks",
@@ -3550,10 +3550,10 @@
   },
   {
    "carta": "Sanctuary Blade",
-   "estado": "bloqueada",
-   "grupo": 13,
-   "motivo": "\"protection from the last chosen color\" precisa da cor escolhida mais recente; a escolha de cor acumula a cada novo equipar e a proteção lê a mais antiga",
-   "branch": "card/mf-cobertura-20261219-cel3"
+   "estado": "corrigida",
+   "motivo": "\"protection from the last chosen color\" vira filtro com a escolha de cor MAIS RECENTE do Equipamento, resolvida ao aplicar a concessão (CR 607.2d, CR 702.16a); teste reequipa escolhendo outra cor e a proteção acompanha a última escolha, com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec26",
+   "grupo": 13
   },
   {
    "carta": "Spectra Ward",
@@ -4910,9 +4910,10 @@
   },
   {
    "carta": "Wonderscape Sage",
-   "estado": "bloqueada",
-   "grupo": 394,
-   "motivo": "\"Then discard a card unless that land had a nonbasic land type\": não há filtro de \"tem um tipo de terreno não-básico\" e a condição do \"a menos que\" sobre o terreno devolvido como custo (LKI) não é lida"
+   "estado": "corrigida",
+   "motivo": "o terreno devolvido como custo é publicado com as características do momento do pagamento e \"unless that land had a nonbasic land type\" lê esse retrato (CR 205.3i, CR 608.2k, CR 602.2); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec26",
+   "grupo": 394
   },
   {
    "carta": "Skoa, Embermage",
@@ -5179,9 +5180,10 @@
   },
   {
    "carta": "Devoted Caretaker",
-   "estado": "bloqueada",
-   "grupo": 17,
-   "motivo": "\"protection from instant spells\" exige saber se a fonte está na pilha; o casador de proteção lê só a fonte e recusa a forma de propósito"
+   "estado": "corrigida",
+   "motivo": "\"protection from instant spells and from sorcery spells\" vira filtro do tipo com InZone { Stack } (CR 112.1, CR 702.16a); a mágica anunciada conta como na pilha na escolha de alvos (CR 601.2a); habilidades não são afetadas; teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec26",
+   "grupo": 17
   },
   {
    "carta": "Sphinx of Foresight",
@@ -6338,9 +6340,10 @@
   },
   {
    "carta": "Dragon Hunter",
-   "estado": "bloqueada",
-   "grupo": 432,
-   "motivo": "\"can block Dragons as though it had reach\": não há modo estático de \"bloquear como se tivesse alcance\" com filtro do atacante (só o de sombra); precisa de StaticMode novo, que passa pelos pontos exaustivos."
+   "estado": "corrigida",
+   "motivo": "novo StaticMode::CanBlockAsThoughReach { attackers }: bloqueia Dragões voadores sem ganhar alcance (CR 509.1b, CR 609.4, CR 702.9b, CR 702.17b); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec26",
+   "grupo": 432
   },
   {
    "carta": "Turn the Tables",
@@ -7577,8 +7580,8 @@
   {
    "carta": "Emrakul, the World Anew",
    "estado": "parcial",
-   "branch": "card/mf-cobertura-20261212-16",
-   "motivo": "Madness—Pay six {C} corrigida; segue lacuna a proteção \"from spells and from permanents that were cast this turn\": o teste de proteção só lê características da fonte (não sabe se ela está na pilha nem se foi conjurada neste turno), e a propriedade \"conjurado neste turno\" exige um conjurador (não há \"qualquer jogador\"). Mesmo problema da \"protection from spells that are one or more colors\" da Emrakul, the Aeons Torn."
+   "motivo": "Madness—Pay six {C} e a proteção \"from spells\" (InZone { Stack }) corrigidas; segue lacuna a proteção \"from permanents that were cast this turn\": o casador de proteção não lê se a permanente foi conjurada neste turno",
+   "branch": "card/mf-cobertura-20261222-mec26"
   },
   {
    "carta": "Odric, Master Tactician",
@@ -7607,8 +7610,9 @@
   },
   {
    "carta": "Mirri, Weatherlight Duelist",
-   "estado": "bloqueada",
-   "motivo": "\"each opponent can't block with more than one creature this combat\": o motor só tem teto GLOBAL de bloqueadores (MaxBlockersEachCombat, estático); falta teto POR JOGADOR com duração \"neste combate\" vindo de gatilho (peça nova). A linha do \"tapped\" não é a lacuna"
+   "estado": "corrigida",
+   "motivo": "corrigida no upstream (tetos de combate por jogador, #11906), já presente nesta branch e coberta pelos testes de player_scoped_combat_caps",
+   "branch": "card/mf-cobertura-20261222-mec26"
   },
   {
    "carta": "Phyresis Outbreak",
@@ -8260,8 +8264,9 @@
   },
   {
    "carta": "Crown of Doom",
-   "estado": "bloqueada",
-   "motivo": "erro calado: '{2}: Target player other than this artifact's owner gains control of it' vira GiveControl de ParentTarget sem alvo pai (o 'it' não é a própria fonte) e o destinatário perde o 'other than ~'s owner' — a habilidade não passa o artefato. Falta um filtro de jogador 'não é o dono da fonte'."
+   "estado": "corrigida",
+   "motivo": "\"Target player other than this artifact's owner\" vira alvo de jogador que exclui o dono (PlayerFilter::SourceOwner, CR 108.3, CR 115.1) e o \"it\" da habilidade ativada é a própria fonte; o destinatário de GiveControl declarado como alvo; teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec26"
   },
   {
    "carta": "Foul Renewal",
