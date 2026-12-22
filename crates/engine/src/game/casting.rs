@@ -19671,9 +19671,10 @@ pub fn handle_warp_cost_choice_with_payment_mode(
         AlternativeCastDecision::Alternative => false,
     };
     if normal_path {
-        // CR 110.4: a printed-cost cast from the graveyard (an unconstrained
-        // permission beside a warp card) takes the graveyard's slot choice, as
-        // the Blitz handler does; the warp variant is never inferred there.
+        // CR 601.2a + CR 118.9b: a printed-cost cast from the graveyard (an
+        // unconstrained permission beside a warp card) is announced under the
+        // permission that admits it, as the Blitz handler does; the warp
+        // variant is never inferred there.
         if state
             .objects
             .get(&object_id)
