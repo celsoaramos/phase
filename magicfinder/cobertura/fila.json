@@ -4824,9 +4824,10 @@
   },
   {
    "carta": "Escape Detection",
-   "estado": "bloqueada",
-   "grupo": 174,
-   "motivo": "\"Freerunning—Return a blue creature you control to its owner's hand\": Keyword::Freerunning só guarda custo de mana (ManaCost); custo de devolver criatura precisa do custo não-mana no tipo, como EscapeCost"
+   "estado": "corrigida",
+   "motivo": "Freerunning guarda AbilityCost: o custo de devolver uma criatura azul que você controla é pago na conjuração por freerunning, sem mana (CR 702.173a, CR 601.2h); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec23",
+   "grupo": 174
   },
   {
    "carta": "Diligent Farmhand",
@@ -4860,9 +4861,10 @@
   },
   {
    "carta": "Timeline Culler",
-   "estado": "bloqueada",
-   "grupo": 251,
-   "motivo": "\"Warp—{B}, Pay 2 life\": Keyword::Warp só guarda custo de mana; o \"Pay 2 life\" precisa de custo composto no tipo (e a conjuração do cemitério usa o warp)"
+   "estado": "corrigida",
+   "motivo": "Warp guarda AbilityCost (\"Warp—{B}, Pay 2 life\") e \"cast this card from your graveyard using its warp ability\" vira permissão do cemitério que só admite o warp (CR 702.185a, CR 118.9b, CR 601.2h); teste joga a carta do cemitério, exilada na etapa final, com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec23",
+   "grupo": 251
   },
   {
    "carta": "The Red Terror",
@@ -4928,9 +4930,10 @@
   },
   {
    "carta": "Shadowgrange Archfiend",
-   "estado": "bloqueada",
-   "grupo": 506,
-   "motivo": "\"Madness—{2}{B}, Pay 8 life\": Keyword::Madness só guarda custo de mana; o \"Pay 8 life\" precisa de custo composto no tipo"
+   "estado": "corrigida",
+   "motivo": "Madness guarda AbilityCost: \"Madness—{2}{B}, Pay 8 life\" paga a parte de mana e a vida junto com a conjuração por loucura (CR 702.35a, CR 601.2h, CR 118.9); teste joga a carta com caso de controle",
+   "branch": "card/mf-cobertura-20261222-mec23",
+   "grupo": 506
   },
   {
    "carta": "Commander Liara Portyr",
