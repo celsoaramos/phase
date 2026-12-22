@@ -124172,6 +124172,8 @@ fn nth_resolution_reflexive_head_guards_a_when_you_do_trigger() {
                 n: 3,
             }
         ))
+    );
+}
 
 /// CR 608.2c + CR 608.2f: "deals N damage to that player and each <objects>
 /// that player controls", after an earlier instruction declared the player, is
