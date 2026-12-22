@@ -14434,13 +14434,22 @@ mod tests {
                 "bare head without among+population must not wholly bind"
             );
         }
-        // Cousin untouched (same fn): Niv-Mizzet's pair counting still
-        // declines the nest — all four arms decline, no whole bind.
-        if let Ok((rest, _)) =
+        // Cousin (same fn): Niv-Mizzet's pair counting binds to the color-pair
+        // tally, not to the subtype arm this test exercises.
+        let (rest, q) =
             parse_quantity_ref("the number of different color pairs among permanents you control")
-        {
-            assert!(!rest.is_empty(), "color-pair cousin must not wholly bind");
-        }
+                .expect("color-pair cousin parses");
+        assert!(rest.is_empty(), "color-pair cousin wholly binds");
+        assert!(
+            matches!(
+                q,
+                QuantityRef::DistinctColorsAmong {
+                    unit: ColorTallyUnit::ColorPairs,
+                    ..
+                }
+            ),
+            "color-pair cousin must be the pair tally, got {q:?}"
+        );
     }
 
     #[test]
