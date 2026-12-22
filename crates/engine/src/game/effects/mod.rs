@@ -6024,7 +6024,7 @@ fn try_begin_deferred_else_branch_target_selection(
 /// `if` gates — is left intact and is still re-checked at resolution (CR 603.4).
 fn consume_reflexive_creation_gate(ability: &mut ResolvedAbility) {
     if AbilityCondition::take_when_you_do_marker(&mut ability.condition) {
-        settle_reflexive_zone_change_event(&mut ability.condition);
+        settle_reflexive_trigger_event(&mut ability.condition);
     }
     for (_, child) in ability.child_links_mut() {
         consume_reflexive_creation_gate(child);
@@ -6092,19 +6092,34 @@ fn freeze_reflexive_attachment_pool(
 /// `ZoneChangedThisWay` member here is that trigger event. Only root members are
 /// settled; a `ZoneChangedThisWay` inside `Or`/`Not`/nested `And` is a different
 /// expression and stays.
-fn settle_reflexive_zone_change_event(condition: &mut Option<AbilityCondition>) {
-    let is_zone_change_event =
-        |member: &AbilityCondition| matches!(member, AbilityCondition::ZoneChangedThisWay { .. });
+///
+/// "When this ability resolves for the third time this turn, …" (Gimli,
+/// Mournful Avenger) is the same class: its trigger event is the creating
+/// resolution itself, read as the `Resolved` tally reaching N. Re-reading it
+/// when the reflexive resolves would see the reflexive's own resolution
+/// counted, so it is settled here too. The parser composes that tally with
+/// `WhenYouDo` only as this trigger event, never as an intervening "if".
+fn settle_reflexive_trigger_event(condition: &mut Option<AbilityCondition>) {
+    let is_trigger_event = |member: &AbilityCondition| {
+        matches!(
+            member,
+            AbilityCondition::ZoneChangedThisWay { .. }
+                | AbilityCondition::AbilityUseCountThisTurn {
+                    tally: AbilityUseTally::Resolved,
+                    ..
+                }
+        )
+    };
     *condition = match condition.take() {
         Some(AbilityCondition::And { mut conditions }) => {
-            conditions.retain(|member| !is_zone_change_event(member));
+            conditions.retain(|member| !is_trigger_event(member));
             match conditions.len() {
                 0 => None,
                 1 => conditions.pop(),
                 _ => Some(AbilityCondition::And { conditions }),
             }
         }
-        Some(member) if is_zone_change_event(&member) => None,
+        Some(member) if is_trigger_event(&member) => None,
         other => other,
     };
 }
@@ -20962,8 +20977,8 @@ fn reflexive_occurrence_voided_by_parent(
 }
 
 #[cfg(test)]
-mod settle_reflexive_zone_change_event_tests {
-    use super::settle_reflexive_zone_change_event;
+mod settle_reflexive_trigger_event_tests {
+    use super::settle_reflexive_trigger_event;
     use crate::types::ability::{AbilityCondition, TargetFilter};
 
     fn event() -> AbilityCondition {
@@ -20979,13 +20994,13 @@ mod settle_reflexive_zone_change_event_tests {
     #[test]
     fn settles_only_the_root_zone_change_event() {
         let mut alone = Some(event());
-        settle_reflexive_zone_change_event(&mut alone);
+        settle_reflexive_trigger_event(&mut alone);
         assert_eq!(alone, None);
 
         let mut with_guard = Some(AbilityCondition::And {
             conditions: vec![event(), AbilityCondition::IsYourTurn],
         });
-        settle_reflexive_zone_change_event(&mut with_guard);
+        settle_reflexive_trigger_event(&mut with_guard);
         assert_eq!(with_guard, Some(AbilityCondition::IsYourTurn));
 
         let nested = AbilityCondition::Or {
@@ -20996,7 +21011,7 @@ mod settle_reflexive_zone_change_event_tests {
         };
         for kept in [nested, negated] {
             let mut condition = Some(kept.clone());
-            settle_reflexive_zone_change_event(&mut condition);
+            settle_reflexive_trigger_event(&mut condition);
             assert_eq!(condition, Some(kept));
         }
 
@@ -21009,8 +21024,33 @@ mod settle_reflexive_zone_change_event_tests {
             ],
         });
         let before = nested_and.clone();
-        settle_reflexive_zone_change_event(&mut nested_and);
+        settle_reflexive_trigger_event(&mut nested_and);
         assert_eq!(nested_and, before, "a nested And is a different expression");
+    }
+
+    /// CR 603.12: "When this ability resolves for the Nth time this turn" is
+    /// the creating resolution's event, settled like a zone change; the
+    /// activation tally is an ordinary guard and stays.
+    #[test]
+    fn settles_the_resolution_count_event_but_not_the_activation_count() {
+        use crate::types::ability::{AbilityUseTally, Comparator};
+        let count = |tally| AbilityCondition::AbilityUseCountThisTurn {
+            tally,
+            comparator: Comparator::EQ,
+            n: 3,
+        };
+        let mut resolved = Some(AbilityCondition::And {
+            conditions: vec![
+                count(AbilityUseTally::Resolved),
+                AbilityCondition::IsYourTurn,
+            ],
+        });
+        settle_reflexive_trigger_event(&mut resolved);
+        assert_eq!(resolved, Some(AbilityCondition::IsYourTurn));
+
+        let mut activated = Some(count(AbilityUseTally::Activated));
+        settle_reflexive_trigger_event(&mut activated);
+        assert_eq!(activated, Some(count(AbilityUseTally::Activated)));
     }
 
     /// The parser never composes a zone-change guard with `WhenYouDo`, so the

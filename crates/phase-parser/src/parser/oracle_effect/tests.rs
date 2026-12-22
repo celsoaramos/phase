@@ -124143,3 +124143,33 @@ fn other_than_that_rider_excludes_the_antecedent_from_object_legs_only() {
         (TargetFilter::Player, " other than that permanent")
     );
 }
+
+#[test]
+fn nth_resolution_reflexive_head_guards_a_when_you_do_trigger() {
+    // CR 603.12 + CR 608.2c: Gimli, Mournful Avenger — "When this ability
+    // resolves for the third time this turn, …" is a reflexive trigger guarded
+    // by the resolution tally.
+    let parsed = parse_oracle_text(
+        "Whenever another creature you control dies, put a +1/+1 counter on Gimli. When this ability resolves for the third time this turn, Gimli fights up to one target creature you don't control.",
+        "Gimli, Mournful Avenger",
+        &[],
+        &["Creature".into()],
+        &["Dwarf".into(), "Warrior".into()],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("body");
+    let sub = execute.sub_ability.as_deref().expect("the reflexive fight");
+    assert!(
+        matches!(sub.effect.as_ref(), Effect::Fight { .. }),
+        "{sub:#?}"
+    );
+    assert_eq!(
+        sub.condition,
+        Some(AbilityCondition::when_you_do_with_guard(
+            AbilityCondition::AbilityUseCountThisTurn {
+                tally: crate::types::ability::AbilityUseTally::Resolved,
+                comparator: Comparator::EQ,
+                n: 3,
+            }
+        ))
+    );
+}

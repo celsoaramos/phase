@@ -1476,6 +1476,26 @@ pub(super) fn strip_if_you_do_conditional_with_head(
         // attach that attached nothing did not happen (the `WhenYouDo`
         // parent-performed check reads the attach's own outcome).
         if matches!(connector, ThisWayConnector::When) {
+            // CR 603.12 + CR 608.2c: "When this ability resolves for the third
+            // time this turn, <body>" (Gimli, Mournful Avenger) is a reflexive
+            // trigger keyed on this resolution being the Nth one this turn — the
+            // "When you do" marker guarded by the shared resolution tally.
+            if let Ok((after_clause, n)) = parse_nth_resolution_reflexive_head(rest) {
+                let body_lower = strip_reflexive_conditional_body_separator(after_clause);
+                let offset = text.len() - body_lower.len();
+                return (
+                    Some(AbilityCondition::when_you_do_with_guard(
+                        AbilityCondition::AbilityUseCountThisTurn {
+                            tally: AbilityUseTally::Resolved,
+                            comparator: Comparator::EQ,
+                            n,
+                        },
+                    )),
+                    None,
+                    None,
+                    text[offset..].to_string(),
+                );
+            }
             if let Ok((after_clause, ())) = parse_attached_this_way_head(rest) {
                 let body_lower = strip_reflexive_conditional_body_separator(after_clause);
                 let offset = text.len() - body_lower.len();
@@ -1492,6 +1512,15 @@ pub(super) fn strip_if_you_do_conditional_with_head(
         }
     }
     (None, None, None, text.to_string())
+}
+
+/// CR 603.12 + CR 608.2c: "this ability resolves for the <ordinal> time this
+/// turn" — the head after "when ", returning the ordinal.
+fn parse_nth_resolution_reflexive_head(input: &str) -> OracleResult<'_, u32> {
+    let (rest, _) = tag("this ability resolves for the ").parse(input)?;
+    let (rest, n) = parse_ordinal_word(rest)?;
+    let (rest, _) = tag(" time this turn").parse(rest)?;
+    Ok((rest, n))
 }
 
 /// CR 701.3b + CR 603.12: "[one or more|a|an] <attachments> become[s] attached

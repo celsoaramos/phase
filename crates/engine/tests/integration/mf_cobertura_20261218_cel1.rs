@@ -16278,3 +16278,77 @@ fn toralf_excess_to_any_other_target() -> (bool, i32) {
 fn toralf_deals_the_excess_to_another_target() {
     assert_eq!(toralf_excess_to_any_other_target(), (false, -3));
 }
+
+const GIMLI: &str = "Gimli has indestructible as long as two or more creatures died under your control this turn.\nWhenever another creature you control dies, put a +1/+1 counter on Gimli. When this ability resolves for the third time this turn, Gimli fights up to one target creature you don't control.";
+
+/// P0 controls Gimli, Mournful Avenger (3/2) and three 1/1s; P1 controls a 4/4.
+/// P0 destroys `deaths` of the 1/1s one at a time. Returns (+1/+1 counters on
+/// Gimli, the 4/4 is still on the battlefield).
+fn gimli(deaths: usize) -> (u32, bool) {
+    use engine::types::ability::TargetRef;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let gimli = s
+        .add_creature_from_oracle(P0, "Gimli, Mournful Avenger", 3, 2, GIMLI)
+        .id();
+    let fodder: Vec<ObjectId> = (0..3)
+        .map(|i| s.add_creature(P0, &format!("Soldado {i}"), 1, 1).id())
+        .collect();
+    let giant = s.add_creature(P1, "Gigante", 4, 4).id();
+    let spells: Vec<ObjectId> = (0..deaths)
+        .map(|i| {
+            s.add_spell_to_hand_from_oracle(
+                P0,
+                &format!("Ruína {i}"),
+                true,
+                "Destroy target creature.",
+            )
+            .with_mana_cost(ManaCost::zero())
+            .id()
+        })
+        .collect();
+    let mut runner = s.build();
+    for (spell, victim) in spells.into_iter().zip(fodder) {
+        assert!(try_cast(&mut runner, spell), "conjura");
+        for _ in 0..60 {
+            let action = match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(victim)],
+                },
+                WaitingFor::TriggerTargetSelection { .. } => GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(giant)),
+                },
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                _ => engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal"),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    let state = runner.state();
+    (
+        state.objects[&gimli]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        state.battlefield.contains(&giant),
+    )
+}
+
+/// CR 603.12 + CR 608.2c: the third resolution this turn makes Gimli (now 6/5)
+/// fight the 4/4, which dies.
+#[test]
+fn gimli_fights_when_the_ability_resolves_for_the_third_time() {
+    assert_eq!(gimli(3), (3, false));
+}
+
+/// Controle: after only two resolutions Gimli has not fought.
+#[test]
+fn gimli_does_not_fight_before_the_third_resolution() {
+    assert_eq!(gimli(2), (2, true));
+}
