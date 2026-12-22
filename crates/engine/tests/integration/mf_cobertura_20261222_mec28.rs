@@ -9,10 +9,10 @@
 //!   daquele comandante (CR 601.2f, CR 903.8), e "Whenever your commander is
 //!   put into the command zone from anywhere, draw a card" dispara na volta
 //!   para a zona de comando (CR 903.9a, CR 603.2).
-//! - **Blazing Torch**: na habilidade concedida "Sacrifice Blazing Torch:
-//!   Blazing Torch deals 2 damage to any target", a Tocha sacrificada é a fonte
-//!   do dano, lida pela última informação conhecida (CR 201.5a, CR 113.7a,
-//!   CR 608.2h).
+//! - **Blazing Torch** e **Ninja's Kunai**: na habilidade concedida "Sacrifice
+//!   <equipamento>: <equipamento> deals N damage to any target", o equipamento
+//!   sacrificado é a fonte do dano, lida pela última informação conhecida
+//!   (CR 201.5a, CR 113.7a, CR 608.2h).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -235,6 +235,7 @@ fn myth_unbound_no_draw_when_commander_stays_in_graveyard() {
 }
 
 const BLAZING_TORCH: &str = "Equipped creature can't be blocked by Vampires or Zombies.\nEquipped creature has \"{T}, Sacrifice Blazing Torch: Blazing Torch deals 2 damage to any target.\"\nEquip {1} ({1}: Attach to target creature you control. Equip only as a sorcery.)";
+const NINJAS_KUNAI: &str = "Equipped creature has \"{1}, {T}, Sacrifice Ninja's Kunai: Ninja's Kunai deals 3 damage to any target.\"\nEquip {1} ({1}: Attach to target creature you control. Equip only as a sorcery.)";
 
 /// P0 tem um Portador 2/2 com vínculo com a vida e toque mortífero, equipado
 /// com `name`, e `lands` Florestas; P1 tem uma Muralha 4/4. Devolve o jogo, o
@@ -322,4 +323,42 @@ fn a_bearer_sourced_ping_carries_its_lifelink_and_deathtouch() {
     let outcome = runner.activate(host, 0).target_object(wall).resolve();
     assert_eq!(outcome.zone_of(wall), engine::types::zones::Zone::Graveyard);
     assert_eq!(runner.life(P0), 22);
+}
+
+/// Ninja's Kunai: paga {1}, vira o Portador e sacrifica a Kunai, que causa 3
+/// de dano por conta própria.
+#[test]
+fn ninjas_kunai_deals_three_damage_itself() {
+    let (mut runner, host, kunai, wall, index) = equipped_bearer("Ninja's Kunai", NINJAS_KUNAI, 1);
+    let outcome = runner
+        .activate(host, index)
+        .target_object(wall)
+        .pay_with(&[kunai])
+        .resolve();
+    assert_eq!(
+        outcome.zone_of(kunai),
+        engine::types::zones::Zone::Graveyard
+    );
+    assert_eq!(
+        outcome.zone_of(wall),
+        engine::types::zones::Zone::Battlefield
+    );
+    assert_eq!(runner.state().objects[&wall].damage_marked, 3);
+    assert_eq!(runner.life(P0), 20);
+}
+
+/// Controle: sem mana para o {1}, a habilidade não é ativada e a Kunai fica.
+#[test]
+fn ninjas_kunai_needs_its_mana() {
+    let (mut runner, host, kunai, _wall, index) = equipped_bearer("Ninja's Kunai", NINJAS_KUNAI, 0);
+    let _ = runner.act(GameAction::ActivateAbility {
+        source_id: host,
+        ability_index: index,
+        payment_mode: CastPaymentMode::Auto,
+    });
+    assert_eq!(
+        runner.state().objects[&kunai].zone,
+        engine::types::zones::Zone::Battlefield
+    );
+    assert!(!runner.state().objects[&host].tapped);
 }
