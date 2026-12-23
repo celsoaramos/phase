@@ -483,8 +483,11 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
     // Sakashima / Sliver Gravemother class).
     // Reuse the engine's own legend-rule predicate (`engine::game::sba::legend_rule_exempt`)
     // rather than re-deriving the exemption logic in the AI — the engine owns the rule.
+    // Only a cast adds a copy: activating an ability of a legendary permanent already in
+    // play finds that same permanent here, and charged every commander's own ability.
     let legend_penalty = ctx
         .source_object()
+        .filter(|_| matches!(ctx.candidate.action, GameAction::CastSpell { .. }))
         .filter(|source| source.card_types.supertypes.contains(&Supertype::Legendary))
         .and_then(|source| {
             ctx.state

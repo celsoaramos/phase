@@ -63,7 +63,7 @@ use engine::util::Deadline;
 use crate::combat_ai::{choose_blockers_with_profile, crackback_damage, latent_blockers};
 use crate::config::AiProfile;
 use crate::eval::{evaluate_creature, evaluate_state, EvalWeights};
-use engine::types::ability::{DelayedTriggerCondition, Effect, TargetFilter};
+use engine::types::ability::{DelayedTriggerCondition, Effect, TargetFilter, TargetRef};
 use engine::types::keywords::Keyword;
 use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
@@ -527,9 +527,14 @@ pub(crate) fn doomed_at_end_step(state: &GameState, id: ObjectId) -> bool {
     if own_trigger {
         return true;
     }
-    let names_me = |filter: &TargetFilter| -> bool {
+    let names_me = |filter: &TargetFilter, bound: &[TargetRef]| -> bool {
         match filter {
             TargetFilter::SpecificObject { id: named } => *named == id,
+            // CR 603.7c: the trigger keeps the tokens it was created for (Mobilize), also
+            // after another effect made newer ones.
+            TargetFilter::LastCreated if !bound.is_empty() => {
+                bound.contains(&TargetRef::Object(id))
+            }
             TargetFilter::LastCreated => state.last_created_token_ids.contains(&id),
             _ => false,
         }
@@ -547,12 +552,12 @@ pub(crate) fn doomed_at_end_step(state: &GameState, id: ObjectId) -> bool {
             && crate::policies::context::collect_ability_effects(&delayed.ability)
                 .into_iter()
                 .any(|effect| match effect {
-                    Effect::Sacrifice { target, .. } => names_me(target),
+                    Effect::Sacrifice { target, .. } => names_me(target, &delayed.ability.targets),
                     Effect::ChangeZone {
                         destination: Zone::Exile | Zone::Graveyard,
                         target,
                         ..
-                    } => names_me(target),
+                    } => names_me(target, &delayed.ability.targets),
                     _ => false,
                 })
     })
