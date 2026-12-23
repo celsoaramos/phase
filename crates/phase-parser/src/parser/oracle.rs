@@ -50,7 +50,7 @@ use super::oracle_nom::condition::{parse_graveyard_keyword_grant_sentence, parse
 use super::oracle_nom::prevention::has_each_time_event_relative_prevention;
 use super::oracle_nom::primitives::{
     parse_number as nom_parse_number, parse_object_recipient_pronoun, parse_period_sentences,
-    scan_at_word_boundaries, scan_contains, scan_preceded,
+    scan_at_word_boundaries, scan_at_word_boundaries_with_offset, scan_contains, scan_preceded,
 };
 
 use super::oracle_attraction::parse_attraction_visit_triggers;
@@ -5182,6 +5182,24 @@ fn prepare_spell_resolution_line(raw_line: &str) -> Option<SpellResolutionLine> 
     })
 }
 
+/// CR 608.2c + CR 701.14a: "<instruction> before it fights" (Savage Punch:
+/// "The creature you control gets +2/+2 until end of turn before it fights") —
+/// the instruction is performed before the fight that an earlier paragraph of
+/// the same spell describes. Returns the paragraph without the ordering marker,
+/// so its own duration and condition read as printed; `None` when the paragraph
+/// carries no marker (or its lowercase form would shift byte offsets).
+fn strip_precedes_fight_marker(line: &str) -> Option<String> {
+    let lower = line.to_lowercase();
+    if lower.len() != line.len() {
+        return None;
+    }
+    let (offset, (), rest) = scan_at_word_boundaries_with_offset(&lower, |i| {
+        value((), tag::<_, _, OracleError<'_>>("before it fights")).parse(i)
+    })?;
+    let tail = &line[line.len() - rest.len()..];
+    Some(format!("{}{tail}", line[..offset].trim_end()))
+}
+
 fn is_self_exile_cleanup_line(line: &str, card_name: &str) -> bool {
     let normalized = normalize_card_name_refs(line, card_name);
     let normalized_lower = normalized.to_lowercase();
@@ -7733,6 +7751,63 @@ impl<'a> DocEmitter<'a> {
         );
         *floor = (*floor).max(min_x_value);
         self.reemit_node(&source, node, ability_history);
+    }
+
+    /// Whether the last emitted spell paragraph is a fight (CR 701.14a) — the
+    /// antecedent a later "… before it fights" paragraph orders itself against.
+    fn last_spell_is_fight(&self) -> bool {
+        self.last_ability_definition()
+            .is_some_and(|def| matches!(*def.effect, Effect::Fight { .. }))
+    }
+
+    /// CR 608.2c + CR 701.14a: perform `instruction` (the paragraph at `line`)
+    /// before the fight of the last emitted spell paragraph — "… before it
+    /// fights". The two paragraphs become one spell item spanning both lines:
+    /// `instruction` first, then the fight as the next instruction, so each keeps
+    /// its own condition and the fight's declared targets stay the spell's slots.
+    /// Returns `false`, changing nothing, unless the last spell is a fight and
+    /// `instruction` is a single step.
+    fn prepend_to_last_fight_spell(
+        &mut self,
+        line: usize,
+        mut instruction: AbilityDefinition,
+    ) -> bool {
+        let Some(mut fight) = self
+            .last_ability_definition()
+            .filter(|def| matches!(*def.effect, Effect::Fight { .. }))
+        else {
+            return false;
+        };
+        if instruction.sub_ability.is_some() {
+            return false;
+        }
+        let Some(OracleItemIr {
+            source,
+            ability_history,
+            ..
+        }) = self.builder.take_last_spell()
+        else {
+            return false;
+        };
+        let old_id = source.id().item;
+        fight.sub_link = SubAbilityLink::SequentialSibling;
+        instruction.description = match (fight.description.take(), instruction.description.take())
+        {
+            (Some(first), Some(second)) => Some(format!("{first}\n{second}")),
+            (first, second) => first.or(second),
+        };
+        instruction.sub_ability = Some(Box::new(fight));
+        let new_id = self.emit_span(
+            source.span().first_line,
+            line,
+            OracleNodeIr::PreLoweredSpell(instruction),
+            OuterRoute::ImperativeEffect,
+        );
+        self.builder.set_ability_history(new_id, ability_history);
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer.events.retain(|event| event.item_id != old_id);
+        }
+        true
     }
 
     /// Seal parse-time provenance after all retention/deduplication decisions.
@@ -11016,6 +11091,14 @@ fn parse_normalized_oracle_ir(
             }
 
             let effect_line = spell_body_lines.join(" ");
+            // CR 608.2c + CR 701.14a: "… before it fights" orders this paragraph
+            // before the previous paragraph's fight; read it without the marker.
+            let precedes_fight = emitter
+                .last_spell_is_fight()
+                .then(|| strip_precedes_fight_marker(&effect_line))
+                .flatten();
+            let precedes_fight_marker = precedes_fight.is_some();
+            let effect_line = precedes_fight.unwrap_or(effect_line);
             let description = spell_description_lines.join("\n");
             // CR 608.2c: Pre-strip "instead if [condition]" or trailing "instead"
             // from the effect text before chain parsing. This allows
@@ -11141,6 +11224,11 @@ fn parse_normalized_oracle_ir(
             // this paragraph's die roll, even when the same ability has later
             // instructions based on that result.
             i = attach_following_die_result_table(&mut ability_ir, &lines, i);
+            if precedes_fight_marker
+                && emitter.prepend_to_last_fight_spell(item_line, lower_ability_ir(&ability_ir))
+            {
+                continue;
+            }
             // CR 608.2c + CR 614.15: Cross-line "instead" self-replacement — a
             // separate printed line (usually an ability word, per CR 614.15)
             // replaces the preceding ability's effect. Emit the paragraph as its
