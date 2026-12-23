@@ -2954,6 +2954,33 @@ fn parse_if_exiled_card_type_conditional(text: &str) -> Option<(AbilityCondition
     ))
 }
 
+/// CR 608.2c + CR 400.7: "if that card is still on top of your library" —
+/// the card a preceding reveal named is still that same object on top of its
+/// owner's library (Commander Spock: it was neither cast nor put onto the
+/// battlefield). A card that left the library is a new object, so the gate
+/// reads the revealed card's current zone and position through
+/// `FilterProp::TopOfLibrary` on the shared revealed-card condition.
+fn parse_if_revealed_card_still_on_top_conditional(
+    text: &str,
+) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let ((), remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("if ").parse(input)?;
+        let (rest, _) = alt((tag("that card"), tag("the revealed card"), tag("it"))).parse(rest)?;
+        let (rest, _) = alt((tag(" is still"), tag("'s still"))).parse(rest)?;
+        let (rest, _) = tag(" on top of your library").parse(rest)?;
+        Ok((rest, ()))
+    })?;
+    Some((
+        AbilityCondition::RevealedHasCardType {
+            card_types: vec![],
+            additional_filter: Some(FilterProp::TopOfLibrary),
+            subtype_filter: None,
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
 /// CR 202.3 + CR 205.3m: Optional property suffix after a revealed-card type
 /// gate (`" with mana value N or less"`, `" of the chosen type"`). Shared by
 /// the exiled-card demonstrative gate (CR 406.6), the `"it's a/an … card"`
@@ -3493,6 +3520,9 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_exiled_card_type_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) = parse_if_revealed_card_still_on_top_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition_text, remainder)) = split_leading_conditional(text) {
@@ -6945,11 +6975,12 @@ fn has_anaphoric_free_cast_ceiling(lower: &str) -> bool {
         tag("you may cast "),
         alt((tag("it"), tag("that card"), tag("the exiled card"))),
         tag(" without paying its mana cost "),
-        verify(super::parse_proposed_spell_mana_value, |quantity| {
-            matches!(quantity, QuantityExpr::Fixed { .. })
-        }),
-        multispace0,
-        tag("or less"),
+        // CR 202.3: an upper bound, fixed ("4 or less") or dynamic ("equal to
+        // or less than the number of differently named lands you control").
+        verify(
+            super::parse_proposed_spell_mana_value_bound,
+            |(comparator, _)| *comparator == Comparator::LE,
+        ),
         opt(char('.')),
     ))
     .parse(lower.trim())
