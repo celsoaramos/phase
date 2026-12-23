@@ -7463,7 +7463,25 @@ fn try_parse_state_gated_entry_counter_rider(
             ..
         }
     );
-    if !prior_moves_to_battlefield || !is_pre_entry_state_condition(condition) {
+    if !prior_moves_to_battlefield {
+        return None;
+    }
+    state_gated_entry_counter_rider_effect(lower, condition).map(parsed_clause)
+}
+
+/// CR 614.1c + CR 614.12 + CR 608.2c: the rider body shared by the same-line
+/// form above and the separate-paragraph form ("Spell mastery — If …, that
+/// creature enters with two additional +1/+1 counters on it", folded into the
+/// preceding battlefield mover by the document's cross-item entry-counter
+/// relation). Returns the `AddPendingETBCounters` effect the mover reads, or
+/// `None` when the gate is not decidable before the move or the clause is not
+/// a complete moved-object entry-counter sentence.
+#[inline(never)]
+pub(crate) fn state_gated_entry_counter_rider_effect(
+    lower: &str,
+    condition: &AbilityCondition,
+) -> Option<Effect> {
+    if !is_pre_entry_state_condition(condition) {
         return None;
     }
     let (counter_type, count) = super::oracle_nom::bridge::nom_parse_lower(lower.trim(), |i| {
@@ -7473,10 +7491,10 @@ fn try_parse_state_gated_entry_counter_rider(
         ))
         .parse(i)
     })?;
-    Some(parsed_clause(Effect::AddPendingETBCounters {
+    Some(Effect::AddPendingETBCounters {
         counter_type,
         count,
-    }))
+    })
 }
 
 /// CR 601.2h + CR 608.2c: a gate whose answer does not depend on the object
