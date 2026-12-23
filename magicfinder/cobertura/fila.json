@@ -1882,10 +1882,10 @@
   },
   {
    "carta": "Grip of Amnesia",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 248,
-   "motivo": "o custo \"unless its controller exiles all cards from their graveyard\" não existe como pagamento de unless",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "Corrigida na faixa C (mec30): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec30"
   },
   {
    "carta": "Soul Separator",
@@ -7140,9 +7140,10 @@
   },
   {
    "carta": "The Lord of Pain",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 26,
-   "motivo": "\"choose another target player\" é relativo a quem conjurou; o alvo de jogador não aceita filtro de exclusão"
+   "motivo": "Corrigida na faixa C (mec30): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec30"
   },
   {
    "carta": "Katilda, Dawnhart Prime",
