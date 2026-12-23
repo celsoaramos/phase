@@ -102,6 +102,7 @@ mod mf_flags_1209;
 mod mf_flags_1209b;
 mod mf_flags_1222;
 mod mf_flags_1222b;
+mod mf_flags_1223;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -389,6 +390,11 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         // `search::fallback_action`, which emits CancelCast when the scored
         // pool is empty.
         GameAction::CancelCast => GateDecision::Reject,
+        // 23/12/2026 ("jogada ruim do robô" 806d90ce): Serra's Emissary naming Artifact
+        // while facing a creature. Proof-backed; fails open.
+        GameAction::ChooseOption { .. } => {
+            mf_flags_1223::assess_protection_from_card_type(ctx).unwrap_or(GateDecision::Allow)
+        }
         // 15/11/2026 ("jogada ruim do robô" 798f877a, 5ea1eee8): saddling a Mount
         // that has no attack left this turn taps the saddlers through the
         // opponent's turn for nothing. Proof-backed; fails open.
@@ -624,6 +630,12 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // Equipment gains nothing on a creature its current host dominates.
     // Proof-backed; fails open.
     if let Some(decision) = mf_flags_1205::assess_futile_reequip(ctx) {
+        return decision;
+    }
+
+    // 23/12/2026 ("jogada ruim do robô" 3ae630d7): Wizard's Staff activated over and over
+    // while already on the only Wizard. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1223::assess_equip_without_a_better_host(ctx) {
         return decision;
     }
 
