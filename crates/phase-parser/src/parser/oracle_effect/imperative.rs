@@ -2496,6 +2496,15 @@ pub(super) fn aggregate_return_choice_cardinality(
     .then_some(cardinality)
 }
 
+/// CR 107.1 + CR 608.2c: a trailing " for each <quantity>" after a tap/untap
+/// object phrase, read as the number of described permanents chosen.
+fn parse_trailing_for_each_count(rem_lower: &str) -> Option<QuantityExpr> {
+    let (clause, _) = preceded(space0, tag::<_, _, OracleError<'_>>("for each "))
+        .parse(rem_lower)
+        .ok()?;
+    crate::parser::oracle_quantity::parse_for_each_clause_expr(clause)
+}
+
 /// CR 118.12 + CR 601.2f: parse a trailing "with total power N or greater"
 /// tap-cost restriction (Bow to My Command's end-step leg; Crew CR 702.122a
 /// grammar in resolution position). All-consuming over the lowered target
@@ -2847,7 +2856,8 @@ pub(super) fn parse_targeted_action_ast(
         // carries a dynamic `EventContextAmount` count that the lowering threads
         // onto `ParsedEffectClause.multi_target` so the right number of optional
         // target slots is surfaced.
-        let (target_text, multi_target) = super::strip_optional_target_prefix(strip_article(rest));
+        let (target_text, mut multi_target) =
+            super::strip_optional_target_prefix(strip_article(rest));
         // CR 608.2k: A bare object pronoun ("untaps it") in a subject-bearing
         // clause is an anaphor, not a parent-target chain. Route it through
         // `resolve_it_pronoun` — identical to the sacrifice/counter clauses in
@@ -2885,6 +2895,25 @@ pub(super) fn parse_targeted_action_ast(
             }
             if tap_remainder_mentions_total_power(rem_lower) {
                 return None;
+            }
+            // CR 608.2d + CR 107.1: "taps an untapped artifact, creature, or land
+            // they control for each fade counter on ~" (Tangle Wire) — the
+            // trailing "for each" is how many of the described permanents the
+            // player chooses while the effect resolves.
+            if multi_target.is_none() {
+                if let Some(count) = parse_trailing_for_each_count(rem_lower) {
+                    multi_target = Some(MultiTargetSpec::exact(count));
+                    return Some(match state {
+                        TapStateChange::Tap => TargetedImperativeAst::Tap {
+                            target,
+                            multi_target,
+                        },
+                        TapStateChange::Untap => TargetedImperativeAst::Untap {
+                            target,
+                            multi_target,
+                        },
+                    });
+                }
             }
             #[cfg(debug_assertions)]
             assert_no_compound_remainder(rem, text);
@@ -25687,6 +25716,36 @@ mod tests {
     /// owns. The bare "a card" filter (no type adjective) must widen to
     /// `TargetFilter::Any`, the destination defaults to Hand (CR 400.11b), the
     /// play verb suppresses the reveal, and the choice is optional ("up to").
+    /// CR 107.1 + CR 608.2d: "tap an untapped <filter> for each <quantity>" is
+    /// that many of the described permanents, chosen while the effect resolves.
+    #[test]
+    fn tap_with_trailing_for_each_count_is_a_resolution_choice() {
+        let def = super::super::parse_effect_chain(
+            "Tap an untapped creature you control for each card in your hand.",
+            AbilityKind::Spell,
+        );
+        assert!(matches!(
+            &*def.effect,
+            Effect::SetTapState {
+                scope: EffectScope::Single,
+                state: TapStateChange::Tap,
+                ..
+            }
+        ));
+        let spec = def
+            .multi_target
+            .as_ref()
+            .expect("the count rides multi_target");
+        assert!(matches!(spec.min, QuantityExpr::Ref { .. }), "{spec:?}");
+        assert_eq!(def.target_choice_timing, TargetChoiceTiming::Resolution);
+        // Without the trailing count the clause keeps its single-object shape.
+        let plain = super::super::parse_effect_chain(
+            "Tap an untapped creature you control.",
+            AbilityKind::Spell,
+        );
+        assert!(plain.multi_target.is_none());
+    }
+
     #[test]
     fn parse_outside_game_wish_play_from_sideboard() {
         let ability = super::super::parse_effect_chain(
