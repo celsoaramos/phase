@@ -128,3 +128,34 @@ fn saddle_with_a_static_that_reads_it_stays_available_after_combat() {
         "\"as long as saddled\" has value without an attack: fail open"
     );
 }
+
+/// Report 4745cbb6 (23/12/2026): Drover Grizzly, already saddled by Bear Cub, was
+/// saddled again by each of the robot's other attackers.
+#[test]
+fn an_already_saddled_mount_is_not_saddled_again() {
+    const GRIZZLY: &str = "Whenever this creature attacks while saddled, creatures you control gain trample until end of turn.";
+    const BEAVER: &str = "Whenever this creature attacks while saddled, put a +1/+1 counter on target creature that saddled it this turn.";
+    for (text, saddled, offered) in [
+        (GRIZZLY, true, false),
+        (GRIZZLY, false, true),
+        (BEAVER, true, true),
+    ] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let mount = scenario
+            .add_creature_from_oracle(P0, "Drover Grizzly", 4, 2, text)
+            .with_keyword(Keyword::Saddle(1))
+            .id();
+        scenario.add_creature(P0, "Werebear", 1, 1);
+        scenario.add_creature(P1, "Six", 2, 4);
+        let mut state = scenario.build().state().clone();
+        set_priority(&mut state, Phase::PreCombatMain);
+        state.objects.get_mut(&mount).unwrap().is_saddled = saddled;
+        assert!(engine_offers_saddle(&state, mount));
+        assert_eq!(
+            offers_saddle(&scored(&state, P0), mount),
+            offered,
+            "saddled={saddled}: {text}"
+        );
+    }
+}
