@@ -8649,6 +8649,15 @@ fn collect_pending_triggers_with_collection(
     // occurrence-count == 1 for the placement that just fired. Same chokepoint as
     // the tap ledger, so effect, ETB, and ability counter placements all count.
     session.prepare(state, events);
+    // CR 611.3c + CR 608.2i: a permanent whose entering instruction ended its
+    // resolution (a permanent spell, a "return it to the battlefield" trigger) has no
+    // later instruction boundary to settle its entry, so "a land entered this turn"
+    // read the printed types of an artifact Toph makes a land.
+    if session.payment_entrant.is_none()
+        && matches!(collection, LogicalZoneTriggerCollection::Ordinary)
+    {
+        super::zones::settle_battlefield_entry_observations(state, events);
+    }
     let absent = if let LogicalZoneTriggerCollection::Segment(
         group,
         SegmentObservation::CompletedEntries(TriggerObservationTime::ImmediatelyBefore),
