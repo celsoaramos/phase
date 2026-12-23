@@ -19769,6 +19769,7 @@ fn apply_non_priority_pass_action(
                 min,
                 max,
                 trigger_event,
+                constraint,
             },
             GameAction::SelectTargets { targets },
         ) => apply_choose_objects_selection(
@@ -19780,6 +19781,7 @@ fn apply_non_priority_pass_action(
                 min: *min,
                 max: *max,
                 trigger_event: trigger_event.clone(),
+                constraint: constraint.as_ref(),
                 targets,
             },
         )?,
@@ -19795,6 +19797,7 @@ fn apply_non_priority_pass_action(
                 min,
                 max: max @ Some(1),
                 trigger_event,
+                constraint,
             },
             GameAction::ChooseTarget { target },
         ) => apply_choose_objects_selection(
@@ -19806,6 +19809,7 @@ fn apply_non_priority_pass_action(
                 min: *min,
                 max: *max,
                 trigger_event: trigger_event.clone(),
+                constraint: constraint.as_ref(),
                 targets: target.into_iter().collect(),
             },
         )?,
@@ -20816,6 +20820,7 @@ struct ChooseObjectsSubmission<'a> {
     min: u32,
     max: Option<u32>,
     trigger_event: Option<GameEvent>,
+    constraint: Option<&'a crate::types::ability::ChooseFromZoneConstraint>,
     targets: Vec<TargetRef>,
 }
 
@@ -20847,6 +20852,7 @@ fn apply_choose_objects_selection(
         min,
         max,
         trigger_event: pending_event,
+        constraint,
         targets,
     } = submission;
     let selected_count = targets.len();
@@ -20902,6 +20908,15 @@ fn apply_choose_objects_selection(
                 TargetRef::Player(_) => unreachable!("validated as objects above"),
             })
             .collect();
+        // CR 608.2d + CR 201.2b: a printed relation among the chosen objects
+        // ("with different powers") is checked on the whole set before it is
+        // published.
+        if !effects::choose_from_zone::selection_satisfies_constraint(state, &ids, constraint) {
+            return Err(EngineError::InvalidAction(
+                "Object selection does not meet the printed relation among the chosen objects"
+                    .to_string(),
+            ));
+        }
         // CR 608.2c: Always allocate a fresh tracked set — a player-chosen
         // "those creatures" set is a new resolution scope. An empty
         // selection yields an empty fresh set (size 0).

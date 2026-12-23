@@ -6897,6 +6897,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
         | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

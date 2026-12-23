@@ -29215,6 +29215,10 @@ pub enum WaitingFor {
         /// any other trigger-context read) resolves to the correct player.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         trigger_event: Option<crate::types::events::GameEvent>,
+        /// CR 608.2d + CR 201.2b: a printed relation the chosen set must meet
+        /// ("choose any number of creatures with different powers").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<crate::types::ability::ChooseFromZoneConstraint>,
     },
     /// CR 101.4 + CR 701.21a: Player selects one permanent per type category
     /// from among those they (or another player) control, then the rest are sacrificed.
@@ -76671,6 +76675,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             min: 1,
             max: Some(2),
             trigger_event: None,
+            constraint: None,
         };
         let json = serde_json::to_value(&waiting).expect("serialize bounded prompt");
         assert_eq!(json["data"]["min"], 1);

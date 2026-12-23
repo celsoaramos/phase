@@ -14337,6 +14337,7 @@ fn try_parse_unattach_chosen_attachment(
         max: Some(1),
         cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly { count: 1 }),
         eligibility: None,
+        constraint: None,
     });
     clause.sub_ability = Some(Box::new(unattach));
     Some(clause)
@@ -14449,6 +14450,7 @@ fn try_parse_choose_and_pay_per_object(
         max,
         cardinality: None,
         eligibility: None,
+        constraint: None,
     });
     clause.sub_ability = Some(Box::new(pay_ability));
     // CR 603.4: The "that player may" modal makes the whole clause optional —
@@ -25312,6 +25314,7 @@ fn parse_keeper_dispose_rest_ir(
                             max: Some(max),
                             cardinality,
                             eligibility: None,
+                            constraint: None,
                         }),
                         Some(head.connector.boundary()),
                         ClauseDisposition::Emit {
@@ -39696,6 +39699,7 @@ fn lift_untargeted_declared_slot_destroy(
         max: Some(max),
         cardinality: None,
         eligibility: None,
+        constraint: None,
     };
     let mut destroy = AbilityDefinition::new(
         AbilityKind::Spell,
@@ -56845,6 +56849,7 @@ fn rewrite_choose_tracked_set_exclusion(def: &mut AbilityDefinition) {
     // already-extracted cardinality (the parser-as-detector path in
     // `try_parse_choose_objects_into_tracked_set` handles the un-stripped case).
     maybe_convert_choose_head_into_tracked_set(def);
+    maybe_convert_choose_head_with_set_reader(def);
     if !matches!(*def.effect, Effect::ChooseObjectsIntoTrackedSet { .. }) {
         maybe_convert_choose_head_with_damage_exclusion(def);
         return;
@@ -56905,8 +56910,117 @@ fn maybe_convert_choose_head_into_tracked_set(def: &mut AbilityDefinition) {
         max,
         cardinality: None,
         eligibility: None,
+        constraint: None,
     };
     def.multi_target = None;
+}
+
+/// CR 608.2c + CR 608.2d + CR 115.10a: "Choose any number of creatures [with
+/// different powers]. Each of them gets …" / "Those creatures gain …"
+/// (Sigardian Zealot, Sigarda's Vanguard) chooses the objects while the effect
+/// resolves — no "target", so hexproof and shroud do not restrict the choice —
+/// and the next instruction affects exactly the chosen set. Convert the
+/// residual `Unimplemented { "choose" }` head, whose count the dispatcher
+/// already lifted into `multi_target`, into a `ChooseObjectsIntoTrackedSet`
+/// carrying the printed relation among the chosen objects (CR 201.2b), and
+/// point the following instruction's plural anaphor at that set. Fires only
+/// when the very next instruction reads the parent target as its subject.
+fn maybe_convert_choose_head_with_set_reader(def: &mut AbilityDefinition) {
+    if !matches!(*def.effect, Effect::Unimplemented { .. }) {
+        return;
+    }
+    let Some(description) = def.effect.unimplemented_description().map(str::to_owned) else {
+        return;
+    };
+    let Some(spec) = def.multi_target.clone() else {
+        return;
+    };
+    if !def
+        .sub_ability
+        .as_deref()
+        .is_some_and(|sub| effect_subject_is_parent_target(&sub.effect))
+    {
+        return;
+    }
+    let desc_lower = description.to_ascii_lowercase();
+    let Some((_, after_choose)) = nom_on_lower(&description, &desc_lower, |input| {
+        value((), tag("choose ")).parse(input)
+    }) else {
+        return;
+    };
+    let after_lower = after_choose.to_ascii_lowercase();
+    let (filter_text, constraint) = match search::split_trailing_distinct_qualities(&after_lower) {
+        Some((before, qualities)) => (
+            &after_choose[..before.len()],
+            Some(
+                crate::types::ability::ChooseFromZoneConstraint::SharesQualities {
+                    qualities,
+                    relation: crate::types::ability::SharedQualityRelation::DoesNotShare,
+                },
+            ),
+        ),
+        None => (after_choose.trim_end_matches('.'), None),
+    };
+    let mut ctx = ParseContext::default();
+    let Some(filter) = parse_choose_object_selection_filter(filter_text, &mut ctx) else {
+        return;
+    };
+    let (min, max) = multi_target_spec_min_max(&spec);
+    *def.effect = Effect::ChooseObjectsIntoTrackedSet {
+        chooser: TargetFilter::Controller,
+        filter,
+        min,
+        max,
+        cardinality: None,
+        eligibility: None,
+        constraint,
+    };
+    def.multi_target = None;
+    if let Some(sub) = def.sub_ability.as_deref_mut() {
+        rebind_parent_target_subject_to_tracked_set(&mut sub.effect);
+    }
+}
+
+/// Whether an instruction's subject is the parent's chosen objects ("each of
+/// them", "those creatures", "they").
+fn effect_subject_is_parent_target(effect: &Effect) -> bool {
+    match effect {
+        Effect::GenericEffect {
+            target: None,
+            static_abilities,
+            ..
+        } => {
+            !static_abilities.is_empty()
+                && static_abilities
+                    .iter()
+                    .all(|def| matches!(def.affected, Some(TargetFilter::ParentTarget)))
+        }
+        other => matches!(other.target_filter(), Some(TargetFilter::ParentTarget)),
+    }
+}
+
+/// CR 608.2c: point the subject read by `effect_subject_is_parent_target` at
+/// the chain's tracked set of chosen objects.
+fn rebind_parent_target_subject_to_tracked_set(effect: &mut Effect) {
+    let tracked = TargetFilter::TrackedSet {
+        id: crate::types::identifiers::TrackedSetId(0),
+    };
+    match effect {
+        Effect::GenericEffect {
+            target: None,
+            static_abilities,
+            ..
+        } => {
+            for def in static_abilities {
+                def.affected = Some(tracked.clone());
+            }
+        }
+        other => {
+            if let Some(target) = other.target_filter_mut() {
+                *target = tracked;
+            }
+        }
+    }
 }
 
 fn parse_not_chosen_this_way_suffix(input: &str) -> OracleResult<'_, &str> {
@@ -57026,6 +57140,7 @@ fn maybe_convert_choose_head_with_damage_exclusion(def: &mut AbilityDefinition) 
         max: Some(1),
         cardinality: None,
         eligibility: None,
+        constraint: None,
     };
     def.optional = false;
 }
@@ -58070,6 +58185,7 @@ fn parse_exile_pile_shuffle_cloak_ir(
                 max: None,
                 cardinality: None,
                 eligibility: None,
+                constraint: None,
             }),
             Some(ClauseBoundary::Comma),
             ClauseDisposition::Emit {

@@ -7940,6 +7940,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
         | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

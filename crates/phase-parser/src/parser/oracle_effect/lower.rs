@@ -3402,7 +3402,7 @@ pub(super) fn target_choice_timing_for_parsed(
             scope: EffectScope::Single,
             ..
         }
-    ) && clause_multi_target
+    ) && (clause_multi_target || parsed.multi_target.is_some())
         && !nom_primitives::scan_contains(&lower, "target ")
     {
         return TargetChoiceTiming::Resolution;

@@ -4506,6 +4506,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
         | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         // Mana / value.

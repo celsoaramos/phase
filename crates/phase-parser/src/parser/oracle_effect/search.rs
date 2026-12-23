@@ -433,6 +433,26 @@ fn parse_each_other_quality_constraint(
     ))
 }
 
+/// CR 608.2d + CR 201.2b: split a chosen-object phrase from its trailing
+/// "with different <quality list>" relation ("creatures with different
+/// powers"). Returns the phrase before the relation and the qualities no two
+/// chosen objects may share. `lower` is the lowercased phrase.
+pub(super) fn split_trailing_distinct_qualities(lower: &str) -> Option<(&str, Vec<SharedQuality>)> {
+    let (after, (before, _)) = (
+        take_until::<_, _, OracleError<'_>>(" with different "),
+        tag(" with different "),
+    )
+        .parse(lower)
+        .ok()?;
+    let (_, qualities) = all_consuming(terminated(
+        parse_search_selection_quality_list,
+        opt(tag::<_, _, OracleError<'_>>(".")),
+    ))
+    .parse(after)
+    .ok()?;
+    Some((before, qualities))
+}
+
 fn parse_distinct_quality_suffix(input: &str) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
     alt((
         value(
