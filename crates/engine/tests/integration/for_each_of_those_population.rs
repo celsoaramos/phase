@@ -709,9 +709,12 @@ const BOUNDING_FELIDAR: &str = "Whenever this creature attacks while saddled, pu
      becomes saddled until end of turn. Saddle only as a sorcery.)";
 
 /// V2.1e (C2.2, A2.1): real cards (verbatim Oracle text) whose for-each
-/// clause names an unadmitted producer's population, a player population, a
-/// non-object population, or a target set keep their prior parse; the generic
-/// for-each path is still reached after the new arm declines.
+/// clause names an unadmitted producer's population, a player population, or a
+/// non-object population keep their prior parse; the generic for-each path is
+/// still reached after the new arm declines. A target set (Soul of
+/// Emancipation, Divergent Transformations) is not a published population
+/// either: its for-each repeats once per chosen target (CR 608.2c + CR 115.1)
+/// through the chosen-target arm, never over a tracked set.
 #[test]
 fn real_card_for_each_clauses_over_unadmitted_producers_keep_their_parse() {
     let unparsed_for_each = |def: &AbilityDefinition| {
@@ -726,6 +729,16 @@ fn real_card_for_each_clauses_over_unadmitted_producers_keep_their_parse() {
             d.repeat_for == tracked_set_repeat() || repeats_over_a_tracked_set(d)
         })
     };
+    let repeats_per_chosen_target = |def: &AbilityDefinition| {
+        matches!(
+            &def.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget
+                }
+            })
+        )
+    };
 
     let soul = card_abilities(
         SOUL_OF_EMANCIPATION,
@@ -738,8 +751,13 @@ fn real_card_for_each_clauses_over_unadmitted_producers_keep_their_parse() {
         Effect::Destroy { .. }
     )));
     assert!(
-        any_node(&soul, unparsed_for_each),
-        "Soul of Emancipation (Destroy over its targets) is not admitted"
+        !any_node(&soul, unparsed_for_each) && no_tracked_repeat(&soul),
+        "Soul of Emancipation (Destroy over its targets) is not a tracked population"
+    );
+    assert!(
+        any_node(&soul, |d| repeats_per_chosen_target(d)
+            && matches!(&*d.effect, Effect::Token { .. })),
+        "Soul of Emancipation makes one token per chosen target"
     );
 
     let divergent = card_abilities(
@@ -753,8 +771,13 @@ fn real_card_for_each_clauses_over_unadmitted_producers_keep_their_parse() {
         Effect::ChangeZone { .. }
     )));
     assert!(
-        any_node(&divergent, unparsed_for_each),
-        "ChangeZone to exile is not admitted"
+        !any_node(&divergent, unparsed_for_each) && no_tracked_repeat(&divergent),
+        "ChangeZone to exile over its targets is not a tracked population"
+    );
+    assert!(
+        any_node(&divergent, |d| repeats_per_chosen_target(d)
+            && matches!(&*d.effect, Effect::RevealUntil { .. })),
+        "Divergent Transformations reveals once per chosen target"
     );
 
     let hollow = card_abilities(

@@ -66818,13 +66818,22 @@ fn an_untyped_cast_target_fails_closed_and_a_typed_one_lowers() {
         );
     }
 
-    // Paired positive: a quantifier over an anaphor ("the copies") names no fresh
-    // pool, so it keeps the bare fallback instead of tripping the guard above.
+    // Paired positive: a quantifier over an anaphor ("those cards") names no
+    // fresh pool, so it keeps the bare fallback instead of tripping the guard
+    // above.
     let anaphor =
-        parse_effect("you may cast any number of the copies without paying their mana costs");
+        parse_effect("you may cast any number of those cards without paying their mana costs");
     assert!(
         matches!(&anaphor, Effect::CastFromZone { .. }),
         "a quantified anaphor must stay a CastFromZone, got {anaphor:?}"
+    );
+    // CR 707.12a: "the copies" names copies of cards, so the uncapped cast
+    // casts those copies (Bloodthirsty Adversary) rather than tripping the guard.
+    let copies =
+        parse_effect("you may cast any number of the copies without paying their mana costs");
+    assert!(
+        matches!(&copies, Effect::CastCopyOfCard { .. }),
+        "a quantified copy anaphor casts the copies, got {copies:?}"
     );
 
     let typed = parse_effect("you may cast target instant or sorcery card from your graveyard");
@@ -78249,6 +78258,57 @@ fn slimefoot_reanimate_self_and_up_to_one_creature_shape() {
     );
 }
 
+/// CR 608.2c + CR 400.7j (SHAPE): the anaphoric pair "Return that card and the
+/// sacrificed card to the battlefield under your control at the beginning of
+/// your next upkeep" (Rescue from the Underworld) — the first conjunct is the
+/// card an earlier instruction chose (`ParentTarget`), the second the card the
+/// additional cost sacrificed (`CostPaidObject`), and both go to the
+/// battlefield from the delayed trigger. Without the anaphoric first conjunct
+/// the second stayed an `Unimplemented` "the sacrificed card".
+#[test]
+fn rescue_from_the_underworld_returns_that_card_and_the_sacrificed_card() {
+    let parsed = parse_oracle_text(
+        "As an additional cost to cast this spell, sacrifice a creature.\n\
+         Choose target creature card in your graveyard. Return that card and the sacrificed card to the battlefield under your control at the beginning of your next upkeep. Exile Rescue from the Underworld.",
+        "Rescue from the Underworld",
+        &[],
+        &["Instant".to_string()],
+        &[],
+    );
+    let spell = &parsed.abilities[0];
+    assert!(
+        !reanimate_subtree_has_unimplemented(spell),
+        "no Unimplemented node: {spell:#?}"
+    );
+    let mut returned = Vec::new();
+    let mut node = spell.sub_ability.as_deref();
+    while let Some(def) = node {
+        if let Effect::CreateDelayedTrigger { effect, .. } = &*def.effect {
+            let mut inner = Some(effect.as_ref());
+            while let Some(body) = inner {
+                if let Effect::ChangeZone {
+                    destination: Zone::Battlefield,
+                    target,
+                    ..
+                } = &*body.effect
+                {
+                    returned.push(target.clone());
+                }
+                inner = body.sub_ability.as_deref();
+            }
+        }
+        node = def.sub_ability.as_deref();
+    }
+    assert!(
+        returned.contains(&TargetFilter::ParentTarget),
+        "the chosen card returns, got {returned:?}"
+    );
+    assert!(
+        returned.contains(&TargetFilter::CostPaidObject),
+        "the sacrificed card returns, got {returned:?}"
+    );
+}
+
 fn type_filter_tree_contains(filter: &TypeFilter, needle: &TypeFilter) -> bool {
     match filter {
         TypeFilter::AnyOf(filters) => filters
@@ -82854,6 +82914,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::PtComparison { .. }
         | FilterProp::PowerGTSource
@@ -121683,6 +121744,37 @@ fn druid_of_the_emerald_grove_die_result_branches_use_library_tracked_set_origin
         ),
         "20+ row must move TrackedSet(0) from Library to Battlefield tapped then Shuffle, got: {high_chain:#?}"
     );
+
+    // CR 608.2d: 10—19 -> choose one of the found cards; it enters tapped,
+    // the other goes to the hand, then Shuffle.
+    assert_eq!((results[1].min, results[1].max), (10, 19));
+    let mid_chain = collect_chain_effects(&results[1].effect);
+    assert!(
+        matches!(
+            mid_chain.as_slice(),
+            [
+                Effect::ChooseFromZone {
+                    count: 1,
+                    zone: Zone::Library,
+                    candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+                    ..
+                },
+                Effect::ChangeZone {
+                    destination: Zone::Battlefield,
+                    enter_tapped: crate::types::zones::EtbTapState::Tapped,
+                    ..
+                },
+                Effect::ChangeZone {
+                    destination: Zone::Hand,
+                    ..
+                },
+                Effect::Shuffle {
+                    target: TargetFilter::Controller,
+                },
+            ]
+        ),
+        "10—19 row must choose one found card for the battlefield tapped and put the other into the hand, got: {mid_chain:#?}"
+    );
 }
 
 /// CR 706.3b: `TriggerIr::terminal_roll_die_chain` returns the owning chain for
@@ -124673,6 +124765,99 @@ fn for_each_of_those_chosen_targets_keeps_a_non_copy_body_unclaimed() {
     }
 }
 
+#[test]
+fn for_each_of_the_chosen_targets_villainous_choice_repeats_per_target() {
+    // CR 701.55a + CR 608.2c: Hunted by The Family — each chosen target's
+    // controller faces its own villainous choice.
+    let def = parse_effect_chain(
+        "Choose up to four target creatures you don't control. For each of them, that creature's controller faces a villainous choice — That creature becomes a 1/1 white Human creature and loses all abilities, or you create a token that's a copy of it.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::TargetOnly { .. }),
+        "{def:#?}"
+    );
+    let choice = def.sub_ability.as_deref().expect("villainous clause");
+    assert!(
+        matches!(
+            &*choice.effect,
+            Effect::ChooseOneOf {
+                chooser: PlayerFilter::ParentObjectTargetController,
+                ..
+            }
+        ),
+        "{def:#?}"
+    );
+    assert!(
+        matches!(
+            choice.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget
+                }
+            })
+        ),
+        "{def:#?}"
+    );
+    // CR 111.2: Soul of Emancipation — each destroyed target's controller
+    // creates its own Angel.
+    let def = parse_effect_chain(
+        "Destroy up to three other target nonland permanents. For each of those permanents, its controller creates a 3/3 white Angel creature token with flying.",
+        AbilityKind::Spell,
+    );
+    let angel = def.sub_ability.as_deref().expect("token clause");
+    assert!(
+        matches!(
+            &*angel.effect,
+            Effect::Token {
+                owner: TargetFilter::ParentTargetController,
+                ..
+            }
+        ),
+        "{def:#?}"
+    );
+    assert!(
+        matches!(
+            angel.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget
+                }
+            })
+        ),
+        "{def:#?}"
+    );
+    // CR 701.20a: Divergent Transformations — the per-target reveal keeps its
+    // inline kept zone and scoped shuffle.
+    let def = parse_effect_chain(
+        "Exile two target creatures. For each of those creatures, its controller reveals cards from the top of their library until they reveal a creature card, puts that card onto the battlefield, then shuffles the rest into their library.",
+        AbilityKind::Spell,
+    );
+    let reveal = def.sub_ability.as_deref().expect("reveal clause");
+    assert!(
+        matches!(
+            &*reveal.effect,
+            Effect::RevealUntil {
+                player: TargetFilter::ParentTargetController,
+                kept_destination: Zone::Battlefield,
+                ..
+            }
+        ),
+        "{def:#?}"
+    );
+    assert!(reveal.repeat_for.is_some(), "{def:#?}");
+    // Control: a non-villainous body over chosen targets keeps its prior parse.
+    let def = parse_effect_chain(
+        "Choose two target attacking creatures. For each of those creatures, its controller may pay {1} or {2}.",
+        AbilityKind::Spell,
+    );
+    let body = def.sub_ability.as_deref().expect("second clause");
+    assert!(
+        !matches!(&*body.effect, Effect::ChooseOneOf { .. }),
+        "{def:#?}"
+    );
+}
+
 /// CR 608.2d + CR 611.2a: a causative "you may have ~ become …" behind a
 /// leading duration (Ebony Fly) is an optional animation with that duration,
 /// not an unparsed "have" clause; X reads the roll's result.
@@ -124957,6 +125142,190 @@ fn remove_a_number_of_counters_reads_the_equal_to_quantity() {
         AbilityKind::Spell,
     );
     assert!(!matches!(&*def.effect, Effect::RemoveCounter { .. }));
+}
+
+/// CR 608.2d: the counted plural "you choose two cards from it" after a hand
+/// reveal sets the reveal's selection to exactly two cards and leaves no gap;
+/// the following "discards those cards" consumes the chosen pair.
+#[test]
+fn reveal_hand_counted_plural_choice_selects_exactly_that_many() {
+    let def = parse_effect_chain(
+        "Target opponent reveals their hand, you choose two cards from it, then that player discards those cards.",
+        AbilityKind::Spell,
+    );
+    let Effect::RevealHand {
+        cardinality,
+        card_filter,
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected RevealHand, got {:?}", def.effect);
+    };
+    assert_eq!(
+        *cardinality,
+        ObjectSelectionCardinality::Exactly { count: 2 }
+    );
+    assert_eq!(*card_filter, TargetFilter::Any);
+    let discard = def.sub_ability.as_deref().expect("discard follows");
+    assert!(
+        matches!(
+            &*discard.effect,
+            Effect::DiscardCard {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "got {:?}",
+        discard.effect
+    );
+}
+
+/// Control: the single-card form keeps the one-card choice and its filter.
+#[test]
+fn reveal_hand_single_card_choice_keeps_one_card() {
+    let def = parse_effect_chain(
+        "Target opponent reveals their hand, you choose a nonland card from it, then that player discards that card.",
+        AbilityKind::Spell,
+    );
+    let Effect::RevealHand {
+        cardinality,
+        card_filter,
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected RevealHand, got {:?}", def.effect);
+    };
+    assert_eq!(*cardinality, ObjectSelectionCardinality::SINGLE);
+    assert_ne!(*card_filter, TargetFilter::Any);
+}
+
+/// CR 701.20a + CR 608.2c: a reveal-until clause that states its kept and rest
+/// dispositions inline (the body of a "for each …," prefix, which the clause
+/// splitter keeps whole) lowers them instead of dropping them: the kept zone,
+/// "tapped", a scoped "shuffles the rest into their library", or "puts the rest
+/// on the bottom of their library in a random order".
+#[test]
+fn reveal_until_inline_kept_and_rest_tail_lowers() {
+    let reveal = |text: &str| {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::RevealUntil {
+            kept_destination,
+            rest_destination,
+            rest_order,
+            enter_tapped,
+            ..
+        } = &*def.effect
+        else {
+            panic!("expected RevealUntil, got {def:#?}");
+        };
+        (
+            *kept_destination,
+            *rest_destination,
+            *rest_order,
+            *enter_tapped,
+            def.sub_ability.as_deref().map(|sub| (*sub.effect).clone()),
+        )
+    };
+    // Chaos Mutation's tail: the rest go to the bottom in a random order, no shuffle.
+    let (kept, rest, order, tapped, sub) = reveal(
+        "For each creature exiled this way, its controller reveals cards from the top of their library until they reveal a creature card, puts that card onto the battlefield, then puts the rest on the bottom of their library in a random order.",
+    );
+    assert_eq!(
+        (kept, rest, order),
+        (Zone::Battlefield, Zone::Library, DigRestOrder::Random)
+    );
+    assert_eq!(tapped, crate::types::zones::EtbTapState::Unspecified);
+    assert_eq!(sub, None);
+    // "tapped" and a shuffle of that same player's library.
+    let (kept, _, _, tapped, sub) = reveal(
+        "For each creature exiled this way, its controller reveals cards from the top of their library until they reveal a land card, puts that card onto the battlefield tapped, then shuffles the rest into their library.",
+    );
+    assert_eq!(kept, Zone::Battlefield);
+    assert_eq!(tapped, crate::types::zones::EtbTapState::Tapped);
+    assert!(
+        matches!(
+            sub,
+            Some(Effect::Shuffle {
+                target: TargetFilter::ParentTargetController
+            })
+        ),
+        "{sub:?}"
+    );
+    // Chaotic Transformation's bare "then shuffles": the unkept revealed cards
+    // stay in the library, which that player shuffles.
+    let (kept, rest, _, _, sub) = reveal(
+        "For each permanent exiled this way, its controller reveals cards from the top of their library until they reveal a creature card, puts that card onto the battlefield, then shuffles.",
+    );
+    assert_eq!((kept, rest), (Zone::Battlefield, Zone::Library));
+    assert!(
+        matches!(
+            sub,
+            Some(Effect::Shuffle {
+                target: TargetFilter::ParentTargetController
+            })
+        ),
+        "{sub:?}"
+    );
+    // Control: a split sentence still reaches the kept zone through its
+    // continuation, exactly as before.
+    let (kept, ..) = reveal(
+        "Its controller reveals cards from the top of their library until they reveal a creature card. The player puts that card onto the battlefield, then shuffles all other cards revealed this way into their library.",
+    );
+    assert_eq!(kept, Zone::Battlefield);
+}
+
+/// CR 608.2c: "for each of those <noun>" right after an instruction that
+/// published the objects it affected counts that set (Bounding Felidar). With
+/// no such antecedent the phrase gets no count.
+#[test]
+fn for_each_of_those_after_a_publishing_instruction_counts_its_set() {
+    let def = parse_effect_chain(
+        "Put a +1/+1 counter on each other creature you control. You gain 1 life for each of those creatures.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::PutCounterAll { .. }),
+        "{def:?}"
+    );
+    let gain = def.sub_ability.as_deref().expect("gain life follows");
+    let Effect::GainLife { amount, .. } = &*gain.effect else {
+        panic!("expected GainLife, got {:?}", gain.effect);
+    };
+    let QuantityExpr::Ref {
+        qty:
+            QuantityRef::FilteredTrackedSetSize {
+                filter,
+                caused_by,
+                destination,
+            },
+    } = amount
+    else {
+        panic!("expected a count of the published set, got {amount:?}");
+    };
+    assert_eq!(
+        **filter,
+        TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature))
+    );
+    assert_eq!((caused_by, destination), (&None, &None));
+
+    // Control: no publishing antecedent — no count of a published set.
+    let alone = parse_effect_chain(
+        "You gain 1 life for each of those creatures.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !matches!(
+            &*alone.effect,
+            Effect::GainLife {
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::TrackedSetSize
+                },
+                ..
+            }
+        ),
+        "{:?}",
+        alone.effect
+    );
 }
 
 /// CR 101.4 + CR 701.21a + CR 608.2c: "you choose the permanents for each

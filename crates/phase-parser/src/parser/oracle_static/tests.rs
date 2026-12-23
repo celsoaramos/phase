@@ -14357,10 +14357,11 @@ fn static_routing_does_not_steal_trigger_led_loyalty_line() {
     );
 }
 
-/// CR 606.3: scope wording selects mechanism. A permanent-led "twice THIS turn"
-/// loyalty sentence is a one-shot SET grant, not a continuous static — the
-/// grammar must fail closed so it keeps today's honest `Unimplemented`, and the
-/// `Unimplemented` assertion below is the reach-guard against a vacuous pass.
+/// CR 606.3: scope wording selects mechanism. A "twice THIS turn" loyalty
+/// sentence is a one-shot SET grant, not a continuous static — the static
+/// grammar must fail closed. CR 611.2a: the sentence lowers instead to the
+/// resolution-created cap (a player-scoped `GenericEffect` granting the cap for
+/// the turn), and that lowering is the reach-guard against a vacuous pass.
 #[test]
 fn static_loyalty_activation_limit_rejects_this_turn_scope() {
     let parsed = crate::parser::oracle::parse_oracle_text(
@@ -14371,11 +14372,23 @@ fn static_loyalty_activation_limit_rejects_this_turn_scope() {
         &[],
     );
     assert!(
-        parsed
-            .abilities
-            .iter()
-            .any(|a| matches!(a.effect.as_ref(), Effect::Unimplemented { .. })),
-        "the one-shot scope must stay an honest Unimplemented, got abilities={:?} statics={:?}",
+        parsed.abilities.iter().any(|a| matches!(
+            a.effect.as_ref(),
+            Effect::GenericEffect {
+                static_abilities,
+                duration: Some(Duration::UntilEndOfTurn),
+                ..
+            } if static_abilities.iter().any(|host| host.modifications.iter().any(|m| matches!(
+                m,
+                ContinuousModification::GrantStaticAbility { definition }
+                    if matches!(
+                        &definition.mode,
+                        StaticMode::ModifyActivationLimit { keyword, new_limit: 2 }
+                            if keyword == "loyalty"
+                    )
+            )))
+        )),
+        "the one-shot scope lowers to the resolution-created cap, got abilities={:?} statics={:?}",
         parsed.abilities,
         parsed.statics
     );
@@ -48210,6 +48223,28 @@ fn block_as_though_reach_reads_attacker_class() {
         "~ can block dragons as though it had flying.",
     );
     assert!(super::evasion::parse_block_as_though_reach(&tp, "d").is_none());
+}
+
+/// CR 700.5a: a devotion increase is a player-scoped static on the controller,
+/// carrying its amount.
+#[test]
+fn devotion_increase_reads_the_amount_for_the_controller() {
+    let def = parse_static_line(
+        "Your devotion to each color and each combination of colors is increased by two.",
+    )
+    .expect("devotion increase parses");
+    assert_eq!(def.mode, StaticMode::IncreaseDevotion { amount: 2 });
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You)
+        ))
+    );
+    // A devotion clause that names one color is not this static.
+    assert!(
+        parse_static_line("Your devotion to black is increased by one.")
+            .is_none_or(|def| !matches!(def.mode, StaticMode::IncreaseDevotion { .. }))
+    );
 }
 
 /// CR 601.2f + CR 903.8: Myth Unbound — "your commander" is the spell filter and

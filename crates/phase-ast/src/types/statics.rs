@@ -2536,6 +2536,14 @@ pub enum StaticMode {
     MaximumHandSize {
         modification: HandSizeModification,
     },
+    /// CR 700.5 + CR 700.5a: the affected player's devotion to each color and
+    /// each combination of colors is increased by `amount` (Altar of the
+    /// Pantheon: "Your devotion to each color and each combination of colors
+    /// is increased by one."). `count_devotion` adds it to every nonempty
+    /// color set it totals.
+    IncreaseDevotion {
+        amount: u32,
+    },
     MayPlayAdditionalLand,
 
     /// CR 702: Creatures can't have or gain a specific keyword (Archetype cycle).
@@ -2971,6 +2979,7 @@ pub enum StaticModeKind {
     BlockRestriction,
     NoMaximumHandSize,
     MaximumHandSize,
+    IncreaseDevotion,
     MayPlayAdditionalLand,
     CantHaveKeyword,
     CantWinTheGame,
@@ -3160,6 +3169,7 @@ impl StaticMode {
             StaticMode::BlockRestriction { .. } => StaticModeKind::BlockRestriction,
             StaticMode::NoMaximumHandSize => StaticModeKind::NoMaximumHandSize,
             StaticMode::MaximumHandSize { .. } => StaticModeKind::MaximumHandSize,
+            StaticMode::IncreaseDevotion { .. } => StaticModeKind::IncreaseDevotion,
             StaticMode::MayPlayAdditionalLand => StaticModeKind::MayPlayAdditionalLand,
             StaticMode::CantHaveKeyword { .. } => StaticModeKind::CantHaveKeyword,
             StaticMode::CantWinTheGame => StaticModeKind::CantWinTheGame,
@@ -3329,6 +3339,7 @@ impl StaticMode {
             | StaticMode::BlockRestriction { .. }
             | StaticMode::NoMaximumHandSize
             | StaticMode::MaximumHandSize { .. }
+            | StaticMode::IncreaseDevotion { .. }
             | StaticMode::MayPlayAdditionalLand
             | StaticMode::CantHaveKeyword { .. }
             | StaticMode::CantWinTheGame
@@ -3562,6 +3573,7 @@ impl Hash for StaticMode {
                 excluded_zones.hash(state);
             }
             StaticMode::SkipStep { step } => step.hash(state),
+            StaticMode::IncreaseDevotion { amount } => amount.hash(state),
             StaticMode::DoubleTriggers { cause } => cause.hash(state),
             // CR 107.4f: Parameterized by ManaColor — hash the color so distinct
             // grants (Black vs Red) don't collide.
@@ -3735,6 +3747,7 @@ impl StaticMode {
             | StaticMode::BlockRestriction { .. }
             | StaticMode::NoMaximumHandSize
             | StaticMode::MaximumHandSize { .. }
+            | StaticMode::IncreaseDevotion { .. }
             | StaticMode::MayPlayAdditionalLand
             | StaticMode::CantHaveKeyword { .. }
             | StaticMode::CantWinTheGame
@@ -4255,6 +4268,7 @@ impl fmt::Display for StaticMode {
                 }
             }
             StaticMode::NoMaximumHandSize => write!(f, "NoMaximumHandSize"),
+            StaticMode::IncreaseDevotion { amount } => write!(f, "IncreaseDevotion({amount})"),
             StaticMode::MaximumHandSize { modification } => {
                 write!(f, "MaximumHandSize({modification})")
             }

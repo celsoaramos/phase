@@ -3365,6 +3365,14 @@ pub(super) fn parse_targeted_action_ast(
                 }
             }
         };
+        // CR 603.2c + CR 608.2d: "return one of them" opening a batched
+        // trigger's body returns one member of the trigger's event batch, chosen
+        // as the return resolves (Kaito, Dancing Shadow).
+        let batch_member_return =
+            crate::parser::oracle_target::trigger_batch_member_choice(target_text, ctx);
+        if let Some(filter) = &batch_member_return {
+            target = filter.clone();
+        }
         // A dynamic maximum ("up to X") keeps its typed cardinality so the
         // subset lowering reaches its `return_subset_dynamic_cardinality` gap
         // marker instead of falling back to an ordinary, budget-free return.
@@ -3386,8 +3394,9 @@ pub(super) fn parse_targeted_action_ast(
         // the word "target" AND the filter has a controller scope to enumerate
         // against (Whitemane Lion's "a creature you control" — the controller
         // picks at resolution time via EffectZoneChoice).
-        let selection = if matches!(target_syntax, TargetSyntax::Descriptor)
-            && filter_has_controller_scope(&target)
+        let selection = if batch_member_return.is_some()
+            || (matches!(target_syntax, TargetSyntax::Descriptor)
+                && filter_has_controller_scope(&target))
         {
             BounceSelection::AtResolution
         } else {
@@ -7238,8 +7247,12 @@ pub(super) fn parse_choose_ast(
         });
     }
 
+    // CR 608.2d: "choose a [descriptor] card from it" picks one card from the
+    // revealed hand; the counted plural "choose two cards from it" picks that
+    // many (the count is the selection's exact size).
+    let choose_card_count = super::parse_choose_card_count(lower);
     if nom_on_lower(text, lower, |input| value((), tag("choose ")).parse(input)).is_some()
-        && nom_primitives::scan_contains(lower, "card from it")
+        && (nom_primitives::scan_contains(lower, "card from it") || choose_card_count >= 2)
     {
         let choice_optional = nom_on_lower(text, lower, |input| {
             value((), tag("you may choose ")).parse(input)
@@ -7248,6 +7261,9 @@ pub(super) fn parse_choose_ast(
         return Some(ChooseImperativeAst::RevealHandFilter {
             card_filter: super::parse_choose_filter(lower, ctx),
             choice_optional,
+            cardinality: ObjectSelectionCardinality::Exactly {
+                count: choose_card_count,
+            },
         });
     }
 
@@ -9734,6 +9750,7 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
         ChooseImperativeAst::RevealHandFilter {
             card_filter,
             choice_optional,
+            cardinality,
         } => Effect::RevealHand {
             target: TargetFilter::Any,
             card_filter,
@@ -9741,7 +9758,7 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
             selection: crate::types::ability::CardSelectionMode::Chosen,
             choice_optional,
             reveal: true,
-            cardinality: ObjectSelectionCardinality::SINGLE,
+            cardinality,
         },
         // CR 608.2d: Anaphoric "choose N of them/those" → select from the tracked set
         // populated by the preceding effect (RevealTop, RevealHand, ExileTop, etc.).
@@ -18726,6 +18743,32 @@ pub(super) fn parse_imperative_family_ast(
         return Some(ImperativeFamilyAst::GainKeyword(
             Effect::GrantExtraLoyaltyActivations { amount, target },
         ));
+    }
+
+    // CR 606.3 + CR 611.2a: "activate [the] loyalty abilities of <subject> twice
+    // this turn rather than only once" (Kaito, Dancing Shadow; Urza Assembles the
+    // Titans) — a cap the resolving instruction sets for the rest of the turn.
+    // The cap is a SET, not an increment (rulings: a second such effect still
+    // allows only two activations), so it rides the Oath of Teferi
+    // `ModifyActivationLimit` static, whose readers take the maximum, as a
+    // player-scoped resolution-installed grant — not the additive
+    // `GrantExtraLoyaltyActivations` above. The "may" is the later activation
+    // (`clause_is_extra_loyalty_activation_grant`).
+    if let Some(cap) = crate::parser::oracle_static::parse_loyalty_activation_cap(
+        &TextPair::new(text, lower),
+        text,
+        crate::parser::oracle_static::LoyaltyActivationCapWindow::ThisTurn,
+    ) {
+        return Some(ImperativeFamilyAst::GainKeyword(Effect::GenericEffect {
+            static_abilities: vec![StaticDefinition::continuous().modifications(vec![
+                ContinuousModification::GrantStaticAbility {
+                    definition: Box::new(cap.resolution_installed()),
+                },
+            ])],
+            duration: Some(Duration::UntilEndOfTurn),
+            target: Some(TargetFilter::Controller),
+            end_cost: None,
+        }));
     }
 
     // CR 107.7: "[+2]" / "[−1]" as an instruction of its own — put or remove loyalty

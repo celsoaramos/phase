@@ -662,12 +662,8 @@ fn parse_characteristic_only_token_mode(
         ctx.card_name.as_deref(),
         Some("Creature"),
     )?;
-    let (suffix, is_all_colors) = strip_token_all_colors_suffix(suffix.trim());
-    let mut colors = if is_all_colors {
-        ManaColor::ALL.to_vec()
-    } else {
-        shared_colors.to_vec()
-    };
+    let (suffix, suffix_colors) = strip_token_color_suffix(suffix.trim());
+    let mut colors = suffix_colors.unwrap_or_else(|| shared_colors.to_vec());
     for color in mode_colors {
         if !colors.contains(&color) {
             colors.push(color);
@@ -1073,13 +1069,16 @@ fn parse_token_description_with_context(
     let (descriptor, suffix) = split_token_head(rest)?;
     let (name_override, suffix) = parse_token_name_clause(suffix);
     // CR 105.1 + CR 105.2: "that's all colors" (Mechtitan Core, etc.) makes the
-    // token each of the five colors. Strip the clause before keyword parsing so
-    // the trailing keyword ("... and haste that's all colors") still survives,
-    // then set the colors.
+    // token each of the five colors; "that's red, green, and white" (Godsire,
+    // Hazezon Tamar) names its colors. Strip the clause before keyword parsing
+    // so the trailing keyword ("... and haste that's all colors") still
+    // survives, then add the colors.
     let saved_all_colors_where_x_expr = extract_token_where_x_expression(&suffix);
-    let (suffix, is_all_colors) = strip_token_all_colors_suffix(&suffix);
-    if is_all_colors {
-        colors = ManaColor::ALL.to_vec();
+    let (suffix, suffix_colors) = strip_token_color_suffix(&suffix);
+    for color in suffix_colors.into_iter().flatten() {
+        if !colors.contains(&color) {
+            colors.push(color);
+        }
     }
     // CR 107.1a: Parse and apply standalone trailing rounding suffix.
     if let Some(rounding) = parse_rounding_suffix_only(suffix) {
@@ -1460,30 +1459,45 @@ fn strip_token_supertypes<'a>(mut text: &'a str, supertypes: &mut Vec<Supertype>
 /// token description (end of text or a following ", where X is ..."). Shared
 /// by the all-colors strip and the token-name terminator, so a late name
 /// ("named Reliquary Dragon that's all colors") ends before the clause.
-fn token_all_colors_clause(i: &str) -> OracleResult<'_, ()> {
+/// CR 105.1 + CR 105.2: the colors a token's relative-pronoun suffix names —
+/// "that's all colors" (each of the five colors) or a color list such as
+/// "that's red, green, and white" (Godsire) / "that are red, green, and white"
+/// (Hazezon Tamar).
+fn token_color_suffix_clause(i: &str) -> OracleResult<'_, Vec<ManaColor>> {
     let (i, _) = alt((tag("that's"), tag("that is"), tag("thats"), tag("that are"))).parse(i)?;
-    let (i, _) = value((), tag(" all colors")).parse(i)?;
+    let (i, colors) = preceded(
+        tag(" "),
+        alt((
+            value(ManaColor::ALL.to_vec(), tag("all colors")),
+            nom::multi::separated_list1(
+                alt((tag(", and "), tag(" and "), tag(", "))),
+                nom_primitives::parse_color,
+            ),
+        )),
+    )
+    .parse(i)?;
     let (i, _) = alt((value((), nom::combinator::eof), value((), tag(", where ")))).parse(i)?;
-    Ok((i, ()))
+    Ok((i, colors))
 }
 
-/// Strip a trailing "that's all colors" color clause from a token suffix.
+/// Strip a trailing color clause ("that's all colors", "that are red, green,
+/// and white") from a token suffix.
 ///
 /// CR 105.1 + CR 105.2: a token that is "all colors" is each of the five
-/// WUBRG colors. The clause appears as a relative-pronoun suffix on the token
-/// description (e.g. Mechtitan Core's "... and haste that's all colors" or a
-/// bare "... token that's all colors"), so it is detected by scanning word
-/// boundaries for the relative-pronoun variants followed by "all colors".
-/// Returns the suffix with the clause removed and a flag indicating whether it
-/// was present, so the caller can both set the five colors and keep the
-/// preceding keyword list intact.
+/// WUBRG colors; a color list names exactly those colors. The clause appears
+/// as a relative-pronoun suffix on the token description (e.g. Mechtitan
+/// Core's "... and haste that's all colors", Godsire's "... token that's red,
+/// green, and white"), so it is detected by scanning word boundaries for the
+/// relative-pronoun variants followed by the colors. Returns the suffix with
+/// the clause removed and the colors it named, so the caller can both set the
+/// colors and keep the preceding keyword list intact.
 ///
-/// Building block for the whole class of "create <token> ... that's all colors"
-/// effects, not just Mechtitan Core.
-fn strip_token_all_colors_suffix(text: &str) -> (&str, bool) {
+/// Building block for the whole class of "create <token> ... that's <colors>"
+/// effects.
+fn strip_token_color_suffix(text: &str) -> (&str, Option<Vec<ManaColor>>) {
     let lower = text.to_lowercase();
-    if token_all_colors_clause(&lower).is_ok() {
-        return ("", true);
+    if let Ok((_, colors)) = token_color_suffix_clause(&lower) {
+        return ("", Some(colors));
     }
 
     for (pos, ch) in text.char_indices() {
@@ -1492,12 +1506,12 @@ fn strip_token_all_colors_suffix(text: &str) -> (&str, bool) {
         }
         let candidate = &text[pos + ch.len_utf8()..];
         let candidate_lower = candidate.to_lowercase();
-        if token_all_colors_clause(&candidate_lower).is_ok() {
-            return (text[..pos].trim_end(), true);
+        if let Ok((_, colors)) = token_color_suffix_clause(&candidate_lower) {
+            return (text[..pos].trim_end(), Some(colors));
         }
     }
 
-    (text, false)
+    (text, None)
 }
 
 fn parse_token_color_prefix(mut text: &str) -> (Vec<ManaColor>, &str) {
@@ -1599,7 +1613,7 @@ fn parse_token_name_terminator(input: &str) -> OracleResult<'_, ()> {
         value((), parse_token_name_comma_clause),
         // CR 111.4 + CR 105.2: "named Reliquary Dragon that's all colors" —
         // the color clause closes the descriptor, not the name.
-        value((), preceded(tag(" "), token_all_colors_clause)),
+        value((), preceded(tag(" "), token_color_suffix_clause)),
         value((), tag(".")),
         value((), eof),
     ))
@@ -3981,8 +3995,11 @@ mod tests {
         // CR 105.1/105.2 + CR 702.10: the "that's all colors" clause is stripped
         // before keyword parsing so the trailing keyword survives.
         let (suffix, is_all_colors) =
-            strip_token_all_colors_suffix("with flying and haste that's all colors");
-        assert!(is_all_colors, "'that's all colors' must be detected");
+            strip_token_color_suffix("with flying and haste that's all colors");
+        assert!(
+            is_all_colors.as_deref() == Some(&ManaColor::ALL[..]),
+            "'that's all colors' must be detected"
+        );
         assert_eq!(suffix, "with flying and haste");
         let kws = parse_token_keyword_clause(suffix);
         assert_eq!(kws, vec![Keyword::Flying, Keyword::Haste]);
@@ -3999,8 +4016,11 @@ mod tests {
             "with flying thats all colors",
             "with flying that are all colors",
         ] {
-            let (suffix, is_all_colors) = strip_token_all_colors_suffix(clause);
-            assert!(is_all_colors, "must detect all-colors in {clause:?}");
+            let (suffix, is_all_colors) = strip_token_color_suffix(clause);
+            assert!(
+                is_all_colors.as_deref() == Some(&ManaColor::ALL[..]),
+                "must detect all-colors in {clause:?}"
+            );
             if clause == "that's all colors" {
                 assert_eq!(suffix, "");
             } else {
@@ -4008,16 +4028,40 @@ mod tests {
             }
         }
         let (suffix, is_all_colors) =
-            strip_token_all_colors_suffix("with flying that's all colors, where X is that value");
-        assert!(is_all_colors);
+            strip_token_color_suffix("with flying that's all colors, where X is that value");
+        assert!(is_all_colors.as_deref() == Some(&ManaColor::ALL[..]));
         assert_eq!(suffix, "with flying");
         let (suffix, is_all_colors) =
-            strip_token_all_colors_suffix("with flying that's all colors and haste");
-        assert!(!is_all_colors);
+            strip_token_color_suffix("with flying that's all colors and haste");
+        assert!(is_all_colors.is_none());
         assert_eq!(suffix, "with flying that's all colors and haste");
-        let (suffix, is_all_colors) = strip_token_all_colors_suffix("with flying");
-        assert!(!is_all_colors);
+        let (suffix, is_all_colors) = strip_token_color_suffix("with flying");
+        assert!(is_all_colors.is_none());
         assert_eq!(suffix, "with flying");
+    }
+
+    #[test]
+    fn color_list_suffix_names_the_token_colors() {
+        // CR 105.1 + CR 105.2: a relative-pronoun color list names the token's
+        // colors (Godsire "that's red, green, and white"; Hazezon Tamar "that
+        // are red, green, and white"), in every list shape.
+        let rgw = vec![ManaColor::Red, ManaColor::Green, ManaColor::White];
+        for (clause, expected_suffix) in [
+            ("that's red, green, and white", ""),
+            ("that are red, green, and white", ""),
+            ("with flying that's red, green, and white", "with flying"),
+            ("that are red, green, and white, where X is that value", ""),
+        ] {
+            let (suffix, colors) = strip_token_color_suffix(clause);
+            assert_eq!(colors.as_ref(), Some(&rgw), "colors of {clause:?}");
+            assert_eq!(suffix, expected_suffix);
+        }
+        let (_, colors) = strip_token_color_suffix("that's black and white");
+        assert_eq!(colors, Some(vec![ManaColor::Black, ManaColor::White]));
+        // A non-color "that's" clause is left untouched.
+        let (suffix, colors) = strip_token_color_suffix("that's tapped");
+        assert!(colors.is_none());
+        assert_eq!(suffix, "that's tapped");
     }
 
     #[test]

@@ -944,6 +944,31 @@ pub(crate) fn is_lethal_damage_determined_by_power_static(lower: &str) -> bool {
     parse_lethal_damage_determined_by_power(lower).is_ok()
 }
 
+/// CR 700.5 + CR 700.5a: "Your devotion to each color and each combination of
+/// colors is increased by <N>." (Altar of the Pantheon). The subject, the
+/// color scope and the amount are separate axes of the grammar.
+fn parse_devotion_increase(input: &str) -> OracleResult<'_, u32> {
+    let (input, _) = tag("your devotion to ").parse(input)?;
+    let (input, _) = tag("each color and each combination of colors").parse(input)?;
+    let (input, _) = tag(" is increased by ").parse(input)?;
+    let (input, amount) = nom_primitives::parse_number(input)?;
+    let (input, _) = opt(tag(".")).parse(input)?;
+    eof(input)?;
+    Ok((input, amount))
+}
+
+/// CR 700.5a: a devotion modifier is read whenever the controller's devotion
+/// is totalled, so it is a player-scoped static on the controller.
+fn try_parse_devotion_increase_static(text: &str, lower: &str) -> Option<StaticDefinition> {
+    nom_on_lower(text, lower, parse_devotion_increase).map(|(amount, _)| {
+        StaticDefinition::new(StaticMode::IncreaseDevotion { amount })
+            .affected(TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::You),
+            ))
+            .description(text.to_string())
+    })
+}
+
 pub(crate) fn try_parse_lethal_damage_determined_by_power_static(
     text: &str,
     lower: &str,
@@ -1221,6 +1246,10 @@ pub(crate) fn parse_static_line_inner(
     // CR 120.6 + CR 704.5g: "Lethal damage dealt to [subject] is determined by their power
     // rather than their toughness." (Zilortha, Strength Incarnate).
     if let Some(def) = try_parse_lethal_damage_determined_by_power_static(&text, &lower) {
+        return Some(def);
+    }
+    // CR 700.5a: "Your devotion to each color … is increased by N."
+    if let Some(def) = try_parse_devotion_increase_static(&text, &lower) {
         return Some(def);
     }
     // CR 101.2 + CR 109.5: "Each opponent who [did X] this turn can't [Y]" —

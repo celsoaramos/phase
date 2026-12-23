@@ -119,6 +119,50 @@ where
 /// `pronoun` is accepted only for diagnostic clarity at call sites; the
 /// resolution itself is uniform across the bare object pronoun family per
 /// `is_bare_object_pronoun`.
+/// CR 603.2c + CR 608.2d: "one of them" / "one of those <type>" as the object of
+/// the OPENING instruction of a trigger body ("Whenever one or more creatures you
+/// control deal combat damage to a player, you may return one of them to its
+/// owner's hand" — Kaito, Dancing Shadow). No earlier instruction published a
+/// set, and the condition names objects other than the source, so the anaphor's
+/// antecedent is the trigger's event batch: one member, chosen as the
+/// instruction resolves. A "those <type>" form restates the batch's own subject
+/// noun, so it adds no restriction beyond membership; its type phrase must
+/// still read whole. Returns `None` anywhere else, where the generic
+/// selected-from-set binding keeps the phrase.
+pub(crate) fn trigger_batch_member_choice(text: &str, ctx: &ParseContext) -> Option<TargetFilter> {
+    if !ctx.in_trigger
+        || !matches!(ctx.chain_prior_publishers, ChainPriorPublishers::Absent)
+        || matches!(
+            ctx.trigger_condition_objects,
+            TriggerConditionObjects::SourceOnly
+        )
+    {
+        return None;
+    }
+    let lower = text.trim().to_ascii_lowercase();
+    all_consuming(terminated(
+        preceded(
+            tag::<_, _, OracleError<'_>>("one of "),
+            alt((
+                value((), tag("them")),
+                value(
+                    (),
+                    preceded(
+                        tag("those "),
+                        crate::parser::oracle_nom::target::parse_type_phrase,
+                    ),
+                ),
+            )),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    Some(TargetFilter::Typed(
+        TypedFilter::default().properties(vec![FilterProp::TriggerBatchMember]),
+    ))
+}
+
 pub(crate) fn resolve_pronoun_target(ctx: &mut ParseContext, pronoun: &str) -> TargetFilter {
     debug_assert!(
         is_bare_object_pronoun(pronoun),
@@ -7440,6 +7484,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }

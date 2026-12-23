@@ -573,6 +573,14 @@ pub fn resolve(
         ability.controller,
         ability.context.chain_root_targets.clone(),
     );
+    // CR 400.7j + CR 603.7c: the delayed triggered ability is part of the
+    // effect of the spell or ability that created it, so it still finds the
+    // object that spell's or ability's cost moved to a public zone ("Return
+    // that card and the sacrificed card to the battlefield under your control
+    // at the beginning of your next upkeep" — Rescue from the Underworld).
+    if let Some(snapshot) = ability.cost_paid_object.clone() {
+        delayed_ability.set_cost_paid_object_recursive(snapshot);
+    }
 
     // CR 603.7: Bind the most recent tracked set to the built ability chain's
     // effect target filter, resolving sentinel TrackedSetId(0) or
