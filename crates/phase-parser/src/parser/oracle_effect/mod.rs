@@ -1989,7 +1989,11 @@ fn strip_for_each_chosen_target_copy_prefix(
 /// - CR 701.55a: "that creature's controller faces a villainous choice — …"
 ///   (Hunted by The Family) — each target gets its own choice;
 /// - CR 111.2: "its controller creates <token>" (Soul of Emancipation) — one
-///   token for each target, created by that target's controller.
+///   token for each target, created by that target's controller;
+/// - CR 701.20a: "its controller reveals cards … until …, puts that card onto
+///   <zone>[, then shuffles the rest into their library]" (Divergent
+///   Transformations) — that target's controller reveals from, and shuffles,
+///   their own library.
 ///
 /// Other bodies keep their prior parse.
 #[inline(never)]
@@ -2027,12 +2031,23 @@ fn strip_for_each_chosen_target_prefix(
     let parsed =
         parse_effect_chain_with_context_and_provenance(&body, AbilityKind::Spell, &mut body_ctx)
             .value;
-    let claimed = parsed.sub_ability.is_none()
+    // CR 701.24a: the only tail admitted is that same player shuffling.
+    let tail_is_members_shuffle = parsed.sub_ability.as_deref().is_none_or(|sub| {
+        sub.sub_ability.is_none()
+            && matches!(
+                &*sub.effect,
+                Effect::Shuffle {
+                    target: TargetFilter::ParentTargetController,
+                }
+            )
+    });
+    let claimed = tail_is_members_shuffle
         && match &*parsed.effect {
             Effect::ChooseOneOf { chooser, .. } => {
                 *chooser == PlayerFilter::ParentObjectTargetController
             }
             Effect::Token { owner, .. } => *owner == TargetFilter::ParentTargetController,
+            Effect::RevealUntil { player, .. } => *player == TargetFilter::ParentTargetController,
             _ => false,
         };
     claimed.then_some(body)
@@ -21974,6 +21989,62 @@ fn parse_reveal_until_active_filter_text(input: &str) -> OracleResult<'_, &str> 
     .parse(input)
 }
 
+/// CR 701.20a + CR 608.2c: where the rest pile of a reveal-until goes when the
+/// clause names it inline.
+#[derive(Clone, Copy)]
+enum RevealUntilInlineRest {
+    /// "then shuffles the rest into their library", or the bare "then
+    /// shuffles" — the unkept revealed cards never left the library (CR
+    /// 701.20b), and that library is shuffled (CR 701.24a).
+    ShuffleIntoLibrary,
+    /// "then puts the rest on the bottom of their library in a random order".
+    BottomRandom,
+}
+
+/// CR 701.20a + CR 608.2c: the kept and rest dispositions a reveal-until clause
+/// states inline when nothing split it into separate instructions — the body of
+/// a "for each …," prefix, which the clause splitter keeps whole (Divergent
+/// Transformations, Chaos Mutation, Chaotic Transformation): "<filter> card,
+/// puts that card onto <zone>[ tapped][, then <rest disposition>]". Returns the
+/// filter phrase (with its trailing " card"), the kept zone, whether it enters
+/// tapped, and the rest disposition. The whole input must be consumed, so
+/// "shuffle" never matches the head of a longer word.
+fn parse_reveal_until_inline_kept_tail(
+    input: &str,
+) -> OracleResult<'_, (&str, Zone, bool, Option<RevealUntilInlineRest>)> {
+    let (i, filter_text) = take_until(", put").parse(input)?;
+    let (i, _) = (
+        tag(", "),
+        alt((tag("puts "), tag("put "))),
+        alt((tag("that card "), tag("it "))),
+    )
+        .parse(i)?;
+    let (i, kept) = self::sequence::parse_reveal_until_kept_zone_phrase(i)?;
+    let (i, tapped) = opt(tag(" tapped")).parse(i)?;
+    let (i, rest) = opt(preceded(
+        tag(", then "),
+        alt((
+            value(
+                RevealUntilInlineRest::ShuffleIntoLibrary,
+                (
+                    alt((tag("shuffles"), tag("shuffle"))),
+                    opt(tag(" the rest into their library")),
+                ),
+            ),
+            value(
+                RevealUntilInlineRest::BottomRandom,
+                (
+                    alt((tag("puts "), tag("put "))),
+                    tag("the rest on the bottom of their library in a random order"),
+                ),
+            ),
+        )),
+    ))
+    .parse(i)?;
+    let (i, _) = (opt(tag(".")), eof).parse(i)?;
+    Ok((i, (filter_text, kept, tapped.is_some(), rest)))
+}
+
 fn parse_reveal_until_passive_filter_text(input: &str) -> OracleResult<'_, &str> {
     all_consuming(alt((
         terminated(take_until(" cards"), tag(" cards")),
@@ -22278,7 +22349,19 @@ fn try_parse_reveal_until(tp: TextPair, player: TargetFilter) -> Option<ParsedEf
         let player = reveal_player_for_possessor(player, possessor);
         let rest_lower = &count_tp.lower[count_tp.lower.len() - rest_orig.len()..];
         let (after_count_lower, raw_count) = parse_reveal_until_count(rest_lower).ok()?;
-        let (_, filter_text) = parse_reveal_until_active_filter_text(after_count_lower).ok()?;
+        let inline_tail = parse_reveal_until_inline_kept_tail(after_count_lower)
+            .ok()
+            .map(|(_, tail)| tail);
+        let filter_text = match inline_tail {
+            Some((filter_phrase, ..)) => {
+                parse_reveal_until_active_filter_text(filter_phrase).ok()?.1
+            }
+            None => {
+                parse_reveal_until_active_filter_text(after_count_lower)
+                    .ok()?
+                    .1
+            }
+        };
         let filter = build_reveal_until_filter(filter_text);
         // CR 107.3c: fail honestly instead of fabricating a raw-text placeholder.
         // `try_parse_reveal_until` takes no `ParseContext`, so there is no
@@ -22287,8 +22370,24 @@ fn try_parse_reveal_until(tp: TextPair, player: TargetFilter) -> Option<ParsedEf
             raw_count,
             WhereXBinding::bare(where_x_expression.as_deref()),
         )?;
-        return Some(parsed_clause(Effect::RevealUntil {
-            player,
+        let (kept_destination, enter_tapped, inline_rest) = match inline_tail {
+            Some((_, kept, tapped, rest)) => (
+                kept,
+                if tapped {
+                    crate::types::zones::EtbTapState::Tapped
+                } else {
+                    crate::types::zones::EtbTapState::Unspecified
+                },
+                rest,
+            ),
+            None => (
+                Zone::Hand,
+                crate::types::zones::EtbTapState::Unspecified,
+                None,
+            ),
+        };
+        let mut clause = parsed_clause(Effect::RevealUntil {
+            player: player.clone(),
             filter,
             count,
             // The matched-set disposition is refined by a following "Put any
@@ -22296,15 +22395,24 @@ fn try_parse_reveal_until(tp: TextPair, player: TargetFilter) -> Option<ParsedEf
             // (`ContinuationAst::RevealUntilKept` with `any_number`); the default
             // `KeepEach` covers the single-hit forms.
             matched_disposition: RevealUntilDisposition::KeepEach,
-            kept_destination: Zone::Hand,
+            kept_destination,
             rest_destination: Zone::Library,
             rest_order: DigRestOrder::Random,
-            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            enter_tapped,
             enters_attacking: false,
             kept_optional_to: None,
             enters_under: None,
             kept_destination_if: None,
-        }));
+        });
+        // CR 701.24a: "then shuffles the rest into their library" — the revealing
+        // player shuffles their own library once the rest pile is in it.
+        if let Some(RevealUntilInlineRest::ShuffleIntoLibrary) = inline_rest {
+            clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::Shuffle { target: player },
+            )));
+        }
+        return Some(clause);
     }
 
     // CR 701.20a: Passive-voice form — "…until a/an <filter> [card] is revealed
@@ -42353,8 +42461,22 @@ fn apply_anchor_subject_to_clause(
     // CR 109.5 + CR 701.23: "search your library" is printed to the ability's
     // controller, not the preceding owner anchor.
     let preserve_search_controller = scan_contains_phrase(text_lower, "search your library");
-    let preserve_caster_shuffle =
-        preserve_search_controller || scan_contains_phrase(text_lower, "then shuffle");
+    // CR 701.24a + CR 608.2c: only the bare imperative "then shuffle" is the
+    // caster's own shuffle; the conjugated "then shuffles" continues the
+    // subject's instruction ("its controller reveals …, then shuffles the rest
+    // into their library"), so that subject shuffles.
+    let preserve_caster_shuffle = preserve_search_controller
+        || nom_primitives::scan_at_word_boundaries(text_lower, |input| {
+            value(
+                (),
+                terminated(
+                    tag::<_, _, OracleError<'_>>("then shuffle"),
+                    not(satisfy(|c: char| c.is_alphanumeric())),
+                ),
+            )
+            .parse(input)
+        })
+        .is_some();
     apply_their_library_reveal_anchor(&mut clause.effect, anchor, text_lower);
     apply_anchor_subject(
         &mut clause.effect,

@@ -22853,7 +22853,9 @@ fn effect_iterates_over_parent_target(effect: &Effect) -> bool {
     // chooser and its branches name the parent object, so a per-member loop
     // binds each member in turn. CR 111.2: so is a token created by the parent
     // object's controller or owner (Soul of Emancipation's "For each of those
-    // permanents, its controller creates …").
+    // permanents, its controller creates …"), and CR 701.20a a reveal-until
+    // performed by that player (Divergent Transformations' "its controller
+    // reveals cards … until …").
     if matches!(
         effect,
         Effect::ChooseOneOf {
@@ -22862,6 +22864,9 @@ fn effect_iterates_over_parent_target(effect: &Effect) -> bool {
             ..
         } | Effect::Token {
             owner: TargetFilter::ParentTargetController | TargetFilter::ParentTargetOwner,
+            ..
+        } | Effect::RevealUntil {
+            player: TargetFilter::ParentTargetController | TargetFilter::ParentTargetOwner,
             ..
         }
     ) {

@@ -19128,3 +19128,95 @@ fn soul_of_emancipation_one_target_one_angel() {
     assert_eq!(zones[2], Zone::Battlefield);
     assert_eq!((p0_angels, p1_angels), (0, 1));
 }
+
+// A linha de Undaunted fica de fora: o construtor do teste não lê palavra-chave
+// e o custo já é zerado.
+const DIVERGENT_TRANSFORMATIONS: &str = "Exile two target creatures. For each of those creatures, its controller reveals cards from the top of their library until they reveal a creature card, puts that card onto the battlefield, then shuffles the rest into their library.";
+
+/// P0 conjura Divergent Transformations (custo zerado) mirando as criaturas de
+/// `picks` entre (P1 "Urso", P1 "Lobo", P0 "Meu"). Cada grimório tem três
+/// criaturas intercaladas com cartas que não são criaturas. Devolve quantas
+/// criaturas vindas do grimório estão no campo de P0 e de P1, quantas ficaram
+/// na mão, e a zona das três criaturas mirráveis.
+fn divergent_transformations(picks: [usize; 2]) -> (usize, usize, usize, [Zone; 3]) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let mut from_library = Vec::new();
+    for player in [P0, P1] {
+        for i in 0..3 {
+            s.add_card_to_library_top(player, &format!("Pedra {i}"));
+            from_library.push(
+                s.add_creature_to_library_top(player, &format!("Fera {i}"), 3, 3)
+                    .id(),
+            );
+        }
+    }
+    let first = s.add_creature(P1, "Urso", 2, 2).id();
+    let second = s.add_creature(P1, "Lobo", 2, 2).id();
+    let own = s.add_creature(P0, "Meu", 1, 1).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Divergent Transformations",
+            false,
+            DIVERGENT_TRANSFORMATIONS,
+        )
+        .with_mana_cost(free())
+        .id();
+    let candidates = [first, second, own];
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::SelectTargets {
+                targets: picks
+                    .iter()
+                    .map(|&i| TargetRef::Object(candidates[i]))
+                    .collect(),
+            })
+            .expect("escolhe as duas criaturas");
+    }
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let entered = |player: PlayerId| {
+        from_library
+            .iter()
+            .filter(|id| {
+                let obj = &st.objects[id];
+                obj.zone == Zone::Battlefield && obj.controller == player
+            })
+            .count()
+    };
+    let in_hand = from_library
+        .iter()
+        .filter(|id| st.objects[id].zone == Zone::Hand)
+        .count();
+    (
+        entered(P0),
+        entered(P1),
+        in_hand,
+        candidates.map(|id| st.objects[&id].zone),
+    )
+}
+
+/// CR 608.2c + CR 701.20a: as duas criaturas de P1 são exiladas e P1 revela até
+/// achar uma criatura duas vezes, pondo cada uma no campo (ruling da carta).
+#[test]
+fn divergent_transformations_replaces_both_creatures_of_one_player() {
+    let (p0, p1, in_hand, zones) = divergent_transformations([0, 1]);
+    assert_eq!(zones, [Zone::Exile, Zone::Exile, Zone::Battlefield]);
+    assert_eq!((p0, p1, in_hand), (0, 2, 0));
+}
+
+/// Controle: uma criatura de cada jogador — cada um revela do próprio grimório
+/// uma vez.
+#[test]
+fn divergent_transformations_each_controller_replaces_their_own() {
+    let (p0, p1, in_hand, zones) = divergent_transformations([0, 2]);
+    assert_eq!(zones, [Zone::Exile, Zone::Battlefield, Zone::Exile]);
+    assert_eq!((p0, p1, in_hand), (1, 1, 0));
+}

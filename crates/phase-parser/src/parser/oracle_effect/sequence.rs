@@ -806,7 +806,7 @@ pub(super) fn parse_rest_cards_reference(
 }
 
 /// CR 701.20a: "onto the battlefield" / "into your <zone>" / "into <zone>" kept-zone phrase.
-fn parse_reveal_until_kept_zone_phrase(i: &str) -> OracleResult<'_, Zone> {
+pub(super) fn parse_reveal_until_kept_zone_phrase(i: &str) -> OracleResult<'_, Zone> {
     let (i, zone) = preceded(
         alt((tag("onto the "), tag("into your "), tag("into "))),
         crate::parser::oracle_target::parse_zone_word,

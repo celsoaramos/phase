@@ -124736,6 +124736,25 @@ fn for_each_of_the_chosen_targets_villainous_choice_repeats_per_target() {
         ),
         "{def:#?}"
     );
+    // CR 701.20a: Divergent Transformations — the per-target reveal keeps its
+    // inline kept zone and scoped shuffle.
+    let def = parse_effect_chain(
+        "Exile two target creatures. For each of those creatures, its controller reveals cards from the top of their library until they reveal a creature card, puts that card onto the battlefield, then shuffles the rest into their library.",
+        AbilityKind::Spell,
+    );
+    let reveal = def.sub_ability.as_deref().expect("reveal clause");
+    assert!(
+        matches!(
+            &*reveal.effect,
+            Effect::RevealUntil {
+                player: TargetFilter::ParentTargetController,
+                kept_destination: Zone::Battlefield,
+                ..
+            }
+        ),
+        "{def:#?}"
+    );
+    assert!(reveal.repeat_for.is_some(), "{def:#?}");
     // Control: a non-villainous body over chosen targets keeps its prior parse.
     let def = parse_effect_chain(
         "Choose two target attacking creatures. For each of those creatures, its controller may pay {1} or {2}.",
@@ -125023,4 +125042,79 @@ fn spells_cast_from_zone_this_turn_cost_reduction_keeps_zone_and_where_x() {
         .properties
         .contains(&FilterProp::InZone { zone: Zone::Exile }));
     assert!(matches!(filter, PlayerFilter::OpponentAttacked { .. }));
+}
+
+/// CR 701.20a + CR 608.2c: a reveal-until clause that states its kept and rest
+/// dispositions inline (the body of a "for each …," prefix, which the clause
+/// splitter keeps whole) lowers them instead of dropping them: the kept zone,
+/// "tapped", a scoped "shuffles the rest into their library", or "puts the rest
+/// on the bottom of their library in a random order".
+#[test]
+fn reveal_until_inline_kept_and_rest_tail_lowers() {
+    let reveal = |text: &str| {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::RevealUntil {
+            kept_destination,
+            rest_destination,
+            rest_order,
+            enter_tapped,
+            ..
+        } = &*def.effect
+        else {
+            panic!("expected RevealUntil, got {def:#?}");
+        };
+        (
+            *kept_destination,
+            *rest_destination,
+            *rest_order,
+            *enter_tapped,
+            def.sub_ability.as_deref().map(|sub| (*sub.effect).clone()),
+        )
+    };
+    // Chaos Mutation's tail: the rest go to the bottom in a random order, no shuffle.
+    let (kept, rest, order, tapped, sub) = reveal(
+        "For each creature exiled this way, its controller reveals cards from the top of their library until they reveal a creature card, puts that card onto the battlefield, then puts the rest on the bottom of their library in a random order.",
+    );
+    assert_eq!(
+        (kept, rest, order),
+        (Zone::Battlefield, Zone::Library, DigRestOrder::Random)
+    );
+    assert_eq!(tapped, crate::types::zones::EtbTapState::Unspecified);
+    assert_eq!(sub, None);
+    // "tapped" and a shuffle of that same player's library.
+    let (kept, _, _, tapped, sub) = reveal(
+        "For each creature exiled this way, its controller reveals cards from the top of their library until they reveal a land card, puts that card onto the battlefield tapped, then shuffles the rest into their library.",
+    );
+    assert_eq!(kept, Zone::Battlefield);
+    assert_eq!(tapped, crate::types::zones::EtbTapState::Tapped);
+    assert!(
+        matches!(
+            sub,
+            Some(Effect::Shuffle {
+                target: TargetFilter::ParentTargetController
+            })
+        ),
+        "{sub:?}"
+    );
+    // Chaotic Transformation's bare "then shuffles": the unkept revealed cards
+    // stay in the library, which that player shuffles.
+    let (kept, rest, _, _, sub) = reveal(
+        "For each permanent exiled this way, its controller reveals cards from the top of their library until they reveal a creature card, puts that card onto the battlefield, then shuffles.",
+    );
+    assert_eq!((kept, rest), (Zone::Battlefield, Zone::Library));
+    assert!(
+        matches!(
+            sub,
+            Some(Effect::Shuffle {
+                target: TargetFilter::ParentTargetController
+            })
+        ),
+        "{sub:?}"
+    );
+    // Control: a split sentence still reaches the kept zone through its
+    // continuation, exactly as before.
+    let (kept, ..) = reveal(
+        "Its controller reveals cards from the top of their library until they reveal a creature card. The player puts that card onto the battlefield, then shuffles all other cards revealed this way into their library.",
+    );
+    assert_eq!(kept, Zone::Battlefield);
 }
