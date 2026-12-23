@@ -19581,3 +19581,90 @@ fn commander_spock_puts_a_revealed_land_onto_the_battlefield_without_drawing() {
         (Zone::Battlefield, 0, 1)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Arbiter of the Ideal: "That permanent is an enchantment in addition to its
+// other types" fala da carta que acabou de entrar, não do próprio Arbiter.
+// ---------------------------------------------------------------------------
+
+const ARBITER_OF_THE_IDEAL: &str = "Flying\nInspired — Whenever this creature becomes untapped, reveal the top card of your library. If it's an artifact, creature, or land card, you may put it onto the battlefield with a manifestation counter on it. That permanent is an enchantment in addition to its other types.";
+
+/// O Arbiter começa virado e uma mágica o desvira (Inspired). Com `top_is_creature`,
+/// o topo é uma criatura; senão, uma instantânea. Devolve (zona do topo, topo é
+/// encantamento, marcadores de manifestação no topo, Arbiter é encantamento).
+fn arbiter_of_the_ideal(top_is_creature: bool) -> (Zone, bool, u32, bool) {
+    use engine::types::card_type::CoreType;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_card_to_library_top(P0, "Fundo");
+    let top = if top_is_creature {
+        s.add_creature_to_library_top(P0, "Topo", 2, 2)
+            .with_mana_cost(ManaCost::generic(2))
+            .id()
+    } else {
+        s.add_spell_to_library_top(P0, "Topo", true)
+            .with_mana_cost(ManaCost::generic(1))
+            .id()
+    };
+    let arbiter = s
+        .add_creature_from_oracle(P0, "Arbiter of the Ideal", 4, 4, ARBITER_OF_THE_IDEAL)
+        .id();
+    let untap = s
+        .add_spell_to_hand_from_oracle(P0, "Desvirar", true, "Untap target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().objects.get_mut(&arbiter).unwrap().tapped = true;
+    let mut runner = runner.cast(untap).target_object(arbiter).commit();
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("põe no campo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    let is_enchantment = |id: ObjectId| {
+        st.objects[&id]
+            .card_types
+            .core_types
+            .contains(&CoreType::Enchantment)
+    };
+    (
+        st.objects[&top].zone,
+        is_enchantment(top),
+        st.objects[&top]
+            .counters
+            .get(&CounterType::Generic("manifestation".to_string()))
+            .copied()
+            .unwrap_or(0),
+        is_enchantment(arbiter),
+    )
+}
+
+/// CR 608.2c + CR 400.7: a criatura revelada entra com o marcador de
+/// manifestação e vira encantamento além dos outros tipos; o Arbiter não muda.
+#[test]
+fn arbiter_of_the_ideal_makes_the_entered_card_an_enchantment() {
+    assert_eq!(
+        arbiter_of_the_ideal(true),
+        (Zone::Battlefield, true, 1, false)
+    );
+}
+
+/// Controle: uma instantânea revelada fica no grimório, e nada vira encantamento.
+#[test]
+fn arbiter_of_the_ideal_leaves_an_instant_on_top() {
+    assert_eq!(
+        arbiter_of_the_ideal(false),
+        (Zone::Library, false, 0, false)
+    );
+}
