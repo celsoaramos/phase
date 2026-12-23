@@ -6679,10 +6679,10 @@
   },
   {
    "carta": "Vigor Mortis",
-   "estado": "bloqueada",
-   "grupo": 173,
-   "motivo": "\"se {G} foi gasto, aquela criatura entra com um marcador +1/+1 adicional\" é marcador de entrada condicionado a estado da mágica; o motor só tem marcadores de entrada condicionados pelo objeto movido. Mesmo bloco que falta para Necromantic Summons.",
-   "branch": "card/mf-cobertura-20261220-cel13"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec31): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec31",
+   "grupo": 173
   },
   {
    "carta": "Necromantic Summons",
