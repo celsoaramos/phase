@@ -1221,12 +1221,14 @@ pub(crate) fn try_split_and_must_attack_block(text: &str) -> Option<Vec<StaticDe
                     tag("must block if able"),
                 )),
             ),
-            value(
-                vec![StaticMode::MustBeBlocked { by: None }],
-                alt((
-                    tag::<_, _, VE>("must be blocked each combat if able"),
-                    tag("must be blocked if able"),
-                )),
+            map(
+                super::shared::parse_must_be_blocked_requirement,
+                |min_blockers| {
+                    vec![StaticMode::MustBeBlocked {
+                        by: None,
+                        min_blockers,
+                    }]
+                },
             ),
             value(
                 vec![StaticMode::Goaded],
@@ -1257,6 +1259,11 @@ pub(crate) fn try_split_and_must_attack_block(text: &str) -> Option<Vec<StaticDe
             let tail_text = text.get(text.len() - after_and.len()..)?;
             if tail_text.trim().is_empty() {
                 return None;
+            }
+            if let Some(defs) =
+                repeated_subject_requirement_conjunction(text, before, &modes, after_and, tail_text)
+            {
+                return Some(defs);
             }
             (
                 format!(
@@ -1295,6 +1302,42 @@ pub(crate) fn try_split_and_must_attack_block(text: &str) -> Option<Vec<StaticDe
             companion = companion.condition(condition);
         }
         defs.push(companion);
+    }
+    Some(defs)
+}
+
+/// CR 508.1d + CR 509.1c: "<subject> <requirement>, and <subject> <static>":
+/// the combat requirement is the whole first conjunct and the second conjunct
+/// repeats the subject (Gorm the Great: "~ must be blocked if able, and ~ must
+/// be blocked by two or more creatures if able"). The second conjunct is parsed
+/// as its own static line, and the first conjunct's requirement modes take its
+/// subject. Each requirement stays a separate static, so the blocker
+/// declaration obeys as many of them as it can.
+#[inline(never)]
+fn repeated_subject_requirement_conjunction(
+    text: &str,
+    subject_lower: &str,
+    modes: &[StaticMode],
+    after_and_lower: &str,
+    tail_text: &str,
+) -> Option<Vec<StaticDefinition>> {
+    let subject = subject_lower.trim();
+    if subject.is_empty() {
+        return None;
+    }
+    (tag::<_, _, OracleError<'_>>(subject), tag(" "))
+        .parse(after_and_lower)
+        .ok()?;
+    let mut tail_defs = parse_static_line_multi(tail_text.trim());
+    let affected = tail_defs.first()?.affected.clone()?;
+    let mut defs: Vec<StaticDefinition> = modes
+        .iter()
+        .cloned()
+        .map(|mode| StaticDefinition::new(mode).affected(affected.clone()))
+        .collect();
+    defs.append(&mut tail_defs);
+    for def in &mut defs {
+        def.description = Some(text.to_string());
     }
     Some(defs)
 }

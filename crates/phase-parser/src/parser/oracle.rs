@@ -2274,6 +2274,7 @@ fn finalize_relation_syntheses(doc: &mut OracleDocIr, relations: &[DocumentRelat
 fn detect_document_relations(items: &[OracleItemIr], types: &[String]) -> Vec<DocumentRelationIr> {
     let mut relations = Vec::new();
     detect_cross_item_mass_population_anaphors(items, &mut relations);
+    detect_cross_item_entry_counter_riders(items, &mut relations);
     detect_linked_choice_etb_counter(items, &mut relations);
     detect_linked_choice_constrained_card_type_static(items, &mut relations);
     detect_linked_choice_type_statics(items, types, &mut relations);
@@ -2285,6 +2286,119 @@ fn detect_document_relations(items: &[OracleItemIr], types: &[String]) -> Vec<Do
     detect_definite_exile_copy(items, &mut relations);
     detect_active_player_punisher(items, &mut relations);
     relations
+}
+
+/// CR 614.1c + CR 614.12 + CR 608.2c: Pair a battlefield mover paragraph with
+/// a following conditional paragraph that only says how the moved object
+/// enters ("Spell mastery — If …, that creature enters with two additional
+/// +1/+1 counters on it"). Discovered from source-ordered items, like the mass
+/// population anaphor, so the printed paragraph boundary is kept.
+fn detect_cross_item_entry_counter_riders(
+    items: &[OracleItemIr],
+    relations: &mut Vec<DocumentRelationIr>,
+) {
+    for (rider_index, rider) in items.iter().enumerate() {
+        if rider.node.spell_payload().is_none() {
+            continue;
+        }
+        let Some(mover) = items[..rider_index]
+            .iter()
+            .rev()
+            .find(|candidate| candidate.node.spell_payload().is_some())
+        else {
+            continue;
+        };
+        if mover.source.span().last_line >= rider.source.span().first_line {
+            continue;
+        }
+        let (Some(mover_def), Some(rider_def)) = (item_ability(mover), item_ability(rider)) else {
+            continue;
+        };
+        if !accepts_cross_item_entry_counter_rider(&mover_def)
+            || cross_item_entry_counter_rider(&rider_def).is_none()
+        {
+            continue;
+        }
+        relations.push(DocumentRelationIr::CrossItemEntryCounterRider {
+            mover: mover.id,
+            rider: rider.id,
+        });
+    }
+}
+
+/// The mover side: a single battlefield `ChangeZone` with no instruction after
+/// it. The engine applies a gated entry-counter rider only when it is the
+/// mover's direct sub-ability (`change_zone`'s gated entry counters), so a
+/// mover with a tail of its own keeps the honest gap on the rider.
+fn accepts_cross_item_entry_counter_rider(def: &AbilityDefinition) -> bool {
+    def.sub_ability.is_none()
+        && def.condition.is_none()
+        && matches!(
+            *def.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                ..
+            }
+        )
+}
+
+/// The rider side: a conditioned paragraph whose body stayed unrecognized on its
+/// own (no antecedent in its paragraph) and reads as a moved-object
+/// entry-counter sentence under a gate decidable before the move. Returns the
+/// rider rebuilt as the mover's gated `AddPendingETBCounters` sub-ability.
+fn cross_item_entry_counter_rider(def: &AbilityDefinition) -> Option<AbilityDefinition> {
+    let condition = def.condition.as_ref()?;
+    if def.sub_ability.is_some() {
+        return None;
+    }
+    let Effect::Unimplemented {
+        description: Some(clause),
+        ..
+    } = &*def.effect
+    else {
+        return None;
+    };
+    let effect = crate::parser::oracle_effect::state_gated_entry_counter_rider_effect(
+        &clause.to_lowercase(),
+        condition,
+    )?;
+    let mut rider = def.clone();
+    rider.effect = Box::new(effect);
+    Some(rider)
+}
+
+/// CR 614.1c + CR 614.12: fold a cross-item entry-counter rider into its mover
+/// as the mover's direct, gated sub-ability, then restamp the surviving slots.
+fn apply_cross_item_entry_counter_rider(
+    result: &mut ParsedAbilities,
+    relations: &[DocumentRelationIr],
+    ability_ids: &mut Vec<OracleItemId>,
+) {
+    for relation in relations {
+        let DocumentRelationIr::CrossItemEntryCounterRider { mover, rider } = relation else {
+            continue;
+        };
+        let Some(mover_pos) = position_of(ability_ids, *mover) else {
+            continue;
+        };
+        let Some(rider_pos) = position_of(ability_ids, *rider) else {
+            continue;
+        };
+        if rider_pos <= mover_pos
+            || !accepts_cross_item_entry_counter_rider(&result.abilities[mover_pos])
+        {
+            continue;
+        }
+        let Some(folded) = cross_item_entry_counter_rider(&result.abilities[rider_pos]) else {
+            continue;
+        };
+        result.abilities.remove(rider_pos);
+        ability_ids.remove(rider_pos);
+        result.abilities[mover_pos].sub_ability = Some(Box::new(folded));
+        for (slot, def) in result.abilities.iter_mut().enumerate() {
+            stamp_printed_ability_slot(def, slot);
+        }
+    }
 }
 
 /// CR 608.2c + CR 611.2c: Pair an adjacent mass-population producer with a
@@ -6104,6 +6218,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     );
     apply_self_replacement_override(&mut result, &ir.relations, &mut ability_ids);
     apply_cross_item_mass_population_anaphor(&mut result, &ir.relations, &mut ability_ids);
+    apply_cross_item_entry_counter_rider(&mut result, &ir.relations, &mut ability_ids);
     apply_linked_choice_etb_counter(&mut result, &ir.relations, &mut replacement_ids);
     apply_linked_choice_constrained_card_type_static(
         &mut result,
@@ -6170,6 +6285,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
                 DocumentRelationIr::CrossItemMassPopulationAnaphor { consumer, .. } => {
                     *consumer == item.id
                 }
+                DocumentRelationIr::CrossItemEntryCounterRider { rider, .. } => *rider == item.id,
                 DocumentRelationIr::LinkedExile { .. }
                 | DocumentRelationIr::ActivePlayerPunisher { .. }
                 | DocumentRelationIr::LinkedChoice(_) => false,

@@ -260,7 +260,10 @@ fn neyith(accept: bool) -> CombatBoard {
 #[test]
 fn neyith_declined_keeps_must_be_blocked_on_the_declared_creature() {
     let board = neyith(false);
-    let must_be_blocked = StaticMode::MustBeBlocked { by: None };
+    let must_be_blocked = StaticMode::MustBeBlocked {
+        by: None,
+        min_blockers: 1,
+    };
     assert_eq!(
         static_mode_recipients(&board.runner, &must_be_blocked),
         vec![board.c2],
@@ -281,7 +284,10 @@ fn neyith_declined_keeps_must_be_blocked_on_the_declared_creature() {
 #[test]
 fn neyith_paid_doubles_power_and_keeps_must_be_blocked() {
     let board = neyith(true);
-    let must_be_blocked = StaticMode::MustBeBlocked { by: None };
+    let must_be_blocked = StaticMode::MustBeBlocked {
+        by: None,
+        min_blockers: 1,
+    };
     assert_eq!(
         static_mode_recipients(&board.runner, &must_be_blocked),
         vec![board.c2]
@@ -749,7 +755,10 @@ fn choice_of_fortunes_accepted_seeks_twice_and_creates_the_emblem() {
 #[test]
 fn syn_j3_declined_keeps_the_declared_target_rider_and_the_life_gain() {
     let board = combat_board("SynJ3", SYN_J3, false);
-    let must_be_blocked = StaticMode::MustBeBlocked { by: None };
+    let must_be_blocked = StaticMode::MustBeBlocked {
+        by: None,
+        min_blockers: 1,
+    };
     assert_eq!(
         static_mode_recipients(&board.runner, &must_be_blocked),
         vec![board.c2]
@@ -763,7 +772,10 @@ fn syn_j3_declined_keeps_the_declared_target_rider_and_the_life_gain() {
 #[test]
 fn syn_j3_paid_resolves_every_instruction() {
     let board = combat_board("SynJ3", SYN_J3, true);
-    let must_be_blocked = StaticMode::MustBeBlocked { by: None };
+    let must_be_blocked = StaticMode::MustBeBlocked {
+        by: None,
+        min_blockers: 1,
+    };
     assert_eq!(
         static_mode_recipients(&board.runner, &must_be_blocked),
         vec![board.c2]

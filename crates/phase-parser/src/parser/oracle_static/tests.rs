@@ -5400,7 +5400,7 @@ fn static_must_be_blocked_quality_declines_an_unreadable_disjunct() {
     assert!(
         matches!(
             &def.mode,
-            StaticMode::MustBeBlocked { by: Some(TargetFilter::Typed(t)) }
+            StaticMode::MustBeBlocked { by: Some(TargetFilter::Typed(t)), .. }
                 if t.type_filters.contains(&TypeFilter::Subtype("Dalek".into()))
         ),
         "expected MustBeBlocked by a Dalek, got {:?}",
@@ -5414,7 +5414,7 @@ fn static_must_be_blocked_quality_declines_an_unreadable_disjunct() {
         let by: Vec<_> = parse_static_line_multi(line)
             .iter()
             .filter_map(|d| match &d.mode {
-                StaticMode::MustBeBlocked { by } => Some(by.clone()),
+                StaticMode::MustBeBlocked { by, .. } => Some(by.clone()),
                 _ => None,
             })
             .collect();
@@ -11928,7 +11928,13 @@ fn static_pump_and_must_be_blocked_if_able_emits_both_defs() {
     assert!(defs[0]
         .modifications
         .contains(&ContinuousModification::AddToughness { value: 3 }));
-    assert_eq!(defs[1].mode, StaticMode::MustBeBlocked { by: None });
+    assert_eq!(
+        defs[1].mode,
+        StaticMode::MustBeBlocked {
+            by: None,
+            min_blockers: 1
+        }
+    );
     assert_eq!(defs[1].affected, defs[0].affected);
 }
 
@@ -13132,7 +13138,13 @@ fn static_pump_must_be_blocked_and_goaded_emits_all_defs() {
     assert!(defs[0]
         .modifications
         .contains(&ContinuousModification::AddToughness { value: 3 }));
-    assert_eq!(defs[1].mode, StaticMode::MustBeBlocked { by: None });
+    assert_eq!(
+        defs[1].mode,
+        StaticMode::MustBeBlocked {
+            by: None,
+            min_blockers: 1
+        }
+    );
     assert_eq!(defs[2].mode, StaticMode::Goaded);
     assert_eq!(defs[1].affected, defs[0].affected);
     assert_eq!(defs[2].affected, defs[0].affected);
@@ -13204,7 +13216,13 @@ fn static_as_long_as_equipped_creature_is_attacking_grants_first_strike_to_host(
     // on the same attacking condition, affecting the equipped creature.
     let dalek = crate::parser::oracle_target::parse_type_phrase_folding("a dalek").0;
     assert_ne!(dalek, TargetFilter::Any, "Dalek subtype must be recognized");
-    assert_eq!(defs[1].mode, StaticMode::MustBeBlocked { by: Some(dalek) });
+    assert_eq!(
+        defs[1].mode,
+        StaticMode::MustBeBlocked {
+            by: Some(dalek),
+            min_blockers: 1
+        }
+    );
     assert_eq!(defs[1].affected, Some(equipped_creature_filter()));
     assert_eq!(defs[1].condition, Some(attacking_gate));
     // The lure is modeled, NOT an Unimplemented residual.
@@ -13417,7 +13435,13 @@ fn static_as_long_as_attacking_bare_must_be_blocked_models_requirement() {
         .contains(&ContinuousModification::AddKeyword {
             keyword: Keyword::FirstStrike,
         }));
-    assert_eq!(defs[1].mode, StaticMode::MustBeBlocked { by: None });
+    assert_eq!(
+        defs[1].mode,
+        StaticMode::MustBeBlocked {
+            by: None,
+            min_blockers: 1
+        }
+    );
     assert_eq!(defs[1].affected, Some(equipped_creature_filter()));
     // The requirement is also gated on the combat condition (CR 611.3a).
     assert_eq!(
@@ -13446,7 +13470,13 @@ fn static_as_long_as_attacking_pure_must_be_blocked_models_requirement() {
         "As long as equipped creature is attacking, it must be blocked if able.",
     );
     assert_eq!(defs.len(), 1, "pure requirement, got {defs:?}");
-    assert_eq!(defs[0].mode, StaticMode::MustBeBlocked { by: None });
+    assert_eq!(
+        defs[0].mode,
+        StaticMode::MustBeBlocked {
+            by: None,
+            min_blockers: 1
+        }
+    );
     assert_eq!(defs[0].affected, Some(equipped_creature_filter()));
     assert_eq!(
         defs[0].condition,
@@ -13517,7 +13547,10 @@ fn slayers_cleaver_lure_conjunct_models_typed_must_be_blocked() {
     );
     assert_eq!(
         defs[1].mode,
-        StaticMode::MustBeBlocked { by: Some(eldrazi) }
+        StaticMode::MustBeBlocked {
+            by: Some(eldrazi),
+            min_blockers: 1
+        }
     );
     assert_eq!(defs[1].condition, None);
     assert_eq!(defs[1].affected, Some(equipped_creature_filter()));
@@ -13541,7 +13574,10 @@ fn attached_subject_pure_filtered_lure_models_typed_must_be_blocked() {
     let eldrazi = crate::parser::oracle_target::parse_type_phrase_folding("an eldrazi").0;
     assert_eq!(
         defs[0].mode,
-        StaticMode::MustBeBlocked { by: Some(eldrazi) }
+        StaticMode::MustBeBlocked {
+            by: Some(eldrazi),
+            min_blockers: 1
+        }
     );
     assert_eq!(defs[0].affected, Some(equipped_creature_filter()));
     assert!(
@@ -13646,7 +13682,7 @@ fn unrecognized_lure_conjunct_surfaces_unimplemented_residual() {
     assert!(
         !defs
             .iter()
-            .any(|d| matches!(&d.mode, StaticMode::MustBeBlocked { by: Some(_) })),
+            .any(|d| matches!(&d.mode, StaticMode::MustBeBlocked { by: Some(_), .. })),
         "unrecognized quality must not be modeled as typed MustBeBlocked, got {defs:?}"
     );
 }
@@ -15814,7 +15850,13 @@ fn parse_compound_static_kaito_animation() {
 fn static_must_be_blocked_if_able() {
     // CR 509.1b: "must be blocked if able"
     let def = parse_static_line("Darksteel Myr must be blocked if able.").unwrap();
-    assert_eq!(def.mode, StaticMode::MustBeBlocked { by: None });
+    assert_eq!(
+        def.mode,
+        StaticMode::MustBeBlocked {
+            by: None,
+            min_blockers: 1
+        }
+    );
     assert_eq!(def.affected, Some(TargetFilter::SelfRef));
 }
 
@@ -15825,17 +15867,17 @@ fn static_must_be_blocked_if_able() {
 /// present but unrecognized.
 #[test]
 fn static_must_be_blocked_standalone_quality_classification() {
-    // Recognized quality → typed `MustBeBlocked { by: Some(filter) }`.
+    // Recognized quality → typed `MustBeBlocked { by: Some(filter), min_blockers: 1 }`.
     let recognized =
         parse_static_line("This creature must be blocked by an Eldrazi if able.").unwrap();
     assert!(matches!(
         recognized.mode,
-        StaticMode::MustBeBlocked { by: Some(_) }
+        StaticMode::MustBeBlocked { by: Some(_), .. }
     ));
     assert_eq!(recognized.affected, Some(TargetFilter::SelfRef));
 
     // Unrecognized quality → line left Unimplemented (`None`), NOT weakened to a
-    // bare `MustBeBlocked { by: None }` that would force a block by ANY creature.
+    // bare `MustBeBlocked { by: None, min_blockers: 1 }` that would force a block by ANY creature.
     assert!(parse_static_line("This creature must be blocked by a Splorf if able.").is_none());
 }
 
@@ -41426,7 +41468,13 @@ fn inverted_bare_self_must_be_blocked_ring_bearer() {
     let defs = parse_static_line_multi(text);
     assert_no_unrecognized(&defs);
     let def = sole_def(text);
-    assert_eq!(def.mode, StaticMode::MustBeBlocked { by: None });
+    assert_eq!(
+        def.mode,
+        StaticMode::MustBeBlocked {
+            by: None,
+            min_blockers: 1
+        }
+    );
     assert_eq!(def.condition, Some(StaticCondition::IsRingBearer));
     assert_eq!(def.affected, Some(TargetFilter::SelfRef));
 }
@@ -41441,7 +41489,13 @@ fn inverted_bare_self_must_be_blocked_source_is_equipped() {
     let defs = parse_static_line_multi(text);
     assert_no_unrecognized(&defs);
     let def = sole_def(text);
-    assert_eq!(def.mode, StaticMode::MustBeBlocked { by: None });
+    assert_eq!(
+        def.mode,
+        StaticMode::MustBeBlocked {
+            by: None,
+            min_blockers: 1
+        }
+    );
     assert_eq!(def.condition, Some(StaticCondition::SourceIsEquipped));
     assert_eq!(def.affected, Some(TargetFilter::SelfRef));
 }
@@ -41500,7 +41554,13 @@ fn inverted_bare_self_accepts_tilde_subject() {
     let defs = parse_static_line_multi(text);
     assert_no_unrecognized(&defs);
     let def = sole_def(text);
-    assert_eq!(def.mode, StaticMode::MustBeBlocked { by: None });
+    assert_eq!(
+        def.mode,
+        StaticMode::MustBeBlocked {
+            by: None,
+            min_blockers: 1
+        }
+    );
     assert_eq!(def.condition, Some(StaticCondition::IsRingBearer));
     assert_eq!(def.affected, Some(TargetFilter::SelfRef));
 }
@@ -48230,4 +48290,41 @@ fn your_commander_cost_reduction_counts_the_casting_commanders_casts() {
     assert_eq!(trigger.mode, TriggerMode::ChangesZone);
     assert_eq!(trigger.destination, Some(Zone::Command));
     assert_eq!(trigger.origin, None);
+}
+
+/// CR 509.1c: "must be blocked by N or more creatures if able" carries a
+/// blocker minimum, and a repeated-subject conjunction of two blocking
+/// requirements keeps both as separate statics on the same subject.
+#[test]
+fn must_be_blocked_requirement_reads_blocker_minimum_and_repeated_subject() {
+    let defs = parse_static_line_multi("~ must be blocked by three or more creatures if able.");
+    assert_eq!(defs.len(), 1, "got {defs:?}");
+    assert_eq!(
+        defs[0].mode,
+        StaticMode::MustBeBlocked {
+            by: None,
+            min_blockers: 3
+        }
+    );
+
+    let defs = parse_static_line_multi(
+        "~ must be blocked if able, and ~ must be blocked by two or more creatures if able.",
+    );
+    let modes: Vec<_> = defs.iter().map(|d| d.mode.clone()).collect();
+    assert_eq!(
+        modes,
+        vec![
+            StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1
+            },
+            StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 2
+            },
+        ]
+    );
+    assert!(defs
+        .iter()
+        .all(|d| d.affected == Some(TargetFilter::SelfRef)));
 }
