@@ -55982,6 +55982,67 @@ fn rewrite_that_type_mana_instead(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 101.4 + CR 701.21a: "If <condition>, you choose the permanents for each
+/// player instead" (Mythos of Snapdax) restates the preceding "each player
+/// chooses … then sacrifices the rest" with the ability's controller making
+/// every player's choice. The override body names no instruction of its own,
+/// so it becomes the parent's choose-and-sacrifice with the controller as the
+/// chooser for all players, and the existing "instead" swap selects it when
+/// the condition holds (CR 608.2c).
+pub(super) fn rewrite_controller_chooses_for_each_player_instead(def: &mut AbilityDefinition) {
+    let replacement = match (&*def.effect, def.sub_ability.as_deref()) {
+        (
+            parent @ Effect::ChooseAndSacrificeRest {
+                chooser_scope: crate::types::ability::CategoryChooserScope::EachPlayerSelf,
+                ..
+            },
+            Some(sub),
+        ) if matches!(
+            sub.condition,
+            Some(AbilityCondition::ConditionInstead { .. })
+        ) && sub
+            .effect
+            .unimplemented_description()
+            .is_some_and(is_controller_chooses_for_each_player) =>
+        {
+            let mut effect = parent.clone();
+            if let Effect::ChooseAndSacrificeRest { chooser_scope, .. } = &mut effect {
+                *chooser_scope = crate::types::ability::CategoryChooserScope::ControllerForAll;
+            }
+            Some(effect)
+        }
+        _ => None,
+    };
+    if let Some(effect) = replacement {
+        if let Some(sub) = def.sub_ability.as_mut() {
+            *sub.effect = effect;
+        }
+    }
+    if let Some(sub) = def.sub_ability.as_mut() {
+        rewrite_controller_chooses_for_each_player_instead(sub);
+    }
+    if let Some(else_branch) = def.else_ability.as_mut() {
+        rewrite_controller_chooses_for_each_player_instead(else_branch);
+    }
+}
+
+/// "choose the <selection> for each player" — the subject "you" is already
+/// stripped from the recorded fragment.
+fn is_controller_chooses_for_each_player(description: &str) -> bool {
+    let lower = description
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let matched = all_consuming((
+        tag::<_, _, OracleError<'_>>("choose the "),
+        nom::bytes::complete::take_till1(|c: char| c == ' '),
+        tag(" for each player"),
+    ))
+    .parse(lower.as_str())
+    .is_ok();
+    matched
+}
+
 fn wire_optional_cast_decline_fallback(def: &mut AbilityDefinition) {
     if def.optional
         && matches!(
