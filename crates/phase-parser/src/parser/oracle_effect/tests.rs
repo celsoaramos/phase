@@ -125563,3 +125563,37 @@ fn keyword_kind_conditional_pump_counts_listed_kinds() {
         "terms of different sizes"
     );
 }
+
+/// CR 601.2b + CR 601.2c + CR 122.1: a removal cost with an announced count
+/// ("Remove one or more +1/+1 counters") fixes "the number of counters removed
+/// this way" before targets are chosen, so the target restriction reads X.
+#[test]
+fn simic_manipulator_target_restriction_reads_the_announced_removal_count() {
+    let parsed = parse_oracle_text(
+        "{T}, Remove one or more +1/+1 counters from this creature: Gain control of target creature with power less than or equal to the number of +1/+1 counters removed this way.",
+        "Simic Manipulator",
+        &[],
+        &["Creature".into()],
+        &["Mutant".into(), "Wizard".into()],
+    );
+    let ability = &parsed.abilities[0];
+    let Effect::GainControl {
+        target: TargetFilter::Typed(typed),
+    } = ability.effect.as_ref()
+    else {
+        panic!("expected a targeted GainControl, got {:?}", ability.effect);
+    };
+    assert_eq!(
+        typed.properties,
+        vec![FilterProp::PtComparison {
+            stat: crate::types::ability::PtStat::Power,
+            scope: crate::types::ability::PtValueScope::Current,
+            comparator: Comparator::LE,
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::Variable {
+                    name: "X".to_string(),
+                },
+            },
+        }]
+    );
+}

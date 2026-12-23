@@ -57922,7 +57922,54 @@ fn apply_ability_root_transforms(def: &mut AbilityDefinition, transforms: &[Abil
             AbilityRootTransform::SetIllegalTargetsDisposition(disposition) => {
                 def.illegal_targets_disposition = *disposition;
             }
+            AbilityRootTransform::BindRemovedCountersToAnnouncedX => {
+                bind_removed_counters_to_announced_x(def);
+            }
         }
+    }
+}
+
+/// CR 601.2b + CR 601.2c + CR 122.1: the cost of this activated ability
+/// removes an announced number (X) of counters, so "the number of counters
+/// removed this way" in a target restriction is that X. The count of the
+/// payment itself only exists once costs are paid (CR 601.2h), after targets
+/// were chosen, so the restriction must read the announced value (Simic
+/// Manipulator: "Gain control of target creature with power less than or
+/// equal to the number of +1/+1 counters removed this way").
+fn bind_removed_counters_to_announced_x(def: &mut AbilityDefinition) {
+    fn rebind_filter(filter: &mut TargetFilter) {
+        match filter {
+            TargetFilter::Typed(typed) => {
+                for prop in &mut typed.properties {
+                    if let FilterProp::PtComparison { value, .. } | FilterProp::Cmc { value, .. } =
+                        prop
+                    {
+                        each_quantity_ref_mut(value, &mut |qty| {
+                            if matches!(
+                                qty,
+                                QuantityRef::PreviousEffectAmount {
+                                    channel: crate::types::ability::DamageChannel::Total,
+                                    aggregate: AggregateFunction::Sum,
+                                }
+                            ) {
+                                *qty = QuantityRef::Variable {
+                                    name: "X".to_string(),
+                                };
+                            }
+                        });
+                    }
+                }
+            }
+            TargetFilter::Not { filter } => rebind_filter(filter),
+            TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+                filters.iter_mut().for_each(rebind_filter);
+            }
+            _ => {}
+        }
+    }
+    each_target_filter_mut(&mut def.effect, &mut rebind_filter);
+    if let Some(sub) = def.sub_ability.as_deref_mut() {
+        bind_removed_counters_to_announced_x(sub);
     }
 }
 
