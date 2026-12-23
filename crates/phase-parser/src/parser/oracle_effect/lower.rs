@@ -6244,27 +6244,22 @@ fn rewrite_populated_anaphor_in_def(def: &mut AbilityDefinition, token_is_attach
 
 /// CR 111.3 + CR 702.6a: Intrinsic token statics (Equipment tokens with Equip,
 /// Urza's Saga Construct-style explicit permanent grants) belong on the token's
-/// own `static_abilities`. Transient resolution-time grants — keyword pumps and
-/// `GrantTrigger` installs such as Rite of the Raging Storm (#3297) — must
-/// remain sibling `GenericEffect`s targeting `LastCreated`.
+/// own `static_abilities`.
 /// CR 111.3 + CR 608.2c: the caller offers only a grant stamped
 /// `ContinuousEffectOnset::WithEntry` (a clause with an "is"/"has" conjunct,
 /// which defines the token). A grant classified `WhenFollowed` remains a
 /// separate instruction.
+/// CR 111.3: the abilities a "has" clause defines are the token's text, quoted
+/// triggered abilities included ("The token has enchant creature and
+/// "Whenever enchanted creature attacks, …"" — Scriv, the Obligator; "It has
+/// trample, haste, and "At the beginning of the end step, sacrifice this
+/// token."" — Rite of the Raging Storm). They are copiable values of the token,
+/// so they live on the token itself, where they also stand in for the catalog
+/// preset's mirror of the same abilities instead of adding to it.
 fn token_it_has_grant_should_fold_into_statics(
     token_effect: &Effect,
-    static_abilities: &[StaticDefinition],
     duration: &Option<Duration>,
 ) -> bool {
-    if static_abilities.iter().any(|static_def| {
-        static_def
-            .modifications
-            .iter()
-            .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))
-    }) {
-        return false;
-    }
-
     if matches!(duration, Some(Duration::Permanent)) {
         return true;
     }
@@ -6318,12 +6313,7 @@ pub(super) fn fold_token_it_has_grants_into_token_statics(def: &mut AbilityDefin
             TargetFilter::LastCreated | TargetFilter::ParentTarget | TargetFilter::SelfRef
         )
     });
-    if !token_scoped
-        || !token_it_has_grant_should_fold_into_statics(
-            def.effect.as_ref(),
-            static_abilities,
-            duration,
-        )
+    if !token_scoped || !token_it_has_grant_should_fold_into_statics(def.effect.as_ref(), duration)
     {
         def.sub_ability = Some(Box::new(grant));
         return;

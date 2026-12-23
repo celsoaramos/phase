@@ -10983,6 +10983,17 @@ fn parse_anaphoric_status_predicate(
             },
             tag("attacking a battle"),
         ),
+        // CR 506.3 + CR 508.1b: "attacking one of your opponents" (Scriv's
+        // Contract) — the creature's attack target is a player, and that
+        // player is an opponent of the ability's controller. A creature
+        // attacking a planeswalker or battle is not attacking a player.
+        value(
+            FilterProp::Attacking {
+                scope: AttackDefenderMatch::DirectPlayer,
+                defender: Some(ControllerRef::Opponent),
+            },
+            tag("attacking one of your opponents"),
+        ),
     ))
     .parse(rest)?;
     Ok((rest, (subject, negated, prop)))
@@ -22566,6 +22577,32 @@ mod tests {
                     properties: vec![FilterProp::Attacking {
                         scope: AttackDefenderMatch::Battle,
                         defender: None,
+                    }],
+                    ..Default::default()
+                })
+            ),
+            other => panic!("expected TargetMatchesFilter, got {other:?}"),
+        }
+    }
+
+    /// CR 506.3 + CR 508.1b: "it's attacking one of your opponents" (Scriv, the
+    /// Obligator's Contract) — the attack target is a player (`DirectPlayer`), and
+    /// that player is an opponent of the ability's controller. A creature attacking
+    /// a planeswalker or a battle, or attacking the controller, does not match.
+    #[test]
+    fn anaphoric_status_its_attacking_one_of_your_opponents() {
+        let cond = try_nom_condition_as_ability_condition(
+            "it's attacking one of your opponents",
+            &mut ParseContext::default(),
+        )
+        .expect("'it's attacking one of your opponents' should parse");
+        match cond {
+            AbilityCondition::TargetMatchesFilter { filter, .. } => assert_eq!(
+                filter,
+                TargetFilter::Typed(TypedFilter {
+                    properties: vec![FilterProp::Attacking {
+                        scope: AttackDefenderMatch::DirectPlayer,
+                        defender: Some(ControllerRef::Opponent),
                     }],
                     ..Default::default()
                 })

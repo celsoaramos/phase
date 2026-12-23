@@ -19951,3 +19951,131 @@ fn orator_of_ojutai_without_a_dragon_draws_nothing() {
     assert_eq!(orator_of_ojutai(false, false, false), 0);
     assert_eq!(orator_of_ojutai(true, false, false), 0);
 }
+
+const SCRIV_THE_OBLIGATOR: &str = "Flying, deathtouch\nWhenever Scriv enters or attacks, create a white Aura enchantment token named Contract attached to target creature an opponent controls. The token has enchant creature and \"Whenever enchanted creature attacks, it gets +2/+0 until end of turn if it's attacking one of your opponents. Otherwise, its controller loses 2 life.\"";
+
+/// Three players. Scriv (P0) enters and puts a Contract on P1's creature, which
+/// then attacks either P2 (one of the Contract controller's opponents) or P0.
+/// Returns (Contract tokens, attacker power after the trigger, P1 life).
+fn scriv_contract(attack_other_opponent: bool) -> (usize, i32, i32) {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let scriv = scenario
+        .add_creature_to_hand_from_oracle(P0, "Scriv, the Obligator", 1, 3, SCRIV_THE_OBLIGATOR)
+        .id();
+    let bear = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(scriv).resolve();
+    resolve_stack(&mut runner);
+    let contracts: Vec<ObjectId> = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| runner.state().objects[id].name == "Contract")
+        .collect();
+    {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    runner.advance_to_combat();
+    let defender = if attack_other_opponent {
+        PlayerId(2)
+    } else {
+        P0
+    };
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(defender))])
+        .expect("Bear attacks");
+    resolve_stack(&mut runner);
+    let power = runner.state().objects[&bear].power.unwrap_or_default();
+    (contracts.len(), power, life(&runner, P1))
+}
+
+/// CR 506.3 + CR 508.1b + CR 608.2c: attacking one of the Contract controller's
+/// opponents gives +2/+0 once, and nobody loses life.
+#[test]
+fn scriv_contract_pumps_a_creature_attacking_another_opponent() {
+    assert_eq!(scriv_contract(true), (1, 4, 20));
+}
+
+/// Control: attacking the Contract's controller is the "Otherwise" branch: the
+/// enchanted creature's controller loses 2 life, once, and the creature is not
+/// pumped.
+#[test]
+fn scriv_contract_drains_a_creature_attacking_its_controller() {
+    assert_eq!(scriv_contract(false), (1, 2, 18));
+}
+
+// ---------------------------------------------------------------------------
+// Dragonbroods' Relic — "Create a 4/4 Dragon creature token named Reliquary
+// Dragon that's all colors. It has flying, lifelink, and "When this token
+// enters, it deals 3 damage to any target."" The catalog also mirrors the
+// Reliquary Dragon's abilities, so the defining sentence must not add a second
+// enters trigger on top of it.
+// ---------------------------------------------------------------------------
+
+const DRAGONBROODS_RELIC: &str = "{T}, Tap an untapped creature you control: Add one mana of any color.\n{3}{W}{U}{B}{R}{G}, Sacrifice this artifact: Create a 4/4 Dragon creature token named Reliquary Dragon that's all colors. It has flying, lifelink, and \"When this token enters, it deals 3 damage to any target.\" Activate only as a sorcery.";
+
+/// CR 111.3: the "It has …" sentence is the Reliquary Dragon's text: it has
+/// flying and lifelink, and exactly one enters trigger, which resolves once.
+#[test]
+fn reliquary_dragon_has_its_defined_abilities_once() {
+    use engine::types::keywords::KeywordKind;
+    use engine::types::triggers::TriggerMode;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let relic = scenario
+        .add_artifact_from_oracle(P0, "Dragonbroods' Relic", DRAGONBROODS_RELIC)
+        .id();
+    let mut runner = scenario.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::White,
+            ManaType::Blue,
+            ManaType::Black,
+            ManaType::Red,
+            ManaType::Green,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    let index = runner.state().objects[&relic]
+        .abilities
+        .iter()
+        .position(|ability| ability.effect.is_token_creator())
+        .expect("the token-creating ability");
+    let _ = runner.activate(relic, index).target_player(P1).resolve();
+    resolve_stack(&mut runner);
+    // CR 120.3a + CR 702.15b: one enters trigger deals 3 to P1 once, and the
+    // Dragon's lifelink gains P0 3 once.
+    assert_eq!((life(&runner, P0), life(&runner, P1)), (23, 17));
+    let state = runner.state();
+    let dragons: Vec<ObjectId> = state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| state.objects[id].name == "Reliquary Dragon")
+        .collect();
+    assert_eq!(dragons.len(), 1, "one Reliquary Dragon");
+    let dragon = dragons[0];
+    let enters_triggers = state.objects[&dragon]
+        .trigger_definitions
+        .as_slice()
+        .iter()
+        .filter(|entry| entry.definition.mode == TriggerMode::ChangesZone)
+        .count();
+    assert_eq!(enters_triggers, 1, "one enters trigger");
+    for kind in [KeywordKind::Flying, KeywordKind::Lifelink] {
+        assert!(
+            engine::game::keywords::object_has_effective_keyword_kind(state, dragon, kind),
+            "{kind:?}"
+        );
+    }
+}
