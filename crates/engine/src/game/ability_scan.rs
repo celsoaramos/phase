@@ -3727,7 +3727,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_object_scope(scope));
             acc
         }
-        QuantityRef::KeywordMagnitude { scope, .. } => {
+        QuantityRef::KeywordMagnitude { scope, .. }
+        | QuantityRef::ObjectKeywordKindCount { scope, .. } => {
             let mut acc = Axes {
                 event: false,
                 sibling: SiblingReads::scoped(scope, CharacteristicKinds::ABILITIES, mode),

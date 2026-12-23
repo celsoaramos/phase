@@ -2015,6 +2015,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::KeywordMagnitude { keyword, scope } => {
             format!("total {keyword:?} value of {scope:?}")
         }
+        QuantityRef::ObjectKeywordKindCount { kinds, scope } => {
+            format!("how many of {kinds:?} {scope:?} has")
+        }
         QuantityRef::ObjectTypelineComponentCount { scope, .. } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 "typeline components on self".into()
@@ -13072,6 +13075,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::KeywordMagnitude { .. }
+        | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
@@ -13614,6 +13618,24 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::ChainRootTarget => ("ChainRootTargetKeywordMagnitude", Unhandled),
             ObjectScope::GrantingObject => ("GrantingObjectKeywordMagnitude", Unhandled),
             ObjectScope::SpecificObject { .. } => ("SpecificObjectKeywordMagnitude", Handled),
+        },
+        QuantityRef::ObjectKeywordKindCount { scope, .. } => match scope {
+            ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
+                ("SourceKeywordKindCount", Handled)
+            }
+            ObjectScope::Target => ("TargetKeywordKindCount", Handled),
+            ObjectScope::Recipient => ("RecipientKeywordKindCount", Handled),
+            ObjectScope::EventSource => ("EventSourceKeywordKindCount", Handled),
+            ObjectScope::EventTarget => ("EventTargetKeywordKindCount", Handled),
+            ObjectScope::CostPaidObject => ("CostPaidKeywordKindCount", Handled),
+            ObjectScope::OtherRevealedCard => ("OtherRevealedCardKeywordKindCount", Handled),
+            ObjectScope::OwnedLinkedExileCard => ("OwnedLinkedExileCardKeywordKindCount", Handled),
+            ObjectScope::AmassedArmy => ("AmassedArmyKeywordKindCount", Handled),
+            ObjectScope::BatchSource => ("BatchSourceKeywordKindCount", Handled),
+            ObjectScope::RingBearer => ("RingBearerKeywordKindCount", Handled),
+            ObjectScope::ChainRootTarget => ("ChainRootTargetKeywordKindCount", Unhandled),
+            ObjectScope::GrantingObject => ("GrantingObjectKeywordKindCount", Unhandled),
+            ObjectScope::SpecificObject { .. } => ("SpecificObjectKeywordKindCount", Handled),
         },
         QuantityRef::ManaSymbolsInManaCost { scope, .. } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {

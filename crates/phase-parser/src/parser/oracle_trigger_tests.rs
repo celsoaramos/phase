@@ -51538,28 +51538,28 @@ fn cleansing_beam_radiance_fanout_shares_it_stays_parent_target() {
     assert_eq!(full.abilities.len(), 1);
     let ability = &full.abilities[0];
     assert!(!has_unimplemented(ability));
-    let Effect::DealDamage {
-        amount,
+    let Effect::TargetOnly {
         target: TargetFilter::Typed(_),
-        ..
     } = ability.effect.as_ref()
     else {
-        panic!("expected a DealDamage primary, got {:?}", ability.effect);
+        panic!("expected a TargetOnly head, got {:?}", ability.effect);
     };
-    assert_eq!(*amount, QuantityExpr::Fixed { value: 2 });
     let sub = ability
         .sub_ability
         .as_ref()
         .expect("Radiance fan-out sub-ability");
     let Effect::DamageAll {
         amount: fan_amount,
-        target,
+        target: TargetFilter::Or { filters },
         ..
     } = sub.effect.as_ref()
     else {
         panic!("expected a DamageAll fan-out, got {:?}", sub.effect);
     };
     assert_eq!(*fan_amount, QuantityExpr::Fixed { value: 2 });
+    let [TargetFilter::ParentTarget, target] = filters.as_slice() else {
+        panic!("expected [ParentTarget, color-sharers], got {filters:?}");
+    };
     assert_eq!(
         shares_quality_reference(target),
         Some(TargetFilter::ParentTarget),

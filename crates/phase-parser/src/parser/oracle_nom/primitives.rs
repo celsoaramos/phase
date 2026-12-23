@@ -807,6 +807,30 @@ pub fn parse_keyword_name(input: &str) -> OracleResult<'_, &str> {
     )))
 }
 
+/// Parse a keyword ability name (lowercase Oracle text) into the `KeywordKind` it
+/// names, for "has <keyword>" checks that count kinds rather than instances.
+///
+/// CR 702.1d: an object "that has [keyword ability]" has an instance of it.
+/// CR 702.16a: bare "protection" names protection from any quality. CR 702.124n:
+/// bare "partner" names partner, partner—[text] and partner with [name], which is
+/// exactly `KeywordKind::Partner`. A name the keyword table does not know fails.
+pub fn parse_keyword_kind_name(input: &str) -> OracleResult<'_, KeywordKind> {
+    alt((
+        value(
+            KeywordKind::Partner,
+            terminated(tag("partner"), not(satisfy(|c: char| c.is_alphanumeric()))),
+        ),
+        map_res(parse_keyword_name, |name: &str| match name {
+            "protection" => Ok(KeywordKind::Protection),
+            _ => match name.parse::<crate::types::keywords::Keyword>() {
+                Ok(crate::types::keywords::Keyword::Unknown(_)) | Err(_) => Err(()),
+                Ok(keyword) => Ok(keyword.kind()),
+            },
+        }),
+    ))
+    .parse(input)
+}
+
 /// Parse an alt-cost keyword name (lowercase Oracle text) into its `KeywordKind`
 /// discriminant. Used by rider parsers that refer to a named alt-cost keyword
 /// (e.g., "using its blitz ability", "using their sneak abilities"). Extend the

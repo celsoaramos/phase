@@ -21134,6 +21134,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::KeywordMagnitude { .. }
+        | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
@@ -31530,17 +31531,6 @@ fn try_parse_radiance_color_fanout_damage_inner(
         return None;
     };
 
-    // Scope: only fixed-amount Radiance damage (Cleansing Beam = 2, Wojek
-    // Embermage = 1). Brightflame deals *X* and carries a following "You gain
-    // life equal to the damage dealt this way" rider whose amount would need to
-    // bind to the fan-out's `DamageAll` total, not a preceding `DealDamage` —
-    // real engine work deferred to its own PR. Declining an X-amount fan-out
-    // keeps Brightflame honestly unsupported (its lifegain sentence is not
-    // silently dropped) rather than lowering it wrong. CR 120.3.
-    if !matches!(amount, QuantityExpr::Fixed { .. }) {
-        return None;
-    }
-
     // The remainder must be exactly the color fan-out suffix.
     let rem_lower = remainder.trim().trim_end_matches('.').trim().to_lowercase();
     // CR 201.2: the same fan-out shape also names the target's NAME ("and
@@ -31598,9 +31588,16 @@ fn try_parse_radiance_color_fanout_damage_inner(
         reference: Box::new(TargetFilter::ParentTarget),
     });
 
+    // CR 608.2c: the target and the fan-out are dealt damage by ONE
+    // instruction, so they are one simultaneous `DamageAll` over "the target or
+    // another object that qualifies", after a head that only announces the target
+    // (CR 115.1). A later "the damage dealt this way" (Brightflame) then reads the
+    // whole instruction's total, not the fan-out's share alone.
     let fanout_effect = Effect::DamageAll {
         amount: amount.clone(),
-        target: TargetFilter::Typed(fanout),
+        target: TargetFilter::Or {
+            filters: vec![TargetFilter::ParentTarget, TargetFilter::Typed(fanout)],
+        },
         player_filter: None,
         damage_source: None,
     };
@@ -31612,7 +31609,9 @@ fn try_parse_radiance_color_fanout_damage_inner(
         optional_targeting: false,
         unlowered_guard: None,
         linked_exile_return: None,
-        effect: primary_effect.clone(),
+        effect: Effect::TargetOnly {
+            target: TargetFilter::Typed(target_typed.clone()),
+        },
         duration: None,
         sub_ability: Some(Box::new(AbilityDefinition::new(
             AbilityKind::Spell,
@@ -31694,6 +31693,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::NameStickerLetterCount { .. }
             | QuantityRef::ObjectTypelineComponentCount { .. }
             | QuantityRef::KeywordMagnitude { .. }
+            | QuantityRef::ObjectKeywordKindCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
@@ -36481,6 +36481,7 @@ fn amount_reads_the_antecedent(amount: &QuantityExpr) -> bool {
         }
         | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
+        | QuantityRef::ObjectKeywordKindCount { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         | QuantityRef::CountersOn { scope, .. } => scope,
         _ => return false,
@@ -36602,6 +36603,7 @@ fn rebind_object_scope_ref(
         }
         | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
+        | QuantityRef::ObjectKeywordKindCount { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         | QuantityRef::CountersOn { scope, .. } => scope,
         _ => return,
@@ -43123,6 +43125,7 @@ pub(super) fn rebind_target_subject_object_scope(expr: &mut QuantityExpr) {
                 }
                 | QuantityRef::ObjectTypelineComponentCount { scope, .. }
                 | QuantityRef::KeywordMagnitude { scope, .. }
+                | QuantityRef::ObjectKeywordKindCount { scope, .. }
                 | QuantityRef::ManaSymbolsInManaCost { scope, .. }
                 | QuantityRef::CountersOn { scope, .. } => scope,
                 _ => return,
@@ -43170,6 +43173,7 @@ fn rebind_anaphoric_ref(qty: &mut QuantityRef, target: ObjectScope) {
         }
         | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
+        | QuantityRef::ObjectKeywordKindCount { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         | QuantityRef::CountersOn { scope, .. } => scope,
         _ => return,
