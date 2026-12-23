@@ -5946,6 +5946,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
                                 },
                             ),
                             eligibility: None,
+                            constraint: None,
                         },
                     )
                     .sub_ability(AbilityDefinition::new(

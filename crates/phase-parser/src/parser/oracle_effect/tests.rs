@@ -1568,6 +1568,7 @@ fn target_only_publishes_a_target_set_binding() {
             max: None,
             cardinality: None,
             eligibility: None,
+            constraint: None,
         },
     );
     assert_eq!(
@@ -91758,6 +91759,7 @@ fn zenos_trigger_one_pump_lowers_to_the_choice_chain() {
         max,
         cardinality,
         eligibility,
+        constraint: None,
     } = def.effect.as_ref()
     else {
         panic!(
@@ -94614,6 +94616,7 @@ fn object_choice_appender_requires_a_choice_head_and_a_continuation() {
             max: Some(1),
             cardinality: None,
             eligibility: None,
+            constraint: None,
         },
     )
     .sub_ability(pump.clone());
@@ -94635,6 +94638,7 @@ fn object_choice_appender_requires_a_choice_head_and_a_continuation() {
             max: Some(1),
             cardinality: None,
             eligibility: None,
+            constraint: None,
         },
     );
     ensure_remember_card_after_object_choice(&mut head_without_continuation);
@@ -95569,6 +95573,7 @@ fn keeper_dispose_controller_branch_ast_unchanged() {
                 max: Some(expected_max),
                 cardinality: None,
                 eligibility: None,
+                constraint: None,
             },
             "{name}"
         );
@@ -124422,6 +124427,7 @@ fn keeper_dispose_random_pick_destroys_the_rest() {
             max: Some(1),
             cardinality: Some(ObjectSelectionCardinality::AtRandom { count: 1 }),
             eligibility: None,
+            constraint: None,
         }
     );
     let sub = chain.sub_ability.as_ref().expect("the disposal follows");

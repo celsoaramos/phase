@@ -29691,6 +29691,11 @@ pub enum Effect {
         /// `None` preserves legacy selection behavior and wire format.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         eligibility: Option<ObjectSelectionEligibility>,
+        /// CR 608.2d + CR 201.2b: a relation among the chosen objects
+        /// themselves ("with different powers"). `None` preserves legacy
+        /// selection behavior and wire format.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<ChooseFromZoneConstraint>,
     },
     /// CR 101.4 + CR 701.21a: Each player chooses one permanent per type category
     /// from among the permanents they control, then sacrifices the rest.

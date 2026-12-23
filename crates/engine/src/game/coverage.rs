@@ -4610,6 +4610,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             max,
             cardinality,
             eligibility,
+            constraint,
         } => {
             d.push(("chooser".into(), fmt_target(chooser)));
             d.push(("filter".into(), fmt_target(filter)));
@@ -4639,6 +4640,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                         |counter_type| format!("removable {} counter", counter_type.as_str()),
                     ),
                 ));
+            }
+            if constraint.is_some() {
+                d.push(("constraint".into(), format!("{constraint:?}")));
             }
         }
         Effect::ChooseCounterKind {
@@ -20543,6 +20547,7 @@ mod tests {
             max: None,
             cardinality,
             eligibility,
+            constraint: None,
         };
         let default = effect_details(&selection(None, None));
         assert!(

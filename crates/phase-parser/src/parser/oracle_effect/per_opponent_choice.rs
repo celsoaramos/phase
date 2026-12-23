@@ -987,6 +987,7 @@ pub(super) fn enforce_per_opponent_choice_tail(ir: &mut EffectChainIr) {
                 max: Some(1),
                 cardinality: Some(ObjectSelectionCardinality::AtRandom { count: 1 }),
                 eligibility: None,
+                constraint: None,
             });
             clause.parsed.sub_ability = Some(Box::new(AbilityDefinition::new(
                 AbilityKind::Spell,

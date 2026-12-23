@@ -9851,6 +9851,7 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
                 max,
                 cardinality: None,
                 eligibility: None,
+                constraint: None,
             }
         }
     }
@@ -21604,6 +21605,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                     count: selection_count,
                 }),
                 eligibility: Some(ObjectSelectionEligibility::RemovableCounter { counter_type }),
+                constraint: None,
             });
             clause.sub_ability = Some(Box::new(removal));
             clause
