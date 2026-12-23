@@ -8824,29 +8824,27 @@ fn radiance_color_fanout_lowers_to_damage_all_sub_ability() {
         "Cleansing Beam deals 2 damage to target creature and each other creature that shares a color with it.",
         &mut ParseContext::default(),
     );
-    // Primary: DealDamage to a single target creature.
-    let Effect::DealDamage {
-        amount,
+    // Primary: the head only announces the target creature (CR 115.1).
+    let Effect::TargetOnly {
         target: TargetFilter::Typed(primary_tf),
-        ..
     } = &clause.effect
     else {
-        panic!("expected DealDamage primary, got {:?}", clause.effect);
+        panic!("expected a TargetOnly head, got {:?}", clause.effect);
     };
-    assert_eq!(*amount, QuantityExpr::Fixed { value: 2 });
     assert!(primary_tf
         .type_filters
         .iter()
         .any(|t| matches!(t, TypeFilter::Creature)));
 
-    // Sub-ability: DamageAll over color-sharers excluding the target.
+    // Sub-ability: ONE DamageAll over the target or another color-sharer
+    // (CR 608.2c).
     let sub = clause
         .sub_ability
         .as_ref()
         .expect("Radiance fan-out must attach a DamageAll sub-ability");
     let Effect::DamageAll {
         amount: fan_amount,
-        target: TargetFilter::Typed(fan_tf),
+        target: TargetFilter::Or { filters },
         player_filter: None,
         damage_source: None,
     } = sub.effect.as_ref()
@@ -8855,6 +8853,9 @@ fn radiance_color_fanout_lowers_to_damage_all_sub_ability() {
             "expected DamageAll fan-out sub-effect, got {:?}",
             sub.effect
         );
+    };
+    let [TargetFilter::ParentTarget, TargetFilter::Typed(fan_tf)] = filters.as_slice() else {
+        panic!("expected [ParentTarget, color-sharers], got {filters:?}");
     };
     assert_eq!(*fan_amount, QuantityExpr::Fixed { value: 2 });
     assert!(
@@ -8900,27 +8901,29 @@ fn plain_damage_no_radiance_suffix_stays_single_deal_damage() {
     );
 }
 
-/// Issue #5244 (review) — the Radiance fan-out recognizer must DECLINE
-/// Brightflame ("deals X damage to target creature and each other creature that
-/// shares a color with it. You gain life equal to the damage dealt this way.").
-/// Its X amount and "damage dealt this way" lifegain rider need the rider bound
-/// to the fan-out's DamageAll total — deferred engine work. Declining keeps the
-/// lifegain sentence intact instead of silently lowering the card wrong, so the
-/// recognizer only fires for FIXED-amount Radiance damage.
+/// CR 107.3 + CR 608.2c: Brightflame's X-amount Radiance damage lowers to the
+/// same single fan-out instruction, its amount still X, so a following "the
+/// damage dealt this way" reads the whole instruction's total.
 #[test]
-fn radiance_fanout_declines_variable_x_amount() {
+fn radiance_fanout_accepts_variable_x_amount() {
     let clause = parse_effect_clause(
         "Brightflame deals X damage to target creature and each other creature that shares a color with it.",
         &mut ParseContext::default(),
     );
-    // The X-amount fan-out must NOT produce a DamageAll sub-ability here.
-    assert!(
-        !matches!(
-            clause.sub_ability.as_ref().map(|s| s.effect.as_ref()),
-            Some(Effect::DamageAll { .. })
-        ),
-        "X-amount Radiance damage must not lower to the color fan-out (deferred), got {:?}",
-        clause.sub_ability
+    assert!(matches!(clause.effect, Effect::TargetOnly { .. }));
+    let Some(Effect::DamageAll { amount, .. }) =
+        clause.sub_ability.as_ref().map(|s| s.effect.as_ref())
+    else {
+        panic!(
+            "X-amount Radiance damage lowers to the fan-out, got {:?}",
+            clause.sub_ability
+        );
+    };
+    assert_eq!(
+        *amount,
+        QuantityExpr::Ref {
+            qty: QuantityRef::Variable { name: "X".into() }
+        }
     );
 }
 

@@ -105,3 +105,65 @@ fn akroma_vision_of_ixidor_counts_each_listed_keyword_once() {
     assert!(runner.state().objects[&plain].has_keyword(&Keyword::Haste));
     assert_eq!(pt(&runner, plain), (2, 2), "haste gained after resolution");
 }
+
+// ---------------------------------------------------------------------------
+// Radiance damage with X and "the damage dealt this way"
+// (CR 608.2c + CR 107.3): Brightflame
+// ---------------------------------------------------------------------------
+
+const BRIGHTFLAME: &str = "Radiance — Brightflame deals X damage to target creature and each other creature that shares a color with it. You gain life equal to the damage dealt this way.";
+
+/// P0 casts Brightflame with X = 3 at `target`; returns the damage marked on
+/// each listed creature and P0's life gained.
+fn brightflame(target_color: Option<engine::types::mana::ManaColor>) -> (u32, u32, u32, i32) {
+    use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["P0 Top A", "P0 Top B"]);
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B"]);
+    let target = scenario.add_creature(P1, "Chosen One", 0, 9).id();
+    let red_other = scenario.add_creature(P1, "Red Other", 0, 9).id();
+    let blue_other = scenario.add_creature(P0, "Blue Other", 0, 9).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Brightflame", false, BRIGHTFLAME)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X],
+            generic: 0,
+        })
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Colorless, ObjectId(9_999), false, vec![]); 3],
+    );
+    let mut runner = scenario.build();
+    {
+        let state = runner.state_mut();
+        state.objects.get_mut(&target).unwrap().color = target_color.into_iter().collect();
+        state.objects.get_mut(&red_other).unwrap().color = vec![ManaColor::Red];
+        state.objects.get_mut(&blue_other).unwrap().color = vec![ManaColor::Blue];
+    }
+    let life_before = runner.state().players[0].life;
+    let outcome = runner.cast(spell).x(3).target_objects(&[target]).resolve();
+    let marks = (
+        outcome.damage_marked(target),
+        outcome.damage_marked(red_other),
+        outcome.damage_marked(blue_other),
+    );
+    let gained = runner.state().players[0].life - life_before;
+    (marks.0, marks.1, marks.2, gained)
+}
+
+/// A red target: it and the other red creature take 3 each, the blue one none,
+/// and the caster gains the whole 6 the instruction dealt.
+#[test]
+fn brightflame_gains_the_damage_dealt_to_the_target_and_the_fan_out() {
+    use engine::types::mana::ManaColor;
+    assert_eq!(brightflame(Some(ManaColor::Red)), (3, 3, 0, 6));
+}
+
+/// Control: a colorless target shares no color, so only it takes damage and
+/// the caster gains 3.
+#[test]
+fn brightflame_with_a_colorless_target_damages_only_the_target() {
+    assert_eq!(brightflame(None), (3, 0, 0, 3));
+}
