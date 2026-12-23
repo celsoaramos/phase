@@ -404,11 +404,11 @@ pub(super) fn prompt_resolution_battlefield_choice(
         // failure is preserved. A non-empty-but-under-filled pool likewise falls
         // through so partial selections keep their existing behavior.
         Err(_) => {
-            if eligible.is_empty()
-                && !crate::game::ability_utils::multi_target_needs_quantity_choice(
-                    state, ability, spec,
-                )
+            if crate::game::ability_utils::multi_target_needs_quantity_choice(state, ability, spec)
             {
+                return false;
+            }
+            if eligible.is_empty() {
                 events.push(GameEvent::EffectResolved {
                     kind: effect_kind,
                     source_id: ability.source_id,
@@ -416,7 +416,18 @@ pub(super) fn prompt_resolution_battlefield_choice(
                 });
                 return true;
             }
-            return false;
+            // CR 609.3: an exact count larger than the eligible pool ("taps an
+            // untapped artifact, creature, or land they control for each fade
+            // counter", Tangle Wire, with too few untapped permanents) does as
+            // much as possible — every eligible permanent.
+            if matches!(effect_kind, EffectKind::Tap | EffectKind::Untap) {
+                crate::game::ability_utils::MultiTargetBounds {
+                    min: eligible.len(),
+                    max: eligible.len(),
+                }
+            } else {
+                return false;
+            }
         }
     };
 
@@ -431,7 +442,7 @@ pub(super) fn prompt_resolution_battlefield_choice(
 
     state.waiting_for = WaitingFor::EffectZoneChoice {
         performed_by: None,
-        player: ability.controller,
+        player: instructed_chooser(state, ability, target),
         cards: eligible,
         count: bounds.max,
         min_count: bounds.min,
@@ -464,6 +475,40 @@ pub(super) fn prompt_resolution_battlefield_choice(
         privacy_zones: None,
     };
     true
+}
+
+/// CR 608.2d: the player who makes an untargeted tap/untap choice while the
+/// effect resolves is the player the instruction names — "that player taps an
+/// untapped … they control" (Tangle Wire) is chosen by the upkeep's player, not
+/// by the ability's controller. Phrases scoped to "you" keep the controller.
+fn instructed_chooser(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> crate::types::player::PlayerId {
+    use crate::types::ability::ControllerRef;
+    // A type union ("an artifact, creature, or land they control") names the
+    // same controller on every leg.
+    let controller = match target {
+        TargetFilter::Typed(typed) => typed.controller.clone(),
+        TargetFilter::Or { filters } => {
+            let mut legs = filters.iter().map(|leg| match leg {
+                TargetFilter::Typed(typed) => typed.controller.clone(),
+                _ => None,
+            });
+            let first = legs.next().flatten();
+            legs.all(|leg| leg == first).then_some(first).flatten()
+        }
+        _ => None,
+    };
+    match controller {
+        Some(ControllerRef::ScopedPlayer) => ability.scoped_player,
+        Some(ControllerRef::TriggeringPlayer) => {
+            crate::game::quantity::triggering_event_player(state)
+        }
+        _ => None,
+    }
+    .unwrap_or(ability.controller)
 }
 
 /// CR 608.2c: the permanents a mass "tap/untap all ..." instruction selects:

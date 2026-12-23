@@ -3575,6 +3575,7 @@ pub fn candidate_actions_broad_with_probe(
             eligible,
             min,
             max,
+            constraint,
             ..
         } => {
             let mut unique = Vec::with_capacity(eligible.len());
@@ -3599,6 +3600,22 @@ pub fn candidate_actions_broad_with_probe(
                 SELECTION_CANDIDATE_CAP,
             )
             .into_iter()
+            // CR 608.2d + CR 201.2b: offer only sets that meet the printed
+            // relation among the chosen objects ("with different powers").
+            .filter(|targets| {
+                let ids: Vec<ObjectId> = targets
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                crate::game::effects::choose_from_zone::selection_satisfies_constraint(
+                    state,
+                    &ids,
+                    constraint.as_ref(),
+                )
+            })
             .map(|targets| {
                 candidate(
                     GameAction::SelectTargets { targets },
@@ -8443,6 +8460,7 @@ mod tests {
             min: 0,
             max: Some(2),
             trigger_event: None,
+            constraint: None,
         };
 
         let actions = candidate_actions(&state);
@@ -8480,6 +8498,7 @@ mod tests {
             min: 2,
             max: Some(2),
             trigger_event: None,
+            constraint: None,
         };
         let required_actions = candidate_actions(&state);
         assert!(required_actions.iter().all(|candidate| matches!(

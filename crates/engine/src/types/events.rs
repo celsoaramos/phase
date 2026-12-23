@@ -1015,6 +1015,7 @@ impl EventObjectSnapshot {
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
             | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             // CR 903.3: needs the live deck-pool commander registry (owner-scoped),
             // not the subject snapshot. Parsed only inside mana-spend SPELL filters

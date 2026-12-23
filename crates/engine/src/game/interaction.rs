@@ -13206,6 +13206,7 @@ mod tests {
             min: 1,
             max: Some(4),
             trigger_event: None,
+            constraint: None,
         };
         let projection = target_sequence_projection(&waiting)
             .expect("projection must succeed")

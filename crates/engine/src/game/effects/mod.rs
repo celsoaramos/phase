@@ -33504,6 +33504,7 @@ fn resolve_chain_body(
                     min: 1,
                     max: Some(1),
                     trigger_event: state.current_trigger_event.clone(),
+                    constraint: None,
                 };
                 return Ok(ResolutionProgress::Waiting);
             }

@@ -25,28 +25,31 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let (chooser_filter, filter, min, max, cardinality, eligibility) = match &ability.effect {
-        Effect::ChooseObjectsIntoTrackedSet {
-            chooser,
-            filter,
-            min,
-            max,
-            cardinality,
-            eligibility,
-        } => (
-            chooser.clone(),
-            filter.clone(),
-            *min,
-            *max,
-            *cardinality,
-            eligibility.clone(),
-        ),
-        _ => {
-            return Err(EffectError::MissingParam(
-                "ChooseObjectsIntoTrackedSet".to_string(),
-            ))
-        }
-    };
+    let (chooser_filter, filter, min, max, cardinality, eligibility, constraint) =
+        match &ability.effect {
+            Effect::ChooseObjectsIntoTrackedSet {
+                chooser,
+                filter,
+                min,
+                max,
+                cardinality,
+                eligibility,
+                constraint,
+            } => (
+                chooser.clone(),
+                filter.clone(),
+                *min,
+                *max,
+                *cardinality,
+                eligibility.clone(),
+                constraint.clone(),
+            ),
+            _ => {
+                return Err(EffectError::MissingParam(
+                    "ChooseObjectsIntoTrackedSet".to_string(),
+                ))
+            }
+        };
 
     // CR 608.2c: Resolve the chooser to the affected player — the same
     // single-authority player-ref resolver used by `PayCost.payer`. For an
@@ -146,6 +149,7 @@ pub fn resolve(
         min,
         max,
         trigger_event: state.current_trigger_event.clone(),
+        constraint,
     };
 
     Ok(())
@@ -240,6 +244,7 @@ mod tests {
                 max: Some(2),
                 cardinality: Some(ObjectSelectionCardinality::Exactly { count: 2 }),
                 eligibility: None,
+                constraint: None,
             },
         );
         let host = {
@@ -299,6 +304,7 @@ mod tests {
             eligibility: Some(ObjectSelectionEligibility::RemovableCounter {
                 counter_type: Some(CounterType::Plus1Plus1),
             }),
+            constraint: None,
         };
         let ability = ResolvedAbility::new(effect, Vec::new(), host, P0);
 
@@ -343,6 +349,7 @@ mod tests {
                 eligibility: Some(ObjectSelectionEligibility::RemovableCounter {
                     counter_type: Some(CounterType::Plus1Plus1),
                 }),
+                constraint: None,
             },
             Vec::new(),
             host,
@@ -386,6 +393,7 @@ mod tests {
                 eligibility: Some(ObjectSelectionEligibility::RemovableCounter {
                     counter_type: Some(CounterType::Plus1Plus1),
                 }),
+                constraint: None,
             },
         )
         .sub_ability(removal);
