@@ -45079,3 +45079,59 @@ fn destroy_antecedent_target_subset_is_a_mass_destroy_over_parent_targets() {
         );
     }
 }
+
+/// CR 608.2c + CR 120.3: "For each of them" over a mixed target list
+/// (creatures, planeswalkers and/or players) repeats the whole two-step body —
+/// the exile and the damage to "that permanent or player" — per target; the
+/// play grant of the next sentence stays a separate instruction.
+#[test]
+fn soulfire_eruption_repeats_exile_and_damage_per_chosen_target() {
+    let se = parse(
+        "Choose any number of target creatures, planeswalkers, and/or players. For each of them, exile the top card of your library, then Soulfire Eruption deals damage equal to that card's mana value to that permanent or player. You may play the exiled cards until the end of your next turn.",
+        "Soulfire Eruption",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let defs = reveal_chain_defs(&se.abilities[0]);
+    assert!(
+        !defs
+            .iter()
+            .any(|d| matches!(&*d.effect, Effect::Unimplemented { .. })),
+        "{defs:?}"
+    );
+    let exile = defs
+        .iter()
+        .find(|d| matches!(&*d.effect, Effect::ExileTop { .. }))
+        .expect("the per-target exile");
+    assert!(
+        matches!(
+            exile.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget
+                }
+            })
+        ),
+        "{exile:?}"
+    );
+    let damage = exile
+        .sub_ability
+        .as_deref()
+        .expect("the damage rides the exile");
+    assert!(
+        matches!(
+            &*damage.effect,
+            Effect::DealDamage {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{damage:?}"
+    );
+    assert!(
+        defs.iter()
+            .any(|d| matches!(&*d.effect, Effect::CastFromZone { .. })),
+        "{defs:?}"
+    );
+}

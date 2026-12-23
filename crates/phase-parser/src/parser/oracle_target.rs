@@ -1488,6 +1488,23 @@ fn parse_target_with_referent<'a>(
     // this event-source default (recorded residual, follow-up).
     if let Ok((rest_subject, _)) = tag::<_, _, OracleError<'_>>("that ").parse(lower.as_str()) {
         let original_rest = &text[lower.len() - rest_subject.len()..];
+        // CR 115.1 + CR 608.2c: "that permanent or player" names the one
+        // earlier target that was either, exactly like "the permanent or
+        // player" below (Erratic Explosion, Soulfire Eruption) — not a fresh
+        // "or player" choice. A possessive or "… controls" tail is another
+        // reference and keeps the general reading.
+        if let Ok((after, _)) = terminated(
+            tag::<_, _, OracleError<'_>>("permanent or player"),
+            not(alt((tag("'"), tag(" control")))),
+        )
+        .parse(rest_subject)
+        {
+            return (
+                TargetFilter::ParentTarget,
+                &text[lower.len() - after.len()..],
+                syntax,
+            );
+        }
         if let Ok((after, _)) = parse_word_bounded(rest_subject, "spell") {
             if after.is_empty() || after.starts_with([',', ';']) {
                 let orig_after = original_rest.get("spell".len()..).unwrap_or(original_rest);

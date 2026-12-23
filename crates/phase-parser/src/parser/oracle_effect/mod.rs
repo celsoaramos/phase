@@ -1993,7 +1993,11 @@ fn strip_for_each_chosen_target_copy_prefix(
 /// - CR 701.20a: "its controller reveals cards … until …, puts that card onto
 ///   <zone>[, then shuffles the rest into their library]" (Divergent
 ///   Transformations) — that target's controller reveals from, and shuffles,
-///   their own library.
+///   their own library;
+/// - CR 120.3: "exile the top card of your library, then ~ deals damage equal
+///   to that card's mana value to that permanent or player" (Soulfire
+///   Eruption) — one exile and one damage event for each target, which may be
+///   a player.
 ///
 /// Other bodies keep their prior parse.
 #[inline(never)]
@@ -2001,7 +2005,7 @@ fn strip_for_each_chosen_target_prefix(
     text: &str,
     clauses: &[ClauseIr],
     ctx: &ParseContext,
-) -> Option<String> {
+) -> Option<(String, Option<ParsedEffectClause>)> {
     let (anaphor, body) = lower::strip_for_each_population_prefix(text)?;
     let head = clauses.last()?;
     if !matches!(head.disposition, ClauseDisposition::Emit { .. })
@@ -2009,19 +2013,20 @@ fn strip_for_each_chosen_target_prefix(
     {
         return None;
     }
-    let Some(TargetFilter::Typed(typed)) = head.parsed.effect.target_filter() else {
-        return None;
-    };
-    let restated = match &anaphor {
-        nom_quantity::PopulationAnaphor::Pronoun => true,
-        nom_quantity::PopulationAnaphor::Restated(TypeFilter::Subtype(subtype)) => {
-            typed.get_subtype() == Some(subtype.as_str())
-        }
+    let restated = match (head.parsed.effect.target_filter()?, &anaphor) {
+        (_, nom_quantity::PopulationAnaphor::Pronoun) => true,
+        (
+            TargetFilter::Typed(typed),
+            nom_quantity::PopulationAnaphor::Restated(TypeFilter::Subtype(subtype)),
+        ) => typed.get_subtype() == Some(subtype.as_str()),
         // non-dispatch: membership in the typed filter's Vec<TypeFilter>
-        nom_quantity::PopulationAnaphor::Restated(type_filter) => {
+        (TargetFilter::Typed(typed), nom_quantity::PopulationAnaphor::Restated(type_filter)) => {
             typed.type_filters.contains(type_filter)
         }
-        nom_quantity::PopulationAnaphor::Tokens => false,
+        // CR 115.1: a mixed target list ("target creatures, planeswalkers,
+        // and/or players") is restated only by the bare pronoun.
+        (_, nom_quantity::PopulationAnaphor::Restated(_))
+        | (_, nom_quantity::PopulationAnaphor::Tokens) => false,
     };
     if !restated {
         return None;
@@ -2041,16 +2046,46 @@ fn strip_for_each_chosen_target_prefix(
                 }
             )
     });
-    let claimed = tail_is_members_shuffle
-        && match &*parsed.effect {
-            Effect::ChooseOneOf { chooser, .. } => {
-                *chooser == PlayerFilter::ParentObjectTargetController
-            }
-            Effect::Token { owner, .. } => *owner == TargetFilter::ParentTargetController,
-            Effect::RevealUntil { player, .. } => *player == TargetFilter::ParentTargetController,
-            _ => false,
-        };
-    claimed.then_some(body)
+    // CR 608.2c: a body of several steps ("exile …, then ~ deals damage …")
+    // is one repeated instruction; the clause parser reads one step, so the
+    // chain parsed here is handed back whole.
+    let mut whole_chain = None;
+    let claimed = match &*parsed.effect {
+        Effect::ChooseOneOf { chooser, .. } => {
+            tail_is_members_shuffle && *chooser == PlayerFilter::ParentObjectTargetController
+        }
+        Effect::Token { owner, .. } => {
+            tail_is_members_shuffle && *owner == TargetFilter::ParentTargetController
+        }
+        Effect::RevealUntil { player, .. } => {
+            tail_is_members_shuffle && *player == TargetFilter::ParentTargetController
+        }
+        // CR 120.3 + CR 608.2c: the caster exiles from their own library, then
+        // that one target is dealt damage measured by the exiled card.
+        Effect::ExileTop {
+            player: TargetFilter::Controller,
+            ..
+        } => parsed.sub_ability.as_deref().is_some_and(|sub| {
+            sub.sub_ability.is_none()
+                && matches!(
+                    &*sub.effect,
+                    Effect::DealDamage {
+                        target: TargetFilter::ParentTarget,
+                        damage_source: None,
+                        excess: None,
+                        ..
+                    }
+                )
+                && {
+                    let mut clause = parsed_clause((*parsed.effect).clone());
+                    clause.sub_ability = Some(Box::new(sub.clone()));
+                    whole_chain = Some(clause);
+                    true
+                }
+        }),
+        _ => false,
+    };
+    claimed.then_some((body, whole_chain))
 }
 
 /// Classify one emitted clause for [`admitted_population_producer`].
@@ -63386,6 +63421,8 @@ fn parse_effect_chain_ir_body(
         // target permanent, put another counter of that kind on it or remove one
         // from it" — Dramatist's Puppet, Quarry Hauler), whose target and choice
         // would likewise be dropped by the generic strip.
+        // CR 608.2c: a per-chosen-target body of several steps, parsed whole.
+        let mut chosen_target_body_chain: Option<ParsedEffectClause> = None;
         let (
             repeat_for,
             text,
@@ -63415,9 +63452,10 @@ fn parse_effect_chain_ir_body(
             strip_for_each_chosen_target_copy_prefix(&text, builder.clauses(), ctx)
         {
             (None, body, None, None, None)
-        } else if let Some(body) =
+        } else if let Some((body, whole_chain)) =
             strip_for_each_chosen_target_prefix(&text, builder.clauses(), ctx)
         {
+            chosen_target_body_chain = whole_chain;
             // CR 608.2c + CR 115.1: one repetition per chosen target — the
             // repeat driver binds each target in turn as `ParentTarget`.
             (
@@ -65304,6 +65342,8 @@ fn parse_effect_chain_ir_body(
                     repeat_for,
                 )
             }
+        } else if let Some(chain) = chosen_target_body_chain {
+            (chain, repeat_for)
         } else if let Some(retained_type_clause) = retained_type_clause {
             let duration_binding = retained_type_duration_binding(builder.clauses());
             (retained_type_clause.lower(duration_binding), repeat_for)

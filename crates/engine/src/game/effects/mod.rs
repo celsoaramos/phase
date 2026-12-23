@@ -23158,6 +23158,62 @@ fn rebind_member_driven_parent_target(ability: &mut ResolvedAbility, member: Obj
     }
 }
 
+/// CR 115.1 + CR 608.2c: the members of a "for each of them" loop over chosen
+/// targets that include a player — each distinct target occurrence the
+/// repeated instruction inherited, in declaration order. Applies only to an
+/// `ObjectCount { ParentTarget }` repeat whose repeated instruction reads that
+/// one target in its own body ([`body_iterates_over_parent_target`]); a
+/// target list of objects alone keeps the object member loop. CR 608.2b
+/// already dropped the targets that were illegal as the spell began to
+/// resolve.
+fn target_occurrence_iteration_members(
+    ability: &ResolvedAbility,
+    effective: &ResolvedAbility,
+) -> Option<Vec<TargetRef>> {
+    if !matches!(
+        ability.repeat_for,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::ParentTarget,
+            },
+        })
+    ) || !effective
+        .targets
+        .iter()
+        .any(|target| matches!(target, TargetRef::Player(_)))
+        || !body_iterates_over_parent_target(effective)
+    {
+        return None;
+    }
+    let mut members: Vec<TargetRef> = Vec::new();
+    for target in &effective.targets {
+        if !members.contains(target) {
+            members.push(target.clone());
+        }
+    }
+    Some(members)
+}
+
+/// CR 608.2c: whether the repeated chain reads the iterated target — in its
+/// own effect or in a later step ("exile the top card of your library, then ~
+/// deals damage … to that permanent or player"). The member-driven loop
+/// resolves that whole chain once per member.
+fn body_iterates_over_parent_target(ability: &ResolvedAbility) -> bool {
+    ability_iterates_over_parent_target(ability)
+        || std::iter::successors(ability.sub_ability.as_deref(), |sub| {
+            sub.sub_ability.as_deref()
+        })
+        .any(|sub| effect_iterates_over_parent_target(&sub.effect))
+}
+
+/// CR 608.2c: bind one target occurrence as the only target of this
+/// repetition, keeping its announcement pin.
+fn bind_iteration_target_occurrence(ability: &mut ResolvedAbility, member: &TargetRef) {
+    if let Some(position) = ability.targets.iter().position(|target| target == member) {
+        ability.project_target_occurrences(&[position]);
+    }
+}
+
 /// CR 608.2c + CR 608.2d: a per-object player choice — a choice of a player
 /// repeated once per member of a published population whose repeated
 /// process is the choice alone (its sub, if any, is the following
@@ -33763,7 +33819,16 @@ fn resolve_chain_body(
             // replacements into each member's own count.
             let mut per_member_copy_counts = false;
             let mut spell_copy_base_counts = None;
+            // CR 115.1 + CR 608.2c: "for each of them" over chosen targets
+            // that include a player (Soulfire Eruption's "target creatures,
+            // planeswalkers, and/or players") repeats once per target
+            // occurrence, binding that one target — object or player.
+            let target_occurrence_members = target_occurrence_iteration_members(ability, effective);
+            if target_occurrence_members.is_some() {
+                member_driven = true;
+            }
             let iter_tracked_members: Vec<ObjectId> = match &ability.repeat_for {
+                _ if target_occurrence_members.is_some() => Vec::new(),
                 // CR 707.10 + CR 608.2b + CR 608.2c: iterate the parent slot's legal
                 // targets (Display of Power) or the chain's tracked spells
                 // still on the stack (Finale of Promise). Count and bindings
@@ -33971,7 +34036,9 @@ fn resolve_chain_body(
             // so that ability.chosen_x (the paid X value) is passed through. The
             // plain resolve_quantity path passes chosen_x=None, causing X to always
             // resolve to 0 and the loop to never execute (Torment of Hailfire bug).
-            let base_iterations = if member_driven {
+            let base_iterations = if let Some(members) = &target_occurrence_members {
+                members.len()
+            } else if member_driven {
                 iter_tracked_members.len()
             } else if kind_driven {
                 // CR 122.1: count and per-iteration kind binding come from one
@@ -34151,42 +34218,51 @@ fn resolve_chain_body(
                 // consumers and is deferred — see `effect_parent_ref_slots`.
                 let mut iter_ability;
                 let member = iter_tracked_members.get(iteration).copied();
+                let target_member = target_occurrence_members
+                    .as_ref()
+                    .and_then(|members| members.get(iteration));
                 let is_replacement_added_copy =
                     replacement_added_copy_start.is_some_and(|start| iteration >= start);
-                let iter_effective: &ResolvedAbility =
-                    if member.is_some() || is_replacement_added_copy || kind_driven {
-                        iter_ability = effective.clone();
-                        // A per-object choice names no parent target: its
-                        // member keys the answer, not a target.
-                        if let Some(member) = member.filter(|_| !per_object) {
-                            bind_iteration_member(&mut iter_ability, member);
-                        }
-                        // CR 122.1 + CR 608.2c: rebind this iteration's dynamic
-                        // ChooseOneOf branch to the current counter kind.
-                        if kind_driven {
-                            rebind_iterated_counter_kind(
-                                &mut iter_ability,
-                                iterated_counter_kinds[iteration].clone(),
-                            );
-                        }
-                        // CR 608.2c + CR 608.2d: per-iteration optional actions
-                        // (Bribe Taker per counter kind; Doubling Chant per
-                        // creature search) route through `resolve_ability_chain`
-                        // so each iteration fires its own `OptionalEffectChoice`.
-                        // Clear `repeat_for` on the clone so the inner chain does
-                        // not re-enter this outer loop.
-                        if kind_driven || member_driven {
-                            iter_ability.repeat_for = None;
-                        }
-                        if let (true, Effect::CopySpell { retarget, .. }) =
-                            (is_replacement_added_copy, &mut iter_ability.effect)
-                        {
-                            *retarget = CopyRetargetPermission::MayChooseNewTargets;
-                        }
-                        &iter_ability
-                    } else {
-                        effective
-                    };
+                let iter_effective: &ResolvedAbility = if member.is_some()
+                    || target_member.is_some()
+                    || is_replacement_added_copy
+                    || kind_driven
+                {
+                    iter_ability = effective.clone();
+                    // A per-object choice names no parent target: its
+                    // member keys the answer, not a target.
+                    if let Some(member) = member.filter(|_| !per_object) {
+                        bind_iteration_member(&mut iter_ability, member);
+                    }
+                    if let Some(member) = target_member {
+                        bind_iteration_target_occurrence(&mut iter_ability, member);
+                    }
+                    // CR 122.1 + CR 608.2c: rebind this iteration's dynamic
+                    // ChooseOneOf branch to the current counter kind.
+                    if kind_driven {
+                        rebind_iterated_counter_kind(
+                            &mut iter_ability,
+                            iterated_counter_kinds[iteration].clone(),
+                        );
+                    }
+                    // CR 608.2c + CR 608.2d: per-iteration optional actions
+                    // (Bribe Taker per counter kind; Doubling Chant per
+                    // creature search) route through `resolve_ability_chain`
+                    // so each iteration fires its own `OptionalEffectChoice`.
+                    // Clear `repeat_for` on the clone so the inner chain does
+                    // not re-enter this outer loop.
+                    if kind_driven || member_driven {
+                        iter_ability.repeat_for = None;
+                    }
+                    if let (true, Effect::CopySpell { retarget, .. }) =
+                        (is_replacement_added_copy, &mut iter_ability.effect)
+                    {
+                        *retarget = CopyRetargetPermission::MayChooseNewTargets;
+                    }
+                    &iter_ability
+                } else {
+                    effective
+                };
                 let stack_depth_before_iteration = state.resolution_stack.capture_child_boundary();
                 // CR 608.2d: A kind-driven or member-driven iteration whose action
                 // is optional fires its per-iteration "you may" gate through the
@@ -36940,6 +37016,16 @@ fn resolve_chain_body(
             && !state.last_zone_changed_ids.is_empty()
             && matches!(ability.effect, Effect::ExileTop { .. })
             && !effect_uses_implicit_tracked_set_targets(&sub.effect)
+            // CR 120.1a: an exiled card can't be dealt damage, so a damage
+            // step's "that permanent or player" keeps the chain's target
+            // (Soulfire Eruption) rather than naming the exiled card.
+            && !matches!(
+                sub.effect,
+                Effect::DealDamage {
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+            )
         {
             // CR 309.4c + CR 607.1: Forward exiled card IDs to sub-ability
             // (linked ability pair — second refers to cards exiled by the first).

@@ -19297,3 +19297,80 @@ fn bounding_felidar_count_follows_the_set_and_needs_saddle() {
     assert_eq!(bounding_felidar(true, 3), (3, 3, 0));
     assert_eq!(bounding_felidar(false, 2), (0, 0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Soulfire Eruption — "Choose any number of target creatures, planeswalkers,
+// and/or players. For each of them, exile the top card of your library, then
+// Soulfire Eruption deals damage equal to that card's mana value to that
+// permanent or player. You may play the exiled cards until the end of your next
+// turn."
+// ---------------------------------------------------------------------------
+
+const SOULFIRE_ERUPTION: &str = "Choose any number of target creatures, planeswalkers, and/or players. For each of them, exile the top card of your library, then Soulfire Eruption deals damage equal to that card's mana value to that permanent or player. You may play the exiled cards until the end of your next turn.";
+
+/// P0 conjura Soulfire Eruption (custo zerado) mirando `targets` entre
+/// (criatura 2/6 de P1, P1). O grimório de P0 tem no topo uma carta de valor de
+/// mana 3 e, abaixo, uma de valor 2. Devolve (dano na criatura, vida perdida por
+/// P1, zonas das duas cartas do topo, quais delas P0 pode jogar do exílio).
+fn soulfire_eruption(targets: &[usize]) -> (u32, i32, [Zone; 2], [bool; 2]) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let second = s
+        .add_creature_to_library_top(P0, "Dois", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let first = s
+        .add_creature_to_library_top(P0, "Tres", 3, 3)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let giant = s.add_creature(P1, "Gigante", 2, 6).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Soulfire Eruption", false, SOULFIRE_ERUPTION)
+        .with_mana_cost(free())
+        .id();
+    let candidates = [TargetRef::Object(giant), TargetRef::Player(P1)];
+    let mut runner = s.build();
+    let life_before = runner.state().players[P1.0 as usize].life;
+    let chosen: Vec<TargetRef> = targets.iter().map(|&i| candidates[i].clone()).collect();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::SelectTargets { targets: chosen })
+            .expect("escolhe os alvos");
+    }
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (
+        st.objects[&giant].damage_marked,
+        life_before - st.players[P1.0 as usize].life,
+        [st.objects[&first].zone, st.objects[&second].zone],
+        [first, second].map(|id| !st.objects[&id].casting_permissions.is_empty()),
+    )
+}
+
+/// CR 608.2c + CR 120.3: uma criatura e um jogador — cada um recebe dano igual
+/// ao valor de mana da carta exilada na sua vez (3 na criatura, 2 no jogador).
+#[test]
+fn soulfire_eruption_exiles_once_per_target_including_a_player() {
+    let (creature, player, zones, playable) = soulfire_eruption(&[0, 1]);
+    assert_eq!((creature, player), (3, 2));
+    assert_eq!(zones, [Zone::Exile, Zone::Exile]);
+    assert_eq!(playable, [true, true], "as duas exiladas podem ser jogadas");
+}
+
+/// Controle: só o jogador — uma carta exilada, 3 de dano, a outra fica no
+/// grimório.
+#[test]
+fn soulfire_eruption_one_target_exiles_one_card() {
+    let (creature, player, zones, playable) = soulfire_eruption(&[1]);
+    assert_eq!((creature, player), (0, 3));
+    assert_eq!(zones, [Zone::Exile, Zone::Library]);
+    assert_eq!(playable, [true, false]);
+}
