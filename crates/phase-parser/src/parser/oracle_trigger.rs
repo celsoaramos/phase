@@ -1965,6 +1965,28 @@ fn effect_body_introduces_defending_player(effect_lower: &str) -> bool {
 
 /// CR 508.3d + CR 608.2c: a third-person actor in an attack-with head
 /// supplies the player antecedent for the effect body.
+/// CR 601.2 + CR 603.2: a spell-cast head whose actor is a player other than
+/// "you" ("Whenever a player casts …", "Whenever an opponent casts …"). The
+/// runtime event player is the caster (`extract_player_from_event`'s
+/// `SpellCast` arm).
+fn condition_introduces_casting_player(cond_lower: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(cond_lower, |input| {
+        value(
+            (),
+            (
+                alt((
+                    tag::<_, _, OracleError<'_>>("a player"),
+                    tag("another player"),
+                    tag("an opponent"),
+                )),
+                tag(" casts "),
+            ),
+        )
+        .parse(input)
+    })
+    .is_some()
+}
+
 fn condition_introduces_attacking_player(cond_lower: &str) -> bool {
     nom_primitives::scan_at_word_boundaries(cond_lower, |input| {
         value(
@@ -2711,6 +2733,11 @@ pub(crate) fn parse_trigger_line_with_index_ir(
     // until then.
     if parse_completed_scry_bottom_condition(&cond_lower).is_some() {
         effect_ctx.quantity_ref = Some(QuantityRef::TriggeringScryBottomCount);
+    }
+    // CR 603.2 + CR 608.2c: the event's actor player ("a player casts …"),
+    // which anchors "another target player" without rebinding "that player".
+    if condition_introduces_casting_player(&cond_lower) {
+        effect_ctx.trigger_event_player = Some(ControllerRef::TriggeringPlayer);
     }
     // Keep the condition-established context intact for nested parser payloads.
     // The body parser mutates its working context while it walks clauses, whereas

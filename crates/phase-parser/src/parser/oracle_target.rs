@@ -1144,6 +1144,44 @@ fn parse_target_player_other_than(
     ))
 }
 
+/// CR 115.1 + CR 603.2: "another target player" inside a trigger whose event
+/// names a player ("Whenever a player casts …, choose another target player",
+/// The Lord of Pain) and with no earlier player target in the chain: the slot
+/// names every player except the event's player. With an earlier player
+/// target ("target player … another target player") or outside such a
+/// trigger, "another" is relative to something else and this arm declines.
+#[inline(never)]
+fn parse_another_target_player_than_event_player<'a>(
+    text: &'a str,
+    ctx: &ParseContext,
+) -> Option<(TargetFilter, &'a str)> {
+    let event_player_named = ctx.trigger_event_player == Some(ControllerRef::TriggeringPlayer)
+        || ctx.relative_player_scope == Some(ControllerRef::TriggeringPlayer);
+    if !ctx.in_trigger || ctx.chain_prior_targeted_player || !event_player_named {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    let ((), rest) = nom_on_lower(text, &lower, |i| {
+        value(
+            (),
+            terminated(
+                tag("another target player"),
+                peek(alt((eof, tag(" "), tag(","), tag(".")))),
+            ),
+        )
+        .parse(i)
+    })?;
+    Some((
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::TriggeringPlayer),
+                relation: PlayerRelation::All,
+            }),
+        },
+        rest,
+    ))
+}
+
 fn parse_target_with_referent<'a>(
     text: &'a str,
     ctx: &mut ParseContext,
@@ -1636,6 +1674,12 @@ fn parse_target_with_referent<'a>(
             syntax = TargetSyntax::TargetKeyword;
             return (TargetFilter::Any, &text[lower.len() - rest.len()..], syntax);
         }
+    }
+
+    // CR 115.1 + CR 603.2: "another target player" in a trigger whose event
+    // names a player and with no earlier player target in the chain.
+    if let Some((filter, rest)) = parse_another_target_player_than_event_player(text, ctx) {
+        return (filter, rest, TargetSyntax::TargetKeyword);
     }
 
     // "target" group — longest-match-first within

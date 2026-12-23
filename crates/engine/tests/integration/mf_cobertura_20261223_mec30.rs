@@ -5,12 +5,17 @@
 //!   all cards from their graveyard." O custo do "unless" exila o cemitério
 //!   inteiro de quem paga, e pode ser pago com o cemitério vazio
 //!   (CR 118.12a, CR 406.2).
+//! - **The Lord of Pain**: "Whenever a player casts their first spell each
+//!   turn, choose another target player" mira qualquer jogador exceto quem
+//!   conjurou, e "the chosen player" é esse alvo (CR 115.1, CR 603.2,
+//!   CR 608.2c).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::ManaCost;
+use engine::types::keywords::Keyword;
+use engine::types::mana::{ManaCost, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -155,16 +160,98 @@ fn grip_of_amnesia_counters_when_the_controller_declines() {
     assert_eq!(hand_size(&b.runner, 1), p1_hand + 1);
 }
 
+const THE_LORD_OF_PAIN: &str = "Menace\nYour opponents can't gain life.\nWhenever a player casts their first spell each turn, choose another target player. The Lord of Pain deals damage equal to that spell's mana value to the chosen player.";
+
+/// Responde às perguntas do motor (alvo do gatilho) até a pilha esvaziar.
+fn settle(runner: &mut GameRunner) {
+    for _ in 0..24 {
+        let waiting = &runner.state().waiting_for;
+        if matches!(waiting, WaitingFor::Priority { .. }) {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("passa");
+            continue;
+        }
+        let Some(action) = engine::ai_support::legal_actions(runner.state())
+            .into_iter()
+            .next()
+        else {
+            break;
+        };
+        runner.act(action).expect("responde");
+    }
+}
+
+/// P0 controla The Lord of Pain; `caster` conjura uma criatura de valor de
+/// mana 3 com lampejo (paga com mana no pool), sua primeira mágica no turno.
+fn lord_of_pain_after_cast_by(caster: engine::types::player::PlayerId) -> GameRunner {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1] {
+        s.with_library_top(p, &["Island"; 5]);
+    }
+    s.add_creature_from_oracle(P0, "The Lord of Pain", 5, 5, THE_LORD_OF_PAIN);
+    let spell = s
+        .add_creature_to_hand(caster, "Ogro", 3, 3)
+        .with_mana_cost(ManaCost::generic(3))
+        // Lampejo: P1 também conjura no turno de P0.
+        .with_keyword(Keyword::Flash)
+        .id();
+    s.with_mana_pool(
+        caster,
+        (0..3)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = s.build();
+    if caster == P1 {
+        engine::game::engine::apply_as_current_for_simulation(
+            runner.state_mut(),
+            GameAction::PassPriority,
+        )
+        .expect("P0 passa");
+    }
+    runner.cast(spell).commit();
+    settle(&mut runner);
+    runner
+}
+
+/// P1 conjura: o único outro jogador é P0, que recebe 3 de dano.
+#[test]
+fn lord_of_pain_hits_a_player_other_than_the_caster() {
+    let runner = lord_of_pain_after_cast_by(P1);
+    assert_eq!(runner.state().players[0].life, 17);
+    assert_eq!(runner.state().players[1].life, 20);
+}
+
+/// Controle: P0 conjura, e o dano vai para P1, nunca para quem conjurou.
+#[test]
+fn lord_of_pain_never_hits_the_caster() {
+    let runner = lord_of_pain_after_cast_by(P0);
+    assert_eq!(runner.state().players[0].life, 20);
+    assert_eq!(runner.state().players[1].life, 17);
+}
+
 /// As cartas do bloco saem sem lacuna de cobertura.
 #[test]
 fn mec30_cards_have_no_coverage_gaps() {
-    for (name, keywords, types, subtypes, oracle) in [(
-        "Grip of Amnesia",
-        &[][..],
-        &["Instant"][..],
-        &[][..],
-        GRIP_OF_AMNESIA,
-    )] {
+    for (name, keywords, types, subtypes, oracle) in [
+        (
+            "Grip of Amnesia",
+            &[][..],
+            &["Instant"][..],
+            &[][..],
+            GRIP_OF_AMNESIA,
+        ),
+        (
+            "The Lord of Pain",
+            &["Menace"][..],
+            &["Legendary", "Creature"][..],
+            &["Human", "Assassin"][..],
+            THE_LORD_OF_PAIN,
+        ),
+    ] {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
         assert!(gaps.is_empty(), "{name}: {gaps:?}");
     }
