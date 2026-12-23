@@ -1231,6 +1231,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         // the candidate's fingerprint.
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
+        | FilterProp::CardDirectlyAbove { .. }
         | FilterProp::Other { .. } => false,
     }
 }

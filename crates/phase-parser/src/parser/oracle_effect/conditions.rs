@@ -8125,6 +8125,16 @@ pub(super) fn parse_condition_text(text: &str) -> Option<AbilityCondition> {
         return Some(condition);
     }
 
+    // CR 109.4 + CR 608.2c: "its controller has <hand size | life>" reads the
+    // controller of the ability's first object target.
+    if let Some(condition) = nom_parse_lower(&text.to_lowercase(), |input| {
+        all_consuming(nom_condition::parse_target_controller_has_condition).parse(input)
+    })
+    .and_then(|sc| static_condition_to_ability_condition(&sc, &mut ParseContext::default()))
+    {
+        return Some(condition);
+    }
+
     if let Some(condition) = parse_you_control_urza_land_types_condition_text(text) {
         return Some(condition);
     }
@@ -15746,6 +15756,32 @@ mod tests {
         );
         assert_eq!(text, "Counter target spell");
         assert!(matches!(cond, Some(AbilityCondition::QuantityCheck { .. })));
+    }
+
+    /// CR 109.4 + CR 402.1: "its controller has more than N cards in hand"
+    /// reads the hand of the first object target's controller, strictly
+    /// greater than N; "N or more" keeps its GE reading.
+    #[test]
+    fn target_controller_hand_size_condition_reads_parent_object_target() {
+        let hand = |comparator, value| AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::HandSize {
+                    player: PlayerScope::ParentObjectTarget {
+                        possession: crate::types::ability::PossessionAxis::Controller,
+                    },
+                },
+            },
+            comparator,
+            rhs: QuantityExpr::Fixed { value },
+        };
+        assert_eq!(
+            parse_condition_text("its controller has more than four cards in hand"),
+            Some(hand(Comparator::GT, 4))
+        );
+        assert_eq!(
+            parse_condition_text("its controller has five or more cards in hand"),
+            Some(hand(Comparator::GE, 5))
+        );
     }
 
     /// CR 122.1f + CR 109.4 + CR 608.2c: Corrupted Resolve — "counter target
