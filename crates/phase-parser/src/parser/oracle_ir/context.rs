@@ -944,6 +944,12 @@ pub struct ParseContext {
     pub relative_player_scope: Option<ControllerRef>,
     /// Trigger-established scope for “that opponent” controller phrases.
     pub relative_opponent_scope: Option<RelativeOpponent>,
+    /// CR 603.2 + CR 608.2c: the player the trigger EVENT names as its actor
+    /// ("Whenever a player casts …" names the caster). Unlike
+    /// `relative_player_scope` it does not rebind "that player"/"they"
+    /// anaphors; it only anchors "another target player" (The Lord of Pain), so
+    /// that exclusion reads the event player at resolution.
+    pub trigger_event_player: Option<ControllerRef>,
     /// CR 608.2c + CR 109.4: Transient per-chunk `player_scope` lifted from a
     /// subject the clause cannot carry. Two writers:
     /// - `lower_subject_predicate_ast`, for a subject-predicate whose EFFECT
@@ -1734,6 +1740,9 @@ impl ParseContext {
     pub fn clone_for_independent_body(&self) -> Self {
         Self {
             trigger_zone_change: TriggerZoneChangeProvenance::none(),
+            // CR 603.2: an independent body's event is not the enclosing
+            // condition's, so it does not inherit that event's actor.
+            trigger_event_player: None,
             // CR 614.1a: an independent body is a NEW event, never the body of
             // the enclosing "instead" override, so it inherits no parent
             // recipient to fall back on.

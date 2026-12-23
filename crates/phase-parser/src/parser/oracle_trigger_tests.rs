@@ -53804,3 +53804,42 @@ fn one_of_them_after_an_earlier_instruction_keeps_its_set_binding() {
     let text = format!("{:?}", def.execute);
     assert!(!text.contains("TriggerBatchMember"), "{text}");
 }
+
+/// CR 115.1 + CR 603.2 + CR 608.2c: in a trigger whose event names a player,
+/// "choose another target player" excludes the event's player, and "the
+/// chosen player" is that announced target (The Lord of Pain).
+#[test]
+fn another_target_player_excludes_the_trigger_event_player() {
+    let trigger = parse_trigger_line(
+        "Whenever a player casts their first spell each turn, choose another target player. The Lord of Pain deals damage equal to that spell's mana value to the chosen player.",
+        "The Lord of Pain",
+    );
+    let Effect::TargetOnly { target } = &*trigger.execute.as_ref().expect("execute").effect else {
+        panic!("expected a target selection, got {:?}", trigger.execute);
+    };
+    assert_eq!(
+        *target,
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::TriggeringPlayer),
+                relation: PlayerRelation::All,
+            }),
+        }
+    );
+    let damage = trigger
+        .execute
+        .as_ref()
+        .and_then(|e| e.sub_ability.as_ref())
+        .expect("damage clause");
+    assert!(
+        matches!(
+            &*damage.effect,
+            Effect::DealDamage {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "the chosen player is the announced target, got {:?}",
+        damage.effect
+    );
+}
