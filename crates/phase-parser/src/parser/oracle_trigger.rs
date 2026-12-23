@@ -1965,6 +1965,28 @@ fn effect_body_introduces_defending_player(effect_lower: &str) -> bool {
 
 /// CR 508.3d + CR 608.2c: a third-person actor in an attack-with head
 /// supplies the player antecedent for the effect body.
+/// CR 601.2 + CR 603.2: a spell-cast head whose actor is a player other than
+/// "you" ("Whenever a player casts …", "Whenever an opponent casts …"). The
+/// runtime event player is the caster (`extract_player_from_event`'s
+/// `SpellCast` arm).
+fn condition_introduces_casting_player(cond_lower: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(cond_lower, |input| {
+        value(
+            (),
+            (
+                alt((
+                    tag::<_, _, OracleError<'_>>("a player"),
+                    tag("another player"),
+                    tag("an opponent"),
+                )),
+                tag(" casts "),
+            ),
+        )
+        .parse(input)
+    })
+    .is_some()
+}
+
 fn condition_introduces_attacking_player(cond_lower: &str) -> bool {
     nom_primitives::scan_at_word_boundaries(cond_lower, |input| {
         value(
@@ -2711,6 +2733,11 @@ pub(crate) fn parse_trigger_line_with_index_ir(
     // until then.
     if parse_completed_scry_bottom_condition(&cond_lower).is_some() {
         effect_ctx.quantity_ref = Some(QuantityRef::TriggeringScryBottomCount);
+    }
+    // CR 603.2 + CR 608.2c: the event's actor player ("a player casts …"),
+    // which anchors "another target player" without rebinding "that player".
+    if condition_introduces_casting_player(&cond_lower) {
+        effect_ctx.trigger_event_player = Some(ControllerRef::TriggeringPlayer);
     }
     // Keep the condition-established context intact for nested parser payloads.
     // The body parser mutates its working context while it walks clauses, whereas
@@ -8520,6 +8547,12 @@ fn parse_unless_they_branch_by_verb(input: &str) -> Option<(AbilityCost, &str)> 
         let (cost, after) = parse_unless_they_discard_cost(rest)?;
         return Some((cost, after));
     }
+    // CR 118.12a + CR 406.2: "exile(s) all cards from their graveyard"
+    if let Ok((rest, _)) =
+        alt((tag::<_, _, OracleError<'_>>("exiles "), tag("exile "))).parse(input)
+    {
+        return parse_unless_they_exile_graveyard_cost(rest);
+    }
     // CR 118.12a + CR 107.4: "pay(s) {mana}" / "{B} or {3}" disjunction
     if let Ok((rest, _)) = alt((tag::<_, _, OracleError<'_>>("pays "), tag("pay "))).parse(input) {
         let boundary = unless_branch_boundary(rest);
@@ -8592,6 +8625,52 @@ fn parse_unless_they_discard_cost(input: &str) -> Option<(AbilityCost, &str)> {
     parse_unless_discard_cost_phrase(branch_text).map(|cost| (cost, after))
 }
 
+/// CR 118.12a + CR 406.2: Parse the tail of "they exile all cards from their
+/// graveyard" preserving the unconsumed remainder. The cost moves every card
+/// the payer owns in their graveyard to exile, so it asks for no choice and is
+/// payable even with an empty graveyard (zero cards are exiled). Inside the
+/// cost, `ControllerRef::You` names the payer: the payment authority resolves
+/// the embedded effect with the payer as its controller.
+#[inline(never)]
+fn parse_unless_they_exile_graveyard_cost(input: &str) -> Option<(AbilityCost, &str)> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("all cards from "),
+        alt((tag("their "), tag("your "))),
+        tag("graveyard"),
+    )
+        .parse(input)
+        .ok()?;
+    let target = TargetFilter::Typed(
+        TypedFilter::new(TypeFilter::Card)
+            .controller(ControllerRef::You)
+            .properties(vec![FilterProp::InZone {
+                zone: Zone::Graveyard,
+            }]),
+    );
+    let effect = Effect::ChangeZoneAll {
+        actor: crate::types::ability::LibraryInstructionActor::Controller,
+        origin: Some(Zone::Graveyard),
+        destination: Zone::Exile,
+        target,
+        enters_under: None,
+        enter_tapped: Default::default(),
+        enters_attacking: false,
+        enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
+        face_down_profile: None,
+        library_position: None,
+        library_shuffle: Default::default(),
+        random_order: false,
+        host_restriction: None,
+    };
+    Some((
+        AbilityCost::EffectCost {
+            effect: Box::new(effect),
+        },
+        rest,
+    ))
+}
+
 /// CR 119.4 + CR 118.12: Parse the tail of "they pay N life" preserving
 /// the unconsumed remainder.
 fn parse_unless_they_pay_life(input: &str) -> Option<(AbilityCost, &str)> {
@@ -8637,6 +8716,8 @@ fn unless_branch_boundary(input: &str) -> usize {
             value((), tag("sacrifice ")),
             value((), tag("discards ")),
             value((), tag("discard ")),
+            value((), tag("exiles ")),
+            value((), tag("exile ")),
             value((), tag("pays ")),
             value((), tag("pay ")),
         ))

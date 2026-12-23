@@ -14410,11 +14410,19 @@ fn try_parse_damage_with_remainder_body<'a>(
 
     // CR 607.2d: Resolve source-linked persisted "the chosen player" before
     // generic target parsing, where that phrase has different meanings.
+    // CR 608.2c + CR 115.1: after an earlier player target in the same chain
+    // ("choose another target player. ~ deals … to the chosen player", The
+    // Lord of Pain) the phrase names that announced target instead.
     if parse_source_chosen_player_damage_target(after_to) {
+        let target = if ctx.chain_prior_targeted_player {
+            TargetFilter::ParentTarget
+        } else {
+            TargetFilter::SourceChosenPlayer
+        };
         return Some((
             Effect::DealDamage {
                 amount: amount.clone(),
-                target: TargetFilter::SourceChosenPlayer,
+                target,
                 damage_source: None,
                 excess: None,
             },
