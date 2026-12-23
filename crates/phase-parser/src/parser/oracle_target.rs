@@ -1245,6 +1245,28 @@ fn parse_target_with_referent<'a>(
                 return parse_target_with_referent(original_rest, ctx, referent);
             }
         }
+        // CR 608.2d (override): "a random <card phrase> from <zone>" ("exile a
+        // random creature card from that player's library", Fear of Ridicule)
+        // is the prenominal form of "<card phrase> at random from <zone>": the
+        // game, not the controller, picks one of the matching cards. The
+        // "random target" form stays with the targeted arm above.
+        if let Ok((after_random, _)) = (
+            tag::<_, _, OracleError<'_>>("random "),
+            not(tag::<_, _, OracleError<'_>>("target")),
+        )
+            .parse(after_article)
+        {
+            let original_rest = &text[lower.len() - after_random.len()..];
+            let mut random_ctx = ctx.clone();
+            random_ctx.target_selection_mode = TargetSelectionMode::Random;
+            let (filter, rest, random_syntax) =
+                parse_target_with_referent(original_rest, &mut random_ctx, referent);
+            if is_non_battlefield_zone_card_filter(&filter) {
+                *ctx = random_ctx;
+                let filter = use_owner_for_random_non_battlefield_zone(filter);
+                return (filter, rest, random_syntax);
+            }
+        }
     }
 
     // CR 115.1 + CR 701.9b: "random target X" — the game (not the controller) selects
@@ -2736,6 +2758,14 @@ fn parse_target_with_referent<'a>(
         });
         (TargetFilter::Any, text, syntax)
     }
+}
+
+/// CR 400.1: a card filter scoped to a zone other than the battlefield — the
+/// zones a prenominal "a random <card>" pick reads from.
+fn is_non_battlefield_zone_card_filter(filter: &TargetFilter) -> bool {
+    matches!(filter, TargetFilter::Typed(typed) if typed.properties.iter().any(|prop| {
+        matches!(prop, FilterProp::InZone { zone } if *zone != Zone::Battlefield)
+    }))
 }
 
 fn use_owner_for_random_non_battlefield_zone(filter: TargetFilter) -> TargetFilter {
@@ -7419,6 +7449,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
+        | FilterProp::CardDirectlyAbove { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -14745,17 +14776,30 @@ pub(crate) fn scan_zone_phrase_span(
 /// iterating or the targeted player; with no antecedent the zone stays
 /// unowned, as before. Fork (MagicFinder): the attacked player of an attack
 /// trigger binds too (CR 508.5a — Elder Brain's "exile all cards from that
-/// player's hand", covered by a game test).
+/// player's hand", covered by a game test), and so does the event player of a
+/// damage trigger (CR 120.3 + CR 603.2: "deals combat damage to a player, …
+/// from that player's graveyard").
 fn that_players_zone_owner(text: &str, ctx: &ParseContext) -> Option<FilterProp> {
-    let scope = ctx.relative_player_scope.clone().filter(|scope| {
-        matches!(
-            scope,
-            ControllerRef::ScopedPlayer
-                | ControllerRef::TargetPlayer
-                | ControllerRef::TargetOpponent
-                | ControllerRef::DefendingPlayer { .. }
-        )
-    })?;
+    // CR 603.2c + CR 120.3: a batched "one or more … deal combat damage to a
+    // player" head names the damaged player as the event player; it outranks
+    // the generic target-player reading of the same damage phrase.
+    let batched_damaged_player = ctx.relative_opponent_scope.map(|scope| match scope {
+        crate::parser::oracle_ir::context::RelativeOpponent::TriggeringPlayer => {
+            ControllerRef::TriggeringPlayer
+        }
+    });
+    let scope = batched_damaged_player
+        .or_else(|| ctx.relative_player_scope.clone())
+        .filter(|scope| {
+            matches!(
+                scope,
+                ControllerRef::ScopedPlayer
+                    | ControllerRef::TargetPlayer
+                    | ControllerRef::TargetOpponent
+                    | ControllerRef::DefendingPlayer { .. }
+                    | ControllerRef::TriggeringPlayer
+            )
+        })?;
     (
         opt(alt((tag::<_, _, OracleError<'_>>("cards "), tag("card ")))),
         alt((tag("in "), tag("from "))),
@@ -29703,6 +29747,68 @@ mod tests {
                 zone: Zone::Graveyard,
             }
         ));
+    }
+
+    /// CR 608.2d: "a random <card phrase> from <zone>" is the game's pick among
+    /// the matching cards, the prenominal twin of "<card phrase> at random".
+    #[test]
+    fn parse_target_prenominal_random_card_from_zone() {
+        let mut ctx = ParseContext::default();
+        let (f, rest) = parse_target_with_ctx(
+            "a random creature card from target player's library",
+            &mut ctx,
+        );
+        assert_eq!(rest, "");
+        assert_eq!(ctx.target_selection_mode, TargetSelectionMode::Random);
+        let tf = typed_leg(&f).expect("typed filter");
+        assert_eq!(tf.type_filters, vec![TypeFilter::Creature]);
+        assert!(has_prop(
+            tf,
+            FilterProp::InZone {
+                zone: Zone::Library
+            }
+        ));
+        assert!(has_prop(
+            tf,
+            FilterProp::Owned {
+                controller: ControllerRef::TargetPlayer,
+            }
+        ));
+        // "random target" keeps the targeted arm and the battlefield reading.
+        let mut ctx = ParseContext::default();
+        let (f, _) = parse_target_with_ctx("a random target creature", &mut ctx);
+        assert_eq!(ctx.target_selection_mode, TargetSelectionMode::Random);
+        let tf = typed_leg(&f).expect("typed filter");
+        assert!(!tf
+            .properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::InZone { .. })));
+    }
+
+    /// CR 603.2c + CR 120.3: after a damage-to-player head, "that player's
+    /// graveyard" is the damaged player's, for the single and batched heads.
+    #[test]
+    fn parse_target_that_players_zone_after_damage_head() {
+        use crate::parser::oracle_ir::context::RelativeOpponent;
+        let owned = |ctx: &mut ParseContext| {
+            let (f, _) = parse_target_with_ctx("target card from that player's graveyard", ctx);
+            typed_leg(&f).expect("typed filter").properties.clone()
+        };
+        let mut single = ParseContext {
+            relative_player_scope: Some(ControllerRef::TriggeringPlayer),
+            ..Default::default()
+        };
+        assert!(owned(&mut single).contains(&FilterProp::Owned {
+            controller: ControllerRef::TriggeringPlayer,
+        }));
+        let mut batched = ParseContext {
+            relative_player_scope: Some(ControllerRef::TargetPlayer),
+            relative_opponent_scope: Some(RelativeOpponent::TriggeringPlayer),
+            ..Default::default()
+        };
+        assert!(owned(&mut batched).contains(&FilterProp::Owned {
+            controller: ControllerRef::TriggeringPlayer,
+        }));
     }
 
     #[test]

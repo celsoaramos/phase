@@ -14970,6 +14970,46 @@ fn parse_exile_count_prefix<'a>(text: &'a str, lower: &str) -> Option<(QuantityE
     })
 }
 
+/// CR 107.1 + CR 402.3 + CR 608.2c + CR 609.3: "exile cards from <a hand or
+/// graveyard> equal to <quantity>" — a hand-or-graveyard exile whose exact
+/// count trails the zone phrase. The quantity goes through the shared "equal
+/// to" count chain, so a comparison-bound "the difference" stays a placeholder
+/// the enclosing condition rebinds. As with the counted arm, a hand pick is
+/// made by that hand's owner and an effect that can't take the full count takes
+/// what exists.
+fn parse_exile_cards_equal_to_count(
+    rest_text: &str,
+    rest_lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ZoneCounterImperativeAst> {
+    peek(tag::<_, _, OracleError<'_>>("cards from "))
+        .parse(rest_lower)
+        .ok()?;
+    let (target, remainder) = parse_target_with_ctx(rest_text, ctx);
+    let is_card_filter = matches!(
+        &target,
+        TargetFilter::Typed(filter) if filter.type_filters == vec![TypeFilter::Card]
+    );
+    if !is_card_filter {
+        return None;
+    }
+    let origin @ (Zone::Hand | Zone::Graveyard) = target.extract_in_zone()? else {
+        return None;
+    };
+    let remainder_lower = remainder.to_lowercase();
+    let ((), quantity_text) = nom_on_lower(remainder, &remainder_lower, |i| {
+        value((), (space0, tag("equal to "))).parse(i)
+    })?;
+    let count = crate::parser::oracle_util::parse_equal_to_count(quantity_text, ctx)?;
+    Some(ZoneCounterImperativeAst::Exile {
+        origin: Some(origin),
+        target,
+        all: false,
+        enter_with_counters: vec![],
+        multi_target: Some(MultiTargetSpec::exact(count)),
+    })
+}
+
 // A per-player fanout ("for each opponent, choose … that opponent controls")
 // binds "that opponent" to each iterated opponent at resolution
 // (ability_utils::scope_unbound_filter_controller), so this remainder is
@@ -15924,6 +15964,13 @@ pub(super) fn parse_exile_ast(
                 });
             }
         }
+    }
+
+    // CR 107.1 + CR 402.3 + CR 608.2c: the count may follow the zone phrase —
+    // "exile cards from their hand equal to the difference" (Isildur's Fateful
+    // Strike). Same exact-count exile as the counted arm above.
+    if let Some(exile) = parse_exile_cards_equal_to_count(rest_text, rest_lower, ctx) {
+        return Some(exile);
     }
 
     // CR 608.2k: thread `ctx` through so bare "it"/"them" anaphors in trigger
