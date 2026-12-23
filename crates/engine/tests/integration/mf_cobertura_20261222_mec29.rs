@@ -5,6 +5,9 @@
 //!   wasn't cast from your hand enters with two additional +1/+1 counters on
 //!   it" lê a origem de conjuração da criatura que entra (CR 601.2a, CR 400.3,
 //!   CR 614.12).
+//! - **Wheel of Sun and Moon**: um card que iria para o cemitério do jogador
+//!   encantado é revelado e posto no fundo do grimório dele (CR 303.4m,
+//!   CR 701.20a, CR 614.1a).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -155,7 +158,56 @@ fn venser_gives_nothing_to_a_creature_cast_from_hand() {
     assert_eq!(plus_counters(&b.runner, b.from_hand), 0);
 }
 
-/// A carta do bloco sai sem lacuna de cobertura.
+const WHEEL_OF_SUN_AND_MOON: &str = "Enchant player\nIf a card would be put into enchanted player's graveyard from anywhere, instead that card is revealed and put on the bottom of that player's library.";
+
+/// P0 controla a Wheel of Sun and Moon encantando P1 e tem na mão "Destroy
+/// target creature."; cada jogador tem uma criatura. Devolve o jogo, a
+/// remoção, a criatura de P0 e a de P1.
+fn wheel_board() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1] {
+        s.with_library_top(p, &["Island"; 5]);
+    }
+    let wheel = s
+        .add_enchantment_from_oracle(P0, "Wheel of Sun and Moon", WHEEL_OF_SUN_AND_MOON)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let mine = s.add_creature(P0, "Minha", 2, 2).id();
+    let theirs = s.add_creature(P1, "Dele", 2, 2).id();
+    let kill = s
+        .add_spell_to_hand_from_oracle(P0, "Remoção", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&wheel)
+        .unwrap()
+        .attached_to = Some(engine::game::game_object::AttachTarget::Player(P1));
+    (runner, kill, mine, theirs)
+}
+
+/// A criatura de P1 destruída vai para o fundo do grimório de P1 (CR 303.4m,
+/// CR 614.1a).
+#[test]
+fn wheel_puts_the_enchanted_players_card_on_the_bottom_of_their_library() {
+    let (mut runner, kill, _mine, theirs) = wheel_board();
+    cast(&mut runner, kill, Some(theirs));
+    assert_eq!(runner.state().objects[&theirs].zone, Zone::Library);
+    assert_eq!(runner.state().players[1].library.last(), Some(&theirs));
+}
+
+/// Controle: P0 não está encantado, e a criatura dele vai para o cemitério.
+#[test]
+fn wheel_leaves_other_players_cards_alone() {
+    let (mut runner, kill, mine, _theirs) = wheel_board();
+    cast(&mut runner, kill, Some(mine));
+    assert_eq!(runner.state().objects[&mine].zone, Zone::Graveyard);
+}
+
+/// As cartas do bloco saem sem lacuna de cobertura.
 #[test]
 fn mec29_cards_have_no_coverage_gaps() {
     for (name, keywords, types, subtypes, oracle) in [
@@ -165,6 +217,13 @@ fn mec29_cards_have_no_coverage_gaps() {
             &["Planeswalker"][..],
             &["Venser"][..],
             VENSER,
+        ),
+        (
+            "Wheel of Sun and Moon",
+            &["Enchant"][..],
+            &["Enchantment"][..],
+            &["Aura"][..],
+            WHEEL_OF_SUN_AND_MOON,
         ),
     ] {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);

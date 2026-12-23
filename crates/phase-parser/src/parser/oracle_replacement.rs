@@ -10288,6 +10288,8 @@ fn parse_graveyard_redirect_replacement(
         Any,
         You,
         Opponent,
+        /// CR 303.4m: "enchanted player's graveyard" (Wheel of Sun and Moon).
+        Enchanted,
     }
 
     // The outcome clause ("exile it instead" or the shuffle-back phrasing)
@@ -10307,6 +10309,11 @@ fn parse_graveyard_redirect_replacement(
         /// instead" (Pulmonic Sliver). `optional` = "you may".
         LibraryTop {
             optional: bool,
+        },
+        /// CR 614.1a + CR 701.20a: "instead that card is revealed and put on the
+        /// bottom of that player's library" (Wheel of Sun and Moon).
+        LibraryBottom {
+            reveal: bool,
         },
     }
 
@@ -10399,6 +10406,7 @@ fn parse_graveyard_redirect_replacement(
                 // before the generic ` graveyard` fallthrough so the possessive
                 // owner is captured rather than swallowed as unscoped.
                 value(Scope::You, tag("your graveyard")),
+                value(Scope::Enchanted, tag("enchanted player's graveyard")),
                 value(
                     Scope::Any,
                     preceded(take_until(" graveyard"), tag(" graveyard")),
@@ -10460,6 +10468,17 @@ fn parse_graveyard_redirect_replacement(
                         Outcome::LibraryTop { optional: false },
                         tag("put it on top of its owner's library instead"),
                     ),
+                    value(
+                        Outcome::LibraryBottom { reveal: true },
+                        (
+                            tag("instead that card is revealed and put on the bottom of "),
+                            alt((tag("that player's library"), tag("its owner's library"))),
+                        ),
+                    ),
+                    value(
+                        Outcome::LibraryBottom { reveal: false },
+                        tag("put it on the bottom of its owner's library instead"),
+                    ),
                 ))
                 .parse(i)?
             };
@@ -10482,7 +10501,9 @@ fn parse_graveyard_redirect_replacement(
     // Destination routing is determined by the outcome branch.
     let destination = match &outcome {
         Outcome::Exile { .. } => Zone::Exile,
-        Outcome::ShuffleBack { .. } | Outcome::LibraryTop { .. } => Zone::Library,
+        Outcome::ShuffleBack { .. }
+        | Outcome::LibraryTop { .. }
+        | Outcome::LibraryBottom { .. } => Zone::Library,
     };
 
     // CR 400.3 + CR 108.3: "opponent's graveyard" means cards owned by an opponent
@@ -10500,6 +10521,11 @@ fn parse_graveyard_redirect_replacement(
         }),
         Scope::Opponent => props.push(FilterProp::Owned {
             controller: ControllerRef::Opponent,
+        }),
+        // CR 303.4m + CR 400.3: cards go to their owner's graveyard, so the
+        // enchanted player's graveyard receives the cards that player owns.
+        Scope::Enchanted => props.push(FilterProp::Owned {
+            controller: ControllerRef::EnchantedPlayer,
         }),
         Scope::Any => {}
     }
@@ -10551,7 +10577,9 @@ fn parse_graveyard_redirect_replacement(
         Outcome::Exile {
             enter_with_counters,
         } => enter_with_counters.clone(),
-        Outcome::ShuffleBack { .. } | Outcome::LibraryTop { .. } => vec![],
+        Outcome::ShuffleBack { .. }
+        | Outcome::LibraryTop { .. }
+        | Outcome::LibraryBottom { .. } => vec![],
     };
 
     // Build the ChangeZone redirect. `event_modifiers_for_ability` extracts the
@@ -10623,6 +10651,31 @@ fn parse_graveyard_redirect_replacement(
                 arranger: None,
             },
         ),
+        Outcome::LibraryBottom { .. } if consequent.is_some() => return None,
+        // CR 614.1a + CR 701.20a: "revealed and put on the bottom of that
+        // player's library" — the redirect carries the position, and the reveal
+        // follows as the replacement's own consequent.
+        Outcome::LibraryBottom { reveal } => {
+            let bottom = AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::PutAtLibraryPosition {
+                    target: TargetFilter::SelfRef,
+                    count: QuantityExpr::Fixed { value: 1 },
+                    position: crate::types::ability::LibraryPosition::Bottom,
+                    arranger: None,
+                },
+            );
+            if reveal {
+                bottom.sub_ability(AbilityDefinition::new(
+                    AbilityKind::Spell,
+                    Effect::Reveal {
+                        target: TargetFilter::SelfRef,
+                    },
+                ))
+            } else {
+                bottom
+            }
+        }
         Outcome::ShuffleBack { reveal } => {
             // CR 701.24: shuffle into owner's library. CR 400.3 is the owner-routing
             // authority — TargetFilter::Owner resolves to state.objects[source_id].owner,
@@ -29422,6 +29475,44 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 target: TargetFilter::SelfRef,
                 ..
             }
+        ));
+    }
+
+    /// CR 303.4m + CR 614.1a + CR 701.20a: Wheel of Sun and Moon — cards the
+    /// enchanted player owns are revealed and put on the bottom of that
+    /// player's library instead of into the graveyard.
+    #[test]
+    fn enchanted_player_graveyard_redirects_to_library_bottom() {
+        let def = parse_replacement_line(
+            "If a card would be put into enchanted player's graveyard from anywhere, instead that card is revealed and put on the bottom of that player's library.",
+            "Wheel of Sun and Moon",
+        )
+        .unwrap();
+        assert_eq!(def.event, ReplacementEvent::Moved);
+        assert_eq!(def.destination_zone, Some(Zone::Graveyard));
+        match &def.valid_card {
+            Some(TargetFilter::Typed(TypedFilter { properties, .. })) => {
+                assert!(properties.contains(&FilterProp::Owned {
+                    controller: ControllerRef::EnchantedPlayer,
+                }));
+                assert!(properties.contains(&FilterProp::RepresentedByCard));
+            }
+            other => panic!("Expected Typed filter with Owned(EnchantedPlayer), got {other:?}"),
+        }
+        let execute = def.execute.as_ref().unwrap();
+        assert!(matches!(
+            *execute.effect,
+            Effect::PutAtLibraryPosition {
+                target: TargetFilter::SelfRef,
+                position: LibraryPosition::Bottom,
+                ..
+            }
+        ));
+        assert!(matches!(
+            execute.sub_ability.as_deref().map(|sub| &*sub.effect),
+            Some(Effect::Reveal {
+                target: TargetFilter::SelfRef
+            })
         ));
     }
 
