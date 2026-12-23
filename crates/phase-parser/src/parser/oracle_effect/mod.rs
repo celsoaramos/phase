@@ -48601,31 +48601,92 @@ fn parse_dig_peek_suffix_mv_constraint(lower: &str) -> Option<CastPermissionCons
     })
 }
 
-fn parse_proposed_spell_mana_value(input: &str) -> OracleResult<'_, QuantityExpr> {
-    preceded(
-        tag("if that spell's mana value is "),
-        nom_quantity::parse_quantity_expr_number,
-    )
-    .parse(input)
-}
-
-/// Beseech-family constraint: `... if that spell's mana value is N or less`.
-/// Post-value suffix comparator (`or less`/`or greater`, else equality).
+/// Beseech-family constraint: `... if that spell's mana value is N or less`
+/// (post-value suffix comparator, else equality), or the prefix form `... is
+/// equal to or less than <quantity>` (Commander Spock) whose bound may be a
+/// dynamic quantity. CR 202.3 + CR 601.2e: the bound gates the proposed cast.
 fn parse_beseech_mv_constraint(lower: &str) -> Option<CastPermissionConstraint> {
     type E<'a> = OracleError<'a>;
     let (tail, _) = take_until::<_, _, E>("if that spell's mana value is ")
         .parse(lower)
         .ok()?;
-    let (after_value, value) = parse_proposed_spell_mana_value(tail).ok()?;
-    let after_value = after_value.trim_start();
-    let comparator = if tag::<_, _, E>("or less").parse(after_value).is_ok() {
-        Comparator::LE
-    } else if tag::<_, _, E>("or greater").parse(after_value).is_ok() {
-        Comparator::GE
-    } else {
-        Comparator::EQ
-    };
+    let (_, (comparator, value)) = parse_proposed_spell_mana_value_bound(tail).ok()?;
     Some(CastPermissionConstraint::ManaValue { comparator, value })
+}
+
+/// CR 202.3 + CR 601.2e: `if that spell's mana value is <bound>` — either the
+/// prefix comparator form (`equal to or less than <quantity>`) or the suffix
+/// form (`N or less` / `N or greater` / bare `N`).
+pub(super) fn parse_proposed_spell_mana_value_bound(
+    input: &str,
+) -> OracleResult<'_, (Comparator, QuantityExpr)> {
+    preceded(
+        tag("if that spell's mana value is "),
+        alt((
+            pair(
+                parse_mana_value_prefix_comparator,
+                parse_mana_value_bound_quantity,
+            ),
+            map(
+                pair(
+                    nom_quantity::parse_quantity_expr_number,
+                    opt(preceded(
+                        multispace0,
+                        alt((
+                            value(Comparator::LE, tag("or less")),
+                            value(Comparator::GE, tag("or greater")),
+                        )),
+                    )),
+                ),
+                |(value, comparator)| (comparator.unwrap_or(Comparator::EQ), value),
+            ),
+        )),
+    )
+    .parse(input)
+}
+
+/// CR 202.3: the prefix comparator of a mana-value bound, longest match first
+/// (the two-word LE/GE forms before LT/GT, equality last).
+fn parse_mana_value_prefix_comparator(input: &str) -> OracleResult<'_, Comparator> {
+    alt((
+        value(Comparator::LE, tag("less than or equal to ")),
+        value(Comparator::LE, tag("equal to or less than ")),
+        value(Comparator::GE, tag("greater than or equal to ")),
+        value(Comparator::GE, tag("equal to or greater than ")),
+        value(Comparator::LT, tag("less than ")),
+        value(Comparator::GT, tag("greater than ")),
+        value(Comparator::EQ, tag("equal to ")),
+    ))
+    .parse(input)
+}
+
+/// CR 202.3: the quantity a prefix-compared mana value is bounded by: a fixed
+/// offset on a dynamic aggregate ("1 plus the greatest mana value among …"), a
+/// dynamic reference, or a fixed N / X. A dynamic reference returns its
+/// trailing remainder for the caller to ignore.
+fn parse_mana_value_bound_quantity(input: &str) -> OracleResult<'_, QuantityExpr> {
+    alt((
+        // Fork (MagicFinder) — CR 202.3: "equal to 1 plus the greatest mana
+        // value among other permanents you control" (In Search of Greatness):
+        // a fixed offset on a dynamic aggregate. Tried before the bare number,
+        // which would stop at "1" and drop the aggregate.
+        map(
+            (
+                nom_primitives::parse_number,
+                tag(" plus "),
+                nom_quantity::parse_quantity_ref,
+            ),
+            |(offset, _, qty)| QuantityExpr::Offset {
+                inner: Box::new(QuantityExpr::Ref { qty }),
+                offset: offset as i32,
+            },
+        ),
+        map(nom_quantity::parse_quantity_ref, |qty| QuantityExpr::Ref {
+            qty,
+        }),
+        nom_quantity::parse_quantity_expr_number,
+    ))
+    .parse(input)
 }
 
 /// Cosmic-Cube-family constraint: `... with mana value <comparator> <quantity> ...`.
@@ -48644,39 +48705,13 @@ fn parse_with_mana_value_constraint(lower: &str) -> Option<CastPermissionConstra
     )
     .parse(lower)
     .ok()?;
-    // Dedicated PREFIX comparator (longest-match first: LE/GE before LT/GT, EQ last).
-    let (after_comparator, comparator) = alt((
-        value(Comparator::LE, tag::<_, _, E>("less than or equal to ")),
-        value(Comparator::GE, tag("greater than or equal to ")),
-        value(Comparator::LT, tag("less than ")),
-        value(Comparator::GT, tag("greater than ")),
-        value(Comparator::EQ, tag("equal to ")),
-    ))
+    // Dedicated PREFIX comparator, then the bound: a dynamic aggregate/ref
+    // (remainder-returning) or a fixed N / X.
+    let (_, (comparator, value)) = pair(
+        parse_mana_value_prefix_comparator,
+        parse_mana_value_bound_quantity,
+    )
     .parse(after_anchor)
-    .ok()?;
-    // Quantity: dynamic aggregate/ref first (remainder-returning), then fixed N / X.
-    let (_, value) = alt((
-        // Fork (MagicFinder) — CR 202.3: "equal to 1 plus the greatest mana
-        // value among other permanents you control" (In Search of Greatness):
-        // a fixed offset on a dynamic aggregate. Tried before the bare number,
-        // which would stop at "1" and drop the aggregate.
-        map(
-            (
-                nom_primitives::parse_number,
-                tag::<_, _, E>(" plus "),
-                nom_quantity::parse_quantity_ref,
-            ),
-            |(offset, _, qty)| QuantityExpr::Offset {
-                inner: Box::new(QuantityExpr::Ref { qty }),
-                offset: offset as i32,
-            },
-        ),
-        map(nom_quantity::parse_quantity_ref, |qty| QuantityExpr::Ref {
-            qty,
-        }),
-        nom_quantity::parse_quantity_expr_number,
-    ))
-    .parse(after_comparator)
     .ok()?;
     Some(CastPermissionConstraint::ManaValue { comparator, value })
 }

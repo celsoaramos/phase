@@ -19480,3 +19480,104 @@ fn druid_of_the_emerald_grove_splits_the_found_lands_by_roll() {
     }
     assert!(seen[1], "a faixa 10—19 apareceu em alguma semente");
 }
+
+// ---------------------------------------------------------------------------
+// Commander Spock: a carta revelada pode ser conjurada de graça se o valor de
+// mana dela for no máximo o número de terrenos com nomes diferentes; se ainda
+// estiver no topo depois disso, compra-se uma carta.
+// ---------------------------------------------------------------------------
+
+const COMMANDER_SPOCK: &str = "Strange new worlds — Whenever Commander Spock enters or attacks, reveal the top card of your library. You may cast that card without paying its mana cost if that spell's mana value is equal to or less than the number of differently named lands you control. If it's a land card, you may put it onto the battlefield tapped. If that card is still on top of your library, draw a card.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpockTop {
+    Creature(u32),
+    Land,
+}
+
+/// P0 controla Forest, Island e outro Forest (dois nomes diferentes) e conjura
+/// Spock com `top` no topo do grimório. `accept` responde às perguntas "you
+/// may". Devolve (zona da carta do topo, cartas a mais na mão, ofertas).
+fn commander_spock(top: SpockTop, accept: bool) -> (Zone, usize, usize) {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_basic_land(P0, ManaColor::Green);
+    s.add_basic_land(P0, ManaColor::Blue);
+    s.add_basic_land(P0, ManaColor::Green);
+    s.add_card_to_library_top(P0, "Fundo");
+    let top_card = match top {
+        SpockTop::Creature(mv) => s
+            .add_creature_to_library_top(P0, "Topo", 2, 2)
+            .with_mana_cost(ManaCost::generic(mv))
+            .id(),
+        SpockTop::Land => s.add_land_to_library_top(P0, "Ermo").id(),
+    };
+    let spock = s
+        .add_creature_to_hand_from_oracle(P0, "Commander Spock", 3, 3, COMMANDER_SPOCK)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spock), "conjura Spock");
+    let hand_after_cast = hand_size(&runner, P0);
+    let mut offers = 0;
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                offers += 1;
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept })
+                    .expect("responde ao \"you may\"");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    (
+        st.objects[&top_card].zone,
+        hand_size(&runner, P0) - hand_after_cast,
+        offers,
+    )
+}
+
+/// CR 601.2e + CR 202.3: valor de mana 2 com dois nomes de terreno: a carta é
+/// conjurada de graça, sai do topo e não há compra.
+#[test]
+fn commander_spock_casts_the_revealed_card_within_the_land_name_count() {
+    assert_eq!(
+        commander_spock(SpockTop::Creature(2), true),
+        (Zone::Battlefield, 0, 1)
+    );
+}
+
+/// Controle: valor de mana 3 passa do limite. Mesmo aceitando a oferta, a
+/// conjuração é recusada pelo teto (CR 601.2e), a carta segue no topo e é
+/// comprada (CR 608.2c + CR 400.7).
+#[test]
+fn commander_spock_over_the_limit_draws_the_card_still_on_top() {
+    let (zone, drawn, _offers) = commander_spock(SpockTop::Creature(3), true);
+    assert_eq!((zone, drawn), (Zone::Hand, 1));
+}
+
+/// Recusando a conjuração, a carta fica no topo e é comprada.
+#[test]
+fn commander_spock_declined_cast_draws_the_card() {
+    assert_eq!(
+        commander_spock(SpockTop::Creature(2), false),
+        (Zone::Hand, 1, 1)
+    );
+}
+
+/// Um terreno revelado pode entrar virado; aí não está mais no topo e não há
+/// compra.
+#[test]
+fn commander_spock_puts_a_revealed_land_onto_the_battlefield_without_drawing() {
+    assert_eq!(
+        commander_spock(SpockTop::Land, true),
+        (Zone::Battlefield, 0, 1)
+    );
+}
