@@ -1981,6 +1981,21 @@ fn strip_for_each_chosen_target_copy_prefix(
     .then_some(body)
 }
 
+/// CR 115.1 + CR 608.2c: "that permanent or player" — the chosen target
+/// itself, or the target-or-player reading the target parser gives it.
+fn names_chosen_permanent_or_player(target: &TargetFilter) -> bool {
+    match target {
+        TargetFilter::ParentTarget => true,
+        TargetFilter::Or { filters } => {
+            filters.contains(&TargetFilter::ParentTarget)
+                && filters
+                    .iter()
+                    .all(|leg| matches!(leg, TargetFilter::ParentTarget | TargetFilter::Player))
+        }
+        _ => false,
+    }
+}
+
 /// CR 608.2c + CR 115.1: "For each of them, …" / "For each of those <noun>, …"
 /// directly after an instruction with several chosen targets repeats the body
 /// once per chosen target, binding that target as the body's object referent.
@@ -2070,15 +2085,23 @@ fn strip_for_each_chosen_target_prefix(
                 && matches!(
                     &*sub.effect,
                     Effect::DealDamage {
-                        target: TargetFilter::ParentTarget,
+                        target,
                         damage_source: None,
                         excess: None,
                         ..
-                    }
+                    } if names_chosen_permanent_or_player(target)
                 )
                 && {
+                    // CR 115.1 + CR 608.2c: inside the per-target loop "that
+                    // permanent or player" is the one target this iteration
+                    // binds, never a fresh player choice.
+                    let mut damage = sub.clone();
+                    if let Effect::DealDamage { target, .. } = damage.effect.as_mut() {
+                        *target = TargetFilter::ParentTarget;
+                    }
+                    damage.declares_chosen_group = None;
                     let mut clause = parsed_clause((*parsed.effect).clone());
-                    clause.sub_ability = Some(Box::new(sub.clone()));
+                    clause.sub_ability = Some(Box::new(damage));
                     whole_chain = Some(clause);
                     true
                 }
