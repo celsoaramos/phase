@@ -19425,6 +19425,9 @@ impl<'de> serde::Deserialize<'de> for QuantityExpr {
                     Max {
                         exprs: Vec<QuantityExpr>,
                     },
+                    Min {
+                        exprs: Vec<QuantityExpr>,
+                    },
                 }
                 let tagged: Tagged =
                     serde_json::from_value(value).map_err(serde::de::Error::custom)?;
@@ -19450,6 +19453,7 @@ impl<'de> serde::Deserialize<'de> for QuantityExpr {
                     Tagged::Power { base, exponent } => QuantityExpr::Power { base, exponent },
                     Tagged::Difference { left, right } => QuantityExpr::Difference { left, right },
                     Tagged::Max { exprs } => QuantityExpr::Max { exprs },
+                    Tagged::Min { exprs } => QuantityExpr::Min { exprs },
                 })
             }
             _ => Err(serde::de::Error::custom(
@@ -55922,6 +55926,38 @@ mod tests {
                 inner: Box::new(QuantityExpr::Fixed { value: 3 }),
             }
         );
+    }
+
+    /// The hand-written `QuantityExpr` decoder mirrors every variant: the
+    /// aggregate forms and a keyword-kind count round-trip through JSON.
+    #[test]
+    fn quantity_expr_aggregates_and_keyword_kind_count_round_trip() {
+        use crate::types::keywords::KeywordKind;
+        let kinds = QuantityExpr::Ref {
+            qty: QuantityRef::ObjectKeywordKindCount {
+                kinds: vec![KeywordKind::Flying, KeywordKind::Partner],
+                scope: ObjectScope::Recipient,
+            },
+        };
+        let fixed = QuantityExpr::Fixed { value: 10 };
+        for expr in [
+            QuantityExpr::Min {
+                exprs: vec![kinds.clone(), fixed.clone()],
+            },
+            QuantityExpr::Max {
+                exprs: vec![kinds.clone(), fixed.clone()],
+            },
+            QuantityExpr::Difference {
+                left: Box::new(kinds.clone()),
+                right: Box::new(fixed.clone()),
+            },
+        ] {
+            let encoded = serde_json::to_value(&expr).unwrap();
+            assert_eq!(
+                serde_json::from_value::<QuantityExpr>(encoded).unwrap(),
+                expr
+            );
+        }
     }
 
     #[test]
