@@ -3874,10 +3874,10 @@
   },
   {
    "carta": "Multiple Choice",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 161,
-   "motivo": "as linhas \"If X is N\" com \"If X is 4 or more, do all of the above\" colapsam; não há condição sobre o X pago que reaproveite os ramos anteriores",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "motivo": "as linhas \"If X is N\" passam a valer também com X 4 ou mais, o que cobre \"do all of the above\" (CR 107.3a + CR 608.2c); a correção veio da card/mf-relatos-20261222-14, cujos testes de motor jogam X de 0 a 5 e o caso em que nenhum jogador é escolhido. Confirmada sobre a cel29.",
+   "branch": "card/mf-cobertura-20261223-cel29"
   },
   {
    "carta": "Knights of the Black Rose",
@@ -4826,7 +4826,8 @@
    "carta": "Pendant of Prosperity",
    "estado": "bloqueada",
    "grupo": 157,
-   "motivo": "\"~'s owner draws a card, then that player may put a land card…\": o \"então esse jogador\" não carrega o dono do Pingente para a segunda frase — o divisor de cláusulas segura a frase inteira de propósito e ela cai sem leitura; precisa de um portador do dono na cadeia"
+   "motivo": "\"~'s owner draws a card\" é lido como compra do controlador (o parser não injeta o dono da fonte, embora o resolvedor de jogador já o resolva), e \"then that player may put a land card from their hand onto the battlefield\" precisa de uma referência ao dono da fonte para mão e controle, que não existe entre as referências de jogador.",
+   "branch": "card/mf-cobertura-20261223-cel29"
   },
   {
    "carta": "Escape Detection",
@@ -5175,8 +5176,9 @@
   },
   {
    "carta": "Arbiter of the Ideal",
-   "estado": "bloqueada",
-   "motivo": "Duas lacunas. (1) A vírgula da lista 'if it's an artifact, creature, or land card' corta a condição (o separador só protege lista de subtipos); a correção no separador foi feita e funcionou (terreno e criatura entram com o marcador, instantânea fica). (2) Mas 'That permanent is an enchantment in addition to its other types' liga ao PRÓPRIO Arbiter (o 'that <tipo>' de gatilho vira TriggeringSource), não à carta posta no campo: o Arbiter virava encantamento. Sem a ligação da anáfora à carta movida pela instrução anterior, tirar a lacuna esconderia erro; correção desfeita."
+   "estado": "corrigida",
+   "motivo": "\"That permanent is an enchantment in addition to its other types\" passa a valer para a carta que acabou de entrar com o marcador de manifestação, e não para o próprio Arbiter (CR 608.2c + CR 400.7); a lista \"artifact, creature, or land card\" já era lida inteira.",
+   "branch": "card/mf-cobertura-20261223-cel29"
   },
   {
    "carta": "Black Panther, Wakandan King",
@@ -5926,7 +5928,8 @@
    "carta": "Gandalf, Westward Voyager",
    "estado": "bloqueada",
    "grupo": 17,
-   "motivo": "'if ANY of those cards shares a card type with that spell': o avaliador de ObjectsShareQuality lê só a primeira revelada; falta o quantificador sobre todas as reveladas"
+   "motivo": "cada oponente revela o topo, e \"if any of those cards shares a card type with that spell\" precisa de quantificador sobre todas as cartas reveladas; hoje a condição cai inteira e a cópia acontece sempre.",
+   "branch": "card/mf-cobertura-20261223-cel29"
   },
   {
    "carta": "Bounty of the Luxa",
@@ -5951,13 +5954,15 @@
    "carta": "Tunnel Vision",
    "estado": "bloqueada",
    "grupo": 17,
-   "motivo": "falta a condição 'If it is' (a carta nomeada foi revelada) para a revelação até achar o nome"
+   "motivo": "\"If it is, … puts the rest of the revealed cards into their graveyard … Otherwise, the player shuffles\" precisa que o resto revelado só vá para o cemitério quando a carta nomeada é achada; hoje o RevealUntil, sem achar, mandaria o grimório inteiro ao cemitério. Falta no motor um destino do resto condicionado ao achado.",
+   "branch": "card/mf-cobertura-20261223-cel29"
   },
   {
    "carta": "Whirlwind Denial",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 20,
-   "motivo": "'for each spell and ability your opponents control, counter it unless its controller pays {4}': falta o contra-a-menos-que por objeto da pilha, cada um pago pelo próprio controlador"
+   "motivo": "\"For each spell and ability your opponents control\" passa a percorrer as mágicas e habilidades na pilha controladas por oponentes (CR 405.1 + CR 608.2c), e cada uma é anulada a menos que o próprio controlador pague {4} (CR 118.12a + CR 701.6a); antes o laço lia cartas no campo de batalha.",
+   "branch": "card/mf-cobertura-20261223-cel29"
   },
   {
    "carta": "Scourge of Nel Toth",
@@ -7980,8 +7985,9 @@
   },
   {
    "carta": "Commander Spock",
-   "estado": "bloqueada",
-   "motivo": "erro calado: 'that spell's mana value' lê o valor de mana do próprio Spock (fonte do evento), a carta revelada não é conjurada, e 'If that card is still on top of your library, draw a card' perdeu a condição (compra sempre). A comparação 'equal to or less than' já é lida."
+   "estado": "corrigida",
+   "motivo": "a carta revelada pode ser conjurada sem pagar o custo se o valor de mana dela for no máximo o número de terrenos com nomes diferentes que você controla (teto lido como restrição de conjuração, CR 202.3 + CR 601.2e); um terreno revelado pode entrar virado; e a compra só acontece se a carta revelada ainda estiver no topo do grimório (CR 608.2c + CR 400.7).",
+   "branch": "card/mf-cobertura-20261223-cel29"
   },
   {
    "carta": "Nadaar, Selfless Paladin",
