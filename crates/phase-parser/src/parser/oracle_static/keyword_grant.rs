@@ -2485,11 +2485,37 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
         }
     }
 
+    // CR 614.1a + CR 303.4m: "If enchanted player would …" granted to a
+    // permanent (Selenia's Curse token: "The token has enchant player and \"If
+    // enchanted player would lose life, …\""). The replacement grammar reads the
+    // line; only a replacement scoped to the host's enchanted player is granted.
+    if let Some(replacement) = granted_enchanted_player_replacement(&ability_text, &lower) {
+        return vec![ContinuousModification::GrantReplacement {
+            replacement: Box::new(replacement),
+        }];
+    }
+
     // Fallback: no static/trigger/keyword/replacement shape matched above —
     // parse the remaining text as an ability body and wrap it in GrantAbility.
     vec![ContinuousModification::GrantAbility {
         definition: Box::new(parse_quoted_ability(&ability_text)),
     }]
+}
+
+/// CR 614.1a + CR 303.4m: a quoted "If enchanted player would …" replacement,
+/// read by the replacement grammar and kept only when it is scoped to the
+/// host's enchanted player.
+#[inline(never)]
+fn granted_enchanted_player_replacement(
+    ability_text: &str,
+    lower: &str,
+) -> Option<crate::types::ability::ReplacementDefinition> {
+    tag::<_, _, OracleError<'_>>("if enchanted player would ")
+        .parse(lower.trim())
+        .ok()?;
+    crate::parser::oracle_replacement::parse_replacement_line(ability_text, "~").filter(|def| {
+        def.valid_player == Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer)
+    })
 }
 
 /// CR 702: Split a keyword list like "flying and first strike" into individual keywords.

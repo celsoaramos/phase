@@ -2330,6 +2330,11 @@ fn parse_lose_life_subject(input: &str) -> OracleResult<'_, Option<ReplacementPl
             alt((tag("an opponent"), tag("opponent"))),
         ),
         value(None, tag("you")),
+        // CR 303.4m: "enchanted player" — the player the host is attached to.
+        value(
+            Some(ReplacementPlayerScope::EnchantedPlayer),
+            tag("enchanted player"),
+        ),
     ))
     .parse(input)
 }
@@ -24019,6 +24024,27 @@ mod tests {
         // The line contains "would" so is_replacement_pattern returns true,
         // but the "would die/destroyed" check doesn't match. Result is None.
         assert!(def.is_none());
+    }
+
+    /// CR 303.4m + CR 614.1a: "If enchanted player would lose life" scopes the
+    /// doubler to the player the host is attached to (Selenia's Curse).
+    #[test]
+    fn replacement_enchanted_player_lose_life_doubled() {
+        let def = parse_replacement_line(
+            "If enchanted player would lose life, they lose twice that much life instead.",
+            "Selenia's Curse",
+        )
+        .unwrap();
+        assert_eq!(def.event, ReplacementEvent::LoseLife);
+        assert_eq!(
+            def.quantity_modification,
+            Some(QuantityModification::DOUBLE)
+        );
+        assert_eq!(
+            def.valid_player,
+            Some(ReplacementPlayerScope::EnchantedPlayer)
+        );
+        assert_eq!(def.condition, None);
     }
 
     #[test]

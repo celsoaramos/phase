@@ -20875,6 +20875,9 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
                 // CR 602.2b: the payment record rides on the activation itself,
                 // which neither reader carries.
                 CastManaObjectScope::ResolvingActivation => true,
+                // CR 601.2f: only cost determination carries the spell being
+                // cast; neither reader does.
+                CastManaObjectScope::CastingSpell => true,
                 // CR 602.2b + CR 603.2: the activation named by the matched event.
                 CastManaObjectScope::TriggeringActivation => match reader {
                     BindingReader::DelayedTriggerFireTime => false,

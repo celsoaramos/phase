@@ -2964,6 +2964,33 @@ const GRANTER_SELF_REF_VERB_PREFIXES: &[&str] = &[
     "other than ",    // DistinctFrom exclusion ("an artifact other than <name>")
     "who cast ",      // Caster reference ("the player who cast <name>")
 ];
+
+/// CR 201.5a + CR 120.1: the granter as the SUBJECT of a damage verb at the
+/// head of the granted ability's effect ("{T}, Sacrifice Blazing Torch: Blazing
+/// Torch deals 2 damage to any target."). The text before the name must end in
+/// the cost/effect colon and the text after it must open with " deals ". The
+/// effect parser binds the placeholder subject to `DamageSource::GrantingObject`.
+fn is_granter_damage_subject(prefix_lower: &str, tail_lower: &str) -> bool {
+    // Only a body granted to ANOTHER object by "has"/"have" (`QuotedHead::Grant`)
+    // reaches here: a self-grant names its host, and a created token's or
+    // emblem's body names an object no granter stamp binds.
+    // allow-noncombinator: structural lookbehind for the effect head of a quoted body
+    prefix_lower.strip_suffix(": ").is_some()
+        && tag::<_, _, OracleError<'_>>(" deals ")
+            .parse(tail_lower)
+            .is_ok()
+}
+
+/// CR 201.5a: what introduces a quoted body — a static grant to another object
+/// ("Equipped creature has \"…\""), or anything else (a self-grant, a created
+/// token's or an emblem's body). Only a grant admits the subject position of
+/// [`is_granter_damage_subject`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QuotedHead {
+    Grant,
+    Other,
+}
+
 // Refused positions, which stay `~`:
 // - `by `: a damage source ("dealt … by <name>").
 // - `named `: a name filter ("permanents named <name>").
@@ -3041,6 +3068,7 @@ fn mask_granting_self_reference_in_quotes(
     let mut line = 0;
     let mut linked: &[&str] = &[];
     let mut self_grant = false;
+    let mut head = QuotedHead::Other;
     for (seg_idx, segment) in text.split('"').enumerate() {
         if seg_idx > 0 {
             result.push('"');
@@ -3049,7 +3077,7 @@ fn mask_granting_self_reference_in_quotes(
             let mut masked = segment.to_string();
             for (name, case_sensitive) in &variants {
                 let (next, refused) =
-                    mask_name_occurrences_in_segment(&masked, name, *case_sensitive, linked);
+                    mask_name_occurrences_in_segment(&masked, name, *case_sensitive, linked, head);
                 // CR 201.5a: in a SELF-grant ("<name> gains \"…<name>…\"") the granter is
                 // the host, so a name the masker refuses still names the right object as `~`.
                 if refused && !self_grant {
@@ -3078,6 +3106,11 @@ fn mask_granting_self_reference_in_quotes(
                 &[]
             };
             self_grant = names_self_grant(&lower, &variants);
+            head = if self_grant {
+                QuotedHead::Other
+            } else {
+                quoted_head_for(&lower, &variants)
+            };
         }
         line += segment.matches('\n').count();
     }
@@ -3088,9 +3121,35 @@ fn mask_granting_self_reference_in_quotes(
 /// the card granting the quoted ability to ITSELF (Iron Fist, Living Weapon; Ms. Marvel,
 /// Kamala Khan), where every by-name reference in the body names the host.
 fn names_self_grant(lower_prefix: &str, variants: &[(String, bool)]) -> bool {
-    let Some(head) = lower_prefix.strip_suffix("gains ") else {
-        return false;
-    };
+    lower_prefix
+        .strip_suffix("gains ")
+        .is_some_and(|head| ends_in_card_name(head, variants))
+}
+
+/// CR 201.5a: the quoted body introduced by "has "/"have " whose subject is NOT the card
+/// itself ("Equipped creature has \"…\""): a static grant to another object, where the
+/// granter's name in the body names the granting object. "<card name> has \"…\"" is the
+/// card's own ability and stays [`QuotedHead::Other`].
+fn quoted_head_for(lower_prefix: &str, variants: &[(String, bool)]) -> QuotedHead {
+    let subject = lower_prefix
+        .strip_suffix("has ")
+        .or_else(|| lower_prefix.strip_suffix("have "));
+    match subject {
+        Some(subject)
+            if !subject
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+                && !ends_in_card_name(subject, variants) =>
+        {
+            QuotedHead::Grant
+        }
+        _ => QuotedHead::Other,
+    }
+}
+
+/// Whether `head` ends in one of the card-name `variants` at a word boundary.
+fn ends_in_card_name(head: &str, variants: &[(String, bool)]) -> bool {
     let head = head.trim_end();
     variants.iter().any(|(name, _)| {
         head.strip_suffix(name.to_ascii_lowercase().as_str())
@@ -3112,6 +3171,7 @@ fn mask_name_occurrences_in_segment(
     name: &str,
     case_sensitive: bool,
     linked: &[&str],
+    head: QuotedHead,
 ) -> (String, bool) {
     // allow-noncombinator: structural occurrence masking mirroring
     // `mask_card_name_keyword_action`, not parsing dispatch.
@@ -3150,7 +3210,12 @@ fn mask_name_occurrences_in_segment(
         // as `attach `.
         let is_self_ref_object = before_ok
             && after_ok
-            && ends_in_position(&prefix_lower, GRANTER_SELF_REF_VERB_PREFIXES);
+            && (ends_in_position(&prefix_lower, GRANTER_SELF_REF_VERB_PREFIXES)
+                || (head == QuotedHead::Grant
+                    && is_granter_damage_subject(
+                        &prefix_lower,
+                        &segment[(abs_start + (after - idx))..].to_ascii_lowercase(),
+                    )));
         if is_self_ref_object {
             out.push_str(&rest[..idx]);
             out.push_str(GRANTING_SELF_PLACEHOLDER);
@@ -4910,6 +4975,37 @@ mod tests {
             format!(
                 "Equipped creature has \"{{T}}, Reattach ~: Attach {GRANTING_SELF_PLACEHOLDER} to target creature.\""
             )
+        );
+    }
+
+    /// CR 201.5a + CR 113.7a: the granter as the subject of "deals" at the head
+    /// of the granted effect is masked; the same name as a mid-sentence damage
+    /// subject, or before another verb, stays the host.
+    #[test]
+    fn granter_damage_subject_is_masked_only_at_the_effect_head() {
+        assert_eq!(
+            normalize_card_name_refs(
+                "Equipped creature has \"{T}, Sacrifice Foo Bar: Foo Bar deals 2 damage to any target.\"",
+                "Foo Bar",
+            ),
+            format!(
+                "Equipped creature has \"{{T}}, Sacrifice {GRANTING_SELF_PLACEHOLDER}: {GRANTING_SELF_PLACEHOLDER} deals 2 damage to any target.\""
+            )
+        );
+        assert_eq!(
+            normalize_card_name_refs(
+                "Equipped creature has \"{T}: Foo Bar gains flying until end of turn.\"",
+                "Foo Bar",
+            ),
+            "Equipped creature has \"{T}: ~ gains flying until end of turn.\""
+        );
+        // The card's own "has" body names the card itself, not a granter.
+        assert_eq!(
+            normalize_card_name_refs(
+                "Foo Bar has \"{T}: Foo Bar deals 1 damage to any target.\"",
+                "Foo Bar",
+            ),
+            "~ has \"{T}: ~ deals 1 damage to any target.\""
         );
     }
 

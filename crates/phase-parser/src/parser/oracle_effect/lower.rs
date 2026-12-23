@@ -13835,6 +13835,41 @@ pub(super) fn try_parse_damage_with_remainder<'a>(
     lower: &'a str,
     ctx: &mut ParseContext,
 ) -> Option<(Effect, &'a str)> {
+    let (mut effect, rest) = try_parse_damage_with_remainder_body(text, lower, ctx)?;
+    bind_granter_damage_subject(lower, &mut effect);
+    Some((effect, rest))
+}
+
+/// CR 201.5a + CR 113.7a: a granted body whose damage subject is its granter
+/// ("{T}, Sacrifice Blazing Torch: Blazing Torch deals 2 damage to any target.")
+/// reaches here with the granter placeholder as the subject, which the verb scan
+/// below steps over. The granter, not the host the ability was granted to, deals
+/// the damage (`DamageSource::GrantingObject`).
+#[inline(never)]
+fn bind_granter_damage_subject(lower: &str, effect: &mut Effect) {
+    let granter_subject = (
+        crate::parser::oracle_nom::target::parse_granting_object_ref,
+        alt((tag::<_, _, OracleError<'_>>(" deals "), tag(" deal "))),
+    )
+        .parse(lower)
+        .is_ok();
+    if !granter_subject {
+        return;
+    }
+    if let Effect::DealDamage {
+        damage_source: damage_source @ None,
+        ..
+    } = effect
+    {
+        *damage_source = Some(DamageSource::GrantingObject);
+    }
+}
+
+fn try_parse_damage_with_remainder_body<'a>(
+    text: &'a str,
+    lower: &'a str,
+    ctx: &mut ParseContext,
+) -> Option<(Effect, &'a str)> {
     // Match: "~ deals N damage to {target}" / "deal N damage to {target}"
     // and variable forms like "deal that much damage" or
     // "deal damage equal to its power".

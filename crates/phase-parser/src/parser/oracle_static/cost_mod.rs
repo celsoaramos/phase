@@ -1075,3 +1075,70 @@ pub(crate) fn parse_cast_by_paying_life_alt_cost(text: &str) -> Option<StaticDef
 
     Some(def)
 }
+
+/// CR 601.2f + CR 903.3d: "<commander subject> cost(s) {N} less/more to cast
+/// [for each <quantity>]" (Myth Unbound: "Your commander costs {1} less to cast
+/// for each time it's been cast from the command zone this game"). The subject
+/// is the shared commander-subject grammar and becomes the modifier's spell
+/// filter. In this sentence "it" is the subject — the spell whose cost is being
+/// determined — so a per-spell count read off the triggering spell is rebound
+/// to [`CastManaObjectScope::CastingSpell`].
+#[inline(never)]
+pub(crate) fn parse_commander_cost_modification(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    let (spell_filter, rest) = super::shared::parse_commander_subject_filter_prefix(lower.trim())?;
+    let (rest, (_, amount, mode)) = (
+        alt((
+            tag::<_, _, OracleError<'_>>(" costs "),
+            tag::<_, _, OracleError<'_>>(" cost "),
+        )),
+        nom_primitives::parse_mana_cost,
+        alt((
+            value(CostModifyMode::Reduce, tag(" less to cast")),
+            value(CostModifyMode::Raise, tag(" more to cast")),
+        )),
+    )
+        .parse(rest)
+        .ok()?;
+    let (rest, per) = opt(preceded(
+        tag::<_, _, OracleError<'_>>(" for each "),
+        take_until("."),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (_, _) = (opt(tag::<_, _, OracleError<'_>>(".")), eof)
+        .parse(rest)
+        .ok()?;
+    let dynamic_count = match per {
+        None => None,
+        Some(clause) => Some(
+            match crate::parser::oracle_quantity::parse_for_each_clause(clause)? {
+                QuantityRef::CommanderCastFromCommandZoneCount {
+                    commander: Some(crate::types::ability::CastManaObjectScope::TriggeringSpell),
+                    player,
+                } => QuantityRef::CommanderCastFromCommandZoneCount {
+                    commander: Some(crate::types::ability::CastManaObjectScope::CastingSpell),
+                    player,
+                },
+                other => other,
+            },
+        ),
+    };
+    Some(
+        StaticDefinition::new(StaticMode::ModifyCost {
+            mode,
+            amount,
+            spell_filter: Some(spell_filter),
+            dynamic_count,
+            reach: CostReductionReach::SpillsToGeneric,
+        })
+        // CR 903.3d: "your commander" is a commander its owner — the source's
+        // controller — casts.
+        .affected(TargetFilter::Typed(
+            TypedFilter::card().controller(ControllerRef::You),
+        ))
+        .description(text.to_string()),
+    )
+}

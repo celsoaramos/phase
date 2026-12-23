@@ -11463,6 +11463,15 @@ fn spell_object_matches_property(
                     owned_axis_admits(ctx.state, &source, controller, spell.owner)
                 })
         }),
+        // CR 903.3d: an effect about casting a commander refers to a spell that
+        // is a commander. A live spell carries its object, so the designation is
+        // read there (Myth Unbound's "Your commander costs {1} less to cast");
+        // the history-record path below still fails closed.
+        FilterProp::IsCommander => context.is_some_and(|ctx| {
+            ctx.spell_object_id
+                .and_then(|id| ctx.state.objects.get(&id))
+                .is_some_and(|spell| spell.is_commander)
+        }),
         _ => spell_record_matches_property(record, prop),
     }
 }

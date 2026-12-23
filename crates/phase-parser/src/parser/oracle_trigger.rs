@@ -20660,6 +20660,11 @@ fn try_parse_event(
             return Some(result);
         }
 
+        // CR 903.9a + CR 903.9b + CR 603.2: "is put into the command zone [from anywhere]".
+        if let Some(result) = try_parse_put_into_command_zone(subject, rest) {
+            return Some(result);
+        }
+
         // CR 400.3 + CR 603.10: "is put into your hand from your graveyard" — dredge-style
         // reanimate triggers (Golgari Brownscale). Fires from the graveyard zone, so
         // trigger_zones must extend beyond the battlefield default.
@@ -29056,6 +29061,34 @@ fn try_parse_put_into_graveyard(
         }
     }
     def.valid_target = valid_target;
+    Some((TriggerMode::ChangesZone, def))
+}
+
+/// CR 903.9a + CR 903.9b + CR 603.2: "[subject] is/are put into the command zone [from
+/// anywhere]" (Myth Unbound: "Whenever your commander is put into the command
+/// zone from anywhere"). A zone-change trigger on the command-zone destination
+/// with no origin restriction; the subject's ownership scope ("your commander",
+/// CR 903.3d) is carried by the shared commander-subject filter.
+#[inline(never)]
+fn try_parse_put_into_command_zone(
+    subject: &TargetFilter,
+    rest: &str,
+) -> Option<(TriggerMode, TriggerDefinition)> {
+    (
+        alt((
+            tag::<_, _, OracleError<'_>>("is put into "),
+            tag("are put into "),
+        )),
+        tag("the command zone"),
+        opt(tag(" from anywhere")),
+        eof,
+    )
+        .parse(rest.trim_end())
+        .ok()?;
+    let mut def = make_base();
+    def.mode = TriggerMode::ChangesZone;
+    def.destination = Some(Zone::Command);
+    def.valid_card = Some(subject.clone());
     Some((TriggerMode::ChangesZone, def))
 }
 
