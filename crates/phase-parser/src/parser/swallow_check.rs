@@ -1980,6 +1980,16 @@ fn def_tree_has_exile_parent_rider(def: &AbilityDefinition) -> bool {
 /// (Exile-to-parent is rare outside riders); this adds the library/hand
 /// destinations only inside the redirect-rider context.
 fn def_tree_has_cast_graveyard_redirect_rider(def: &AbilityDefinition) -> bool {
+    // CR 701.6a + CR 614.1a: Desertion's "put that card onto the battlefield
+    // under your control instead" is the counter's battlefield rider.
+    if matches!(&*def.effect, Effect::Counter { .. })
+        && def.sub_ability.as_deref().is_some_and(|sub| {
+            crate::types::ability::counter_battlefield_rider(&sub.effect, sub.condition.as_ref())
+                .is_some()
+        })
+    {
+        return true;
+    }
     if matches!(
         &*def.effect,
         Effect::CastFromZone { .. } | Effect::Counter { .. }
