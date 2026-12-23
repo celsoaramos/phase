@@ -299,10 +299,10 @@
   },
   {
    "carta": "Selvala's Stampede",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 9,
-   "motivo": "o motor não tem votação (CR 701.38): \"each player votes for wild or free\" cai em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o dilema do conselho agora liga cada contagem à sua instrução: a frase \"Put those creature cards onto the battlefield, then shuffle the rest into your library.\" continua o \"reveal … for each wild vote\" (um RevealUntil do tamanho dos votos wild), e \"You may put a permanent card from your hand onto the battlefield for each free vote\" vira uma escolha de até N permanentes da mão, resolvida uma vez (CR 701.38, CR 608.2c) (teste: dois votos wild põem as duas primeiras criaturas reveladas no campo e embaralham os terrenos de volta; um wild e um free põem uma criatura e uma permanente da mão; dois free põem as duas permanentes da mão).",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Grothama, All-Devouring",
@@ -506,8 +506,8 @@
    "carta": "Trap the Trespassers",
    "estado": "bloqueada",
    "grupo": 41,
-   "motivo": "o motor não tem votação secreta (CR 701.38): \"each player secretly votes for a creature you don't control\" cai em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o motor já tem votação, inclusive secreta e em objetos (CR 701.38), mas o voto em objetos só sabe resolver \"o mais votado\"; \"For each creature with one or more votes, put that many stun counters on it, then tap it\" pede um desfecho por objeto votado com a contagem de votos daquele objeto (\"that many\"), que não existe.",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Extract Brain",
@@ -541,15 +541,15 @@
    "carta": "Elrond of the White Council",
    "estado": "bloqueada",
    "grupo": 46,
-   "motivo": "o motor não tem votação secreta (CR 701.38): \"each player secretly votes for fellowship or aid\" e \"the voter chooses a creature\" caem em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a votação secreta e o voto aid já são lidos; falta o voto fellowship: pela regra da carta, todos os votantes de fellowship escolhem uma criatura que controlam e só depois o controlador ganha o controle de todas de uma vez (CR 701.38, CR 608.2c), mas o motor roda o corpo inteiro a cada voto, e \"the voter chooses a creature they control\" não é lido.",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Círdan the Shipwright",
    "estado": "bloqueada",
    "grupo": 47,
-   "motivo": "o motor não tem votação secreta (CR 701.38): \"each player secretly votes for a player\" e \"draw a card for each vote they received\" caem em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o motor já tem votação secreta (CR 701.38), mas só vota em palavras ou objetos; \"votes for a player\" (voto em jogador) e \"draw a card for each vote they received\" (votos recebidos por jogador) não existem.",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Havengul Lich",
@@ -576,8 +576,8 @@
    "carta": "Erestor of the Council",
    "estado": "bloqueada",
    "grupo": 51,
-   "motivo": "o motor não tem votação (CR 701.38): o gatilho \"Whenever players finish voting\" e \"each opponent who voted for a choice you voted for\" não têm evento nem sujeito",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o motor já tem votação (CR 701.38); falta o gatilho \"Whenever players finish voting\" (não há evento de fim de votação) e o filtro \"each opponent who voted for a choice you voted for\".",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "The Fourth Doctor",
@@ -590,8 +590,8 @@
    "carta": "Model of Unity",
    "estado": "bloqueada",
    "grupo": 53,
-   "motivo": "o motor não tem votação (CR 701.38): \"you and each opponent who voted for a choice you voted for may scry 2\" cai em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o motor já tem votação (CR 701.38); falta o filtro de jogador \"each opponent who voted for a choice you voted for\" (quem votou igual a você), lido como sujeito não ligado.",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Juxtapose",
@@ -1868,10 +1868,10 @@
   },
   {
    "carta": "Fateful Tempest",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 246,
-   "motivo": "votação (council's dilemma) entre passado e presente: o motor não tem votação",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "o dilema do conselho já existe no motor; agora o \", then ~ deals damage … equal to the total mana value of cards milled this way\" continua o \"mill a card for each past vote\" e a frase \"Until the end of your next turn, you may play the exiled cards.\" continua o exílio dos votos present (CR 701.38, CR 608.2c) (teste: dois votos past moem as duas do topo e causam 2 só ao oponente; dois present exilam as duas e o terreno exilado pode ser jogado; um de cada mói uma e exila a seguinte).",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Rumbling Ruin",
@@ -2599,8 +2599,8 @@
    "carta": "Revivify",
    "estado": "bloqueada",
    "grupo": 358,
-   "motivo": "o modificador da rolagem só usa a gramática nom simples; a leitura semântica de quantidade já entende \"the number of creature cards in your graveyard that were put there from the battlefield this turn\" e, ligada, o cabeçalho e a faixa 1—14 saem certos. Mas a faixa 15+ (\"Return those cards\") vira um retorno sobre o conjunto rastreado, e a rolagem não publica como conjunto os cards que o modificador contou, então nada voltaria ao campo. Falta a rolagem publicar a população contada pelo modificador (CR 608.2c).",
-   "branch": "card/mf-cobertura-20261222-jog3"
+   "motivo": "o cabeçalho já poderia ser lido (a leitura semântica entende \"the number of creature cards in your graveyard that were put there from the battlefield this turn\") e a rolagem consegue publicar os cards contados; o que falta é a faixa 15+: \"Return those cards …\" vira um retorno de UMA carta sobre o conjunto rastreado, e sem alvos herdados (tabela de dado, ou depois de \"mill\") o motor pede para escolher um card em vez de devolver todos. É a mesma falha de contagem já registrada para Lae'zel's Acrobatics; o \"those cards\" plural precisa virar movimento de todos os membros do conjunto (CR 608.2c).",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Wild Shape",
@@ -2767,8 +2767,8 @@
    "carta": "Mob Verdict",
    "estado": "bloqueada",
    "grupo": 389,
-   "motivo": "votação secreta (secret council): o motor não tem votação",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "o motor já tem votação secreta (CR 701.38), mas só vota em palavras ou objetos; \"votes for another player\" (voto em outro jogador) e \"for each vote an opponent received\" (votos recebidos por jogador) não existem.",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Speedbrood Stalker",
@@ -2807,10 +2807,10 @@
   },
   {
    "carta": "Mana-Charged Dragon",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 396,
-   "motivo": "o trecho \"starting with you may pay any amount of mana\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"each player starting with you may pay any amount of mana\" (a ordem de turno escrita depois do sujeito) agora é lida como o join forces de sempre (CR 101.4): cada jogador paga em ordem e o +X/+0 usa o total pago (teste: o Dragão 5/5 ataca, você paga 2 e o oponente 1, ele fica 8/5 e você é perguntado primeiro; ninguém pagando, ele fica 5/5).",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Whims of the Fates",
@@ -5473,8 +5473,8 @@
    "carta": "Officious Interrogation",
    "estado": "bloqueada",
    "grupo": 320,
-   "motivo": "o escopo \"todos os jogadores-alvo\" já agrega valores de jogador (vida etc.), mas \"the total number of creatures those players control\" conta objetos pelo controlador, e o controlador-alvo (ControllerRef::TargetPlayer) só lê o primeiro jogador alvo; falta \"controlado por qualquer dos jogadores-alvo\" e o vínculo do X em \"Investigate X times\".",
-   "branch": "card/mf-cobertura-20261222-jog6"
+   "motivo": "o motor já tem o conjunto dos jogadores declarados pelo \"Choose any number of target players\" (PlayerFilter::DeclaredPlayers do grupo 0), mas faltam duas peças: o leitor de frases de tipo não tem anafórico plural \"those players control\" (os antecedentes de \"that player\"/\"they\" são um único controlador), e FilterProp::ControllerMatches avalia o filtro de jogador sem a habilidade em resolução, então DeclaredPlayers responde falso. Por isso \"the total number of creatures those players control\" fica sem leitura (CR 608.2c, CR 115.1).",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Infernal Offering",
@@ -5624,10 +5624,10 @@
   },
   {
    "carta": "Chandra, Bold Pyromancer",
-   "estado": "parcial",
+   "estado": "corrigida",
    "grupo": 574,
-   "motivo": "o −7 joga: 10 de dano no jogador alvo e em cada criatura e planeswalker dele, e nada no resto (teste: mirado no oponente, a criatura e o planeswalker dele levam 10 e os do controlador não; mirado no próprio controlador, o inverso). Falta só o evento único de dano (CR 120.4b): o dano no jogador e nas permanentes dele sai em dois passos da mesma resolução, como no resto da família \"target player and each creature that player controls\"; a diferença só aparece com efeitos que contam eventos de dano.",
-   "branch": "card/mf-cobertura-20261221-jog2"
+   "motivo": "o −7 (\"deals 10 damage to target player or planeswalker and each creature and planeswalker they control\") vira uma instrução só, um dano a todos sobre o alvo e as criaturas e planeswalkers do jogador dele (CR 120.3, CR 608.2c), um evento de dano (teste: mirado no oponente, ele fica com 10, a criatura 4/4 dele morre, o planeswalker dele fica com 2, sai um DamageAll e nenhum DealDamage separado; mirado no controlador, só o lado dele recebe dano).",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Mana Short",
@@ -6376,10 +6376,10 @@
   },
   {
    "carta": "Ravener",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 479,
-   "motivo": "o motor já força o ataque a um defensor lido de outro alvo da cadeia (ParentTargetSlot no ForceAttack), mas o parser perde os dois alvos de \"target creature attacks target opponent this turn if able\": falta montar a cadeia com o alvo da criatura e um segundo alvo de oponente que o ForceAttack leia como defensor (CR 508.1d + CR 115.1).",
-   "branch": "card/mf-cobertura-20261222-jog4"
+   "motivo": "\"target creature attacks target opponent this turn if able\" agora anuncia os dois alvos na ordem escrita: a criatura é o alvo do ForceAttack e o oponente um segundo alvo que a exigência lê como defensor (CR 508.1d, CR 115.1, CR 601.2c) (teste: o gatilho de entrada pede a criatura e depois o oponente, e no ataque o motor recusa não atacar; com Dulcet Sirens, o mesmo texto recusa atacar o planeswalker do oponente e aceita atacar o oponente-alvo, e sem a ativação aceita tudo).",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Jared Carthalion, True Heir",
@@ -7737,8 +7737,8 @@
   {
    "carta": "Call the Coppercoats",
    "estado": "bloqueada",
-   "motivo": "como Officious Interrogation: \"the number of creatures those opponents control\" pede contar criaturas controladas por qualquer dos oponentes-alvo; o controlador-alvo só lê o primeiro alvo de jogador.",
-   "branch": "card/mf-cobertura-20261222-jog6"
+   "motivo": "mesmo bloqueio de Officious Interrogation: \"the number of creatures those opponents control\" precisa do anafórico plural \"those opponents control\" ligado ao grupo de oponentes-alvo declarado (PlayerFilter::DeclaredPlayers) e de ControllerMatches avaliado com a habilidade em resolução; hoje a quantidade fica unparsed_quantity (CR 608.2c, CR 115.1).",
+   "branch": "card/mf-cobertura-20261223-jog11"
   },
   {
    "carta": "Dire Fleet Daredevil",
