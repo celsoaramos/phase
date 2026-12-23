@@ -5186,6 +5186,76 @@ fn read_subject_type_phrase(subject_text: &str) -> (TargetFilter, &str) {
     (filter, rest)
 }
 
+/// CR 601.2a + CR 400.3: fold a relative cast-origin qualifier that ends a
+/// distributive subject ("Each nontoken creature you control that wasn't cast
+/// from your hand", Venser, Visionary Traveler) into the typed filter. A hand,
+/// graveyard or library is its owner's (CR 400.3), so "cast from your <zone>"
+/// is cast from that zone by a card you own; the negated form is the
+/// disjunction of the two negations. Anything else stays unread.
+fn fold_cast_origin_qualifier(filter: TargetFilter, rest: &str) -> (TargetFilter, &str) {
+    let TargetFilter::Typed(mut tf) = filter else {
+        return (filter, rest);
+    };
+    match parse_cast_origin_qualifier(rest.trim_start()) {
+        Ok((after, props)) if after.trim().is_empty() => {
+            tf.properties.extend(props);
+            (TargetFilter::Typed(tf), after)
+        }
+        _ => (TargetFilter::Typed(tf), rest),
+    }
+}
+
+/// "that was|wasn't cast from your hand|graveyard|library" → the cast-origin
+/// properties of [`fold_cast_origin_qualifier`].
+fn parse_cast_origin_qualifier(input: &str) -> OracleResult<'_, Vec<FilterProp>> {
+    let (i, negated) = preceded(
+        tag("that "),
+        alt((
+            value(
+                true,
+                alt((
+                    tag("wasn't "),
+                    tag("wasn\u{2019}t "),
+                    tag("was not "),
+                    tag("weren't "),
+                    tag("weren\u{2019}t "),
+                    tag("were not "),
+                )),
+            ),
+            value(false, alt((tag("was "), tag("were ")))),
+        )),
+    )
+    .parse(input)?;
+    let (i, zone) = preceded(
+        tag("cast from your "),
+        alt((
+            value(Zone::Hand, tag("hand")),
+            value(Zone::Graveyard, tag("graveyard")),
+            value(Zone::Library, tag("library")),
+        )),
+    )
+    .parse(i)?;
+    let cast_from = FilterProp::CastFromZone { zone };
+    let owned = FilterProp::Owned {
+        controller: ControllerRef::You,
+    };
+    let props = if negated {
+        vec![FilterProp::AnyOf {
+            props: vec![
+                FilterProp::Not {
+                    prop: Box::new(cast_from),
+                },
+                FilterProp::Not {
+                    prop: Box::new(owned),
+                },
+            ],
+        }]
+    } else {
+        vec![cast_from, owned]
+    };
+    Ok((i, props))
+}
+
 /// CR 614.12: the subsets the typed distributive filter carries — a concrete
 /// type or subtype. Property-only heads ("Commanders you control", "Tokens you
 /// control") and non-permanent subjects ("Each opponent") are not carried.
@@ -5218,6 +5288,7 @@ fn parse_distributive_head(text: &str) -> Option<(EntersWithSubject, EntryVerb, 
         nom_primitives::scan_preceded(subject_text, parse_entry_verb_with)?;
     let subject = pre_verb.trim_end();
     let (filter, rest) = read_subject_type_phrase(subject);
+    let (filter, rest) = fold_cast_origin_qualifier(filter, rest);
     let scope = match prefix_scope {
         Some(scope) => scope,
         None if rest.len() < subject.len() && verb.is_plural() => SubjectScope::Distributive,
@@ -38944,35 +39015,76 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             // Multi-sentence, foreign subject (ForeignSubject, not Clause).
             ("Test Sorcery", "Create a 1/1 white Soldier creature token. It enters with a +1/+1 counter on it."),
             // Single sentence the enters-with parser fails closed (Clause) — the
-            // gate is scoped to several sentences (Venser, Visionary Traveler).
-            ("Venser, Visionary Traveler", "Each nontoken creature you control that wasn't cast from your hand enters with two additional +1/+1 counters on it."),
+            // gate is scoped to several sentences (Starting Town NPC).
+            ("Starting Town NPC", "Each creature card you cast from exile enters the battlefield with an additional +1/+1 counter on it."),
         ] {
             let norm_lower = replace_self_refs(&strip_reminder_text(line), name).to_lowercase();
             assert!(!is_line_owned_enters_with_clause(&norm_lower), "{line:?}");
         }
-        // Positive reach guard for the Venser negative: the enters-with parser
-        // does own that single sentence as Clause, so the gate's `false` is the
-        // multi-sentence scope, not an unreachable verdict.
-        let venser = "each nontoken creature you control that wasn't cast from your hand enters with two additional +1/+1 counters on it.";
+        // Positive reach guard for the Starting Town NPC negative: the
+        // enters-with parser does own that single sentence as Clause, so the
+        // gate's `false` is the multi-sentence scope, not an unreachable verdict.
+        let npc = "each creature card you cast from exile enters the battlefield with an additional +1/+1 counter on it.";
         assert_eq!(
-            enters_with_counters_outcome(venser, venser).err(),
+            enters_with_counters_outcome(npc, npc).err(),
             Some(EntersWithDecline::FailsClosed(EntersWithGap::Clause))
         );
+    }
+
+    /// CR 601.2a + CR 400.3 + CR 614.12: a distributive subject ending in a
+    /// relative cast-origin qualifier carries it in the typed filter: "that
+    /// wasn't cast from your hand" is "not cast from hand, or not owned by you"
+    /// (Venser, Visionary Traveler); the positive form is the conjunction.
+    #[test]
+    fn distributive_subject_reads_a_cast_origin_qualifier() {
+        let not_from_hand = vec![FilterProp::AnyOf {
+            props: vec![
+                FilterProp::Not {
+                    prop: Box::new(FilterProp::CastFromZone { zone: Zone::Hand }),
+                },
+                FilterProp::Not {
+                    prop: Box::new(FilterProp::Owned {
+                        controller: ControllerRef::You,
+                    }),
+                },
+            ],
+        }];
+        let from_graveyard = vec![
+            FilterProp::CastFromZone {
+                zone: Zone::Graveyard,
+            },
+            FilterProp::Owned {
+                controller: ControllerRef::You,
+            },
+        ];
+        for (line, expected) in [
+            (
+                "Each nontoken creature you control that wasn't cast from your hand enters with two additional +1/+1 counters on it.",
+                not_from_hand,
+            ),
+            (
+                "Each creature you control that was cast from your graveyard enters with an additional +1/+1 counter on it.",
+                from_graveyard,
+            ),
+        ] {
+            let def = parse_replacement_line(line, "Test Walker").expect(line);
+            let Some(TargetFilter::Typed(tf)) = &def.valid_card else {
+                panic!("{line}: {:?}", def.valid_card);
+            };
+            for prop in &expected {
+                assert!(tf.properties.contains(prop), "{line}: {tf:?}");
+            }
+        }
     }
 
     /// CR 614.12: a distributive subject whose type phrase does not reach the
     /// entry verb leaves a printed qualifier unread, so the line fails closed
     /// instead of giving counters to permanents the subject excludes. Verbatim
-    /// lines (MTGJSON): Venser, Visionary Traveler drops "that wasn't cast from
-    /// your hand"; Starting Town NPC drops "card you cast from exile". "Each
-    /// opponent" names no permanent at all.
+    /// lines (MTGJSON): Starting Town NPC drops "card you cast from exile".
+    /// "Each opponent" names no permanent at all.
     #[test]
     fn distributive_subject_with_an_unread_qualifier_fails_closed() {
         for (name, line) in [
-            (
-                "Venser, Visionary Traveler",
-                "Each nontoken creature you control that wasn't cast from your hand enters with two additional +1/+1 counters on it.",
-            ),
             (
                 "Starting Town NPC",
                 "Each creature card you cast from exile enters the battlefield with an additional +1/+1 counter on it.",
@@ -38988,14 +39100,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             assert_eq!(parse_replacement_line(line, name), None, "{line:?}");
         }
 
-        // Whole cards, verbatim.
-        let venser = parse_oracle_text(
-            "Each nontoken creature you control that wasn't cast from your hand enters with two additional +1/+1 counters on it.\n[+1]: Exile up to one other target permanent you control. At the beginning of the next end step, return that card to the battlefield under its owner's control.\n[\u{2212}2]: For each opponent, return up to one target nonland permanent that player controls to its owner's hand.\nVenser, Visionary Traveler can be your commander.",
-            "Venser, Visionary Traveler",
-            &[],
-            &["Planeswalker".to_string()],
-            &["Venser".to_string()],
-        );
+        // Whole card, verbatim.
         let npc = parse_oracle_text(
             "Each creature card in your hand has a {1}{G} Adventure sorcery named Fetch Herbs with \"You gain 2 life.\" (You may cast it as the Adventure for {1}{G}. Then exile it, and you may cast the creature later from exile.)\nEach creature card you cast from exile enters the battlefield with an additional +1/+1 counter on it.",
             "Starting Town NPC",
@@ -39003,7 +39108,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             &["Creature".to_string()],
             &[],
         );
-        for (name, parsed) in [("Venser", &venser), ("Starting Town NPC", &npc)] {
+        for (name, parsed) in [("Starting Town NPC", &npc)] {
             assert!(
                 parsed.replacements.iter().all(|r| !matches!(
                     r.execute.as_deref().map(|e| &*e.effect),
