@@ -86,8 +86,8 @@
    "carta": "Signal the Clans",
    "estado": "bloqueada",
    "grupo": 3,
-   "motivo": "a busca põe as três cartas na mão; falta a escolha ao acaso condicionada a nomes diferentes e embaralhar o resto de volta",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "depois da busca o parser põe as três cartas encontradas na mão (ChangeZone do grimório para a mão sobre o conjunto achado, a mesma leitura do Intuition), a escolha ao acaso sai da zona errada (exílio) e a condição \"If you reveal three cards with different names\" cai; o certo é deixar as achadas reveladas, escolher uma ao acaso entre elas só se forem três com nomes diferentes (a contagem por nomes distintos já existe), pô-la na mão e embaralhar o resto.",
+   "branch": "card/mf-cobertura-20261223-jog13"
   },
   {
    "carta": "C.A.M.P.",
@@ -2205,8 +2205,8 @@
    "carta": "Equipoise",
    "estado": "bloqueada",
    "grupo": 294,
-   "motivo": "o trecho \"for each land target player controls in excess of the number you control, choose a land…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "faltam três peças: escolher N permanentes do jogador alvo com N dinâmico (ChooseObjectsIntoTrackedSet e ObjectSelectionCardinality só aceitam número fixo); ler \"for each land target player controls in excess of the number you control\" como a diferença limitada a zero (Difference e ClampMin já existem, falta a frase); e \"Repeat this process for artifacts and creatures\", que não tem repetição por tipo. Hoje as duas frases viram Unimplemented e a carta não faz nada.",
+   "branch": "card/mf-cobertura-20261223-jog13"
   },
   {
    "carta": "Revival Experiment",
@@ -2523,10 +2523,10 @@
   },
   {
    "carta": "Dimir Machinations",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 345,
-   "motivo": "'put the rest back in any order' no grimório de outro jogador deveria ser ordenado pelo conjurador, mas o resolvedor só entrega a ordenação ao dono do grimório; o parser recusa a forma e a linha fica sem efeito.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"put the rest back in any order\" no grimório de outro jogador agora é ordenado pelo conjurador: a ordem impressa é instrução de quem controla a mágica (CR 608.2c, como na regra de Sealed Fate), e sem ordem impressa a arrumação continua com o dono (CR 401.4). Teste de motor: o P0 olha o topo do grimório do P1, exila uma carta e é ele quem ordena as outras duas; no controle, exilando as três não há o que ordenar.",
+   "branch": "card/mf-cobertura-20261223-jog13"
   },
   {
    "carta": "Arvinox, the Mind Flail",
@@ -2858,8 +2858,8 @@
    "carta": "The Wedding of River Song",
    "estado": "bloqueada",
    "grupo": 404,
-   "motivo": "o trecho \"target opponent does the same\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "duas peças faltam: \"Then target opponent does the same\" precisa declarar o oponente como alvo no meio da cadeia e repetir para ele o compra-e-exila (escolhendo na mão dele), e hoje vira Unimplemented de propósito; e \"Cards exiled this way that don't have suspend gain suspend\" precisa de uma condição por carta exilada (o parser recusa de propósito).",
+   "branch": "card/mf-cobertura-20261223-jog13"
   },
   {
    "carta": "Blackmail",
@@ -3533,7 +3533,8 @@
    "carta": "Change of Plans",
    "estado": "bloqueada",
    "grupo": 9,
-   "motivo": "\"You may have any number of them phase out\" pede escolha, na resolução, de um subconjunto dos alvos da mágica para sair de fase; PhaseOut só aceita um filtro de alvo e não há essa escolha no motor"
+   "motivo": "duas peças: o sujeito \"Each of X target creatures you control\" não passa pelos ramos de alvo múltiplo do parser e vira um alvo vazio sem X alvos (bastaria reler \"<N> target …\" depois de \"each of\"; testado, funciona); e \"You may have any number of them phase out\" precisa escolher, na resolução, um subconjunto dos alvos (a escolha ChooseFromZone com candidatos ParentTargets e o PhaseOut sobre o conjunto escolhido já existem no motor), mas o parser não tem leitura para o sujeito \"any number of them\" e a frase vira Unimplemented.",
+   "branch": "card/mf-cobertura-20261223-jog13"
   },
   {
    "carta": "Aluren",
@@ -3639,8 +3640,8 @@
    "carta": "Leonin Arbiter",
    "estado": "bloqueada",
    "grupo": 57,
-   "motivo": "a ação especial \"any player may pay {2}: ignore this effect until end of turn\" não está modelada",
-   "branch": "card/mf-cobertura-20261219-cel2"
+   "motivo": "a ação especial \"Any player may pay {2}: ignore this effect until end of turn\" (CR 116.2d) não existe: falta uma ação de jogo com prioridade, o registro por jogador de quem ignora o efeito até o fim do turno e a checagem disso na proibição de busca; o parser recusa a linha de propósito para não exportar a trava sem a saída.",
+   "branch": "card/mf-cobertura-20261223-jog13"
   },
   {
    "carta": "Stalking Leonin",
@@ -4138,8 +4139,8 @@
    "carta": "Lost in Thought",
    "estado": "bloqueada",
    "grupo": 375,
-   "motivo": "a ação especial \"exile three cards from your graveyard: ignore this effect until end of turn\" não está modelada",
-   "branch": "card/mf-cobertura-20261219-cel2"
+   "motivo": "a ação especial \"exile three cards from your graveyard: ignore this effect until end of turn\" (CR 116.2d) não existe: falta uma ação de jogo com prioridade e custo, o registro de quem ignora o efeito até o fim do turno e a checagem disso nas proibições da Aura; o parser recusa a linha de propósito para não exportar a trava sem a saída.",
+   "branch": "card/mf-cobertura-20261223-jog13"
   },
   {
    "carta": "Shadow Kin",
@@ -4639,9 +4640,10 @@
   },
   {
    "carta": "Simic Manipulator",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 7,
-   "motivo": "\"Gain control of target creature with power less than or equal to the number of +1/+1 counters removed this way\": o recorte de poder cai (o alvo vira qualquer criatura); ele depende da quantidade do custo, paga depois de escolher o alvo, e o filtro de alvo não lê quantidade do custo"
+   "motivo": "a comparação de poder com \"the number of +1/+1 counters removed this way\" agora entra no alvo; como o custo anuncia quantos marcadores remove (\"one or more\", CR 601.2b), essa quantidade fica fixa antes da escolha de alvos (CR 601.2c) e o alvo lê o X anunciado, na escolha e na resolução. Teste de motor: removendo 3 marcadores rouba a 3/3; removendo 2, a 3/3 não é alvo legal e só a 2/2 ou a 1/1 podem ser escolhidas.",
+   "branch": "card/mf-cobertura-20261223-jog13"
   },
   {
    "carta": "Tectonic Split",
@@ -4971,7 +4973,8 @@
    "carta": "Burning of Xinye",
    "estado": "bloqueada",
    "grupo": 646,
-   "motivo": "\"target opponent destroys four lands they control\": o escolhedor de uma escolha sem alvo não representa \"o oponente-alvo\" (o parser recusa essa forma de propósito, Forgotten Lore idem); e \"destroy four lands you control\" hoje vira destruição de UM alvo — o número cai calado (ver relato)"
+   "motivo": "\"You destroy four lands you control\" e \"target opponent destroys four lands they control\" precisam de uma escolha de quatro permanentes seguida de destruição (CR 701.8a), feita pelo próprio jogador; a escolha para um conjunto rastreado existe com o controlador como quem escolhe, mas não com um oponente declarado como alvo ao conjurar, e as duas frases viram Unimplemented (só o dano a cada criatura é lido).",
+   "branch": "card/mf-cobertura-20261223-jog13"
   },
   {
    "carta": "Misleading Signpost",
@@ -6419,7 +6422,8 @@
    "carta": "Mesmeric Sliver",
    "estado": "bloqueada",
    "grupo": 565,
-   "motivo": "\"fateseal 1\": o motor não tem fateseal (CR 701.29); o Scry só deixa cada jogador mexer no próprio grimório, e no fateseal quem escolhe é o dono da habilidade, sobre o grimório do oponente. Falta um efeito com escolhedor separado do dono do grimório."
+   "motivo": "\"fateseal 1\" (CR 701.29a) é olhar o topo do grimório de um oponente e pôr quantas quiser no fundo e o resto no topo, em qualquer ordem, escolhido por quem controla a habilidade. O Scry só mexe no grimório de quem vidência e passa pelas substituições de vidência (fateseal não é vidência), e a divisão do Dig no grimório de outro jogador já é do controlador, mas com a quantidade do topo fixa; falta uma divisão livre entre fundo e topo num grimório alheio.",
+   "branch": "card/mf-cobertura-20261223-jog13"
   },
   {
    "carta": "Darksteel Garrison",
