@@ -4273,6 +4273,12 @@ pub(crate) fn extract_sources_from_event(event: &crate::types::events::GameEvent
     match event {
         // CR 508.1: the full declared-attackers batch.
         GameEvent::AttackersDeclared { attacker_ids, .. } => attacker_ids.clone(),
+        // CR 510.2 + CR 603.2c: the creatures of one simultaneous combat-damage
+        // event that dealt damage to the player (already narrowed to a batched
+        // trigger's source filter by its matcher).
+        GameEvent::CombatDamageDealtToPlayer { source_amounts, .. } => {
+            source_amounts.iter().map(|(id, _)| *id).collect()
+        }
         _ => extract_source_from_event(event).into_iter().collect(),
     }
 }

@@ -13168,13 +13168,22 @@ pub(super) fn try_parse_distribute_counters(lower: &str, text: &str) -> Option<P
             return None;
         }
     };
-    let (count_expr, rest_lower) =
-        if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("up to ").parse(after_lower) {
-            let (inner, rest) = parse_count_expr(rest).ok()??;
-            (QuantityExpr::up_to(inner), rest)
-        } else {
-            parse_count_expr(after_lower).ok()??
-        };
+    // CR 601.2d + CR 107.1: "a number of <type> counters equal to <quantity>"
+    // (Vastwood Hydra) prints the count after the counter phrase; it is read
+    // below, once the counter word is consumed.
+    let count_follows = tag::<_, _, OracleError<'_>>("a number of ")
+        .parse(after_lower)
+        .ok()
+        .map(|(rest, _)| rest);
+    let (leading_count, rest_lower) = if let Some(rest) = count_follows {
+        (None, rest)
+    } else if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("up to ").parse(after_lower) {
+        let (inner, rest) = parse_count_expr(rest).ok()??;
+        (Some(QuantityExpr::up_to(inner)), rest)
+    } else {
+        let (count, rest) = parse_count_expr(after_lower).ok()??;
+        (Some(count), rest)
+    };
 
     // CR 122.1 + CR 122.1b: shared counter-type combinator handles multi-word
     // keyword counter names. Keyword counters aren't a printed distribute
@@ -13198,6 +13207,21 @@ pub(super) fn try_parse_distribute_counters(lower: &str, text: &str) -> Option<P
         "counter".len()
     } else {
         return None;
+    };
+    let count_expr = match leading_count {
+        Some(count) => count,
+        None => {
+            let (after_qty, qty) = preceded(
+                tag::<_, _, OracleError<'_>>(" equal to "),
+                nom_quantity::parse_quantity_ref,
+            )
+            .parse(&after_type[counter_word_len..])
+            .ok()?;
+            tag::<_, _, OracleError<'_>>(" among ")
+                .parse(after_qty)
+                .ok()?;
+            QuantityExpr::Ref { qty }
+        }
     };
 
     // Find "among " in lower to get byte offset for parse_target on original-case `text`.
@@ -19888,6 +19912,30 @@ mod tests {
             Some(DistributionUnit::Counters(_))
         ));
         assert!(clause.multi_target.is_some());
+    }
+
+    /// CR 601.2d + CR 107.1: "a number of <type> counters equal to <quantity>"
+    /// reads its count after the counter phrase; a missing "equal to" declines.
+    #[test]
+    fn distribute_counters_count_equal_to_a_quantity() {
+        use crate::types::ability::QuantityRef;
+        let text = "distribute a number of +1/+1 counters equal to the number of +1/+1 counters on ~ among any number of creatures you control";
+        let lower = text.to_lowercase();
+        let clause =
+            super::try_parse_distribute_counters(&lower, text).expect("the equal-to count parses");
+        assert!(matches!(
+            clause.effect,
+            Effect::PutCounter {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::CountersOn { .. }
+                },
+                ..
+            }
+        ));
+        assert!(clause.multi_target.is_some());
+        let bare =
+            "distribute a number of +1/+1 counters among any number of creatures you control";
+        assert!(super::try_parse_distribute_counters(&bare.to_lowercase(), bare).is_none());
     }
 
     #[test]

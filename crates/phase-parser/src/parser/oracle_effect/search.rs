@@ -2883,8 +2883,11 @@ fn parse_search_enchant_keyword_suffix(
 /// rest zone is parsed from the "...and the rest/other into <zone>" tail.
 ///
 /// All-nom; consumes via `scan_preceded`, which strips the leading "put ".
-fn parse_search_split_destination(input: &str) -> OracleResult<'_, SearchDestinationSplit> {
+pub(super) fn parse_search_split_destination(
+    input: &str,
+) -> OracleResult<'_, SearchDestinationSplit> {
     let (input, primary_count) = nom_primitives::parse_number(input)?;
+    let (input, _) = parse_split_partitive(input)?;
     // Primary is always the battlefield for the A/B/C split cluster.
     let (input, _) =
         alt((tag(" onto the battlefield"), tag(" to the battlefield"))).parse(input)?;
@@ -2906,8 +2909,24 @@ fn parse_search_split_destination(input: &str) -> OracleResult<'_, SearchDestina
     ))
 }
 
+/// CR 701.23a + CR 608.2c: the optional partitive after a split count —
+/// "put one of them …", "put two of those cards …" (Viewpoint
+/// Synchronization, Flourishing Bloom-Kin) name the same found cards as a bare
+/// "put one …".
+fn parse_split_partitive(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        opt(preceded(
+            tag(" of "),
+            alt((tag("them"), tag("those cards"), tag("those"))),
+        )),
+    )
+    .parse(input)
+}
+
 fn parse_zone_pair_search_split(input: &str) -> OracleResult<'_, SearchDestinationSplit> {
     let (input, primary_count) = nom_primitives::parse_number(input)?;
+    let (input, _) = parse_split_partitive(input)?;
     let (input, primary_destination) = parse_choice_partition_destination(input)?;
     let (input, _) = tag(" and ").parse(input)?;
     let (input, _) = opt(tag("put ")).parse(input)?;
@@ -2938,6 +2957,14 @@ fn detect_search_split_destination(lower: &str) -> Option<SearchDestinationSplit
 /// preceding `SearchLibrary { split: Some(_) }` effect (Final Parting class).
 pub(super) fn is_zone_pair_search_split_clause(lower: &str) -> bool {
     scan_preceded(lower, "put ", parse_zone_pair_search_split).is_some()
+}
+
+/// Whether `lower` is a standalone battlefield split clause ("Put two of them
+/// onto the battlefield tapped and the other into your hand") already carried
+/// by a preceding `SearchLibrary { split: Some(_) }` effect (Viewpoint
+/// Synchronization class).
+pub(super) fn is_battlefield_search_split_clause(lower: &str) -> bool {
+    scan_preceded(lower, "put ", parse_search_split_destination).is_some()
 }
 
 pub(super) fn parse_search_destination(lower: &str) -> Zone {
@@ -3325,6 +3352,33 @@ mod tests {
         assert_eq!(split.primary_count, 1);
         assert!(split.primary_enter_tapped.is_tapped());
         assert_eq!(split.rest_destination, Zone::Hand);
+    }
+
+    #[test]
+    fn partitive_split_count_names_the_found_cards() {
+        // CR 701.23a + CR 608.2c: "put two of them …" / "put one of those
+        // cards …" is the same split as a bare "put two …".
+        for (text, count) in [
+            (
+                "put two of them onto the battlefield tapped and the other into your hand",
+                2,
+            ),
+            (
+                "put one of those cards onto the battlefield tapped and the other into your hand",
+                1,
+            ),
+        ] {
+            let split = detect_search_split_destination(text).expect(text);
+            assert_eq!(split.primary_count, count, "{text}");
+            assert_eq!(split.primary_destination, Zone::Battlefield, "{text}");
+            assert_eq!(split.rest_destination, Zone::Hand, "{text}");
+            assert!(is_battlefield_search_split_clause(text), "{text}");
+        }
+        // Control: a partitive with no "and the other" tail is no split.
+        assert!(
+            detect_search_split_destination("put one of them onto the battlefield tapped")
+                .is_none()
+        );
     }
 
     #[test]

@@ -53743,6 +53743,68 @@ fn damage_share_gate_becomes_a_per_source_threshold() {
     }
 }
 
+#[test]
+fn batch_return_one_of_them_chooses_a_trigger_batch_member_at_resolution() {
+    // CR 603.2c + CR 608.2d: Kaito, Dancing Shadow — "one of them" opens the
+    // body of a batched trigger, so it names one member of the trigger's event
+    // batch, chosen as the return resolves. CR 606.3 + CR 611.2a: the follow-up
+    // sets Kaito's loyalty-activation cap to two for the turn, and its "may" is
+    // the later activation, so the grant itself is not an optional prompt.
+    let def = parse_trigger_line(
+        "Whenever one or more creatures you control deal combat damage to a player, you may return one of them to its owner's hand. If you do, you may activate loyalty abilities of Kaito twice this turn rather than only once.",
+        "Kaito, Dancing Shadow",
+    );
+    assert!(def.batched);
+    let execute = def.execute.as_deref().expect("body");
+    assert!(execute.optional, "the return is the printed may");
+    let Effect::Bounce {
+        target: TargetFilter::Typed(typed),
+        selection: crate::types::ability::BounceSelection::AtResolution,
+        ..
+    } = &*execute.effect
+    else {
+        panic!("{:?}", execute.effect);
+    };
+    assert_eq!(typed.properties, vec![FilterProp::TriggerBatchMember]);
+    let grant = execute.sub_ability.as_deref().expect("if you do");
+    assert!(!grant.optional, "{grant:?}");
+    let Effect::GenericEffect {
+        static_abilities,
+        target: Some(TargetFilter::Controller),
+        ..
+    } = &*grant.effect
+    else {
+        panic!("{:?}", grant.effect);
+    };
+    let [host] = &static_abilities[..] else {
+        panic!("{static_abilities:?}");
+    };
+    assert!(
+        matches!(
+            &host.modifications[..],
+            [crate::types::ability::ContinuousModification::GrantStaticAbility { definition }]
+                if matches!(
+                    &definition.mode,
+                    crate::types::statics::StaticMode::ModifyActivationLimit { keyword, new_limit: 2 }
+                        if keyword == "loyalty"
+                ) && definition.affected == Some(TargetFilter::SelfRef)
+        ),
+        "{host:?}"
+    );
+}
+
+#[test]
+fn one_of_them_after_an_earlier_instruction_keeps_its_set_binding() {
+    // Control: once an earlier instruction published a set, "one of them" is a
+    // member of THAT set, not of the trigger batch.
+    let def = parse_trigger_line(
+        "Whenever one or more creatures you control deal combat damage to a player, exile the top two cards of your library. You may put one of them into your hand.",
+        "Prueba",
+    );
+    let text = format!("{:?}", def.execute);
+    assert!(!text.contains("TriggerBatchMember"), "{text}");
+}
+
 /// CR 115.1 + CR 603.2 + CR 608.2c: in a trigger whose event names a player,
 /// "choose another target player" excludes the event's player, and "the
 /// chosen player" is that announced target (The Lord of Pain).

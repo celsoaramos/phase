@@ -16333,7 +16333,14 @@ fn prepare_trigger_targets(state: &GameState, trigger: &PendingTrigger) -> Prepa
     let mut prepared_state = state.clone();
     let mut prepared_trigger = trigger.clone();
     if target_slots.is_empty() {
-        if prepared_trigger.distribute.is_some() {
+        // CR 601.2d + CR 603.3d: a targeted division with no chosen target
+        // divides nothing. CR 608.2d: an untargeted division ("among any number
+        // of creatures you control") is announced while the effect is applied,
+        // so it stays open for resolution instead of being settled as empty.
+        if prepared_trigger.distribute.is_some()
+            && prepared_trigger.ability.target_choice_timing
+                != crate::types::ability::TargetChoiceTiming::Resolution
+        {
             prepared_trigger.ability.distribution = Some(Vec::new());
         }
         return PreparedTriggerTargets::NoTargets {
@@ -18960,6 +18967,7 @@ fn latched_property_kind(
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -21600,8 +21608,9 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
             // surveyed permanent) reads exactly as the real resolution does.
             BindingReader::HypotheticalResolution(_) => false,
         },
-        // CR 603.4: the OUTPUT of the `Another` rewrite.
-        FilterProp::OtherThanTriggerObject => match reader {
+        // CR 603.4: the OUTPUT of the `Another` rewrite. CR 603.2c: batch
+        // membership reads the same matched event's objects.
+        FilterProp::OtherThanTriggerObject | FilterProp::TriggerBatchMember => match reader {
             // Both fire-time legs read the matched event's object through the
             // same dual path, so a filter that already carries it is symmetric.
             BindingReader::DelayedTriggerFireTime => false,

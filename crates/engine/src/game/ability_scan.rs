@@ -6912,7 +6912,9 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::Other { .. } => Axes::NONE,
         FilterProp::EnteredThisTurn => Axes::history_of(HistoryMember::TurnNumber),
         // CR 608.2k: each matches against the object or spell its trigger event named.
-        FilterProp::OtherThanTriggerObject | FilterProp::CouldBeTargetedByTriggeringSpell => Axes {
+        FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
+        | FilterProp::CouldBeTargetedByTriggeringSpell => Axes {
             event: true,
             ..Axes::NONE
         },
@@ -9631,6 +9633,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::AdditionalLandDrop { .. }
         | StaticMode::EmblemStatic
         | StaticMode::NoMaximumHandSize
+        | StaticMode::IncreaseDevotion { .. }
         | StaticMode::MayPlayAdditionalLand
         | StaticMode::CantWinTheGame
         | StaticMode::CantLoseTheGame

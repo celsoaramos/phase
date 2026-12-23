@@ -4216,6 +4216,36 @@ fn settle_deferred_counter_anaphor_ref(qty: &mut QuantityRef) {
     }
 }
 
+/// CR 608.2c: "for each of those <noun>" / "for each of them" directly after
+/// an instruction that published the objects it affected ("put a +1/+1 counter
+/// on each other creature you control. You gain 1 life for each of those
+/// creatures." — Bounding Felidar) counts that published set. A restating
+/// type word counts the members of that type; the bare pronoun counts them
+/// all. Only a chunk whose nearest earlier clause publishes its affected set
+/// has this antecedent, so a standalone or unrelated "those" keeps its prior
+/// reading.
+fn parse_prior_population_count(clause: &str, ctx: &ParseContext) -> Option<QuantityRef> {
+    if !ctx.prior_clause_publishes_tracked_set {
+        return None;
+    }
+    let (_, anaphor) = all_consuming(nom_quantity::parse_population_anaphor)
+        .parse(clause)
+        .ok()?;
+    match anaphor {
+        nom_quantity::PopulationAnaphor::Pronoun => Some(QuantityRef::TrackedSetSize),
+        nom_quantity::PopulationAnaphor::Restated(type_filter) => {
+            Some(QuantityRef::FilteredTrackedSetSize {
+                filter: Box::new(TargetFilter::Typed(TypedFilter::new(type_filter))),
+                caused_by: None,
+                destination: None,
+            })
+        }
+        // CR 111.1: "those tokens" names a token producer's population, which
+        // the token-creation readers own.
+        nom_quantity::PopulationAnaphor::Tokens => None,
+    }
+}
+
 pub(crate) fn parse_for_each_clause_with_context(
     clause: &str,
     ctx: &ParseContext,
@@ -4252,11 +4282,13 @@ pub(crate) fn parse_for_each_clause_with_context(
             return Some(qty);
         }
     }
-    let mut qty = parse_for_each_clause_with_they_controller(
+    let Some(mut qty) = parse_for_each_clause_with_they_controller(
         clause,
         PlayerAntecedents::for_each_iteration(ctx),
         ctx,
-    )?;
+    ) else {
+        return parse_prior_population_count(clause, ctx);
+    };
     // CR 608.2k: same settle as `parse_for_each_clause` — the counter-COUNT
     // anaphor keeps its established reading here, the ability's own object.
     settle_deferred_counter_anaphor_ref(&mut qty);

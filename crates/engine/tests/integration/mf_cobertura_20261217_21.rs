@@ -527,9 +527,9 @@ fn altar_of_the_pantheon_mana_ability_has_no_gap() {
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
 
-/// The full card keeps the devotion line as its only gap.
+/// The full card has no gap: the devotion line is the CR 700.5a increase.
 #[test]
-fn altar_of_the_pantheon_only_the_devotion_line_is_open() {
+fn altar_of_the_pantheon_has_no_coverage_gaps() {
     let gaps = gaps_with_subtypes(
         "Altar of the Pantheon",
         &[],
@@ -537,7 +537,7 @@ fn altar_of_the_pantheon_only_the_devotion_line_is_open() {
         &[],
         ALTAR_OF_THE_PANTHEON,
     );
-    assert_eq!(gaps, vec!["Effect:unknown".to_string()]);
+    assert!(gaps.is_empty(), "{gaps:?}");
 }
 
 /// P0 controls Altar of the Pantheon and `other` (an enchantment, legendary

@@ -488,6 +488,9 @@ pub(crate) enum ContinuationAst {
         /// CR 608.2c: how the consuming clause refers to the card chosen from
         /// the revealed hand.
         binding: RevealChoiceBinding,
+        /// CR 608.2d: how many cards are chosen from the revealed hand —
+        /// `Exactly { count: N }` for "you choose two cards from it".
+        cardinality: crate::types::ability::ObjectSelectionCardinality,
     },
     ManaRestriction {
         restrictions: Vec<ManaSpendRestriction>,
@@ -2175,6 +2178,8 @@ pub(crate) enum ChooseImperativeAst {
     RevealHandFilter {
         card_filter: TargetFilter,
         choice_optional: bool,
+        /// CR 608.2d: the chosen-card count ("you choose two cards from it").
+        cardinality: crate::types::ability::ObjectSelectionCardinality,
     },
     /// "choose N of them/those [cards]" — anaphoric reference to a previously
     /// revealed/exiled set of cards. Lowered to `Effect::ChooseFromZone`.

@@ -39141,12 +39141,14 @@ fn draw_replacement_player_slots_keep_player_referent() {
     }
 }
 
-/// CR 701.24c + CR 608.2c: Divergent Transformations contains an unmodelled per-creature
-/// resolution loop ("For each of those creatures, its controller reveals... then shuffles the rest...").
-/// The trailing shuffle must NOT be greedily absorbed as an unscoped controller shuffle;
-/// it must preserve the `unparsed_quantity` marker until the full class is implemented.
+/// CR 608.2c + CR 701.20a + CR 701.24a: Divergent Transformations' "For each of
+/// those creatures, its controller reveals … until …, puts that card onto the
+/// battlefield, then shuffles the rest into their library" repeats once per
+/// chosen target. Each repetition keeps the hit on the battlefield and
+/// shuffles THAT target's controller's library — the shuffle is scoped to the
+/// iteration's member, never an unscoped controller shuffle after the loop.
 #[test]
-fn divergent_transformations_retains_unparsed_quantity_marker_without_shuffle() {
+fn divergent_transformations_repeats_reveal_until_and_scoped_shuffle_per_target() {
     let dt = parse(
         "Undaunted (This spell costs {1} less to cast for each opponent.)\nExile two target creatures. For each of those creatures, its controller reveals cards from the top of their library until they reveal a creature card, puts that card onto the battlefield, then shuffles the rest into their library.",
         "Divergent Transformations",
@@ -39156,18 +39158,52 @@ fn divergent_transformations_retains_unparsed_quantity_marker_without_shuffle() 
     );
     let defs = reveal_chain_defs(&dt.abilities[0]);
     assert!(
-        defs.iter().any(|d| matches!(
-            &*d.effect,
-            Effect::Unimplemented { name, .. } if name == "unparsed_quantity"
-        )),
-        "Divergent Transformations must retain the unparsed_quantity marker, got {defs:?}"
-    );
-    assert!(
         !defs
             .iter()
-            .any(|d| matches!(&*d.effect, Effect::Shuffle { .. })),
-        "Divergent Transformations must not emit an unmodelled Shuffle, got {defs:?}"
+            .any(|d| matches!(&*d.effect, Effect::Unimplemented { .. })),
+        "{defs:?}"
     );
+    let reveal = defs
+        .iter()
+        .find(|d| matches!(&*d.effect, Effect::RevealUntil { .. }))
+        .expect("the per-target reveal");
+    assert!(
+        matches!(
+            &*reveal.effect,
+            Effect::RevealUntil {
+                player: TargetFilter::ParentTargetController,
+                kept_destination: Zone::Battlefield,
+                rest_destination: Zone::Library,
+                ..
+            }
+        ),
+        "{reveal:?}"
+    );
+    assert!(
+        matches!(
+            reveal.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget
+                }
+            })
+        ),
+        "{reveal:?}"
+    );
+    let shuffle = reveal
+        .sub_ability
+        .as_deref()
+        .expect("the shuffle rides the reveal");
+    assert!(
+        matches!(
+            &*shuffle.effect,
+            Effect::Shuffle {
+                target: TargetFilter::ParentTargetController
+            }
+        ),
+        "{shuffle:?}"
+    );
+    assert!(shuffle.sub_ability.is_none(), "{shuffle:?}");
 }
 
 /// CR 701.24c + CR 608.2c: a subject-elided "then shuffles the rest into their
@@ -45066,4 +45102,60 @@ fn destroy_antecedent_target_subset_is_a_mass_destroy_over_parent_targets() {
             "{text}"
         );
     }
+}
+
+/// CR 608.2c + CR 120.3: "For each of them" over a mixed target list
+/// (creatures, planeswalkers and/or players) repeats the whole two-step body —
+/// the exile and the damage to "that permanent or player" — per target; the
+/// play grant of the next sentence stays a separate instruction.
+#[test]
+fn soulfire_eruption_repeats_exile_and_damage_per_chosen_target() {
+    let se = parse(
+        "Choose any number of target creatures, planeswalkers, and/or players. For each of them, exile the top card of your library, then Soulfire Eruption deals damage equal to that card's mana value to that permanent or player. You may play the exiled cards until the end of your next turn.",
+        "Soulfire Eruption",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let defs = reveal_chain_defs(&se.abilities[0]);
+    assert!(
+        !defs
+            .iter()
+            .any(|d| matches!(&*d.effect, Effect::Unimplemented { .. })),
+        "{defs:?}"
+    );
+    let exile = defs
+        .iter()
+        .find(|d| matches!(&*d.effect, Effect::ExileTop { .. }))
+        .expect("the per-target exile");
+    assert!(
+        matches!(
+            exile.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget
+                }
+            })
+        ),
+        "{exile:?}"
+    );
+    let damage = exile
+        .sub_ability
+        .as_deref()
+        .expect("the damage rides the exile");
+    assert!(
+        matches!(
+            &*damage.effect,
+            Effect::DealDamage {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{damage:?}"
+    );
+    assert!(
+        defs.iter()
+            .any(|d| matches!(&*d.effect, Effect::CastFromZone { .. })),
+        "{defs:?}"
+    );
 }

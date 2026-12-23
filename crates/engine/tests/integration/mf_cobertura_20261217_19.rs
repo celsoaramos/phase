@@ -594,17 +594,16 @@ fn intrepid_adversary_declined_gets_nothing() {
 // ---------------------------------------------------------------------------
 // Bloodthirsty Adversary — same repeated payment, then "exile up to that many
 // target instant and/or sorcery cards … and copy them. You may cast any number
-// of the copies without paying their mana costs." The copy of a TARGETED exile
-// followed by that free cast does not cast a copy: accepting it granted a cast
-// of the exiled original, which then left exile for the graveyard (CR 707.12
-// keeps the card exiled). Coverage now reports it; Arcane Bombardment, whose
-// copies come from "each card exiled with this", does cast the copy (control).
+// of the copies without paying their mana costs." "Any number of the copies"
+// reads as the uncapped copy cast (CR 707.12a), so the free cast is a cast of a
+// COPY and the exiled card stays in exile (CR 707.12), like Arcane
+// Bombardment's copies of "each card exiled with this" (control).
 // ---------------------------------------------------------------------------
 
 const BLOODTHIRSTY_ADVERSARY: &str = "Haste\nWhen this creature enters, you may pay {2}{R} any number of times. When you pay this cost one or more times, put that many +1/+1 counters on this creature, then exile up to that many target instant and/or sorcery cards with mana value 3 or less from your graveyard and copy them. You may cast any number of the copies without paying their mana costs.";
 
 #[test]
-fn bloodthirsty_adversary_reports_only_the_copy_cast_gap() {
+fn bloodthirsty_adversary_has_no_coverage_gaps() {
     let gaps = gaps_with_subtypes(
         "Bloodthirsty Adversary",
         &["Haste"],
@@ -612,10 +611,7 @@ fn bloodthirsty_adversary_reports_only_the_copy_cast_gap() {
         &["Vampire"],
         BLOODTHIRSTY_ADVERSARY,
     );
-    assert_eq!(
-        gaps,
-        vec!["ResolverFeature:structural:targeted_exile_copy_casts_original".to_string()]
-    );
+    assert!(gaps.is_empty(), "{gaps:?}");
 }
 
 const ARCANE_BOMBARDMENT: &str = "Whenever you cast your first instant or sorcery spell each turn, exile an instant or sorcery card at random from your graveyard. Then copy each card exiled with this enchantment. You may cast any number of the copies.";
@@ -690,11 +686,11 @@ fn arcane_bombardment_casts_the_copy_and_keeps_the_card_exiled() {
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
-/// MEASURED: Bloodthirsty Adversary paid once — the counter lands, Zap is
-/// exiled, but the free cast that follows is a cast of Zap ITSELF (it ends in
-/// the graveyard), not of a copy. This is why coverage reports the card.
+/// CR 707.12: Bloodthirsty Adversary paid once — the counter lands, Zap is
+/// exiled, and the free cast is a cast of a COPY of Zap: P1 takes 2 and Zap
+/// stays in exile.
 #[test]
-fn bloodthirsty_adversary_copy_cast_casts_the_original() {
+fn bloodthirsty_adversary_casts_a_copy_and_keeps_the_card_exiled() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let adversary = scenario
@@ -758,7 +754,8 @@ fn bloodthirsty_adversary_copy_cast_casts_the_original() {
         .copied()
         .unwrap_or(0);
     assert_eq!(counters, 1);
-    assert_eq!(runner.state().objects[&zap].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&zap].zone, Zone::Exile);
+    assert_eq!(runner.state().players[1].life, 18);
 }
 
 // ---------------------------------------------------------------------------

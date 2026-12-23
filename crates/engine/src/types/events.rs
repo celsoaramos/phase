@@ -1003,6 +1003,7 @@ impl EventObjectSnapshot {
             | FilterProp::Unpaired
             | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
+            | FilterProp::TriggerBatchMember
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
             | FilterProp::MatchesLastChosenCardPredicate

@@ -4540,6 +4540,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::Unpaired
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
+        | FilterProp::TriggerBatchMember
         | FilterProp::HasColor { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType

@@ -141,7 +141,7 @@ impl ActivationRestrictionStaticGates {
             has_modify_activation_limit: static_kind_present(
                 state,
                 StaticModeKind::ModifyActivationLimit,
-            ),
+            ) || transient_modify_activation_limit_present(state),
             activate_as_instant_sources: ActivateAsInstantSources::from_presence(
                 has_static_activate_as_instant,
                 has_transient_activate_as_instant,
@@ -160,6 +160,17 @@ impl ActivationRestrictionStaticGates {
 fn transient_activate_as_instant_present(state: &crate::types::game_state::GameState) -> bool {
     super::static_abilities::player_scoped_transient_grant_definitions(state, None)
         .any(|(_, _, definition)| matches!(definition.mode, StaticMode::ActivateAsInstant { .. }))
+}
+
+/// CR 611.2a + CR 606.3: cheap presence check for resolution-installed
+/// player-scoped `ModifyActivationLimit` caps ("you may activate loyalty
+/// abilities of ~ twice this turn rather than only once" — Kaito, Dancing
+/// Shadow). Shares the player-scoped grant authority with the exact scan in
+/// `activation_limit_from_statics`.
+fn transient_modify_activation_limit_present(state: &crate::types::game_state::GameState) -> bool {
+    super::static_abilities::player_scoped_transient_grant_definitions(state, None).any(
+        |(_, _, definition)| matches!(definition.mode, StaticMode::ModifyActivationLimit { .. }),
+    )
 }
 
 /// CR 601.3: A player can begin to cast a spell only if a rule or effect allows that player
@@ -1439,6 +1450,38 @@ fn activation_limit_from_statics(
                     limit = limit.max(u32::from(new_limit));
                 }
             }
+        }
+    }
+    // CR 611.2a + CR 611.2c + CR 606.3: a cap a resolving instruction set for
+    // the rest of the turn (Kaito, Dancing Shadow; Urza Assembles the Titans)
+    // is a player-scoped resolution-installed grant. Its affected set is read
+    // live against the grant's source and controller, exactly as a printed cap
+    // is; the maximum is taken across both, so two "twice rather than only
+    // once" effects still allow only two activations (the cards' rulings).
+    for (static_source_id, controller, definition) in
+        super::static_abilities::player_scoped_transient_grant_definitions(state, Some(player))
+    {
+        let StaticMode::ModifyActivationLimit {
+            keyword: ref kw,
+            new_limit,
+        } = definition.mode
+        else {
+            continue;
+        };
+        if kw == keyword
+            && definition.affected.as_ref().is_some_and(|filter| {
+                super::filter::matches_target_filter(
+                    state,
+                    source_id,
+                    filter,
+                    &super::filter::FilterContext::from_source_with_controller(
+                        static_source_id,
+                        controller,
+                    ),
+                )
+            })
+        {
+            limit = limit.max(u32::from(new_limit));
         }
     }
     limit
