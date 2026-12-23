@@ -11,7 +11,8 @@ use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::Parser;
 
 use super::oracle_effect::conditions::{
-    parse_phase_name_set, source_saddled_filter, split_leading_conditional,
+    parse_cast_time_snapshot_condition, parse_phase_name_set, source_saddled_filter,
+    split_leading_conditional,
 };
 use super::oracle_effect::gap_diagnosis::clause_gap_unimplemented;
 #[cfg(test)]
@@ -10702,6 +10703,17 @@ fn extract_if_condition_with_card_name(
         );
     }
 
+    // CR 601.2 + CR 603.4: "if you [revealed a <type> card or] controlled a
+    // <type> as you cast this spell" on the permanent's own trigger (Orator of
+    // Ojutai) is an intervening-if over the cast-time snapshot the spell
+    // carries onto the permanent.
+    if let Some((rest, condition)) = parse_cast_time_snapshot_intervening_if(leading) {
+        return IfExtraction::hoisted(
+            strip_condition_clause(text, text.len() - leading.len(), leading.len() - rest.len()),
+            condition,
+        );
+    }
+
     // CR 603.4 + CR 601.2: "if you didn't cast it from your hand/graveyard/exile"
     // — negated zone-specific cast check (Chainer, Nightmare Adept; Phage the
     // Untouchable). The entering object must NOT have been cast from the named
@@ -13987,6 +13999,61 @@ fn parse_cast_using_variant_intervening_if(input: &str) -> OracleResult<'_, Trig
         input,
         TriggerCondition::CastVariantPaidPersistent { variant },
     ))
+}
+
+/// CR 601.2 + CR 603.4: "if <cast-time snapshot condition>," → the trigger form
+/// of the effect parser's snapshot gate. The revealed half reads the optional
+/// reveal additional cost the permanent recorded at cast (the "if it was
+/// kicked" authority); the controlled half reads `controlled_as_cast`.
+fn parse_cast_time_snapshot_intervening_if(input: &str) -> Option<(&str, TriggerCondition)> {
+    use nom::bytes::complete::tag_no_case;
+
+    let (rest, clause) = preceded(
+        tag_no_case::<_, _, OracleError<'_>>("if "),
+        terminated(
+            recognize((
+                take_until(" as you cast this spell"),
+                tag_no_case(" as you cast this spell"),
+            )),
+            peek(tag(",")),
+        ),
+    )
+    .parse(input)
+    .ok()?;
+    let condition = parse_cast_time_snapshot_condition(clause)?;
+    Some((rest, cast_time_snapshot_trigger_condition(condition)?))
+}
+
+/// Lowers the two cast-time snapshot `AbilityCondition` shapes to their
+/// `TriggerCondition` counterparts; anything else declines.
+fn cast_time_snapshot_trigger_condition(condition: AbilityCondition) -> Option<TriggerCondition> {
+    match condition {
+        AbilityCondition::ControllerControlledMatchingAsCast { filter } => {
+            Some(TriggerCondition::ControllerControlledMatchingAsCast { filter })
+        }
+        AbilityCondition::AdditionalCostPaid {
+            subject: ObjectScope::Source,
+            source,
+            origin,
+            origin_ordinal,
+            variant,
+            kicker_cost,
+            min_count,
+        } => Some(TriggerCondition::AdditionalCostPaid {
+            source,
+            origin,
+            origin_ordinal,
+            variant,
+            kicker_cost,
+            min_count,
+        }),
+        AbilityCondition::Or { conditions } => conditions
+            .into_iter()
+            .map(cast_time_snapshot_trigger_condition)
+            .collect::<Option<Vec<_>>>()
+            .map(|conditions| TriggerCondition::Or { conditions }),
+        _ => None,
+    }
 }
 
 fn parse_additional_cost_intervening_if(

@@ -1190,6 +1190,9 @@ struct CastLinkSnapshot {
     gift_recipient: Option<PlayerId>,
     additional_cost_payment_count: u32,
     additional_cost_payments: Vec<AdditionalCostInstancePayment>,
+    // CR 601.2 + CR 400.7d: the cast-time presence snapshot read by the
+    // permanent's own "as you cast this spell" trigger conditions.
+    controlled_as_cast: Vec<crate::types::ability::TargetFilter>,
     convoked_creatures: Vec<ObjectId>,
     // CR 400.7d: the object paid as a cost to cast the spell (e.g. the
     // emerge-sacrificed creature) is part of the cast-link family cleared on
@@ -12111,6 +12114,7 @@ fn deliver_replaced_batch_member(
                     gift_recipient: obj.gift_recipient,
                     additional_cost_payment_count: obj.additional_cost_payment_count,
                     additional_cost_payments: obj.additional_cost_payments.clone(),
+                    controlled_as_cast: obj.controlled_as_cast.clone(),
                     convoked_creatures: obj.convoked_creatures.clone(),
                     cast_cost_paid_object: obj.cast_cost_paid_object.clone(),
                 })
@@ -12332,6 +12336,7 @@ fn deliver_replaced_batch_member(
                 obj.gift_recipient = link.gift_recipient;
                 obj.additional_cost_payment_count = link.additional_cost_payment_count;
                 obj.additional_cost_payments = link.additional_cost_payments;
+                obj.controlled_as_cast = link.controlled_as_cast;
                 obj.convoked_creatures = link.convoked_creatures;
                 obj.cast_cost_paid_object = link.cast_cost_paid_object;
             }

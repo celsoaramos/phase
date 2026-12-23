@@ -19803,3 +19803,151 @@ fn whirlwind_denial_spares_the_object_whose_controller_pays() {
         "exactly one of the two survives: spell {spell_zone:?}, ability {ability_on_stack}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Boxing Ring: "Whenever a creature you control enters, it fights up to one
+// target creature you don't control with the same mana value."
+// ---------------------------------------------------------------------------
+
+const BOXING_RING: &str = "Whenever a creature you control enters, it fights up to one target creature you don't control with the same mana value.\n{T}: Create a Treasure token. Activate only if you control a creature that fought this turn.";
+
+/// P0 casts a 3/3 of mana value `mv` with Boxing Ring out; P1 controls a 2/2
+/// of mana value 2 and a 2/2 of mana value 3. Returns (offered target ids
+/// as P1 creature indices, which P1 creatures died).
+fn boxing_ring(mv: u32) -> (Vec<usize>, Vec<usize>) {
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_artifact_from_oracle(P0, "Boxing Ring", BOXING_RING);
+    for _ in 0..mv {
+        s.add_basic_land(P0, ManaColor::Green);
+    }
+    let fighter = s
+        .add_creature_to_hand_from_oracle(P0, "Lutador", 3, 3, "Vigilance")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: mv,
+        })
+        .id();
+    let foes = [
+        s.add_creature(P1, "Dois", 2, 2).id(),
+        s.add_creature(P1, "Três", 2, 2).id(),
+    ];
+    let mut runner = s.build();
+    for (id, foe_mv) in [(foes[0], 2), (foes[1], 3)] {
+        runner.state_mut().objects.get_mut(&id).unwrap().mana_cost = ManaCost::Cost {
+            shards: vec![],
+            generic: foe_mv,
+        };
+    }
+    let mut offered = Vec::new();
+    assert!(try_cast(&mut runner, fighter), "conjura o lutador");
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::TriggerTargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let slot = &target_slots[selection.current_slot];
+                offered = foes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, id)| slot.legal_targets.contains(&TargetRef::Object(**id)))
+                    .map(|(i, _)| i)
+                    .collect();
+                let pick = offered.first().map(|i| TargetRef::Object(foes[*i]));
+                runner
+                    .act(GameAction::ChooseTarget { target: pick })
+                    .expect("alvo aceito");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let died = foes
+        .iter()
+        .enumerate()
+        .filter(|(_, id)| runner.state().objects[*id].zone == Zone::Graveyard)
+        .map(|(i, _)| i)
+        .collect();
+    (offered, died)
+}
+
+/// CR 701.14a + CR 202.3: only the opposing creature with the entering
+/// creature's mana value is a legal target, and the fight kills it.
+#[test]
+fn boxing_ring_fights_only_a_creature_with_the_same_mana_value() {
+    assert_eq!(boxing_ring(3), (vec![1], vec![1]));
+}
+
+/// Control: with mana value 2 the other creature is the only choice.
+#[test]
+fn boxing_ring_follows_the_entering_creatures_mana_value() {
+    assert_eq!(boxing_ring(2), (vec![0], vec![0]));
+}
+
+const ORATOR_OF_OJUTAI: &str = "As an additional cost to cast this spell, you may reveal a Dragon card from your hand.\nWhen this creature enters, if you revealed a Dragon card or controlled a Dragon as you cast this spell, draw a card.";
+
+/// (Dragon in hand, Dragon on the battlefield, reveal it) -> cards drawn by the
+/// enters trigger.
+fn orator_of_ojutai(dragon_in_hand: bool, dragon_controlled: bool, reveal: bool) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let orator = scenario
+        .add_creature_to_hand_from_oracle(P0, "Orator of Ojutai", 0, 4, ORATOR_OF_OJUTAI)
+        .with_subtypes(vec!["Bird", "Monk"])
+        .id();
+    if dragon_controlled {
+        scenario
+            .add_creature(P0, "Shivan Dragon", 5, 5)
+            .with_subtypes(vec!["Dragon"]);
+    }
+    let hand_dragon = dragon_in_hand.then(|| {
+        scenario
+            .add_creature_to_hand_from_oracle(P0, "Hand Dragon", 5, 5, "")
+            .with_subtypes(vec!["Dragon"])
+            .id()
+    });
+    for _ in 0..3 {
+        scenario.add_card_to_library_top(P0, "Library Card");
+    }
+    let mut runner = scenario.build();
+    let cast = runner.cast(orator);
+    let _ = match (reveal, hand_dragon) {
+        (true, Some(dragon)) => cast.accept_optional().pay_cost_with(&[dragon]).resolve(),
+        _ => cast.decline_optional().resolve(),
+    };
+    resolve_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&orator].zone,
+        Zone::Battlefield,
+        "Orator resolved onto the battlefield"
+    );
+    let library = runner.state().players[P0.0 as usize].library.len();
+    3 - library
+}
+
+/// CR 601.2 + CR 603.4 + CR 400.7d: the enters trigger draws when a Dragon was
+/// revealed as the optional additional cost, or a Dragon was controlled as the
+/// spell was cast.
+#[test]
+fn orator_of_ojutai_draws_with_a_revealed_or_controlled_dragon() {
+    assert_eq!(orator_of_ojutai(false, true, false), 1, "controlled Dragon");
+    assert_eq!(
+        orator_of_ojutai(true, false, true),
+        1,
+        "revealed Dragon card"
+    );
+}
+
+/// Control: with neither (a Dragon card kept in hand unrevealed) it draws nothing.
+#[test]
+fn orator_of_ojutai_without_a_dragon_draws_nothing() {
+    assert_eq!(orator_of_ojutai(false, false, false), 0);
+    assert_eq!(orator_of_ojutai(true, false, false), 0);
+}

@@ -44433,6 +44433,28 @@ fn rebind_fight_another_to_earlier_targets(effect: &mut Effect, subject: &Subjec
     }
 }
 
+/// CR 701.14a + CR 202.3 + CR 608.2k: a fight target's bare "with the same mana
+/// value" compares with the other fighter (Boxing Ring: "it fights up to one
+/// target creature you don't control with the same mana value"). Once the
+/// fight's subject is known, the deferred pronoun comparand is bound to it:
+/// the triggering object, or the ability's source.
+#[inline(never)]
+fn bind_fight_relative_mana_value(subject: &TargetFilter, target: &mut TargetFilter) {
+    let scope = match subject {
+        TargetFilter::TriggeringSource => ObjectScope::EventSource,
+        TargetFilter::SelfRef => ObjectScope::Source,
+        _ => return,
+    };
+    let TargetFilter::Typed(typed) = target else {
+        return;
+    };
+    for prop in &mut typed.properties {
+        if let FilterProp::Cmc { value, .. } = prop {
+            rebind_anaphoric_object_scope(value, scope);
+        }
+    }
+}
+
 fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, original_clause: &str) {
     rebind_fight_another_to_earlier_targets(effect, subject);
     // Issue #6965: no bound subject and no target means there is nothing to
@@ -44788,9 +44810,10 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         // of the fight is the enchanted/equipped creature, not the Aura/Equipment.
         Effect::Fight {
             subject: fight_subject,
-            ..
+            target: fight_target,
         } if *fight_subject == TargetFilter::SelfRef => {
             *fight_subject = subject_filter;
+            bind_fight_relative_mana_value(fight_subject, fight_target);
         }
         // CR 613.1b + CR 110.2: "[Player] gains control of [object]" — when the
         // acting subject is a non-controller player (e.g. "an opponent of your

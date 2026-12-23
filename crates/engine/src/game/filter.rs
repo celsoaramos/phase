@@ -9464,7 +9464,13 @@ fn filter_inner_for_object(
         // non-triggered current-operation contexts.
         TargetFilter::ExiledCardByIndex { index } => {
             let card_id = trigger_source
-                .and_then(|source| source.cards_exiled_this_turn.get(*index as usize).copied())
+                .and_then(|source| {
+                    source
+                        .cards_exiled_this_turn
+                        .as_slice()
+                        .get(*index as usize)
+                        .copied()
+                })
                 .or_else(|| {
                     state
                         .cards_exiled_with_source_this_turn
