@@ -5858,6 +5858,9 @@ fn cast_object_for_scope(
         CastManaObjectScope::ResolvingActivation | CastManaObjectScope::TriggeringActivation => {
             None
         }
+        // CR 601.2f: the spell whose cost is being determined, carried only by
+        // cost-modifier resolution (`QuantityContext::spell`).
+        CastManaObjectScope::CastingSpell => ctx.spell,
     }
 }
 

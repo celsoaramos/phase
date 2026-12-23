@@ -929,6 +929,7 @@ impl EventObjectSnapshot {
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::SharesQuality { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::IsChosenCardType => Supported,
 

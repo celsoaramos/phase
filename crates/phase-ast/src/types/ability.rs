@@ -1552,6 +1552,8 @@ pub enum ChoiceType {
     },
     /// "Choose a land type" — includes basic + common nonbasic land types.
     LandType,
+    /// CR 205.3j: "choose a planeswalker type" (Leori, Sparktouched Hunter).
+    PlaneswalkerType,
     /// Choose a card predicate for resolution-scoped comparisons such as
     /// "card of the chosen kind". Unlike `Color`, this is not a persisted
     /// source choice; it classifies the card currently being revealed/checked.
@@ -2041,6 +2043,9 @@ impl Serialize for ChoiceType {
                 variant.end()
             }
             Self::LandType => serializer.serialize_unit_variant("ChoiceType", 8, "LandType"),
+            Self::PlaneswalkerType => {
+                serializer.serialize_unit_variant("ChoiceType", 18, "PlaneswalkerType")
+            }
             Self::CardPredicate { options } => {
                 let mut variant =
                     serializer.serialize_struct_variant("ChoiceType", 15, "CardPredicate", 1)?;
@@ -2240,6 +2245,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 "CardType" => Ok(Self::card_type()),
                 "CardName" => Ok(Self::card_name()),
                 "LandType" => Ok(Self::LandType),
+                "PlaneswalkerType" => Ok(Self::PlaneswalkerType),
                 "Opponent" => Ok(Self::opponent()),
                 "Player" => Ok(Self::player()),
                 "TwoColors" => Ok(Self::TwoColors),
@@ -2256,6 +2262,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                         "CardType",
                         "CardName",
                         "LandType",
+                        "PlaneswalkerType",
                         "Opponent",
                         "Player",
                         "TwoColors",
@@ -3638,6 +3645,8 @@ pub enum ChoiceValue {
     Label(String),
     CardPredicate(CardPredicateChoice),
     LandType(String),
+    /// CR 205.3j: a chosen planeswalker type.
+    PlaneswalkerType(String),
     Player(PlayerId),
     TwoColors([ManaColor; 2]),
     /// CR 608.2d: typed-keyword choice from a `ChoiceType::Keyword` option
@@ -3679,6 +3688,9 @@ impl ChoiceValue {
                     .then_some(Self::CardPredicate(predicate))
             }
             ChoiceType::LandType => Some(Self::LandType(value.to_string())),
+            ChoiceType::PlaneswalkerType => crate::types::card_type::PLANESWALKER_SUBTYPES
+                .contains(&value)
+                .then(|| Self::PlaneswalkerType(value.to_string())),
             ChoiceType::Opponent { .. } | ChoiceType::Player { .. } => value
                 .parse::<u8>()
                 .ok()
@@ -4834,6 +4846,10 @@ pub enum ManaSpendRestriction {
     /// "Spend this mana only to cast a creature spell of the chosen type."
     /// Resolved at runtime from the source's `chosen_creature_type()`.
     ChosenCreatureType,
+    /// CR 106.6: "Spend this mana only to cast a creature spell of the chosen type or
+    /// activate an ability of a creature source of the chosen type" (Secluded Courtyard).
+    /// Without `creatures_only`, any spell or source of the type (Eclipsed Realms).
+    ChosenTypeSpellOrAbility { creatures_only: bool },
     /// CR 106.6: Allows spells of `spell_type` and non-spell payments described
     /// by `ability`. `AnyNonSpellPayment` represents a prohibition affecting casts only.
     SpellTypeOrAbilityActivation {
@@ -4992,6 +5008,7 @@ impl ManaSpendRestriction {
             | ManaSpendRestriction::SpellOnly
             | ManaSpendRestriction::SpellType(_)
             | ManaSpendRestriction::ChosenCreatureType
+            | ManaSpendRestriction::ChosenTypeSpellOrAbility { .. }
             | ManaSpendRestriction::SpellTypeOrAbilityActivation { .. }
             | ManaSpendRestriction::ActivateOnly
             | ManaSpendRestriction::ActivateTagged(_)
@@ -8849,6 +8866,11 @@ pub enum FilterProp {
     /// Matches objects whose subtypes include the source object's chosen creature type.
     /// Used for "of the chosen type" patterns (Cavern of Souls, Metallic Mimic).
     IsChosenCreatureType,
+    /// CR 205.3j + CR 608.2c: "of that type" after "choose a planeswalker type"
+    /// (Leori, Sparktouched Hunter): objects of the planeswalker type chosen during
+    /// this resolution. A delayed trigger replaces it with the concrete subtype as it
+    /// is created (CR 603.7c), so a later choice doesn't change it.
+    IsChosenPlaneswalkerType,
     /// CR 205.3m + CR 608.2c: Matches objects whose subtypes include ANY
     /// creature type the source object recorded — "of a type chosen this way"
     /// after "Each player chooses a creature type" (Patriarch's Bidding), where
@@ -9408,6 +9430,7 @@ impl FilterProp {
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
@@ -10716,6 +10739,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -10993,6 +11017,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -11309,6 +11334,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsChosenPlaneswalkerType
             | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
@@ -12013,6 +12039,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -14756,6 +14783,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -14954,7 +14982,8 @@ fn cast_mana_object_scope_is_selected_dependent(scope: &CastManaObjectScope) -> 
         CastManaObjectScope::AbilityTarget | CastManaObjectScope::ResolvingActivation => true,
         CastManaObjectScope::SelfObject
         | CastManaObjectScope::TriggeringSpell
-        | CastManaObjectScope::TriggeringActivation => false,
+        | CastManaObjectScope::TriggeringActivation
+        | CastManaObjectScope::CastingSpell => false,
     }
 }
 
@@ -15598,6 +15627,12 @@ pub enum CastManaObjectScope {
     /// more mana to activate it" (Dynaheir, Invoker Adept). The payment record
     /// rides on that activation's stack object.
     TriggeringActivation,
+    /// CR 601.2f: the spell whose cost is being determined — "it" in a cost
+    /// modifier whose subject names that spell (Myth Unbound: "Your commander
+    /// costs {1} less to cast for each time it's been cast from the command
+    /// zone this game"). Only cost determination carries that spell; any other
+    /// reader finds nothing.
+    CastingSpell,
 }
 
 /// CR 106.3 + CR 601.2h: What to measure about mana spent to cast a spell.
@@ -24772,6 +24807,13 @@ pub enum DamageSource {
     /// the damage, read from the resolving ability's amassed-army binding; once
     /// that Army has left the battlefield, its last known information is used.
     AmassedArmy,
+    /// CR 201.5a + CR 113.7a + CR 608.2h: a granted ability's by-name reference
+    /// to the object that granted it ("Equipped creature has \"{T}, Sacrifice
+    /// Blazing Torch: Blazing Torch deals 2 damage to any target.\"") — the
+    /// granter deals the damage, read live while it is still that object,
+    /// otherwise through its last known information (it may have been
+    /// sacrificed to pay the cost).
+    GrantingObject,
 }
 
 /// Reject `DamageSource::EachTarget` during deserialization of single-source
@@ -33135,6 +33177,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
@@ -33418,6 +33461,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::PowerGTSource
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::PowerEqualsToughness
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
@@ -49471,6 +49515,11 @@ pub enum ReplacementPlayerScope {
     Opponent,
     /// Every player in the game, regardless of who controls the source.
     AnyPlayer,
+    /// CR 303.4b + CR 303.4m: the player the replacement's host permanent is
+    /// attached to ("If enchanted player would lose life" — Selenia's Curse).
+    /// A host attached to no player, or a replacement with no host, matches no
+    /// one.
+    EnchantedPlayer,
 }
 
 /// CR 614.1a: For `AddCounter` replacements, which player `valid_player` refers

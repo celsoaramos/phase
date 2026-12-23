@@ -4259,6 +4259,25 @@ fn parse_delayed_player_damage_body(
     ))
 }
 
+/// CR 603.7 + CR 707.10: "copy it" / "copy that ability" in a delayed trigger on an
+/// activation names the activated ability (the trigger's event source), not a parent
+/// target (Pit Automaton, Leori).
+fn bind_activation_copy_to_event(mode: &TriggerMode, inner: &mut AbilityDefinition) {
+    if !matches!(
+        mode,
+        TriggerMode::AbilityActivated
+            | TriggerMode::LoyaltyAbilityActivated
+            | TriggerMode::KeywordAbilityActivated(_)
+    ) {
+        return;
+    }
+    if let Effect::CopySpell { target, .. } = &mut *inner.effect {
+        if matches!(target, TargetFilter::ParentTarget | TargetFilter::Any) {
+            *target = TargetFilter::TriggeringSource;
+        }
+    }
+}
+
 fn try_parse_whenever_this_turn_from<'a>(
     tp: TextPair<'a>,
     unwindowed: UnwindowedWhenever,
@@ -4519,6 +4538,7 @@ fn try_parse_whenever_this_turn_from<'a>(
     if super::oracle_trigger::delayed_head_names_a_fresh_event_subject(&trigger_def) {
         super::oracle_trigger::rebind_delayed_block_controller(&mut inner);
     }
+    bind_activation_copy_to_event(&trigger_def.mode, &mut inner);
 
     let clause = ParsedEffectClause {
         history: inner_lowered
@@ -5391,19 +5411,7 @@ fn try_parse_when_next_generic_event(tp: TextPair) -> Option<ParsedEffectClause>
         DamageTargetContext::InheritedTargets,
     );
     let mut inner = inner_lowered.value;
-    // CR 603.7 + CR 707.10: "copy it" in a next-activation delayed trigger names
-    // the activated ability (the trigger's event source), not a parent target.
-    if matches!(
-        mode,
-        crate::types::triggers::TriggerMode::AbilityActivated
-            | crate::types::triggers::TriggerMode::KeywordAbilityActivated(_)
-    ) {
-        if let Effect::CopySpell { target, .. } = &mut *inner.effect {
-            if matches!(target, TargetFilter::ParentTarget | TargetFilter::Any) {
-                *target = TargetFilter::TriggeringSource;
-            }
-        }
-    }
+    bind_activation_copy_to_event(&mode, &mut inner);
 
     Some(ParsedEffectClause {
         history: inner_lowered
@@ -9010,6 +9018,36 @@ fn try_parse_chosen_name_spell_cost_grant(tp: TextPair<'_>) -> Option<ParsedEffe
     }))
 }
 
+/// CR 601.2f + CR 608.2c + CR 611.2a: "spells they cast this turn cost …" /
+/// "spells that player casts this turn cost …" inside an iterated-player
+/// frame (Academy Loremaster: "At the beginning of each player's draw step,
+/// that player may draw an additional card. If they do, spells they cast
+/// this turn cost {2} more to cast."). The pronoun names the frame's player,
+/// so the grant is bound to that player (`ScopedPlayer`) and the static
+/// authority reads the subject as the grantee's own "spells you cast".
+/// Outside such a frame the referent is not a single bound player: decline.
+#[inline(never)]
+fn spells_scoped_player_casts_this_turn_line(
+    tp: TextPair<'_>,
+    ctx: &ParseContext,
+) -> Option<(String, TargetFilter)> {
+    if !matches!(ctx.relative_player_scope, Some(ControllerRef::ScopedPlayer)) {
+        return None;
+    }
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("spells "),
+        alt((tag("they cast"), tag("that player casts"))),
+        tag(" this turn "),
+    )
+        .parse(tp.lower)
+        .ok()?;
+    let rest_start = tp.original.len() - rest.len();
+    Some((
+        format!("Spells you cast {}", &tp.original[rest_start..]),
+        TargetFilter::ScopedPlayer,
+    ))
+}
+
 /// CR 601.2f + CR 611.2a: "spells you cast from <zone> this turn cost …"
 /// (Commander Liara Portyr: "spells you cast from exile this turn cost {X}
 /// less to cast"). The "this turn" duration sits after the cast-zone phrase;
@@ -9036,18 +9074,26 @@ fn spells_cast_from_zone_this_turn_line(tp: TextPair<'_>) -> Option<String> {
     ))
 }
 
-fn try_parse_temporary_spell_cost_modification(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
+fn try_parse_temporary_spell_cost_modification(
+    tp: TextPair<'_>,
+    ctx: &ParseContext,
+) -> Option<ParsedEffectClause> {
     // The "this turn" subject duration is the structural discriminator that
     // separates this temporary effect from a printed cost-mod static. The
     // subject is "spells you cast this turn ..." (a duration on the affected
     // SET, CR 611.2a), so require the marker on the cost-modify subject before
     // delegating to the static authority.
-    let zoned_line;
+    let rewritten_line;
+    let mut grantee = TargetFilter::Controller;
     let static_line = if scan_contains_phrase(tp.lower, "spells you cast this turn") {
         tp.original
+    } else if let Some((line, player)) = spells_scoped_player_casts_this_turn_line(tp, ctx) {
+        rewritten_line = line;
+        grantee = player;
+        rewritten_line.as_str()
     } else {
-        zoned_line = spells_cast_from_zone_this_turn_line(tp)?;
-        zoned_line.as_str()
+        rewritten_line = spells_cast_from_zone_this_turn_line(tp)?;
+        rewritten_line.as_str()
     };
     if !scan_contains_phrase(tp.lower, "less to cast")
         && !scan_contains_phrase(tp.lower, "more to cast")
@@ -9075,7 +9121,7 @@ fn try_parse_temporary_spell_cost_modification(tp: TextPair<'_>) -> Option<Parse
         linked_exile_return: None,
         effect: Effect::GenericEffect {
             static_abilities: vec![StaticDefinition::continuous()
-                .affected(TargetFilter::Controller)
+                .affected(grantee)
                 .modifications(vec![ContinuousModification::GrantStaticAbility {
                     definition: Box::new(static_def.resolution_installed()),
                 }])],
@@ -14964,6 +15010,7 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
             Err(_) => alt((
                 |i| parse_lost_life_this_turn_player_predicate(i, head_relation),
                 |i| parse_other_than_event_object_controller_predicate(i, head_relation),
+                |i| parse_who_look_back_player_predicate(i, head_relation),
             ))
             .parse(input)?,
         },
@@ -15007,6 +15054,37 @@ fn parse_other_than_event_object_controller_predicate(
 
 /// CR 119.3 + CR 115.1: "who lost life this turn" on a player target (Rix
 /// Maadi Guildmage: "target player who lost life this turn loses 1 life").
+/// CR 120.2a + CR 608.2i: "who <look-back> this turn" on a player
+/// target (Hope of Ghirapur: "target player who was dealt combat damage by ~
+/// this turn"). The look-back leaves are the shared controller-predicate
+/// grammar (`parse_controller_predicate_leaves`); the population is the head
+/// noun's, so "target opponent who …" keeps only opponents.
+fn parse_who_look_back_player_predicate(
+    input: &str,
+    head_relation: PlayerRelation,
+) -> OracleResult<'_, PlayerFilter> {
+    let (rest, predicate) = preceded(
+        tag::<_, _, OracleError<'_>>("who "),
+        crate::parser::oracle_target::parse_controller_predicate_leaves,
+    )
+    .parse(input)?;
+    let predicate = match predicate {
+        PlayerFilter::OpponentDealtDamage {
+            kind,
+            source,
+            min_sources,
+            relation: _,
+        } => PlayerFilter::OpponentDealtDamage {
+            kind,
+            source,
+            min_sources,
+            relation: head_relation,
+        },
+        other => other,
+    };
+    Ok((rest, predicate))
+}
+
 fn parse_lost_life_this_turn_player_predicate(
     input: &str,
     head_relation: PlayerRelation,
@@ -16737,7 +16815,7 @@ fn parse_effect_clause_inner_with_damage_context(
     // turn" — turn-duration spell cost-modification continuous effect
     // (Rowan/Will, Scion of …). Tried after the "next spell" handlers since
     // those are the more specific one-spell forms.
-    if let Some(clause) = try_parse_temporary_spell_cost_modification(tp) {
+    if let Some(clause) = try_parse_temporary_spell_cost_modification(tp, ctx) {
         return clause;
     }
 
@@ -50220,6 +50298,8 @@ pub(crate) fn parse_named_choice_object_with_text(
         Some(ChoiceType::color())
     } else if tag::<_, _, E>("odd or even").parse(rest).is_ok() {
         Some(ChoiceType::OddOrEven)
+    } else if tag::<_, _, E>("a planeswalker type").parse(rest).is_ok() {
+        Some(ChoiceType::PlaneswalkerType)
     } else if tag::<_, _, E>("a basic land type").parse(rest).is_ok() {
         Some(ChoiceType::BasicLandType)
     } else if tag::<_, _, E>("a card type other than ")

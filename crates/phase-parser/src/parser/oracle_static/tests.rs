@@ -48151,3 +48151,48 @@ fn block_as_though_reach_reads_attacker_class() {
     );
     assert!(super::evasion::parse_block_as_though_reach(&tp, "d").is_none());
 }
+
+/// CR 601.2f + CR 903.8: Myth Unbound — "your commander" is the spell filter and
+/// "each time it's been cast" counts the casts of the spell being cast, not a
+/// triggering spell; the command-zone trigger reads the commander subject.
+#[test]
+fn your_commander_cost_reduction_counts_the_casting_commanders_casts() {
+    let parsed = crate::parser::oracle::parse_oracle_text(
+        "Your commander costs {1} less to cast for each time it's been cast from the command zone this game.\n\
+         Whenever your commander is put into the command zone from anywhere, draw a card.",
+        "Myth Unbound",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    let def = parsed
+        .statics
+        .iter()
+        .find(|d| matches!(d.mode, StaticMode::ModifyCost { .. }))
+        .expect("expected a ModifyCost static");
+    let StaticMode::ModifyCost {
+        mode,
+        spell_filter,
+        dynamic_count,
+        ..
+    } = &def.mode
+    else {
+        unreachable!()
+    };
+    assert_eq!(*mode, CostModifyMode::Reduce);
+    assert!(
+        matches!(spell_filter, Some(TargetFilter::Typed(t)) if t.properties.contains(&FilterProp::IsCommander)),
+        "spell filter names a commander: {spell_filter:?}"
+    );
+    assert_eq!(
+        *dynamic_count,
+        Some(QuantityRef::CommanderCastFromCommandZoneCount {
+            commander: Some(crate::types::ability::CastManaObjectScope::CastingSpell),
+            player: crate::types::ability::PlayerScope::Controller,
+        })
+    );
+    let trigger = parsed.triggers.first().expect("command-zone trigger");
+    assert_eq!(trigger.mode, TriggerMode::ChangesZone);
+    assert_eq!(trigger.destination, Some(Zone::Command));
+    assert_eq!(trigger.origin, None);
+}

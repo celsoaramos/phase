@@ -1849,6 +1849,35 @@ enum ActivationTail {
     Tagged(AbilityTag),
 }
 
+/// CR 106.6: "a [creature] spell of the chosen type or activate an ability of a
+/// [creature] source of the chosen type" (Secluded Courtyard, Eclipsed Realms).
+/// Both halves name the same objects, so a mixed pair declines.
+fn parse_chosen_type_spell_or_ability(
+    rest: &str,
+    rest_lower: &str,
+) -> Option<ManaSpendRestriction> {
+    fn creature(input: &str) -> OracleResult<'_, bool> {
+        map(opt(tag("creature ")), |found: Option<&str>| found.is_some()).parse(input)
+    }
+    let ((spell, source), _) = nom_on_lower(rest, rest_lower, |i| {
+        all_consuming(terminated(
+            (
+                delimited(tag("a "), creature, tag("spell of the chosen type or ")),
+                delimited(
+                    (opt(tag("to ")), tag("activate an ability of a ")),
+                    creature,
+                    tag("source of the chosen type"),
+                ),
+            ),
+            opt(tag(".")),
+        ))
+        .parse(i)
+    })?;
+    (spell == source).then_some(ManaSpendRestriction::ChosenTypeSpellOrAbility {
+        creatures_only: spell,
+    })
+}
+
 fn split_restricted_spell_and_activation(rest: &str) -> (&str, ActivationTail) {
     // Anchor on the activation suffix prefix instead of the first " or " so
     // spell type unions ("instant or sorcery") stay inside the spell half.
@@ -2320,6 +2349,10 @@ fn parse_single_cast_clause(rest: &str) -> Option<Vec<ManaSpendRestriction>> {
     // present, emit a combined SpellTypeOrAbilityActivation restriction whose
     // `ability` scope is `OfSpellType` (typed suffix) or `Any` (generic suffix).
     let (spell_part, activation_tail) = split_restricted_spell_and_activation(rest);
+
+    if let Some(restriction) = parse_chosen_type_spell_or_ability(rest, &rest_lower) {
+        return Some(vec![restriction]);
+    }
 
     if spell_part.contains("of the chosen type") {
         return Some(vec![ManaSpendRestriction::ChosenCreatureType]);

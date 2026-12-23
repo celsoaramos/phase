@@ -18872,6 +18872,8 @@ fn latched_property_kind(
     Some(match property {
         FilterProp::Another => Some(LatchedRelativeProperty::Another),
         FilterProp::IsChosenCreatureType => Some(LatchedRelativeProperty::ChosenCreatureType),
+        // Bound to a concrete subtype as the delayed trigger is created.
+        FilterProp::IsChosenPlaneswalkerType => return None,
         FilterProp::AttachedTo {
             to: AttachmentReferent::Source,
         } => Some(LatchedRelativeProperty::AttachedToDoubler),
@@ -20866,6 +20868,9 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
                 // CR 602.2b: the payment record rides on the activation itself,
                 // which neither reader carries.
                 CastManaObjectScope::ResolvingActivation => true,
+                // CR 601.2f: only cost determination carries the spell being
+                // cast; neither reader does.
+                CastManaObjectScope::CastingSpell => true,
                 // CR 602.2b + CR 603.2: the activation named by the matched event.
                 CastManaObjectScope::TriggeringActivation => match reader {
                     BindingReader::DelayedTriggerFireTime => false,
@@ -21618,6 +21623,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // read live from the same place on both legs — the prop-level
         // counterpart of `TargetFilter::HasChosenName`.
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType

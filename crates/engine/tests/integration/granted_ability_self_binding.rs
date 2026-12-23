@@ -599,6 +599,14 @@ lose 2 life.\"";
 const CLASS_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
     // CR 701.3d + CR 201.5a: "Unattach <granter>" is the granter-bound unattach cost.
     (HEARTSEEKER, "Heartseeker", &["Artifact"], &["Equipment"]),
+    // CR 201.5a + CR 113.7a: "<granter> deals …" names the granter as the damage source.
+    (
+        BLAZING_TORCH,
+        "Blazing Torch",
+        &["Artifact"],
+        &["Equipment"],
+    ),
+    (NINJAS_KUNAI, "Ninja's Kunai", &["Artifact"], &["Equipment"]),
     (
         CITIZENS_CROWBAR,
         "Citizen's Crowbar",
@@ -709,18 +717,11 @@ Exile target artifact or creature.\n[\u{2212}8]: Exile all graveyards. Add {R}{R
 /// that name would read the host.
 const REFUSED_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
     (
-        BLAZING_TORCH,
-        "Blazing Torch",
-        &["Artifact"],
-        &["Equipment"],
-    ),
-    (
         MEANDERED_TOWERSHELL,
         "Meandered Towershell",
         &["Enchantment"],
         &["Aura"],
     ),
-    (NINJAS_KUNAI, "Ninja's Kunai", &["Artifact"], &["Equipment"]),
     (
         RAZOR_BOOMERANG,
         "Razor Boomerang",

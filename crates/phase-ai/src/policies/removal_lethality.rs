@@ -151,12 +151,15 @@ fn effect_damage_source(
         // enum doc.
         // CR 701.47c: the amassed Army is chosen while the ability resolves, so
         // it is not known during target selection either.
+        // CR 201.5a: the granter is stamped on the resolving ability, which the
+        // policy context does not carry.
         Some(
             DamageSource::EachTarget
             | DamageSource::TriggeringSource
             | DamageSource::EventTarget
             | DamageSource::BlockedAttacker
-            | DamageSource::AmassedArmy,
+            | DamageSource::AmassedArmy
+            | DamageSource::GrantingObject,
         ) => EffectDamageSource::Unresolved,
     }
 }

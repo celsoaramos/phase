@@ -82832,6 +82832,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsChosenPlaneswalkerType
         | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenCardType
@@ -124697,6 +124698,109 @@ fn strip_each_player_subject_coin_flip_result_clause() {
     );
 }
 
+/// CR 601.2f + CR 611.2a: "spells you cast from <zone> this turn cost {X} less
+/// to cast, where X is …" — the duration after the cast-zone phrase is peeled
+/// so the static authority keeps the zone in `spell_filter`, and the where-X
+/// reads the combat-scoped count (Commander Liara Portyr).
+#[test]
+fn spells_cast_from_zone_this_turn_cost_reduction_keeps_zone_and_where_x() {
+    use crate::types::ability::{FilterProp, PlayerFilter};
+    let def = parse_effect_chain(
+        "Spells you cast from exile this turn cost {X} less to cast, where X is the number of players being attacked.",
+        AbilityKind::Spell,
+    );
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*def.effect
+    else {
+        panic!("expected a transient static grant, got {:?}", def.effect);
+    };
+    let ContinuousModification::GrantStaticAbility { definition } =
+        &static_abilities[0].modifications[0]
+    else {
+        panic!("expected GrantStaticAbility");
+    };
+    let StaticMode::ModifyCost {
+        spell_filter: Some(TargetFilter::Typed(tf)),
+        dynamic_count: Some(QuantityRef::PlayerCount { filter }),
+        ..
+    } = &definition.mode
+    else {
+        panic!(
+            "expected a zoned dynamic ModifyCost, got {:?}",
+            definition.mode
+        );
+    };
+    assert!(tf
+        .properties
+        .contains(&FilterProp::InZone { zone: Zone::Exile }));
+    assert!(matches!(filter, PlayerFilter::OpponentAttacked { .. }));
+}
+
+/// CR 115.1 + CR 120.2a + CR 608.2i: a "who was dealt combat damage by ~ this
+/// turn" relative clause narrows the player target instead of being dropped —
+/// only a player the source damaged in combat this turn is legal.
+#[test]
+fn target_player_who_was_dealt_combat_damage_by_self_narrows_the_slot() {
+    use crate::types::ability::{DamageKindFilter, PlayerFilter, PlayerRelation};
+    let def = parse_effect_chain(
+        "Target player who was dealt combat damage by ~ this turn discards a card.",
+        AbilityKind::Activated,
+    );
+    let Effect::Discard { target, .. } = &*def.effect else {
+        panic!("expected Discard, got {:?}", def.effect);
+    };
+    assert_eq!(
+        *target,
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::OpponentDealtDamage {
+                kind: DamageKindFilter::CombatOnly,
+                source: Some(Box::new(TargetFilter::SelfRef)),
+                min_sources: 1,
+                relation: PlayerRelation::All,
+            }),
+        }
+    );
+}
+
+/// CR 601.2f + CR 608.2c + CR 611.2a: "spells they cast this turn cost {2}
+/// more" under a scoped player (Academy Loremaster's "each player's draw
+/// step") grants the raise to that player, not to the ability's controller.
+#[test]
+fn scoped_player_spells_cast_this_turn_raise_targets_the_scoped_player() {
+    let parsed = crate::parser::oracle::parse_oracle_text(
+        "At the beginning of each player's draw step, that player may draw an additional card. If they do, spells they cast this turn cost {2} more to cast.",
+        "Academy Loremaster",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let trigger = parsed.triggers.first().expect("draw-step trigger");
+    let mut node = trigger.execute.as_deref();
+    let mut grant = None;
+    while let Some(def) = node {
+        if let Effect::GenericEffect {
+            static_abilities, ..
+        } = &*def.effect
+        {
+            grant = static_abilities.first().cloned();
+        }
+        node = def.sub_ability.as_deref();
+    }
+    let grant = grant.expect("transient spell-cost grant");
+    assert_eq!(grant.affected, Some(TargetFilter::ScopedPlayer));
+    let ContinuousModification::GrantStaticAbility { definition } = &grant.modifications[0] else {
+        panic!("expected GrantStaticAbility");
+    };
+    assert!(matches!(
+        definition.mode,
+        StaticMode::ModifyCost {
+            mode: CostModifyMode::Raise,
+            ..
+        }
+    ));
+}
+
 /// CR 701.19a + CR 614.1a: a rider gated on "if|when it regenerates this way",
 /// trailing (Debt of Loyalty) or leading (Matopi Golem), folds onto the
 /// regeneration as its `ContinuationStep`; without the gate the clause stays
@@ -124794,43 +124898,4 @@ fn remove_a_number_of_counters_reads_the_equal_to_quantity() {
         AbilityKind::Spell,
     );
     assert!(!matches!(&*def.effect, Effect::RemoveCounter { .. }));
-}
-
-/// CR 601.2f + CR 611.2a: "spells you cast from <zone> this turn cost {X} less
-/// to cast, where X is …" — the duration after the cast-zone phrase is peeled
-/// so the static authority keeps the zone in `spell_filter`, and the where-X
-/// reads the combat-scoped count (Commander Liara Portyr).
-#[test]
-fn spells_cast_from_zone_this_turn_cost_reduction_keeps_zone_and_where_x() {
-    use crate::types::ability::{FilterProp, PlayerFilter};
-    let def = parse_effect_chain(
-        "Spells you cast from exile this turn cost {X} less to cast, where X is the number of players being attacked.",
-        AbilityKind::Spell,
-    );
-    let Effect::GenericEffect {
-        static_abilities, ..
-    } = &*def.effect
-    else {
-        panic!("expected a transient static grant, got {:?}", def.effect);
-    };
-    let ContinuousModification::GrantStaticAbility { definition } =
-        &static_abilities[0].modifications[0]
-    else {
-        panic!("expected GrantStaticAbility");
-    };
-    let StaticMode::ModifyCost {
-        spell_filter: Some(TargetFilter::Typed(tf)),
-        dynamic_count: Some(QuantityRef::PlayerCount { filter }),
-        ..
-    } = &definition.mode
-    else {
-        panic!(
-            "expected a zoned dynamic ModifyCost, got {:?}",
-            definition.mode
-        );
-    };
-    assert!(tf
-        .properties
-        .contains(&FilterProp::InZone { zone: Zone::Exile }));
-    assert!(matches!(filter, PlayerFilter::OpponentAttacked { .. }));
 }
