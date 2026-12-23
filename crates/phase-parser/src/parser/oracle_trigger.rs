@@ -8520,6 +8520,12 @@ fn parse_unless_they_branch_by_verb(input: &str) -> Option<(AbilityCost, &str)> 
         let (cost, after) = parse_unless_they_discard_cost(rest)?;
         return Some((cost, after));
     }
+    // CR 118.12a + CR 406.2: "exile(s) all cards from their graveyard"
+    if let Ok((rest, _)) =
+        alt((tag::<_, _, OracleError<'_>>("exiles "), tag("exile "))).parse(input)
+    {
+        return parse_unless_they_exile_graveyard_cost(rest);
+    }
     // CR 118.12a + CR 107.4: "pay(s) {mana}" / "{B} or {3}" disjunction
     if let Ok((rest, _)) = alt((tag::<_, _, OracleError<'_>>("pays "), tag("pay "))).parse(input) {
         let boundary = unless_branch_boundary(rest);
@@ -8592,6 +8598,52 @@ fn parse_unless_they_discard_cost(input: &str) -> Option<(AbilityCost, &str)> {
     parse_unless_discard_cost_phrase(branch_text).map(|cost| (cost, after))
 }
 
+/// CR 118.12a + CR 406.2: Parse the tail of "they exile all cards from their
+/// graveyard" preserving the unconsumed remainder. The cost moves every card
+/// the payer owns in their graveyard to exile, so it asks for no choice and is
+/// payable even with an empty graveyard (zero cards are exiled). Inside the
+/// cost, `ControllerRef::You` names the payer: the payment authority resolves
+/// the embedded effect with the payer as its controller.
+#[inline(never)]
+fn parse_unless_they_exile_graveyard_cost(input: &str) -> Option<(AbilityCost, &str)> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("all cards from "),
+        alt((tag("their "), tag("your "))),
+        tag("graveyard"),
+    )
+        .parse(input)
+        .ok()?;
+    let target = TargetFilter::Typed(
+        TypedFilter::new(TypeFilter::Card)
+            .controller(ControllerRef::You)
+            .properties(vec![FilterProp::InZone {
+                zone: Zone::Graveyard,
+            }]),
+    );
+    let effect = Effect::ChangeZoneAll {
+        actor: crate::types::ability::LibraryInstructionActor::Controller,
+        origin: Some(Zone::Graveyard),
+        destination: Zone::Exile,
+        target,
+        enters_under: None,
+        enter_tapped: Default::default(),
+        enters_attacking: false,
+        enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
+        face_down_profile: None,
+        library_position: None,
+        library_shuffle: Default::default(),
+        random_order: false,
+        host_restriction: None,
+    };
+    Some((
+        AbilityCost::EffectCost {
+            effect: Box::new(effect),
+        },
+        rest,
+    ))
+}
+
 /// CR 119.4 + CR 118.12: Parse the tail of "they pay N life" preserving
 /// the unconsumed remainder.
 fn parse_unless_they_pay_life(input: &str) -> Option<(AbilityCost, &str)> {
@@ -8637,6 +8689,8 @@ fn unless_branch_boundary(input: &str) -> usize {
             value((), tag("sacrifice ")),
             value((), tag("discards ")),
             value((), tag("discard ")),
+            value((), tag("exiles ")),
+            value((), tag("exile ")),
             value((), tag("pays ")),
             value((), tag("pay ")),
         ))

@@ -10415,6 +10415,29 @@ fn effect_counter_unless_parses_non_mana_costs() {
         "discard unless must parse, got {:?}",
         discard.unless_pay
     );
+
+    // CR 118.12a + CR 406.2: exiling the payer's whole graveyard is an
+    // effect cost with no choice (Grip of Amnesia).
+    let exile = parse_effect_chain(
+        "Counter target spell unless its controller exiles all cards from their graveyard.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(*exile.effect, Effect::Counter { .. }));
+    let unless_pay = exile.unless_pay.expect("graveyard exile unless must parse");
+    assert_eq!(unless_pay.payer, TargetFilter::ParentTargetController);
+    let AbilityCost::EffectCost { effect } = &unless_pay.cost else {
+        panic!("expected an effect cost, got {:?}", unless_pay.cost);
+    };
+    let Effect::ChangeZoneAll {
+        origin: Some(Zone::Graveyard),
+        destination: Zone::Exile,
+        target: TargetFilter::Typed(tf),
+        ..
+    } = effect.as_ref()
+    else {
+        panic!("expected a graveyard-to-exile mass move, got {effect:?}");
+    };
+    assert_eq!(tf.controller, Some(ControllerRef::You));
 }
 
 /// Assert a counter clause parsed to a whole-sentence `Effect::Unimplemented`

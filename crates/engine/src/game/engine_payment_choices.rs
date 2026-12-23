@@ -2354,6 +2354,34 @@ pub(super) fn handle_unless_payment(
                         return Ok(action_result(events, state.waiting_for.clone()));
                     }
                 }
+                // CR 118.12a + CR 406.2: "unless its controller exiles all cards
+                // from their graveyard" (Grip of Amnesia) — a mass move with no
+                // choice, performed by the payer. The payer is the move's
+                // controller, so the cost's `ControllerRef::You` reads the payer's
+                // own graveyard; an empty graveyard still pays (zero cards move).
+                Effect::ChangeZoneAll {
+                    destination,
+                    enters_under: None,
+                    ..
+                } if *destination != Zone::Battlefield => {
+                    let mut move_ability = pending_effect.as_ref().clone();
+                    move_ability.effect = *effect.clone();
+                    move_ability.controller = player;
+                    move_ability.set_unpinned_targets(Vec::new());
+                    move_ability.unless_pay = None;
+                    move_ability.sub_ability = None;
+                    if let Err(e) =
+                        effects::change_zone::resolve_all(state, &move_ability, events)
+                    {
+                        return Err(EngineError::InvalidAction(format!("{e:?}")));
+                    }
+                    if matches!(
+                        state.waiting_for,
+                        WaitingFor::ReplacementChoice { .. }
+                    ) {
+                        return Ok(action_result(events, state.waiting_for.clone()));
+                    }
+                }
                 _ => payment_failed = true,
             },
             AbilityCost::Unimplemented { .. } => {
