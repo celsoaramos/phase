@@ -103,6 +103,7 @@ mod mf_flags_1209b;
 mod mf_flags_1222;
 mod mf_flags_1222b;
 mod mf_flags_1223;
+mod mf_flags_1223b;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -636,6 +637,13 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // 23/12/2026 ("jogada ruim do robô" 3ae630d7): Wizard's Staff activated over and over
     // while already on the only Wizard. Proof-backed; fails open.
     if let Some(decision) = mf_flags_1223::assess_equip_without_a_better_host(ctx) {
+        return decision;
+    }
+
+    // 23/12/2026 ("jogada ruim do robô" b8bac02f): Solitude evoked in the opponent's
+    // first upkeep, exiling a second card from hand with no creature on the
+    // battlefield. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1223b::assess_evoke_without_a_target(ctx) {
         return decision;
     }
 

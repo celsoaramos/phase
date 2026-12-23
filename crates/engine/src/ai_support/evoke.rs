@@ -132,6 +132,27 @@ pub fn evoke_prompt_facts(state: &GameState) -> Option<EvokePromptFacts> {
     })
 }
 
+/// The immediate outcome of casting `object_id` when evoke is the only cost
+/// `player` can pay: no choice is shown then, so the cast itself is the decision.
+/// `None` when the normal cost is affordable too, or evoke is not.
+pub fn evoke_only_cast_outcome(
+    state: &GameState,
+    player: crate::types::player::PlayerId,
+    object_id: crate::types::identifiers::ObjectId,
+) -> Option<EvokeImmediateOutcome> {
+    if !crate::game::casting::evoke_is_the_only_affordable_cast(state, player, object_id) {
+        return None;
+    }
+    let entry_state = crate::game::casting::project_evoke_entry_state(state, player, object_id)?;
+    let object = entry_state.objects.get(&object_id)?;
+    Some(immediate_evoke_outcome(
+        &entry_state,
+        player,
+        object_id,
+        object,
+    ))
+}
+
 fn immediate_evoke_outcome(
     state: &GameState,
     player: crate::types::player::PlayerId,
