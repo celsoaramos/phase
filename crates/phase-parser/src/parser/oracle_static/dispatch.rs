@@ -4369,7 +4369,7 @@ pub(crate) fn parse_static_line_inner(
         // quality is never silently weakened to the bare "any blocker" (None)
         // requirement. Mirrors the attached-grant paths (grammar.rs / shared.rs)
         // which distinguish the same three cases via the shared conjunct helper:
-        //   * Recognized quality   → typed `MustBeBlocked { by: Some(filter) }`.
+        //   * Recognized quality   → typed `MustBeBlocked { by: Some(filter), min_blockers: 1 }`.
         //   * Unrecognized quality → leave the line Unimplemented (`return None`);
         //     emitting `by: None` here would force a block by ANY creature and
         //     drop the quality restriction. Falling through surfaces the gap to
@@ -4378,17 +4378,23 @@ pub(crate) fn parse_static_line_inner(
         match extract_must_be_blocked_by_conjunct(tp.lower) {
             Some(MustBeBlockedByConjunct::Recognized(filter)) => {
                 return Some(
-                    StaticDefinition::new(StaticMode::MustBeBlocked { by: Some(filter) })
-                        .affected(TargetFilter::SelfRef)
-                        .description(text.to_string()),
+                    StaticDefinition::new(StaticMode::MustBeBlocked {
+                        by: Some(filter),
+                        min_blockers: 1,
+                    })
+                    .affected(TargetFilter::SelfRef)
+                    .description(text.to_string()),
                 );
             }
             Some(MustBeBlockedByConjunct::Unrecognized(_)) => return None,
             None => {
                 return Some(
-                    StaticDefinition::new(StaticMode::MustBeBlocked { by: None })
-                        .affected(TargetFilter::SelfRef)
-                        .description(text.to_string()),
+                    StaticDefinition::new(StaticMode::MustBeBlocked {
+                        by: None,
+                        min_blockers: 1,
+                    })
+                    .affected(TargetFilter::SelfRef)
+                    .description(text.to_string()),
                 );
             }
         }

@@ -12715,7 +12715,9 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         StaticMode::MustBeBlockedByAll {
             blockers: Some(filter),
         }
-        | StaticMode::MustBeBlocked { by: Some(filter) } => {
+        | StaticMode::MustBeBlocked {
+            by: Some(filter), ..
+        } => {
             target_filter_controller_is_relative(filter)
         }
         // CR 109.5 + CR 701.15b: the avoided player is the INSTALLING player,
@@ -12830,7 +12832,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::Lifelink
         | StaticMode::CantTap
         | StaticMode::CantUntap
-        | StaticMode::MustBeBlocked { by: None }
+        | StaticMode::MustBeBlocked { by: None, .. }
         | StaticMode::MustBeBlockedByAll { blockers: None }
         | StaticMode::Goaded
         | StaticMode::CombatAlone { .. }

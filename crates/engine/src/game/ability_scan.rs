@@ -9529,7 +9529,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::AttachmentRestriction { filter }
         | StaticMode::BlockRestriction { filter }
         | StaticMode::MaxUntapPerType { filter, .. } => census(filter, mode),
-        StaticMode::MustBeBlocked { by: filter }
+        StaticMode::MustBeBlocked { by: filter, .. }
         | StaticMode::MustBeBlockedByAll { blockers: filter } => census_opt(filter, mode),
         StaticMode::MaximumHandSize { modification } => match modification {
             HandSizeModification::EqualTo(quantity) => scan_quantity_expr(quantity, mode),

@@ -1204,6 +1204,16 @@ impl<'de> Deserialize<'de> for RequiredDefender {
     }
 }
 
+/// CR 509.1c: the bare "must be blocked if able" requirement is obeyed by one
+/// blocker.
+fn default_min_blockers() -> u32 {
+    1
+}
+
+fn is_single_blocker(n: &u32) -> bool {
+    *n == 1
+}
+
 /// All static ability modes from Forge's static ability registry.
 /// Matched case-sensitively against Forge mode strings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2378,8 +2388,18 @@ pub enum StaticMode {
     /// `coverage::is_data_carrying_static`); enforced by direct pattern-match in
     /// combat.rs declare-blockers validation. Positive mirror of
     /// `CantBeBlockedBy { filter }`.
+    ///
+    /// `min_blockers` is how many such blockers obey the requirement: 1 for
+    /// "must be blocked if able", 2 for "must be blocked by two or more
+    /// creatures if able" (Gorm the Great). A declaration with fewer obeys
+    /// nothing of this requirement (CR 509.1c counts whole requirements).
     MustBeBlocked {
         by: Option<TargetFilter>,
+        #[serde(
+            default = "default_min_blockers",
+            skip_serializing_if = "is_single_blocker"
+        )]
+        min_blockers: u32,
     },
     /// CR 509.1c: "All creatures able to block this creature do so" (Lure,
     /// Prized Unicorn, Breaker of Armies, …). Unlike [`MustBeBlocked`], this
@@ -4153,12 +4173,22 @@ impl fmt::Display for StaticMode {
             // Tier 2
             StaticMode::CantTap => write!(f, "CantTap"),
             StaticMode::CantUntap => write!(f, "CantUntap"),
-            StaticMode::MustBeBlocked { by: None } => write!(f, "MustBeBlocked"),
+            StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            } => write!(f, "MustBeBlocked"),
             // CR 509.1c: TargetFilter has no parseable string form — Debug
             // format, one-way (mirrors CantBeBlockedBy). No from_str
-            // reconstruction; the Some form is parse-time only.
-            StaticMode::MustBeBlocked { by: Some(filter) } => {
+            // reconstruction; the Some form (and a blocker minimum above one)
+            // is parse-time only.
+            StaticMode::MustBeBlocked {
+                by: Some(filter),
+                min_blockers: 1,
+            } => {
                 write!(f, "MustBeBlocked:By({filter:?})")
+            }
+            StaticMode::MustBeBlocked { by, min_blockers } => {
+                write!(f, "MustBeBlocked:By({by:?}):Min({min_blockers})")
             }
             StaticMode::CantPhaseIn => write!(f, "CantPhaseIn"),
             StaticMode::MustBeBlockedByAll { blockers: None } => write!(f, "MustBeBlockedByAll"),
@@ -4784,7 +4814,10 @@ impl FromStr for StaticMode {
             // Tier 2
             "CantTap" => StaticMode::CantTap,
             "CantUntap" => StaticMode::CantUntap,
-            "MustBeBlocked" => StaticMode::MustBeBlocked { by: None },
+            "MustBeBlocked" => StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            },
             "CantPhaseIn" => StaticMode::CantPhaseIn,
             "MustBeBlockedByAll" => StaticMode::MustBeBlockedByAll { blockers: None },
             "Goaded" => StaticMode::Goaded,
@@ -5618,7 +5651,10 @@ mod tests {
         assert_eq!(StaticMode::from_str("Flying").unwrap(), StaticMode::Flying);
         assert_eq!(
             StaticMode::from_str("MustBeBlocked").unwrap(),
-            StaticMode::MustBeBlocked { by: None }
+            StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1
+            }
         );
         assert_eq!(
             StaticMode::from_str("NoMaximumHandSize").unwrap(),
@@ -5709,7 +5745,10 @@ mod tests {
             // Tier 2: rule-mod statics
             StaticMode::CantTap,
             StaticMode::CantUntap,
-            StaticMode::MustBeBlocked { by: None },
+            StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            },
             StaticMode::CantPhaseIn,
             StaticMode::CombatAlone {
                 action: CombatAloneAction::Attack,
@@ -6025,7 +6064,10 @@ mod tests {
             },
             StaticMode::CantBeBlocked,
             StaticMode::Flying,
-            StaticMode::MustBeBlocked { by: None },
+            StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            },
             StaticMode::MustAttackAwayFromSource,
             StaticMode::MustAttackIfControllerAttacks,
             StaticMode::GrantsExtraVote,

@@ -22698,13 +22698,16 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
         // Uses AddStaticMode so the mode propagates through the layer system to
         // static_definitions, where combat.rs checks it.
         ImperativeFamilyAst::MustBeBlocked => Effect::GenericEffect {
-            static_abilities: vec![
-                StaticDefinition::new(StaticMode::MustBeBlocked { by: None }).modifications(vec![
-                    ContinuousModification::AddStaticMode {
-                        mode: StaticMode::MustBeBlocked { by: None },
-                    },
-                ]),
-            ],
+            static_abilities: vec![StaticDefinition::new(StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            })
+            .modifications(vec![ContinuousModification::AddStaticMode {
+                mode: StaticMode::MustBeBlocked {
+                    by: None,
+                    min_blockers: 1,
+                },
+            }])],
             duration: Some(Duration::UntilEndOfTurn),
             target: None,
             end_cost: None,

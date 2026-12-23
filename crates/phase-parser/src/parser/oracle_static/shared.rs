@@ -639,15 +639,18 @@ pub(crate) fn try_parse_inverted_attached_combat_grant(
 
         // CR 509.1c: the FILTERED "must be blocked by <quality> if able" conjunct
         // (Ace's Baseball Bat: "must be blocked by a Dalek if able") lowers to the
-        // typed `MustBeBlocked { by: Some(filter) }` requirement, gated on the same
+        // typed `MustBeBlocked { by: Some(filter), min_blockers: 1 }` requirement, gated on the same
         // combat condition as the grant (so it inherits the "as long as ~ is
         // attacking" gate). Modeled, not an `Unimplemented` residual.
         if let Some(filter) = parse_must_be_blocked_by_filter(&residual_lower) {
             defs.push(
-                StaticDefinition::new(StaticMode::MustBeBlocked { by: Some(filter) })
-                    .affected(affected.clone())
-                    .condition(gate.clone())
-                    .description(residual_text.clone()),
+                StaticDefinition::new(StaticMode::MustBeBlocked {
+                    by: Some(filter),
+                    min_blockers: 1,
+                })
+                .affected(affected.clone())
+                .condition(gate.clone())
+                .description(residual_text.clone()),
             );
             continue;
         }
@@ -1762,7 +1765,7 @@ fn rule_static_predicate_to_activation_compound_mode(
         | RuleStaticPredicate::CantBeSacrificed
         | RuleStaticPredicate::MustAttack
         | RuleStaticPredicate::MustBlock
-        | RuleStaticPredicate::MustBeBlocked
+        | RuleStaticPredicate::MustBeBlocked { .. }
         | RuleStaticPredicate::Goaded
         | RuleStaticPredicate::BlockOnlyCreaturesWithFlying
         | RuleStaticPredicate::Shroud
@@ -7791,16 +7794,35 @@ pub(crate) fn parse_combat_rule_static_predicate_with_defended_nom(
                 tag("must block if able"),
             )),
         ),
+        map(parse_must_be_blocked_requirement, |min_blockers| {
+            (RuleStaticPredicate::MustBeBlocked { min_blockers }, None)
+        }),
         value(
-            (RuleStaticPredicate::MustBeBlocked, None),
+            (RuleStaticPredicate::Goaded, None),
+            alt((tag("is goaded"), tag("are goaded"))),
+        ),
+    ))
+    .parse(input)
+}
+
+/// CR 509.1c: an unfiltered "must be blocked" requirement and how many
+/// blockers obey it: "must be blocked [each combat] if able" → 1, "must be
+/// blocked by two or more creatures if able" (Gorm the Great) → N. A filtered
+/// quality ("must be blocked by a Dalek if able") is not this form; it is read
+/// by `parse_must_be_blocked_by_quality`.
+pub(crate) fn parse_must_be_blocked_requirement(input: &str) -> OracleResult<'_, u32> {
+    alt((
+        value(
+            1,
             alt((
                 tag("must be blocked each combat if able"),
                 tag("must be blocked if able"),
             )),
         ),
-        value(
-            (RuleStaticPredicate::Goaded, None),
-            alt((tag("is goaded"), tag("are goaded"))),
+        nom::sequence::delimited(
+            tag("must be blocked by "),
+            nom_primitives::parse_number,
+            tag(" or more creatures if able"),
         ),
     ))
     .parse(input)

@@ -2824,7 +2824,10 @@ Red-Eye — Whenever chaos ensues, for each opponent, goad up to one target crea
             Duration::UntilEndOfTurn,
             TargetFilter::SpecificObject { id: obj_id },
             vec![ContinuousModification::AddStaticMode {
-                mode: StaticMode::MustBeBlocked { by: None },
+                mode: StaticMode::MustBeBlocked {
+                    by: None,
+                    min_blockers: 1,
+                },
             }],
             None,
         );
