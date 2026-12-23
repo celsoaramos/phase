@@ -5705,6 +5705,9 @@ fn fmt_trigger_condition(
         TC::ChoseOtherRingBearer => "chose a creature other than this as your Ring-bearer".into(),
         TC::ChoseRingBearer => "you chose a creature as your Ring-bearer".into(),
         TC::ControlsType { filter } => format!("you control {}", fmt_target(filter)),
+        TC::ControllerControlledMatchingAsCast { filter } => {
+            format!("you controlled {} as cast", fmt_target(filter))
+        }
         TC::NoSpellsCastLastTurn => "no spells cast last turn".into(),
         TC::TwoOrMoreSpellsCastLastTurn => "two or more spells cast last turn".into(),
         TC::DuringPlayersTurn { player } => {
@@ -12902,6 +12905,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::WasCast { .. }
         | TriggerCondition::WasPlayed
         | TriggerCondition::AdditionalCostPaid { .. }
+        | TriggerCondition::ControllerControlledMatchingAsCast { .. }
         | TriggerCondition::SourceIsAttacking { .. }
         | TriggerCondition::CastVariantPaid { .. }
         | TriggerCondition::CastVariantPaidPersistent { .. }

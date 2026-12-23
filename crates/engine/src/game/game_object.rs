@@ -1505,6 +1505,14 @@ pub struct GameObject {
     /// ETB triggers such as Squad and Offspring.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_cost_payments: Vec<AdditionalCostInstancePayment>,
+    /// CR 601.2 + CR 603.4: the presence filters of this permanent's own
+    /// "if you controlled a [filter] as you cast this spell" trigger conditions
+    /// that its controller matched as the spell was cast (Orator of Ojutai).
+    /// Stamped at cast finalize (kickers_paid pattern), cleared on battlefield
+    /// exit/entry (CR 400.7) and restored across Stack→Battlefield only via
+    /// `CastLinkSnapshot` (CR 400.7d).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controlled_as_cast: Vec<crate::types::ability::TargetFilter>,
     /// CR 702.51c: Creatures tapped to pay the convoke cost of the spell that
     /// produced this object. Stored as object ids so future convoke-reference
     /// classes can inspect identity; `QuantityRef::ConvokedCreatureCount`
@@ -2290,6 +2298,7 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         gift_recipient: _,
         additional_cost_payment_count: _,
         additional_cost_payments: _,
+        controlled_as_cast: _,
         convoked_creatures: _,
         chosen_modes: _,
         bestow_form: _,
@@ -3428,7 +3437,7 @@ impl GameObject {
                 attached_to: self.attached_to,
                 attachments: Vec::new(),
                 linked_exile_snapshot: Vec::new(),
-                cards_exiled_this_turn: Vec::new(),
+                cards_exiled_this_turn: Default::default(),
                 combat_status: Default::default(),
                 cast_from_zone: self.cast_from_zone,
                 played_from_zone: self.played_from_zone,
@@ -3453,6 +3462,7 @@ impl GameObject {
                 kickers_paid: self.kickers_paid.clone(),
                 additional_cost_payment_count: self.additional_cost_payment_count,
                 additional_cost_payments: self.additional_cost_payments.clone(),
+                controlled_as_cast: self.controlled_as_cast.clone().into(),
                 cast_cost_paid_object: self.cast_cost_paid_object.clone(),
                 granting_object: None,
                 subject_scope: crate::types::game_state::SubjectIncarnationScope::Live,
@@ -3727,6 +3737,7 @@ impl GameObject {
             gift_recipient: None,
             additional_cost_payment_count: 0,
             additional_cost_payments: Vec::new(),
+            controlled_as_cast: Vec::new(),
             convoked_creatures: Vec::new(),
             chosen_modes: Vec::new(),
             bestow_form: None,
@@ -3966,6 +3977,7 @@ impl GameObject {
         self.kickers_paid = context.kickers_paid.clone();
         self.additional_cost_payment_count = context.additional_cost_payment_count;
         self.additional_cost_payments = context.additional_cost_payments.clone();
+        self.controlled_as_cast = context.controlled_as_cast.as_slice().to_vec();
         self.cast_cost_paid_object = context.cast_cost_paid_object.clone();
     }
 
@@ -4101,6 +4113,9 @@ impl GameObject {
         self.gift_recipient = None;
         self.additional_cost_payment_count = 0;
         self.additional_cost_payments.clear();
+        // CR 400.7: the cast-time presence snapshot is cast-link provenance —
+        // restored by `CastLinkSnapshot` for Stack→Battlefield resolution only.
+        self.controlled_as_cast.clear();
         // CR 400.7 + CR 702.51c: convoked-creature history is tied to the
         // spell-resolution event that created this object. A re-entering
         // permanent has no memory of a prior convoke payment.
@@ -4581,6 +4596,8 @@ impl GameObject {
         // kickers_paid / payment stamps — a blinked or reanimated permanent must
         // not deliver (or condition on) a prior incarnation's Gift promise.
         self.gift_recipient = None;
+        // CR 400.7: same cast-link class — a re-entering permanent was not cast.
+        self.controlled_as_cast.clear();
         // CR 611.2f: the cast-time keyword snapshot is bound to the same casting
         // event as `cast_from_zone`; clear it on the same zone-change boundary.
         self.cast_spell_keywords.clear();

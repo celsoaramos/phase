@@ -3394,7 +3394,8 @@ pub fn trigger_source_context_for_latch(
         .cards_exiled_with_source_this_turn
         .get(&source.id)
         .cloned()
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into();
     source_context
 }
 
@@ -25165,6 +25166,11 @@ fn evaluate_trigger_condition_with_source(
                         source.source_read(state).played_from_zone().is_some()
                     })
         }
+        // CR 601.2 + CR 603.4: "if you controlled a [filter] as you cast this
+        // spell" on the permanent's own trigger reads the cast-time snapshot the
+        // spell carried onto it (live) or the departing incarnation's latch.
+        TriggerCondition::ControllerControlledMatchingAsCast { filter } => source_context
+            .is_some_and(|source| source.source_read(state).controlled_as_cast(filter)),
         // CR 603.4 + CR 702.33d-f: "if it was kicked" intervening-if.
         // ETB/LTB trigger conditions refer to the triggering zone-change
         // object; self-referential triggers fall back to the trigger source.

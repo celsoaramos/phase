@@ -13,7 +13,8 @@ use crate::types::ability::{
     QuantityExpr, QuantityRef, ReplacementDefinition, ResolutionCastCleanup, ResolvedAbility,
     SacrificeCost, SacrificeRequirement, SpellCastingOptionKind, SpellContext,
     SpellStackToGraveyardReplacement, StaticCondition, TapCreaturesSelectionMode, TargetFilter,
-    TargetRef, ThisWayCause, TypeFilter, TypedFilter, EXILE_COST_ANY_NUMBER, EXILE_COST_X,
+    TargetRef, ThisWayCause, TriggerCondition, TypeFilter, TypedFilter, EXILE_COST_ANY_NUMBER,
+    EXILE_COST_X,
 };
 use crate::types::card_type::CoreType;
 use crate::types::casting_costs::{CostReductionElection, CostReductionEntry, ReductionProvenance};
@@ -333,6 +334,68 @@ fn stamp_controller_controlled_as_cast(
         })
         .collect::<Vec<_>>()
         .into();
+}
+
+/// CR 601.2 + CR 603.4: a permanent spell whose own triggered ability reads
+/// "if you controlled a [filter] as you cast this spell" (Orator of Ojutai)
+/// keeps the cast-time answer on the spell object, which `CastLinkSnapshot`
+/// carries onto the permanent; the trigger's intervening-if reads it there.
+fn stamp_permanent_controlled_as_cast(
+    state: &mut GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) {
+    let Some(object) = state.objects.get(&object_id) else {
+        return;
+    };
+    let mut filters = Vec::new();
+    for trigger in object.base_trigger_definitions.iter() {
+        if let Some(condition) = &trigger.condition {
+            collect_trigger_controlled_as_cast_filters(condition, &mut filters);
+        }
+    }
+    let mut matched: Vec<TargetFilter> = Vec::new();
+    for filter in filters {
+        if matched.contains(&filter) {
+            continue;
+        }
+        let count = super::quantity::resolve_quantity(
+            state,
+            &QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: filter.clone(),
+                },
+            },
+            player,
+            object_id,
+        );
+        if count > 0 {
+            matched.push(filter);
+        }
+    }
+    if let Some(object) = state.objects.get_mut(&object_id) {
+        object.controlled_as_cast = matched;
+    }
+}
+
+fn collect_trigger_controlled_as_cast_filters(
+    condition: &TriggerCondition,
+    filters: &mut Vec<TargetFilter>,
+) {
+    match condition {
+        TriggerCondition::ControllerControlledMatchingAsCast { filter } => {
+            filters.push(filter.clone());
+        }
+        TriggerCondition::And { conditions } | TriggerCondition::Or { conditions } => {
+            for condition in conditions {
+                collect_trigger_controlled_as_cast_filters(condition, filters);
+            }
+        }
+        TriggerCondition::Not { condition } | TriggerCondition::EventTime { condition } => {
+            collect_trigger_controlled_as_cast_filters(condition, filters);
+        }
+        _ => {}
+    }
 }
 
 fn collect_controller_controlled_as_cast_filters(
@@ -18887,6 +18950,7 @@ fn finalize_cast_with_phyrexian_choices_inner(
         .cloned()
         .collect();
     stamp_controller_controlled_as_cast(state, &mut ability, player, object_id);
+    stamp_permanent_controlled_as_cast(state, player, object_id);
 
     // CR 107.3m: Stash the paid X value directly on the permanent so replacement
     // effects ("enters with X counters") and ETB triggered abilities that

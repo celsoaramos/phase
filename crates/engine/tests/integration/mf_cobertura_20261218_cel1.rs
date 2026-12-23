@@ -19890,3 +19890,64 @@ fn boxing_ring_fights_only_a_creature_with_the_same_mana_value() {
 fn boxing_ring_follows_the_entering_creatures_mana_value() {
     assert_eq!(boxing_ring(2), (vec![0], vec![0]));
 }
+
+const ORATOR_OF_OJUTAI: &str = "As an additional cost to cast this spell, you may reveal a Dragon card from your hand.\nWhen this creature enters, if you revealed a Dragon card or controlled a Dragon as you cast this spell, draw a card.";
+
+/// (Dragon in hand, Dragon on the battlefield, reveal it) -> cards drawn by the
+/// enters trigger.
+fn orator_of_ojutai(dragon_in_hand: bool, dragon_controlled: bool, reveal: bool) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let orator = scenario
+        .add_creature_to_hand_from_oracle(P0, "Orator of Ojutai", 0, 4, ORATOR_OF_OJUTAI)
+        .with_subtypes(vec!["Bird", "Monk"])
+        .id();
+    if dragon_controlled {
+        scenario
+            .add_creature(P0, "Shivan Dragon", 5, 5)
+            .with_subtypes(vec!["Dragon"]);
+    }
+    let hand_dragon = dragon_in_hand.then(|| {
+        scenario
+            .add_creature_to_hand_from_oracle(P0, "Hand Dragon", 5, 5, "")
+            .with_subtypes(vec!["Dragon"])
+            .id()
+    });
+    for _ in 0..3 {
+        scenario.add_card_to_library_top(P0, "Library Card");
+    }
+    let mut runner = scenario.build();
+    let cast = runner.cast(orator);
+    let _ = match (reveal, hand_dragon) {
+        (true, Some(dragon)) => cast.accept_optional().pay_cost_with(&[dragon]).resolve(),
+        _ => cast.decline_optional().resolve(),
+    };
+    resolve_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&orator].zone,
+        Zone::Battlefield,
+        "Orator resolved onto the battlefield"
+    );
+    let library = runner.state().players[P0.0 as usize].library.len();
+    3 - library
+}
+
+/// CR 601.2 + CR 603.4 + CR 400.7d: the enters trigger draws when a Dragon was
+/// revealed as the optional additional cost, or a Dragon was controlled as the
+/// spell was cast.
+#[test]
+fn orator_of_ojutai_draws_with_a_revealed_or_controlled_dragon() {
+    assert_eq!(orator_of_ojutai(false, true, false), 1, "controlled Dragon");
+    assert_eq!(
+        orator_of_ojutai(true, false, true),
+        1,
+        "revealed Dragon card"
+    );
+}
+
+/// Control: with neither (a Dragon card kept in hand unrevealed) it draws nothing.
+#[test]
+fn orator_of_ojutai_without_a_dragon_draws_nothing() {
+    assert_eq!(orator_of_ojutai(false, false, false), 0);
+    assert_eq!(orator_of_ojutai(true, false, false), 0);
+}
