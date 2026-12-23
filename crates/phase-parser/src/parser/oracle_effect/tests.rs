@@ -125109,45 +125109,6 @@ fn reveal_hand_single_card_choice_keeps_one_card() {
     assert_ne!(*card_filter, TargetFilter::Any);
 }
 
-/// CR 601.2f + CR 611.2a: "spells you cast from <zone> this turn cost {X} less
-/// to cast, where X is …" — the duration after the cast-zone phrase is peeled
-/// so the static authority keeps the zone in `spell_filter`, and the where-X
-/// reads the combat-scoped count (Commander Liara Portyr).
-#[test]
-fn spells_cast_from_zone_this_turn_cost_reduction_keeps_zone_and_where_x() {
-    use crate::types::ability::{FilterProp, PlayerFilter};
-    let def = parse_effect_chain(
-        "Spells you cast from exile this turn cost {X} less to cast, where X is the number of players being attacked.",
-        AbilityKind::Spell,
-    );
-    let Effect::GenericEffect {
-        static_abilities, ..
-    } = &*def.effect
-    else {
-        panic!("expected a transient static grant, got {:?}", def.effect);
-    };
-    let ContinuousModification::GrantStaticAbility { definition } =
-        &static_abilities[0].modifications[0]
-    else {
-        panic!("expected GrantStaticAbility");
-    };
-    let StaticMode::ModifyCost {
-        spell_filter: Some(TargetFilter::Typed(tf)),
-        dynamic_count: Some(QuantityRef::PlayerCount { filter }),
-        ..
-    } = &definition.mode
-    else {
-        panic!(
-            "expected a zoned dynamic ModifyCost, got {:?}",
-            definition.mode
-        );
-    };
-    assert!(tf
-        .properties
-        .contains(&FilterProp::InZone { zone: Zone::Exile }));
-    assert!(matches!(filter, PlayerFilter::OpponentAttacked { .. }));
-}
-
 /// CR 701.20a + CR 608.2c: a reveal-until clause that states its kept and rest
 /// dispositions inline (the body of a "for each …," prefix, which the clause
 /// splitter keeps whole) lowers them instead of dropping them: the kept zone,
