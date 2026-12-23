@@ -19803,3 +19803,90 @@ fn whirlwind_denial_spares_the_object_whose_controller_pays() {
         "exactly one of the two survives: spell {spell_zone:?}, ability {ability_on_stack}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Boxing Ring: "Whenever a creature you control enters, it fights up to one
+// target creature you don't control with the same mana value."
+// ---------------------------------------------------------------------------
+
+const BOXING_RING: &str = "Whenever a creature you control enters, it fights up to one target creature you don't control with the same mana value.\n{T}: Create a Treasure token. Activate only if you control a creature that fought this turn.";
+
+/// P0 casts a 3/3 of mana value `mv` with Boxing Ring out; P1 controls a 2/2
+/// of mana value 2 and a 2/2 of mana value 3. Returns (offered target ids
+/// as P1 creature indices, which P1 creatures died).
+fn boxing_ring(mv: u32) -> (Vec<usize>, Vec<usize>) {
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_artifact_from_oracle(P0, "Boxing Ring", BOXING_RING);
+    for _ in 0..mv {
+        s.add_basic_land(P0, ManaColor::Green);
+    }
+    let fighter = s
+        .add_creature_to_hand_from_oracle(P0, "Lutador", 3, 3, "Vigilance")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: mv,
+        })
+        .id();
+    let foes = [
+        s.add_creature(P1, "Dois", 2, 2).id(),
+        s.add_creature(P1, "Três", 2, 2).id(),
+    ];
+    let mut runner = s.build();
+    for (id, foe_mv) in [(foes[0], 2), (foes[1], 3)] {
+        runner.state_mut().objects.get_mut(&id).unwrap().mana_cost = ManaCost::Cost {
+            shards: vec![],
+            generic: foe_mv,
+        };
+    }
+    let mut offered = Vec::new();
+    assert!(try_cast(&mut runner, fighter), "conjura o lutador");
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::TriggerTargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let slot = &target_slots[selection.current_slot];
+                offered = foes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, id)| slot.legal_targets.contains(&TargetRef::Object(**id)))
+                    .map(|(i, _)| i)
+                    .collect();
+                let pick = offered.first().map(|i| TargetRef::Object(foes[*i]));
+                runner
+                    .act(GameAction::ChooseTarget { target: pick })
+                    .expect("alvo aceito");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let died = foes
+        .iter()
+        .enumerate()
+        .filter(|(_, id)| runner.state().objects[*id].zone == Zone::Graveyard)
+        .map(|(i, _)| i)
+        .collect();
+    (offered, died)
+}
+
+/// CR 701.14a + CR 202.3: only the opposing creature with the entering
+/// creature's mana value is a legal target, and the fight kills it.
+#[test]
+fn boxing_ring_fights_only_a_creature_with_the_same_mana_value() {
+    assert_eq!(boxing_ring(3), (vec![1], vec![1]));
+}
+
+/// Control: with mana value 2 the other creature is the only choice.
+#[test]
+fn boxing_ring_follows_the_entering_creatures_mana_value() {
+    assert_eq!(boxing_ring(2), (vec![0], vec![0]));
+}
