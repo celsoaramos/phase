@@ -19480,3 +19480,326 @@ fn druid_of_the_emerald_grove_splits_the_found_lands_by_roll() {
     }
     assert!(seen[1], "a faixa 10—19 apareceu em alguma semente");
 }
+
+// ---------------------------------------------------------------------------
+// Commander Spock: a carta revelada pode ser conjurada de graça se o valor de
+// mana dela for no máximo o número de terrenos com nomes diferentes; se ainda
+// estiver no topo depois disso, compra-se uma carta.
+// ---------------------------------------------------------------------------
+
+const COMMANDER_SPOCK: &str = "Strange new worlds — Whenever Commander Spock enters or attacks, reveal the top card of your library. You may cast that card without paying its mana cost if that spell's mana value is equal to or less than the number of differently named lands you control. If it's a land card, you may put it onto the battlefield tapped. If that card is still on top of your library, draw a card.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpockTop {
+    Creature(u32),
+    Land,
+}
+
+/// P0 controla Forest, Island e outro Forest (dois nomes diferentes) e conjura
+/// Spock com `top` no topo do grimório. `accept` responde às perguntas "you
+/// may". Devolve (zona da carta do topo, cartas a mais na mão, ofertas).
+fn commander_spock(top: SpockTop, accept: bool) -> (Zone, usize, usize) {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_basic_land(P0, ManaColor::Green);
+    s.add_basic_land(P0, ManaColor::Blue);
+    s.add_basic_land(P0, ManaColor::Green);
+    s.add_card_to_library_top(P0, "Fundo");
+    let top_card = match top {
+        SpockTop::Creature(mv) => s
+            .add_creature_to_library_top(P0, "Topo", 2, 2)
+            .with_mana_cost(ManaCost::generic(mv))
+            .id(),
+        SpockTop::Land => s.add_land_to_library_top(P0, "Ermo").id(),
+    };
+    let spock = s
+        .add_creature_to_hand_from_oracle(P0, "Commander Spock", 3, 3, COMMANDER_SPOCK)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spock), "conjura Spock");
+    let hand_after_cast = hand_size(&runner, P0);
+    let mut offers = 0;
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                offers += 1;
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept })
+                    .expect("responde ao \"you may\"");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    (
+        st.objects[&top_card].zone,
+        hand_size(&runner, P0) - hand_after_cast,
+        offers,
+    )
+}
+
+/// CR 601.2e + CR 202.3: valor de mana 2 com dois nomes de terreno: a carta é
+/// conjurada de graça, sai do topo e não há compra.
+#[test]
+fn commander_spock_casts_the_revealed_card_within_the_land_name_count() {
+    assert_eq!(
+        commander_spock(SpockTop::Creature(2), true),
+        (Zone::Battlefield, 0, 1)
+    );
+}
+
+/// Controle: valor de mana 3 passa do limite. Mesmo aceitando a oferta, a
+/// conjuração é recusada pelo teto (CR 601.2e), a carta segue no topo e é
+/// comprada (CR 608.2c + CR 400.7).
+#[test]
+fn commander_spock_over_the_limit_draws_the_card_still_on_top() {
+    let (zone, drawn, _offers) = commander_spock(SpockTop::Creature(3), true);
+    assert_eq!((zone, drawn), (Zone::Hand, 1));
+}
+
+/// Recusando a conjuração, a carta fica no topo e é comprada.
+#[test]
+fn commander_spock_declined_cast_draws_the_card() {
+    assert_eq!(
+        commander_spock(SpockTop::Creature(2), false),
+        (Zone::Hand, 1, 1)
+    );
+}
+
+/// Um terreno revelado pode entrar virado; aí não está mais no topo e não há
+/// compra.
+#[test]
+fn commander_spock_puts_a_revealed_land_onto_the_battlefield_without_drawing() {
+    assert_eq!(
+        commander_spock(SpockTop::Land, true),
+        (Zone::Battlefield, 0, 1)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Arbiter of the Ideal: "That permanent is an enchantment in addition to its
+// other types" fala da carta que acabou de entrar, não do próprio Arbiter.
+// ---------------------------------------------------------------------------
+
+const ARBITER_OF_THE_IDEAL: &str = "Flying\nInspired — Whenever this creature becomes untapped, reveal the top card of your library. If it's an artifact, creature, or land card, you may put it onto the battlefield with a manifestation counter on it. That permanent is an enchantment in addition to its other types.";
+
+/// O Arbiter começa virado e uma mágica o desvira (Inspired). Com `top_is_creature`,
+/// o topo é uma criatura; senão, uma instantânea. Devolve (zona do topo, topo é
+/// encantamento, marcadores de manifestação no topo, Arbiter é encantamento).
+fn arbiter_of_the_ideal(top_is_creature: bool) -> (Zone, bool, u32, bool) {
+    use engine::types::card_type::CoreType;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_card_to_library_top(P0, "Fundo");
+    let top = if top_is_creature {
+        s.add_creature_to_library_top(P0, "Topo", 2, 2)
+            .with_mana_cost(ManaCost::generic(2))
+            .id()
+    } else {
+        s.add_spell_to_library_top(P0, "Topo", true)
+            .with_mana_cost(ManaCost::generic(1))
+            .id()
+    };
+    let arbiter = s
+        .add_creature_from_oracle(P0, "Arbiter of the Ideal", 4, 4, ARBITER_OF_THE_IDEAL)
+        .id();
+    let untap = s
+        .add_spell_to_hand_from_oracle(P0, "Desvirar", true, "Untap target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().objects.get_mut(&arbiter).unwrap().tapped = true;
+    let mut runner = runner.cast(untap).target_object(arbiter).commit();
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("põe no campo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    let is_enchantment = |id: ObjectId| {
+        st.objects[&id]
+            .card_types
+            .core_types
+            .contains(&CoreType::Enchantment)
+    };
+    (
+        st.objects[&top].zone,
+        is_enchantment(top),
+        st.objects[&top]
+            .counters
+            .get(&CounterType::Generic("manifestation".to_string()))
+            .copied()
+            .unwrap_or(0),
+        is_enchantment(arbiter),
+    )
+}
+
+/// CR 608.2c + CR 400.7: a criatura revelada entra com o marcador de
+/// manifestação e vira encantamento além dos outros tipos; o Arbiter não muda.
+#[test]
+fn arbiter_of_the_ideal_makes_the_entered_card_an_enchantment() {
+    assert_eq!(
+        arbiter_of_the_ideal(true),
+        (Zone::Battlefield, true, 1, false)
+    );
+}
+
+/// Controle: uma instantânea revelada fica no grimório, e nada vira encantamento.
+#[test]
+fn arbiter_of_the_ideal_leaves_an_instant_on_top() {
+    assert_eq!(
+        arbiter_of_the_ideal(false),
+        (Zone::Library, false, 0, false)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Whirlwind Denial: "For each spell and ability your opponents control, counter
+// it unless its controller pays {4}."
+// ---------------------------------------------------------------------------
+
+const WHIRLWIND_DENIAL: &str =
+    "For each spell and ability your opponents control, counter it unless its controller pays {4}.";
+
+/// Puts a bare instant spell controlled by `controller` on the stack.
+fn whirlwind_stack_spell(runner: &mut GameRunner, controller: PlayerId, name: &str) -> ObjectId {
+    use engine::types::card_type::CoreType;
+    use engine::types::game_state::{CastingVariant, StackEntry, StackEntryKind};
+    use engine::types::identifiers::CardId;
+    let card = CardId(7400 + runner.state().stack.len() as u64);
+    let spell = engine::game::zones::create_object(
+        runner.state_mut(),
+        card,
+        controller,
+        name.to_string(),
+        Zone::Stack,
+    );
+    if let Some(obj) = runner.state_mut().objects.get_mut(&spell) {
+        obj.card_types.core_types = vec![CoreType::Instant];
+    }
+    runner.state_mut().stack.push_back(StackEntry {
+        id: spell,
+        source_id: spell,
+        controller,
+        kind: StackEntryKind::Spell {
+            card_id: card,
+            ability: None,
+            casting_variant: CastingVariant::Normal,
+            actual_mana_spent: 0,
+        },
+    });
+    spell
+}
+
+/// Puts an activated ability of a P1 creature on the stack.
+fn whirlwind_stack_ability(runner: &mut GameRunner, source: ObjectId) -> ObjectId {
+    use engine::types::ability::{Effect, ResolvedAbility};
+    use engine::types::game_state::{StackEntry, StackEntryKind};
+    let id = ObjectId(9_900);
+    runner.state_mut().stack.push_back(StackEntry {
+        id,
+        source_id: source,
+        controller: P1,
+        kind: StackEntryKind::ActivatedAbility {
+            source_id: source,
+            ability: Box::new(ResolvedAbility::new(
+                Effect::unimplemented("test", "opponent ability"),
+                vec![],
+                source,
+                P1,
+            )),
+        },
+    });
+    id
+}
+
+/// Casts Whirlwind Denial over an opponent spell, an opponent ability and a
+/// spell of its own controller. `pay` answers each unless prompt in order.
+/// Returns (prompted players, opponent spell zone, opponent ability still on
+/// the stack, own spell still on the stack, P1 untapped lands).
+fn whirlwind_denial(pay: &[bool]) -> (Vec<PlayerId>, Zone, bool, bool, usize) {
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let denial = scenario
+        .add_spell_to_hand_from_oracle(P0, "Whirlwind Denial", true, WHIRLWIND_DENIAL)
+        .id();
+    for _ in 0..3 {
+        scenario.add_basic_land(P0, ManaColor::Blue);
+    }
+    let mut p1_lands = Vec::new();
+    for _ in 0..4 {
+        p1_lands.push(scenario.add_basic_land(P1, ManaColor::Red));
+    }
+    let source = scenario.add_creature(P1, "Fonte", 1, 1).id();
+    let mut runner = scenario.build();
+    let own = whirlwind_stack_spell(&mut runner, P0, "Própria");
+    let opponent_spell = whirlwind_stack_spell(&mut runner, P1, "Alheia");
+    let opponent_ability = whirlwind_stack_ability(&mut runner, source);
+
+    runner.cast(denial).resolve();
+    let mut prompted = Vec::new();
+    let mut answers = pay.iter();
+    while let WaitingFor::UnlessPayment { player, .. } = runner.state().waiting_for.clone() {
+        prompted.push(player);
+        let pay = *answers.next().expect("one answer per unless prompt");
+        runner
+            .act(GameAction::PayUnlessCost { pay })
+            .expect("unless answer accepted");
+    }
+    let state = runner.state();
+    let on_stack = |id: ObjectId| state.stack.iter().any(|entry| entry.id == id);
+    let untapped = p1_lands
+        .iter()
+        .filter(|land| state.objects.get(land).is_some_and(|obj| !obj.tapped))
+        .count();
+    (
+        prompted,
+        state.objects[&opponent_spell].zone,
+        on_stack(opponent_ability),
+        on_stack(own),
+        untapped,
+    )
+}
+
+/// CR 608.2c + CR 118.12a + CR 701.6a: each opponent spell and ability is
+/// countered unless its controller pays {4}; declining both counters both,
+/// and the caster's own spell is not part of the population.
+#[test]
+fn whirlwind_denial_counters_each_opponent_spell_and_ability_when_unpaid() {
+    assert_eq!(
+        whirlwind_denial(&[false, false]),
+        (vec![P1, P1], Zone::Graveyard, false, true, 4)
+    );
+}
+
+/// Control: paying {4} for one of them spares exactly that one; the other is
+/// still countered.
+#[test]
+fn whirlwind_denial_spares_the_object_whose_controller_pays() {
+    let (prompted, spell_zone, ability_on_stack, own_on_stack, untapped) =
+        whirlwind_denial(&[true, false]);
+    assert_eq!(prompted, vec![P1, P1]);
+    assert!(own_on_stack);
+    assert_eq!(untapped, 0, "the {{4}} was paid with P1's four lands");
+    assert!(
+        (spell_zone == Zone::Stack) ^ ability_on_stack,
+        "exactly one of the two survives: spell {spell_zone:?}, ability {ability_on_stack}"
+    );
+}
