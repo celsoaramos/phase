@@ -23842,33 +23842,7 @@ pub(super) fn try_parse_attack_if_able(
                 value(TargetFilter::SelfRef, tag("~")),
             )),
         ),
-        // CR 508.1d + CR 611.2a: the window axis. `None` is the WINDOWLESS form
-        // ("attack ~ if able"), whose span is stated by an enclosing clause
-        // instead — Gideon Jura's leading "During target opponent's next turn,".
-        // The enclosing duration reaches this effect through the clause
-        // machinery, so a windowless match must not invent one here.
-        preceded(
-            tag(" "),
-            alt((
-                value(Some(Duration::UntilEndOfTurn), tag("this turn if able")),
-                value(
-                    Some(Duration::UntilEndOfCombat),
-                    alt((tag("this combat if able"), tag("that combat if able"))),
-                ),
-                // CR 508.1d + CR 611.2a: unbounded "each combat" is not "this
-                // combat" — a resolution-installed requirement with no end
-                // ("Each of those creatures attacks its owner each combat if
-                // able", The Dead Shall Serve) persists every future combat,
-                // like an intrinsic token grant. The only prior consumer of
-                // this arm (Silver Surfer's "attacks that player each combat",
-                // whose enclosing "until the end of your next turn" wins over
-                // the field at resolve via `ability.duration` precedence) is
-                // behaviorally unchanged — pinned by
-                // `silver_surfer_effective_duration_uses_enclosing_span`.
-                value(Some(Duration::Permanent), tag("each combat if able")),
-                value(None, tag("if able")),
-            )),
-        ),
+        preceded(tag(" "), parse_attack_if_able_window),
     )
         .map(|(_, required_defender, duration)| (required_defender, duration))
         .parse(trimmed);
@@ -23883,6 +23857,61 @@ pub(super) fn try_parse_attack_if_able(
     }
 
     None
+}
+
+/// CR 508.1d + CR 611.2a: the window axis of a defender-bound attack
+/// requirement. `None` is the WINDOWLESS form ("attack ~ if able"), whose span
+/// is stated by an enclosing clause instead — Gideon Jura's leading "During
+/// target opponent's next turn,". The enclosing duration reaches the effect
+/// through the clause machinery, so a windowless match must not invent one.
+fn parse_attack_if_able_window(input: &str) -> OracleResult<'_, Option<Duration>> {
+    alt((
+        value(Some(Duration::UntilEndOfTurn), tag("this turn if able")),
+        value(
+            Some(Duration::UntilEndOfCombat),
+            alt((tag("this combat if able"), tag("that combat if able"))),
+        ),
+        // CR 508.1d + CR 611.2a: unbounded "each combat" is not "this
+        // combat" — a resolution-installed requirement with no end
+        // ("Each of those creatures attacks its owner each combat if
+        // able", The Dead Shall Serve) persists every future combat,
+        // like an intrinsic token grant. The only prior consumer of
+        // this arm (Silver Surfer's "attacks that player each combat",
+        // whose enclosing "until the end of your next turn" wins over
+        // the field at resolve via `ability.duration` precedence) is
+        // behaviorally unchanged — pinned by
+        // `silver_surfer_effective_duration_uses_enclosing_span`.
+        value(Some(Duration::Permanent), tag("each combat if able")),
+        value(None, tag("if able")),
+    ))
+    .parse(input)
+}
+
+/// CR 508.1d + CR 115.1: "attack(s) target opponent|player <window>" — the
+/// required defender is itself a declared target (Ravener, Dulcet Sirens:
+/// "target creature attacks target opponent this turn if able"). Returns the
+/// defender's target filter and the window; the subject layer declares the
+/// defender as its own target slot after the attacker's.
+pub(super) fn try_parse_attack_declared_player_if_able(
+    lower: &str,
+) -> Option<(TargetFilter, Option<Duration>)> {
+    let (rest, (_, defender, duration)) = (
+        alt((tag::<_, _, OracleError<'_>>("attacks"), tag("attack"))),
+        preceded(
+            tag(" target "),
+            alt((
+                value(
+                    TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+                    tag("opponent"),
+                ),
+                value(TargetFilter::Player, tag("player")),
+            )),
+        ),
+        preceded(tag(" "), parse_attack_if_able_window),
+    )
+        .parse(lower.trim_end_matches('.'))
+        .ok()?;
+    rest.is_empty().then_some((defender, duration))
 }
 
 /// CR 508.1d + CR 701.15b: Recognize the printed goad *requirement pair* —
@@ -32978,6 +33007,50 @@ mod tests {
             }
             other => panic!("Expected Incubate, got {other:?}"),
         }
+    }
+
+    /// CR 508.1d + CR 115.1: the defender is a declared target ("target
+    /// creature attacks target opponent this turn if able" — Ravener, Dulcet
+    /// Sirens): the attacker is the requirement's own slot, the opponent a
+    /// `TargetOnly` slot after it, read back as `ParentTargetSlot { index: 1 }`.
+    #[test]
+    fn attack_target_opponent_declares_the_defender_as_the_next_slot() {
+        assert_eq!(
+            try_parse_attack_declared_player_if_able("attack target player this combat if able"),
+            Some((TargetFilter::Player, Some(Duration::UntilEndOfCombat)))
+        );
+        assert_eq!(
+            try_parse_attack_declared_player_if_able("attacks you this turn if able"),
+            None
+        );
+        let def = crate::parser::oracle_effect::parse_effect_chain(
+            "Target creature attacks target opponent this turn if able.",
+            AbilityKind::Spell,
+        );
+        assert!(
+            matches!(
+                &*def.effect,
+                Effect::ForceAttack {
+                    target: TargetFilter::Typed(_),
+                    required_defender: TargetFilter::ParentTargetSlot { index: 1 },
+                    scope: EffectScope::Single,
+                    duration: Duration::UntilEndOfTurn,
+                }
+            ),
+            "{:?}",
+            def.effect
+        );
+        let defender = def.sub_ability.as_ref().expect("the defender slot");
+        assert!(
+            matches!(
+                &*defender.effect,
+                Effect::TargetOnly {
+                    target: TargetFilter::Typed(filter)
+                } if filter.controller == Some(ControllerRef::Opponent)
+            ),
+            "{:?}",
+            defender.effect
+        );
     }
 
     #[test]

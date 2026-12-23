@@ -2532,6 +2532,57 @@ pub(super) fn causative_have_offers_unblocked_assignment(
     clause
 }
 
+/// CR 508.1d + CR 115.1 + CR 601.2c: "target creature attacks target opponent
+/// this turn if able" (Ravener, Dulcet Sirens). Both are targets, announced in
+/// the order written: the attacker is the `ForceAttack`'s own slot, and the
+/// defender a `TargetOnly` slot right after it that the requirement reads back
+/// as its `ParentTargetSlot` defender (resolved from the chain root).
+#[inline(never)]
+fn try_parse_attack_declared_player_clause(
+    subject: &str,
+    predicate: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let (defender, duration) =
+        imperative::try_parse_attack_declared_player_if_able(&predicate.to_lowercase())?;
+    let DeclaredSlotRegistry::Known(earlier_slots) = &ctx.chain_declared_slots else {
+        return None;
+    };
+    let defender_slot = earlier_slots.len() + 1;
+    let application = parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)?;
+    if application.inherits_parent || application.multi_target.is_some() {
+        return None;
+    }
+    let attacker = application.target?;
+    Some(ParsedEffectClause {
+        history: Vec::new(),
+        damage_source_subject: None,
+        head_text: None,
+        optional_targeting: false,
+        unlowered_guard: None,
+        linked_exile_return: None,
+        effect: Effect::ForceAttack {
+            target: attacker,
+            required_defender: TargetFilter::ParentTargetSlot {
+                index: defender_slot,
+            },
+            scope: EffectScope::Single,
+            duration: duration.clone().unwrap_or(Duration::UntilEndOfTurn),
+        },
+        distribute: None,
+        multi_target: None,
+        duration,
+        sub_ability: Some(Box::new(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::TargetOnly { target: defender },
+        ))),
+        condition: None,
+        optional: application.is_optional,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
 fn try_parse_subject_restriction_clause(
     text: &str,
     ctx: &mut ParseContext,
@@ -2762,6 +2813,9 @@ fn try_parse_subject_restriction_clause(
                 unless_pay: None,
                 entry_onset: ContinuousEffectOnset::WhenFollowed,
             });
+        }
+        if let Some(clause) = try_parse_attack_declared_player_clause(subject, &predicate, ctx) {
+            return Some(clause);
         }
         // CR 508.1d + CR 506.3 + CR 611.2c: the defender-bound `ForceAttack` form
         // with a BROADCAST subject — "creatures that player controls attack ~ if

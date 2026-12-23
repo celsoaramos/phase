@@ -467,3 +467,120 @@ fn mana_charged_dragon_gets_the_total_mana_every_player_paid() {
 fn mana_charged_dragon_unpaid_join_forces_leaves_it_unchanged() {
     assert_eq!(mana_charged_dragon_attack([0, 0]), (vec![P0, P1], 5));
 }
+
+// ---------------------------------------------------------------------------
+// A declared target as the required defender (CR 508.1d + CR 115.1):
+// Dulcet Sirens, Ravener
+// ---------------------------------------------------------------------------
+
+const DULCET_SIRENS: &str =
+    "{U}, {T}: Target creature attacks target opponent this turn if able.\nMorph {U}";
+
+/// P0 controls Dulcet Sirens, an Island and a 2/2; P1 controls a planeswalker.
+/// When `activate` is set, P0 activates the Sirens on the 2/2 and P1 first.
+/// Returns which attack declarations the engine accepts at P0's declare
+/// attackers step: none, the 2/2 at the planeswalker, the 2/2 at P1.
+fn dulcet_sirens_declarations(activate: bool) -> [bool; 3] {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["P0 Top A", "P0 Top B"]);
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B"]);
+    let sirens = scenario
+        .add_creature_from_oracle(P0, "Dulcet Sirens", 1, 3, DULCET_SIRENS)
+        .id();
+    let island = scenario.add_basic_land(P0, engine::types::mana::ManaColor::Blue);
+    let bear = scenario.add_creature(P0, "Lured Bear", 2, 2).id();
+    let walker = scenario
+        .add_planeswalker_from_oracle(P1, "Some Walker", "Ajani", 3, "+1: You gain 1 life.")
+        .id();
+    let base = scenario.build();
+    let attempts: [Vec<(engine::types::identifiers::ObjectId, AttackTarget)>; 3] = [
+        vec![],
+        vec![(bear, AttackTarget::Planeswalker(walker))],
+        vec![(bear, AttackTarget::Player(P1))],
+    ];
+    attempts.map(|attacks| {
+        let mut runner = engine::game::scenario::GameRunner::from_state(base.state().clone());
+        if activate {
+            runner
+                .activate(sirens, 0)
+                .target_object(bear)
+                .target_player(P1)
+                .pay_with(&[island])
+                .resolve();
+        }
+        for _ in 0..20 {
+            if matches!(
+                runner.state().waiting_for,
+                WaitingFor::DeclareAttackers { .. }
+            ) {
+                break;
+            }
+            runner
+                .act(GameAction::PassPriority)
+                .expect("pass toward combat");
+        }
+        runner.declare_attackers(&attacks).is_ok()
+    })
+}
+
+#[test]
+fn dulcet_sirens_target_creature_must_attack_the_target_opponent() {
+    // Not attacking, or attacking the opponent's planeswalker instead, breaks
+    // the requirement; attacking the targeted opponent obeys it.
+    assert_eq!(dulcet_sirens_declarations(true), [false, false, true]);
+}
+
+#[test]
+fn dulcet_sirens_without_the_activation_imposes_nothing() {
+    assert_eq!(dulcet_sirens_declarations(false), [true, true, true]);
+}
+
+const RAVENER: &str = "Flash\nRavenous (This creature enters with X +1/+1 counters on it. If X is 5 or more, draw a card when it enters.)\nWhen this creature enters, target creature attacks target opponent this turn if able.";
+
+/// P0 casts Ravener (X = 0) in the first main phase; its enter trigger targets
+/// `lured` (a 2/2 P0 controls) and P1. Returns the target prompts' answers the
+/// engine took and whether declaring no attack is accepted afterwards.
+fn ravener_then_no_attack() -> (usize, bool) {
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["P0 Top A", "P0 Top B"]);
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B"]);
+    let lured = scenario.add_creature(P0, "Lured Bear", 2, 2).id();
+    let ravener = scenario
+        .add_creature_to_hand_from_oracle(P0, "Ravener", 3, 3, RAVENER)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(ravener).x(0).commit();
+    let mut answered = 0;
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                let target = if answered == 0 {
+                    TargetRef::Object(lured)
+                } else {
+                    TargetRef::Player(P1)
+                };
+                answered += 1;
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(target),
+                    })
+                    .expect("the target is legal");
+            }
+            WaitingFor::DeclareAttackers { .. } => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    (answered, runner.declare_attackers(&[]).is_ok())
+}
+
+#[test]
+fn ravener_enter_trigger_makes_the_target_creature_attack_the_target_opponent() {
+    assert_eq!(ravener_then_no_attack(), (2, false));
+}
