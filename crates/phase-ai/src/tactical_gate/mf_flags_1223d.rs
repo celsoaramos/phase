@@ -10,7 +10,6 @@
 //! defender's life), when the lasting creature reads its own departure, and when both
 //! are doomed.
 
-use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::game_state::{GameState, PayCostKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
