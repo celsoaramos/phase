@@ -2407,8 +2407,8 @@
    "carta": "Beamsplitter Mage",
    "estado": "bloqueada",
    "grupo": 324,
-   "motivo": "o trecho \"if you control one or more other creatures that spell could target, choose one of those…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "são três peças de parser encadeadas: o sufixo \"that spell could target\" no filtro da condição \"if you control one or more other creatures …\", o \"choose one of those creatures\" herdando a população da condição, e \"The copy targets the chosen creature\" redirecionando a cópia à criatura escolhida.",
+   "branch": "card/mf-cobertura-20261223-cel30"
   },
   {
    "carta": "Undercellar Sweep",
@@ -4413,9 +4413,9 @@
   },
   {
    "carta": "Boxing Ring",
-   "estado": "bloqueada",
-   "motivo": "joga errado sem aviso (achado na rodada de 17/12, 21h UTC); a triagem a marca ja_joga a cada rodada porque a lacuna não aparece. Fica bloqueada até alguém corrigir a luta da entrada.",
-   "branch": "card/mf-cobertura-20261218-16"
+   "estado": "corrigida",
+   "motivo": "\"fights up to one target creature you don't control with the same mana value\" passa a filtrar o alvo pelo valor de mana da criatura que entrou (o \"with the same mana value\" sem \"as …\" agora é lido e ligado à fonte do evento), e a luta usa a criatura que entrou e o alvo escolhido (CR 701.14a + CR 202.3 + CR 608.2k). Teste de motor: com valor de mana 1 só a criatura de mesmo valor é escolha; com 2, a outra.",
+   "branch": "card/mf-cobertura-20261223-cel30"
   },
   {
    "carta": "Psionic Ritual",
@@ -4457,9 +4457,9 @@
   },
   {
    "carta": "Orator of Ojutai",
-   "estado": "bloqueada",
-   "motivo": "\"if you revealed a Dragon card or controlled a Dragon as you cast this spell\" no gatilho de entrada: o retrato do momento da conjuração não chega ao gatilho (o parser recusa de propósito, cast_time_snapshot_in_trigger)",
-   "branch": "card/mf-cobertura-20261218-16"
+   "estado": "corrigida",
+   "motivo": "\"When this creature enters, if you revealed a Dragon card or controlled a Dragon as you cast this spell, draw a card\" vira uma condição de gatilho (intervening-if, CR 603.4) que lê o custo adicional de revelar ou o retrato \"controlava um Dragão\" gravado na mágica ao conjurar e levado à permanente (CR 601.2 + CR 400.7d). Teste de motor: compra com Dragão revelado ou controlado; sem nenhum dos dois (ou com o Dragão na mão sem revelar), não compra.",
+   "branch": "card/mf-cobertura-20261223-cel30"
   },
   {
    "carta": "Izzet Generatorium",
@@ -4808,7 +4808,8 @@
    "carta": "Demonlord Belzenlok",
    "estado": "bloqueada",
    "grupo": 117,
-   "motivo": "\"If the card's mana value is 4 or greater, repeat this process\": lido como \"that card's\" vira a condição certa (repeat_until WhileCondition), mas testado no jogo não repete — a releitura do valor de mana da carta movida não enxerga a carta (nem pelo escopo alvo nem pelo demonstrativo)"
+   "motivo": "o \"If the card's mana value is 4 or greater, repeat this process\" é lido, mas a carta continuaria jogando errado: o dano vem depois da diretiva e cairia dentro do laço (vários eventos de 1 em vez de um só), o laço zera o conjunto rastreado a cada volta (\"each card put into your hand this way\" não acumula), e a condição lê o primeiro card exilado em vez do posto na mão. Falta no motor uma cauda depois do laço e uma contagem que acumule entre as voltas.",
+   "branch": "card/mf-cobertura-20261223-cel30"
   },
   {
    "carta": "Belt of Giant Strength",
@@ -5298,7 +5299,8 @@
    "carta": "Norn's Decree",
    "estado": "bloqueada",
    "grupo": 91,
-   "motivo": "\"if one or more players being attacked are poisoned\" num gatilho de qualquer jogador que ataca: só existe a contagem de jogadores atacados por VOCÊ"
+   "motivo": "\"if one or more players being attacked are poisoned\" precisa de um filtro de jogadores atacados pelo evento sem o recorte \"oponente do controlador\" (o atacado pode ser o próprio controlador) e de interseção de filtros de jogador (atacado E envenenado); hoje só existe a união.",
+   "branch": "card/mf-cobertura-20261223-cel30"
   },
   {
    "carta": "Demonfire",
