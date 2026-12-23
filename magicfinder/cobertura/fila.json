@@ -2049,10 +2049,10 @@
   },
   {
    "carta": "Venser, Visionary Traveler",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 272,
-   "motivo": "Substituição 'Each nontoken creature you control that wasn't cast from your hand enters with two additional +1/+1 counters' (origem de conjuração) não é lida.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "Corrigida na faixa C (mec29): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261222-mec29"
   },
   {
    "carta": "Keen-Eared Sentry",
@@ -2286,10 +2286,10 @@
   },
   {
    "carta": "Wheel of Sun and Moon",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 306,
-   "motivo": "o trecho \"If a card would be put into enchanted player's graveyard from anywhere, instead that card is revealed and put on the…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "Corrigida na faixa C (mec29): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261222-mec29"
   },
   {
    "carta": "Radiant Scrollwielder",
@@ -6045,9 +6045,10 @@
   },
   {
    "carta": "Desertion",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 2,
-   "motivo": "\"If an artifact or creature spell is countered this way, put that card onto the battlefield under your control instead\": o redirecionamento da contramágica não tem destino \"campo sob seu controle\" nem condição pelo tipo da mágica."
+   "motivo": "Corrigida na faixa C (mec29): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261222-mec29"
   },
   {
    "carta": "Hinder",
