@@ -9261,6 +9261,16 @@ pub fn build_declare_blockers_waiting_for(
 }
 
 pub fn refresh_combat_declaration_waiting_for(state: &mut GameState) {
+    // CR 613.1f: a restore hands this board over with only the printed abilities
+    // reapplied. Haste granted by an effect (CR 702.10b) decides who may attack, so
+    // the pending layers are applied before the eligible creatures are read.
+    if matches!(
+        state.waiting_for,
+        crate::types::game_state::WaitingFor::DeclareAttackers { .. }
+            | crate::types::game_state::WaitingFor::DeclareBlockers { .. }
+    ) {
+        crate::game::layers::flush_layers(state);
+    }
     match &state.waiting_for {
         crate::types::game_state::WaitingFor::DeclareAttackers { .. } => {
             // CR 508.1a: rebuild the entire payload — including the per-attacker
