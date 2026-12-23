@@ -105,6 +105,7 @@ mod mf_flags_1222b;
 mod mf_flags_1223;
 mod mf_flags_1223b;
 mod mf_flags_1223c;
+mod mf_flags_1223d;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -407,6 +408,11 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         // already met every STATION threshold taps a creature for nothing.
         GameAction::ActivateStation { .. } => {
             mf_flags_1126c::assess_station(ctx).unwrap_or(GateDecision::Allow)
+        }
+        // 23/12/2026 ("jogada ruim do robô" 3ec9b8c0): a sacrifice paid with a lasting
+        // creature while a token doomed at the end step could pay it. Fails open.
+        GameAction::SelectCards { cards } if mf_flags_1223d::reject_payment(ctx, cards) => {
+            GateDecision::Reject
         }
         GameAction::PassPriority => {
             if pass_strands_engine_permanent(ctx) {
