@@ -2105,10 +2105,10 @@
   },
   {
    "carta": "Blazing Torch",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 280,
-   "motivo": "a habilidade concedida \"Blazing Torch deals 2 damage\" usa o equipamento (já sacrificado) como fonte do dano, e não há fonte de dano ligada ao objeto concedente",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "nova fonte de dano DamageSource::GrantingObject: o equipamento sacrificado causa o dano, lido ao vivo ou pela última informação conhecida (CR 201.5a, CR 113.7a, CR 608.2h); teste equipa, ativa e confere que o dano não leva o vínculo com a vida nem o toque mortífero do portador, com controle",
+   "branch": "card/mf-cobertura-20261222-mec28"
   },
   {
    "carta": "Confusion in the Ranks",
@@ -4760,10 +4760,10 @@
   },
   {
    "carta": "Ninja's Kunai",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 66,
-   "motivo": "habilidade concedida \"{1}, {T}, Sacrifice Ninja's Kunai: Ninja's Kunai deals 3 damage\": o custo de sacrifício e a fonte do dano não alcançam o objeto que concede (granter_reference_unreached; falta GrantingObject no custo e na fonte do dano)",
-   "branch": "card/mf-cobertura-20261217-21"
+   "motivo": "mesma fonte DamageSource::GrantingObject: a Kunai sacrificada causa os 3 de dano (CR 201.5a, CR 113.7a, CR 608.2h); teste paga {1}, sacrifica e confere o dano, com controle sem mana",
+   "branch": "card/mf-cobertura-20261222-mec28"
   },
   {
    "carta": "Page, Loose Leaf",
@@ -5328,9 +5328,10 @@
   },
   {
    "carta": "Selenia, the Cursed Heart",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 129,
-   "motivo": "a substituição \"If enchanted player would lose life\" precisa de um escopo de jogador encantado na substituição (ReplacementPlayerScope só tem You/Opponent/AnyPlayer)"
+   "motivo": "novo escopo de substituição ReplacementPlayerScope::EnchantedPlayer (CR 303.4b, CR 303.4m); a Maldição criada concede \"If enchanted player would lose life, they lose twice that much life instead\"; teste mata a Selenia e dobra a perda de vida de P1, com controle em P0",
+   "branch": "card/mf-cobertura-20261222-mec28"
   },
   {
    "carta": "Dovin, Hand of Control",
@@ -5431,9 +5432,10 @@
   },
   {
    "carta": "Academy Loremaster",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 283,
-   "motivo": "\"Spells they cast this turn cost {2} more\": o motor não tem aumento de custo temporário de mágica para um jogador; o aumento de custo só existe como estática."
+   "motivo": "\"spells they cast this turn cost {2} more to cast\" vira concessão temporária ao jogador escopado pelo gatilho (CR 608.2c, CR 611.2a); teste aceita a compra extra no passo de compra de P1 e confere o imposto de {2} nas mágicas de P1, com controle em que a compra é recusada",
+   "branch": "card/mf-cobertura-20261222-mec28"
   },
   {
    "carta": "Flying Drone",
@@ -5710,9 +5712,10 @@
   },
   {
    "carta": "Myth Unbound",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 724,
-   "motivo": "\"for each time it's been cast from the command zone\" é por comandante; na redução de custo o motor só sabe somar todos os comandantes (com parceiros reduziria demais)"
+   "motivo": "a redução conta os lançamentos da zona de comando do comandante que está sendo conjurado (CastManaObjectScope::CastingSpell, CR 903.8) e o filtro IsCommander lê a designação na mágica viva (CR 903.3d); \"Whenever your commander is put into the command zone from anywhere\" vira gatilho (CR 903.9a, CR 603.2); teste conjura cada comandante com o desconto certo e compra quando ele volta, com controles",
+   "branch": "card/mf-cobertura-20261222-mec28"
   },
   {
    "carta": "Mount Velus Manticore",
