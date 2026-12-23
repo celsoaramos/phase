@@ -2245,10 +2245,10 @@
   },
   {
    "carta": "Gorm the Great",
-   "estado": "bloqueada",
-   "grupo": 300,
-   "motivo": "\"must be blocked by two or more creatures if able\": a exigência de bloqueio não tem contagem mínima de bloqueadores",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec32): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec32",
+   "grupo": 300
   },
   {
    "carta": "Liege of the Tangle",
@@ -6693,10 +6693,10 @@
   },
   {
    "carta": "Necromantic Summons",
-   "estado": "bloqueada",
-   "grupo": 321,
-   "motivo": "a linha de spell mastery vira uma habilidade separada e o motor só aplica marcadores extras de entrada filtrados pelo objeto movido, não por uma condição de estado do jogo (duas ou mais mágicas instantâneas/feitiços no cemitério). Precisa de marcadores de entrada condicionais por estado, ligados ao \"colocar no campo de batalha\" da primeira frase.",
-   "branch": "card/mf-cobertura-20261220-cel13"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec32): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec32",
+   "grupo": 321
   },
   {
    "carta": "Backslide",
