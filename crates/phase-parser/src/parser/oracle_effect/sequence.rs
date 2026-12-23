@@ -2859,6 +2859,12 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                                             remainder_trimmed,
                                         )
                                     })
+                                    .or_else(|| {
+                                        entry_modifier_grant_conjunct_prepend(
+                                            before_and,
+                                            remainder_trimmed,
+                                        )
+                                    })
                             {
                                 push_clause_chunk(
                                     &mut chunks,
@@ -5856,6 +5862,46 @@ fn untap_restriction_conjunct_prepend(before_and: &str, remainder_trimmed: &str)
         return None;
     }
     continuous_grant_subject_prepend(before_and)
+}
+
+/// CR 508.4 + CR 611.2a: "<it | that creature | they | …> enter(s) tapped and
+/// attacking and gain(s) <keywords> until end of turn" (Nick Fury, Spymaster).
+/// The entry modifier patches the preceding battlefield move, while the keyword
+/// grant is its own continuous effect on the same object; left unified, the
+/// grant is dropped with the absorbed entry sentence. Split here and repeat the
+/// entering anaphor so the grant parses as its own clause bound to the moved
+/// object. Gated on a typed keyword-grant list after the verb, so any other
+/// trailing conjunct stays on the untouched single-clause path.
+#[inline(never)]
+fn entry_modifier_grant_conjunct_prepend(
+    before_and: &str,
+    remainder_trimmed: &str,
+) -> Option<String> {
+    type E<'a> = OracleError<'a>;
+    let before_lower = before_and.trim().to_ascii_lowercase();
+    let (_, subject) = all_consuming(terminated(
+        alt((
+            tag::<_, _, E>("it"),
+            tag("that creature"),
+            tag("that card"),
+            tag("the token"),
+            tag("they"),
+            tag("those creatures"),
+            tag("those tokens"),
+        )),
+        alt((
+            tag(" enters tapped and attacking"),
+            tag(" enter tapped and attacking"),
+        )),
+    ))
+    .parse(before_lower.as_str())
+    .ok()?;
+    let remainder_lower = remainder_trimmed.to_ascii_lowercase();
+    let (after_verb, _) = alt((tag::<_, _, E>("gains "), tag("gain ")))
+        .parse(remainder_lower.as_str())
+        .ok()?;
+    parse_keyword_grant_list(after_verb)?;
+    Some(format!("{subject} "))
 }
 
 /// Shared subject-reattach for a continuous "gain(s)/get(s)" conjunct-1: returns
