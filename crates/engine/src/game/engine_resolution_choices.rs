@@ -2799,11 +2799,13 @@ pub(crate) fn route_rest_split_then(
 ///   degenerate one (`top_count == 0` or `== pile.len()`, where the partition
 ///   was never a decision) skips straight to the owner's
 ///   [`DigRestSplitScope::OrderOnly`] prompt.
+#[allow(clippy::too_many_arguments)]
 fn split_rest_pile_or_park(
     state: &mut GameState,
     player: crate::types::player::PlayerId,
     pile: &[ObjectId],
     top_count: usize,
+    rest_order: DigRestOrder,
     source_id: Option<ObjectId>,
     completion: crate::types::game_state::BatchCompletion,
     events: &mut Vec<GameEvent>,
@@ -2824,7 +2826,12 @@ fn split_rest_pile_or_park(
     // decisions. Otherwise the partition is the chooser's and the arrangement
     // is the owner's, and a degenerate partition is no decision at all — so
     // there is nothing to ask the chooser and the owner is asked directly.
-    let scope = if player == library_owner {
+    // CR 608.2c: a printed "in any order" is an instruction the controller
+    // follows, so the controller arranges the pile even in another player's
+    // library (Sealed Fate ruling: "The controller of this spell decides the
+    // order of the cards on the library."); with no printed order the
+    // arrangement is the owner's (CR 401.4).
+    let scope = if player == library_owner || rest_order == DigRestOrder::PlayerChoice {
         DigRestSplitScope::PartitionAndOrder
     } else if top_count == 0 || top_count == pile.len() {
         DigRestSplitScope::OrderOnly
@@ -7032,6 +7039,7 @@ pub(super) fn handle_resolution_choice(
                             player,
                             &ordered_unkept,
                             top_count,
+                            rest_order,
                             dig_source_id,
                             completion,
                             events,
@@ -13537,6 +13545,7 @@ pub(crate) fn run_batch_completion(
                         player,
                         &ordered_rest_cards,
                         top_count,
+                        rest_order,
                         source_id,
                         completion,
                         events,
