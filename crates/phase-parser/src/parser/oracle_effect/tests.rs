@@ -1991,6 +1991,90 @@ fn beseech_suffix_constraint_unchanged_after_refactor() {
     );
 }
 
+/// CR 202.3 + CR 601.2e: the proposed-spell mana-value bound reads the
+/// prefix comparator forms with a fixed or dynamic quantity as well as the
+/// suffix forms.
+#[test]
+fn proposed_spell_mana_value_bound_reads_prefix_and_suffix_forms() {
+    let mv = |text: &str| parse_cast_permission_constraint(text);
+    assert_eq!(
+        mv("if that spell's mana value is equal to or less than 3"),
+        Some(CastPermissionConstraint::ManaValue {
+            comparator: Comparator::LE,
+            value: QuantityExpr::Fixed { value: 3 },
+        }),
+    );
+    assert_eq!(
+        mv("if that spell's mana value is 2 or greater"),
+        Some(CastPermissionConstraint::ManaValue {
+            comparator: Comparator::GE,
+            value: QuantityExpr::Fixed { value: 2 },
+        }),
+    );
+    assert_eq!(
+        mv("if that spell's mana value is 5"),
+        Some(CastPermissionConstraint::ManaValue {
+            comparator: Comparator::EQ,
+            value: QuantityExpr::Fixed { value: 5 },
+        }),
+    );
+    let Some(CastPermissionConstraint::ManaValue {
+        comparator: Comparator::LE,
+        value: QuantityExpr::Ref { .. },
+    }) = mv("if that spell's mana value is equal to or less than the number of lands you control")
+    else {
+        panic!("a dynamic upper bound is a mana-value ceiling");
+    };
+}
+
+/// CR 601.2e + CR 608.2c + CR 400.7: Commander Spock — the free cast carries
+/// the dynamic mana-value ceiling, and the draw is gated on the revealed card
+/// still being on top of the library.
+#[test]
+fn commander_spock_free_cast_ceiling_and_still_on_top_draw() {
+    let card = parse_oracle_text(
+        "Strange new worlds — Whenever Commander Spock enters or attacks, reveal the top card of your library. You may cast that card without paying its mana cost if that spell's mana value is equal to or less than the number of differently named lands you control. If it's a land card, you may put it onto the battlefield tapped. If that card is still on top of your library, draw a card.",
+        "Commander Spock",
+        &[],
+        &["Creature".to_string()],
+        &["Vulcan".to_string(), "Human".to_string(), "Scientist".to_string()],
+    );
+    let execute = card.triggers[0].execute.as_deref().expect("body");
+    let chain: Vec<&AbilityDefinition> =
+        std::iter::successors(Some(execute), |def| def.sub_ability.as_deref()).collect();
+    let cast = chain
+        .iter()
+        .find(|def| matches!(&*def.effect, Effect::CastFromZone { .. }))
+        .expect("cast step");
+    assert!(cast.condition.is_none(), "{:?}", cast.condition);
+    assert!(
+        matches!(
+            &*cast.effect,
+            Effect::CastFromZone {
+                constraint: Some(CastPermissionConstraint::ManaValue {
+                    comparator: Comparator::LE,
+                    value: QuantityExpr::Ref { .. },
+                }),
+                ..
+            }
+        ),
+        "{:?}",
+        cast.effect
+    );
+    let draw = chain
+        .iter()
+        .find(|def| matches!(&*def.effect, Effect::Draw { .. }))
+        .expect("draw step");
+    assert_eq!(
+        draw.condition,
+        Some(AbilityCondition::RevealedHasCardType {
+            card_types: vec![],
+            additional_filter: Some(FilterProp::TopOfLibrary),
+            subtype_filter: None,
+        })
+    );
+}
+
 /// CR 120.2a + CR 608.2h (issue #5923): Kotis, the Fangkeeper's combat-damage
 /// trigger — "exile the top X cards of their library, where X is the amount
 /// of damage dealt. You may cast any number of spells with mana value X or

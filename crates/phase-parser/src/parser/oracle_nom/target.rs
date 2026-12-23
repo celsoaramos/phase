@@ -1096,6 +1096,10 @@ fn parse_stack_object_legs(input: &str) -> OracleResult<'_, Vec<TargetFilter>> {
                 tag("spell or ability"),
                 tag("spell and/or ability"),
                 tag("ability or spell"),
+                // CR 405.1: the collective spelling of a distributive "each
+                // spell and ability …" (Whirlwind Denial) names the same set
+                // of stack objects as the disjunction.
+                tag("spell and ability"),
             )),
         ),
         // Order-free disjunction of any mix of (type-restricted) spell legs and

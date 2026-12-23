@@ -4647,6 +4647,9 @@ pub(super) fn rewire_result_anchored_subchain(def: &mut AbilityDefinition) {
                     || sub_targets_moved_card(sub)))
         {
             def.forward_result = true;
+            if parent_moves_to_battlefield {
+                rebind_trigger_subject_rider_to_moved_card(sub);
+            }
         }
     }
     if let Some(sub) = def.sub_ability.as_mut() {
@@ -4707,6 +4710,30 @@ pub(super) fn rebind_attach_attachment_to_forwarded_source_if_anaphor_names_move
 /// moved-card anaphor with embedded `SelfRef`; their specific binding rules
 /// handle that role separately from a primary source filter. Walk those
 /// operands, delayed-trigger bodies, and nested continuation/else links.
+/// CR 608.2c + CR 400.7: "… put it onto the battlefield … That permanent is
+/// an enchantment in addition to its other types" (Arbiter of the Ideal,
+/// Thunderbolts Conspiracy). Inside a trigger, the bare "that <type>" subject
+/// reads as the triggering object, but right after an instruction that moved a
+/// card onto the battlefield it names that card — a new object (CR 400.7), not
+/// the trigger's source or the card that died. The rider's static already
+/// applies to `ParentTarget`; its subject follows the forwarded moved card.
+fn rebind_trigger_subject_rider_to_moved_card(sub: &mut AbilityDefinition) {
+    if let Effect::GenericEffect {
+        static_abilities,
+        target: target @ Some(TargetFilter::TriggeringSource),
+        ..
+    } = sub.effect.as_mut()
+    {
+        if !static_abilities.is_empty()
+            && static_abilities
+                .iter()
+                .all(|s| matches!(s.affected, Some(TargetFilter::ParentTarget)))
+        {
+            *target = Some(TargetFilter::ParentTarget);
+        }
+    }
+}
+
 fn sub_targets_moved_card(sub: &AbilityDefinition) -> bool {
     if matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget)) {
         return true;
