@@ -72851,6 +72851,30 @@ fn parse_mana_charged_dragon_pump_body_is_not_player_scoped() {
     );
 }
 
+/// CR 101.4: Mana-Charged Dragon prints the turn-order anchor after the subject
+/// ("each player starting with you may pay any amount of mana"). It reads as
+/// the anchor-first join forces preamble, with the Pump still unscoped.
+#[test]
+fn post_subject_turn_order_anchor_reads_as_the_anchor_first_preamble() {
+    let def = parse_effect_chain(
+        "Each player starting with you may pay any amount of mana. This creature gets +X/+0 until end of turn, where X is the total amount of mana paid this way.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*def.effect,
+        Effect::PayCost {
+            cost: AbilityCost::Mana { .. },
+            payer: TargetFilter::Controller,
+            ..
+        }
+    ));
+    assert_eq!(def.player_scope, Some(PlayerFilter::All));
+    assert_eq!(def.starting_with, Some(ControllerRef::You.into()));
+    let sub = def.sub_ability.as_ref().expect("expected Pump sub_ability");
+    assert!(matches!(&*sub.effect, Effect::Pump { .. }));
+    assert_eq!(sub.player_scope, None);
+}
+
 /// Shared Trauma — Join Forces with a mill body. Each player mills X cards.
 /// CR 121 (Mill is shorthand for "puts that many cards from their library
 /// into their graveyard" — encoded as `Effect::Mill`).
@@ -118796,44 +118820,49 @@ fn which_of_you_burns_brightest_full_oracle_parses_pay_x_compound_damage() {
     assert!(execute.optional, "the pay must be optional");
     // DealDamage primary to the opponent-or-planeswalker disjunction.
     let primary = execute.sub_ability.as_ref().expect("damage must chain");
-    let Effect::DealDamage {
-        amount,
-        target,
-        damage_source,
-        ..
-    } = primary.effect.as_ref()
-    else {
-        panic!("primary must be DealDamage, got: {:?}", primary.effect);
+    // CR 115.1: the head only announces the opponent-or-planeswalker target.
+    let Effect::TargetOnly { target } = primary.effect.as_ref() else {
+        panic!(
+            "primary must be the TargetOnly announcement, got {:?}",
+            primary.effect
+        );
     };
-    assert_eq!(
-        *amount,
-        QuantityExpr::Ref {
-            qty: QuantityRef::Variable {
-                name: "X".to_string()
-            }
-        },
-        "primary amount is the paid X"
-    );
     assert!(
         matches!(target, TargetFilter::Or { .. }),
         "primary target must be the opponent-or-planeswalker disjunction, got {target:?}"
     );
-    // Sweep leg: same X, same source, creatures of the inherited target.
+    // CR 120.3 + CR 608.2c: one DamageAll deals X to the announced target (an
+    // object leg for a planeswalker, the player audience for a player) and to
+    // each creature of the inherited target's controller.
     let sweep = primary.sub_ability.as_ref().expect("sweep must chain");
     let Effect::DamageAll {
         amount: sweep_amount,
         target: sweep_target,
         player_filter,
-        damage_source: sweep_source,
+        ..
     } = sweep.effect.as_ref()
     else {
-        panic!("sweep must be DamageAll, got: {:?}", sweep.effect);
+        panic!("sweep must be DamageAll, got {:?}", sweep.effect);
     };
-    assert_eq!(sweep_amount, amount, "sweep shares the primary X");
-    assert_eq!(sweep_source, damage_source, "sweep shares the source");
-    assert_eq!(*player_filter, None, "no player scope on the sweep");
-    let TargetFilter::Typed(tf) = sweep_target else {
-        panic!("sweep must target creatures, got {sweep_target:?}");
+    assert_eq!(
+        *sweep_amount,
+        QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string()
+            }
+        },
+        "the sweep deals the paid X"
+    );
+    assert_eq!(
+        *player_filter,
+        Some(PlayerFilter::TargetPlayer),
+        "the announced player is in the same damage event"
+    );
+    let TargetFilter::Or { filters } = sweep_target else {
+        panic!("sweep must be [ParentTarget, creatures], got {sweep_target:?}");
+    };
+    let [TargetFilter::ParentTarget, TargetFilter::Typed(tf)] = filters.as_slice() else {
+        panic!("sweep must be [ParentTarget, creatures], got {filters:?}");
     };
     assert_eq!(
         tf.type_filters,
@@ -124515,7 +124544,9 @@ fn declared_player_sweep_damage_is_one_event_bound_to_the_declared_group() {
 }
 
 /// Control: an ANNOUNCED "target player" primary keeps its own target slot —
-/// the declared-player sweep declines and the announced-target shape stays.
+/// the declared-player sweep declines, the head announces the target, and one
+/// `DamageAll` deals the damage to the announced player and their creatures
+/// (CR 115.1 + CR 120.3).
 #[test]
 fn declared_player_sweep_damage_declines_an_announced_target_primary() {
     let chain = parse_effect_chain(
@@ -124523,9 +124554,27 @@ fn declared_player_sweep_damage_declines_an_announced_target_primary() {
         AbilityKind::Spell,
     );
     assert!(
-        matches!(&*chain.effect, Effect::DealDamage { .. }),
+        matches!(
+            &*chain.effect,
+            Effect::TargetOnly {
+                target: TargetFilter::Player
+            }
+        ),
         "{:?}",
         chain.effect
+    );
+    let sweep = chain.sub_ability.as_ref().expect("sweep must chain");
+    assert!(
+        matches!(
+            sweep.effect.as_ref(),
+            Effect::DamageAll {
+                amount: QuantityExpr::Fixed { value: 3 },
+                player_filter: Some(PlayerFilter::TargetPlayer),
+                ..
+            }
+        ),
+        "{:?}",
+        sweep.effect
     );
 }
 

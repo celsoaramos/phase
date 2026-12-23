@@ -473,6 +473,12 @@ fn resolve_per_choice_outcomes(
                 .effect
                 .count_expr()
                 .is_some_and(QuantityExpr::contains_vote_count)
+            || template.multi_target.as_ref().is_some_and(|spec| {
+                // CR 608.2c: a pick sized by the tally ("you may put a permanent
+                // card … for each free vote") is one aggregate choice too.
+                spec.min.contains_vote_count()
+                    || spec.max.as_ref().is_some_and(QuantityExpr::contains_vote_count)
+            })
         {
             // player_scope path — single dispatch, fan-out handled by the
             // chain resolver's player_scope driver. CR 111.1 + CR 701.38 +
