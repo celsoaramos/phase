@@ -11905,6 +11905,19 @@ fn parse_activated_ability_ir(
             (None, effect_zone) => effect_zone,
         }
     });
+    // CR 601.2b + CR 601.2c: a removal cost with an announced count fixes "the
+    // counters removed this way" before targets are chosen.
+    if find_mandatory_cost(&cost, |component| match component {
+        AbilityCost::RemoveCounter { count, .. } => {
+            (*count == crate::types::ability::REMOVE_COUNTER_COST_X).then_some(())
+        }
+        _ => None,
+    })
+    .is_some()
+    {
+        ir.root_transforms
+            .push(AbilityRootTransform::BindRemovedCountersToAnnouncedX);
+    }
     ir.shell.cost = Some(cost);
     ir.shell.description = Some(description.to_string());
     if !constraints.restrictions.is_empty() {

@@ -642,6 +642,14 @@ fn parse_pt_infix_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExp
     let (rest, value) = alt((
         crate::parser::oracle_nom::quantity::parse_die_result_choice_expr,
         map(parse_quantity_ref, |qty| QuantityExpr::Ref { qty }),
+        // CR 122.1 + CR 608.2c: "the number of [type] counters removed this
+        // way" — the count a removal paid just before (Simic Manipulator).
+        // An activated ability whose cost announces that count rebinds it to
+        // its X (see `AbilityRootTransform::BindRemovedCountersToAnnouncedX`).
+        map(
+            crate::parser::oracle_nom::quantity::parse_counters_removed_this_way_ref,
+            |qty| QuantityExpr::Ref { qty },
+        ),
         parse_quantity_expr_number,
     ))
     .parse(rest)?;
@@ -1615,6 +1623,32 @@ mod tests {
                 value: QuantityExpr::Offset {
                     inner: Box::new(QuantityExpr::Fixed { value: 4 }),
                     offset: 1,
+                },
+            }
+        );
+    }
+
+    /// CR 122.1 + CR 608.2c: "power less than or equal to the number of +1/+1
+    /// counters removed this way" keeps the bound removal count as the
+    /// threshold (Simic Manipulator), so the comparison is not dropped.
+    #[test]
+    fn test_parse_pt_comparison_counters_removed_this_way() {
+        let (rest, p) = parse_pt_comparison(
+            "power less than or equal to the number of +1/+1 counters removed this way",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            p,
+            FilterProp::PtComparison {
+                stat: PtStat::Power,
+                scope: PtValueScope::Current,
+                comparator: Comparator::LE,
+                value: QuantityExpr::Ref {
+                    qty: crate::types::ability::QuantityRef::PreviousEffectAmount {
+                        channel: crate::types::ability::DamageChannel::Total,
+                        aggregate: AggregateFunction::Sum,
+                    },
                 },
             }
         );
