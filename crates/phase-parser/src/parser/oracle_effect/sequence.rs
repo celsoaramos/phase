@@ -534,6 +534,48 @@ fn parse_choose_count_from_text(lower: &str) -> u32 {
         .unwrap_or(1)
 }
 
+/// CR 608.2c + CR 608.2d: the two halves of a chosen/rest partition, in
+/// order: the chosen cards move to `chosen_destination` (`None` leaves them
+/// where they are), then the rest move to `rest_destination`. Returns the
+/// chosen half with the rest half as its sub-ability.
+pub(super) fn choice_partition_chain(
+    kind: AbilityKind,
+    chosen_destination: Option<Zone>,
+    chosen_enter_tapped: crate::types::zones::EtbTapState,
+    rest_destination: Zone,
+    rest_enter_tapped: crate::types::zones::EtbTapState,
+) -> AbilityDefinition {
+    let move_to = |destination: Zone, enter_tapped| Effect::ChangeZone {
+        actor: crate::types::ability::LibraryInstructionActor::Controller,
+        library_shuffle: Default::default(),
+        origin: None,
+        destination,
+        target: TargetFilter::Any,
+        owner_library: false,
+        enter_transformed: false,
+        enters_under: None,
+        enter_tapped,
+        enters_attacking: false,
+        up_to: false,
+        enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
+        face_down_profile: None,
+        enters_modified_if: None,
+    };
+    // CR 608.2c: chosen cards that are "left" where they are take no action;
+    // the node still receives the chosen half so the rest reaches its
+    // sub-ability.
+    let chosen_effect = chosen_destination.map_or(Effect::NoOp, |destination| {
+        move_to(destination, chosen_enter_tapped)
+    });
+    let mut chosen_def = AbilityDefinition::new(kind, chosen_effect);
+    chosen_def.sub_ability = Some(Box::new(AbilityDefinition::new(
+        kind,
+        move_to(rest_destination, rest_enter_tapped),
+    )));
+    chosen_def
+}
+
 /// CR 608.2c: the choice a chosen/rest partition continues — the previous
 /// instruction itself, or, when that instruction is conditional, the choice
 /// that ends its "Otherwise" branch (the gated branch made no choice).
@@ -8537,52 +8579,17 @@ pub(super) fn apply_clause_continuation(
             };
             if matches!(&*previous.effect, Effect::ChooseFromZone { .. }) {
                 let existing_tail = previous.sub_ability.take();
-                // CR 608.2c: chosen cards that are "left" where they are take no
-                // action; the node still receives the chosen half so the rest
-                // reaches its sub-ability.
-                let chosen_effect = match chosen_destination {
-                    None => Effect::NoOp,
-                    Some(destination) => Effect::ChangeZone {
-                        actor: crate::types::ability::LibraryInstructionActor::Controller,
-                        library_shuffle: Default::default(),
-                        origin: None,
-                        destination,
-                        target: TargetFilter::Any,
-                        owner_library: false,
-                        enter_transformed: false,
-                        enters_under: None,
-                        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
-                        enters_attacking: false,
-                        up_to: false,
-                        enter_with_counters: vec![],
-                        conditional_enter_with_counters: vec![],
-                        face_down_profile: None,
-                        enters_modified_if: None,
-                    },
-                };
-                let mut chosen_def = AbilityDefinition::new(kind, chosen_effect);
-                let mut rest_def = AbilityDefinition::new(
+                let mut chosen_def = choice_partition_chain(
                     kind,
-                    Effect::ChangeZone {
-                        actor: crate::types::ability::LibraryInstructionActor::Controller,
-                        library_shuffle: Default::default(),
-                        origin: None,
-                        destination: rest_destination,
-                        target: TargetFilter::Any,
-                        owner_library: false,
-                        enter_transformed: false,
-                        enters_under: None,
-                        enter_tapped: crate::types::zones::EtbTapState::from_legacy_bool(
-                            rest_enter_tapped,
-                        ),
-                        enters_attacking: false,
-                        up_to: false,
-                        enter_with_counters: vec![],
-                        conditional_enter_with_counters: vec![],
-                        face_down_profile: None,
-                        enters_modified_if: None,
-                    },
+                    chosen_destination,
+                    crate::types::zones::EtbTapState::Unspecified,
+                    rest_destination,
+                    crate::types::zones::EtbTapState::from_legacy_bool(rest_enter_tapped),
                 );
+                let rest_def = chosen_def
+                    .sub_ability
+                    .as_deref_mut()
+                    .expect("the partition's rest half");
                 if (chosen_destination == Some(Zone::Library) || rest_destination == Zone::Library)
                     && existing_tail.is_none()
                 {
@@ -8594,9 +8601,8 @@ pub(super) fn apply_clause_continuation(
                     )));
                 }
                 if let Some(tail) = existing_tail {
-                    append_definition_to_sub_chain(&mut rest_def, *tail);
+                    append_definition_to_sub_chain(rest_def, *tail);
                 }
-                chosen_def.sub_ability = Some(Box::new(rest_def));
                 previous.sub_ability = Some(Box::new(chosen_def));
             }
         }

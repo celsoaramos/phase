@@ -1996,6 +1996,52 @@ fn names_chosen_permanent_or_player(target: &TargetFilter) -> bool {
     }
 }
 
+/// CR 701.23a + CR 608.2c + CR 608.2d: "put one of those cards onto the
+/// battlefield tapped and the other into your hand" as the first instruction
+/// of a chain seeded with an earlier instruction's found cards (Druid of the
+/// Emerald Grove's d20 row, whose search ran before the roll): the controller
+/// chooses which of those cards go onto the battlefield, and the rest go to
+/// the other zone. Fewer cards than the stated count all go onto the
+/// battlefield, as in the search's own split.
+#[inline(never)]
+fn seeded_set_split_put_chain(
+    text: &str,
+    seeded: Option<PendingTrackedSet>,
+    kind: AbilityKind,
+) -> Option<ParsedEffectClause> {
+    let seeded = seeded?;
+    let lower = text.to_lowercase();
+    let (_, split) = all_consuming(terminated(
+        preceded(
+            tag::<_, _, OracleError<'_>>("put "),
+            search::parse_search_split_destination,
+        ),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let mut clause = parsed_clause(imperative::lower_choose_ast(
+        ChooseImperativeAst::FromZone {
+            count: split.primary_count,
+            zones: vec![seeded.zone],
+            zone_owner: ZoneOwner::Controller,
+            filter: TargetFilter::Any,
+            chooser: Chooser::Controller,
+            up_to: false,
+            selection: crate::types::ability::CardSelectionMode::Chosen,
+            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+        },
+    ));
+    clause.sub_ability = Some(Box::new(sequence::choice_partition_chain(
+        kind,
+        Some(split.primary_destination),
+        split.primary_enter_tapped,
+        split.rest_destination,
+        crate::types::zones::EtbTapState::Unspecified,
+    )));
+    Some(clause)
+}
+
 /// CR 608.2c + CR 115.1: "For each of them, …" / "For each of those <noun>, …"
 /// directly after an instruction with several chosen targets repeats the body
 /// once per chosen target, binding that target as the body's object referent.
@@ -65482,6 +65528,13 @@ fn parse_effect_chain_ir_body(
                 )
             }
         } else if let Some(chain) = chosen_target_body_chain {
+            (chain, repeat_for)
+        } else if let Some(chain) = builder
+            .clauses()
+            .is_empty()
+            .then(|| seeded_set_split_put_chain(&text_no_qty, chain_pending_tracked_set, kind))
+            .flatten()
+        {
             (chain, repeat_for)
         } else if let Some(retained_type_clause) = retained_type_clause {
             let duration_binding = retained_type_duration_binding(builder.clauses());

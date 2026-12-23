@@ -121715,6 +121715,37 @@ fn druid_of_the_emerald_grove_die_result_branches_use_library_tracked_set_origin
         ),
         "20+ row must move TrackedSet(0) from Library to Battlefield tapped then Shuffle, got: {high_chain:#?}"
     );
+
+    // CR 608.2d: 10—19 -> choose one of the found cards; it enters tapped,
+    // the other goes to the hand, then Shuffle.
+    assert_eq!((results[1].min, results[1].max), (10, 19));
+    let mid_chain = collect_chain_effects(&results[1].effect);
+    assert!(
+        matches!(
+            mid_chain.as_slice(),
+            [
+                Effect::ChooseFromZone {
+                    count: 1,
+                    zone: Zone::Library,
+                    candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+                    ..
+                },
+                Effect::ChangeZone {
+                    destination: Zone::Battlefield,
+                    enter_tapped: crate::types::zones::EtbTapState::Tapped,
+                    ..
+                },
+                Effect::ChangeZone {
+                    destination: Zone::Hand,
+                    ..
+                },
+                Effect::Shuffle {
+                    target: TargetFilter::Controller,
+                },
+            ]
+        ),
+        "10—19 row must choose one found card for the battlefield tapped and put the other into the hand, got: {mid_chain:#?}"
+    );
 }
 
 /// CR 706.3b: `TriggerIr::terminal_roll_die_chain` returns the owning chain for

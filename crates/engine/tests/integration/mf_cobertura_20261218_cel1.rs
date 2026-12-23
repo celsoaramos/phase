@@ -19374,3 +19374,109 @@ fn soulfire_eruption_one_target_exiles_one_card() {
     assert_eq!(zones, [Zone::Exile, Zone::Library]);
     assert_eq!(playable, [true, false]);
 }
+
+// ---------------------------------------------------------------------------
+// Druid of the Emerald Grove — "When this creature enters, search your library
+// for up to two basic land cards and reveal them, then roll a d20.
+// 9 or less | Put those cards into your hand, then shuffle.
+// 10—19 | Put one of those cards onto the battlefield tapped and the other into
+// your hand, then shuffle.
+// 20+ | Put those cards onto the battlefield tapped, then shuffle."
+// ---------------------------------------------------------------------------
+
+const DRUID_OF_THE_EMERALD_GROVE: &str = "When this creature enters, search your library for up to two basic land cards and reveal them, then roll a d20.\n9 or less | Put those cards into your hand, then shuffle.\n10\u{2014}19 | Put one of those cards onto the battlefield tapped and the other into your hand, then shuffle.\n20+ | Put those cards onto the battlefield tapped, then shuffle.";
+
+/// Com a semente dada, P0 conjura o Druid (custo zerado), acha uma Floresta e
+/// uma Ilha básicas e, se precisar escolher entre elas, escolhe a Floresta.
+/// Devolve (resultado do d20, onde ficou a Floresta e se está virada, onde
+/// ficou a Ilha e se está virada).
+fn druid_of_the_emerald_grove(seed: u64) -> (u8, (Zone, bool), (Zone, bool)) {
+    use engine::types::card_type::Supertype;
+    use engine::types::events::GameEvent;
+    let mut s = GameScenario::new_n_player(2, seed);
+    s.at_phase(Phase::PreCombatMain);
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let forest = s
+        .add_land_to_library_top(P0, "Forest")
+        .with_subtypes(vec!["Forest"])
+        .id();
+    let island = s
+        .add_land_to_library_top(P0, "Island")
+        .with_subtypes(vec!["Island"])
+        .id();
+    let druid = s
+        .add_creature_to_hand_from_oracle(
+            P0,
+            "Druid of the Emerald Grove",
+            2,
+            3,
+            DRUID_OF_THE_EMERALD_GROVE,
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    for id in [forest, island] {
+        let obj = runner.state_mut().objects.get_mut(&id).unwrap();
+        obj.card_types.supertypes.push(Supertype::Basic);
+        obj.base_card_types = obj.card_types.clone();
+    }
+    assert!(try_cast(&mut runner, druid), "conjura");
+    let mut rolled = None;
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::SearchChoice { .. } => GameAction::SelectCards {
+                cards: vec![forest, island],
+            },
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                assert_eq!(cards.len(), 2, "escolhe entre as duas terras achadas");
+                GameAction::SelectCards {
+                    cards: vec![forest],
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        let result = runner.act(action).expect("ação legal");
+        for event in &result.events {
+            if let GameEvent::DieRolled {
+                sides: 20,
+                result: Some(r),
+                ..
+            } = event
+            {
+                rolled = Some(*r);
+            }
+        }
+    }
+    let st = runner.state();
+    let place = |id: ObjectId| (st.objects[&id].zone, st.objects[&id].tapped);
+    (rolled.expect("rolou o d20"), place(forest), place(island))
+}
+
+/// CR 706.3b + CR 608.2d: em cada faixa do d20 as duas terras achadas vão
+/// para onde a linha manda; na faixa 10—19 a escolhida entra virada e a outra
+/// vai para a mão.
+#[test]
+fn druid_of_the_emerald_grove_splits_the_found_lands_by_roll() {
+    let mut seen = [false; 3];
+    for seed in 0..120 {
+        let (roll, forest, island) = druid_of_the_emerald_grove(seed);
+        let (band, expected) = match roll {
+            0..=9 => (0, ((Zone::Hand, false), (Zone::Hand, false))),
+            10..=19 => (1, ((Zone::Battlefield, true), (Zone::Hand, false))),
+            _ => (2, ((Zone::Battlefield, true), (Zone::Battlefield, true))),
+        };
+        assert_eq!((forest, island), expected, "semente {seed}, d20 = {roll}");
+        seen[band] = true;
+        if seen == [true; 3] {
+            break;
+        }
+    }
+    assert!(seen[1], "a faixa 10—19 apareceu em alguma semente");
+}

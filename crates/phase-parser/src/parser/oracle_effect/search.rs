@@ -2883,7 +2883,9 @@ fn parse_search_enchant_keyword_suffix(
 /// rest zone is parsed from the "...and the rest/other into <zone>" tail.
 ///
 /// All-nom; consumes via `scan_preceded`, which strips the leading "put ".
-fn parse_search_split_destination(input: &str) -> OracleResult<'_, SearchDestinationSplit> {
+pub(super) fn parse_search_split_destination(
+    input: &str,
+) -> OracleResult<'_, SearchDestinationSplit> {
     let (input, primary_count) = nom_primitives::parse_number(input)?;
     let (input, _) = parse_split_partitive(input)?;
     // Primary is always the battlefield for the A/B/C split cluster.
