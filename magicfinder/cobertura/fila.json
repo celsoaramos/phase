@@ -70,10 +70,10 @@
   },
   {
    "carta": "Akroma, Vision of Ixidor",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 3,
-   "motivo": "o bônus \"+1/+1 para cada palavra-chave listada que a criatura tem\" vira concessão dessas palavras-chave; falta uma quantidade por objeto que conte quais tipos de palavra-chave da lista cada criatura tem, aplicada criatura a criatura (hoje um bônus por objeto em \"each creature … gets +1/+1 for each …\" vira um valor fixo igual para todas).",
-   "branch": "card/mf-cobertura-20261222-jog7"
+   "motivo": "\"+1/+1 para cada palavra-chave listada que a criatura tem\" vira uma quantidade nova, a contagem dos tipos de palavra-chave listados que cada criatura tem, cada tipo contado uma vez (CR 702.1d; as proteções contam como uma, CR 702.16; os partners também, CR 702.124n), lida na resolução (CR 608.2h) (teste: voar + iniciativa dá +2/+2; duas proteções e dois alcances dão +2/+2; partner with dá +1/+1; só shroud não muda; a criatura do oponente e a própria Akroma não mudam; ganhar ímpeto depois da resolução não muda o bônus).",
+   "branch": "card/mf-cobertura-20261223-jog10"
   },
   {
    "carta": "Chief Montgomery Scott",
@@ -2660,10 +2660,10 @@
   },
   {
    "carta": "Brightflame",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 371,
-   "motivo": "o leque de dano do Radiance com X fica sem efeito (unparsed_verb_arguments); mesmo com valor fixo, \"You gain life equal to the damage dealt this way\" lê só a quantidade do último efeito (o dano às outras criaturas da mesma cor), sem somar o dano ao alvo.",
-   "branch": "card/mf-cobertura-20261222-jog7"
+   "motivo": "o dano do Radiance (no alvo e em cada outra criatura que compartilha cor com ele) vira uma instrução só, um dano a todos sobre \"o alvo ou outra criatura que qualifica\", também com X (CR 107.3), então \"You gain life equal to the damage dealt this way\" soma o dano todo (CR 608.2c) (teste: com X = 3 num alvo vermelho, ele e a outra criatura vermelha recebem 3, a azul não recebe nada e o conjurador ganha 6; num alvo incolor só o alvo recebe 3 e o ganho é 3).",
+   "branch": "card/mf-cobertura-20261223-jog10"
   },
   {
    "carta": "Lily Bowen, Raging Grandma",
