@@ -9432,8 +9432,9 @@ mod tests {
             record
                 .trigger_source_context()
                 .expect("the departure record carries its source context")
-                .cards_exiled_this_turn,
-            vec![exiled]
+                .cards_exiled_this_turn
+                .as_slice(),
+            [exiled]
         );
     }
 }

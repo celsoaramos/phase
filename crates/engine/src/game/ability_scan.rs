@@ -5916,6 +5916,10 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             kicker_cost: _,
             min_count: _,
         } => Axes::NONE,
+        // CR 601.2 + CR 603.4: the cast-time snapshot is read, not the live board.
+        TriggerCondition::ControllerControlledMatchingAsCast { filter } => {
+            scan_target_filter(filter, FilterReadContext::SnapshotOrEvent, mode)
+        }
         TriggerCondition::SourceIsAttacking { player } => player
             .as_ref()
             .map_or(Axes::NONE, |player| scan_player_filter(player, mode)),

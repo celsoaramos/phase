@@ -371,7 +371,7 @@ fn linked_exile_for_context(
 fn cards_exiled_this_turn_for_context(state: &GameState, ctx: &QuantityContext) -> Vec<ObjectId> {
     ctx.trigger_source
         .as_ref()
-        .map(|source| source.cards_exiled_this_turn.clone())
+        .map(|source| source.cards_exiled_this_turn.as_slice().to_vec())
         .unwrap_or_else(|| {
             state
                 .cards_exiled_with_source_this_turn

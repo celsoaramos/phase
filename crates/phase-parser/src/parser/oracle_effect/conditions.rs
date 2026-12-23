@@ -8389,6 +8389,16 @@ fn parse_of_each_clause(input: &str) -> OracleResult<'_, Vec<TargetFilter>> {
     .parse(input)
 }
 
+/// CR 601.2 + CR 603.4: the cast-time snapshot conditions ("you controlled a
+/// <type> as you cast this spell", "you revealed a <type> card or controlled a
+/// <type> as you cast this spell") for a caller outside the effect parser —
+/// the trigger parser hoists them into an intervening-if on a permanent's own
+/// triggered ability.
+pub(crate) fn parse_cast_time_snapshot_condition(text: &str) -> Option<AbilityCondition> {
+    parse_controller_controlled_as_cast_condition_text(text)
+        .or_else(|| parse_revealed_or_controlled_as_cast_condition_text(text))
+}
+
 fn parse_controller_controlled_as_cast_condition_text(text: &str) -> Option<AbilityCondition> {
     let lower = text.to_ascii_lowercase();
     nom_parse_lower(&lower, |input| {

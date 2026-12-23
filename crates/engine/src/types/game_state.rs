@@ -1321,9 +1321,11 @@ pub struct TriggerSourceContext {
     pub linked_exile_snapshot: Vec<LinkedExileSnapshot>,
     /// CR 607.2a: Ordered cards this source exiled during the current turn.
     /// This separate projection preserves ordinal references such as "the first
-    /// card exiled with it" after the source leaves its observed zone.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cards_exiled_this_turn: Vec<ObjectId>,
+    /// card exiled with it" after the source leaves its observed zone. Lazily
+    /// boxed: only an exiling source fills it, and the context rides inline
+    /// through the `GameState` stack budget.
+    #[serde(default, skip_serializing_if = "LazyBoxedVec::is_empty")]
+    pub cards_exiled_this_turn: LazyBoxedVec<ObjectId>,
     #[serde(default)]
     pub combat_status: ZoneChangeCombatStatus,
     /// Cast and as-cast facts are source facts, not a reason to read a later
@@ -1366,6 +1368,13 @@ pub struct TriggerSourceContext {
     pub additional_cost_payment_count: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_cost_payments: Vec<AdditionalCostInstancePayment>,
+    /// CR 601.2 + CR 603.4: the departing incarnation's cast-time presence
+    /// snapshot, so an "as you cast this spell" intervening-if still reads it
+    /// at its resolution re-check after the permanent has left. Lazily boxed:
+    /// only a permanent with such a trigger stamps it, and the context is
+    /// carried inline through the `GameState` stack budget.
+    #[serde(default, skip_serializing_if = "LazyBoxedVec::is_empty")]
+    pub controlled_as_cast: LazyBoxedVec<crate::types::ability::TargetFilter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cast_cost_paid_object: Option<CostPaidObjectSnapshot>,
     /// CR 201.5a: the granter stamped on the trigger definition this context was handed with.
@@ -1479,6 +1488,7 @@ impl std::fmt::Debug for TriggerSourceContext {
                 &self.additional_cost_payment_count,
             )
             .field("additional_cost_payments", &self.additional_cost_payments)
+            .field("controlled_as_cast", &self.controlled_as_cast)
             .field("cast_cost_paid_object", &self.cast_cost_paid_object);
         if self.granting_object.is_some() {
             debug.field("granting_object", &self.granting_object);
@@ -2013,6 +2023,15 @@ impl<'context, 'state> TriggerSourceRead<'context, 'state> {
         match self {
             Self::ExactLive(object) => object.additional_cost_payments.clone(),
             Self::Latched(context) => context.additional_cost_payments.clone(),
+        }
+    }
+
+    /// CR 601.2 + CR 603.4: whether the controller matched `filter` as the
+    /// spell that became this permanent was cast.
+    pub fn controlled_as_cast(self, filter: &crate::types::ability::TargetFilter) -> bool {
+        match self {
+            Self::ExactLive(object) => object.controlled_as_cast.contains(filter),
+            Self::Latched(context) => context.controlled_as_cast.as_slice().contains(filter),
         }
     }
 
@@ -2892,7 +2911,7 @@ impl ZoneChangeRecord {
     /// zone-change authority, before the old source can be replaced.
     pub(crate) fn sync_trigger_source_exiled_cards(&mut self, cards: Vec<ObjectId>) {
         if let Some(context) = &mut self.trigger_source_context {
-            context.cards_exiled_this_turn = cards;
+            context.cards_exiled_this_turn = cards.into();
         }
     }
 }
@@ -48646,7 +48665,7 @@ impl GameState {
             if let GameEvent::ZoneChanged { record, .. } = event {
                 if let Some(cards) = record
                     .trigger_source_context()
-                    .map(|context| context.cards_exiled_this_turn.clone())
+                    .map(|context| context.cards_exiled_this_turn.as_slice().to_vec())
                 {
                     record.sync_trigger_source_exiled_cards(
                         cards.into_iter().filter(|id| live.contains(id)).collect(),
@@ -49805,6 +49824,7 @@ impl GameState {
                 kickers_paid: _,
                 additional_cost_payment_count: _,
                 additional_cost_payments: _,
+                controlled_as_cast: _,
                 cast_cost_paid_object,
                 granting_object,
                 subject_scope: _,

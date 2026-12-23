@@ -45913,6 +45913,12 @@ pub enum TriggerCondition {
         )]
         min_count: u32,
     },
+    /// CR 601.2 + CR 603.4: Intervening-if "if you controlled a [filter] as you
+    /// cast this spell" on a permanent's own triggered ability (Orator of
+    /// Ojutai's enters trigger). Reads the cast-time snapshot carried from the
+    /// spell to the permanent it became (`GameObject::controlled_as_cast`), the
+    /// trigger counterpart of `AbilityCondition::ControllerControlledMatchingAsCast`.
+    ControllerControlledMatchingAsCast { filter: TargetFilter },
 
     /// CR 506.3 + CR 508.1k + CR 603.4: the source is attacking. If a
     /// player predicate is supplied, its current destination must be a player
@@ -46532,6 +46538,7 @@ impl TriggerCondition {
             | TriggerCondition::WasCast { .. }
             | TriggerCondition::WasPlayed
             | TriggerCondition::AdditionalCostPaid { .. }
+            | TriggerCondition::ControllerControlledMatchingAsCast { .. }
             | TriggerCondition::SourceIsAttacking { .. }
             | TriggerCondition::CastVariantPaid { .. }
             | TriggerCondition::CastVariantPaidPersistent { .. }
@@ -46689,6 +46696,7 @@ impl TriggerCondition {
             | TriggerCondition::WasCast { .. }
             | TriggerCondition::WasPlayed
             | TriggerCondition::AdditionalCostPaid { .. }
+            | TriggerCondition::ControllerControlledMatchingAsCast { .. }
             | TriggerCondition::SourceIsAttacking { .. }
             | TriggerCondition::CastVariantPaid { .. }
             | TriggerCondition::CastVariantPaidPersistent { .. }
