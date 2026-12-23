@@ -104,6 +104,7 @@ mod mf_flags_1222;
 mod mf_flags_1222b;
 mod mf_flags_1223;
 mod mf_flags_1223b;
+mod mf_flags_1223c;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -1683,6 +1684,11 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     // 22/12/2026 (flag a4671171): removal that hands back a land aimed at a small
     // textless token while an opposing creature worth the card is a legal target.
     if mf_flags_1222b::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 23/12/2026 (flags 6d73a1eb, 738d5744): destroy/exile aimed at a textless
+    // creature while a legal target of the same player is better in every way.
+    if mf_flags_1223c::reject_target(ctx, target) {
         return Some(GateDecision::Reject);
     }
     None
