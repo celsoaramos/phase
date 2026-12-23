@@ -10703,6 +10703,7 @@ fn declined_search_quantity_ref_dependency(
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
+        | QuantityRef::ObjectKeywordKindCount { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             !information
                 && matches!(
@@ -16525,6 +16526,7 @@ fn quantity_ref_references_demonstrative(qty: &QuantityRef) -> bool {
         }
         | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
+        | QuantityRef::ObjectKeywordKindCount { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => scope,
         _ => return false,
     };
@@ -22721,10 +22723,20 @@ fn phase_out_context_union_requires_parent(effect: &Effect) -> Option<bool> {
 /// see only the immediate parent's mirrored `targets`; rewriting it would change
 /// a `supported:true` card from "affects no referent" to "affects exactly one of
 /// two" — a known-wrong, untested change. The union repair is a separate unit
-/// (a chain-wide `targeting::parent_chain_referents` concretion), and no class
-/// card uses `DamageAll`.
+/// (a chain-wide `targeting::parent_chain_referents` concretion). Only that bare
+/// `DamageAll { ParentTarget }` population is excluded: a Radiance damage fan-out
+/// (Cleansing Beam, Brightflame) is `DamageAll { Or [ParentTarget, <others>] }`
+/// after a head announcing exactly one target, whose `ParentTarget` leg is that
+/// one announced object (CR 608.2c).
 pub(crate) fn mass_population_concretizes_parent_legs(effect: &Effect) -> bool {
-    mass_population_target(effect).is_some() && !matches!(effect, Effect::DamageAll { .. })
+    mass_population_target(effect).is_some()
+        && !matches!(
+            effect,
+            Effect::DamageAll {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        )
 }
 
 /// True if any object-target slot of the effect references the per-iteration

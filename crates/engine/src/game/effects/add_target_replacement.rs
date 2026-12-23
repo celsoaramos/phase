@@ -408,6 +408,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::KeywordMagnitude { .. }
+        | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::NameStickerLetterCount { .. } => match quantity_ref_recipient_read(qty) {
