@@ -125183,3 +125183,57 @@ fn reveal_until_inline_kept_and_rest_tail_lowers() {
     );
     assert_eq!(kept, Zone::Battlefield);
 }
+
+/// CR 608.2c: "for each of those <noun>" right after an instruction that
+/// published the objects it affected counts that set (Bounding Felidar). With
+/// no such antecedent the phrase gets no count.
+#[test]
+fn for_each_of_those_after_a_publishing_instruction_counts_its_set() {
+    let def = parse_effect_chain(
+        "Put a +1/+1 counter on each other creature you control. You gain 1 life for each of those creatures.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*def.effect, Effect::PutCounterAll { .. }),
+        "{def:?}"
+    );
+    let gain = def.sub_ability.as_deref().expect("gain life follows");
+    let Effect::GainLife { amount, .. } = &*gain.effect else {
+        panic!("expected GainLife, got {:?}", gain.effect);
+    };
+    let QuantityExpr::Ref {
+        qty:
+            QuantityRef::FilteredTrackedSetSize {
+                filter,
+                caused_by,
+                destination,
+            },
+    } = amount
+    else {
+        panic!("expected a count of the published set, got {amount:?}");
+    };
+    assert_eq!(
+        **filter,
+        TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature))
+    );
+    assert_eq!((caused_by, destination), (&None, &None));
+
+    // Control: no publishing antecedent — no count of a published set.
+    let alone = parse_effect_chain(
+        "You gain 1 life for each of those creatures.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !matches!(
+            &*alone.effect,
+            Effect::GainLife {
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::FilteredTrackedSetSize { .. } | QuantityRef::TrackedSetSize
+                },
+                ..
+            }
+        ),
+        "{:?}",
+        alone.effect
+    );
+}

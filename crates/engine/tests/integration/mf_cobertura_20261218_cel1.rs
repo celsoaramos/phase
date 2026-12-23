@@ -19220,3 +19220,80 @@ fn divergent_transformations_each_controller_replaces_their_own() {
     assert_eq!(zones, [Zone::Exile, Zone::Battlefield, Zone::Exile]);
     assert_eq!((p0, p1, in_hand), (1, 1, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Bounding Felidar — "Whenever this creature attacks while saddled, put a +1/+1
+// counter on each other creature you control. You gain 1 life for each of
+// those creatures."
+// ---------------------------------------------------------------------------
+
+const BOUNDING_FELIDAR: &str = "Whenever this creature attacks while saddled, put a +1/+1 counter on each other creature you control. You gain 1 life for each of those creatures.";
+
+/// Felidar (montado se `saddled`) ataca P1. P0 controla `others` outras
+/// criaturas e P1 uma. Devolve (vida de P0, marcadores +1/+1 nas criaturas de
+/// P0, marcadores na criatura de P1).
+fn bounding_felidar(saddled: bool, others: usize) -> (i32, u32, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2"]);
+    s.with_library_top(P1, &["B1", "B2"]);
+    let mine: Vec<_> = (0..others)
+        .map(|i| s.add_creature(P0, &format!("Aliado {i}"), 1, 1).id())
+        .collect();
+    let rival = s.add_creature(P1, "Rival", 2, 2).id();
+    let felidar = s
+        .add_creature_from_oracle(P0, "Bounding Felidar", 3, 5, BOUNDING_FELIDAR)
+        .id();
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&felidar).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+        obj.is_saddled = saddled;
+    }
+    let life_before = runner.state().players[P0.0 as usize].life;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(felidar, AttackTarget::Player(P1))])
+        .expect("Felidar ataca");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            wf => panic!("pergunta inesperada: {wf:?}"),
+        }
+    }
+    let st = runner.state();
+    let plus = |id| {
+        st.objects[id]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0)
+    };
+    (
+        st.players[P0.0 as usize].life - life_before,
+        mine.iter().map(plus).sum(),
+        plus(&rival),
+    )
+}
+
+/// CR 608.2c: as duas outras criaturas de P0 ganham um marcador e P0 ganha 1
+/// vida por cada uma delas.
+#[test]
+fn bounding_felidar_gains_one_life_per_creature_given_a_counter() {
+    assert_eq!(bounding_felidar(true, 2), (2, 2, 0));
+}
+
+/// Controle: com três criaturas a conta acompanha o conjunto (3 vidas); sem
+/// montaria o gatilho não dispara.
+#[test]
+fn bounding_felidar_count_follows_the_set_and_needs_saddle() {
+    assert_eq!(bounding_felidar(true, 3), (3, 3, 0));
+    assert_eq!(bounding_felidar(false, 2), (0, 0, 0));
+}
