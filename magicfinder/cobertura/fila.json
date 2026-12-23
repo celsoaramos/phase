@@ -348,10 +348,10 @@
   },
   {
    "carta": "Savage Punch",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 17,
-   "motivo": "a linha Ferocious (\"recebe +2/+2 até o fim do turno antes de lutar\") vira uma bomba separada, sem duração, num alvo qualquer e depois da luta; o motor não tem como ordenar a bomba antes da luta na mesma criatura",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "a linha Ferocious \"… gets +2/+2 until end of turn before it fights if …\" agora vira a primeira instrução da mágica, com a duração e a condição impressas, e a luta da linha anterior vem logo depois (CR 608.2c, CR 701.14a) (teste: com uma criatura de poder 4 ou mais, a 3/3 vira 5/5 antes de lutar, sobrevive à 4/4 e a destrói, e segue 5/5 no turno; sem ela, a 3/3 luta como 3/3 e morre).",
+   "branch": "card/mf-cobertura-20261223-jog12"
   },
   {
    "carta": "Ajani Steadfast",
@@ -398,8 +398,8 @@
    "carta": "Riddles in the Dark",
    "estado": "bloqueada",
    "grupo": 25,
-   "motivo": "o motor não tem separação em pilhas (CR 700.3): \"separate them into a face-down pile and a face-up pile\" e \"choose one of the piles\" caem em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o motor já separa em pilhas (SeparateIntoPiles, CR 700.3, como em Fact or Fiction), mas só com as cartas reveladas; aqui as cartas são só olhadas e uma pilha fica virada para baixo, escondida do oponente que escolhe, e o motor não tem pilha escondida nem pilhas montadas a partir de cartas olhadas.",
+   "branch": "card/mf-cobertura-20261223-jog12"
   },
   {
    "carta": "Mythos of Snapdax",
@@ -1036,8 +1036,8 @@
    "carta": "Protection Racket",
    "estado": "bloqueada",
    "grupo": 122,
-   "motivo": "Na iteração 'for each opponent', o pagante de 'That player may pay life' resolve para o jogador ativo (P0 decide) e 'that card' não se liga à carta revelada (nada é exilado nem vai para a mão); a ordem de turno (CR 101.4) também não tem portador tipado.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "jogado no motor com três jogadores: a repetição por oponente (CR 101.4, CR 608.2c) cobre só a primeira instrução; o pagamento e as mudanças de zona rodam uma vez só, para o controlador (só P0 decide e nenhuma carta sai do grimório). Dentro da repetição, \"your library\" e \"that player\" são lidos como o mesmo jogador da vez, e o motor não tem como manter \"you\" no controlador e \"that player\" no oponente da vez em todas as instruções do processo.",
+   "branch": "card/mf-cobertura-20261223-jog12"
   },
   {
    "carta": "Hostile Negotiations",
@@ -1779,8 +1779,8 @@
    "carta": "Psychotic Episode",
    "estado": "bloqueada",
    "grupo": 233,
-   "motivo": "o parser lê errado sem avisar: sai revelar o topo e escolher no exílio, e a mão revelada se perde; falta a revelação de mão e topo do grimório com a escolha de \"a card revealed this way\" entre as duas zonas e o \"that player puts the chosen card on the bottom of their library\".",
-   "branch": "card/mf-cobertura-20261222-jog4"
+   "motivo": "jogado no motor com o texto separado em duas frases: as duas revelações funcionam, mas \"a card revealed this way\" (CR 608.2c) só oferece o topo do grimório, porque cada revelação substitui o conjunto revelado anterior em vez de juntar; e a frase impressa \"reveals their hand and the top card of their library\" (uma revelação só, CR 701.20a) perde a mão no parser. Falta uma revelação conjunta de mão e topo do grimório com um conjunto revelado único.",
+   "branch": "card/mf-cobertura-20261223-jog12"
   },
   {
    "carta": "Calamity, Galloping Inferno",
@@ -7188,8 +7188,8 @@
    "carta": "Jace, Architect of Thought",
    "estado": "parcial",
    "grupo": 183,
-   "motivo": "−2 corrigido (a pilha não escolhida vai para o fundo; a ordem do fundo não é escolhida pelo jogador); −8 segue lacuna Swallow:DynamicQty",
-   "branch": "card/mf-cobertura-20261215-02"
+   "motivo": "−2 já joga; o −8 jogado no motor erra em dois pontos: na repetição por jogador (CR 101.4) quem procura é o jogador da vez, e não você (\"search that player's library\", CR 701.23a), e cada volta da repetição abre um conjunto novo de cartas exiladas, então \"those cards\" (CR 608.2c) só oferece a carta exilada na última volta; falta um conjunto exilado que junte as voltas da repetição.",
+   "branch": "card/mf-cobertura-20261223-jog12"
   },
   {
    "carta": "Brilliant Ultimatum",
