@@ -2652,6 +2652,7 @@ fn quantity_ref_reads_other_revealed_card(qty: &QuantityRef) -> bool {
         }
         | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
+        | QuantityRef::ObjectKeywordKindCount { scope, .. }
         | QuantityRef::CountersOn { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => scope,
         _ => return false,
@@ -14871,6 +14872,14 @@ pub(crate) fn parse_pump_clause_with_context(
     let (without_duration, duration) = strip_trailing_duration(without_for_each);
     let lower = without_duration.to_lowercase();
 
+    // CR 702.1d + CR 608.2h: "gets +1/+1 if it has flying, +1/+1 if it has first
+    // strike, and so on for …" scales by how many of the listed keyword kinds the
+    // pumped object has.
+    if for_each_qty.is_none() && where_x.is_none() {
+        if let Some((power, toughness)) = parse_keyword_kind_conditional_pump(&lower) {
+            return Some((power, toughness, duration));
+        }
+    }
     let (_, (power, toughness)) = (|input| {
         let (rest, _) = alt((
             tag::<_, _, OracleError<'_>>("gets "),
@@ -14911,6 +14920,74 @@ pub(crate) fn parse_pump_clause_with_context(
     };
 
     Some((power, toughness, duration))
+}
+
+/// CR 702.1d + CR 608.2h + CR 613.4c: "get(s) +N/+M if it has <keyword>, +N/+M if
+/// it has <keyword>, …[, and so on for <keyword>, …, and <keyword>]" (Akroma,
+/// Vision of Ixidor). Every term must print the same +N/+M; the bonus is that
+/// amount times the number of listed keyword kinds the pumped object has, each
+/// kind counted once (`QuantityRef::ObjectKeywordKindCount`). The "and so on for"
+/// list extends the same term to further keywords. Terms of different sizes are
+/// not representable as one count and fail the parse.
+fn parse_keyword_kind_conditional_pump(lower: &str) -> Option<(PtValue, PtValue)> {
+    fn term(
+        input: &str,
+    ) -> OracleResult<'_, ((PtValue, PtValue), crate::types::keywords::KeywordKind)> {
+        pair(
+            parse_pump_modifier_phrase,
+            preceded(tag(" if it has "), nom_primitives::parse_keyword_kind_name),
+        )
+        .parse(input)
+    }
+    let (_, (first, more, so_on)) = (
+        preceded(alt((tag("gets "), tag("get "))), term),
+        many0(preceded(tag(", "), term)),
+        terminated(
+            opt(preceded(
+                tag(", and so on for "),
+                pair(
+                    nom_primitives::parse_keyword_kind_name,
+                    many0(preceded(
+                        alt((tag(", and "), tag(" and "), tag(", "))),
+                        nom_primitives::parse_keyword_kind_name,
+                    )),
+                ),
+            )),
+            (opt(tag(".")), multispace0, eof),
+        ),
+    )
+        .parse(lower)
+        .ok()?;
+    let (pt, first_kind) = first;
+    let mut kinds = vec![first_kind];
+    for (term_pt, kind) in more {
+        if term_pt != pt {
+            return None;
+        }
+        kinds.push(kind);
+    }
+    if let Some((head, tail)) = so_on {
+        kinds.push(head);
+        kinds.extend(tail);
+    }
+    // CR 702.1d: a kind printed twice still counts once.
+    let mut seen = Vec::with_capacity(kinds.len());
+    kinds.retain(|kind| {
+        let fresh = !seen.contains(kind);
+        seen.push(*kind);
+        fresh
+    });
+    let count = QuantityExpr::Ref {
+        qty: QuantityRef::ObjectKeywordKindCount {
+            kinds,
+            scope: ObjectScope::Recipient,
+        },
+    };
+    let (power, toughness) = pt;
+    Some((
+        compose_pt_with_for_each(power, &count),
+        compose_pt_with_for_each(toughness, &count),
+    ))
 }
 
 /// Strip a trailing "for each [clause]" from pump text, returning the remaining text

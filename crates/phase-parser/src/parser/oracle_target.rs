@@ -10476,6 +10476,7 @@ fn rebind_compound_slot_referent_in_quantity(expr: &mut QuantityExpr) {
             }
             | QuantityRef::ObjectTypelineComponentCount { scope, .. }
             | QuantityRef::KeywordMagnitude { scope, .. }
+            | QuantityRef::ObjectKeywordKindCount { scope, .. }
             | QuantityRef::ManaSymbolsInManaCost { scope, .. }
             | QuantityRef::CountersOn { scope, .. } => scope,
             _ => return,

@@ -2705,6 +2705,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::KeywordMagnitude { .. }
+        | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
@@ -3114,6 +3115,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::KeywordMagnitude { .. }
+        | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
@@ -3429,6 +3431,8 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         QuantityRef::ObjectTypelineComponentCount { .. } => CharacteristicKinds::CARD_TYPES,
         // CR 702.45a + CR 702.164b: the N values of the object's keyword abilities.
         QuantityRef::KeywordMagnitude { .. } => CharacteristicKinds::ABILITIES,
+        // CR 702.1d: which keyword abilities the object has.
+        QuantityRef::ObjectKeywordKindCount { .. } => CharacteristicKinds::ABILITIES,
         // CR 122.1f + CR 109.4: reads the controller of the parent target.
         QuantityRef::TargetControllerCounter { .. } => CharacteristicKinds::CONTROLLER,
         // CR 400.7 + CR 613.1b: look-back attachment snapshot, optionally scoped
@@ -3783,6 +3787,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::KeywordMagnitude { .. }
+        | QuantityRef::ObjectKeywordKindCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
@@ -6610,6 +6615,18 @@ fn resolve_ref(
                     .filter_map(|instance| keyword.magnitude_of(instance))
                     .sum();
                 i32::try_from(total).unwrap_or(i32::MAX)
+            })
+        }
+        // CR 702.1d + CR 702.16m + CR 702.124n: count each listed keyword kind the
+        // scoped object has once, however many instances or variants of it the
+        // object has, read from its current keyword list.
+        QuantityRef::ObjectKeywordKindCount { kinds, scope } => {
+            object_for_scope(state, *scope, ctx, targets).map_or(0, |object| {
+                let count = kinds
+                    .iter()
+                    .filter(|kind| crate::game::keywords::has_keyword_kind(object, **kind))
+                    .count();
+                usize_to_i32_saturating(count)
             })
         }
         QuantityRef::ManaSymbolsInManaCost { scope, color } => {

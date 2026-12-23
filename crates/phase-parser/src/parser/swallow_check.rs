@@ -6260,6 +6260,14 @@ fn detect_condition_if(
     {
         return;
     }
+    // CR 702.1d + CR 608.2h: "gets +1/+1 if it has flying, +1/+1 if it has first
+    // strike, and so on for …" (Akroma, Vision of Ixidor) carries each guard as a
+    // listed kind of the pump's per-object keyword-kind count.
+    if scan_contains(cleaned, "if it has ")
+        && evidence.any_quantity_ref(|r| matches!(r, QuantityRef::ObjectKeywordKindCount { .. }))
+    {
+        return;
+    }
     // Strip the "If you search your library this way, …" sentence ONLY when this
     // unit's parse represents the guard. The sentence is the search effect's own
     // conditional shuffle instruction, so a parse that lowered its guard owns it,

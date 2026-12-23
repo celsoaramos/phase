@@ -124997,3 +124997,61 @@ fn controller_chooses_for_each_player_instead_restates_the_parent_choice() {
     assert!(!sub
         .is_some_and(|sub| matches!(sub.effect.as_ref(), Effect::ChooseAndSacrificeRest { .. })));
 }
+
+/// CR 702.1d + CR 608.2h: "+N/+M if it has <keyword>, …, and so on for …" scales
+/// the pump by how many listed keyword kinds the pumped object has, each listed
+/// once; terms of different sizes are not one count and fail.
+#[test]
+fn keyword_kind_conditional_pump_counts_listed_kinds() {
+    use crate::types::keywords::KeywordKind;
+    let count = |kinds: Vec<KeywordKind>| {
+        PtValue::Quantity(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectKeywordKindCount {
+                kinds,
+                scope: crate::types::ability::ObjectScope::Recipient,
+            },
+        })
+    };
+    let ctx = ParseContext::default();
+    let parsed = super::lower::parse_pump_clause_with_context(
+        "gets +1/+1 if it has flying, +1/+1 if it has first strike, and so on for protection, reach, and partner",
+        &ctx,
+    );
+    let kinds = vec![
+        KeywordKind::Flying,
+        KeywordKind::FirstStrike,
+        KeywordKind::Protection,
+        KeywordKind::Reach,
+        KeywordKind::Partner,
+    ];
+    assert_eq!(
+        parsed,
+        Some((count(kinds.clone()), count(kinds), None)),
+        "every listed kind is counted"
+    );
+    let doubled = super::lower::parse_pump_clause_with_context(
+        "get +2/+0 if it has flying, +2/+0 if it has flying",
+        &ctx,
+    );
+    let Some((
+        PtValue::Quantity(QuantityExpr::Multiply { factor: 2, inner }),
+        PtValue::Fixed(0),
+        None,
+    )) = doubled
+    else {
+        panic!("+2/+0 scales the count by two: {doubled:?}");
+    };
+    assert_eq!(
+        PtValue::Quantity(*inner),
+        count(vec![KeywordKind::Flying]),
+        "a kind printed twice counts once"
+    );
+    assert_eq!(
+        super::lower::parse_pump_clause_with_context(
+            "gets +1/+1 if it has flying, +2/+2 if it has reach",
+            &ctx,
+        ),
+        None,
+        "terms of different sizes"
+    );
+}
