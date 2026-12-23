@@ -2860,9 +2860,11 @@ fn quantity_expr_uses_filter_prop(
         | QuantityExpr::Offset { inner, .. }
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. } => quantity_expr_uses_filter_prop(inner, pred),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter()
-            .any(|inner| quantity_expr_uses_filter_prop(inner, pred)),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter()
+                .any(|inner| quantity_expr_uses_filter_prop(inner, pred))
+        }
         QuantityExpr::Fixed { .. } => false,
         QuantityExpr::UpTo { max } => quantity_expr_uses_filter_prop(max, pred),
         QuantityExpr::Power { exponent, .. } => quantity_expr_uses_filter_prop(exponent, pred),

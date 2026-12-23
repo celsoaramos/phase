@@ -124952,3 +124952,48 @@ fn remove_a_number_of_counters_reads_the_equal_to_quantity() {
     );
     assert!(!matches!(&*def.effect, Effect::RemoveCounter { .. }));
 }
+
+/// CR 101.4 + CR 701.21a + CR 608.2c: "you choose the permanents for each
+/// player instead" restates the parent choose-and-sacrifice with the
+/// controller choosing for every player, under the "instead" condition.
+#[test]
+fn controller_chooses_for_each_player_instead_restates_the_parent_choice() {
+    let parsed = sorcery(
+        "Each player chooses an artifact, a creature, an enchantment, and a planeswalker from among the nonland permanents they control, then sacrifices the rest. If {B}{R} was spent to cast this spell, you choose the permanents for each player instead.",
+        "Mythos of Snapdax",
+    );
+    let root = &parsed.abilities[0];
+    let Effect::ChooseAndSacrificeRest {
+        chooser_scope: crate::types::ability::CategoryChooserScope::EachPlayerSelf,
+        categories,
+        ..
+    } = root.effect.as_ref()
+    else {
+        panic!("root must be each player's choice, got {:#?}", root.effect);
+    };
+    let sub = root.sub_ability.as_deref().expect("instead override");
+    assert!(matches!(
+        sub.condition,
+        Some(AbilityCondition::ConditionInstead { .. })
+    ));
+    let Effect::ChooseAndSacrificeRest {
+        chooser_scope: crate::types::ability::CategoryChooserScope::ControllerForAll,
+        categories: override_categories,
+        ..
+    } = sub.effect.as_ref()
+    else {
+        panic!(
+            "override must be the controller's choice, got {:#?}",
+            sub.effect
+        );
+    };
+    assert_eq!(categories, override_categories);
+    // A sibling wording that names its own instruction is not restated.
+    let other = sorcery(
+        "Each player chooses an artifact, a creature, an enchantment, and a planeswalker from among the nonland permanents they control, then sacrifices the rest. If {B}{R} was spent to cast this spell, you draw a card for each player instead.",
+        "Probe",
+    );
+    let sub = other.abilities[0].sub_ability.as_deref();
+    assert!(!sub
+        .is_some_and(|sub| matches!(sub.effect.as_ref(), Effect::ChooseAndSacrificeRest { .. })));
+}

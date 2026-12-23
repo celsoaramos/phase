@@ -1763,7 +1763,7 @@ fn quantity(q: &$($mut_)? QuantityExpr, v: &mut impl FnMut(Symbol<'_>)) {
         | QuantityExpr::Offset { inner, .. }
         | QuantityExpr::UpTo { max: inner }
         | QuantityExpr::Power { exponent: inner, .. } => quantity(inner, v),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 quantity(inner, v);
             }

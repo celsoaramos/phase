@@ -788,7 +788,8 @@ fn effect_projection(effect: &Effect) -> Projection {
                     | QuantityExpr::UpTo { .. }
                     | QuantityExpr::Power { .. }
                     | QuantityExpr::Difference { .. }
-                    | QuantityExpr::Max { .. } => 1,
+                    | QuantityExpr::Max { .. }
+                    | QuantityExpr::Min { .. } => 1,
                 };
                 b.add_counter(
                     class,

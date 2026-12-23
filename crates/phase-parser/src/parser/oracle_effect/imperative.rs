@@ -12054,15 +12054,6 @@ fn parse_top_count(input: &str) -> (&str, QuantityExpr) {
     }
 }
 
-/// CR 404.1: The source phrase of "put the top <count?> <type?> card(s) of
-/// <owner> graveyard …" — the text after "put the top ". Matches the optional
-/// count and card type, the "card(s) of" head noun, the owner and the
-/// "graveyard" zone noun. Owners come from `strip_possessive` (which includes
-/// "defending player's") plus the targeted/indefinite rows it lacks.
-fn parse_graveyard_top_source(input: &str) -> Option<&str> {
-    parse_graveyard_top_source_owner(input).map(|(rest, _)| rest)
-}
-
 /// Whose graveyard a "the top [type] card of <owner> graveyard" source names.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GraveyardTopOwner {
@@ -12073,6 +12064,12 @@ enum GraveyardTopOwner {
     Other,
 }
 
+/// CR 404.1: The source phrase of "put the top <count?> <type?> card(s) of
+/// <owner> graveyard …" — the text after "put the top ". Matches the optional
+/// count and card type, the "card(s) of" head noun, the owner and the
+/// "graveyard" zone noun, and reports whose graveyard it names. Owners come
+/// from `strip_possessive` (which includes "defending player's") plus the
+/// targeted/indefinite rows it lacks.
 fn parse_graveyard_top_source_owner(input: &str) -> Option<(&str, GraveyardTopOwner)> {
     let rest = strip_top_count(input);
     let (rest, _) = opt(terminated(
@@ -22979,6 +22976,12 @@ fn rebind_costpaid_scope_to_recipient(expr: QuantityExpr) -> QuantityExpr {
                 .collect(),
         },
         QuantityExpr::Max { exprs } => QuantityExpr::Max {
+            exprs: exprs
+                .into_iter()
+                .map(rebind_costpaid_scope_to_recipient)
+                .collect(),
+        },
+        QuantityExpr::Min { exprs } => QuantityExpr::Min {
             exprs: exprs
                 .into_iter()
                 .map(rebind_costpaid_scope_to_recipient)

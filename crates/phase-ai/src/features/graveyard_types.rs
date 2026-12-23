@@ -406,7 +406,7 @@ fn quantity_reads_own_graveyard_types(expr: &QuantityExpr) -> bool {
         QuantityExpr::Difference { left, right } => {
             quantity_reads_own_graveyard_types(left) || quantity_reads_own_graveyard_types(right)
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_reads_own_graveyard_types)
         }
     }

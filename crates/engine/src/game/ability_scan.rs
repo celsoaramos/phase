@@ -4514,7 +4514,7 @@ fn scan_quantity_expr(x: &QuantityExpr, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_quantity_expr(right, mode));
             acc
         }
-        QuantityExpr::Max { exprs } => {
+        QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             let mut acc = Axes::NONE;
             for x in exprs {
                 acc = acc.or(scan_quantity_expr(x, mode));

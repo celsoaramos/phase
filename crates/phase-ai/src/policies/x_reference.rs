@@ -443,7 +443,7 @@ fn expr_matches_ref(expr: &QuantityExpr, pred: fn(&QuantityRef) -> bool) -> bool
         | QuantityExpr::Power {
             exponent: inner, ..
         } => expr_matches_ref(inner, pred),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(|e| expr_matches_ref(e, pred))
         }
         QuantityExpr::Difference { left, right } => {

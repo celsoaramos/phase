@@ -10474,7 +10474,7 @@ fn rebind_compound_slot_referent_in_quantity(expr: &mut QuantityExpr) {
                 stickers: NameStickerSet::OnObject { scope },
                 letters: _,
             }
-            | QuantityRef::ObjectTypelineComponentCount { scope }
+            | QuantityRef::ObjectTypelineComponentCount { scope, .. }
             | QuantityRef::KeywordMagnitude { scope, .. }
             | QuantityRef::ManaSymbolsInManaCost { scope, .. }
             | QuantityRef::CountersOn { scope, .. } => scope,
@@ -10493,7 +10493,7 @@ fn rebind_compound_slot_referent_in_quantity(expr: &mut QuantityExpr) {
         | QuantityExpr::Multiply { inner, .. } => {
             rebind_compound_slot_referent_in_quantity(inner);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for expr in exprs {
                 rebind_compound_slot_referent_in_quantity(expr);
             }

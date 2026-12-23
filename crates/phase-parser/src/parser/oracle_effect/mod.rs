@@ -862,7 +862,7 @@ fn quantity_expr_reads_source_counters(expr: &QuantityExpr) -> bool {
         | QuantityExpr::Offset { inner, .. }
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. } => quantity_expr_reads_source_counters(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_expr_reads_source_counters)
         }
         QuantityExpr::UpTo { max } => quantity_expr_reads_source_counters(max),
@@ -895,6 +895,7 @@ fn condition_compares_only_event_amount(condition: &AbilityCondition) -> bool {
             | QuantityExpr::Multiply { .. }
             | QuantityExpr::Sum { .. }
             | QuantityExpr::Max { .. }
+            | QuantityExpr::Min { .. }
             | QuantityExpr::UpTo { .. }
             | QuantityExpr::Power { .. }
             | QuantityExpr::Difference { .. } => None,
@@ -1154,7 +1155,7 @@ fn rebind_source_counter_quantity_expr(expr: &mut QuantityExpr, to: ObjectScope)
         | QuantityExpr::Multiply { inner, .. } => {
             rebind_source_counter_quantity_expr(inner, to);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for expr in exprs {
                 rebind_source_counter_quantity_expr(expr, to);
             }
@@ -3307,7 +3308,7 @@ fn quantity_expr_reads_player_chosen_number(expr: &QuantityExpr) -> bool {
             quantity_expr_reads_player_chosen_number(left)
                 || quantity_expr_reads_player_chosen_number(right)
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_expr_reads_player_chosen_number)
         }
     }
@@ -31478,7 +31479,8 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
         | QuantityExpr::UpTo { .. }
         | QuantityExpr::Power { .. }
         | QuantityExpr::Difference { .. }
-        | QuantityExpr::Max { .. } => false,
+        | QuantityExpr::Max { .. }
+        | QuantityExpr::Min { .. } => false,
     }
 }
 
@@ -36173,7 +36175,7 @@ fn amount_reads_the_antecedent(amount: &QuantityExpr) -> bool {
             stickers: NameStickerSet::OnObject { scope },
             letters: _,
         }
-        | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         | QuantityRef::CountersOn { scope, .. } => scope,
@@ -36294,7 +36296,7 @@ fn rebind_object_scope_ref(
             stickers: NameStickerSet::OnObject { scope },
             letters: _,
         }
-        | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         | QuantityRef::CountersOn { scope, .. } => scope,
@@ -36323,7 +36325,7 @@ fn rebind_object_scope_amount(
         | QuantityExpr::Power {
             exponent: inner, ..
         } => rebind_object_scope_amount(inner, from, target, rebind),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 rebind_object_scope_amount(inner, from, target, rebind);
             }
@@ -42726,7 +42728,7 @@ fn rewrite_quantity_controller(expr: &mut QuantityExpr, from: ControllerRef, to:
         } => {
             rewrite_quantity_controller(inner, from, to);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 rewrite_quantity_controller(inner, from.clone(), to.clone());
             }
@@ -42766,7 +42768,7 @@ fn rebind_anaphoric_object_scope(expr: &mut QuantityExpr, scope: ObjectScope) {
         } => {
             rebind_anaphoric_object_scope(inner, scope);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 rebind_anaphoric_object_scope(inner, scope);
             }
@@ -42801,7 +42803,7 @@ pub(super) fn rebind_target_subject_object_scope(expr: &mut QuantityExpr) {
                     stickers: NameStickerSet::OnObject { scope },
                     letters: _,
                 }
-                | QuantityRef::ObjectTypelineComponentCount { scope }
+                | QuantityRef::ObjectTypelineComponentCount { scope, .. }
                 | QuantityRef::KeywordMagnitude { scope, .. }
                 | QuantityRef::ManaSymbolsInManaCost { scope, .. }
                 | QuantityRef::CountersOn { scope, .. } => scope,
@@ -42819,7 +42821,7 @@ pub(super) fn rebind_target_subject_object_scope(expr: &mut QuantityExpr) {
         | QuantityExpr::Power {
             exponent: inner, ..
         } => rebind_target_subject_object_scope(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 rebind_target_subject_object_scope(inner);
             }
@@ -42848,7 +42850,7 @@ fn rebind_anaphoric_ref(qty: &mut QuantityRef, target: ObjectScope) {
             stickers: NameStickerSet::OnObject { scope },
             letters: _,
         }
-        | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         | QuantityRef::CountersOn { scope, .. } => scope,
@@ -52099,9 +52101,9 @@ fn def_slots_reference_triggering_batch(def: &AbilityDefinition) -> bool {
             | QuantityExpr::Power {
                 exponent: inner, ..
             } => expr_references_batch(inner),
-            QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
-                exprs.iter().any(expr_references_batch)
-            }
+            QuantityExpr::Sum { exprs }
+            | QuantityExpr::Max { exprs }
+            | QuantityExpr::Min { exprs } => exprs.iter().any(expr_references_batch),
             QuantityExpr::Difference { left, right } => {
                 expr_references_batch(left) || expr_references_batch(right)
             }
@@ -52157,7 +52159,7 @@ fn rebind_tracked_aggregate_expr(expr: &mut QuantityExpr) {
         | QuantityExpr::Power {
             exponent: inner, ..
         } => rebind_tracked_aggregate_expr(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 rebind_tracked_aggregate_expr(inner);
             }
@@ -53253,7 +53255,7 @@ fn rewrite_condition_quantity_expr(expr: &mut QuantityExpr) {
         | QuantityExpr::Multiply { inner, .. }
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Offset { inner, .. } => rewrite_condition_quantity_expr(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 rewrite_condition_quantity_expr(inner);
             }
@@ -54960,9 +54962,11 @@ fn quantity_expr_references_controller_life_gained(expr: &QuantityExpr) -> bool 
         | QuantityExpr::Power {
             exponent: inner, ..
         } => quantity_expr_references_controller_life_gained(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter()
-            .any(quantity_expr_references_controller_life_gained),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter()
+                .any(quantity_expr_references_controller_life_gained)
+        }
         QuantityExpr::Difference { left, right } => {
             quantity_expr_references_controller_life_gained(left)
                 || quantity_expr_references_controller_life_gained(right)
@@ -55001,7 +55005,9 @@ pub(crate) fn rewrite_gained_life_that_many_distribution_refs(def: &mut AbilityD
             | QuantityExpr::Power {
                 exponent: inner, ..
             } => rewrite_qty(inner),
-            QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+            QuantityExpr::Sum { exprs }
+            | QuantityExpr::Max { exprs }
+            | QuantityExpr::Min { exprs } => {
                 for inner in exprs {
                     rewrite_qty(inner);
                 }
@@ -55051,7 +55057,9 @@ fn rewrite_rounding_mode(def: &mut AbilityDefinition, mode: RoundingMode) {
             QuantityExpr::Multiply { inner, .. }
             | QuantityExpr::ClampMin { inner, .. }
             | QuantityExpr::Offset { inner, .. } => rewrite_quantity_expr(inner, mode),
-            QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+            QuantityExpr::Sum { exprs }
+            | QuantityExpr::Max { exprs }
+            | QuantityExpr::Min { exprs } => {
                 for inner in exprs {
                     rewrite_quantity_expr(inner, mode);
                 }
@@ -56048,6 +56056,67 @@ fn rewrite_that_type_mana_instead(def: &mut AbilityDefinition) {
     if let Some(else_branch) = def.else_ability.as_mut() {
         rewrite_that_type_mana_instead(else_branch);
     }
+}
+
+/// CR 101.4 + CR 701.21a: "If <condition>, you choose the permanents for each
+/// player instead" (Mythos of Snapdax) restates the preceding "each player
+/// chooses … then sacrifices the rest" with the ability's controller making
+/// every player's choice. The override body names no instruction of its own,
+/// so it becomes the parent's choose-and-sacrifice with the controller as the
+/// chooser for all players, and the existing "instead" swap selects it when
+/// the condition holds (CR 608.2c).
+pub(super) fn rewrite_controller_chooses_for_each_player_instead(def: &mut AbilityDefinition) {
+    let replacement = match (&*def.effect, def.sub_ability.as_deref()) {
+        (
+            parent @ Effect::ChooseAndSacrificeRest {
+                chooser_scope: crate::types::ability::CategoryChooserScope::EachPlayerSelf,
+                ..
+            },
+            Some(sub),
+        ) if matches!(
+            sub.condition,
+            Some(AbilityCondition::ConditionInstead { .. })
+        ) && sub
+            .effect
+            .unimplemented_description()
+            .is_some_and(is_controller_chooses_for_each_player) =>
+        {
+            let mut effect = parent.clone();
+            if let Effect::ChooseAndSacrificeRest { chooser_scope, .. } = &mut effect {
+                *chooser_scope = crate::types::ability::CategoryChooserScope::ControllerForAll;
+            }
+            Some(effect)
+        }
+        _ => None,
+    };
+    if let Some(effect) = replacement {
+        if let Some(sub) = def.sub_ability.as_mut() {
+            *sub.effect = effect;
+        }
+    }
+    if let Some(sub) = def.sub_ability.as_mut() {
+        rewrite_controller_chooses_for_each_player_instead(sub);
+    }
+    if let Some(else_branch) = def.else_ability.as_mut() {
+        rewrite_controller_chooses_for_each_player_instead(else_branch);
+    }
+}
+
+/// "choose the <selection> for each player" — the subject "you" is already
+/// stripped from the recorded fragment.
+fn is_controller_chooses_for_each_player(description: &str) -> bool {
+    let lower = description
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let matched = all_consuming((
+        tag::<_, _, OracleError<'_>>("choose the "),
+        nom::bytes::complete::take_till1(|c: char| c == ' '),
+        tag(" for each player"),
+    ))
+    .parse(lower.as_str())
+    .is_ok();
+    matched
 }
 
 fn wire_optional_cast_decline_fallback(def: &mut AbilityDefinition) {

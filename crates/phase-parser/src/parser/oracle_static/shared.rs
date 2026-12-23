@@ -1120,9 +1120,11 @@ fn bind_anaphoric_counters(expr: &mut QuantityExpr, bound: ObjectScope) {
             bind_anaphoric_counters(left, bound);
             bind_anaphoric_counters(right, bound);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter_mut()
-            .for_each(|e| bind_anaphoric_counters(e, bound)),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter_mut()
+                .for_each(|e| bind_anaphoric_counters(e, bound))
+        }
     }
 }
 
@@ -4875,6 +4877,12 @@ pub(crate) fn rebind_source_object_quantity_expr_to_recipient(expr: QuantityExpr
             right: Box::new(rebind_source_object_quantity_expr_to_recipient(*right)),
         },
         QuantityExpr::Max { exprs } => QuantityExpr::Max {
+            exprs: exprs
+                .into_iter()
+                .map(rebind_source_object_quantity_expr_to_recipient)
+                .collect(),
+        },
+        QuantityExpr::Min { exprs } => QuantityExpr::Min {
             exprs: exprs
                 .into_iter()
                 .map(rebind_source_object_quantity_expr_to_recipient)

@@ -2292,7 +2292,7 @@ fn snapshot_quantity_leaves(
         | QuantityExpr::DivideRounded { inner, .. } => {
             snapshot_quantity_leaves(inner, snapshot);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for e in exprs.iter_mut() {
                 snapshot_quantity_leaves(e, snapshot);
             }

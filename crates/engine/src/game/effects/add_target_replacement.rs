@@ -598,7 +598,7 @@ fn freeze_entry_counter_expression(
         | QuantityExpr::Multiply { inner, .. } => {
             freeze_entry_counter_expression(inner, state, ability, freeze_reference);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for expr in exprs {
                 freeze_entry_counter_expression(expr, state, ability, freeze_reference);
             }

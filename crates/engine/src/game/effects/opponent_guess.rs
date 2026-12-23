@@ -209,7 +209,9 @@ fn references_target_scope(expr: &QuantityExpr) -> bool {
         QuantityExpr::Difference { left, right } => {
             references_target_scope(left) || references_target_scope(right)
         }
-        QuantityExpr::Max { exprs } => exprs.iter().any(references_target_scope),
+        QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs.iter().any(references_target_scope)
+        }
     }
 }
 

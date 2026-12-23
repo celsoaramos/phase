@@ -254,7 +254,7 @@ fn quantity_deps(quantity: &QuantityExpr) -> RetargetDeps {
         QuantityExpr::UpTo { max } => quantity_deps(max),
         QuantityExpr::Power { exponent, .. } => quantity_deps(exponent),
         QuantityExpr::Difference { left, right } => quantity_deps(left).or(quantity_deps(right)),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             RetargetDeps::all(exprs.iter().map(quantity_deps))
         }
     }

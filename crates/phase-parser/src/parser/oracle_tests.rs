@@ -8176,7 +8176,7 @@ fn embiggen_parses_non_brushwagg_pump_scaled_by_typeline_components() {
                 typed.type_filters
             );
             let crate::types::ability::QuantityExpr::Ref {
-                qty: crate::types::ability::QuantityRef::ObjectTypelineComponentCount { scope },
+                qty: crate::types::ability::QuantityRef::ObjectTypelineComponentCount { scope, .. },
             } = expr
             else {
                 panic!("expected typeline component count, got {expr:?}");

@@ -6140,7 +6140,7 @@ fn lift_quantity_expr_shared_quality_parent_target_to_triggering_source(expr: &m
             lift_quantity_expr_shared_quality_parent_target_to_triggering_source(left);
             lift_quantity_expr_shared_quality_parent_target_to_triggering_source(right);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 lift_quantity_expr_shared_quality_parent_target_to_triggering_source(inner);
             }
@@ -7462,7 +7462,7 @@ fn rebind_may_pay_quantity_to_payer(expr: &mut QuantityExpr) {
         | QuantityExpr::Multiply { inner, .. }
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Offset { inner, .. } => rebind_may_pay_quantity_to_payer(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 rebind_may_pay_quantity_to_payer(inner);
             }
@@ -9062,6 +9062,9 @@ fn substitute_another_in_expr(expr: &QuantityExpr) -> QuantityExpr {
         QuantityExpr::Max { exprs } => QuantityExpr::Max {
             exprs: exprs.iter().map(substitute_another_in_expr).collect(),
         },
+        QuantityExpr::Min { exprs } => QuantityExpr::Min {
+            exprs: exprs.iter().map(substitute_another_in_expr).collect(),
+        },
         other => other.clone(),
     }
 }
@@ -9235,7 +9238,7 @@ fn remap_self_cast_scope_in_quantity(expr: &mut QuantityExpr) {
             remap_self_cast_scope_in_quantity(left);
             remap_self_cast_scope_in_quantity(right);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter_mut().for_each(remap_self_cast_scope_in_quantity);
         }
     }
@@ -9411,7 +9414,7 @@ fn rebind_attack_anaphor_in_quantity(expr: &mut QuantityExpr) {
             rebind_attack_anaphor_in_quantity(left);
             rebind_attack_anaphor_in_quantity(right);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter_mut().for_each(rebind_attack_anaphor_in_quantity);
         }
     }
