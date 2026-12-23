@@ -693,6 +693,7 @@ fn non_spell_aura_entry_copies_chosen_creature() {
         second_keep: None,
         prior_kept: vec![],
         constraint: None,
+        conditional_enter_with_counters: Vec::new(),
     };
 
     runner

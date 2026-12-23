@@ -3695,6 +3695,13 @@ fn battlefield_entry_counter_slot(
             conditional_enter_with_counters,
             ..
         } => Some(conditional_enter_with_counters),
+        // CR 614.1c + CR 614.12: the card a Dig keeps onto the battlefield
+        // enters with the counters its gate allows (Turntimber Symbiosis).
+        Effect::Dig {
+            destination: Some(Zone::Battlefield),
+            conditional_enter_with_counters,
+            ..
+        } => Some(conditional_enter_with_counters),
         Effect::CreateDelayedTrigger { effect, .. } => match effect.effect.as_mut() {
             Effect::ChangeZoneAll {
                 destination: Zone::Battlefield,
@@ -3721,6 +3728,57 @@ fn effect_moves_to_battlefield(effect: &Effect) -> bool {
             }
         ),
         _ => false,
+    }
+}
+
+/// CR 614.1c + CR 614.12 + CR 608.2c: the same rider read at parse time, when
+/// the clause before it is still the "put … from among them onto the
+/// battlefield" move over the looked-at cards (later folded into the Dig as
+/// its keep) or already the Dig itself.
+pub(super) fn kept_card_entry_rider_gate<'a>(
+    prior: &Effect,
+    cond: &'a AbilityCondition,
+) -> Option<&'a TargetFilter> {
+    match prior {
+        Effect::ChangeZoneAll {
+            origin: Some(Zone::Library),
+            destination: Zone::Battlefield,
+            target: TargetFilter::TrackedSetFiltered { .. },
+            ..
+        } => object_gate_filter(cond),
+        _ => dig_entry_rider_gate(prior, cond),
+    }
+}
+
+/// The kept card's own characteristic gate ("If that card has mana value 3
+/// or less"): a present-tense filter on the gated node's own object.
+fn object_gate_filter(cond: &AbilityCondition) -> Option<&TargetFilter> {
+    match cond {
+        AbilityCondition::TargetMatchesFilter {
+            filter,
+            use_lki: false,
+            subject_slot: None,
+            subject: ObjectScope::Target,
+        } => Some(filter),
+        _ => None,
+    }
+}
+
+/// CR 614.1c + CR 614.12 + CR 608.2c: a Dig that keeps a card onto the
+/// battlefield, followed by a rider gated on that card's own characteristics
+/// ("If that card has mana value 3 or less, it enters with three additional
+/// +1/+1 counters on it" — Turntimber Symbiosis). The gate reads the kept card
+/// as it enters, so the rider folds into the Dig's conditional entry counters.
+pub(super) fn dig_entry_rider_gate<'a>(
+    prior: &Effect,
+    cond: &'a AbilityCondition,
+) -> Option<&'a TargetFilter> {
+    match prior {
+        Effect::Dig {
+            destination: Some(Zone::Battlefield),
+            ..
+        } => object_gate_filter(cond),
+        _ => None,
     }
 }
 
@@ -3776,9 +3834,18 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
     // remain standalone riders.
     let mut entries = Vec::new();
     loop {
-        let Some(condition @ AbilityCondition::ZoneChangedThisWay { filter, .. }) =
-            rider.condition.as_ref()
-        else {
+        let gate = rider
+            .condition
+            .as_ref()
+            .and_then(|condition| match condition {
+                AbilityCondition::ZoneChangedThisWay { filter, .. }
+                    if entry_rider_folds_into(&def.effect, condition) =>
+                {
+                    Some(filter)
+                }
+                _ => dig_entry_rider_gate(&def.effect, condition),
+            });
+        let Some(filter) = gate else {
             if entries.is_empty() {
                 def.sub_ability = Some(rider);
                 fold_enters_this_way_counter_rider(def.sub_ability.as_mut().unwrap());
@@ -3801,15 +3868,6 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
             def.sub_ability = Some(rider);
             break;
         };
-        if !entry_rider_folds_into(&def.effect, condition) {
-            if entries.is_empty() {
-                def.sub_ability = Some(rider);
-                fold_enters_this_way_counter_rider(def.sub_ability.as_mut().unwrap());
-                return;
-            }
-            def.sub_ability = Some(rider);
-            break;
-        }
         entries.push((filter.clone(), counter_type.clone(), count.clone()));
         let Some(next) = rider.sub_ability.take() else {
             break;
@@ -22830,6 +22888,7 @@ mod where_x_tests {
                                 enter_with_counters: vec![],
                                 second_keep: None,
                                 constraint: None,
+                                conditional_enter_with_counters: Vec::new(),
                             },
                         ),
                     )),

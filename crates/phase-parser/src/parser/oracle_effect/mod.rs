@@ -7608,6 +7608,15 @@ fn entry_counter_rider_clause(
         Some((condition, prior)) if lower::entry_rider_folds_into(prior, condition) => {
             try_parse_enters_this_way_counter_rider_clause(&rider_lower(), Some(condition))
         }
+        // CR 614.1c + CR 614.12: a rider gated on the kept card after a Dig onto
+        // the battlefield ("If that card has mana value 3 or less, it enters
+        // with three additional +1/+1 counters on it"); lowering folds it into
+        // the Dig (`lower::dig_entry_rider_gate`).
+        Some((condition, prior))
+            if lower::kept_card_entry_rider_gate(prior, condition).is_some() =>
+        {
+            try_parse_enters_this_way_additional_counter(&rider_lower()).map(parsed_clause)
+        }
         Some((condition, prior)) => {
             try_parse_state_gated_entry_counter_rider(&rider_lower(), condition, prior)
         }

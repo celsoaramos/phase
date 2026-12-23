@@ -663,6 +663,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         }));
         let f = detect(&[entry(c, 4)]);
         assert_eq!(f.cantrip_count, 4);
@@ -693,6 +694,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         }));
         let f = detect(&[entry(c, 4)]);
         // impulse-dig should NOT count as cantrip

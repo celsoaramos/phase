@@ -12091,6 +12091,11 @@ pub enum BatchCompletion {
         /// cards enter with, resolved at apply time.
         #[serde(default)]
         enter_with_counters: Vec<(CounterType, u32)>,
+        /// CR 614.1c + CR 614.12: counters a selected card gets on battlefield entry
+        /// only when it matches the filter (read as it would exist on the
+        /// battlefield). Counts are resolved when the Dig resolves.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conditional_enter_with_counters: Vec<(TargetFilter, CounterType, u32)>,
     },
     /// CR 608.2c + CR 616.1: Every selected card of a deterministic mass Dig
     /// has settled. Publish only cards that actually reached `destination`, then
@@ -27250,6 +27255,11 @@ pub enum WaitingFor {
         /// every dig whose keep clause names no counters.
         #[serde(default)]
         enter_with_counters: Vec<(CounterType, u32)>,
+        /// CR 614.1c + CR 614.12: counters a kept card gets on battlefield entry
+        /// only when it matches the filter (read as it would exist on the
+        /// battlefield). Counts are resolved when the Dig resolves.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conditional_enter_with_counters: Vec<(TargetFilter, CounterType, u32)>,
         /// CR 701.20e + CR 608.2c: a pending second keep over the remainder
         /// pile (see [`DigSecondKeepPrompt`]). Carried through the kept
         /// delivery into the `RevealRestPile` completion, which raises the
@@ -75360,6 +75370,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         }));
         variants.push(Box::new(WaitingFor::new_dig_rest_split(
             PlayerId(0),

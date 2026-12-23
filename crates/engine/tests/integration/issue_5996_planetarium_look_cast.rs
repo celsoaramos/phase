@@ -518,6 +518,7 @@ fn missing_look_referent_does_not_play_inherited_unrelated_object() {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         },
         vec![TargetRef::Object(unrelated)],
         source,

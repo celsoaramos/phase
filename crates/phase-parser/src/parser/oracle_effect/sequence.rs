@@ -8008,6 +8008,7 @@ pub(super) fn apply_clause_continuation(
                                 enter_with_counters: vec![],
                                 second_keep: None,
                                 constraint: None,
+                                conditional_enter_with_counters: Vec::new(),
                             },
                         );
 
@@ -8036,6 +8037,7 @@ pub(super) fn apply_clause_continuation(
                                 enter_with_counters,
                                 second_keep: None,
                                 constraint: None,
+                                conditional_enter_with_counters: Vec::new(),
                             },
                         );
                         // Gate on sacrifice having been performed.
@@ -11279,6 +11281,15 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         // it neither selects nor re-binds the looked-at pile, so a later "put the
         // rest …" still patches the Dig (Make Your Own Luck).
         Effect::GrantCastingPermission {
+            target: TargetFilter::ParentTarget,
+            ..
+        } => true,
+        // CR 614.1c + CR 614.12: counters the kept card enters with ("If that
+        // card has mana value 3 or less, it enters with three additional +1/+1
+        // counters on it" — Turntimber Symbiosis) act only on the card the Dig
+        // selected, so a later "put the rest …" still patches the Dig. Lowering
+        // folds the rider into the Dig's entry counters.
+        Effect::PutCounter {
             target: TargetFilter::ParentTarget,
             ..
         } => true,
@@ -17172,6 +17183,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         }
     }
 
@@ -22279,6 +22291,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         }
     }
 

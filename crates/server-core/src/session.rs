@@ -8931,6 +8931,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         // Non-canonical permutation [c, a, b] — not an enumerated candidate.

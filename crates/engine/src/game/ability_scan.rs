@@ -1348,6 +1348,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             enter_with_counters,
             second_keep,
             constraint: _,
+            conditional_enter_with_counters,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(player, target_ctx, mode));
@@ -1366,6 +1367,10 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(filter, target_ctx, mode));
             // Entry counters read what their counts read (mirrors ChangeZone).
             for (_counter_type, qty) in enter_with_counters {
+                acc = acc.or(scan_quantity_expr(qty, mode));
+            }
+            for (gate, _counter_type, qty) in conditional_enter_with_counters {
+                acc = acc.or(scan_target_filter(gate, target_ctx, mode));
                 acc = acc.or(scan_quantity_expr(qty, mode));
             }
             // A second keep reads its filter and its counter counts, as the

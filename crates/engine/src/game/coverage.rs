@@ -4008,6 +4008,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             source: _source,
             enter_tapped: _enter_tapped,
             enters_attacking: _enters_attacking,
+            conditional_enter_with_counters,
         } => {
             d.push(("count".into(), fmt_qty(count)));
             if let Some(dest) = destination {
@@ -4037,6 +4038,14 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 d.push((
                     "enter_with_counters".into(),
                     format!("{enter_with_counters:?}"),
+                ));
+            }
+            // Per-card conditional entry counters (Turntimber Symbiosis) are
+            // parser-alterable too; same key and guard as ChangeZone.
+            if !conditional_enter_with_counters.is_empty() {
+                d.push((
+                    "conditional_enter_with_counters".into(),
+                    format!("{conditional_enter_with_counters:?}"),
                 ));
             }
             // The whole-set keep constraint is parser-alterable and must be
@@ -21769,6 +21778,7 @@ mod tests {
                 enter_with_counters: counters,
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             })
         };
         let rows = signature(shield());
@@ -21882,6 +21892,7 @@ mod tests {
                 )],
                 second_keep: second,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             })
         };
         let rows = signature(Some(wakanda_second()));
@@ -21964,6 +21975,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         });
         // Reach-guard: the arm fired (a gutted arm fails here, not
         // vacuously).
@@ -22030,6 +22042,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: Some(second),
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             })
         };
         // Choco-shaped second: battlefield / MAX / up-to / land / tapped.

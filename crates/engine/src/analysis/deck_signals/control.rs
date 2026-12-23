@@ -459,6 +459,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
         ));
         let deck = vec![entry(face, 4)];
@@ -494,6 +495,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
         ));
         let deck = vec![entry(face, 4)];
