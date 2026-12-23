@@ -56,10 +56,10 @@
   },
   {
    "carta": "Fear of Ridicule",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 1,
-   "motivo": "\"Exile a random creature card from that player's library\" vira ChangeZone com alvo Any: falta escolher ao acaso, filtrar criatura e ler o grimório do jogador atingido.",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "\"exile a random creature card from that player's library\" vira a escolha ao acaso do jogo entre as cartas de criatura (CR 608.2d), e \"that player's library\" depois de um gatilho de dano em jogador lê o grimório do jogador atingido (CR 120.3 + CR 603.2c), também na forma em lote \"one or more … deal combat damage\" (teste: o ataque exila a única carta de criatura do grimório do oponente e cria uma ficha cópia 1/1 encantamento-criatura; sem criatura no grimório dele nada acontece, e o grimório do atacante não é tocado).",
+   "branch": "card/mf-cobertura-20261222-jog7"
   },
   {
    "carta": "Assimilation Assessor",
@@ -72,8 +72,8 @@
    "carta": "Akroma, Vision of Ixidor",
    "estado": "bloqueada",
    "grupo": 3,
-   "motivo": "o bônus '+1/+1 para cada palavra-chave listada que a criatura tem' vira concessão dessas palavras-chave; falta uma quantidade por objeto que conte as palavras-chave da lista.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o bônus \"+1/+1 para cada palavra-chave listada que a criatura tem\" vira concessão dessas palavras-chave; falta uma quantidade por objeto que conte quais tipos de palavra-chave da lista cada criatura tem, aplicada criatura a criatura (hoje um bônus por objeto em \"each creature … gets +1/+1 for each …\" vira um valor fixo igual para todas).",
+   "branch": "card/mf-cobertura-20261222-jog7"
   },
   {
    "carta": "Chief Montgomery Scott",
@@ -1507,8 +1507,8 @@
    "carta": "Baba Lysaga, Night Witch",
    "estado": "bloqueada",
    "grupo": 192,
-   "motivo": "\"sacrifice up to three permanents\" vira sacrifício de um só, e a condição sobre os tipos entre os sacrificados não é representada",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "motivo": "o custo \"Sacrifice up to three permanents\" vira sacrifício de um só; a condição \"three or more card types among the sacrificed permanents\" não tem quantidade sobre os sacrificados como custo, e o efeito composto \"each opponent loses 3 life, you gain 3 life, and you draw three cards\" fica sem efeito (unparsed_verb_arguments).",
+   "branch": "card/mf-cobertura-20261222-jog7"
   },
   {
    "carta": "Desert Cenote",
@@ -2662,8 +2662,8 @@
    "carta": "Brightflame",
    "estado": "bloqueada",
    "grupo": 371,
-   "motivo": "o leque de dano do Radiance só aceita valor fixo; com X, o \"You gain life equal to the damage dealt this way\" teria de somar o dano ao alvo (DealDamage) e às outras criaturas da mesma cor (DamageAll), e o motor só guarda a quantidade do último efeito.",
-   "branch": "card/mf-cobertura-20261221-jog1"
+   "motivo": "o leque de dano do Radiance com X fica sem efeito (unparsed_verb_arguments); mesmo com valor fixo, \"You gain life equal to the damage dealt this way\" lê só a quantidade do último efeito (o dano às outras criaturas da mesma cor), sem somar o dano ao alvo.",
+   "branch": "card/mf-cobertura-20261222-jog7"
   },
   {
    "carta": "Lily Bowen, Raging Grandma",
@@ -3860,10 +3860,10 @@
   },
   {
    "carta": "Death Spark",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 156,
-   "motivo": "\"a creature card directly above it\" no cemitério precisa de uma noção de posição relativa no cemitério que o motor não tem",
-   "branch": "card/mf-cobertura-20261219-cel2"
+   "motivo": "novo filtro \"carta logo acima\" no cemitério (CR 404.1 + CR 404.2): \"if this card is in your graveyard with a creature card directly above it\" confere a carta imediatamente acima da Death Spark na pilha ordenada do cemitério (teste: com uma carta de criatura logo acima, o gatilho da manutenção oferece pagar {1} e a carta volta à mão; com uma mágica instantânea acima, o gatilho nem dispara).",
+   "branch": "card/mf-cobertura-20261222-jog7"
   },
   {
    "carta": "War's Toll",
@@ -6185,10 +6185,10 @@
   },
   {
    "carta": "Isildur's Fateful Strike",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 47,
-   "motivo": "faltam três peças: o predicado de mão não tem \"more than N cards in hand\"; a condição \"If its controller has …\" numa frase depois da instrução com alvo não é ligada ao controlador desse alvo; e \"exile cards from their hand equal to <quantidade>\" não define a contagem do exílio (só número fixo vira multi_target), então \"the difference\" não tem onde se ligar.",
-   "branch": "card/mf-cobertura-20261221-jog1"
+   "motivo": "\"If its controller has more than four cards in hand\" vira o predicado de mão \"mais que N cartas\" (CR 402.1) no controlador do alvo destruído, e \"exile cards from their hand equal to the difference\" exila exatamente a diferença entre a mão e quatro, escolhida pelo dono da mão (CR 608.2c) (teste: com sete cartas na mão o oponente exila três e fica com quatro; com quatro cartas não há exílio).",
+   "branch": "card/mf-cobertura-20261222-jog7"
   },
   {
    "carta": "Flood of Tears",
