@@ -10601,24 +10601,8 @@ fn parse_relative_mana_value_suffix<'a>(
     };
     let rest = rest.trim_start();
     let (value, after) = if matches!(comparator, Comparator::EQ) {
-        match tag::<_, _, Vbe>("as ").parse(rest) {
-            Ok((after_as, _)) => parse_reference(after_as)?,
-            // CR 202.3 + CR 608.2k: a bare "with the same mana value" names
-            // no comparand of its own; it compares with the clause's own
-            // object ("it fights up to one target creature you don't control
-            // with the same mana value" — Boxing Ring), a deferred pronoun
-            // the subject rebind binds to the clause subject.
-            Err(_) => (
-                QuantityExpr::Ref {
-                    qty: QuantityRef::ObjectManaValue {
-                        scope: ctx
-                            .return_mana_value_comparand
-                            .unwrap_or(ObjectScope::Anaphoric),
-                    },
-                },
-                rest,
-            ),
-        }
+        let (after_as, _) = tag::<_, _, Vbe>("as ").parse(rest).ok()?;
+        parse_reference(after_as)?
     } else if let Ok((after_than, _)) = tag::<_, _, Vbe>("than ").parse(rest) {
         parse_reference(after_than)?
     } else {
