@@ -3,9 +3,12 @@
 
 use engine::game::scenario::{GameScenario, P0, P1};
 use engine::types::ability::EffectKind;
+use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
+use engine::types::game_state::WaitingFor;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
 
 /// How many effects of `kind` resolved among `events`.
 fn resolved(events: &[GameEvent], kind: EffectKind) -> usize {
@@ -153,4 +156,124 @@ fn flame_wave_at_a_planeswalker_hits_it_and_its_controllers_creatures() {
 #[test]
 fn flame_wave_at_a_player_hits_the_player_and_their_creatures() {
     assert_eq!(flame_wave(false), (16, Some(9), 4, 0, 1, 0));
+}
+
+// ---------------------------------------------------------------------------
+// Council's dilemma whose per-choice instruction runs on past its vote
+// sentence, and a "<card> … for each <choice> vote" pick (CR 701.38 +
+// CR 608.2c): Selvala's Stampede
+// ---------------------------------------------------------------------------
+
+const SELVALAS_STAMPEDE: &str = "Council's dilemma \u{2014} Starting with you, each player votes for wild or free. Reveal cards from the top of your library until you reveal a creature card for each wild vote. Put those creature cards onto the battlefield, then shuffle the rest into your library. You may put a permanent card from your hand onto the battlefield for each free vote.";
+
+/// Where the staged cards ended after Selvala's Stampede resolved with `votes`
+/// (P0's ballot first, then P1's), P0 accepting every "you may" and picking
+/// every offered card.
+#[derive(Debug, PartialEq)]
+struct Stampede {
+    library_creatures: [Zone; 3],
+    hand_permanents: [Zone; 2],
+    library_lands_in_library: bool,
+}
+
+fn selvalas_stampede(votes: [&str; 2]) -> Stampede {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    // Library, top first: Land A, Wild One, Land B, Wild Two, Wild Three, Land C.
+    let land_c = scenario.add_land_to_library_top(P0, "Land C").id();
+    let wild_three = scenario
+        .add_creature_to_library_top(P0, "Wild Three", 3, 3)
+        .id();
+    let wild_two = scenario
+        .add_creature_to_library_top(P0, "Wild Two", 2, 2)
+        .id();
+    let land_b = scenario.add_land_to_library_top(P0, "Land B").id();
+    let wild_one = scenario
+        .add_creature_to_library_top(P0, "Wild One", 1, 1)
+        .id();
+    let land_a = scenario.add_land_to_library_top(P0, "Land A").id();
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B"]);
+    let hand_bear = scenario.add_creature_to_hand(P0, "Hand Bear", 2, 2).id();
+    let hand_ox = scenario.add_creature_to_hand(P0, "Hand Ox", 3, 3).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Selvala's Stampede", false, SELVALAS_STAMPEDE)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).commit();
+    for _ in 0..12 {
+        if matches!(runner.state().waiting_for, WaitingFor::VoteChoice { .. })
+            || runner.act(GameAction::PassPriority).is_err()
+        {
+            break;
+        }
+    }
+    for vote in votes {
+        runner
+            .act(GameAction::ChooseOption {
+                choice: vote.to_string(),
+            })
+            .expect("the vote is cast");
+    }
+    for _ in 0..6 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::EffectZoneChoice { cards, count, .. } => GameAction::SelectCards {
+                cards: cards.iter().copied().take(*count).collect(),
+            },
+            _ => break,
+        };
+        runner.act(action).expect("the prompt is answered");
+    }
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    let zone = |id| runner.state().objects[&id].zone;
+    Stampede {
+        library_creatures: [zone(wild_one), zone(wild_two), zone(wild_three)],
+        hand_permanents: [zone(hand_bear), zone(hand_ox)],
+        library_lands_in_library: [land_a, land_b, land_c]
+            .into_iter()
+            .all(|id| zone(id) == Zone::Library),
+    }
+}
+
+#[test]
+fn selvalas_stampede_two_wild_votes_put_two_revealed_creatures_onto_the_battlefield() {
+    assert_eq!(
+        selvalas_stampede(["wild", "wild"]),
+        Stampede {
+            library_creatures: [Zone::Battlefield, Zone::Battlefield, Zone::Library],
+            hand_permanents: [Zone::Hand, Zone::Hand],
+            library_lands_in_library: true,
+        }
+    );
+}
+
+#[test]
+fn selvalas_stampede_a_free_vote_puts_one_permanent_from_hand_onto_the_battlefield() {
+    let stampede = selvalas_stampede(["wild", "free"]);
+    assert_eq!(
+        stampede.library_creatures,
+        [Zone::Battlefield, Zone::Library, Zone::Library]
+    );
+    assert!(stampede.library_lands_in_library);
+    // One free vote: up to one permanent card from hand, not both.
+    let mut hand = stampede.hand_permanents.to_vec();
+    hand.sort_by_key(|zone| *zone == Zone::Hand);
+    assert_eq!(hand, [Zone::Battlefield, Zone::Hand]);
+}
+
+#[test]
+fn selvalas_stampede_two_free_votes_put_both_permanents_from_hand() {
+    assert_eq!(
+        selvalas_stampede(["free", "free"]),
+        Stampede {
+            library_creatures: [Zone::Library, Zone::Library, Zone::Library],
+            hand_permanents: [Zone::Battlefield, Zone::Battlefield],
+            library_lands_in_library: true,
+        }
+    );
 }
