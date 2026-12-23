@@ -1866,12 +1866,16 @@ pub(super) fn resolve_with_arrivals(
             // resolved counts (matches the Token resolver pattern at
             // `effects/token.rs:400`); a count that reads the moved object is
             // resolved per member instead (`split_entry_counter_counts`).
-            let (resolved_counters, conditional_enter_with_counters) = split_entry_counter_counts(
-                state,
-                ability,
-                enter_with_counters,
-                conditional_enter_with_counters,
-            );
+            let (mut resolved_counters, conditional_enter_with_counters) =
+                split_entry_counter_counts(
+                    state,
+                    ability,
+                    enter_with_counters,
+                    conditional_enter_with_counters,
+                );
+            if *destination == Zone::Battlefield {
+                resolved_counters.extend(gated_entry_counter_rider(state, ability));
+            }
             // CR 110.2a: Resolve the controller-override `ControllerRef` to a
             // concrete `PlayerId` exactly once at resolver entry, then carry
             // the resolved `Option<PlayerId>` through the iteration ctx and
@@ -3302,6 +3306,46 @@ pub(crate) fn enter_with_counters_for_object(
 /// picked, so such a count joins the per-member list with an always-true gate
 /// and is resolved against each member as it moves
 /// ([`enter_with_counters_for_entry`] binds the member as the recipient).
+/// CR 614.1c + CR 614.12 + CR 608.2c: the state-gated entry-counter rider that
+/// follows a battlefield move ("If {G} was spent to cast this spell, that
+/// creature enters with an additional +1/+1 counter on it" — Vigor Mortis):
+/// the parent's `AddPendingETBCounters` sub-ability. Its gate reads the spell or
+/// the game, not the moved object, so it is decided here, as the move happens,
+/// and the counters join the move's own entry counters. The chain skips the
+/// rider afterwards (`is_gated_entry_counter_rider`).
+fn gated_entry_counter_rider(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<(CounterType, u32)> {
+    let sub = ability.sub_ability.as_deref()?;
+    let Effect::AddPendingETBCounters {
+        counter_type,
+        count,
+    } = &sub.effect
+    else {
+        return None;
+    };
+    if let Some(condition) = sub.condition.as_ref() {
+        if !super::evaluate_condition(condition, state, sub) {
+            return None;
+        }
+    }
+    let n = crate::game::quantity::resolve_quantity_with_targets(state, count, sub).max(0) as u32;
+    Some((counter_type.clone(), n))
+}
+
+/// CR 614.1c: true when `sub` is the entry-counter rider its battlefield-mover
+/// parent already applied as part of the move (see `gated_entry_counter_rider`).
+pub(crate) fn is_gated_entry_counter_rider(parent: &Effect, sub: &ResolvedAbility) -> bool {
+    matches!(
+        parent,
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            ..
+        }
+    ) && matches!(sub.effect, Effect::AddPendingETBCounters { .. })
+}
+
 fn split_entry_counter_counts(
     state: &GameState,
     ability: &ResolvedAbility,

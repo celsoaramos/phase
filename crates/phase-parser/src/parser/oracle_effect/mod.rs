@@ -7431,7 +7431,73 @@ fn entry_counter_rider_clause(
         Some((condition, prior)) if lower::entry_rider_folds_into(prior, condition) => {
             try_parse_enters_this_way_counter_rider_clause(&rider_lower(), Some(condition))
         }
-        _ => None,
+        Some((condition, prior)) => {
+            try_parse_state_gated_entry_counter_rider(&rider_lower(), condition, prior)
+        }
+        None => None,
+    }
+}
+
+/// CR 614.1c + CR 614.12 + CR 608.2c: "If <condition>, that creature enters
+/// with N additional <counter> counters on it" after a battlefield move, where
+/// the condition reads the resolving spell or the game rather than the moved
+/// object (Vigor Mortis: "If {G} was spent to cast this spell"). The counters
+/// are part of how the object enters, a replacement applied by the move
+/// itself, never a later instruction. The rider lowers to
+/// `AddPendingETBCounters` with the clause condition kept on it; the
+/// battlefield mover reads it before the move (`change_zone`'s gated entry
+/// counters) and the chain skips it afterwards. A condition outside
+/// [`is_pre_entry_state_condition`] declines and keeps the honest gap.
+#[inline(never)]
+fn try_parse_state_gated_entry_counter_rider(
+    lower: &str,
+    condition: &AbilityCondition,
+    prior: &Effect,
+) -> Option<ParsedEffectClause> {
+    // Only a direct single mover carries the gated counters into its own move.
+    let prior_moves_to_battlefield = matches!(
+        prior,
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            ..
+        }
+    );
+    if !prior_moves_to_battlefield || !is_pre_entry_state_condition(condition) {
+        return None;
+    }
+    let (counter_type, count) = super::oracle_nom::bridge::nom_parse_lower(lower.trim(), |i| {
+        all_consuming(terminated(
+            parse_single_moved_object_enters_with_counters,
+            opt(tag(".")),
+        ))
+        .parse(i)
+    })?;
+    Some(parsed_clause(Effect::AddPendingETBCounters {
+        counter_type,
+        count,
+    }))
+}
+
+/// CR 601.2h + CR 608.2c: a gate whose answer does not depend on the object
+/// being moved, so it can be decided as the move happens: the colors of mana
+/// spent on the resolving spell, or a count of cards in a zone compared with a
+/// fixed number ("two or more instant and/or sorcery cards in your
+/// graveyard"). Conjunctions and disjunctions of such gates qualify.
+fn is_pre_entry_state_condition(condition: &AbilityCondition) -> bool {
+    match condition {
+        AbilityCondition::ManaColorSpent { .. } => true,
+        AbilityCondition::QuantityCheck {
+            lhs:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::ZoneCardCount { .. },
+                },
+            rhs: QuantityExpr::Fixed { .. },
+            ..
+        } => true,
+        AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => {
+            !conditions.is_empty() && conditions.iter().all(is_pre_entry_state_condition)
+        }
+        _ => false,
     }
 }
 
