@@ -1526,10 +1526,10 @@
   },
   {
    "carta": "Soldevi Digger",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 196,
-   "motivo": "o cemitério guarda a ordem (CR 404.2), mas falta selecionar \"a carta do topo do cemitério\" e, nas cartas irmãs, \"the top creature card of … graveyard\" (a mais alta entre as que casam com o filtro); o parser deixa a frase como lacuna explícita.",
-   "branch": "card/mf-cobertura-20261222-jog6"
+   "motivo": "novo filtro \"a carta do topo do cemitério\" (CR 404.1 + CR 404.2), também na forma \"the top creature card of your graveyard\" (a mais alta entre as que casam com o filtro): \"Put the top card of your graveyard on the bottom of your library\" move só essa carta (teste: com três cartas no cemitério só a do topo vai para o fundo do grimório; nas cartas irmãs, a criatura mais alta volta e, sem criatura no cemitério, nada acontece). \"the top card of target player's graveyard\" continua sem suporte.",
+   "branch": "card/mf-cobertura-20261223-jog8"
   },
   {
    "carta": "The Beamtown Bullies",
@@ -3625,7 +3625,8 @@
    "carta": "Eye of Doom",
    "estado": "bloqueada",
    "grupo": 39,
-   "motivo": "\"each player chooses a nonland permanent\" sem \"que controla\" só é lido como alvo (TargetOnly), o que excluiria permanentes com hexproof/shroud; falta a escolha não-alvo por jogador com o marcador posto nos escolhidos (hoje o marcador iria para o próprio Eye)"
+   "motivo": "\"each player chooses a nonland permanent\" pode virar escolha sem alvo na resolução, mas na repetição por jogador (\"each player\") a continuação não guarda a escolha de cada um: o marcador de cada jogador vai para a escolha do último jogador; a forma \"chooses a creature they control and puts a … counter on it\" também não marca nada. Falta a escolha por jogador presa à continuação de cada jogador.",
+   "branch": "card/mf-cobertura-20261223-jog8"
   },
   {
    "carta": "Berserker's Frenzy",
@@ -5133,9 +5134,10 @@
   },
   {
    "carta": "Tangle Wire",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 7,
-   "motivo": "na escolha feita na resolução quem escolhe é o controlador da habilidade; a carta manda o jogador da manutenção escolher, tantas quantas houver"
+   "motivo": "\"taps an untapped artifact, creature, or land they control for each fade counter on this artifact\" vira uma escolha feita na resolução, por quem a frase manda: o jogador da manutenção escolhe exatamente tantas permanentes quantos marcadores de fade houver (CR 608.2d + CR 107.1) e, se tiver menos, vira todas (CR 609.3) (teste: com dois marcadores o jogador da manutenção escolhe duas de quatro e as outras ficam desviradas, sem tocar nas do dono do Tangle Wire; com mais marcadores que permanentes todas são viradas).",
+   "branch": "card/mf-cobertura-20261223-jog8"
   },
   {
    "carta": "Dead Man's Chest",
@@ -5228,17 +5230,17 @@
   },
   {
    "carta": "Sigarda's Vanguard",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 55,
-   "branch": "card/mf-cobertura-20261222-jog5",
-   "motivo": "mesmo sem a restrição de poderes distintos, \"choose any number of creatures. Each of them …\" não é lido (cai como lacuna \"choose creatures\"): falta a escolha sem alvo de qualquer número de criaturas ligada a \"each of them\"; depois disso, a restrição \"with different powers\" na escolha (o eixo já existe para buscas no grimório) no prompt, nas ações legais e na conferência da resposta."
+   "branch": "card/mf-cobertura-20261223-jog8",
+   "motivo": "mesma escolha sem alvo de \"any number of creatures with different powers\" (CR 608.2d + CR 115.10a), e \"Those creatures gain double strike\" age só sobre os escolhidos (teste: no ataque, duas criaturas de poder 3 juntas são recusadas, e o par de poderes 3 e 1 ganha golpe duplo; a outra criatura de poder 3 não)."
   },
   {
    "carta": "Sigardian Zealot",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 55,
-   "branch": "card/mf-cobertura-20261222-jog5",
-   "motivo": "mesmo sem a restrição de poderes distintos, \"choose any number of creatures. Each of them gets +X/+X …\" não é lido (cai como lacuna \"choose creatures\"): falta a escolha sem alvo de qualquer número de criaturas ligada a \"each of them\"; depois disso, a restrição \"with different powers\" na escolha (o eixo já existe para buscas no grimório) no prompt, nas ações legais e na conferência da resposta."
+   "branch": "card/mf-cobertura-20261223-jog8",
+   "motivo": "\"choose any number of creatures with different powers\" vira uma escolha sem alvo feita na resolução (CR 608.2d + CR 115.10a: hexproof não impede), com a regra de que nenhum par escolhido tenha o mesmo poder conferida no conjunto inteiro, e \"Each of them\" lê os escolhidos (teste: dois 2/2 juntos são recusados, a IA só recebe conjuntos válidos, e um 2/2 mais a criatura com hexproof do oponente ganham +3/+3 e vigilância; o 2/2 deixado de fora não muda)."
   },
   {
    "carta": "Burn at the Stake",
