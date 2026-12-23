@@ -403,10 +403,10 @@
   },
   {
    "carta": "Mythos of Snapdax",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 26,
-   "motivo": "Cada jogador escolhe um artefato, uma criatura, um encantamento e um planeswalker e sacrifica o resto; com {B}{R} gasto, você escolhe por todos: não representável.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"If {B}{R} was spent to cast this spell, you choose the permanents for each player instead\" vira a mesma escolha-e-sacrifício com o controlador escolhendo por todos os jogadores (CR 101.4 + CR 701.21a), selecionada pela troca \"instead\" quando a condição vale (CR 608.2c) (teste: com {B}{R} gasto o conjurador escolhe as permanentes dos dois jogadores; sem, cada jogador escolhe as suas; nos dois casos cada um fica com a criatura escolhida e sacrifica a outra).",
+   "branch": "card/mf-cobertura-20261223-jog9"
   },
   {
    "carta": "Travel Through Caradhras",
@@ -4536,10 +4536,10 @@
   },
   {
    "carta": "Diligent Zookeeper",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 6,
-   "motivo": "\"+1/+1 for each of its creature types, to a maximum of 10\": a contagem de componentes da linha de tipo não tem restrição a subtipos de criatura nem teto superior (só há ClampMin e Max).",
-   "branch": "card/mf-cobertura-20261222-jog6"
+   "motivo": "\"for each of its creature types\" conta os tipos de criatura de cada criatura afetada (CR 205.3m; o changeling tem todos, CR 702.73a), e \", to a maximum of 10\" vira um teto (novo mínimo entre quantidades, CR 107.1) (teste: um Elf Warrior ganha +2/+2, uma criatura com onze tipos ganha +10/+10, e Humans, entre eles um changeling e o próprio Zookeeper, e a criatura do oponente não mudam).",
+   "branch": "card/mf-cobertura-20261223-jog9"
   },
   {
    "carta": "Kaheera, the Orphanguard",
