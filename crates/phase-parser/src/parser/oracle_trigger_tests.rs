@@ -50147,14 +50147,15 @@ fn you_attack_head_tail_grammar() {
 
 /// CR 603.2: a printed "you attack" head with an unmodelled tail fails closed as
 /// `Unknown` with the card's casing, not a bare `YouAttack` that fires on every
-/// attack. Ainok Strike Leader's "~ and/or your commander" is modelled instead.
+/// attack. Ainok Strike Leader's "~ and/or your commander" and Merry's "~ and
+/// another legendary creature" are modelled instead.
 #[test]
 fn you_attack_unrecognized_tail_fails_closed() {
     for (line, name, head) in [
         (
-            "Whenever you attack with Merry and another legendary creature, draw a card.",
-            "Merry, Esquire of Rohan",
-            "Whenever you attack with ~ and another legendary creature",
+            "Whenever you attack with both ~ and its partner, support 4 and investigate four times.",
+            "Sol, Advocate Eternal",
+            "Whenever you attack with both ~ and its partner",
         ),
         (
             "Whenever you attack the player who has the initiative, create a Treasure token.",
@@ -50177,6 +50178,21 @@ fn you_attack_unrecognized_tail_fails_closed() {
                     if tf.properties.contains(&FilterProp::IsCommander))),
         "CR 903.3: {:?}",
         ainok.valid_card
+    );
+    let merry = parse_trigger_line(
+        "Whenever you attack with Merry and another legendary creature, draw a card.",
+        "Merry, Esquire of Rohan",
+    );
+    assert_eq!(merry.mode, TriggerMode::Attacks);
+    assert_eq!(merry.valid_card, Some(TargetFilter::SelfRef));
+    assert!(
+        matches!(&merry.condition, Some(TriggerCondition::MinCoAttackers {
+            minimum: 1,
+            filter: Some(TargetFilter::Typed(tf)),
+            ..
+        }) if tf.properties.iter().any(|p| matches!(p, FilterProp::HasSupertype { .. }))),
+        "CR 508.1a: {:?}",
+        merry.condition
     );
 }
 
