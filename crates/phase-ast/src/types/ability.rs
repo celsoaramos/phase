@@ -9237,6 +9237,14 @@ pub enum FilterProp {
     CardDirectlyAbove {
         filter: Box<TargetFilter>,
     },
+    /// CR 404.1 + CR 404.2: Matches the card in a graveyard that is topmost
+    /// among the cards there matching `among` — no card above it in that
+    /// ordered pile matches `among` too. "The top card of your graveyard"
+    /// (Soldevi Digger, Alms) uses an any-card `among`; "the top creature card
+    /// of your graveyard" (Shallow Grave, Mistmoon Griffin) a creature one.
+    TopOfGraveyard {
+        among: Box<TargetFilter>,
+    },
     /// CR 602.1 + CR 113.3b: Matches objects that have at least one activated
     /// ability ("nonlands with activated abilities", The Enigma Jewel's Craft
     /// materials). `kind: Some(k)` narrows to activated abilities of that
@@ -9475,6 +9483,7 @@ impl FilterProp {
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
             | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -10790,6 +10799,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
         | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11063,6 +11073,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
         | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11380,6 +11391,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::CouldProduceMana { .. }
             | FilterProp::TopOfLibrary
             | FilterProp::CardDirectlyAbove { .. }
+            | FilterProp::TopOfGraveyard { .. }
             | FilterProp::HasActivatedAbility { .. }
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -12085,6 +12097,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
         | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -14827,6 +14840,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
         | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -33223,6 +33237,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
         | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -33511,6 +33526,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
         | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

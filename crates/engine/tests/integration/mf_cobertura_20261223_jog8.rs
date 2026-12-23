@@ -96,3 +96,100 @@ fn tangle_wire_taps_everything_when_short() {
     assert!(result.prompts.iter().all(|(player, ..)| *player == P1));
     assert!(!result.p0_tapped);
 }
+
+// ---------------------------------------------------------------------------
+// The topmost card of a graveyard (CR 404.1 + CR 404.2): Soldevi Digger,
+// Shallow Grave
+// ---------------------------------------------------------------------------
+
+const SOLDEVI_DIGGER: &str =
+    "{2}: Put the top card of your graveyard on the bottom of your library.";
+const SHALLOW_GRAVE: &str = "Return the top creature card of your graveyard to the battlefield. That creature gains haste until end of turn. Exile it at the beginning of the next end step.";
+
+#[test]
+fn soldevi_digger_moves_only_the_top_card_of_the_graveyard() {
+    use engine::types::mana::ManaColor;
+    use engine::types::zones::Zone;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["P0 Top A", "P0 Top B"]);
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B"]);
+    let digger = scenario
+        .add_artifact_from_oracle(P0, "Soldevi Digger", SOLDEVI_DIGGER)
+        .id();
+    scenario.add_basic_land(P0, ManaColor::Red);
+    scenario.add_basic_land(P0, ManaColor::Red);
+    // Bottom to top: Old Bear, Middle Shock, Newest Ogre.
+    let old = scenario
+        .add_creature_to_graveyard(P0, "Old Bear", 2, 2)
+        .id();
+    let middle = scenario
+        .add_spell_to_graveyard(P0, "Middle Shock", true)
+        .id();
+    let newest = scenario
+        .add_creature_to_graveyard(P0, "Newest Ogre", 3, 3)
+        .id();
+    let mut runner = scenario.build();
+    runner.activate(digger, 0).resolve();
+    let state = runner.state();
+    assert_eq!(state.objects[&newest].zone, Zone::Library);
+    assert_eq!(
+        state.library_of(P0).back(),
+        Some(&newest),
+        "the top card goes to the bottom of the library"
+    );
+    assert_eq!(state.objects[&old].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&middle].zone, Zone::Graveyard);
+}
+
+/// P0 casts Shallow Grave over a graveyard holding, bottom to top, the given
+/// cards (`true` = creature). Returns which of them ended on the battlefield.
+fn shallow_grave(pile: &[(&str, bool)]) -> Vec<String> {
+    use engine::types::mana::ManaColor;
+    use engine::types::zones::Zone;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["P0 Top A", "P0 Top B"]);
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B"]);
+    scenario.add_basic_land(P0, ManaColor::Black);
+    scenario.add_basic_land(P0, ManaColor::Black);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Shallow Grave", true, SHALLOW_GRAVE)
+        .id();
+    let ids: Vec<ObjectId> = pile
+        .iter()
+        .map(|(name, creature)| {
+            if *creature {
+                scenario.add_creature_to_graveyard(P0, name, 2, 2).id()
+            } else {
+                scenario.add_spell_to_graveyard(P0, name, false).id()
+            }
+        })
+        .collect();
+    let mut runner = scenario.build();
+    runner.cast(spell).resolve();
+    let state = runner.state();
+    ids.iter()
+        .filter(|id| state.objects[*id].zone == Zone::Battlefield)
+        .map(|id| state.objects[id].name.clone())
+        .collect()
+}
+
+#[test]
+fn shallow_grave_returns_the_topmost_creature_card() {
+    // A noncreature card on top is skipped; of the two creatures, the upper one
+    // returns.
+    assert_eq!(
+        shallow_grave(&[
+            ("Low Bear", true),
+            ("High Ogre", true),
+            ("Top Sorcery", false)
+        ]),
+        vec!["High Ogre".to_string()]
+    );
+}
+
+#[test]
+fn shallow_grave_finds_nothing_without_a_creature_card() {
+    assert!(shallow_grave(&[("Spent Sorcery", false), ("Spent Instant", false)]).is_empty());
+}

@@ -12059,6 +12059,20 @@ fn parse_top_count(input: &str) -> (&str, QuantityExpr) {
 /// "graveyard" zone noun. Owners come from `strip_possessive` (which includes
 /// "defending player's") plus the targeted/indefinite rows it lacks.
 fn parse_graveyard_top_source(input: &str) -> Option<&str> {
+    parse_graveyard_top_source_owner(input).map(|(rest, _)| rest)
+}
+
+/// Whose graveyard a "the top [type] card of <owner> graveyard" source names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GraveyardTopOwner {
+    /// "your graveyard": the topmost-card selection keeps this owner.
+    You,
+    /// Any other owner ("their", "target player's", "an opponent's", "a"),
+    /// which the object phrase does not bind to one player yet.
+    Other,
+}
+
+fn parse_graveyard_top_source_owner(input: &str) -> Option<(&str, GraveyardTopOwner)> {
     let rest = strip_top_count(input);
     let (rest, _) = opt(terminated(
         nom_primitives::parse_core_type,
@@ -12069,6 +12083,11 @@ fn parse_graveyard_top_source(input: &str) -> Option<&str> {
     let (rest, _) = alt((tag::<_, _, OracleError<'_>>("cards of "), tag("card of ")))
         .parse(rest)
         .ok()?;
+    let owner = if tag::<_, _, OracleError<'_>>("your ").parse(rest).is_ok() {
+        GraveyardTopOwner::You
+    } else {
+        GraveyardTopOwner::Other
+    };
     let rest = match strip_possessive(rest) {
         Some((_, after_owner)) => after_owner,
         None => {
@@ -12084,7 +12103,7 @@ fn parse_graveyard_top_source(input: &str) -> Option<&str> {
         }
     };
     let (rest, _) = tag::<_, _, OracleError<'_>>("graveyard").parse(rest).ok()?;
-    Some(rest)
+    Some((rest, owner))
 }
 
 /// Fail-closed boundary for the casual "combined into one creature" qualifier
@@ -12258,19 +12277,26 @@ pub(super) fn parse_put_ast(
 
     if let Ok((after, _)) = tag::<_, _, OracleError<'_>>("put the top ").parse(lower) {
         // CR 404.1 + CR 404.2: "put the top card of <possessive> graveyard …"
-        // takes its card FROM a graveyard. The graveyard-top selection has no
-        // engine representation, so it must not fall into the library→graveyard
-        // Mill below (the opposite direction) nor the generic library-position
-        // reposition, which would move an arbitrary card.
-        if parse_graveyard_top_source(after).is_some() {
+        // takes its card FROM a graveyard, so it must not fall into the
+        // library→graveyard Mill below (the opposite direction). From "your
+        // graveyard" it continues to the library-position reposition, whose
+        // object phrase selects the graveyard's topmost card
+        // (`FilterProp::TopOfGraveyard`). Another owner's graveyard is not yet
+        // bound to that one player by the object phrase, so it fails closed.
+        let graveyard_top_owner = parse_graveyard_top_source_owner(after).map(|(_, owner)| owner);
+        if graveyard_top_owner == Some(GraveyardTopOwner::Other) {
             return Some(PutImperativeAst::Unimplemented {
                 gap: "put_top_of_graveyard",
                 fragment: text.to_string(),
             });
         }
+        let graveyard_top_source = graveyard_top_owner.is_some();
         // CR 701.17a: only a library source is a mill; "graveyard" appearing
         // elsewhere in the clause must not select it.
-        if let Some((_, owner)) = parse_library_player_suffix(strip_top_count(after), ctx) {
+        if let Some((_, owner)) = (!graveyard_top_source)
+            .then(|| parse_library_player_suffix(strip_top_count(after), ctx))
+            .flatten()
+        {
             if nom_primitives::scan_contains(lower, "graveyard") {
                 // CR 401.1: "each player's library" is a per-player fan-out the
                 // Mill target cannot express; fail closed rather than mill one

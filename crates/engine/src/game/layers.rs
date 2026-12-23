@@ -5899,6 +5899,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
         | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

@@ -7450,6 +7450,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
         | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -14520,7 +14521,7 @@ fn typed(
 /// The remainder includes any trailing text after the zone word (e.g., " face down").
 fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilter, &'a str)> {
     // Must start with "the top " or "the bottom "
-    let (after_position, _is_top) =
+    let (after_position, is_top) =
         if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("the top ").parse(lower) {
             (rest, true)
         } else if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("the bottom ").parse(lower) {
@@ -14530,11 +14531,12 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
         };
 
     // Optional number: "three ", "two ", "x ", etc. — skip it, we only care about the zone.
-    let after_number = if let Ok((rest, _)) = nom_primitives::parse_number_or_x(after_position) {
-        rest.trim_start()
-    } else {
-        after_position
-    };
+    let (after_number, has_count) =
+        if let Ok((rest, _)) = nom_primitives::parse_number_or_x(after_position) {
+            (rest.trim_start(), true)
+        } else {
+            (after_position, false)
+        };
 
     // Optional type word before "card"/"cards": "creature card", "instant card", etc.
     // CR 109.2a: "creature card" and similar descriptions restrict which
@@ -14637,11 +14639,23 @@ fn parse_zone_position_ref<'a>(text: &'a str, lower: &str) -> Option<(TargetFilt
         for word in [zone_word, zone_plural] {
             if let Ok((zone_rest, _)) = tag::<_, _, OracleError<'_>>(word).parse(after_possessive) {
                 let consumed = lower.len() - zone_rest.len();
+                let mut properties = vec![FilterProp::InZone { zone: *zone }];
+                // CR 404.1 + CR 404.2: "the top [type] card of <possessive>
+                // graveyard" is ONE card — the topmost among that pile's cards
+                // of the named type — not any matching card in it.
+                if is_top && !has_count && *zone == Zone::Graveyard && word == zone_word {
+                    properties.push(FilterProp::TopOfGraveyard {
+                        among: Box::new(TargetFilter::Typed(TypedFilter {
+                            type_filters: type_filters_vec.clone(),
+                            ..TypedFilter::default()
+                        })),
+                    });
+                }
                 return Some((
                     TargetFilter::Typed(TypedFilter {
                         controller,
                         type_filters: type_filters_vec.clone(),
-                        properties: vec![FilterProp::InZone { zone: *zone }],
+                        properties,
                     }),
                     &text[consumed..],
                 ));
@@ -20612,9 +20626,15 @@ mod tests {
             TargetFilter::Typed(
                 TypedFilter::creature()
                     .controller(ControllerRef::You)
-                    .properties(vec![FilterProp::InZone {
-                        zone: Zone::Graveyard
-                    }])
+                    .properties(vec![
+                        FilterProp::InZone {
+                            zone: Zone::Graveyard
+                        },
+                        // CR 404.2: the topmost matching card, not any.
+                        FilterProp::TopOfGraveyard {
+                            among: Box::new(TargetFilter::Typed(TypedFilter::creature())),
+                        },
+                    ])
             )
         );
         assert_eq!(rest.trim(), "");
@@ -20679,9 +20699,17 @@ mod tests {
                 TypedFilter::default()
                     .subtype("Spirit".to_string())
                     .controller(ControllerRef::You)
-                    .properties(vec![FilterProp::InZone {
-                        zone: Zone::Graveyard
-                    }])
+                    .properties(vec![
+                        FilterProp::InZone {
+                            zone: Zone::Graveyard
+                        },
+                        // CR 404.2: the topmost matching card, not any.
+                        FilterProp::TopOfGraveyard {
+                            among: Box::new(TargetFilter::Typed(
+                                TypedFilter::default().subtype("Spirit".to_string())
+                            )),
+                        },
+                    ])
             )
         );
         assert_eq!(rest.trim(), "");

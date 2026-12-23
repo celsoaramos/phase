@@ -82878,6 +82878,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
         | FilterProp::CardDirectlyAbove { .. }
+        | FilterProp::TopOfGraveyard { .. }
         | FilterProp::HasActivatedAbility { .. }
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -100724,18 +100725,41 @@ fn liliana_pt_disjunction_keeps_both_alternatives_and_binds_x_to_swamps() {
 
 /// CR 404.1: "put the top card of <possessive> graveyard …" takes its card from
 /// a graveyard; it must never lower to a library→graveyard Mill, whichever
-/// owner or destination position is named.
+/// owner or destination position is named. From "your graveyard" it moves the
+/// topmost card (CR 404.2, Soldevi Digger); another owner's graveyard still
+/// fails closed.
 #[test]
 fn put_top_of_graveyard_never_lowers_to_mill() {
     for owner in ["your", "their", "that player's", "target player's", "a"] {
-        for tail in ["on the bottom of your library", "on top of your library"] {
+        for (tail, expected) in [
+            ("on the bottom of your library", LibraryPosition::Bottom),
+            ("on top of your library", LibraryPosition::Top),
+        ] {
             let text = format!("Put the top card of {owner} graveyard {tail}.");
             let def = parse_effect_chain(&text, AbilityKind::Activated);
-            assert!(
-                matches!(def.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "put_top_of_graveyard"),
-                "{text}: {:?}",
-                def.effect
-            );
+            if owner == "your" {
+                let Effect::PutAtLibraryPosition {
+                    target: TargetFilter::Typed(tf),
+                    position,
+                    ..
+                } = def.effect.as_ref()
+                else {
+                    panic!("{text}: {:?}", def.effect);
+                };
+                assert_eq!(*position, expected, "{text}");
+                assert!(
+                    tf.properties
+                        .iter()
+                        .any(|prop| matches!(prop, FilterProp::TopOfGraveyard { .. })),
+                    "{text}: {tf:?}"
+                );
+            } else {
+                assert!(
+                    matches!(def.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "put_top_of_graveyard"),
+                    "{text}: {:?}",
+                    def.effect
+                );
+            }
         }
     }
 }

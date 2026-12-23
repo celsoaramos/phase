@@ -1452,6 +1452,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::CardDirectlyAbove { filter } => {
                 parts.push(format!("with {} directly above it", fmt_target(filter)))
             }
+            FilterProp::TopOfGraveyard { among } => {
+                parts.push(format!("topmost {} in its graveyard", fmt_target(among)))
+            }
             FilterProp::HasActivatedAbility { kind } => match kind {
                 None => parts.push("with an activated ability".into()),
                 Some(kind) => parts.push(format!("with a {kind:?} activated ability")),
