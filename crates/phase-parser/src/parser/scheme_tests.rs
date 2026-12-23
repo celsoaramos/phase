@@ -429,34 +429,41 @@ fn which_of_you_burns_brightest_parses_target_plus_sweep_damage() {
     );
     assert!(body.optional, "the pay must be optional");
     let primary = body.sub_ability.as_ref().expect("damage must chain");
-    let Effect::DealDamage {
-        amount,
-        target,
-        damage_source,
-        ..
-    } = primary.effect.as_ref()
-    else {
-        panic!("primary must be DealDamage, got {:?}", primary.effect);
+    // CR 115.1: the head only announces the opponent-or-planeswalker target.
+    let Effect::TargetOnly { target } = primary.effect.as_ref() else {
+        panic!(
+            "primary must be the TargetOnly announcement, got {:?}",
+            primary.effect
+        );
     };
     assert!(
         matches!(target, crate::types::ability::TargetFilter::Or { .. }),
         "primary target must be the opponent-or-planeswalker disjunction, got {target:?}"
     );
+    // CR 120.3 + CR 608.2c: one DamageAll deals X to the announced target (an
+    // object leg for a planeswalker, the player audience for a player) and to
+    // each creature of the inherited target's controller.
     let sweep = primary.sub_ability.as_ref().expect("sweep must chain");
     let Effect::DamageAll {
-        amount: sweep_amount,
         target: sweep_target,
         player_filter,
-        damage_source: sweep_source,
+        ..
     } = sweep.effect.as_ref()
     else {
         panic!("sweep must be DamageAll, got {:?}", sweep.effect);
     };
-    assert_eq!(sweep_amount, amount, "sweep shares the primary X");
-    assert_eq!(sweep_source, damage_source, "sweep shares the source");
-    assert_eq!(*player_filter, None, "no player scope on the sweep");
-    let crate::types::ability::TargetFilter::Typed(tf) = sweep_target else {
-        panic!("sweep must target creatures, got {sweep_target:?}");
+    assert_eq!(
+        *player_filter,
+        Some(crate::types::ability::PlayerFilter::TargetPlayer),
+        "the announced player is in the same damage event"
+    );
+    let crate::types::ability::TargetFilter::Or { filters } = sweep_target else {
+        panic!("sweep must be [ParentTarget, creatures], got {sweep_target:?}");
+    };
+    let [crate::types::ability::TargetFilter::ParentTarget, crate::types::ability::TargetFilter::Typed(tf)] =
+        filters.as_slice()
+    else {
+        panic!("sweep must be [ParentTarget, creatures], got {filters:?}");
     };
     assert_eq!(
         tf.type_filters,
