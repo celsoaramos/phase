@@ -4369,6 +4369,23 @@ fn detect_dynamic_qty(
     {
         return;
     }
+    // CR 101.4 + CR 701.21a: the same procedure as an "instead" override of an
+    // "each player chooses …" instruction ("you choose the permanents for each
+    // player instead" — Mythos of Snapdax). Its carrier is the controller-chooses
+    // ChooseAndSacrificeRest the override restates.
+    if cleaned.contains(" for each player instead") // allow-noncombinator: swallow detector marker scan on classified text
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::ChooseAndSacrificeRest {
+                    chooser_scope: crate::types::ability::CategoryChooserScope::ControllerForAll,
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
     // CR 701.38: Council's-dilemma vote-tally payoffs ("create a number of X
     // equal to [twice] the number of <choice> votes" — Emissary Green) realize
     // their dynamic count through the Vote resolver's per-vote fan-out: each

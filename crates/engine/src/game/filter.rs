@@ -3678,17 +3678,19 @@ fn quantity_expr_contains_input(
             object_information_available,
             slot_context,
         ),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs.iter().any(|inner| {
-            quantity_expr_contains_input(
-                inner,
-                predicate,
-                raw_reference,
-                scalar_filter,
-                population_leaf,
-                object_information_available,
-                slot_context,
-            )
-        }),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs.iter().any(|inner| {
+                quantity_expr_contains_input(
+                    inner,
+                    predicate,
+                    raw_reference,
+                    scalar_filter,
+                    population_leaf,
+                    object_information_available,
+                    slot_context,
+                )
+            })
+        }
         QuantityExpr::Difference { left, right } => {
             quantity_expr_contains_input(
                 left,

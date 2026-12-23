@@ -8144,6 +8144,7 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
             parse_object_name_word_count_for_each,
             alt((
                 parse_object_typeline_component_count_for_each,
+                parse_object_subtype_category_count_for_each,
                 parse_keyword_magnitude_for_each,
             )),
             // CR 700.5: the Chroma permanents tail ("… in the mana costs of
@@ -8944,7 +8945,36 @@ fn parse_object_typeline_component_count_for_each(input: &str) -> OracleResult<'
         tag::<_, _, OracleError<'_>>("supertype, card type, and subtype ").parse(input)?;
     let (rest, scope) = parse_object_typeline_scope(rest)?;
     let (rest, _) = tag(" has").parse(rest)?;
-    Ok((rest, QuantityRef::ObjectTypelineComponentCount { scope }))
+    Ok((
+        rest,
+        QuantityRef::ObjectTypelineComponentCount {
+            scope,
+            restrict: None,
+        },
+    ))
+}
+
+/// CR 205.3m: "of <object>'s creature types" ("+1/+1 for each of its creature
+/// types" — Diligent Zookeeper) counts the object's creature types; with "its"
+/// a static's boost binds to each affected object.
+fn parse_object_subtype_category_count_for_each(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("of ").parse(input)?;
+    let (rest, scope) = parse_object_possessive_scope(rest)?;
+    let (rest, restrict) = preceded(
+        tag(" "),
+        value(
+            crate::types::card_type::SubtypeSet::Creature,
+            alt((tag("creature types"), tag("creature type"))),
+        ),
+    )
+    .parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::ObjectTypelineComponentCount {
+            scope,
+            restrict: Some(restrict),
+        },
+    ))
 }
 
 /// CR 702.45a + CR 702.164a: the numbered keywords whose N values a quantity
@@ -14120,6 +14150,7 @@ mod tests {
             q,
             QuantityRef::ObjectTypelineComponentCount {
                 scope: crate::types::ability::ObjectScope::Recipient,
+                restrict: None,
             }
         );
         assert_eq!(rest, "");

@@ -20605,9 +20605,11 @@ pub(crate) fn quantity_expr_binding_diverges(expr: &QuantityExpr, reader: Bindin
         | QuantityExpr::Power {
             exponent: inner, ..
         } => quantity_expr_binding_diverges(inner, reader),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter()
-            .any(|expr| quantity_expr_binding_diverges(expr, reader)),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter()
+                .any(|expr| quantity_expr_binding_diverges(expr, reader))
+        }
         QuantityExpr::Difference { left, right } => {
             quantity_expr_binding_diverges(left, reader)
                 || quantity_expr_binding_diverges(right, reader)
@@ -20783,7 +20785,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
             stickers: NameStickerSet::OnObject { scope },
             letters: _,
         }
-        | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             object_scope_unbound(*scope, reader)

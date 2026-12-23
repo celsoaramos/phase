@@ -1638,6 +1638,10 @@ fn fmt_quantity(q: &QuantityExpr) -> String {
             let parts: Vec<String> = exprs.iter().map(fmt_quantity).collect();
             format!("max({})", parts.join(", "))
         }
+        QuantityExpr::Min { exprs } => {
+            let parts: Vec<String> = exprs.iter().map(fmt_quantity).collect();
+            format!("min({})", parts.join(", "))
+        }
         QuantityExpr::UpTo { max } => format!("up to {}", fmt_quantity(max)),
         QuantityExpr::Power { base, exponent } => {
             format!("{}^{}", base, fmt_quantity(exponent))
@@ -2011,7 +2015,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::KeywordMagnitude { keyword, scope } => {
             format!("total {keyword:?} value of {scope:?}")
         }
-        QuantityRef::ObjectTypelineComponentCount { scope } => match scope {
+        QuantityRef::ObjectTypelineComponentCount { scope, .. } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 "typeline components on self".into()
             }
@@ -12997,7 +13001,7 @@ fn extract_quantity_features(qty: &QuantityExpr, features: &mut HashMap<String, 
         QuantityExpr::DivideRounded { inner, .. } => {
             extract_quantity_features(inner, features);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 extract_quantity_features(inner, features);
             }
@@ -13561,7 +13565,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
             ObjectScope::GrantingObject => ("GrantingObjectNameStickerLetterCount", Unhandled),
             ObjectScope::SpecificObject { .. } => ("SpecificObjectNameStickerLetterCount", Handled),
         },
-        QuantityRef::ObjectTypelineComponentCount { scope } => match scope {
+        QuantityRef::ObjectTypelineComponentCount { scope, .. } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {
                 ("SourceObjectTypelineComponentCount", Handled)
             }

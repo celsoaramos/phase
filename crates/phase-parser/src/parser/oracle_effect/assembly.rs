@@ -104,11 +104,12 @@ use super::{
     publishes_tracked_set_from_resolution, rebind_plural_recall_delayed_payload_to_tracked_set,
     rebind_tracked_aggregate_to_chain_set, release_iteration_destination,
     resolve_difference_anaphor_in_ability, retarget_counter_additional_cost_to_target,
-    rewrite_delayed_singular_recall_to_self, rewrite_grant_parent_to_filter,
-    rewrite_parent_targets_to_tracked_set, rewrite_plural_library_recall_to_tracked_set,
-    rewrite_rounding_mode, rewrite_singular_battlefield_recall_to_self,
-    rewrite_that_type_mana_instead, scan_contains_phrase, singular_battlefield_recall,
-    stamp_delayed_returns, starts_with_plural_recall_anaphor, starts_with_plural_subject_anaphor,
+    rewrite_controller_chooses_for_each_player_instead, rewrite_delayed_singular_recall_to_self,
+    rewrite_grant_parent_to_filter, rewrite_parent_targets_to_tracked_set,
+    rewrite_plural_library_recall_to_tracked_set, rewrite_rounding_mode,
+    rewrite_singular_battlefield_recall_to_self, rewrite_that_type_mana_instead,
+    scan_contains_phrase, singular_battlefield_recall, stamp_delayed_returns,
+    starts_with_plural_recall_anaphor, starts_with_plural_subject_anaphor,
     starts_with_singular_subject_anaphor, try_fold_token_repeat_into_count,
     wire_optional_cast_decline_fallback, PrintedColorCarrier, PrintedColorCarrierScope,
 };
@@ -5925,6 +5926,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         inject_chosen_card_type_choice_grant(&mut result, false);
     }
     rewrite_that_type_mana_instead(&mut result);
+    rewrite_controller_chooses_for_each_player_instead(&mut result);
 
     fold_token_it_has_grants_into_token_statics(&mut result);
     // CR 608.2c + CR 111.3: an else branch that creates "one of those tokens"

@@ -2627,7 +2627,7 @@ fn quantity_expr_reads_other_revealed_card(expr: &QuantityExpr) -> bool {
         | QuantityExpr::Power {
             exponent: inner, ..
         } => quantity_expr_reads_other_revealed_card(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_expr_reads_other_revealed_card)
         }
         QuantityExpr::Difference { left, right } => {
@@ -2650,7 +2650,7 @@ fn quantity_ref_reads_other_revealed_card(qty: &QuantityRef) -> bool {
             stickers: NameStickerSet::OnObject { scope },
             letters: _,
         }
-        | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::CountersOn { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => scope,
@@ -15650,7 +15650,8 @@ impl WhereXSlot {
                 | QuantityExpr::UpTo { .. }
                 | QuantityExpr::Power { .. }
                 | QuantityExpr::Difference { .. }
-                | QuantityExpr::Max { .. } => QuantityExpr::ClampMin {
+                | QuantityExpr::Max { .. }
+                | QuantityExpr::Min { .. } => QuantityExpr::ClampMin {
                     inner: Box::new(x),
                     minimum: 0,
                 },
@@ -16351,6 +16352,12 @@ pub(crate) fn apply_where_x_quantity_expression(
                 .collect::<Option<Vec<_>>>()?,
         },
         QuantityExpr::Max { exprs } => QuantityExpr::Max {
+            exprs: exprs
+                .into_iter()
+                .map(|expr| apply_where_x_quantity_expression(expr, where_x))
+                .collect::<Option<Vec<_>>>()?,
+        },
+        QuantityExpr::Min { exprs } => QuantityExpr::Min {
             exprs: exprs
                 .into_iter()
                 .map(|expr| apply_where_x_quantity_expression(expr, where_x))
@@ -17358,7 +17365,7 @@ pub(super) fn rebind_pt_scope_to_target(expr: &mut QuantityExpr, from: ObjectSco
         } => {
             rebind_pt_scope_to_target(inner, from);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for inner in exprs {
                 rebind_pt_scope_to_target(inner, from);
             }
@@ -22441,9 +22448,9 @@ mod where_x_tests {
                 | QuantityExpr::Power {
                     exponent: inner, ..
                 } => has_event_context_amount(inner),
-                QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
-                    exprs.iter().any(has_event_context_amount)
-                }
+                QuantityExpr::Sum { exprs }
+                | QuantityExpr::Max { exprs }
+                | QuantityExpr::Min { exprs } => exprs.iter().any(has_event_context_amount),
                 QuantityExpr::Difference { left, right } => {
                     has_event_context_amount(left) || has_event_context_amount(right)
                 }

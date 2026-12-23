@@ -816,7 +816,8 @@ fn manual_selection_for_option(
             | QuantityExpr::UpTo { .. }
             | QuantityExpr::Power { .. }
             | QuantityExpr::Difference { .. }
-            | QuantityExpr::Max { .. } => ManaSourceQuantity::Variable,
+            | QuantityExpr::Max { .. }
+            | QuantityExpr::Min { .. } => ManaSourceQuantity::Variable,
         })
     });
     if let Some(quantity) = deferred_quantity {

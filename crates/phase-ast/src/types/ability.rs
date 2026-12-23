@@ -11485,9 +11485,11 @@ pub fn quantity_expr_grammar_any(
         | QuantityExpr::Power {
             exponent: inner, ..
         } => quantity_expr_grammar_any(inner, visit),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter()
-            .any(|inner| quantity_expr_grammar_any(inner, visit)),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter()
+                .any(|inner| quantity_expr_grammar_any(inner, visit))
+        }
         QuantityExpr::Difference { left, right } => {
             quantity_expr_grammar_any(left, visit) || quantity_expr_grammar_any(right, visit)
         }
@@ -12285,7 +12287,7 @@ pub fn rewrite_quantity_expr_filter_props<C>(
             object_information_available,
             slot_context,
         ),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter_mut().for_each(|inner| {
                 rewrite_quantity_expr_filter_props(
                     inner,
@@ -15042,7 +15044,7 @@ fn quantity_expr_has_unsupported_selected_ref(expr: &QuantityExpr) -> bool {
         | QuantityExpr::Power {
             exponent: inner, ..
         } => quantity_expr_has_unsupported_selected_ref(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_expr_has_unsupported_selected_ref)
         }
         QuantityExpr::Difference { left, right } => {
@@ -15152,7 +15154,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectManaValue { scope }
         | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
-        | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             object_scope_is_selected_dependent(scope)
@@ -16282,7 +16284,17 @@ pub enum QuantityRef {
     /// CR 205.4a + CR 205.2a + CR 205.3: Number of typeline components on an
     /// object (supertypes + core card types + subtypes). Embiggen: "+1/+1 for
     /// each supertype, card type, and subtype it has."
-    ObjectTypelineComponentCount { scope: ObjectScope },
+    ///
+    /// `restrict` (CR 205.3) narrows the tally to the object's subtypes of one
+    /// category: `Some(SubtypeSet::Creature)` counts its creature types ("for
+    /// each of its creature types" — Diligent Zookeeper; a changeling has every
+    /// creature type, CR 702.73a). `None` counts every component. `#[serde(default)]`
+    /// keeps old saves deserializable.
+    ObjectTypelineComponentCount {
+        scope: ObjectScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        restrict: Option<crate::types::card_type::SubtypeSet>,
+    },
     /// CR 702.45a + CR 702.164b: The sum of the N values of every instance of a
     /// numbered keyword the scoped object has — "+1/+1 for each point of bushido
     /// it has" (Takeno, Samurai General), "its total toxic value" (Goliath
@@ -17435,7 +17447,7 @@ impl QuantityRef {
                 stickers: NameStickerSet::OnObject { scope },
                 letters: _,
             }
-            | QuantityRef::ObjectTypelineComponentCount { scope }
+            | QuantityRef::ObjectTypelineComponentCount { scope, .. }
             | QuantityRef::KeywordMagnitude { scope, .. }
             | QuantityRef::ManaSymbolsInManaCost { scope, .. }
             | QuantityRef::CountersOn { scope, .. } => matches!(scope, ObjectScope::CostPaidObject),
@@ -18537,6 +18549,11 @@ pub enum QuantityExpr {
     /// convention without a dedicated rule); CR 107.2 authorizes the empty
     /// fallback to 0.
     Max { exprs: Vec<QuantityExpr> },
+    /// The least of several computed quantities, 0 when empty: the peer of
+    /// `Max` for a printed ceiling ("… for each of its creature types, to a
+    /// maximum of 10" — Diligent Zookeeper). CR 107.1: Magic's numbers are
+    /// integers; CR 107.2 authorizes the empty fallback to 0.
+    Min { exprs: Vec<QuantityExpr> },
 }
 
 /// CR 608.2h: How a `QuantityRef` reads a specific object through an
@@ -18579,7 +18596,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount { stickers: NameStickerSet::OnObject { scope }, letters: _ }
-        | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => ObjectScopeRead::ObjectInformation(*scope),
         QuantityRef::CountersOn { scope, .. } => ObjectScopeRead::CounterCount(*scope),
@@ -18672,9 +18689,11 @@ pub fn quantity_expr_contains_scope(expr: &QuantityExpr, scope: ObjectScope) -> 
         | QuantityExpr::Offset { inner, .. }
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. } => quantity_expr_contains_scope(inner, scope),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter()
-            .any(|expr| quantity_expr_contains_scope(expr, scope)),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter()
+                .any(|expr| quantity_expr_contains_scope(expr, scope))
+        }
         QuantityExpr::UpTo { max } => quantity_expr_contains_scope(max, scope),
         QuantityExpr::Power { exponent, .. } => quantity_expr_contains_scope(exponent, scope),
         QuantityExpr::Difference { left, right } => {
@@ -19459,7 +19478,8 @@ impl QuantityExpr {
             | QuantityExpr::UpTo { .. }
             | QuantityExpr::Power { .. }
             | QuantityExpr::Difference { .. }
-            | QuantityExpr::Max { .. } => false,
+            | QuantityExpr::Max { .. }
+            | QuantityExpr::Min { .. } => false,
         }
     }
 
@@ -19502,7 +19522,9 @@ impl QuantityExpr {
             QuantityExpr::Difference { left, right } => {
                 left.references_cost_paid_object() || right.references_cost_paid_object()
             }
-            QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+            QuantityExpr::Sum { exprs }
+            | QuantityExpr::Max { exprs }
+            | QuantityExpr::Min { exprs } => {
                 exprs.iter().any(QuantityExpr::references_cost_paid_object)
             }
         }
@@ -19547,9 +19569,9 @@ impl QuantityExpr {
             | QuantityExpr::Power {
                 exponent: inner, ..
             } => inner.contains_x(),
-            QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
-                exprs.iter().any(QuantityExpr::contains_x)
-            }
+            QuantityExpr::Sum { exprs }
+            | QuantityExpr::Max { exprs }
+            | QuantityExpr::Min { exprs } => exprs.iter().any(QuantityExpr::contains_x),
             QuantityExpr::Difference { left, right } => left.contains_x() || right.contains_x(),
             QuantityExpr::Fixed { .. } | QuantityExpr::Ref { .. } => false,
         }
@@ -19576,9 +19598,9 @@ impl QuantityExpr {
             | QuantityExpr::Power {
                 exponent: inner, ..
             } => inner.contains_vote_count(),
-            QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
-                exprs.iter().any(QuantityExpr::contains_vote_count)
-            }
+            QuantityExpr::Sum { exprs }
+            | QuantityExpr::Max { exprs }
+            | QuantityExpr::Min { exprs } => exprs.iter().any(QuantityExpr::contains_vote_count),
             QuantityExpr::Difference { left, right } => {
                 left.contains_vote_count() || right.contains_vote_count()
             }
@@ -19643,9 +19665,9 @@ impl QuantityExpr {
             | QuantityExpr::ClampMin { inner, .. }
             | QuantityExpr::Multiply { inner, .. }
             | QuantityExpr::DivideRounded { inner, .. } => inner.any_ref(pred),
-            QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
-                exprs.iter().any(|expr| expr.any_ref(pred))
-            }
+            QuantityExpr::Sum { exprs }
+            | QuantityExpr::Max { exprs }
+            | QuantityExpr::Min { exprs } => exprs.iter().any(|expr| expr.any_ref(pred)),
             QuantityExpr::UpTo { max } => max.any_ref(pred),
             QuantityExpr::Power { exponent, .. } => exponent.any_ref(pred),
             QuantityExpr::Difference { left, right } => left.any_ref(pred) || right.any_ref(pred),
@@ -19664,7 +19686,9 @@ impl QuantityExpr {
             | QuantityExpr::ClampMin { inner, .. }
             | QuantityExpr::Multiply { inner, .. }
             | QuantityExpr::DivideRounded { inner, .. } => inner.each_ref_mut(f),
-            QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+            QuantityExpr::Sum { exprs }
+            | QuantityExpr::Max { exprs }
+            | QuantityExpr::Min { exprs } => {
                 for expr in exprs {
                     expr.each_ref_mut(f);
                 }
@@ -19708,7 +19732,9 @@ impl QuantityExpr {
             | QuantityExpr::Power {
                 exponent: inner, ..
             } => inner.rebind_event_context_amount(antecedent),
-            QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+            QuantityExpr::Sum { exprs }
+            | QuantityExpr::Max { exprs }
+            | QuantityExpr::Min { exprs } => {
                 for expr in exprs {
                     expr.rebind_event_context_amount(antecedent);
                 }
@@ -32044,7 +32070,7 @@ fn quantity_expr_reads_target_object_pt(expr: &QuantityExpr) -> bool {
         | QuantityExpr::Power {
             exponent: inner, ..
         } => quantity_expr_reads_target_object_pt(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_expr_reads_target_object_pt)
         }
         QuantityExpr::Difference { left, right } => {
@@ -32397,7 +32423,7 @@ pub fn quantity_expr_target_slot_filter(expr: &QuantityExpr) -> Option<QuantityS
         | QuantityExpr::Power {
             exponent: inner, ..
         } => quantity_expr_target_slot_filter(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().find_map(quantity_expr_target_slot_filter)
         }
         QuantityExpr::Difference { left, right } => quantity_expr_target_slot_filter(left)
@@ -32802,11 +32828,13 @@ fn quantity_expr_recipient_read_with(
         | QuantityExpr::Offset { inner, .. }
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. } => quantity_expr_recipient_read_with(inner, mode),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter()
-            .map(|expr| quantity_expr_recipient_read_with(expr, mode))
-            .max()
-            .unwrap_or(RecipientRead::Unread),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter()
+                .map(|expr| quantity_expr_recipient_read_with(expr, mode))
+                .max()
+                .unwrap_or(RecipientRead::Unread)
+        }
         QuantityExpr::UpTo { max } => quantity_expr_recipient_read_with(max, mode),
         QuantityExpr::Power { exponent, .. } => quantity_expr_recipient_read_with(exponent, mode),
         QuantityExpr::Difference { left, right } => quantity_expr_recipient_read_with(left, mode)
@@ -32858,7 +32886,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::ObjectManaValue { scope }
         | QuantityRef::ObjectColorCount { scope, .. }
         | QuantityRef::ObjectNameWordCount { scope }
-        | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::ObjectTypelineComponentCount { scope, .. }
         | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. }
         // CR 122.1 + CR 613.4c: a per-recipient counter count varies with
@@ -33453,7 +33481,8 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
                 | QuantityExpr::UpTo { .. }
                 | QuantityExpr::Power { .. }
                 | QuantityExpr::Difference { .. }
-                | QuantityExpr::Max { .. },
+                | QuantityExpr::Max { .. }
+                | QuantityExpr::Min { .. },
         } => ProtectionSourceRead::Unsupported,
         // Fork (MagicFinder) — CR 702.16a + CR 122.1: "Protection from permanents
         // with corruption counters on them" (Geyadrone Dihada). The source's

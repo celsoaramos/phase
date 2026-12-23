@@ -1044,7 +1044,7 @@ fn quantity_reads_only_memo_safe_state(q: &QuantityExpr) -> bool {
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. } => quantity_reads_only_memo_safe_state(inner),
         QuantityExpr::UpTo { max } => quantity_reads_only_memo_safe_state(max),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().all(quantity_reads_only_memo_safe_state)
         }
         // CR 107.3: base is an `i32` literal; only the exponent can be dynamic.

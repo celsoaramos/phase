@@ -2355,7 +2355,7 @@ fn legacy_quantity_expr(x: &QuantityExpr) -> bool {
         QuantityExpr::Difference { left, right } => {
             legacy_quantity_expr(left) || legacy_quantity_expr(right)
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(legacy_quantity_expr)
         }
     }
@@ -7407,7 +7407,7 @@ fn rw_quantity_expr(x: &QuantityExpr) -> RwProfile {
             p.merge(rw_quantity_expr(right));
             p
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             let mut p = RwProfile::empty();
             for e in exprs {
                 p.merge(rw_quantity_expr(e));

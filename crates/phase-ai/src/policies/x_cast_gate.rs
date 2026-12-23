@@ -462,7 +462,7 @@ fn quantity_is_proven_zero_at_x_zero(expr: &QuantityExpr) -> bool {
         QuantityExpr::Multiply { inner, .. }
         | QuantityExpr::DivideRounded { inner, .. }
         | QuantityExpr::UpTo { max: inner } => quantity_is_proven_zero_at_x_zero(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             !exprs.is_empty() && exprs.iter().all(quantity_is_proven_zero_at_x_zero)
         }
         QuantityExpr::Difference { left, right } => {
