@@ -888,7 +888,8 @@ fn absorb_vote_clause_continuations<'a>(
 }
 
 /// A sentence that names none of the vote's choices and carries a back-reference
-/// to an earlier instruction's objects ("those …", "them", "the rest").
+/// to an earlier instruction's objects ("those …", "them", "the rest", "the
+/// exiled …").
 fn is_vote_clause_continuation(sentence: &str, choices: &[String]) -> bool {
     let names_choice =
         scan_at_word_boundaries(sentence, |i| parse_choice_name(i, choices)).is_some();
@@ -902,6 +903,7 @@ fn is_vote_clause_continuation(sentence: &str, choices: &[String]) -> bool {
                     not(satisfy(|c: char| c.is_alphanumeric())),
                 ),
                 tag_no_case("the rest"),
+                tag_no_case("the exiled "),
             )),
         )
         .parse(i)
@@ -1583,14 +1585,27 @@ fn parse_vote_for_each_suffix_clause<'a>(
     //    vote" tally at a word boundary; it must be the sentence suffix.
     let (sentence, rest) = read_sentence(after_setup);
     let (head, idx, tail) = scan_preceded(sentence, |i| parse_for_each_vote_suffix(i, choices))?;
-    if !tail.trim().is_empty() {
-        return None;
-    }
     let head = head.trim_end();
     if head.is_empty() {
         return None;
     }
-    let (body, rest) = absorb_vote_clause_continuations(head, rest, choices);
+    // CR 608.2c: a ", then <instruction>" after the tally in the same sentence
+    // continues the tallied instruction ("You mill a card for each past vote,
+    // then ~ deals damage to each opponent equal to the total mana value of
+    // cards milled this way." — Fateful Tempest). One naming a choice is a
+    // second tally this clause does not model.
+    let same_sentence = match tail.trim() {
+        "" => String::new(),
+        tail => {
+            let (then, _) = tag::<_, _, OracleError<'_>>(", then ").parse(tail).ok()?;
+            if scan_at_word_boundaries(then, |i| parse_choice_name(i, choices)).is_some() {
+                return None;
+            }
+            format!(", then {then}")
+        }
+    };
+    let (body, rest) =
+        absorb_vote_clause_continuations(&format!("{head}{same_sentence}"), rest, choices);
 
     // 3. Parse the effect head and bind the scaled vote count into its magnitude.
     //    CR 608.2c: an effect exposing no bindable count slot is a strict-failure

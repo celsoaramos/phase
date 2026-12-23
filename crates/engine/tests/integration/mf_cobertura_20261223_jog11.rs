@@ -277,3 +277,119 @@ fn selvalas_stampede_two_free_votes_put_both_permanents_from_hand() {
         }
     );
 }
+
+// ---------------------------------------------------------------------------
+// ", then <instruction>" continuing a vote tally (CR 701.38 + CR 608.2c):
+// Fateful Tempest
+// ---------------------------------------------------------------------------
+
+const FATEFUL_TEMPEST: &str = "Council's dilemma \u{2014} Starting with you, each player votes for past or present. You mill a card for each past vote, then Fateful Tempest deals damage to each opponent equal to the total mana value of cards milled this way. Exile the top card of your library for each present vote. Until the end of your next turn, you may play the exiled cards.";
+
+/// After Fateful Tempest resolved with `votes` (P0's ballot first): the life
+/// totals, where the library's top two cards went (a mana value 2 spell over a
+/// land), and whether that land can be played from exile.
+#[derive(Debug, PartialEq)]
+struct Tempest {
+    life: [i32; 2],
+    top_spell: Zone,
+    second_land: Zone,
+    land_played_from_exile: bool,
+}
+
+fn fateful_tempest(votes: [&str; 2]) -> Tempest {
+    use engine::types::mana::ManaCost;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_card_to_library_top(P0, "Library Bottom");
+    let land = scenario.add_land_to_library_top(P0, "Tempest Land").id();
+    let spell_two = scenario
+        .add_spell_to_library_top(P0, "Two Drop", false)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B"]);
+    let tempest = scenario
+        .add_spell_to_hand_from_oracle(P0, "Fateful Tempest", false, FATEFUL_TEMPEST)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(tempest).commit();
+    for _ in 0..12 {
+        if matches!(runner.state().waiting_for, WaitingFor::VoteChoice { .. })
+            || runner.act(GameAction::PassPriority).is_err()
+        {
+            break;
+        }
+    }
+    for vote in votes {
+        runner
+            .act(GameAction::ChooseOption {
+                choice: vote.to_string(),
+            })
+            .expect("the vote is cast");
+    }
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    let life = [
+        runner.state().players[0].life,
+        runner.state().players[1].life,
+    ];
+    let zone = |runner: &engine::game::scenario::GameRunner, id| runner.state().objects[&id].zone;
+    let (top_spell, second_land) = (zone(&runner, spell_two), zone(&runner, land));
+    let card_id = runner.state().objects[&land].card_id;
+    let land_played_from_exile = second_land == Zone::Exile
+        && runner
+            .act(GameAction::PlayLand {
+                object_id: land,
+                card_id,
+            })
+            .is_ok()
+        && zone(&runner, land) == Zone::Battlefield;
+    Tempest {
+        life,
+        top_spell,
+        second_land,
+        land_played_from_exile,
+    }
+}
+
+#[test]
+fn fateful_tempest_past_votes_mill_and_burn_for_the_milled_mana_value() {
+    // Two past votes mill the top two cards: mana value 2 + 0 = 2 damage to
+    // the opponent only.
+    assert_eq!(
+        fateful_tempest(["past", "past"]),
+        Tempest {
+            life: [20, 18],
+            top_spell: Zone::Graveyard,
+            second_land: Zone::Graveyard,
+            land_played_from_exile: false,
+        }
+    );
+}
+
+#[test]
+fn fateful_tempest_present_votes_exile_cards_you_may_play() {
+    assert_eq!(
+        fateful_tempest(["present", "present"]),
+        Tempest {
+            life: [20, 20],
+            top_spell: Zone::Exile,
+            second_land: Zone::Exile,
+            land_played_from_exile: true,
+        }
+    );
+}
+
+#[test]
+fn fateful_tempest_split_vote_mills_one_then_exiles_the_next() {
+    assert_eq!(
+        fateful_tempest(["past", "present"]),
+        Tempest {
+            life: [20, 18],
+            top_spell: Zone::Graveyard,
+            second_land: Zone::Exile,
+            land_played_from_exile: true,
+        }
+    );
+}
