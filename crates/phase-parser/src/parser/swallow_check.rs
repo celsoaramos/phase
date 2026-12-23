@@ -12317,9 +12317,13 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             bare.parse_warnings
         );
         assert!(
-            bare.statics
-                .iter()
-                .any(|s| matches!(s.mode, StaticMode::MustBeBlocked { by: None })),
+            bare.statics.iter().any(|s| matches!(
+                s.mode,
+                StaticMode::MustBeBlocked {
+                    by: None,
+                    min_blockers: 1
+                }
+            )),
             "expected bare MustBeBlocked static, got {:?}",
             bare.statics
         );
@@ -12338,7 +12342,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             typed
                 .statics
                 .iter()
-                .any(|s| matches!(s.mode, StaticMode::MustBeBlocked { by: Some(_) })),
+                .any(|s| matches!(s.mode, StaticMode::MustBeBlocked { by: Some(_), .. })),
             "expected typed MustBeBlocked static, got {:?}",
             typed.statics
         );

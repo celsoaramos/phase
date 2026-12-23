@@ -12602,7 +12602,7 @@ fn static_grant_referent(static_ability: &StaticDefinition) -> Option<&TargetFil
 fn static_mode_names_no_referent(mode: &StaticMode) -> bool {
     matches!(
         mode,
-        StaticMode::Continuous | StaticMode::CantUntap | StaticMode::MustBeBlocked { by: None }
+        StaticMode::Continuous | StaticMode::CantUntap | StaticMode::MustBeBlocked { by: None, .. }
     )
 }
 
@@ -14744,7 +14744,7 @@ fn static_mode_reads_filter_population(
         },
         StaticMode::CantBeBlockedBy { filter } => has_filter(filter),
         StaticMode::AttachmentRestriction { filter } => has_filter(filter),
-        StaticMode::MustBeBlocked { by } => by.as_ref().is_some_and(has_filter),
+        StaticMode::MustBeBlocked { by, .. } => by.as_ref().is_some_and(has_filter),
         StaticMode::MustBeBlockedByAll { blockers } => blockers.as_ref().is_some_and(has_filter),
         StaticMode::BlockRestriction { filter } => has_filter(filter),
         StaticMode::MaximumHandSize { modification } => match modification {
@@ -48182,7 +48182,8 @@ mod tests {
         assert!(static_mode_names_no_referent(&StaticMode::Continuous));
         assert!(static_mode_names_no_referent(&StaticMode::CantUntap));
         assert!(static_mode_names_no_referent(&StaticMode::MustBeBlocked {
-            by: None
+            by: None,
+            min_blockers: 1,
         }));
         assert!(!static_mode_names_no_referent(
             &StaticMode::CantBeTargeted {
@@ -68839,7 +68840,10 @@ mod tests {
             (
                 "StaticMode::MustBeBlocked",
                 effect_row(Box::new(move |filter| {
-                    with_mode(StaticMode::MustBeBlocked { by: Some(filter) })
+                    with_mode(StaticMode::MustBeBlocked {
+                        by: Some(filter),
+                        min_blockers: 1,
+                    })
                 })),
             ),
             (

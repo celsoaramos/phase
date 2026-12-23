@@ -3791,7 +3791,10 @@ This creature can't be blocked by creatures with power 2 or less."#,
             },
             StaticMode::CantBeBlockedByMoreThan { max: 1 },
             StaticMode::CantBeBlockedUnlessAllBlock,
-            StaticMode::MustBeBlocked { by: None },
+            StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            },
             StaticMode::MustBeBlockedByAll { blockers: None },
             StaticMode::CanAttackWithDefender,
         ] {

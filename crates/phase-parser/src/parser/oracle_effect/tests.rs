@@ -23283,7 +23283,10 @@ fn effect_gain_keyword_and_must_be_blocked_splits_into_chained_generic_effects()
         } => {
             assert_eq!(
                 static_abilities[0].mode,
-                StaticMode::MustBeBlocked { by: None }
+                StaticMode::MustBeBlocked {
+                    by: None,
+                    min_blockers: 1
+                }
             );
             assert_eq!(*duration, Some(Duration::UntilEndOfTurn));
             assert_eq!(
@@ -32558,7 +32561,7 @@ fn must_be_blocked_imperative() {
             if static_abilities.iter().any(|sd|
                 matches!(
                     sd.mode,
-                    crate::types::statics::StaticMode::MustBeBlocked { by: None }
+                    crate::types::statics::StaticMode::MustBeBlocked { by: None, min_blockers: 1 }
                 )
             )
         ),
@@ -32576,7 +32579,7 @@ fn must_be_blocked_if_able_variant() {
             if static_abilities.iter().any(|sd|
                 matches!(
                     sd.mode,
-                    crate::types::statics::StaticMode::MustBeBlocked { by: None }
+                    crate::types::statics::StaticMode::MustBeBlocked { by: None, min_blockers: 1 }
                 )
             )
         ),
@@ -32608,7 +32611,7 @@ fn pump_compound_with_must_be_blocked() {
             if static_abilities.iter().any(|sd|
                 matches!(
                     sd.mode,
-                    crate::types::statics::StaticMode::MustBeBlocked { by: None }
+                    crate::types::statics::StaticMode::MustBeBlocked { by: None, min_blockers: 1 }
                 )
             )
         ),
@@ -51074,7 +51077,7 @@ fn for_each_pump_with_keyword_preserves_must_be_blocked_followup() {
             if static_abilities.iter().any(|sd|
                 matches!(
                     sd.mode,
-                    crate::types::statics::StaticMode::MustBeBlocked { by: None }
+                    crate::types::statics::StaticMode::MustBeBlocked { by: None, min_blockers: 1 }
                 )
             )
         ),

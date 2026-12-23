@@ -18,7 +18,11 @@ pub(crate) enum RuleStaticPredicate {
     CantBeSacrificed,
     MustAttack,
     MustBlock,
-    MustBeBlocked,
+    /// CR 509.1c: "must be blocked if able" (`min_blockers` 1) or "must be
+    /// blocked by two or more creatures if able" (`min_blockers` 2).
+    MustBeBlocked {
+        min_blockers: u32,
+    },
     Goaded,
     BlockOnlyCreaturesWithFlying,
     Shroud,

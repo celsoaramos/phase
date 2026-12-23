@@ -93,10 +93,13 @@ pub(crate) fn lower_rule_static(
         RuleStaticPredicate::MustBlock => StaticDefinition::new(StaticMode::MustBlock)
             .affected(affected)
             .description(description.to_string()),
-        RuleStaticPredicate::MustBeBlocked => {
-            StaticDefinition::new(StaticMode::MustBeBlocked { by: None })
-                .affected(affected)
-                .description(description.to_string())
+        RuleStaticPredicate::MustBeBlocked { min_blockers } => {
+            StaticDefinition::new(StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers,
+            })
+            .affected(affected)
+            .description(description.to_string())
         }
         RuleStaticPredicate::Goaded => StaticDefinition::new(StaticMode::Goaded)
             .affected(affected)
@@ -586,7 +589,7 @@ pub(crate) fn parse_attached_condition_run(input: &str) -> OracleResult<'_, Stat
 /// None }`) is modeled by `try_split_and_must_attack_block` /
 /// `RuleStaticPredicate::MustBeBlocked`. The FILTERED form ("must be blocked by
 /// a Dalek if able", "must be blocked by an Eldrazi if able") lowers to the
-/// parameterized `StaticMode::MustBeBlocked { by: Some(filter) }`. This
+/// parameterized `StaticMode::MustBeBlocked { by: Some(filter), min_blockers: 1 }`. This
 /// combinator captures ONLY the filtered form — the `tag("must be blocked by ")`
 /// requires the "by " that the bare form lacks — and returns the inner quality
 /// span; the caller parses it into a `TargetFilter`. The successful combinator
@@ -1354,14 +1357,17 @@ pub(crate) fn parse_enchanted_equipped_predicate(
         // (Slayer's Cleaver: "Equipped creature gets +3/+1 and must be blocked
         // by an Eldrazi if able."). `parse_continuous_modifications` models the
         // P/T/keyword grant; this branch models the filtered blocking
-        // requirement as the typed `MustBeBlocked { by: Some(filter) }` static
+        // requirement as the typed `MustBeBlocked { by: Some(filter), min_blockers: 1 }` static
         // (unconditional — this non-conditional path has no "as long as" gate).
         match extract_must_be_blocked_by_conjunct(predicate) {
             Some(MustBeBlockedByConjunct::Recognized(filter)) => {
                 defs.push(
-                    StaticDefinition::new(StaticMode::MustBeBlocked { by: Some(filter) })
-                        .affected(affected.clone())
-                        .description(description.to_string()),
+                    StaticDefinition::new(StaticMode::MustBeBlocked {
+                        by: Some(filter),
+                        min_blockers: 1,
+                    })
+                    .affected(affected.clone())
+                    .description(description.to_string()),
                 );
             }
             // CR 509.1c: the lure conjunct is present but its quality is

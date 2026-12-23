@@ -2590,10 +2590,14 @@ fn try_parse_subject_restriction_clause(
             effect: Effect::GenericEffect {
                 static_abilities: vec![StaticDefinition::new(StaticMode::MustBeBlocked {
                     by: None,
+                    min_blockers: 1,
                 })
                 .affected(affected)
                 .modifications(vec![ContinuousModification::AddStaticMode {
-                    mode: StaticMode::MustBeBlocked { by: None },
+                    mode: StaticMode::MustBeBlocked {
+                        by: None,
+                        min_blockers: 1,
+                    },
                 }])],
                 duration: Some(Duration::UntilEndOfTurn),
                 target: application.target,

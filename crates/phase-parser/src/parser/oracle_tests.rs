@@ -33425,10 +33425,11 @@ fn enters_with_n_additional_counters_parses_canonical_type() {
     }
 
     // CR 608.2c + CR 614.12: riders whose subject a preceding mover supplies are
-    // not replacements on the card. Necromantic Summons gates its rider on spell
-    // mastery and Turntimber Symbiosis on the card's mana value — neither is an
-    // "enters this way" gate the mover's entry counters can carry — so each rider
-    // is an explicit gap, never a `PutCounter` replacement on the sorcery itself.
+    // not replacements on the card. Turntimber Symbiosis gates its rider on the
+    // card's mana value after a `Dig` — not an "enters this way" gate the mover's
+    // entry counters can carry — so the rider is an explicit gap, never a
+    // `PutCounter` replacement on the sorcery itself. (Necromantic Summons' spell
+    // mastery rider folds into its mover; see the assertion after this loop.)
     let battlefield_mover = |effect: &Effect| {
         matches!(
             effect,
@@ -33445,13 +33446,6 @@ fn enters_with_n_additional_counters_parses_canonical_type() {
         is_primary_mover: fn(&Effect) -> bool,
     }
     let cases = [
-        PrimaryMoverCase {
-            card: "Necromantic Summons",
-            text: "Put target creature card from a graveyard onto the battlefield under your control.\n\
-             Spell mastery — If there are two or more instant and/or sorcery cards in your graveyard, \
-             that creature enters with two additional +1/+1 counters on it.",
-            is_primary_mover: battlefield_mover,
-        },
         PrimaryMoverCase {
             card: "Turntimber Symbiosis",
             text: "Look at the top seven cards of your library. You may put a creature card from among them \
@@ -33496,6 +33490,41 @@ fn enters_with_n_additional_counters_parses_canonical_type() {
             "{name}: the rider stays an explicit gap: {parsed:?}"
         );
     }
+
+    // CR 614.1c + CR 614.12 + CR 608.2c: Necromantic Summons' separate spell
+    // mastery paragraph folds into the battlefield mover as its gated
+    // entry-counter sub-ability (the cross-item entry-counter relation), so the
+    // engine applies the two counters as part of the move.
+    let parsed = parse_oracle_text(
+        "Put target creature card from a graveyard onto the battlefield under your control.\n\
+         Spell mastery — If there are two or more instant and/or sorcery cards in your graveyard, \
+         that creature enters with two additional +1/+1 counters on it.",
+        "Necromantic Summons",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert!(parsed.replacements.is_empty(), "{parsed:?}");
+    let [summons] = parsed.abilities.as_slice() else {
+        panic!("Necromantic Summons: one spell ability after the fold: {parsed:?}");
+    };
+    assert!(battlefield_mover(&*summons.effect), "{summons:#?}");
+    let rider = summons
+        .sub_ability
+        .as_deref()
+        .unwrap_or_else(|| panic!("Necromantic Summons: folded rider missing: {summons:#?}"));
+    assert!(
+        matches!(
+            &*rider.effect,
+            Effect::AddPendingETBCounters { counter_type: CounterType::Plus1Plus1, count }
+                if *count == QuantityExpr::Fixed { value: 2 }
+        ),
+        "Necromantic Summons rider: {rider:#?}"
+    );
+    assert!(
+        rider.condition.is_some(),
+        "the spell mastery gate stays on the rider"
+    );
 
     // "it enters with two additional +1/+1 counters on it" (Heroic Return).
     //
