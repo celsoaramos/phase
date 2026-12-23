@@ -25830,6 +25830,36 @@ fn hydrate_event_context_targets<'a>(
     Cow::Owned(resolved)
 }
 
+/// CR 608.2c: a `TargetOnly { LastCreated }` head hands its continuation the
+/// tokens the same effect just created. Any head that already names an object, or
+/// an effect that created none, is returned unchanged.
+fn bind_created_token_anaphor<'a>(
+    state: &GameState,
+    ability: &'a ResolvedAbility,
+) -> Cow<'a, ResolvedAbility> {
+    let names_created_tokens = matches!(
+        &ability.effect,
+        Effect::TargetOnly {
+            target: TargetFilter::LastCreated
+        }
+    ) && !ability
+        .targets
+        .iter()
+        .any(|target| matches!(target, TargetRef::Object(_)));
+    if !names_created_tokens || state.last_created_token_ids.is_empty() {
+        return Cow::Borrowed(ability);
+    }
+    let mut bound = ability.clone();
+    bound.set_unpinned_targets(
+        state
+            .last_created_token_ids
+            .iter()
+            .map(|id| TargetRef::Object(*id))
+            .collect(),
+    );
+    Cow::Owned(bound)
+}
+
 /// CR 400.7j: "If an effect causes an object to move to a public zone, other
 /// parts of that effect can find that object." When this instruction's own
 /// events moved an event referent, re-pin the later instructions' captured pin
@@ -35480,6 +35510,12 @@ fn resolve_chain_body(
         } else {
             ability
         };
+        // CR 608.2c: "Create a token. Put your choice of a … counter on it"
+        // (Vivien, Monsters' Advocate) names the created token through a
+        // `TargetOnly { LastCreated }` head; its child reads that object, never
+        // the ability source.
+        let created_parent = bind_created_token_anaphor(state, ability);
+        let ability: &ResolvedAbility = created_parent.as_ref();
         // CR 608.2c: a cast parent's typed metadata riders (enters-with-counter,
         // gains-modifications) are consumed, not resolved. Splice the metadata
         // run out of the walk so the generic tail below resolves the next

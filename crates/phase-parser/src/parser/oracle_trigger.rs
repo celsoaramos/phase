@@ -1516,8 +1516,8 @@ enum YouAttackTail {
     },
     /// CR 303.4b: "enchanted player", owned by subject+event decomposition.
     EnchantedPlayer,
-    /// CR 603.2: any other tail narrows the event (Merry, Esquire of Rohan's
-    /// "with ~ and another legendary creature"); dropping it would fire on
+    /// CR 603.2: any other tail narrows the event (Sol, Advocate Eternal's
+    /// "with both ~ and its partner"); dropping it would fire on
     /// every attack, so the head fails closed as `Unknown`.
     Unrecognized,
 }
@@ -23285,6 +23285,10 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
         return Some(result);
     }
 
+    if let Some(result) = try_parse_you_attack_with_self_and_others(lower) {
+        return Some(result);
+    }
+
     if let Some(result) = try_parse_n_or_more_attacks(lower) {
         return Some(result);
     }
@@ -24153,6 +24157,47 @@ fn try_parse_you_attack_with_commander(lower: &str) -> Option<(TriggerMode, Trig
     def.valid_card = Some(filter);
     def.batched = true;
     Some((TriggerMode::YouAttack, def))
+}
+
+/// CR 508.1a: "whenever you attack with ~ and another <filter>" / "… and at least N
+/// other <filter>" (Merry, Esquire of Rohan) — the source attacks alongside that
+/// many OTHER attackers of the class its controller controls. The source is one
+/// attacker of one declaration, so the source-keyed `Attacks` event fires once.
+fn try_parse_you_attack_with_self_and_others(
+    lower: &str,
+) -> Option<(TriggerMode, TriggerDefinition)> {
+    let (after_self, _) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("whenever "),
+            tag::<_, _, OracleError<'_>>("when "),
+        )),
+        tag("you attack with "),
+        parse_self_reference_subject,
+        tag(" and "),
+    )
+        .parse(lower)
+        .ok()?;
+    let (class, minimum) = alt((
+        value(1, tag::<_, _, OracleError<'_>>("another ")),
+        delimited(
+            tag("at least "),
+            nom_primitives::parse_number,
+            tag(" other "),
+        ),
+    ))
+    .parse(after_self)
+    .ok()?;
+    let (_, filter) = all_consuming(parse_type_phrase_nom).parse(class).ok()?;
+
+    let mut def = make_base();
+    def.mode = TriggerMode::Attacks;
+    def.valid_card = Some(TargetFilter::SelfRef);
+    def.condition = Some(TriggerCondition::MinCoAttackers {
+        minimum,
+        filter: filter_narrows_beyond_creature(&filter).then_some(filter),
+        scope: CoAttackerScope::Any,
+    });
+    Some((TriggerMode::Attacks, def))
 }
 
 /// Parse "whenever N or more <subject> attack [a player]" patterns.

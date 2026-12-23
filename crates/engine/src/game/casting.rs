@@ -22660,6 +22660,20 @@ pub fn current_evoke_cast_choice_offer(
     (eligibility.normal_affordable && eligibility.evoke_affordable).then_some(eligibility.offer)
 }
 
+/// CR 601.2b + CR 601.2f + CR 702.74a: evoke is the only way `player` can pay for
+/// `object_id` from hand right now — its normal cost is not affordable.
+pub fn evoke_is_the_only_affordable_cast(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> bool {
+    state
+        .objects
+        .get(&object_id)
+        .and_then(|object| evoke_cast_choice_eligibility(state, player, object_id, object.card_id))
+        .is_some_and(|eligibility| eligibility.evoke_affordable && !eligibility.normal_affordable)
+}
+
 fn evoke_cast_choice_eligibility(
     state: &GameState,
     player: PlayerId,
@@ -25853,7 +25867,11 @@ fn spell_has_legal_targets_in_flushed_state(
         None => return true, // Permanent with no spell abilities needs no targets
     };
 
-    let resolved = build_resolved_from_def(&ability_def, obj.id, player);
+    let mut resolved = build_resolved_from_def(&ability_def, obj.id, player);
+    // CR 601.2b + CR 601.2c: "up to X target creatures, where X is … as you cast this
+    // spell" (Monstrous Onslaught, Volcanic Wind) has its X before targets are chosen,
+    // as the live announcement does; without it the spell was never offered.
+    super::ability_utils::publish_announced_x(state, &mut resolved, player, obj.id);
     let base_ok = match build_target_slots(state, &resolved) {
         Ok(target_slots) if target_slots.is_empty() => true,
         Ok(target_slots) => has_legal_target_assignment_for_ability(
@@ -35533,7 +35551,7 @@ pub(crate) fn activation_verdict(
         // collection sees `multi_target`, `target_choice_timing`, `player_scope`,
         // and the rest of the ability surface that affects legality. Mirrors the
         // spell-cast path fix from issue #310.
-        let resolved =
+        let mut resolved =
             build_activation_with_defined_x(state, &ability_def, source_id, player, defined_x);
 
         // CR 613.1: an object's characteristics are determined by starting with
@@ -35554,6 +35572,9 @@ pub(crate) fn activation_verdict(
         } else {
             state
         };
+        // CR 602.2b + CR 601.2b: an X defined "as you activate this ability" is known
+        // before targets are chosen (Endurance Bobblehead), as in the live announcement.
+        super::ability_utils::publish_announced_x(simulated, &mut resolved, player, source_id);
 
         if let Some(has_target) = simple_legal_target_assignment_exists_for_ability(
             simulated,

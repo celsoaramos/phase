@@ -66,7 +66,8 @@ pub use copy::{
     project_copy_mana_spent_for_x,
 };
 pub use evoke::{
-    evoke_prompt_facts, EvokeImmediateOutcome, EvokePromptDescriptor, EvokePromptFacts,
+    evoke_only_cast_outcome, evoke_prompt_facts, EvokeImmediateOutcome, EvokePromptDescriptor,
+    EvokePromptFacts,
 };
 pub use filter::{
     BasicLegalityFilter, CandidateFilter, FilterCost, FilterPipeline, SimulationFilter,
