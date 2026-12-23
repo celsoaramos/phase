@@ -235,7 +235,7 @@ fn quantity_reads_event_context(expr: &QuantityExpr) -> bool {
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. }
         | QuantityExpr::DivideRounded { inner, .. } => quantity_reads_event_context(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_reads_event_context)
         }
         QuantityExpr::Difference { left, right } => {
@@ -258,7 +258,7 @@ fn freeze_event_context_amount(expr: &mut QuantityExpr, value: i32) {
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. }
         | QuantityExpr::DivideRounded { inner, .. } => freeze_event_context_amount(inner, value),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for e in exprs.iter_mut() {
                 freeze_event_context_amount(e, value);
             }

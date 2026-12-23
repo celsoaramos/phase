@@ -12232,6 +12232,9 @@ fn bind_spell_mana_value(amount: &QuantityExpr, spell_mana_value: u32) -> Quanti
         QuantityExpr::Max { exprs } => QuantityExpr::Max {
             exprs: bind_all(exprs),
         },
+        QuantityExpr::Min { exprs } => QuantityExpr::Min {
+            exprs: bind_all(exprs),
+        },
     }
 }
 

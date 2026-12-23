@@ -375,7 +375,7 @@ fn collect_devotion_colors_in_expr(expr: &QuantityExpr, out: &mut Vec<DevotionCo
             collect_devotion_colors_in_expr(left, out);
             collect_devotion_colors_in_expr(right, out);
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             for e in exprs {
                 collect_devotion_colors_in_expr(e, out);
             }

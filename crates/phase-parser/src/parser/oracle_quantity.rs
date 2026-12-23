@@ -3280,6 +3280,22 @@ pub(crate) fn parse_for_each_clause_expr_with_context(
     })
 }
 
+/// "<counted>, to a maximum of N" — the counted phrase and its ceiling.
+fn split_for_each_ceiling(clause: &str) -> Option<(&str, i32)> {
+    use nom::bytes::complete::{tag, take_until};
+    use nom::combinator::all_consuming;
+    let (after, counted) = take_until::<_, _, OracleError<'_>>(", to a maximum of ")
+        .parse(clause)
+        .ok()?;
+    let (_, ceiling) = all_consuming(nom::sequence::preceded(
+        tag(", to a maximum of "),
+        nom_primitives::parse_number,
+    ))
+    .parse(after)
+    .ok()?;
+    Some((counted, i32::try_from(ceiling).ok()?))
+}
+
 fn parse_for_each_clause_expr_with_parser(
     clause: &str,
     parse_clause: impl Fn(&str) -> Option<QuantityRef> + Copy,
@@ -3290,6 +3306,15 @@ fn parse_for_each_clause_expr_with_parser(
     use nom::multi::separated_list1;
 
     let clause = clause.trim().trim_end_matches('.');
+
+    // CR 107.1: a printed ceiling on the count ("for each of its creature
+    // types, to a maximum of 10" — Diligent Zookeeper) caps the per-each total.
+    if let Some((counted, ceiling)) = split_for_each_ceiling(clause) {
+        let expr = parse_for_each_clause_expr_with_parser(counted, parse_clause)?;
+        return Some(QuantityExpr::Min {
+            exprs: vec![expr, QuantityExpr::Fixed { value: ceiling }],
+        });
+    }
 
     if let Some(expr) = parse_other_spells_cast_this_turn_for_each(clause) {
         return Some(expr);
@@ -12211,5 +12236,34 @@ mod departure_counter_binding_tests {
                 )),
             );
         }
+    }
+
+    /// CR 205.3m + CR 107.1: "of its creature types" counts the affected
+    /// object's creature types, and ", to a maximum of N" caps the count.
+    #[test]
+    fn for_each_creature_type_of_an_object_with_a_ceiling() {
+        use crate::types::ability::ObjectScope;
+        use crate::types::card_type::SubtypeSet;
+        let creature_types = QuantityExpr::Ref {
+            qty: QuantityRef::ObjectTypelineComponentCount {
+                scope: ObjectScope::Recipient,
+                restrict: Some(SubtypeSet::Creature),
+            },
+        };
+        assert_eq!(
+            parse_for_each_clause_expr("of its creature types"),
+            Some(creature_types.clone())
+        );
+        assert_eq!(
+            parse_for_each_clause_expr("of its creature types, to a maximum of 10"),
+            Some(QuantityExpr::Min {
+                exprs: vec![creature_types, QuantityExpr::Fixed { value: 10 }],
+            })
+        );
+        // The ceiling must be a number and close the clause.
+        assert_eq!(
+            parse_for_each_clause_expr("of its creature types, to a maximum of its power"),
+            None
+        );
     }
 }

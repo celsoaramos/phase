@@ -6250,6 +6250,14 @@ fn evaluate_event_replacement_quantity(
             }
             Ok(best.unwrap_or(0))
         }
+        QuantityExpr::Min { exprs } => {
+            let mut least: Option<i64> = None;
+            for inner in exprs {
+                let value = eval(inner)?;
+                least = Some(least.map_or(value, |b| b.min(value)));
+            }
+            Ok(least.unwrap_or(0))
+        }
         // CR 107.1c + CR 608.2d: For replacement quantity resolution, treat
         // `UpTo` transparently as its upper bound — the replacement-effect
         // pipeline does not honor "may pick fewer" semantics (the choice

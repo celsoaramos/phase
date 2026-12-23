@@ -195,7 +195,7 @@ fn quantity_offers_up_to_choice(q: &QuantityExpr) -> bool {
         QuantityExpr::Difference { left, right } => {
             quantity_offers_up_to_choice(left) || quantity_offers_up_to_choice(right)
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_offers_up_to_choice)
         }
     }

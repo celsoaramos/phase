@@ -130,3 +130,86 @@ fn mythos_of_snapdax_without_black_and_red_lets_each_player_choose() {
     assert_eq!(result.prompts, vec![(P0, P0), (P1, P1)]);
     assert_eq!(result.kept, [true, false, true, false]);
 }
+
+// ---------------------------------------------------------------------------
+// Per-creature count of its creature types, with a ceiling (CR 205.3m +
+// CR 613.4c + CR 702.73a): Diligent Zookeeper
+// ---------------------------------------------------------------------------
+
+const DILIGENT_ZOOKEEPER: &str = "Each non-Human creature you control gets +1/+1 for each of its creature types, to a maximum of 10.";
+
+#[test]
+fn diligent_zookeeper_counts_each_creatures_own_types_up_to_ten() {
+    use engine::types::keywords::Keyword;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let keeper = scenario
+        .add_creature_from_oracle(P0, "Diligent Zookeeper", 4, 4, DILIGENT_ZOOKEEPER)
+        .with_subtypes(vec!["Human", "Citizen", "Ally"])
+        .id();
+    let elf_warrior = scenario
+        .add_creature(P0, "Elf Warrior", 1, 1)
+        .with_subtypes(vec!["Elf", "Warrior"])
+        .id();
+    let changeling = scenario
+        .add_creature(P0, "Shapeshifter", 1, 1)
+        .with_keyword(Keyword::Changeling)
+        .id();
+    let hybrid = scenario
+        .add_creature(P0, "Many-Typed Hybrid", 1, 1)
+        .with_subtypes(vec![
+            "Ally",
+            "Citizen",
+            "Druid",
+            "Elf",
+            "Goblin",
+            "Merfolk",
+            "Shapeshifter",
+            "Soldier",
+            "Spirit",
+            "Warrior",
+            "Zombie",
+        ])
+        .id();
+    let human_soldier = scenario
+        .add_creature(P0, "Human Soldier", 1, 1)
+        .with_subtypes(vec!["Human", "Soldier"])
+        .id();
+    let opposing_elf = scenario
+        .add_creature(P1, "Opposing Elf", 1, 1)
+        .with_subtypes(vec!["Elf", "Druid"])
+        .id();
+    let mut runner = scenario.build();
+    // Twelve creature types exist in this game, more than the ceiling.
+    runner.state_mut().all_creature_types = [
+        "Ally",
+        "Citizen",
+        "Druid",
+        "Elf",
+        "Goblin",
+        "Human",
+        "Merfolk",
+        "Shapeshifter",
+        "Soldier",
+        "Spirit",
+        "Warrior",
+        "Zombie",
+    ]
+    .iter()
+    .map(|t| t.to_string())
+    .collect();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let state = runner.state();
+    let pt = |id: ObjectId| (state.objects[&id].power, state.objects[&id].toughness);
+    // Two creature types: +2/+2.
+    assert_eq!(pt(elf_warrior), (Some(3), Some(3)));
+    // Eleven creature types: capped at +10/+10.
+    assert_eq!(pt(hybrid), (Some(11), Some(11)));
+    // A changeling has every creature type, Human among them (CR 702.73a), so
+    // the non-Human anthem skips it.
+    assert_eq!(pt(changeling), (Some(1), Some(1)));
+    // Humans, the Zookeeper included, and the opponent's creature are unchanged.
+    assert_eq!(pt(human_soldier), (Some(1), Some(1)));
+    assert_eq!(pt(keeper), (Some(4), Some(4)));
+    assert_eq!(pt(opposing_elf), (Some(1), Some(1)));
+}

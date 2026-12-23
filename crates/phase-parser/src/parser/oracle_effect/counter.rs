@@ -1098,6 +1098,12 @@ fn rebind_counter_quantity_scope(count: QuantityExpr, scope: ObjectScope) -> Qua
                 .map(|expr| rebind_counter_quantity_scope(expr, scope))
                 .collect(),
         },
+        QuantityExpr::Min { exprs } => QuantityExpr::Min {
+            exprs: exprs
+                .into_iter()
+                .map(|expr| rebind_counter_quantity_scope(expr, scope))
+                .collect(),
+        },
         QuantityExpr::UpTo { max } => QuantityExpr::UpTo {
             max: Box::new(rebind_counter_quantity_scope(*max, scope)),
         },
@@ -1511,7 +1517,8 @@ fn mass_removal_is_admissible(
         | QuantityExpr::UpTo { .. }
         | QuantityExpr::Power { .. }
         | QuantityExpr::Difference { .. }
-        | QuantityExpr::Max { .. } => false,
+        | QuantityExpr::Max { .. }
+        | QuantityExpr::Min { .. } => false,
     };
     target.names_enumerable_population()
         && !target.is_context_ref()

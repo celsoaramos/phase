@@ -1190,7 +1190,7 @@ pub fn quantity_is_cast_stable_for_pre_cast(expr: &QuantityExpr) -> bool {
         | QuantityExpr::Power {
             exponent: inner, ..
         } => quantity_is_cast_stable_for_pre_cast(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().all(quantity_is_cast_stable_for_pre_cast)
         }
         QuantityExpr::Difference { left, right } => {
@@ -2083,9 +2083,11 @@ fn quantity_expr_is_source_context_previewable(
         | QuantityExpr::Power {
             exponent: inner, ..
         } => quantity_expr_is_source_context_previewable(state, inner, controller, source_id),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs.iter().all(|inner| {
-            quantity_expr_is_source_context_previewable(state, inner, controller, source_id)
-        }),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs.iter().all(|inner| {
+                quantity_expr_is_source_context_previewable(state, inner, controller, source_id)
+            })
+        }
         QuantityExpr::Difference { left, right } => {
             quantity_expr_is_source_context_previewable(state, left, controller, source_id)
                 && quantity_expr_is_source_context_previewable(state, right, controller, source_id)
@@ -2423,9 +2425,11 @@ pub(crate) fn quantity_expr_uses_resolution_only_object_scope(expr: &QuantityExp
         | QuantityExpr::Multiply { inner, .. } => {
             quantity_expr_uses_resolution_only_object_scope(inner)
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter()
-            .any(quantity_expr_uses_resolution_only_object_scope),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter()
+                .any(quantity_expr_uses_resolution_only_object_scope)
+        }
         QuantityExpr::UpTo { max } => quantity_expr_uses_resolution_only_object_scope(max),
         QuantityExpr::Power { exponent, .. } => {
             quantity_expr_uses_resolution_only_object_scope(exponent)
@@ -2584,9 +2588,11 @@ pub(crate) fn quantity_expr_missing_resolution_only_referent(
         | QuantityExpr::Multiply { inner, .. } => {
             quantity_expr_missing_resolution_only_referent(state, inner, ability)
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter()
-            .any(|e| quantity_expr_missing_resolution_only_referent(state, e, ability)),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter()
+                .any(|e| quantity_expr_missing_resolution_only_referent(state, e, ability))
+        }
         QuantityExpr::UpTo { max } => {
             quantity_expr_missing_resolution_only_referent(state, max, ability)
         }
@@ -2624,7 +2630,7 @@ pub(crate) fn quantity_expr_uses_object_count(expr: &QuantityExpr) -> bool {
         | QuantityExpr::Offset { inner, .. }
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. } => quantity_expr_uses_object_count(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_expr_uses_object_count)
         }
         QuantityExpr::UpTo { max } => quantity_expr_uses_object_count(max),
@@ -2649,7 +2655,7 @@ pub(crate) fn quantity_expr_uses_unspent_mana(expr: &QuantityExpr) -> bool {
         | QuantityExpr::Offset { inner, .. }
         | QuantityExpr::ClampMin { inner, .. }
         | QuantityExpr::Multiply { inner, .. } => quantity_expr_uses_unspent_mana(inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().any(quantity_expr_uses_unspent_mana)
         }
         QuantityExpr::UpTo { max } => quantity_expr_uses_unspent_mana(max),
@@ -3198,7 +3204,7 @@ pub(crate) fn quantity_expr_characteristic_reads_at(
         | QuantityExpr::Multiply { inner, .. } => {
             quantity_expr_characteristic_reads_at(inner, depth)
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
             exprs.iter().fold(CharacteristicKinds::EMPTY, |acc, e| {
                 if acc.is_all() {
                     acc
@@ -3574,9 +3580,11 @@ pub(crate) fn entered_object_perturbs_quantity_expr(
         | QuantityExpr::Multiply { inner, .. } => {
             entered_object_perturbs_quantity_expr(state, entered, ctx, inner)
         }
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter()
-            .any(|e| entered_object_perturbs_quantity_expr(state, entered, ctx, e)),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter()
+                .any(|e| entered_object_perturbs_quantity_expr(state, entered, ctx, e))
+        }
         QuantityExpr::UpTo { max } => {
             entered_object_perturbs_quantity_expr(state, entered, ctx, max)
         }
@@ -3953,6 +3961,8 @@ fn fold_compose(expr: &QuantityExpr, recurse: impl Fn(&QuantityExpr) -> i32) -> 
         // values; "whichever is greater" itself has no dedicated CR number.
         // CR 107.2: an empty operand list (undeterminable) resolves to 0.
         QuantityExpr::Max { exprs } => exprs.iter().map(&recurse).max().unwrap_or(0),
+        // CR 107.1 + CR 107.2: the least computed amount, 0 when empty.
+        QuantityExpr::Min { exprs } => exprs.iter().map(&recurse).min().unwrap_or(0),
         QuantityExpr::Fixed { .. } | QuantityExpr::Ref { .. } => {
             unreachable!("fold_compose called on leaf variant — caller must dispatch leaves first")
         }
@@ -6586,8 +6596,8 @@ fn resolve_ref(
             };
             usize_to_i32_saturating(count)
         }
-        QuantityRef::ObjectTypelineComponentCount { scope } => {
-            resolve_object_typeline_component_count(state, *scope, ctx, targets, ability)
+        QuantityRef::ObjectTypelineComponentCount { scope, restrict } => {
+            resolve_object_typeline_component_count(state, *scope, *restrict, ctx, targets, ability)
         }
         // CR 702.45a + CR 702.164b: sum the N of every instance of the keyword
         // the scoped object has, read from its current keyword list (layer 6
@@ -10045,28 +10055,40 @@ fn resolve_object_name_word_count(
 fn resolve_object_typeline_component_count(
     state: &GameState,
     scope: ObjectScope,
+    restrict: Option<SubtypeSet>,
     ctx: QuantityContext,
     targets: &[TargetRef],
     ability: Option<&ResolvedAbility>,
 ) -> i32 {
+    // CR 205.3: with `restrict`, only the object's subtypes of that category
+    // count (CR 205.3m creature types; a changeling's every creature type is
+    // already on its subtype list after layer 4, CR 702.73a).
+    let count = |supertypes: usize, core_types: usize, subtypes: &[String]| match restrict {
+        None => usize_to_i32_saturating(supertypes + core_types + subtypes.len()),
+        Some(set) => usize_to_i32_saturating(
+            subtypes
+                .iter()
+                .filter(|sub| match set {
+                    SubtypeSet::Creature => state.all_creature_types.contains(*sub),
+                    other => noncreature_subtype_set(sub.as_str()) == Some(other),
+                })
+                .count(),
+        ),
+    };
     if let Some(context) = departure_context_for_scope(state, scope, ability) {
         return context
             .map(|context| {
-                usize_to_i32_saturating(
-                    context.lki.supertypes.len()
-                        + context.lki.card_types.len()
-                        + context.lki.subtypes.len(),
+                count(
+                    context.lki.supertypes.len(),
+                    context.lki.card_types.len(),
+                    &context.lki.subtypes,
                 )
             })
             .unwrap_or(0);
     }
     if matches!(scope, ObjectScope::Source) && ctx.trigger_source.is_some() {
         return source_lki_for_context(state, &ctx)
-            .map(|lki| {
-                usize_to_i32_saturating(
-                    lki.supertypes.len() + lki.card_types.len() + lki.subtypes.len(),
-                )
-            })
+            .map(|lki| count(lki.supertypes.len(), lki.card_types.len(), &lki.subtypes))
             .unwrap_or(0);
     }
     let Some(object_id) = object_id_for_scope(state, scope, ctx, targets) else {
@@ -10074,18 +10096,12 @@ fn resolve_object_typeline_component_count(
     };
     if let Some(obj) = state.objects.get(&object_id) {
         let ct = &obj.card_types;
-        return usize_to_i32_saturating(
-            ct.supertypes.len() + ct.core_types.len() + ct.subtypes.len(),
-        );
+        return count(ct.supertypes.len(), ct.core_types.len(), &ct.subtypes);
     }
     state
         .lki_cache
         .get(&object_id)
-        .map(|lki| {
-            usize_to_i32_saturating(
-                lki.supertypes.len() + lki.card_types.len() + lki.subtypes.len(),
-            )
-        })
+        .map(|lki| count(lki.supertypes.len(), lki.card_types.len(), &lki.subtypes))
         .unwrap_or(0)
 }
 
@@ -23587,6 +23603,7 @@ mod tests {
         let expr = QuantityExpr::Ref {
             qty: QuantityRef::ObjectTypelineComponentCount {
                 scope: ObjectScope::Target,
+                restrict: None,
             },
         };
         let ability = ResolvedAbility::new(
@@ -28766,7 +28783,10 @@ mod tests {
                 }
             }),
             ("ObjectTypelineComponentCount", |scope| {
-                QuantityRef::ObjectTypelineComponentCount { scope }
+                QuantityRef::ObjectTypelineComponentCount {
+                    scope,
+                    restrict: None,
+                }
             }),
             ("ManaSymbolsInManaCost", |scope| {
                 QuantityRef::ManaSymbolsInManaCost { scope, color: None }

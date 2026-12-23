@@ -7689,9 +7689,11 @@ fn quantity_expr_has_unresolved_variable(
         | QuantityExpr::Power {
             exponent: inner, ..
         } => quantity_expr_has_unresolved_variable(state, ability, inner),
-        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => exprs
-            .iter()
-            .any(|expr| quantity_expr_has_unresolved_variable(state, ability, expr)),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } | QuantityExpr::Min { exprs } => {
+            exprs
+                .iter()
+                .any(|expr| quantity_expr_has_unresolved_variable(state, ability, expr))
+        }
         QuantityExpr::Difference { left, right } => {
             quantity_expr_has_unresolved_variable(state, ability, left)
                 || quantity_expr_has_unresolved_variable(state, ability, right)
