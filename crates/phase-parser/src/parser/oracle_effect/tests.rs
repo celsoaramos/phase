@@ -75799,13 +75799,13 @@ fn duelists_flame_same_clause_rest_routes_on_the_fused_dig() {
 }
 
 /// CR 401.4 + CR 608.2c (F3): a remainder split of a library the controller
-/// may not own fails closed: `split_rest_pile_or_park` would hand the
-/// arrangement to that library's owner, but a card's "in any order" is its
-/// controller's instruction (Sealed Fate ruling: "The controller of this spell
-/// decides the order of the cards on the library."). The paired positive is
-/// Ancestral Knowledge, whose all-top split reads its controller's own library.
+/// may not own, with a printed "in any order", lowers to the split Dig: the
+/// card's "in any order" is its controller's instruction (Sealed Fate ruling:
+/// "The controller of this spell decides the order of the cards on the
+/// library."), and `split_rest_pile_or_park` gives that arrangement to the
+/// controller. The paired self-library case is Ancestral Knowledge.
 #[test]
-fn rest_split_in_a_library_the_controller_may_not_own_fails_closed() {
+fn rest_split_in_another_library_with_a_printed_order_is_the_controllers() {
     fn is_split_receipt(node: &AbilityDefinition) -> bool {
         matches!(
             &*node.effect,
@@ -75873,17 +75873,23 @@ fn rest_split_in_a_library_the_controller_may_not_own_fails_closed() {
             )
             .collect();
         assert!(
-            bodies
+            !bodies
                 .iter()
                 .any(|body| any_ability_node(body, &is_split_receipt)),
-            "{name}: expected the dig_rest_split_unsupported_shape receipt, got {bodies:?}"
+            "{name}: a printed order must not take the unsupported receipt, got {bodies:?}"
         );
         assert!(
-            !bodies.iter().any(|body| any_ability_node(body, &|node| matches!(
+            bodies.iter().any(|body| any_ability_node(body, &|node| matches!(
                 &*node.effect,
-                Effect::Dig { .. }
+                Effect::Dig {
+                    player,
+                    rest_destination: Some(Zone::Library),
+                    rest_split_top_count: Some(_),
+                    rest_order: DigRestOrder::PlayerChoice,
+                    ..
+                } if *player != TargetFilter::Controller
             ))),
-            "{name}: the receipt replaces the look Dig, got {bodies:?}"
+            "{name}: expected the split Dig over the other library, got {bodies:?}"
         );
     }
 }
@@ -86212,11 +86218,18 @@ fn chunk_level_you_may_have_keeps_the_may_with_the_controller() {
             .expect("Psychic Surgery has a shuffles trigger");
         assert!(node.optional, "reach-guard: the clause carries a may");
         // CR 401.4 + CR 608.2c: the trigger body was reached and lowered; its
-        // rest split in the opponent's library fails closed (see
-        // `unsupported_rest_split`).
+        // rest split in the opponent's library carries the printed "in any
+        // order", which the controller follows (see `unsupported_rest_split`).
         assert!(
-            matches!(&*node.effect, Effect::Unimplemented { name, .. } if name == "dig_rest_split_unsupported_shape"),
-            "reach-guard: expected the dig_rest_split_unsupported_shape receipt, got {:?}",
+            matches!(
+                &*node.effect,
+                Effect::Dig {
+                    rest_order: DigRestOrder::PlayerChoice,
+                    rest_split_top_count: Some(_),
+                    ..
+                }
+            ),
+            "reach-guard: expected the split Dig, got {:?}",
             node.effect
         );
         assert_eq!(
@@ -125561,5 +125574,39 @@ fn keyword_kind_conditional_pump_counts_listed_kinds() {
         ),
         None,
         "terms of different sizes"
+    );
+}
+
+/// CR 601.2b + CR 601.2c + CR 122.1: a removal cost with an announced count
+/// ("Remove one or more +1/+1 counters") fixes "the number of counters removed
+/// this way" before targets are chosen, so the target restriction reads X.
+#[test]
+fn simic_manipulator_target_restriction_reads_the_announced_removal_count() {
+    let parsed = parse_oracle_text(
+        "{T}, Remove one or more +1/+1 counters from this creature: Gain control of target creature with power less than or equal to the number of +1/+1 counters removed this way.",
+        "Simic Manipulator",
+        &[],
+        &["Creature".into()],
+        &["Mutant".into(), "Wizard".into()],
+    );
+    let ability = &parsed.abilities[0];
+    let Effect::GainControl {
+        target: TargetFilter::Typed(typed),
+    } = ability.effect.as_ref()
+    else {
+        panic!("expected a targeted GainControl, got {:?}", ability.effect);
+    };
+    assert_eq!(
+        typed.properties,
+        vec![FilterProp::PtComparison {
+            stat: crate::types::ability::PtStat::Power,
+            scope: crate::types::ability::PtValueScope::Current,
+            comparator: Comparator::LE,
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::Variable {
+                    name: "X".to_string(),
+                },
+            },
+        }]
     );
 }
