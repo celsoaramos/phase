@@ -11982,7 +11982,11 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         }
         Effect::RevealHand { .. }
             if nom_primitives::scan_contains(&lower, "card from it")
-                || nom_primitives::scan_contains(&lower, "cards from it")
+                // CR 608.2d: only the counted plural CHOICE ("you choose two
+                // cards from it") picks from the revealed hand; a bare "cards
+                // from it" (Hour of Glory's "exiles all cards from it with the
+                // same name") is the consuming instruction's own object.
+                || super::parse_choose_card_count(&lower) >= 2
                 || nom_primitives::scan_contains(&lower, "card from among")
                 || nom_primitives::scan_contains(&lower, "one of them")
                 || nom_primitives::scan_contains(&lower, "one of those")

@@ -66788,13 +66788,22 @@ fn an_untyped_cast_target_fails_closed_and_a_typed_one_lowers() {
         );
     }
 
-    // Paired positive: a quantifier over an anaphor ("the copies") names no fresh
-    // pool, so it keeps the bare fallback instead of tripping the guard above.
+    // Paired positive: a quantifier over an anaphor ("those cards") names no
+    // fresh pool, so it keeps the bare fallback instead of tripping the guard
+    // above.
     let anaphor =
-        parse_effect("you may cast any number of the copies without paying their mana costs");
+        parse_effect("you may cast any number of those cards without paying their mana costs");
     assert!(
         matches!(&anaphor, Effect::CastFromZone { .. }),
         "a quantified anaphor must stay a CastFromZone, got {anaphor:?}"
+    );
+    // CR 707.12a: "the copies" names copies of cards, so the uncapped cast
+    // casts those copies (Bloodthirsty Adversary) rather than tripping the guard.
+    let copies =
+        parse_effect("you may cast any number of the copies without paying their mana costs");
+    assert!(
+        matches!(&copies, Effect::CastCopyOfCard { .. }),
+        "a quantified copy anaphor casts the copies, got {copies:?}"
     );
 
     let typed = parse_effect("you may cast target instant or sorcery card from your graveyard");
