@@ -14782,12 +14782,11 @@ fn that_players_zone_owner(text: &str, ctx: &ParseContext) -> Option<FilterProp>
     // CR 603.2c + CR 120.3: a batched "one or more … deal combat damage to a
     // player" head names the damaged player as the event player; it outranks
     // the generic target-player reading of the same damage phrase.
-    let batched_damaged_player = match ctx.relative_opponent_scope {
-        Some(crate::parser::oracle_ir::context::RelativeOpponent::TriggeringPlayer) => {
-            Some(ControllerRef::TriggeringPlayer)
+    let batched_damaged_player = ctx.relative_opponent_scope.map(|scope| match scope {
+        crate::parser::oracle_ir::context::RelativeOpponent::TriggeringPlayer => {
+            ControllerRef::TriggeringPlayer
         }
-        None => None,
-    };
+    });
     let scope = batched_damaged_player
         .or_else(|| ctx.relative_player_scope.clone())
         .filter(|scope| {

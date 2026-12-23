@@ -54197,10 +54197,7 @@ pub(crate) fn resolve_difference_anaphor_in_ability(
         match bound {
             Some(count) => bind_difference_anaphor_in_multi_target(spec, count),
             None if multi_target_holds_difference_anaphor(spec) => {
-                def.effect = Box::new(Effect::unimplemented(
-                    "choose",
-                    "cards equal to the difference",
-                ));
+                *def.effect = Effect::unimplemented("choose", "cards equal to the difference");
                 def.multi_target = None;
             }
             None => {}
@@ -54305,10 +54302,7 @@ fn reject_unbound_multi_target_difference(def: &mut AbilityDefinition) {
         .as_ref()
         .is_some_and(multi_target_holds_difference_anaphor)
     {
-        def.effect = Box::new(Effect::unimplemented(
-            "choose",
-            "cards equal to the difference",
-        ));
+        *def.effect = Effect::unimplemented("choose", "cards equal to the difference");
         def.multi_target = None;
     }
     if let Some(sub) = def.sub_ability.as_deref_mut() {
