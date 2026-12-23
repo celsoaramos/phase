@@ -393,3 +393,77 @@ fn fateful_tempest_split_vote_mills_one_then_exiles_the_next() {
         }
     );
 }
+
+// ---------------------------------------------------------------------------
+// Join forces with the turn-order anchor after the subject (CR 101.4):
+// Mana-Charged Dragon
+// ---------------------------------------------------------------------------
+
+const MANA_CHARGED_DRAGON: &str = "Flying, trample\nJoin forces \u{2014} Whenever this creature attacks or blocks, each player starting with you may pay any amount of mana. This creature gets +X/+0 until end of turn, where X is the total amount of mana paid this way.";
+
+/// Attack with Mana-Charged Dragon (5/5); each player has three colorless mana
+/// floating when the trigger resolves and pays `payments` in turn order.
+/// Returns the order the payment prompts came in and the Dragon's power then.
+fn mana_charged_dragon_attack(payments: [u32; 2]) -> (Vec<PlayerId>, i32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["P0 Top A", "P0 Top B"]);
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B"]);
+    let dragon = scenario
+        .add_creature_from_oracle(P0, "Mana-Charged Dragon", 5, 5, MANA_CHARGED_DRAGON)
+        .id();
+    let mut runner = scenario.build();
+    for _ in 0..20 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
+            break;
+        }
+        runner
+            .act(GameAction::PassPriority)
+            .expect("pass toward combat");
+    }
+    runner
+        .declare_attackers(&[(dragon, AttackTarget::Player(P1))])
+        .expect("the Dragon attacks");
+    assert_eq!(runner.state().stack.len(), 1, "the join forces trigger");
+    for player in [0, 1] {
+        for _ in 0..3 {
+            runner.state_mut().players[player]
+                .mana_pool
+                .add(ManaUnit::new(ManaType::Colorless, dragon, false, vec![]));
+        }
+    }
+    let mut payers = Vec::new();
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::PayAmountChoice { player, .. } => {
+                payers.push(player);
+                let amount = payments[player.0 as usize];
+                runner
+                    .act(GameAction::SubmitPayAmount { amount })
+                    .expect("the payment is made");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    assert!(runner.state().stack.is_empty());
+    (payers, runner.state().objects[&dragon].power.unwrap())
+}
+
+#[test]
+fn mana_charged_dragon_gets_the_total_mana_every_player_paid() {
+    // You pay 2, the opponent pays 1: +3/+0, you are asked first.
+    assert_eq!(mana_charged_dragon_attack([2, 1]), (vec![P0, P1], 8));
+}
+
+#[test]
+fn mana_charged_dragon_unpaid_join_forces_leaves_it_unchanged() {
+    assert_eq!(mana_charged_dragon_attack([0, 0]), (vec![P0, P1], 5));
+}

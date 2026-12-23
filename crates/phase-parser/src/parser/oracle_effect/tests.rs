@@ -72839,6 +72839,30 @@ fn parse_mana_charged_dragon_pump_body_is_not_player_scoped() {
     );
 }
 
+/// CR 101.4: Mana-Charged Dragon prints the turn-order anchor after the subject
+/// ("each player starting with you may pay any amount of mana"). It reads as
+/// the anchor-first join forces preamble, with the Pump still unscoped.
+#[test]
+fn post_subject_turn_order_anchor_reads_as_the_anchor_first_preamble() {
+    let def = parse_effect_chain(
+        "Each player starting with you may pay any amount of mana. This creature gets +X/+0 until end of turn, where X is the total amount of mana paid this way.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*def.effect,
+        Effect::PayCost {
+            cost: AbilityCost::Mana { .. },
+            payer: TargetFilter::Controller,
+            ..
+        }
+    ));
+    assert_eq!(def.player_scope, Some(PlayerFilter::All));
+    assert_eq!(def.starting_with, Some(ControllerRef::You.into()));
+    let sub = def.sub_ability.as_ref().expect("expected Pump sub_ability");
+    assert!(matches!(&*sub.effect, Effect::Pump { .. }));
+    assert_eq!(sub.player_scope, None);
+}
+
 /// Shared Trauma — Join Forces with a mill body. Each player mills X cards.
 /// CR 121 (Mill is shorthand for "puts that many cards from their library
 /// into their graveyard" — encoded as `Effect::Mill`).

@@ -251,6 +251,29 @@ fn parse_turn_order_anchor(input: &str) -> OracleResult<'_, TurnOrderAnchor> {
     .parse(input)
 }
 
+/// CR 101.4: a turn-order anchor printed after the population subject ("each
+/// player starting with you may pay any amount of mana" — Mana-Charged Dragon)
+/// reads as the anchor-first "Starting with you, each player may pay …". Returns
+/// the clause without the anchor and the anchor itself.
+#[inline(never)]
+fn split_post_subject_turn_order_anchor(text: &str) -> Option<(String, TurnOrderAnchor)> {
+    let lower = text.to_lowercase();
+    let ((subject_len, anchor), rest) = nom_on_lower(text, &lower, |i| {
+        pair(
+            map(
+                recognize(alt((
+                    tag::<_, _, OracleError<'_>>("each player"),
+                    tag("each opponent"),
+                ))),
+                str::len,
+            ),
+            delimited(tag(" "), parse_turn_order_anchor, tag(" ")),
+        )
+        .parse(i)
+    })?;
+    Some((format!("{} {rest}", &text[..subject_len]), anchor))
+}
+
 /// CR 608.2c + CR 400.7: what, if anything, a delayed trigger's payload
 /// introduces — the referent a following continuation's anaphor can bind to.
 ///
@@ -60911,6 +60934,7 @@ fn parse_effect_chain_ir_body(
 
         // CR 101.1 + CR 101.4: the printed anchor overrides APNAP. The
         // chunker may split the comma or leave the anchor attached to its body.
+        let reordered_anchor_text: String;
         let (normalized_text, starting_with) = {
             let temp_lower = normalized_text.to_lowercase();
             if let Ok(anchor) = nom::combinator::all_consuming(parse_turn_order_anchor)
@@ -60924,7 +60948,13 @@ fn parse_effect_chain_ir_body(
                 nom::sequence::terminated(parse_turn_order_anchor, tag(", ")).parse(i)
             }) {
                 Some((anchor, rest)) => (rest, Some(anchor)),
-                None => (normalized_text, pending_starting_with.take()),
+                None => match split_post_subject_turn_order_anchor(normalized_text) {
+                    Some((text, anchor)) => {
+                        reordered_anchor_text = text;
+                        (reordered_anchor_text.as_str(), Some(anchor))
+                    }
+                    None => (normalized_text, pending_starting_with.take()),
+                },
             }
         };
 
