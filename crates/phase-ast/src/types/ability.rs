@@ -31040,6 +31040,41 @@ pub fn is_graveyard_exile_rider_subability(
     )
 }
 
+/// CR 701.6a + CR 614.1a + CR 110.2: Desertion class — "If an artifact or
+/// creature spell is countered this way, put that card onto the battlefield
+/// under your control instead of into its owner's graveyard." The parser
+/// represents the rider as a `ChangeZone` of the countered card
+/// (`ParentTarget`) to the battlefield under a named controller, gated on the
+/// "countered this way" condition. On a `Counter` head the rider is the
+/// countered spell's own destination, never a later move out of the graveyard.
+/// Returns the controller the card enters under, or `None` when the link is
+/// not such a rider: an outcome-gated link (CR 608.2c) and an ungated move are
+/// instructions followed in order.
+pub fn counter_battlefield_rider(
+    effect: &Effect,
+    condition: Option<&AbilityCondition>,
+) -> Option<ControllerRef> {
+    if !matches!(
+        condition,
+        Some(AbilityCondition::ZoneChangedThisWay {
+            destination: None,
+            arrival_controller: None,
+            ..
+        })
+    ) {
+        return None;
+    }
+    match effect {
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            target: TargetFilter::ParentTarget,
+            enters_under: Some(controller),
+            ..
+        } => Some(controller.clone()),
+        _ => None,
+    }
+}
+
 /// Extract the TargetFilter from an effect, if it has targeting requirements.
 /// Returns None for effects with no targeting (Draw, GainLife, etc.) or
 /// effects targeting self/controller (which don't need player selection).

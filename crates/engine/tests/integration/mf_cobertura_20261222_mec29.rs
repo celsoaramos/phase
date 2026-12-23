@@ -8,6 +8,9 @@
 //! - **Wheel of Sun and Moon**: um card que iria para o cemitério do jogador
 //!   encantado é revelado e posto no fundo do grimório dele (CR 303.4m,
 //!   CR 701.20a, CR 614.1a).
+//! - **Desertion**: a mágica de artefato ou criatura anulada entra no campo
+//!   sob o controle de quem anulou em vez de ir para o cemitério (CR 701.6a,
+//!   CR 614.1a, CR 110.2).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -207,7 +210,64 @@ fn wheel_leaves_other_players_cards_alone() {
     assert_eq!(runner.state().objects[&mine].zone, Zone::Graveyard);
 }
 
-/// As cartas do bloco saem sem lacuna de cobertura.
+const DESERTION: &str = "Counter target spell. If an artifact or creature spell is countered this way, put that card onto the battlefield under your control instead of into its owner's graveyard.";
+
+/// P0 conjura `spell` (de graça); P1 responde com Desertion mirando essa
+/// mágica, e a pilha resolve.
+fn desertion_against(creature: bool) -> (GameRunner, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1] {
+        s.with_library_top(p, &["Island"; 5]);
+    }
+    let spell = if creature {
+        s.add_creature_to_hand(P0, "Urso", 2, 2)
+            .with_mana_cost(ManaCost::zero())
+            .id()
+    } else {
+        s.add_spell_to_hand_from_oracle(P0, "Faísca", true, "You gain 1 life.")
+            .with_mana_cost(ManaCost::zero())
+            .id()
+    };
+    let desertion = s
+        .add_spell_to_hand_from_oracle(P1, "Desertion", true, DESERTION)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    runner.cast(spell).commit();
+    let on_stack = runner.state().stack.back().expect("mágica de P0").id;
+    engine::game::engine::apply_as_current_for_simulation(
+        runner.state_mut(),
+        GameAction::PassPriority,
+    )
+    .expect("P0 passa");
+    runner.cast(desertion).target_object(on_stack).commit();
+    runner.resolve_top();
+    (runner, spell)
+}
+
+/// A criatura anulada entra no campo sob o controle de P1, sem passar pelo
+/// cemitério de P0 (CR 701.6a, CR 614.1a, CR 110.2).
+#[test]
+fn desertion_steals_a_countered_creature_spell() {
+    let (runner, bear) = desertion_against(true);
+    let obj = &runner.state().objects[&bear];
+    assert_eq!(obj.zone, Zone::Battlefield);
+    assert_eq!(obj.controller, P1);
+    assert_eq!(obj.owner, P0);
+    assert!(runner.state().players[0].graveyard.is_empty());
+    assert!(runner.state().stack.is_empty());
+}
+
+/// Controle: uma instantânea anulada vai para o cemitério do dono.
+#[test]
+fn desertion_sends_a_countered_instant_to_its_owners_graveyard() {
+    let (runner, spark) = desertion_against(false);
+    assert_eq!(runner.state().objects[&spark].zone, Zone::Graveyard);
+    assert_eq!(runner.state().players[0].life, 20);
+}
+
+/// As três cartas do bloco saem sem lacuna de cobertura.
 #[test]
 fn mec29_cards_have_no_coverage_gaps() {
     for (name, keywords, types, subtypes, oracle) in [
@@ -225,6 +285,7 @@ fn mec29_cards_have_no_coverage_gaps() {
             &["Aura"][..],
             WHEEL_OF_SUN_AND_MOON,
         ),
+        ("Desertion", &[][..], &["Instant"][..], &[][..], DESERTION),
     ] {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
         assert!(gaps.is_empty(), "{name}: {gaps:?}");
