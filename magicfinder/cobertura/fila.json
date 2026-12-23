@@ -211,8 +211,8 @@
    "carta": "Boreas Charger",
    "estado": "bloqueada",
    "grupo": 4,
-   "motivo": "o qualificador de oponente com a diferença de terrenos como quantidade e o destino dividido (campo virado e mão) não são representados juntos",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "motivo": "o destino dividido já funciona (\"put one of them onto the battlefield tapped and the rest into your hand\"); falta a escolha de oponente \"who controls more lands than you\" e a quantidade \"equal to the difference\", que hoje vira 1 e deixa o filtro de Planícies vazio.",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Ellywick Tumblestrum",
@@ -230,10 +230,10 @@
   },
   {
    "carta": "Hunted by The Family",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 4,
-   "motivo": "'For each of them' não itera sobre os alvos: uma única escolha vilanesca (CR 701.55a) é feita e aplicada a todas as criaturas alvo (teste com dois alvos confirma uma só escolha).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"For each of them\" agora faz uma escolha vilanesca por criatura alvo, feita pelo controlador daquela criatura e aplicada só a ela (CR 701.55a + CR 608.2c).",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Minthara, Merciless Soul",
@@ -250,10 +250,10 @@
   },
   {
    "carta": "Soulfire Eruption",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 4,
-   "motivo": "o \"para cada um deles, exile o topo e cause dano igual ao valor de mana daquela carta\" exige uma iteração por alvo ligada a cada carta exilada, que o motor não modela",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "\"for each of them\" sobre alvos mistos (criaturas, planeswalkers e/ou jogadores) repete, para cada alvo, o exílio do topo e o dano igual ao valor de mana da carta exilada àquele permanente ou jogador; as cartas exiladas podem ser jogadas até o fim do próximo turno (CR 608.2c + CR 115.1 + CR 120.1a).",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Spry and Mighty",
@@ -313,10 +313,10 @@
   },
   {
    "carta": "Divergent Transformations",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 11,
-   "motivo": "laço por criatura 'for each of those creatures, its controller reveals until… then shuffles' não modelado; o upstream mantém o unparsed_quantity de propósito (teste divergent_transformations_retains_unparsed_quantity_marker_without_shuffle)",
-   "branch": "card/mf-cobertura-20261219-11"
+   "motivo": "\"For each of those creatures, its controller reveals cards … until they reveal a creature card, puts that card onto the battlefield, then shuffles the rest into their library\" repete uma vez por alvo: o controlador de cada alvo exilado revela do próprio grimório, põe a criatura no campo e embaralha (CR 608.2c + CR 701.20a + CR 701.24a, ruling da carta).",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Eventide's Shadow",
@@ -1236,10 +1236,10 @@
   },
   {
    "carta": "Rescue from the Underworld",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 156,
-   "motivo": "em 'Return that card and the sacrificed card to the battlefield', a lista é dividida e o segundo objeto ('the sacrificed card') fica sem verbo e sem o destino compartilhado; além disso o objeto sacrificado como custo teria de ser lembrado pelo gatilho atrasado da próxima manutenção.",
-   "branch": "card/mf-cobertura-20261219-cel9"
+   "motivo": "\"Return that card and the sacrificed card\" devolve a carta escolhida e a sacrificada na próxima manutenção, e o gatilho atrasado guarda a carta paga como custo.",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Wayta, Trainer Prodigy",
@@ -1917,10 +1917,10 @@
   },
   {
    "carta": "Hazezon Tamar",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 253,
-   "motivo": "Tokens criados na próxima manutenção com X definido nesse momento ('at that time') não é representável.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "as fichas \"that are red, green, and white\" saem com as três cores, e o atraso \"at the beginning of your next upkeep\" seguido de \"where X is ... at that time\" cria as fichas na próxima manutenção contando os terrenos nesse momento.",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Judgment of Alexander",
@@ -3980,10 +3980,10 @@
   },
   {
    "carta": "Druid of the Emerald Grove",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 252,
-   "motivo": "O ramo 10—19 da tabela de d20 (\"Put one of those cards onto the battlefield tapped and the other into your hand\") perde a segunda metade: vira um ChangeZone de ParentTarget e o outro card fica no grimório.",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "motivo": "na faixa 10–19 do d20, o controlador escolhe qual dos terrenos encontrados entra virado no campo de batalha e o outro vai para a mão; as faixas 1–9 e 20 seguem para a mão e para o campo virados (CR 706.3b + CR 608.2c + CR 608.2d).",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Chandra Ablaze",
@@ -4580,9 +4580,10 @@
   },
   {
    "carta": "Soul of Emancipation",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 161,
-   "motivo": "\"For each of those permanents, its controller creates …\" depois de destruir alvos: mesmo bloqueio da Hate Mirage, e ainda o controlador de cada permanente destruída (LKI) como quem cria a ficha."
+   "motivo": "\"For each of those permanents, its controller creates a 3/3 white Angel\" repete uma vez por alvo legal na resolução, criada pelo controlador daquele alvo, inclusive o que o escudo salvou (CR 608.2c + CR 111.2, rulings da carta).",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Kitesail Larcenist",
@@ -4680,10 +4681,10 @@
   },
   {
    "carta": "Altar of the Pantheon",
-   "estado": "parcial",
+   "estado": "corrigida",
    "grupo": 14,
-   "branch": "card/mf-cobertura-20261217-21",
-   "motivo": "a linha de mana joga (\"if you control a God, a Demigod, or a legendary enchantment\" ganha 1 de vida); segue lacuna \"Your devotion to each color and each combination of colors is increased by one\" (não há modificador de devoção no motor)"
+   "motivo": "\"your devotion to each color and each combination of colors is increased by one\" soma 1 à devoção de cada cor, e um deus com devoção 4 vira criatura com o Altar (CR 700.5a).",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Twinning Staff",
@@ -5383,9 +5384,10 @@
   },
   {
    "carta": "Vastwood Hydra",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 191,
-   "motivo": "distribuir marcadores na resolução \"among any number of creatures you control\", sem alvo; o motor só distribui entre alvos anunciados"
+   "motivo": "\"distribute a number of +1/+1 counters equal to the number of +1/+1 counters on this creature among any number of creatures you control\" divide os marcadores na resolução do gatilho de morte, sem alvo (CR 608.2d).",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Tevesh Szat, Doom of Fools",
@@ -5542,9 +5544,10 @@
   },
   {
    "carta": "Gruesome Discovery",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 432,
-   "motivo": "o ramo de mórbido precisa que quem conjura escolha DUAS cartas da mão revelada dentro do ramo \"instead\"; a escolha depois de revelar a mão é de uma carta"
+   "motivo": "\"you choose two cards from it\" depois de revelar a mão escolhe exatamente duas cartas, e \"discards those cards\" descarta as duas (CR 608.2d).",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Profane Transfusion",
@@ -5689,15 +5692,17 @@
   },
   {
    "carta": "Bloodthirsty Adversary",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 697,
-   "motivo": "o pagamento repetido e os marcadores funcionam, mas o \"you may cast any number of the copies\" depois do exílio por ALVO conjura a carta original (testado: ela sai do exílio para o cemitério), não uma cópia; a cobertura agora acusa essa forma (structural:targeted_exile_copy_casts_original)"
+   "motivo": "\"You may cast any number of the copies without paying their mana costs\" conjura as cópias das cartas exiladas, uma a uma, e as cartas ficam no exílio (CR 707.12).",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Spectral Adversary",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 698,
-   "motivo": "o pagamento repetido funciona, mas a cauda \"then up to that many other target artifacts, creatures, and/or enchantments phase out\" (alvos em número igual aos pagamentos) não é lida"
+   "motivo": "a cauda \"then up to that many other target artifacts, creatures, and/or enchantments phase out\" virou oração própria; pagando N vezes, a criatura ganha N marcadores e até N outros alvos saem de fase (CR 603.12 + CR 702.26b).",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Intrepid Adversary",
@@ -6308,9 +6313,10 @@
   },
   {
    "carta": "Kaito, Dancing Shadow",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 216,
-   "motivo": "A concessão \"twice this turn rather than only once\" lê fácil (mesma de Comet), mas \"return one of them\" do gatilho em lote vira ParentTarget sem alvo: medido jogando, a criatura não volta e o \"If you do\" nunca liga. Falta escolher entre as criaturas do evento em lote."
+   "motivo": "\"return one of them\" no gatilho de dano em lote devolve uma das criaturas que causaram o dano, escolhida na resolução, e \"activate loyalty abilities of ~ twice this turn\" permite duas ativações no turno (CR 603.2c + CR 606.3).",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Kaito Shizuki",
@@ -6591,9 +6597,10 @@
   },
   {
    "carta": "Bounding Felidar",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 62,
-   "motivo": "\"You gain 1 life for each of those creatures\" depois de um efeito em massa (PutCounterAll) não tem anáfora de população; seria a única carta com essa forma."
+   "motivo": "\"You gain 1 life for each of those creatures\" conta as criaturas que receberam o marcador +1/+1 na instrução anterior (CR 608.2c); o teste ataca montado com duas e com três outras criaturas, e sem montaria nada acontece.",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Éowyn, Lady of Rohan",
@@ -7916,8 +7923,9 @@
   },
   {
    "carta": "Wand of Orcus",
-   "estado": "bloqueada",
-   "motivo": "sujeito composto com anáfora ('it and Zombies you control'): o phase-rs falha fechado de propósito (teste upstream)"
+   "estado": "corrigida",
+   "motivo": "o sujeito composto \"it and Zombies you control\" dá toque mortífero ao atacante equipado e aos Zumbis dele, e \"create that many\" cria fichas de Zumbi conforme o dano de combate; teste joga os dois gatilhos.",
+   "branch": "card/mf-cobertura-20261222-cel28"
   },
   {
    "carta": "Arcane Adaptation",
