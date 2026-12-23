@@ -19668,3 +19668,138 @@ fn arbiter_of_the_ideal_leaves_an_instant_on_top() {
         (Zone::Library, false, 0, false)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Whirlwind Denial: "For each spell and ability your opponents control, counter
+// it unless its controller pays {4}."
+// ---------------------------------------------------------------------------
+
+const WHIRLWIND_DENIAL: &str =
+    "For each spell and ability your opponents control, counter it unless its controller pays {4}.";
+
+/// Puts a bare instant spell controlled by `controller` on the stack.
+fn whirlwind_stack_spell(runner: &mut GameRunner, controller: PlayerId, name: &str) -> ObjectId {
+    use engine::types::card_type::CoreType;
+    use engine::types::game_state::{CastingVariant, StackEntry, StackEntryKind};
+    use engine::types::identifiers::CardId;
+    let card = CardId(7400 + runner.state().stack.len() as u64);
+    let spell = engine::game::zones::create_object(
+        runner.state_mut(),
+        card,
+        controller,
+        name.to_string(),
+        Zone::Stack,
+    );
+    if let Some(obj) = runner.state_mut().objects.get_mut(&spell) {
+        obj.card_types.core_types = vec![CoreType::Instant];
+    }
+    runner.state_mut().stack.push_back(StackEntry {
+        id: spell,
+        source_id: spell,
+        controller,
+        kind: StackEntryKind::Spell {
+            card_id: card,
+            ability: None,
+            casting_variant: CastingVariant::Normal,
+            actual_mana_spent: 0,
+        },
+    });
+    spell
+}
+
+/// Puts an activated ability of a P1 creature on the stack.
+fn whirlwind_stack_ability(runner: &mut GameRunner, source: ObjectId) -> ObjectId {
+    use engine::types::ability::{Effect, ResolvedAbility};
+    use engine::types::game_state::{StackEntry, StackEntryKind};
+    let id = ObjectId(9_900);
+    runner.state_mut().stack.push_back(StackEntry {
+        id,
+        source_id: source,
+        controller: P1,
+        kind: StackEntryKind::ActivatedAbility {
+            source_id: source,
+            ability: Box::new(ResolvedAbility::new(
+                Effect::unimplemented("test", "opponent ability"),
+                vec![],
+                source,
+                P1,
+            )),
+        },
+    });
+    id
+}
+
+/// Casts Whirlwind Denial over an opponent spell, an opponent ability and a
+/// spell of its own controller. `pay` answers each unless prompt in order.
+/// Returns (prompted players, opponent spell zone, opponent ability still on
+/// the stack, own spell still on the stack, P1 untapped lands).
+fn whirlwind_denial(pay: &[bool]) -> (Vec<PlayerId>, Zone, bool, bool, usize) {
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let denial = scenario
+        .add_spell_to_hand_from_oracle(P0, "Whirlwind Denial", true, WHIRLWIND_DENIAL)
+        .id();
+    for _ in 0..3 {
+        scenario.add_basic_land(P0, ManaColor::Blue);
+    }
+    let mut p1_lands = Vec::new();
+    for _ in 0..4 {
+        p1_lands.push(scenario.add_basic_land(P1, ManaColor::Red));
+    }
+    let source = scenario.add_creature(P1, "Fonte", 1, 1).id();
+    let mut runner = scenario.build();
+    let own = whirlwind_stack_spell(&mut runner, P0, "Própria");
+    let opponent_spell = whirlwind_stack_spell(&mut runner, P1, "Alheia");
+    let opponent_ability = whirlwind_stack_ability(&mut runner, source);
+
+    runner.cast(denial).resolve();
+    let mut prompted = Vec::new();
+    let mut answers = pay.iter();
+    while let WaitingFor::UnlessPayment { player, .. } = runner.state().waiting_for.clone() {
+        prompted.push(player);
+        let pay = *answers.next().expect("one answer per unless prompt");
+        runner
+            .act(GameAction::PayUnlessCost { pay })
+            .expect("unless answer accepted");
+    }
+    let state = runner.state();
+    let on_stack = |id: ObjectId| state.stack.iter().any(|entry| entry.id == id);
+    let untapped = p1_lands
+        .iter()
+        .filter(|land| state.objects.get(land).is_some_and(|obj| !obj.tapped))
+        .count();
+    (
+        prompted,
+        state.objects[&opponent_spell].zone,
+        on_stack(opponent_ability),
+        on_stack(own),
+        untapped,
+    )
+}
+
+/// CR 608.2c + CR 118.12a + CR 701.6a: each opponent spell and ability is
+/// countered unless its controller pays {4}; declining both counters both,
+/// and the caster's own spell is not part of the population.
+#[test]
+fn whirlwind_denial_counters_each_opponent_spell_and_ability_when_unpaid() {
+    assert_eq!(
+        whirlwind_denial(&[false, false]),
+        (vec![P1, P1], Zone::Graveyard, false, true, 4)
+    );
+}
+
+/// Control: paying {4} for one of them spares exactly that one; the other is
+/// still countered.
+#[test]
+fn whirlwind_denial_spares_the_object_whose_controller_pays() {
+    let (prompted, spell_zone, ability_on_stack, own_on_stack, untapped) =
+        whirlwind_denial(&[true, false]);
+    assert_eq!(prompted, vec![P1, P1]);
+    assert!(own_on_stack);
+    assert_eq!(untapped, 0, "the {{4}} was paid with P1's four lands");
+    assert!(
+        (spell_zone == Zone::Stack) ^ ability_on_stack,
+        "exactly one of the two survives: spell {spell_zone:?}, ability {ability_on_stack}"
+    );
+}

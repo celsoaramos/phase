@@ -7486,6 +7486,29 @@ pub fn parse_for_each_clause_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     )
 }
 
+/// CR 405.1 + CR 608.2c: "spell and ability <controller>" (after "for each ")
+/// — the spells and abilities on the stack, optionally narrowed by controller
+/// ("For each spell and ability your opponents control, counter it …",
+/// Whirlwind Denial). Delegates to the shared stack-object grammar so the
+/// population is the same `Or { StackSpell, StackAbility }` shape a stack
+/// target reads; gated on a leg naming both kinds and on the phrase ending the
+/// clause, so a narrower tail ("… countered this way") keeps its own reading.
+fn parse_for_each_stack_object_population(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, filter) = preceded(
+        peek(alt((
+            tag("spell and ability"),
+            tag("spell or ability"),
+            tag("spell and/or ability"),
+        ))),
+        terminated(
+            super::target::parse_stack_object_target,
+            peek(alt((eof, tag(","), tag(".")))),
+        ),
+    )
+    .parse(input)?;
+    Ok((rest, QuantityRef::ObjectCount { filter }))
+}
+
 /// "Dilemma you've faced this turn"
 /// (after "for each ") — the controller's faced dilemmas this turn, one per
 /// spell or ability whose modes were chosen. "This turn" is the count's own
@@ -8124,6 +8147,7 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
             parse_number_of_chosen_color_on_battlefield,
             parse_for_each_spells_before_triggering_spell,
             parse_for_each_dilemma_faced_this_turn,
+            parse_for_each_stack_object_population,
         )),
         alt((
             alt((
@@ -19821,5 +19845,44 @@ mod tests {
             parse_quantity_ref("different kinds of counters among creatures you control"),
             Ok(("", QuantityRef::DistinctCounterKindsAmong { .. }))
         ));
+    }
+
+    /// CR 405.1 + CR 608.2c: "for each spell and ability <controller>" counts
+    /// the stack objects of both kinds, each leg narrowed by the controller;
+    /// a narrower tail ("… countered this way") is not this population.
+    #[test]
+    fn for_each_spell_and_ability_is_a_stack_object_population() {
+        let opponent = TargetFilter::Typed(TypedFilter {
+            type_filters: Vec::new(),
+            controller: Some(ControllerRef::Opponent),
+            properties: Vec::new(),
+        });
+        let expected = QuantityRef::ObjectCount {
+            filter: TargetFilter::Or {
+                filters: vec![
+                    TargetFilter::And {
+                        filters: vec![TargetFilter::StackSpell, opponent.clone()],
+                    },
+                    TargetFilter::And {
+                        filters: vec![
+                            TargetFilter::StackAbility {
+                                controller: None,
+                                tag: None,
+                                kind: None,
+                            },
+                            opponent,
+                        ],
+                    },
+                ],
+            },
+        };
+        assert_eq!(
+            parse_for_each_clause_ref("spell and ability your opponents control"),
+            Ok(("", expected))
+        );
+        assert!(parse_for_each_stack_object_population("spell or ability on the stack").is_err());
+        assert!(
+            parse_for_each_stack_object_population("spell and ability countered this way").is_err()
+        );
     }
 }
