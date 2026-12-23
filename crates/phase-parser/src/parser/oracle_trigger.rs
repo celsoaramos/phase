@@ -1516,8 +1516,8 @@ enum YouAttackTail {
     },
     /// CR 303.4b: "enchanted player", owned by subject+event decomposition.
     EnchantedPlayer,
-    /// CR 603.2: any other tail narrows the event (Merry, Esquire of Rohan's
-    /// "with ~ and another legendary creature"); dropping it would fire on
+    /// CR 603.2: any other tail narrows the event (Sol, Advocate Eternal's
+    /// "with both ~ and its partner"); dropping it would fire on
     /// every attack, so the head fails closed as `Unknown`.
     Unrecognized,
 }
