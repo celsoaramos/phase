@@ -35701,6 +35701,12 @@ fn resolve_chain_body(
             return Ok(progress);
         }
 
+        // CR 614.1c + CR 614.12: a state-gated entry-counter rider (Vigor
+        // Mortis) was applied by its battlefield mover as part of the move.
+        if change_zone::is_gated_entry_counter_rider(&ability.effect, sub) {
+            return Ok(progress);
+        }
+
         // CR 701.6a + CR 614.1a: a battlefield rider (Desertion) was the
         // countered card's own destination; it never moves the card again.
         if matches!(&ability.effect, Effect::Counter { .. })
