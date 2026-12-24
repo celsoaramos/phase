@@ -8565,6 +8565,44 @@ fn color_pair_choice_from_revealed_cards_matches_each_pair() {
     );
 }
 
+/// CR 608.2d + CR 701.20a: "You choose from it a nonland card with mana value 3
+/// or less and a card with mana value 4 or greater" after a whole-hand reveal
+/// is one choice among the revealed cards, each chosen card filling a
+/// different description; "those cards" are then discarded.
+#[test]
+fn choose_each_description_from_revealed_hand() {
+    use crate::types::ability::ChooseFromZoneConstraint;
+    let r = parse(
+        "When you cast this spell, target opponent reveals their hand. You choose from it a nonland card with mana value 3 or less and a card with mana value 4 or greater. That player discards those cards.",
+        "Distended Mindbender",
+        &[],
+        &["Creature"],
+        &["Eldrazi", "Insect"],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let reveal = r.triggers[0].execute.as_ref().expect("the cast trigger");
+    assert!(matches!(
+        &*reveal.effect,
+        Effect::RevealHand {
+            card_filter: TargetFilter::Any,
+            ..
+        }
+    ));
+    let choose = reveal.sub_ability.as_ref().expect("the choice");
+    let Effect::ChooseFromZone {
+        count: 2,
+        up_to: false,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*choose.effect
+    else {
+        panic!("expected the two-description choice, got {:?}", choose.effect);
+    };
+    assert_eq!(filters.len(), 2);
+    let discard = choose.sub_ability.as_ref().expect("the discard");
+    assert!(matches!(&*discard.effect, Effect::DiscardCard { .. }));
+}
+
 #[test]
 fn blocked_wurms_beyond_first_pump_have_dynamic_quantity_no_warning() {
     for (name, pt, expected_power_factor) in

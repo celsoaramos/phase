@@ -586,6 +586,11 @@ pub(crate) enum ContinuationAst {
         count: u32,
         chooser: crate::types::ability::Chooser,
     },
+    /// "You choose from it a nonland card with mana value 3 or less and a card
+    /// with mana value 4 or greater" after a whole-hand `RevealHand` → one choice
+    /// among the revealed cards, each chosen card standing for a different
+    /// description (`ChooseFromZoneConstraint::MatchEachFilter`).
+    ChooseEachDescriptionFromReveal { filters: Vec<TargetFilter> },
     /// Clauses like "reveal that card" / "put it into your hand" immediately after a
     /// library-to-hand search continuation are already represented by the intrinsic
     /// SearchDestination + reveal flag and should be absorbed.

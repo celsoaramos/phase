@@ -720,6 +720,45 @@ fn parse_shuffle_choice_partition_destinations(lower: &str) -> Option<(Zone, Zon
     Some((Zone::Library, rest_destination, rest_tapped))
 }
 
+/// CR 608.2d: "[you] choose from it a <description>, [and] a <description>" —
+/// two or more card descriptions, each filled by a different chosen card
+/// (Distended Mindbender: "a nonland card with mana value 3 or less and a card
+/// with mana value 4 or greater").
+fn parse_choose_each_description_from_it(lower: &str) -> Option<Vec<TargetFilter>> {
+    let (mut input, _) = (
+        alt((tag::<_, _, OracleError<'_>>("you choose "), tag("choose "))),
+        tag("from it "),
+    )
+        .parse(lower.trim())
+        .ok()?;
+    let mut filters = Vec::new();
+    loop {
+        let (described, _) = nom_primitives::parse_article(input).ok()?;
+        let (filter, rest) = parse_type_phrase_folding(described);
+        if matches!(filter, TargetFilter::Any | TargetFilter::None) || rest.len() == described.len()
+        {
+            return None;
+        }
+        filters.push(filter);
+        match alt((
+            tag::<_, _, OracleError<'_>>(", and "),
+            tag(" and "),
+            tag(", "),
+        ))
+        .parse(rest)
+        {
+            Ok((next, _)) => input = next,
+            Err(_) => {
+                terminated(opt(tag::<_, _, OracleError<'_>>(".")), eof)
+                    .parse(rest)
+                    .ok()?;
+                break;
+            }
+        }
+    }
+    (filters.len() >= 2).then_some(filters)
+}
+
 fn parse_chosen_cards_reference(input: &str) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
     value(
         (),
@@ -8577,6 +8616,34 @@ pub(super) fn apply_clause_continuation(
                 )),
             }
         }
+        ContinuationAst::ChooseEachDescriptionFromReveal { filters } => {
+            // CR 701.20a: the whole hand is revealed; the chained choice reads
+            // the revealed cards (a non-`None` card filter parks that choice).
+            if let Some(previous) = defs.last_mut() {
+                if let Effect::RevealHand { card_filter, .. } = &mut *previous.effect {
+                    *card_filter = TargetFilter::Any;
+                }
+            }
+            defs.push(AbilityDefinition::new(
+                kind,
+                Effect::ChooseFromZone {
+                    count: filters.len() as u32,
+                    zone: Zone::Exile,
+                    additional_zones: Vec::new(),
+                    zone_owner: crate::types::ability::ZoneOwner::Controller,
+                    filter: None,
+                    chooser: crate::types::ability::Chooser::Controller.into(),
+                    candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+                    reciprocal_role: None,
+                    gather_role: None,
+                    // CR 608.2d: "choose" is mandatory; a description no
+                    // revealed card fits goes unfilled.
+                    up_to: false,
+                    selection: crate::types::ability::CardSelectionMode::Chosen,
+                    constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+                },
+            ));
+        }
         ContinuationAst::ChooseFromExile { count, chooser } => {
             defs.push(AbilityDefinition::new(
                 kind,
@@ -10061,6 +10128,7 @@ pub(super) fn continuation_absorbs_current(
         // complement move as its own instruction.
         ContinuationAst::RevealedRemainder { .. } => true,
         ContinuationAst::ChooseFromExile { .. } => true,
+        ContinuationAst::ChooseEachDescriptionFromReveal { .. } => true,
         ContinuationAst::SearchRevealResult => true,
         ContinuationAst::SearchResultClauseHandled => true,
         ContinuationAst::ExileSearchResultFaceDown => true,
@@ -12877,6 +12945,16 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         Effect::ExileTop {
             face_down: true, ..
         } if parse_look_at_face_down_exiled(&lower) => Some(ContinuationAst::LookAtFaceDownExiled),
+        // CR 608.2d: "You choose from it a <description> and a <description>"
+        // after a whole-hand reveal (Distended Mindbender).
+        Effect::RevealHand {
+            card_filter: TargetFilter::None,
+            choice_optional: false,
+            ..
+        } if parse_choose_each_description_from_it(&lower).is_some() => {
+            parse_choose_each_description_from_it(&lower)
+                .map(|filters| ContinuationAst::ChooseEachDescriptionFromReveal { filters })
+        }
         // CR 608.2d: "Choose/You choose/An opponent chooses/Target opponent chooses one/two/N
         // of them/those" after ChangeZone, ExileTop, RevealTop, RevealHand, or a search
         // whose found cards wait in the library → ChooseFromZone building block

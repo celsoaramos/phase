@@ -805,3 +805,151 @@ fn niv_mizzet_reborn_refuses_cards_that_are_not_one_per_exact_pair() {
     assert_eq!(zone(&board.runner, board.izzet_b), Zone::Hand);
     assert_eq!(zone(&board.runner, board.izzet_a), Zone::Library);
 }
+
+/// Distended Mindbender {8}{B}{B} 5/5, verbatim Scryfall Oracle text.
+const DISTENDED_MINDBENDER: &str = "Emerge {5}{B}{B} (You may cast this spell by sacrificing \
+a creature and paying the emerge cost reduced by that creature's mana value.)\nWhen you cast \
+this spell, target opponent reveals their hand. You choose from it a nonland card with mana \
+value 3 or less and a card with mana value 4 or greater. That player discards those cards.";
+
+struct Mindbender {
+    runner: GameRunner,
+    mindbender: ObjectId,
+    /// The opponent's hand: mana values 1, 2, 4 and 6, and a land.
+    bolt: ObjectId,
+    bear: ObjectId,
+    ogre: ObjectId,
+    titan: ObjectId,
+    land: ObjectId,
+}
+
+fn mindbender() -> Mindbender {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        scenario.with_library_top(player, &["Library Card"; 5]);
+    }
+    let bolt = scenario
+        .add_spell_to_hand(P1, "Their Bolt", true)
+        .with_mana_cost(mana_value(1))
+        .id();
+    let bear = scenario
+        .add_creature_to_hand(P1, "Their Bear", 2, 2)
+        .with_mana_cost(mana_value(2))
+        .id();
+    let ogre = scenario
+        .add_creature_to_hand(P1, "Their Ogre", 4, 4)
+        .with_mana_cost(mana_value(4))
+        .id();
+    let titan = scenario
+        .add_creature_to_hand(P1, "Their Titan", 6, 6)
+        .with_mana_cost(mana_value(6))
+        .id();
+    let land = scenario.add_land_to_hand(P1, "Their Land").id();
+    let mindbender = scenario
+        .add_creature_to_hand_from_oracle(P0, "Distended Mindbender", 5, 5, DISTENDED_MINDBENDER)
+        .with_mana_cost(mana_value(0))
+        .id();
+    Mindbender {
+        runner: scenario.build(),
+        mindbender,
+        bolt,
+        bear,
+        ogre,
+        titan,
+        land,
+    }
+}
+
+/// Casts Distended Mindbender and passes until its hand choice is offered.
+fn cast_mindbender(board: &mut Mindbender) -> (Vec<ObjectId>, usize) {
+    let card_id = board.runner.state().objects[&board.mindbender].card_id;
+    act(
+        &mut board.runner,
+        GameAction::CastSpell {
+            object_id: board.mindbender,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..12 {
+        match board.runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice {
+                player,
+                cards,
+                count,
+                up_to,
+                ..
+            } => {
+                assert_eq!(player, P0, "you choose");
+                assert!(!up_to, "the choice is mandatory");
+                return (cards, count);
+            }
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => act(
+                &mut board.runner,
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Player(P1)),
+                },
+            ),
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut board.runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("no hand choice: {:?}", board.runner.state().waiting_for);
+}
+
+#[test]
+fn distended_mindbender_discards_one_small_nonland_and_one_big_card() {
+    let mut board = mindbender();
+    let (offered, count) = cast_mindbender(&mut board);
+    assert_eq!(offered.len(), 5, "the whole revealed hand");
+    assert_eq!(count, 2);
+    act(
+        &mut board.runner,
+        GameAction::SelectCards {
+            cards: vec![board.bear, board.titan],
+        },
+    );
+    board.runner.advance_until_stack_empty();
+    assert_eq!(zone(&board.runner, board.bear), Zone::Graveyard);
+    assert_eq!(zone(&board.runner, board.titan), Zone::Graveyard);
+    for kept in [board.bolt, board.ogre, board.land] {
+        assert_eq!(zone(&board.runner, kept), Zone::Hand);
+    }
+}
+
+/// Control: a land, two small cards, two big cards, or one card when two can
+/// be chosen are each refused; the choice stays pending.
+#[test]
+fn distended_mindbender_refuses_cards_outside_the_two_descriptions() {
+    let mut board = mindbender();
+    cast_mindbender(&mut board);
+    for bad in [
+        vec![board.land, board.ogre],
+        vec![board.bolt, board.bear],
+        vec![board.ogre, board.titan],
+        vec![board.bolt],
+    ] {
+        let result = board
+            .runner
+            .act(GameAction::SelectCards { cards: bad.clone() });
+        assert!(result.is_err(), "{bad:?} must be refused");
+        assert!(matches!(
+            board.runner.state().waiting_for,
+            WaitingFor::ChooseFromZoneChoice { .. }
+        ));
+    }
+    act(
+        &mut board.runner,
+        GameAction::SelectCards {
+            cards: vec![board.ogre, board.bolt],
+        },
+    );
+    board.runner.advance_until_stack_empty();
+    assert_eq!(zone(&board.runner, board.bolt), Zone::Graveyard);
+    assert_eq!(zone(&board.runner, board.ogre), Zone::Graveyard);
+    assert_eq!(zone(&board.runner, board.titan), Zone::Hand);
+}
