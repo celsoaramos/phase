@@ -13391,30 +13391,103 @@ fn try_parse_for_each_counter_kind_choice(tp: TextPair<'_>) -> Option<ParsedEffe
     })
 }
 
+/// CR 110.4: the six permanent types — artifact, battle, creature,
+/// enchantment, land and planeswalker.
+fn permanent_type_categories() -> Vec<CoreType> {
+    vec![
+        CoreType::Artifact,
+        CoreType::Battle,
+        CoreType::Creature,
+        CoreType::Enchantment,
+        CoreType::Land,
+        CoreType::Planeswalker,
+    ]
+}
+
+/// Where a distinct-types selection picks its cards from: the revealed cards
+/// (the chain's tracked set, Atraxa) or the controller's graveyard (Revival
+/// Experiment).
+#[derive(Clone, Copy)]
+enum DistinctTypesPool {
+    Revealed,
+    YourGraveyard,
+}
+
+/// CR 608.2c + CR 608.2d: "For each card type, you may put a card of that type
+/// from among the revealed cards into your hand" (Atraxa, Grand Unifier) /
+/// "For each permanent type, return up to one card of that type from your
+/// graveyard to the battlefield" (Revival Experiment) — one selection of at
+/// most one card per category, the chosen cards admitting an assignment to
+/// distinct categories (CR 205.2a card types; CR 110.4 permanent types). The
+/// category set, the pool and the destination are each one axis.
 fn try_parse_distinct_card_types_from_revealed(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
     type E<'a> = OracleError<'a>;
 
-    let (rest, _) = tag::<_, _, E>("for each ").parse(tp.lower).ok()?;
-    let (rest, _) = alt((tag::<_, _, E>("card type"), tag("card types")))
+    let (rest, categories) = preceded(
+        tag::<_, _, E>("for each "),
+        alt((
+            map(alt((tag("card types"), tag("card type"))), |_| {
+                all_core_type_categories()
+            }),
+            map(alt((tag("permanent types"), tag("permanent type"))), |_| {
+                permanent_type_categories()
+            }),
+        )),
+    )
+    .parse(tp.lower)
+    .ok()?;
+    let (rest, _) = (
+        tag::<_, _, E>(", "),
+        alt((
+            recognize((tag("you may put "), nom_primitives::parse_article)),
+            tag("return up to one "),
+        )),
+        tag("card of that type from "),
+    )
         .parse(rest)
         .ok()?;
-    let (rest, _) = tag::<_, _, E>(", you may put ").parse(rest).ok()?;
-    let (rest, _) = nom_primitives::parse_article.parse(rest).ok()?;
-    let (rest, _) = tag::<_, _, E>("card of that type from among ")
-        .parse(rest)
-        .ok()?;
-    let (rest, _) = alt((
-        tag::<_, _, E>("the revealed cards"),
-        tag("those revealed cards"),
+    let (rest, pool) = alt((
+        value(
+            DistinctTypesPool::Revealed,
+            preceded(
+                tag::<_, _, E>("among "),
+                alt((tag("the revealed cards"), tag("those revealed cards"))),
+            ),
+        ),
+        value(DistinctTypesPool::YourGraveyard, tag("your graveyard")),
     ))
     .parse(rest)
     .ok()?;
-    let (rest, _) = tag::<_, _, E>(" into your hand").parse(rest).ok()?;
+    let (rest, destination) = alt((
+        value(Zone::Hand, tag::<_, _, E>(" into your hand")),
+        value(
+            Zone::Battlefield,
+            preceded(
+                alt((tag::<_, _, E>(" to "), tag(" onto "))),
+                tag("the battlefield"),
+            ),
+        ),
+    ))
+    .parse(rest)
+    .ok()?;
     if !rest.trim().is_empty() {
         return None;
     }
+    // CR 400.1: the revealed pool stays in the library until moved; a graveyard
+    // pool is read directly from the controller's graveyard, never a prior set.
+    // CR 608.2d: the category constraint alone decides which sets are legal.
+    let (zone, candidate_source) = match pool {
+        DistinctTypesPool::Revealed => (
+            Zone::Library,
+            crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+        ),
+        DistinctTypesPool::YourGraveyard => (
+            Zone::Graveyard,
+            crate::types::ability::ZoneChoiceCandidateSource::Direct,
+        ),
+    };
 
-    let categories = all_core_type_categories();
+
     Some(ParsedEffectClause {
         history: Vec::new(),
         damage_source_subject: None,
@@ -13424,12 +13497,12 @@ fn try_parse_distinct_card_types_from_revealed(tp: TextPair<'_>) -> Option<Parse
         linked_exile_return: None,
         effect: Effect::ChooseFromZone {
             count: categories.len() as u32,
-            zone: Zone::Library,
+            zone,
             additional_zones: Vec::new(),
             zone_owner: crate::types::ability::ZoneOwner::Controller,
             filter: None,
             chooser: crate::types::ability::Chooser::Controller.into(),
-            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+            candidate_source,
             reciprocal_role: None,
             gather_role: None,
             up_to: true,
@@ -13441,8 +13514,8 @@ fn try_parse_distinct_card_types_from_revealed(tp: TextPair<'_>) -> Option<Parse
             AbilityKind::Spell,
             Effect::ChangeZone {
                 actor: crate::types::ability::LibraryInstructionActor::Controller,
-                origin: Some(Zone::Library),
-                destination: Zone::Hand,
+                origin: Some(zone),
+                destination,
                 target: TargetFilter::Any,
                 owner_library: false,
                 library_shuffle: Default::default(),

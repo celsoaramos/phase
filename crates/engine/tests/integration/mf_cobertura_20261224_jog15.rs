@@ -370,3 +370,156 @@ fn unstable_glyphbridge_player_without_a_small_creature_keeps_nothing() {
         assert_eq!(zone(&runner, id), Zone::Graveyard, "{id:?}");
     }
 }
+
+/// Revival Experiment, verbatim Scryfall Oracle text.
+const REVIVAL_EXPERIMENT: &str = "For each permanent type, return up to one card of that \
+type from your graveyard to the battlefield. You lose 3 life for each card returned this \
+way. Exile Revival Experiment.";
+
+struct Revival {
+    runner: GameRunner,
+    spell: ObjectId,
+    bear: ObjectId,
+    wolf: ObjectId,
+    land: ObjectId,
+    relic: ObjectId,
+    bolt: ObjectId,
+}
+
+fn revival() -> Revival {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        scenario.with_library_top(player, &["Library Card"; 5]);
+    }
+    let bear = scenario
+        .add_creature_to_graveyard(P0, "Grave Bear", 2, 2)
+        .id();
+    let wolf = scenario
+        .add_creature_to_graveyard(P0, "Grave Wolf", 3, 3)
+        .id();
+    let land = scenario.add_land_to_graveyard(P0, "Grave Land").id();
+    let relic = scenario.add_artifact_to_graveyard(P0, "Grave Relic").id();
+    let bolt = scenario.add_spell_to_graveyard(P0, "Grave Bolt", true).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Revival Experiment", false, REVIVAL_EXPERIMENT)
+        .with_mana_cost(mana_value(0))
+        .id();
+    Revival {
+        runner: scenario.build(),
+        spell,
+        bear,
+        wolf,
+        land,
+        relic,
+        bolt,
+    }
+}
+
+/// Casts Revival Experiment and passes until its graveyard choice is offered.
+fn cast_revival(board: &mut Revival) -> Vec<ObjectId> {
+    let card_id = board.runner.state().objects[&board.spell].card_id;
+    act(
+        &mut board.runner,
+        GameAction::CastSpell {
+            object_id: board.spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..10 {
+        match board.runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice {
+                player,
+                cards,
+                count,
+                up_to,
+                ..
+            } => {
+                assert_eq!(player, P0);
+                assert_eq!(
+                    count,
+                    6.min(cards.len()),
+                    "one card for each of the six permanent types"
+                );
+                assert!(up_to, "up to one of each");
+                return cards;
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut board.runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!(
+        "no graveyard choice: {:?}",
+        board.runner.state().waiting_for
+    );
+}
+
+fn life(runner: &GameRunner) -> i32 {
+    runner.state().players[0].life
+}
+
+/// One creature, one land and one artifact come back; the second creature,
+/// sharing the creature type with the first, stays, and you lose 3 life for
+/// each card returned. The spell is exiled.
+#[test]
+fn revival_experiment_returns_one_card_of_each_permanent_type() {
+    let mut board = revival();
+    let start = life(&board.runner);
+    let offered = cast_revival(&mut board);
+    for id in [board.bear, board.wolf, board.land, board.relic] {
+        assert!(
+            offered.contains(&id),
+            "{id:?} is a permanent card: {offered:?}"
+        );
+    }
+    act(
+        &mut board.runner,
+        GameAction::SelectCards {
+            cards: vec![board.bear, board.land, board.relic],
+        },
+    );
+    for id in [board.bear, board.land, board.relic] {
+        assert_eq!(
+            zone(&board.runner, id),
+            Zone::Battlefield,
+            "{id:?} returned"
+        );
+    }
+    assert_eq!(zone(&board.runner, board.wolf), Zone::Graveyard);
+    assert_eq!(zone(&board.runner, board.bolt), Zone::Graveyard);
+    assert_eq!(life(&board.runner), start - 9, "3 life for each of 3 cards");
+    assert_eq!(zone(&board.runner, board.spell), Zone::Exile);
+}
+
+/// Control: two creatures can't both be returned (one card per permanent
+/// type), nor can an instant; a single creature costs only 3 life.
+#[test]
+fn revival_experiment_refuses_two_of_one_type() {
+    let mut board = revival();
+    let start = life(&board.runner);
+    cast_revival(&mut board);
+    for illegal in [vec![board.bear, board.wolf], vec![board.bolt]] {
+        assert!(
+            board
+                .runner
+                .act(GameAction::SelectCards {
+                    cards: illegal.clone()
+                })
+                .is_err(),
+            "{illegal:?} is not one card per permanent type"
+        );
+    }
+    act(
+        &mut board.runner,
+        GameAction::SelectCards {
+            cards: vec![board.wolf],
+        },
+    );
+    assert_eq!(zone(&board.runner, board.wolf), Zone::Battlefield);
+    assert_eq!(zone(&board.runner, board.bear), Zone::Graveyard);
+    assert_eq!(life(&board.runner), start - 3);
+}

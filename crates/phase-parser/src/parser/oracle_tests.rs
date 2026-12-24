@@ -8471,6 +8471,49 @@ fn distinct_card_type_choose_wires_remainder_on_bottom() {
     );
 }
 
+/// CR 110.4 + CR 608.2d: "For each permanent type, return up to one card of
+/// that type from your graveyard to the battlefield" (Revival Experiment) is
+/// one graveyard selection of at most one card per permanent type, moved to
+/// the battlefield; the life loss reads the cards returned this way.
+#[test]
+fn distinct_permanent_type_return_from_graveyard() {
+    use crate::types::ability::{ChooseFromZoneConstraint, ZoneChoiceCandidateSource};
+    use crate::types::card_type::CoreType;
+    let r = parse(
+        "For each permanent type, return up to one card of that type from your graveyard to the battlefield. You lose 3 life for each card returned this way. Exile Revival Experiment.",
+        "Revival Experiment",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let def = &r.abilities[0];
+    assert!(!has_unimplemented(def), "{def:?}");
+    let Effect::ChooseFromZone {
+        count: 6,
+        zone: Zone::Graveyard,
+        up_to: true,
+        candidate_source: ZoneChoiceCandidateSource::Direct,
+        constraint: Some(ChooseFromZoneConstraint::DistinctCardTypes { categories }),
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected the distinct permanent type choice, got {:?}", def.effect);
+    };
+    assert!(!categories.contains(&CoreType::Instant));
+    assert!(!categories.contains(&CoreType::Sorcery));
+    let returned = def.sub_ability.as_ref().expect("the return");
+    assert!(matches!(
+        &*returned.effect,
+        Effect::ChangeZone {
+            origin: Some(Zone::Graveyard),
+            destination: Zone::Battlefield,
+            ..
+        }
+    ));
+    let life = returned.sub_ability.as_ref().expect("the life loss");
+    assert!(matches!(&*life.effect, Effect::LoseLife { .. }), "{:?}", life.effect);
+}
+
 #[test]
 fn blocked_wurms_beyond_first_pump_have_dynamic_quantity_no_warning() {
     for (name, pt, expected_power_factor) in
