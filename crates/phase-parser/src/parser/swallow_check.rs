@@ -7489,6 +7489,10 @@ fn detect_duration_this_turn(
         "regenerated this turn",
         "scryed this turn",
         "surveiled this turn",
+        // CR 701.25a: the printed spelling — "cards in your graveyard you've
+        // surveilled this turn" (Eye of Duskmantle), a pool filter
+        // (`ThisTurnCardAction::Surveilled`), not a duration.
+        "surveilled this turn",
         // CR 702.171c: "creature that saddled it this turn" — a relative-clause
         // target filter (`FilterProp::SaddledSource`), not an effect duration.
         // Same turn-history-quantity class as "attacked this turn" / "died this

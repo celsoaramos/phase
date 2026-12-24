@@ -9921,6 +9921,9 @@ pub enum ThisTurnCardAction {
     Milled,
     /// CR 701.9a: the card was discarded.
     Discarded,
+    /// CR 701.25a: the card was put into the graveyard by a surveil ("cards
+    /// in your graveyard you've surveilled this turn", Eye of Duskmantle).
+    Surveilled,
     /// CR 121.1: the card was drawn — it is in the hand it was drawn into, or
     /// it is the spell cast from that hand ("spells cast from among cards you
     /// drew this turn", Captain Eberhart).

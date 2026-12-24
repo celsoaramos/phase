@@ -3157,22 +3157,59 @@ const GRAVEYARD_POOL_ANCHOR: &str = " from among cards in your graveyard";
 fn split_graveyard_permission_anchor(
     rest: &str,
 ) -> Option<(&str, Vec<Zone>, &str, Vec<FilterProp>)> {
-    if let Ok((_, (filter_text, after))) =
-        nom_primitives::split_once_on(rest, GRAVEYARD_POOL_ANCHOR)
-    {
-        let (trailing, props) = match read_graveyard_pool_qualifier(after) {
-            GraveyardPoolQualifier::Unmodeled => return None,
-            GraveyardPoolQualifier::Absent => (after, Vec::new()),
-            GraveyardPoolQualifier::Parsed(props, consumed) => (&after[consumed..], props),
-        };
-        if !is_punctuation_only(trailing) {
-            return None;
+    match split_graveyard_pool_anchor(rest) {
+        GraveyardPoolAnchor::Refused => return None,
+        GraveyardPoolAnchor::Split {
+            filter_text,
+            trailing,
+            props,
+        } => {
+            if !is_punctuation_only(trailing) {
+                return None;
+            }
+            return Some((filter_text, vec![Zone::Graveyard], trailing, props));
         }
-        return Some((filter_text, vec![Zone::Graveyard], trailing, props));
+        GraveyardPoolAnchor::Absent => {}
     }
     let (filter_text, zones, trailing) =
         nom_primitives::scan_preceded(rest, parse_cast_permission_zone_tail)?;
     Some((filter_text.trim_end(), zones, trailing, Vec::new()))
+}
+
+/// CR 604.2 + CR 400.7: the pool anchor split, before any check of the text
+/// after its qualifier.
+enum GraveyardPoolAnchor<'a> {
+    /// The pool anchor is not in the text.
+    Absent,
+    /// The anchor is printed with a qualifier that is not modeled.
+    Refused,
+    /// The anchor and its qualifier, with the text after them unchecked.
+    Split {
+        filter_text: &'a str,
+        trailing: &'a str,
+        props: Vec<FilterProp>,
+    },
+}
+
+/// CR 604.2 + CR 400.7: split a permission body at the pool anchor and read
+/// its qualifier, leaving the trailing text to the caller. A caller that does
+/// not consume every rider in that text must refuse a non-punctuation tail
+/// itself (see [`split_graveyard_permission_anchor`]).
+fn split_graveyard_pool_anchor(rest: &str) -> GraveyardPoolAnchor<'_> {
+    let Ok((_, (filter_text, after))) = nom_primitives::split_once_on(rest, GRAVEYARD_POOL_ANCHOR)
+    else {
+        return GraveyardPoolAnchor::Absent;
+    };
+    let (trailing, props) = match read_graveyard_pool_qualifier(after) {
+        GraveyardPoolQualifier::Unmodeled => return GraveyardPoolAnchor::Refused,
+        GraveyardPoolQualifier::Absent => (after, Vec::new()),
+        GraveyardPoolQualifier::Parsed(props, consumed) => (&after[consumed..], props),
+    };
+    GraveyardPoolAnchor::Split {
+        filter_text,
+        trailing,
+        props,
+    }
 }
 
 /// [`split_graveyard_permission_anchor`] restricted to a graveyard-only anchor;
@@ -3198,7 +3235,9 @@ fn split_graveyard_only_anchor(rest: &str) -> Option<(&str, &str, Vec<FilterProp
 ///
 /// So the qualifier slot is closed by default. Widening it is an explicit act:
 /// teach `parse_graveyard_pool_provenance_suffix` the new predicate, and the
-/// card starts parsing. Until then it stays an honest gap.
+/// card starts parsing. Until then it stays an honest gap. (Eye of
+/// Duskmantle's possessive-perfect qualifier is now one of them, and its
+/// alternative cost is read by the combined permission.)
 fn read_graveyard_pool_qualifier(after: &str) -> GraveyardPoolQualifier {
     if let Some((props, consumed)) =
         crate::parser::oracle_target::parse_graveyard_pool_provenance_suffix(
@@ -3464,27 +3503,50 @@ fn split_exile_spell_cast_this_way_rider(trailing: &str) -> (&str, GraveyardDest
 /// sentence end follows it, which the caller's gate and strict-consumption
 /// checks consume.
 fn parse_cast_permission_alternative_cost_rider(trailing: &str) -> (&str, AdditionalCostRider) {
+    let closer = || {
+        (
+            tag::<_, _, OracleError<'_>>(" rather than pay"),
+            alt((tag("ing"), tag(""))),
+            alt((tag(" its mana cost"), tag(" this spell's mana cost"))),
+        )
+    };
+    // CR 118.9: the in-sentence form, "… from your graveyard by paying {U}
+    // rather than paying its mana cost" (Glimpse the Cosmos).
     let res: nom::IResult<&str, &str, OracleError<'_>> = preceded(
         (space0, tag("by ")),
-        terminated(
-            take_until(" rather than pay"),
-            (
-                tag(" rather than pay"),
-                alt((tag("ing"), tag(""))),
-                alt((tag(" its mana cost"), tag(" this spell's mana cost"))),
-            ),
+        terminated(take_until(" rather than pay"), closer()),
+    )
+    .parse(trailing);
+    if let Ok((rest, cost_phrase)) = res {
+        return match parse_gerund_cost(cost_phrase) {
+            crate::types::ability::AbilityCost::Unimplemented { .. } => {
+                (trailing, AdditionalCostRider::Unmodeled)
+            }
+            cost => (rest, AdditionalCostRider::Parsed(cost)),
+        };
+    }
+    // CR 118.9 + CR 607.1: the linked-sentence form, ". If you cast a spell
+    // this way, (you) pay <cost> rather than paying its mana cost" (Eye of
+    // Duskmantle). The cost is imperative here, so it goes to the cost
+    // authority as printed.
+    let res: nom::IResult<&str, &str, OracleError<'_>> = preceded(
+        (
+            opt(tag(".")),
+            space0,
+            tag("if you cast a spell this way, "),
+            opt(tag("you ")),
         ),
+        terminated(take_until(" rather than pay"), closer()),
     )
     .parse(trailing);
     let Ok((rest, cost_phrase)) = res else {
         return (trailing, AdditionalCostRider::Absent);
     };
-    match parse_gerund_cost(cost_phrase) {
-        crate::types::ability::AbilityCost::Unimplemented { .. } => {
-            (trailing, AdditionalCostRider::Unmodeled)
-        }
-        cost => (rest, AdditionalCostRider::Parsed(cost)),
+    let cost = crate::parser::oracle_cost::parse_oracle_cost(cost_phrase);
+    if cost.contains_unimplemented() {
+        return (trailing, AdditionalCostRider::Unmodeled);
     }
+    (rest, AdditionalCostRider::Parsed(cost))
 }
 
 /// CR 601.2f: Parse a trailing ADDITIONAL-cost rider on a cast-from-zone
@@ -3842,11 +3904,43 @@ fn try_parse_unlimited_combined_graveyard_permission(
     let (land_branch, spell_branch) = nom_primitives::split_once_on(rest, " and cast ")
         .ok()
         .map(|(_, pair)| pair)?;
-    let (spell_branch, after_graveyard) =
-        nom_primitives::split_once_on(spell_branch, " from your graveyard")
-            .ok()
-            .map(|(_, pair)| pair)?;
-    if !after_graveyard.trim().trim_start_matches('.').is_empty() {
+    // CR 604.2 + CR 400.7: the shared zone anchor — the bare "from your
+    // graveyard", or the pool anchor with its provenance qualifier ("from
+    // among cards in your graveyard you've surveilled this turn", Eye of
+    // Duskmantle), which narrows both halves.
+    let (spell_branch, after_graveyard, pool_props) =
+        match split_graveyard_pool_anchor(spell_branch) {
+            GraveyardPoolAnchor::Refused => return None,
+            GraveyardPoolAnchor::Split {
+                filter_text,
+                trailing,
+                props,
+            } => (filter_text, trailing, props),
+            GraveyardPoolAnchor::Absent => {
+                let (spell_branch, after_graveyard) =
+                    nom_primitives::split_once_on(spell_branch, " from your graveyard")
+                        .ok()
+                        .map(|(_, pair)| pair)?;
+                (spell_branch, after_graveyard, Vec::new())
+            }
+        };
+    // CR 118.9: a linked "If you cast a spell this way, you pay … rather than
+    // paying its mana cost" rider is the alternative cost of the spells cast
+    // through the permission; lands are played, not cast, so it never reaches
+    // them (CR 305.1).
+    let (after_graveyard, extra_cost) =
+        match parse_cast_permission_alternative_cost_rider(after_graveyard) {
+            (_, AdditionalCostRider::Unmodeled) => return None,
+            (rest, AdditionalCostRider::Parsed(cost)) => (
+                rest,
+                Some(CastExtraCost {
+                    cost,
+                    mode: CastCostMode::Alternative,
+                }),
+            ),
+            (rest, AdditionalCostRider::Absent) => (rest, None),
+        };
+    if !is_punctuation_only(after_graveyard) {
         return None;
     }
     let land_filter = parse_graveyard_branch_filter(land_branch.trim())?;
@@ -3858,12 +3952,13 @@ fn try_parse_unlimited_combined_graveyard_permission(
             filters: vec![land_filter, spell_filter],
         }
     };
+    let affected = inject_filter_props(affected, pool_props);
     Some(
         StaticDefinition::new(StaticMode::GraveyardCastPermission {
             frequency: CastFrequency::Unlimited,
             play_mode: CardPlayMode::Play,
             graveyard_destination_replacement: None,
-            extra_cost: None,
+            extra_cost,
             enters_with_counter: None,
             enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             required_cast_keyword: None,

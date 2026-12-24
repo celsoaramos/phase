@@ -14277,6 +14277,7 @@ fn matches_filter_prop(
             let turn = match action {
                 ThisTurnCardAction::Milled => obj.milled_turn,
                 ThisTurnCardAction::Discarded => obj.discarded_turn,
+                ThisTurnCardAction::Surveilled => obj.surveilled_turn,
                 ThisTurnCardAction::Drawn => obj.drawn_turn,
             };
             turn == Some(state.turn_number)

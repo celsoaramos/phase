@@ -20,6 +20,10 @@
 //!   card from your graveyard by paying {U} rather than paying its mana cost"
 //!   é a permissão condicional com custo alternativo (CR 118.9 + CR 601.2a),
 //!   e a carta conjurada assim vai para o exílio (CR 614.1a).
+//! - Eye of Duskmantle: joga terrenos e conjura mágicas entre as cartas do
+//!   cemitério que foram vigiadas neste turno (CR 701.25a), e cada mágica
+//!   conjurada assim custa vida igual ao valor de mana em vez da mana
+//!   (CR 118.9 + CR 119.4).
 //!
 //! Cada teste joga a carta pelo caminho de produção (`GameScenario` +
 //! `GameRunner`), com casos de controle.
@@ -81,9 +85,21 @@ fn brokkos_setup(host: bool) -> (GameRunner, ObjectId, Option<ObjectId>) {
 
 /// Lacunas de cobertura da face montada a partir do texto Oracle.
 fn gaps_of(name: &str, types: &[&str], subtypes: &[&str], oracle: &str) -> Vec<String> {
+    gaps_of_with_keywords(name, &[], types, subtypes, oracle)
+}
+
+/// `gaps_of` com as palavras-chave do MTGJSON da carta.
+fn gaps_of_with_keywords(
+    name: &str,
+    keywords: &[&str],
+    types: &[&str],
+    subtypes: &[&str],
+    oracle: &str,
+) -> Vec<String> {
+    let keywords: Vec<String> = keywords.iter().map(|t| t.to_string()).collect();
     let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
     let subtypes: Vec<String> = subtypes.iter().map(|t| t.to_string()).collect();
-    let parsed = engine::parser::parse_oracle_text(oracle, name, &[], &types, &subtypes);
+    let parsed = engine::parser::parse_oracle_text(oracle, name, &keywords, &types, &subtypes);
     let face = engine::types::card::CardFace {
         name: name.to_string(),
         oracle_text: Some(oracle.to_string()),
@@ -500,4 +516,152 @@ fn glimpse_the_cosmos_without_a_giant_stays_in_the_graveyard() {
     assert!(cast_from_graveyard(&mut runner, glimpse).is_err());
     assert_eq!(runner.state().objects[&glimpse].zone, Zone::Graveyard);
     assert_eq!(runner.state().players[0].mana_pool.total(), 2);
+}
+
+const EYE_OF_DUSKMANTLE: &str = "Flying, lifelink\nYou may play lands and cast spells from among cards in your graveyard you've surveilled this turn. If you cast a spell this way, you pay life equal to its mana value rather than paying its mana cost.";
+
+/// Eye of Duskmantle em campo; no topo do grimório de P0 uma feitiçaria de
+/// valor de mana 3 ("Draw a card.") sobre um Swamp; na mão "Surveil 2." por
+/// {B}; no cemitério outra feitiçaria de valor 3 que não foi vigiada; {B} na
+/// reserva. Devolve (runner, surveil, vigiada, terreno, antiga).
+fn eye_setup() -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        for name in LIBRARY {
+            scenario.add_card_to_library_top(player, name);
+        }
+    }
+    scenario
+        .add_creature(P0, "Eye of Duskmantle", 3, 8)
+        .with_subtypes(vec!["Eye"])
+        .from_oracle_text_with_keywords(&["Flying", "Lifelink"], EYE_OF_DUSKMANTLE);
+    let land = scenario.add_land_to_library_top(P0, "Swamp").id();
+    let watched = {
+        let mut builder = scenario.add_spell_to_library_top(P0, "Watched Thought", false);
+        builder.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black],
+            generic: 2,
+        });
+        builder.from_oracle_text("Draw a card.");
+        builder.id()
+    };
+    let old = {
+        let mut builder = scenario.add_spell_to_graveyard(P0, "Old Thought", false);
+        builder.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black],
+            generic: 2,
+        });
+        builder.from_oracle_text("Draw a card.");
+        builder.id()
+    };
+    let surveil = {
+        let mut builder =
+            scenario.add_spell_to_hand_from_oracle(P0, "Surveil Probe", false, "Surveil 2.");
+        builder.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black],
+            generic: 0,
+        });
+        builder.id()
+    };
+    let mut runner = scenario.build();
+    add_mana(&mut runner, ManaType::Black, 1);
+    (runner, surveil, watched, land, old)
+}
+
+/// Conjura "Surveil 2." e põe as duas cartas olhadas no cemitério (CR 701.25a).
+fn surveil_both_into_graveyard(runner: &mut GameRunner, surveil: ObjectId) {
+    let card_id = runner.state().objects[&surveil].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: surveil,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Surveil Probe is cast from hand");
+    runner.resolve_top();
+    let WaitingFor::SurveilChoice { cards, .. } = runner.state().waiting_for.clone() else {
+        panic!("surveil asks: {:?}", runner.state().waiting_for);
+    };
+    assert_eq!(cards.len(), 2);
+    runner
+        .act(GameAction::SelectCards { cards: vec![] })
+        .expect("both cards go to the graveyard");
+    runner.advance_until_stack_empty();
+}
+
+#[test]
+fn eye_of_duskmantle_parses_without_gaps() {
+    let found = gaps_of_with_keywords(
+        "Eye of Duskmantle",
+        &["Flying", "Lifelink"],
+        &["Creature"],
+        &["Eye"],
+        EYE_OF_DUSKMANTLE,
+    );
+    assert!(found.is_empty(), "lacunas: {found:?}");
+}
+
+/// CR 701.25a + CR 118.9 + CR 119.4: a feitiçaria vigiada neste turno é
+/// conjurada do cemitério pagando 3 de vida (seu valor de mana) e nenhuma
+/// mana; o terreno vigiado é jogado do cemitério (CR 305.1).
+#[test]
+fn eye_of_duskmantle_casts_a_surveilled_spell_for_life_and_plays_the_land() {
+    let (mut runner, surveil, watched, land, _old) = eye_setup();
+    surveil_both_into_graveyard(&mut runner, surveil);
+    assert_eq!(runner.state().objects[&watched].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&land].zone, Zone::Graveyard);
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+    let life_before = runner.state().players[0].life;
+    let hand_before = runner.state().players[0].hand.len();
+
+    assert!(offered_cast(&runner, watched).is_some());
+    cast_from_graveyard(&mut runner, watched).expect("the graveyard cast is accepted");
+    assert_eq!(
+        runner.state().objects[&watched].zone,
+        Zone::Stack,
+        "{:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(runner.state().players[0].life, life_before - 3);
+    runner.resolve_top();
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().players[0].hand.len(), hand_before + 1);
+
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .expect("the surveilled land is played from the graveyard");
+    assert_eq!(runner.state().objects[&land].zone, Zone::Battlefield);
+    assert_eq!(
+        runner.state().players[0].life,
+        life_before - 3,
+        "playing the land costs no life"
+    );
+}
+
+/// Controle: uma carta que já estava no cemitério, sem ser vigiada, não pode
+/// ser conjurada pelo Eye.
+#[test]
+fn eye_of_duskmantle_ignores_a_card_that_was_not_surveilled() {
+    let (mut runner, surveil, _watched, _land, old) = eye_setup();
+    surveil_both_into_graveyard(&mut runner, surveil);
+    assert!(offered_cast(&runner, old).is_none());
+    assert!(cast_from_graveyard(&mut runner, old).is_err());
+    assert_eq!(runner.state().objects[&old].zone, Zone::Graveyard);
+    assert_eq!(runner.state().players[0].life, 20);
+}
+
+/// Controle: a marca vale só no turno em que a carta foi vigiada.
+#[test]
+fn eye_of_duskmantle_mark_expires_with_the_turn() {
+    let (mut runner, surveil, watched, _land, _old) = eye_setup();
+    surveil_both_into_graveyard(&mut runner, surveil);
+    assert!(offered_cast(&runner, watched).is_some());
+    runner.state_mut().turn_number += 1;
+    assert!(offered_cast(&runner, watched).is_none());
 }

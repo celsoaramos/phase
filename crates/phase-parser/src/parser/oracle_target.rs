@@ -12163,21 +12163,37 @@ pub(crate) fn parse_graveyard_pool_provenance_suffix(
     parse_zone_change_provenance(input, to, true).map(|(prop, consumed)| (vec![prop], consumed))
 }
 
-/// CR 701.17a + CR 701.9a: "that (were|was) milled|discarded this turn".
+/// CR 701.17a + CR 701.9a + CR 701.25a: "that (were|was) milled|discarded|
+/// surveilled this turn", or the possessive-perfect "you('ve| have)
+/// surveilled this turn" (Eye of Duskmantle). Only surveil takes the
+/// possessive form: a player surveils only their own library (CR 701.25a), so
+/// "you've surveilled" names the same cards as "were surveilled", while a card
+/// can be milled or discarded by another player.
 fn parse_card_action_this_turn_suffix(
     input: &str,
 ) -> OracleResult<'_, crate::types::ability::ThisTurnCardAction> {
     use crate::types::ability::ThisTurnCardAction;
-    let (rest, (_, _, action, _)) = (
-        tag::<_, _, OracleError<'_>>("that "),
-        alt((tag("were "), tag("was "))),
+    let (rest, action) = terminated(
         alt((
-            value(ThisTurnCardAction::Milled, tag("milled")),
-            value(ThisTurnCardAction::Discarded, tag("discarded")),
+            preceded(
+                (
+                    tag::<_, _, OracleError<'_>>("that "),
+                    alt((tag("were "), tag("was "))),
+                ),
+                alt((
+                    value(ThisTurnCardAction::Milled, tag("milled")),
+                    value(ThisTurnCardAction::Discarded, tag("discarded")),
+                    value(ThisTurnCardAction::Surveilled, tag("surveilled")),
+                )),
+            ),
+            value(
+                ThisTurnCardAction::Surveilled,
+                (alt((tag("you've "), tag("you have "))), tag("surveilled")),
+            ),
         )),
         tag(" this turn"),
     )
-        .parse(input)?;
+    .parse(input)?;
     Ok((rest, action))
 }
 

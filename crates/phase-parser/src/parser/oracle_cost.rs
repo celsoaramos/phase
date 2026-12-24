@@ -3334,9 +3334,28 @@ fn parse_life_equal_to_quantity(rest_lower: &str) -> Option<QuantityRef> {
 fn parse_life_equal_to_quantity_nom(
     i: &str,
 ) -> super::oracle_nom::error::OracleResult<'_, QuantityRef> {
-    let (i, _) = value((), tag("life equal to the number of colors in ")).parse(i)?;
-    let (i, ()) = nom_primitives::parse_your_commanders_color_identity(i)?;
-    Ok((i, QuantityRef::ColorsInCommandersColorIdentity))
+    let (i, _) = tag("life equal to ").parse(i)?;
+    alt((
+        map(
+            preceded(
+                tag("the number of colors in "),
+                nom_primitives::parse_your_commanders_color_identity,
+            ),
+            |()| QuantityRef::ColorsInCommandersColorIdentity,
+        ),
+        // CR 119.4 + CR 202.3: "life equal to its mana value" — the spell's own
+        // mana value, as an alternative cost paid while casting it (Eye of
+        // Duskmantle's "you pay life equal to its mana value rather than paying
+        // its mana cost").
+        value(
+            QuantityRef::SelfManaValue,
+            (
+                alt((tag("its "), tag("that spell's "), tag("the spell's "))),
+                tag("mana value"),
+            ),
+        ),
+    ))
+    .parse(i)
 }
 
 /// CR 702.24a: Parse a sequence of mana costs separated by " or ", e.g.,
