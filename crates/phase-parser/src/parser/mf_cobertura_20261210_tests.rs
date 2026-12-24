@@ -858,3 +858,74 @@ fn targeted_ability_does_not_link_to_the_entry_choice() {
         "{activated:#?}"
     );
 }
+
+/// CR 115.1 + CR 608.2c: "target player who was dealt combat damage by ~ this
+/// turn can't cast noncreature spells" (Hope of Ghirapur) announces the filtered
+/// player with a `TargetOnly` head and the prohibition binds "that player".
+#[test]
+fn relative_clause_player_target_binds_the_cast_prohibition() {
+    use crate::types::ability::{GameRestriction, RestrictionPlayerScope};
+    let parsed = parse(
+        "Flying\nSacrifice this creature: Until your next turn, target player who was dealt combat damage by this creature this turn can't cast noncreature spells.",
+        "Hope of Ghirapur",
+        &[crate::types::keywords::Keyword::Flying],
+        &["Artifact", "Creature"],
+        &["Thopter"],
+    );
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|a| a.cost.is_some())
+        .expect("the sacrifice ability");
+    let Effect::TargetOnly { target } = &*activated.effect else {
+        panic!("expected a target announcement, got {activated:#?}");
+    };
+    assert!(
+        matches!(target, TargetFilter::PlayerMatching { .. }),
+        "{target:#?}"
+    );
+    let prohibition = activated.sub_ability.as_deref().expect("the prohibition");
+    assert!(
+        matches!(
+            &*prohibition.effect,
+            Effect::AddRestriction {
+                restriction: GameRestriction::ProhibitActivity {
+                    affected_players: RestrictionPlayerScope::ParentTargetedPlayer,
+                    ..
+                }
+            }
+        ),
+        "{prohibition:#?}"
+    );
+    assert!(prohibition.duration.is_some(), "{prohibition:#?}");
+}
+
+/// Control: a bare "target player" keeps the restriction's own player target.
+#[test]
+fn bare_player_target_keeps_the_restriction_scope() {
+    use crate::types::ability::{GameRestriction, RestrictionPlayerScope};
+    let parsed = parse(
+        "Sacrifice this creature: Until your next turn, target player can't cast noncreature spells.",
+        "Probe",
+        &[],
+        &["Artifact", "Creature"],
+        &["Thopter"],
+    );
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|a| a.cost.is_some())
+        .expect("the sacrifice ability");
+    assert!(
+        matches!(
+            &*activated.effect,
+            Effect::AddRestriction {
+                restriction: GameRestriction::ProhibitActivity {
+                    affected_players: RestrictionPlayerScope::TargetedPlayer,
+                    ..
+                }
+            }
+        ),
+        "{activated:#?}"
+    );
+}

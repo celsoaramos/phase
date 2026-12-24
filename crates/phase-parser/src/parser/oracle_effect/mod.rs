@@ -27451,6 +27451,19 @@ fn is_player_filter(filter: &TargetFilter) -> bool {
         )
 }
 
+/// CR 115.1: a declared target that can only be a player — the bare player and
+/// opponent heads (`is_player_filter`), a relative-clause player predicate
+/// (`PlayerMatching`), or a conjunction of those.
+fn filter_selects_only_players(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::PlayerMatching { .. } => true,
+        TargetFilter::And { filters } => {
+            !filters.is_empty() && filters.iter().all(filter_selects_only_players)
+        }
+        other => is_player_filter(other),
+    }
+}
+
 /// CR 109.5: True when a `TargetFilter` denotes players (a controller-/player-
 /// scoped filter) rather than objects. Builds on `is_player_filter` (which covers
 /// `Player` and the controller-only `Typed` "each of your opponents" shape) and
@@ -41401,6 +41414,36 @@ fn lower_subject_predicate_ast_body(
                     RestrictionExpiry::EndOfTurn,
                     None,
                 ) {
+                    return clause;
+                }
+            }
+            // CR 115.1 + CR 608.2c: a declared player target whose relative clause
+            // restricts who may be chosen ("target player who was dealt combat
+            // damage by ~ this turn can't cast noncreature spells" — Hope of
+            // Ghirapur). The filtered target is announced by a `TargetOnly` head and
+            // the prohibition reads it as "that player", so the restriction binds the
+            // chosen player instead of any player.
+            if let Some(declared) = subject
+                .target
+                .as_ref()
+                .filter(|declared| filter_selects_only_players(declared))
+            {
+                if let Some(restriction) = parse_cant_cast_predicate(
+                    original_clause,
+                    pred_tp,
+                    RestrictionPlayerScope::ParentTargetedPlayer,
+                    RestrictionExpiry::EndOfTurn,
+                    None,
+                ) {
+                    let mut prohibition =
+                        AbilityDefinition::new(AbilityKind::Spell, restriction.effect);
+                    prohibition.duration = restriction.duration;
+                    prohibition.sub_ability = restriction.sub_ability;
+                    let mut clause = parsed_clause(Effect::TargetOnly {
+                        target: declared.clone(),
+                    });
+                    clause.multi_target = subject.multi_target.clone();
+                    clause.sub_ability = Some(Box::new(prohibition));
                     return clause;
                 }
             }

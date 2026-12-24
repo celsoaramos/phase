@@ -21664,3 +21664,84 @@ fn tyrannical_pitlord_sacrifice_follows_a_different_choice() {
         (Zone::Battlefield, Zone::Graveyard)
     );
 }
+
+// ---------------------------------------------------------------------------
+// cel43 — alvo jogador filtrado por oração relativa numa proibição de conjurar
+// ---------------------------------------------------------------------------
+
+const HOPE_OF_GHIRAPUR: &str = "Flying\nSacrifice this creature: Until your next turn, target player who was dealt combat damage by this creature this turn can't cast noncreature spells.";
+
+/// Hope of Ghirapur ataca P1 (ou não), e P0 tenta sacrificá-la mirando P1.
+/// Devolve (ativação aceita, P1 conseguiu conjurar a mágica não criatura).
+fn hope_of_ghirapur(attacks: bool) -> (bool, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let hope = scenario
+        .add_creature_from_oracle(P0, "Hope of Ghirapur", 1, 1, HOPE_OF_GHIRAPUR)
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P1, "Pensar", true, "Draw a card.")
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    let declared: Vec<_> = if attacks {
+        vec![(hope, AttackTarget::Player(P1))]
+    } else {
+        Vec::new()
+    };
+    runner.declare_attackers(&declared).expect("declara ataque");
+    for _ in 0..40 {
+        if runner.state().phase == Phase::PostCombatMain
+            && matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P0)
+        {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    assert_eq!(life(&runner, P1), if attacks { 19 } else { 20 });
+    // CR 115.1: sem jogador legal para o alvo, a ativação é recusada.
+    let activated = if attacks {
+        runner.activate(hope, 0).target_player(P1).resolve();
+        true
+    } else {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: hope,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .is_ok()
+    };
+    resolve_stack(&mut runner);
+    // P0 passa com a pilha vazia: P1 recebe a prioridade no mesmo passo.
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player } if player == P1
+    ));
+    (activated, try_cast(&mut runner, spell))
+}
+
+/// CR 115.1 + CR 608.2c: o jogador que levou dano de combate de Hope of
+/// Ghirapur é um alvo legal e fica sem conjurar mágicas não criatura.
+#[test]
+fn hope_of_ghirapur_stops_the_damaged_player_casting_noncreature_spells() {
+    assert_eq!(hope_of_ghirapur(true), (true, false));
+}
+
+/// CR 115.1: sem dano de combate dela, ninguém é alvo legal; a ativação é
+/// recusada e P1 conjura normalmente.
+#[test]
+fn hope_of_ghirapur_without_combat_damage_has_no_legal_target() {
+    assert_eq!(hope_of_ghirapur(false), (false, true));
+}
