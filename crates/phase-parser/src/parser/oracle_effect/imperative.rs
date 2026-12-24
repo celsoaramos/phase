@@ -7297,6 +7297,27 @@ fn try_parse_choose_unclaimed_battlefield_object(
 ) -> Option<ChooseImperativeAst> {
     let ((), rest) = nom_on_lower(text, lower, |input| value((), tag("choose ")).parse(input))?;
     let rest_lower = &lower[lower.len() - rest.len()..];
+    // CR 608.2c: an object class whose controller is named by a player anaphor
+    // ("a creature that player controls", "a creature they control") needs the
+    // anaphor's antecedent, which this reader does not bind — the target
+    // reader would read the phrase as your own permanents. Leave it to the
+    // readers that bind the player, or to the honest gap.
+    let names_player_anaphor = nom_primitives::scan_at_word_boundaries(rest_lower, |input| {
+        value(
+            (),
+            alt((
+                tag::<_, _, OracleError<'_>>("that player"),
+                tag("that opponent"),
+                tag("they control"),
+                tag("their "),
+            )),
+        )
+        .parse(input)
+    })
+    .is_some();
+    if names_player_anaphor {
+        return None;
+    }
     let (filter, min, max) = parse_battlefield_object_choice_core(rest, rest_lower, ctx)?;
     Some(ChooseImperativeAst::BattlefieldObject { filter, min, max })
 }
