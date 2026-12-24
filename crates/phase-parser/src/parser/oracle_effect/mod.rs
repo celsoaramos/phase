@@ -13636,6 +13636,90 @@ fn try_parse_choose_each_description_from_revealed(
     })
 }
 
+/// CR 608.2c + CR 608.2d: "choose an artifact or creature card with mana value
+/// 1 you discarded this way, then do the same for artifact or creature cards
+/// with mana values 2 and 3" (Queen Kayla bin-Kroog) — one choice among the
+/// cards discarded this way, each chosen card filling a different mana value.
+/// The "may" that heads the sentence makes every pick optional (`up_to`) and
+/// stays with the choice (the clause shell does not peel it); the choice
+/// publishes the chosen cards for the instruction that moves them.
+#[inline(never)]
+fn try_parse_choose_discarded_per_mana_value(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
+    type E<'a> = OracleError<'a>;
+
+    // The "may" is the choice's own: each pick may be left unmade (`up_to`).
+    let (rest, (may, _, _)) = (
+        opt(tag::<_, _, E>("you may ")),
+        tag("choose "),
+        nom_primitives::parse_article,
+    )
+        .parse(tp.lower)
+        .ok()?;
+    let (first, rest) = super::oracle_target::parse_type_phrase_folding(rest);
+    let (rest, _) = (
+        tag::<_, _, E>("you discarded this way, then do the same for "),
+    )
+        .parse(rest)
+        .ok()?;
+    let (base, rest) = super::oracle_target::parse_type_phrase_folding(rest);
+    let (rest, values) = preceded(
+        tag::<_, _, E>("with mana values "),
+        separated_list1(
+            alt((tag(", and "), tag(" and "), tag(", "))),
+            nom_primitives::parse_number,
+        ),
+    )
+    .parse(rest)
+    .ok()?;
+    if !rest.trim().is_empty() || matches!(first, TargetFilter::Any) || matches!(base, TargetFilter::Any)
+    {
+        return None;
+    }
+    let mut filters = vec![first];
+    filters.extend(values.into_iter().map(|value| {
+        add_filter_props(
+            base.clone(),
+            &[crate::types::ability::FilterProp::Cmc {
+                comparator: crate::types::ability::Comparator::EQ,
+                value: QuantityExpr::Fixed {
+                    value: value as i32,
+                },
+            }],
+        )
+    }));
+    Some(ParsedEffectClause {
+        history: Vec::new(),
+        damage_source_subject: None,
+        head_text: None,
+        optional_targeting: false,
+        unlowered_guard: None,
+        linked_exile_return: None,
+        effect: Effect::ChooseFromZone {
+            count: filters.len() as u32,
+            // CR 701.9a: discarded cards are in their owner's graveyard.
+            zone: Zone::Graveyard,
+            additional_zones: Vec::new(),
+            zone_owner: crate::types::ability::ZoneOwner::Controller,
+            filter: None,
+            chooser: crate::types::ability::Chooser::Controller.into(),
+            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: may.is_some(),
+            selection: crate::types::ability::CardSelectionMode::Chosen,
+            constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        },
+        duration: None,
+        sub_ability: None,
+        distribute: None,
+        multi_target: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
 /// CR 608.2c + CR 105.1 / CR 205.2a: Parse the for-each-category exile clause —
 /// "for each color, you may exile a card of that color from among the revealed
 /// cards" (Sanar), "for each card type, you may exile a card of that type from
@@ -17084,6 +17168,9 @@ fn parse_effect_clause_inner_with_damage_context(
         return clause;
     }
 
+    if let Some(clause) = try_parse_choose_discarded_per_mana_value(tp) {
+        return clause;
+    }
     if let Some(clause) = try_parse_choose_each_description_from_revealed(tp) {
         return clause;
     }

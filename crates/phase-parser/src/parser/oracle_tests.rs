@@ -8603,6 +8603,47 @@ fn choose_each_description_from_revealed_hand() {
     assert!(matches!(&*discard.effect, Effect::DiscardCard { .. }));
 }
 
+/// CR 608.2d + CR 701.9a: "You may choose an artifact or creature card with
+/// mana value 1 you discarded this way, then do the same for artifact or
+/// creature cards with mana values 2 and 3" is one up-to choice among the
+/// discarded cards, one per mana value; the "may" stays with the choice (no
+/// separate optional prompt), and "those cards" are the chosen ones.
+#[test]
+fn choose_discarded_card_per_mana_value_keeps_its_may() {
+    use crate::types::ability::{ChooseFromZoneConstraint, ZoneChoiceCandidateSource};
+    let r = parse(
+        "{4}, {T}: Discard all the cards in your hand, then draw that many cards. You may choose an artifact or creature card with mana value 1 you discarded this way, then do the same for artifact or creature cards with mana values 2 and 3. Return those cards to the battlefield. Activate only as a sorcery.",
+        "Queen Kayla bin-Kroog",
+        &[],
+        &["Creature"],
+        &["Dwarf", "Noble"],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let draw = r.abilities[0].sub_ability.as_ref().expect("the draw");
+    let choose = draw.sub_ability.as_ref().expect("the choice");
+    assert!(!choose.optional, "the choice's own up_to is the may");
+    let Effect::ChooseFromZone {
+        count: 3,
+        zone: Zone::Graveyard,
+        up_to: true,
+        candidate_source: ZoneChoiceCandidateSource::Tracked,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*choose.effect
+    else {
+        panic!("expected the per-mana-value choice, got {:?}", choose.effect);
+    };
+    assert_eq!(filters.len(), 3);
+    let returned = choose.sub_ability.as_ref().expect("the return");
+    assert!(matches!(
+        &*returned.effect,
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn blocked_wurms_beyond_first_pump_have_dynamic_quantity_no_warning() {
     for (name, pt, expected_power_factor) in

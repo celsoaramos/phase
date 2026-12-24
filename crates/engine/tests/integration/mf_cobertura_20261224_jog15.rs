@@ -953,3 +953,190 @@ fn distended_mindbender_refuses_cards_outside_the_two_descriptions() {
     assert_eq!(zone(&board.runner, board.ogre), Zone::Graveyard);
     assert_eq!(zone(&board.runner, board.titan), Zone::Hand);
 }
+
+/// Queen Kayla bin-Kroog's activated ability, verbatim Scryfall Oracle text.
+const QUEEN_KAYLA: &str = "{4}, {T}: Discard all the cards in your hand, then draw that many \
+cards. You may choose an artifact or creature card with mana value 1 you discarded this way, \
+then do the same for artifact or creature cards with mana values 2 and 3. Return those cards \
+to the battlefield. Activate only as a sorcery.";
+
+struct Kayla {
+    runner: GameRunner,
+    kayla: ObjectId,
+    /// The hand: an artifact (1), creatures (2, 2, 3, 4), an instant (1).
+    relic: ObjectId,
+    bear: ObjectId,
+    second_bear: ObjectId,
+    ape: ObjectId,
+    ogre: ObjectId,
+    bolt: ObjectId,
+}
+
+fn kayla() -> Kayla {
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        scenario.with_library_top(player, &["Library Card"; 10]);
+    }
+    for _ in 0..4 {
+        scenario.add_basic_land(P0, ManaColor::Red);
+    }
+    let kayla = scenario
+        .add_creature_from_oracle(P0, "Queen Kayla bin-Kroog", 4, 4, QUEEN_KAYLA)
+        .id();
+    let relic = scenario
+        .add_artifact_to_hand_from_oracle(P0, "Hand Relic", "")
+        .with_mana_cost(mana_value(1))
+        .id();
+    let mut creature = |name: &str, mv: u32| {
+        scenario
+            .add_creature_to_hand(P0, name, 2, 2)
+            .with_mana_cost(mana_value(mv))
+            .id()
+    };
+    let bear = creature("Hand Bear", 2);
+    let second_bear = creature("Hand Bear Two", 2);
+    let ape = creature("Hand Ape", 3);
+    let ogre = creature("Hand Ogre", 4);
+    let bolt = scenario
+        .add_spell_to_hand(P0, "Hand Bolt", true)
+        .with_mana_cost(mana_value(1))
+        .id();
+    Kayla {
+        runner: scenario.build(),
+        kayla,
+        relic,
+        bear,
+        second_bear,
+        ape,
+        ogre,
+        bolt,
+    }
+}
+
+/// Activates Queen Kayla and passes until the discarded-card choice is offered.
+fn activate_kayla(board: &mut Kayla) -> Vec<ObjectId> {
+    act(
+        &mut board.runner,
+        GameAction::ActivateAbility {
+            source_id: board.kayla,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..12 {
+        match board.runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice {
+                player,
+                cards,
+                count,
+                up_to,
+                ..
+            } => {
+                assert_eq!(player, P0);
+                assert!(up_to, "each pick is a may");
+                assert_eq!(count, 3, "mana values 1, 2 and 3");
+                return cards;
+            }
+            WaitingFor::OptionalEffectChoice { .. } => act(
+                &mut board.runner,
+                GameAction::DecideOptionalEffect { accept: true },
+            ),
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut board.runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("no discarded-card choice: {:?}", board.runner.state().waiting_for);
+}
+
+#[test]
+fn queen_kayla_returns_one_discarded_card_of_each_mana_value() {
+    let mut board = kayla();
+    let offered = activate_kayla(&mut board);
+    for id in [board.relic, board.bear, board.ape] {
+        assert!(offered.contains(&id), "{id:?} was discarded this way");
+    }
+    assert_eq!(board.runner.state().players[0].hand.len(), 6, "drew six");
+    act(
+        &mut board.runner,
+        GameAction::SelectCards {
+            cards: vec![board.relic, board.bear, board.ape],
+        },
+    );
+    board.runner.advance_until_stack_empty();
+    for id in [board.relic, board.bear, board.ape] {
+        assert_eq!(zone(&board.runner, id), Zone::Battlefield);
+    }
+    for id in [board.second_bear, board.ogre, board.bolt] {
+        assert_eq!(zone(&board.runner, id), Zone::Graveyard);
+    }
+}
+
+/// Control: two cards of one mana value, a mana value 4 creature and an
+/// instant are each refused; choosing none returns nothing.
+#[test]
+fn queen_kayla_refuses_cards_outside_one_per_mana_value() {
+    let mut board = kayla();
+    activate_kayla(&mut board);
+    for bad in [
+        vec![board.bear, board.second_bear],
+        vec![board.ogre],
+        vec![board.bolt],
+    ] {
+        let result = board
+            .runner
+            .act(GameAction::SelectCards { cards: bad.clone() });
+        assert!(result.is_err(), "{bad:?} must be refused");
+        assert!(matches!(
+            board.runner.state().waiting_for,
+            WaitingFor::ChooseFromZoneChoice { .. }
+        ));
+    }
+    act(&mut board.runner, GameAction::SelectCards { cards: vec![] });
+    board.runner.advance_until_stack_empty();
+    for id in [board.relic, board.bear, board.second_bear, board.ape, board.ogre, board.bolt] {
+        assert_eq!(zone(&board.runner, id), Zone::Graveyard, "nothing returns");
+    }
+}
+
+/// Control: declining the "may" (where the engine asks it) returns nothing.
+#[test]
+fn queen_kayla_declining_returns_nothing() {
+    let mut board = kayla();
+    act(
+        &mut board.runner,
+        GameAction::ActivateAbility {
+            source_id: board.kayla,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut asked = false;
+    for _ in 0..12 {
+        match board.runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                asked = true;
+                act(
+                    &mut board.runner,
+                    GameAction::DecideOptionalEffect { accept: false },
+                )
+            }
+            WaitingFor::ChooseFromZoneChoice { .. } => {
+                asked = true;
+                act(&mut board.runner, GameAction::SelectCards { cards: vec![] })
+            }
+            WaitingFor::Priority { .. } if board.runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut board.runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert!(asked, "the player is asked");
+    for id in [board.relic, board.bear, board.second_bear, board.ape, board.ogre, board.bolt] {
+        assert_eq!(zone(&board.runner, id), Zone::Graveyard, "nothing returns");
+    }
+}
