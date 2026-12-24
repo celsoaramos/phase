@@ -3073,18 +3073,21 @@ fn cant_block_sources(
 /// source id (re-resolves the controller for `FilterContext`). The bare and
 /// filtered forms are the same CR 509.1c blocking requirement parameterized on
 /// the blocker-set axis; `MustBeBlockedByAll` is a distinct requirement handled
-/// by its own loop.
+/// by its own loop. The fourth element is the requirement's blocker minimum
+/// ("must be blocked by two or more creatures if able" → 2).
 fn must_be_blocked_requirements_for_attacker<'a>(
     state: &'a GameState,
     attacker_id: ObjectId,
     precomputed: &'a [(ObjectId, StaticDefinition)],
-) -> impl Iterator<Item = (Option<&'a TargetFilter>, ObjectId, Option<PlayerId>)> + 'a {
+) -> impl Iterator<Item = (Option<&'a TargetFilter>, ObjectId, Option<PlayerId>, u32)> + 'a {
     // CR 611.2c + CR 109.5: the third element is the installing-player anchor
     // snapshotted at graft time (`StaticDefinition::source_controller`). `None`
     // = resolve the controller from the carrier (permanent-static lures).
     must_be_blocked_statics_for_attacker_from_precomputed(state, attacker_id, precomputed)
         .filter_map(|(def, src_id)| match &def.mode {
-            StaticMode::MustBeBlocked { by } => Some((by.as_ref(), src_id, def.source_controller)),
+            StaticMode::MustBeBlocked { by, min_blockers } => {
+                Some((by.as_ref(), src_id, def.source_controller, *min_blockers))
+            }
             _ => None, // MustBeBlockedByAll handled by its own loop
         })
 }
@@ -3432,6 +3435,9 @@ enum BlockDeclarationRequirement {
         by: Option<TargetFilter>,
         source: ObjectId,
         anchor: Option<PlayerId>,
+        /// CR 509.1c: the requirement is obeyed only once this many distinct
+        /// matching blockers block the attacker.
+        min_blockers: u32,
     },
     Every {
         blocker: ObjectId,
@@ -3505,26 +3511,20 @@ fn must_be_blocked_requirements(
             .filter(|info| info.defending_player == player)
         {
             let attacker = info.object_id;
-            for (by, source, anchor) in
+            for (by, source, anchor, min_blockers) in
                 must_be_blocked_requirements_for_attacker(state, attacker, &must_be_blocked)
             {
-                if pairs.iter().any(|(blocker, aid)| {
-                    *aid == attacker
-                        && by.is_none_or(|filter| {
-                            matches_target_filter(
-                                state,
-                                *blocker,
-                                filter,
-                                &blocker_filter_context(state, source, anchor),
-                            )
-                        })
-                }) {
-                    requirements.push(BlockDeclarationRequirement::Attacker {
-                        attacker,
-                        by: by.cloned(),
-                        source,
-                        anchor,
-                    });
+                let requirement = BlockDeclarationRequirement::Attacker {
+                    attacker,
+                    by: by.cloned(),
+                    source,
+                    anchor,
+                    min_blockers,
+                };
+                // CR 509.1c: a requirement no legal declaration can obey (too
+                // few matching blockers) places no demand on the declaration.
+                if requirement_is_satisfied(state, &requirement, pairs) {
+                    requirements.push(requirement);
                 }
             }
             for (filter, source, anchor) in
@@ -3564,9 +3564,9 @@ pub fn must_be_blocked_targets_for_player(
     let requirements = must_be_blocked_requirements(state, player, &pairs);
     let mut result: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
     for &(blocker, attacker) in &pairs {
-        let obeys = requirements.iter().any(|requirement| {
-            requirement_is_satisfied(state, requirement, &[(blocker, attacker)])
-        });
+        let obeys = requirements
+            .iter()
+            .any(|requirement| requirement_counts_pair(state, requirement, (blocker, attacker)));
         if obeys {
             result.entry(blocker).or_default().push(attacker);
         }
@@ -3679,7 +3679,7 @@ impl BlockDeclarationConstraints {
                 remaining[requirement_index] |= choices[choice_index]
                     .iter()
                     .flatten()
-                    .any(|pair| requirement_is_satisfied(state, requirement, &[*pair]));
+                    .any(|pair| requirement_counts_pair(state, requirement, *pair));
             }
             future_requirement_satisfaction[choice_index] = remaining;
         }
@@ -3945,20 +3945,62 @@ fn requirement_is_satisfied(
         }
         BlockDeclarationRequirement::Attacker {
             attacker,
+            min_blockers,
+            ..
+        } => {
+            let mut blockers: Vec<ObjectId> = assignments
+                .iter()
+                .filter(|(blocker, aid)| {
+                    *aid == *attacker
+                        && requirement_counts_pair(state, requirement, (*blocker, *aid))
+                })
+                .map(|(blocker, _)| *blocker)
+                .collect();
+            blockers.sort_unstable();
+            blockers.dedup();
+            blockers.len() >= *min_blockers as usize
+        }
+    }
+}
+
+/// CR 509.1c: whether one blocker/attacker pair counts toward obeying
+/// `requirement`. For a single-pair requirement this is the same as obeying it;
+/// for a blocker-minimum requirement ("blocked by two or more creatures") a
+/// pair can count without obeying it alone, so the solver's optimistic bound
+/// and the display hints read this rather than `requirement_is_satisfied`.
+fn requirement_counts_pair(
+    state: &GameState,
+    requirement: &BlockDeclarationRequirement,
+    pair: (ObjectId, ObjectId),
+) -> bool {
+    let (blocker, attacker_id) = pair;
+    match requirement {
+        BlockDeclarationRequirement::Generic { blocker: b } => *b == blocker,
+        BlockDeclarationRequirement::Exact {
+            blocker: b,
+            attacker,
+        }
+        | BlockDeclarationRequirement::Every {
+            blocker: b,
+            attacker,
+        } => *b == blocker && *attacker == attacker_id,
+        BlockDeclarationRequirement::Attacker {
+            attacker,
             by,
             source,
             anchor,
-        } => assignments.iter().any(|(blocker, aid)| {
-            *aid == *attacker
+            ..
+        } => {
+            *attacker == attacker_id
                 && by.as_ref().is_none_or(|filter| {
                     matches_target_filter(
                         state,
-                        *blocker,
+                        blocker,
                         filter,
                         &blocker_filter_context(state, *source, *anchor),
                     )
                 })
-        }),
+        }
     }
 }
 
@@ -21656,11 +21698,13 @@ mod tests {
         aura_obj.card_types.core_types.push(CoreType::Enchantment);
         aura_obj.attached_to = Some(attacker.into());
         aura_obj.static_definitions.push(
-            StaticDefinition::new(StaticMode::MustBeBlocked { by: None }).affected(
-                TargetFilter::Typed(
-                    TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]),
-                ),
-            ),
+            StaticDefinition::new(StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            })
+            .affected(TargetFilter::Typed(
+                TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]),
+            )),
         );
 
         state.combat = Some(CombatState {
@@ -22503,6 +22547,7 @@ mod tests {
             .static_definitions
             .push(StaticDefinition::new(StaticMode::MustBeBlocked {
                 by: None,
+                min_blockers: 1,
             }));
     }
 
@@ -22741,6 +22786,7 @@ mod tests {
             .static_definitions
             .push(StaticDefinition::new(StaticMode::MustBeBlocked {
                 by: Some(dalek),
+                min_blockers: 1,
             }));
     }
 
@@ -23757,11 +23803,17 @@ mod tests {
         let attacker = create_creature(&mut state, PlayerId(0), "Lure Beast", 3, 3);
         let blocker = create_creature(&mut state, PlayerId(1), "Bear", 2, 2);
 
-        let static_def = StaticDefinition::new(StaticMode::MustBeBlocked { by: None })
-            .affected(TargetFilter::SpecificObject { id: attacker })
-            .modifications(vec![ContinuousModification::AddStaticMode {
-                mode: StaticMode::MustBeBlocked { by: None },
-            }]);
+        let static_def = StaticDefinition::new(StaticMode::MustBeBlocked {
+            by: None,
+            min_blockers: 1,
+        })
+        .affected(TargetFilter::SpecificObject { id: attacker })
+        .modifications(vec![ContinuousModification::AddStaticMode {
+            mode: StaticMode::MustBeBlocked {
+                by: None,
+                min_blockers: 1,
+            },
+        }]);
         let ability = ResolvedAbility::new(
             Effect::GenericEffect {
                 static_abilities: vec![static_def],

@@ -25,8 +25,10 @@ use crate::parser::oracle_nom::primitives::{
 };
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_while1};
-use nom::combinator::{all_consuming, map, opt, recognize, success, value, verify};
+use nom::character::complete::satisfy;
+use nom::combinator::{all_consuming, map, not, opt, recognize, success, value, verify};
 use nom::multi::separated_list1;
+use nom::sequence::terminated;
 use nom::Parser;
 
 use crate::types::ability::{
@@ -813,17 +815,101 @@ fn parse_choice_name<'a>(
 /// aggregate body resolves once and `resolve_ref` sums the full tally. Returns
 /// `None` (strict failure) when the effect exposes no bindable count slot.
 fn bind_vote_count_aggregate(parsed: &mut AbilityDefinition, idx: usize) -> Option<()> {
-    let per_unit = match parsed.effect.count_expr() {
-        Some(QuantityExpr::Fixed { value }) if *value >= 0 => *value as u32,
-        _ => 1,
+    let tally = |per_unit: u32| {
+        QuantityExpr::Ref {
+            qty: QuantityRef::VoteCount {
+                choice_index: idx as u32,
+            },
+        }
+        .scaled_by(per_unit)
     };
-    *parsed.effect.count_expr_mut()? = QuantityExpr::Ref {
-        qty: QuantityRef::VoteCount {
-            choice_index: idx as u32,
-        },
+    let per_unit = match parsed.effect.count_expr() {
+        Some(QuantityExpr::Fixed { value }) if *value >= 0 => Some(*value as u32),
+        Some(_) => Some(1),
+        None => None,
+    };
+    if let Some(per_unit) = per_unit {
+        *parsed.effect.count_expr_mut()? = tally(per_unit);
+        return Some(());
     }
-    .scaled_by(per_unit);
+    bind_vote_count_pick(parsed, tally(1))
+}
+
+/// CR 608.2c + CR 608.2d: a resolution-time move of "a <card>" repeated "for each
+/// <choice> vote" moves that many cards, chosen together ("You may put a permanent
+/// card from your hand onto the battlefield for each free vote" — Selvala's
+/// Stampede). A "you may" pick is up to the tally, exactly like the printed "you
+/// may put up to N <cards>"; a mandatory one picks the whole tally. Any other
+/// effect without a count slot stays a strict failure.
+fn bind_vote_count_pick(parsed: &mut AbilityDefinition, tally: QuantityExpr) -> Option<()> {
+    let optional = parsed.optional;
+    let Effect::ChangeZone { up_to, .. } = parsed.effect.as_mut() else {
+        return None;
+    };
+    if parsed.multi_target.is_some()
+        || parsed.target_choice_timing != crate::types::ability::TargetChoiceTiming::Resolution
+    {
+        return None;
+    }
+    *up_to = optional;
+    let min = if optional {
+        QuantityExpr::Fixed { value: 0 }
+    } else {
+        tally.clone()
+    };
+    parsed.multi_target = Some(crate::types::ability::MultiTargetSpec {
+        min,
+        max: Some(tally),
+    });
     Some(())
+}
+
+/// CR 608.2c: sentences after a "<effect> for each <choice> vote" clause that
+/// name no vote choice and refer back to that effect's cards ("Reveal cards …
+/// until you reveal a creature card for each wild vote. Put those creature cards
+/// onto the battlefield, then shuffle the rest into your library." — Selvala's
+/// Stampede) continue that clause's instruction, so they are parsed with it as
+/// one chain. Returns the joined body and the text after the last continuation.
+fn absorb_vote_clause_continuations<'a>(
+    head: &str,
+    mut rest: &'a str,
+    choices: &[String],
+) -> (String, &'a str) {
+    let mut body = head.to_string();
+    loop {
+        let (sentence, after) = read_sentence(rest);
+        if sentence.is_empty() || !is_vote_clause_continuation(sentence, choices) {
+            return (body, rest);
+        }
+        body.push_str(". ");
+        body.push_str(sentence);
+        rest = after;
+    }
+}
+
+/// A sentence that names none of the vote's choices and carries a back-reference
+/// to an earlier instruction's objects ("those …", "them", "the rest", "the
+/// exiled …").
+fn is_vote_clause_continuation(sentence: &str, choices: &[String]) -> bool {
+    let names_choice =
+        scan_at_word_boundaries(sentence, |i| parse_choice_name(i, choices)).is_some();
+    let refers_back = scan_at_word_boundaries(sentence, |i| {
+        value(
+            (),
+            alt((
+                tag_no_case::<_, _, OracleError<'_>>("those "),
+                terminated(
+                    tag_no_case("them"),
+                    not(satisfy(|c: char| c.is_alphanumeric())),
+                ),
+                tag_no_case("the rest"),
+                tag_no_case("the exiled "),
+            )),
+        )
+        .parse(i)
+    })
+    .is_some();
+    !names_choice && refers_back
 }
 
 /// CR 701.38a: Match a "with the most votes[ or tied for most votes]" outcome
@@ -1499,20 +1585,34 @@ fn parse_vote_for_each_suffix_clause<'a>(
     //    vote" tally at a word boundary; it must be the sentence suffix.
     let (sentence, rest) = read_sentence(after_setup);
     let (head, idx, tail) = scan_preceded(sentence, |i| parse_for_each_vote_suffix(i, choices))?;
-    if !tail.trim().is_empty() {
-        return None;
-    }
     let head = head.trim_end();
     if head.is_empty() {
         return None;
     }
+    // CR 608.2c: a ", then <instruction>" after the tally in the same sentence
+    // continues the tallied instruction ("You mill a card for each past vote,
+    // then ~ deals damage to each opponent equal to the total mana value of
+    // cards milled this way." — Fateful Tempest). One naming a choice is a
+    // second tally this clause does not model.
+    let same_sentence = match tail.trim() {
+        "" => String::new(),
+        tail => {
+            let (then, _) = tag::<_, _, OracleError<'_>>(", then ").parse(tail).ok()?;
+            if scan_at_word_boundaries(then, |i| parse_choice_name(i, choices)).is_some() {
+                return None;
+            }
+            format!(", then {then}")
+        }
+    };
+    let (body, rest) =
+        absorb_vote_clause_continuations(&format!("{head}{same_sentence}"), rest, choices);
 
     // 3. Parse the effect head and bind the scaled vote count into its magnitude.
     //    CR 608.2c: an effect exposing no bindable count slot is a strict-failure
     //    (fall through via `?`) rather than a silent mis-parse — mirrors the
     //    prefix aggregate clause.
     let mut parsed =
-        parse_effect_chain_with_context_and_provenance(head, kind, &mut ParseContext::default());
+        parse_effect_chain_with_context_and_provenance(&body, kind, &mut ParseContext::default());
     bind_vote_count_aggregate(&mut parsed.value, idx)?;
 
     // 4. When a random "choose <player>" setup was hoisted to wrap the Vote, the

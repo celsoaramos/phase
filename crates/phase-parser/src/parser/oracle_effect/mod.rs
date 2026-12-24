@@ -251,6 +251,29 @@ fn parse_turn_order_anchor(input: &str) -> OracleResult<'_, TurnOrderAnchor> {
     .parse(input)
 }
 
+/// CR 101.4: a turn-order anchor printed after the population subject ("each
+/// player starting with you may pay any amount of mana" — Mana-Charged Dragon)
+/// reads as the anchor-first "Starting with you, each player may pay …". Returns
+/// the clause without the anchor and the anchor itself.
+#[inline(never)]
+fn split_post_subject_turn_order_anchor(text: &str) -> Option<(String, TurnOrderAnchor)> {
+    let lower = text.to_lowercase();
+    let ((subject_len, anchor), rest) = nom_on_lower(text, &lower, |i| {
+        pair(
+            map(
+                recognize(alt((
+                    tag::<_, _, OracleError<'_>>("each player"),
+                    tag("each opponent"),
+                ))),
+                str::len,
+            ),
+            delimited(tag(" "), parse_turn_order_anchor, tag(" ")),
+        )
+        .parse(i)
+    })?;
+    Some((format!("{} {rest}", &text[..subject_len]), anchor))
+}
+
 /// CR 608.2c + CR 400.7: what, if anything, a delayed trigger's payload
 /// introduces — the referent a following continuation's anaphor can bind to.
 ///
@@ -7664,7 +7687,25 @@ fn try_parse_state_gated_entry_counter_rider(
             ..
         }
     );
-    if !prior_moves_to_battlefield || !is_pre_entry_state_condition(condition) {
+    if !prior_moves_to_battlefield {
+        return None;
+    }
+    state_gated_entry_counter_rider_effect(lower, condition).map(parsed_clause)
+}
+
+/// CR 614.1c + CR 614.12 + CR 608.2c: the rider body shared by the same-line
+/// form above and the separate-paragraph form ("Spell mastery — If …, that
+/// creature enters with two additional +1/+1 counters on it", folded into the
+/// preceding battlefield mover by the document's cross-item entry-counter
+/// relation). Returns the `AddPendingETBCounters` effect the mover reads, or
+/// `None` when the gate is not decidable before the move or the clause is not
+/// a complete moved-object entry-counter sentence.
+#[inline(never)]
+pub(crate) fn state_gated_entry_counter_rider_effect(
+    lower: &str,
+    condition: &AbilityCondition,
+) -> Option<Effect> {
+    if !is_pre_entry_state_condition(condition) {
         return None;
     }
     let (counter_type, count) = super::oracle_nom::bridge::nom_parse_lower(lower.trim(), |i| {
@@ -7674,10 +7715,10 @@ fn try_parse_state_gated_entry_counter_rider(
         ))
         .parse(i)
     })?;
-    Some(parsed_clause(Effect::AddPendingETBCounters {
+    Some(Effect::AddPendingETBCounters {
         counter_type,
         count,
-    }))
+    })
 }
 
 /// CR 601.2h + CR 608.2c: a gate whose answer does not depend on the object
@@ -33107,6 +33148,7 @@ fn try_split_damage_compound_with_damage_context(
                 typed.controller = Some(ControllerRef::ParentTargetController);
             }
         }
+        fold_shared_amount_sweep_clause(&mut clause);
         return Some(clause);
     }
 
@@ -33289,6 +33331,89 @@ fn try_split_damage_compound_with_damage_context(
         unless_pay: None,
         entry_onset: ContinuousEffectOnset::WhenFollowed,
     })
+}
+
+/// CR 120.3 + CR 608.2c: "deals N damage to target player [or planeswalker] and
+/// each <objects> that player [or that planeswalker's controller] controls"
+/// (Chandra, Bold Pyromancer; Bonfire of the Damned; Flame Wave) is ONE
+/// instruction dealing damage to both audiences at once. The general compound
+/// split reads it as a `DealDamage` to the target followed by a `DamageAll` over
+/// the objects — two damage events. Fold the pair into a head that only
+/// announces the target (CR 115.1) and one `DamageAll` whose object population
+/// also holds the target when it is an object (a planeswalker) and whose player
+/// audience is the announced player target.
+///
+/// Declines unless the head is an excess-free `DealDamage` whose target admits a
+/// player, and the sweep is a `DamageAll` with the same amount and source and no
+/// player audience of its own.
+#[inline(never)]
+fn fold_target_player_sweep_damage(primary: &Effect, sweep: &Effect) -> Option<(Effect, Effect)> {
+    let Effect::DealDamage {
+        amount,
+        target,
+        damage_source,
+        excess: None,
+    } = primary
+    else {
+        return None;
+    };
+    let legs: &[TargetFilter] = match target {
+        TargetFilter::Or { filters } => filters,
+        single => std::slice::from_ref(single),
+    };
+    if !legs.iter().any(TargetFilter::denotes_player_target) {
+        return None;
+    }
+    let Effect::DamageAll {
+        amount: sweep_amount,
+        target: objects,
+        player_filter: None,
+        damage_source: sweep_source,
+    } = sweep
+    else {
+        return None;
+    };
+    if sweep_amount != amount || sweep_source != damage_source {
+        return None;
+    }
+    let objects = if legs.iter().all(TargetFilter::denotes_player_target) {
+        objects.clone()
+    } else {
+        TargetFilter::Or {
+            filters: vec![TargetFilter::ParentTarget, objects.clone()],
+        }
+    };
+    Some((
+        Effect::TargetOnly {
+            target: target.clone(),
+        },
+        Effect::DamageAll {
+            amount: amount.clone(),
+            target: objects,
+            player_filter: Some(PlayerFilter::TargetPlayer),
+            damage_source: *damage_source,
+        },
+    ))
+}
+
+/// CR 120.3 + CR 608.2c: apply [`fold_target_player_sweep_damage`] to a
+/// shared-amount sweep clause — a head with one sub-ability and no announced
+/// target count of its own.
+#[inline(never)]
+fn fold_shared_amount_sweep_clause(clause: &mut ParsedEffectClause) {
+    if clause.multi_target.is_some() || clause.distribute.is_some() {
+        return;
+    }
+    let Some(sub) = clause.sub_ability.as_deref_mut() else {
+        return;
+    };
+    if sub.sub_ability.is_some() || sub.multi_target.is_some() {
+        return;
+    }
+    if let Some((head, sweep)) = fold_target_player_sweep_damage(&clause.effect, &sub.effect) {
+        clause.effect = head;
+        *sub.effect = sweep;
+    }
 }
 
 /// CR 608.2c + CR 120.1: recognize the grammar-bounded verb-gapping tail of a
@@ -58083,7 +58208,54 @@ fn apply_ability_root_transforms(def: &mut AbilityDefinition, transforms: &[Abil
             AbilityRootTransform::SetIllegalTargetsDisposition(disposition) => {
                 def.illegal_targets_disposition = *disposition;
             }
+            AbilityRootTransform::BindRemovedCountersToAnnouncedX => {
+                bind_removed_counters_to_announced_x(def);
+            }
         }
+    }
+}
+
+/// CR 601.2b + CR 601.2c + CR 122.1: the cost of this activated ability
+/// removes an announced number (X) of counters, so "the number of counters
+/// removed this way" in a target restriction is that X. The count of the
+/// payment itself only exists once costs are paid (CR 601.2h), after targets
+/// were chosen, so the restriction must read the announced value (Simic
+/// Manipulator: "Gain control of target creature with power less than or
+/// equal to the number of +1/+1 counters removed this way").
+fn bind_removed_counters_to_announced_x(def: &mut AbilityDefinition) {
+    fn rebind_filter(filter: &mut TargetFilter) {
+        match filter {
+            TargetFilter::Typed(typed) => {
+                for prop in &mut typed.properties {
+                    if let FilterProp::PtComparison { value, .. } | FilterProp::Cmc { value, .. } =
+                        prop
+                    {
+                        each_quantity_ref_mut(value, &mut |qty| {
+                            if matches!(
+                                qty,
+                                QuantityRef::PreviousEffectAmount {
+                                    channel: crate::types::ability::DamageChannel::Total,
+                                    aggregate: AggregateFunction::Sum,
+                                }
+                            ) {
+                                *qty = QuantityRef::Variable {
+                                    name: "X".to_string(),
+                                };
+                            }
+                        });
+                    }
+                }
+            }
+            TargetFilter::Not { filter } => rebind_filter(filter),
+            TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+                filters.iter_mut().for_each(rebind_filter);
+            }
+            _ => {}
+        }
+    }
+    each_target_filter_mut(&mut def.effect, &mut rebind_filter);
+    if let Some(sub) = def.sub_ability.as_deref_mut() {
+        bind_removed_counters_to_announced_x(sub);
     }
 }
 
@@ -61669,6 +61841,7 @@ fn parse_effect_chain_ir_body(
 
         // CR 101.1 + CR 101.4: the printed anchor overrides APNAP. The
         // chunker may split the comma or leave the anchor attached to its body.
+        let reordered_anchor_text: String;
         let (normalized_text, starting_with) = {
             let temp_lower = normalized_text.to_lowercase();
             if let Ok(anchor) = nom::combinator::all_consuming(parse_turn_order_anchor)
@@ -61682,7 +61855,13 @@ fn parse_effect_chain_ir_body(
                 nom::sequence::terminated(parse_turn_order_anchor, tag(", ")).parse(i)
             }) {
                 Some((anchor, rest)) => (rest, Some(anchor)),
-                None => (normalized_text, pending_starting_with.take()),
+                None => match split_post_subject_turn_order_anchor(normalized_text) {
+                    Some((text, anchor)) => {
+                        reordered_anchor_text = text;
+                        (reordered_anchor_text.as_str(), Some(anchor))
+                    }
+                    None => (normalized_text, pending_starting_with.take()),
+                },
             }
         };
 

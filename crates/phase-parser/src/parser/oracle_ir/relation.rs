@@ -90,6 +90,16 @@ pub(crate) enum DocumentRelationIr {
         producer: OracleItemId,
         consumer: OracleItemId,
     },
+    /// CR 614.1c + CR 614.12 + CR 608.2c: A separate conditional paragraph
+    /// whose singular anaphor ("that creature enters with two additional
+    /// +1/+1 counters on it", Necromantic Summons' spell mastery line) modifies
+    /// how the object moved by the preceding paragraph's battlefield mover
+    /// enters. Applying the relation folds the rider in as the mover's gated
+    /// entry-counter sub-ability, the same shape the same-line form lowers to.
+    CrossItemEntryCounterRider {
+        mover: OracleItemId,
+        rider: OracleItemId,
+    },
     /// CR 607.2d: A "choose a [value]" producer linked to an ability that reads
     /// "the chosen [value]" back. One parameterized relation; `LinkedChoiceKind`
     /// distinguishes the value kind and the consumer surface that reads it.

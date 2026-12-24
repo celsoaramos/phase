@@ -10626,9 +10626,11 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         // The `Duration_NextTurn` fixture is Teferi's Reproach, not the former Perch
         // Protection fixture: Perch's ", and until your next turn, …" now opens its own
         // clause and carries the duration (CR 611.2a), so it no longer fires this detector.
-        // The `Duration_UntilEndOfTurn` fixture is Savage Punch, not the former Dragon Egg
-        // fixture: Dragon Egg's token grant now carries its duration in the AST (CR 602.1a
-        // + CR 611.2a), so it no longer fires this detector and cannot reach it. The set
+        // The `Duration_UntilEndOfTurn` fixture is Titania's Song, not the former Dragon Egg
+        // or Savage Punch fixtures: Dragon Egg's token grant now carries its duration in
+        // the AST (CR 602.1a + CR 611.2a), and Savage Punch's "before it fights" bonus is
+        // read as its own instruction ahead of the fight, window included (CR 608.2c +
+        // CR 701.14a), so neither fires this detector any longer. The set
         // below stays at nine — a detector that stops firing here needs a different corpus
         // card, never a shrunken set (the `DamageSubjectConjunction` removal above is
         // the branch's guard stance, not a stop-firing: see its note).
@@ -10642,7 +10644,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             ("Dementia Sliver", "All Slivers have \"{T}: Choose a card name. Target opponent reveals a card at random from their hand. If that card has the chosen name, that player discards it. Activate only during your turn.\"", &["Creature"]),
             ("Teferi's Reproach", "Choose target opponent. Until that player's next turn, they gain protection from everything and their life total can't change. All nonland permanents they control phase out. (While they're phased out, they're treated as though they don't exist. They phase in before that player untaps during their next untap step.)\nExile Teferi's Reproach.", &["Instant"]),
             ("Jandor's Ring", "{2}, {T}, Discard the last card you drew this turn: Draw a card.", &["Artifact"]),
-            ("Savage Punch", "Target creature you control fights target creature you don't control.\nFerocious — The creature you control gets +2/+2 until end of turn before it fights if you control a creature with power 4 or greater.", &["Sorcery"]),
+            ("Titania's Song", "Each noncreature artifact loses all abilities and becomes an artifact creature with power and toughness each equal to its mana value. If this enchantment leaves the battlefield, this effect continues until end of turn.", &["Enchantment"]),
             ("The Legend of Yangchen", "(As this Saga enters and after your draw step, add a lore counter.)\nI — Starting with you, each player chooses up to one permanent with mana value 3 or greater from among permanents your opponents control. Exile those permanents.\nII — You may have target opponent draw three cards. If you do, draw three cards.\nIII — Exile this Saga, then return it to the battlefield transformed under your control.", &["Enchantment"]),
             ("Ballot Broker", "While voting, you may vote an additional time. (The votes can be for different choices or for the same choice.)", &["Creature"]),
             ("Unbound Pairing Test", "{U}: Return each creature blocking or blocked by it to its owner's hand.", &["Creature"]),
@@ -12347,9 +12349,13 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             bare.parse_warnings
         );
         assert!(
-            bare.statics
-                .iter()
-                .any(|s| matches!(s.mode, StaticMode::MustBeBlocked { by: None })),
+            bare.statics.iter().any(|s| matches!(
+                s.mode,
+                StaticMode::MustBeBlocked {
+                    by: None,
+                    min_blockers: 1
+                }
+            )),
             "expected bare MustBeBlocked static, got {:?}",
             bare.statics
         );
@@ -12368,7 +12374,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             typed
                 .statics
                 .iter()
-                .any(|s| matches!(s.mode, StaticMode::MustBeBlocked { by: Some(_) })),
+                .any(|s| matches!(s.mode, StaticMode::MustBeBlocked { by: Some(_), .. })),
             "expected typed MustBeBlocked static, got {:?}",
             typed.statics
         );
@@ -12991,10 +12997,31 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             "Savage Punch",
             &["Sorcery"],
         );
+        // CR 608.2c + CR 701.14a: "… before it fights" — the bonus is the first
+        // instruction, window included, and the fight follows it.
         assert!(
-            has_swallowed_detector(&savage_punch, "Duration_UntilEndOfTurn"),
+            !has_swallowed_detector(&savage_punch, "Duration_UntilEndOfTurn"),
             "{:#?}",
             savage_punch.parse_warnings
+        );
+        assert_eq!(savage_punch.abilities.len(), 1, "{savage_punch:#?}");
+        let bonus = &savage_punch.abilities[0];
+        assert!(
+            matches!(&*bonus.effect, Effect::Pump { .. }),
+            "{bonus:#?}"
+        );
+        assert_eq!(
+            bonus.duration,
+            Some(crate::types::ability::Duration::UntilEndOfTurn),
+            "{bonus:#?}"
+        );
+        assert!(bonus.condition.is_some(), "{bonus:#?}");
+        assert!(
+            bonus
+                .sub_ability
+                .as_deref()
+                .is_some_and(|fight| matches!(&*fight.effect, Effect::Fight { .. })),
+            "{bonus:#?}"
         );
     }
 

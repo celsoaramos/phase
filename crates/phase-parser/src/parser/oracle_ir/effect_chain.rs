@@ -531,6 +531,12 @@ pub(crate) enum AbilityRootTransform {
     /// CR 101.1 + CR 608.2b: the printed target-legality override of the whole
     /// ability ("If both targets are still legal as this ability resolves").
     SetIllegalTargetsDisposition(crate::types::ability::IllegalTargetsDisposition),
+    /// CR 601.2b + CR 601.2c + CR 122.1: an activated ability whose cost
+    /// removes an announced number of counters ("Remove one or more +1/+1
+    /// counters") fixes that number before targets are chosen, so a target
+    /// restriction on "the number of counters removed this way" reads the
+    /// announced X, both as targets are chosen and as the ability resolves.
+    BindRemovedCountersToAnnouncedX,
 }
 
 /// Whether an honest unbindable override floor retains the condition the legacy

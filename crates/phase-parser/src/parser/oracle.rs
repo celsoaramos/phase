@@ -50,7 +50,7 @@ use super::oracle_nom::condition::{parse_graveyard_keyword_grant_sentence, parse
 use super::oracle_nom::prevention::has_each_time_event_relative_prevention;
 use super::oracle_nom::primitives::{
     parse_number as nom_parse_number, parse_object_recipient_pronoun, parse_period_sentences,
-    scan_at_word_boundaries, scan_contains, scan_preceded,
+    scan_at_word_boundaries, scan_at_word_boundaries_with_offset, scan_contains, scan_preceded,
 };
 
 use super::oracle_attraction::parse_attraction_visit_triggers;
@@ -2275,6 +2275,7 @@ fn finalize_relation_syntheses(doc: &mut OracleDocIr, relations: &[DocumentRelat
 fn detect_document_relations(items: &[OracleItemIr], types: &[String]) -> Vec<DocumentRelationIr> {
     let mut relations = Vec::new();
     detect_cross_item_mass_population_anaphors(items, &mut relations);
+    detect_cross_item_entry_counter_riders(items, &mut relations);
     detect_linked_choice_etb_counter(items, &mut relations);
     detect_linked_choice_constrained_card_type_static(items, &mut relations);
     detect_linked_choice_type_statics(items, types, &mut relations);
@@ -2286,6 +2287,119 @@ fn detect_document_relations(items: &[OracleItemIr], types: &[String]) -> Vec<Do
     detect_definite_exile_copy(items, &mut relations);
     detect_active_player_punisher(items, &mut relations);
     relations
+}
+
+/// CR 614.1c + CR 614.12 + CR 608.2c: Pair a battlefield mover paragraph with
+/// a following conditional paragraph that only says how the moved object
+/// enters ("Spell mastery — If …, that creature enters with two additional
+/// +1/+1 counters on it"). Discovered from source-ordered items, like the mass
+/// population anaphor, so the printed paragraph boundary is kept.
+fn detect_cross_item_entry_counter_riders(
+    items: &[OracleItemIr],
+    relations: &mut Vec<DocumentRelationIr>,
+) {
+    for (rider_index, rider) in items.iter().enumerate() {
+        if rider.node.spell_payload().is_none() {
+            continue;
+        }
+        let Some(mover) = items[..rider_index]
+            .iter()
+            .rev()
+            .find(|candidate| candidate.node.spell_payload().is_some())
+        else {
+            continue;
+        };
+        if mover.source.span().last_line >= rider.source.span().first_line {
+            continue;
+        }
+        let (Some(mover_def), Some(rider_def)) = (item_ability(mover), item_ability(rider)) else {
+            continue;
+        };
+        if !accepts_cross_item_entry_counter_rider(&mover_def)
+            || cross_item_entry_counter_rider(&rider_def).is_none()
+        {
+            continue;
+        }
+        relations.push(DocumentRelationIr::CrossItemEntryCounterRider {
+            mover: mover.id,
+            rider: rider.id,
+        });
+    }
+}
+
+/// The mover side: a single battlefield `ChangeZone` with no instruction after
+/// it. The engine applies a gated entry-counter rider only when it is the
+/// mover's direct sub-ability (`change_zone`'s gated entry counters), so a
+/// mover with a tail of its own keeps the honest gap on the rider.
+fn accepts_cross_item_entry_counter_rider(def: &AbilityDefinition) -> bool {
+    def.sub_ability.is_none()
+        && def.condition.is_none()
+        && matches!(
+            *def.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                ..
+            }
+        )
+}
+
+/// The rider side: a conditioned paragraph whose body stayed unrecognized on its
+/// own (no antecedent in its paragraph) and reads as a moved-object
+/// entry-counter sentence under a gate decidable before the move. Returns the
+/// rider rebuilt as the mover's gated `AddPendingETBCounters` sub-ability.
+fn cross_item_entry_counter_rider(def: &AbilityDefinition) -> Option<AbilityDefinition> {
+    let condition = def.condition.as_ref()?;
+    if def.sub_ability.is_some() {
+        return None;
+    }
+    let Effect::Unimplemented {
+        description: Some(clause),
+        ..
+    } = &*def.effect
+    else {
+        return None;
+    };
+    let effect = crate::parser::oracle_effect::state_gated_entry_counter_rider_effect(
+        &clause.to_lowercase(),
+        condition,
+    )?;
+    let mut rider = def.clone();
+    rider.effect = Box::new(effect);
+    Some(rider)
+}
+
+/// CR 614.1c + CR 614.12: fold a cross-item entry-counter rider into its mover
+/// as the mover's direct, gated sub-ability, then restamp the surviving slots.
+fn apply_cross_item_entry_counter_rider(
+    result: &mut ParsedAbilities,
+    relations: &[DocumentRelationIr],
+    ability_ids: &mut Vec<OracleItemId>,
+) {
+    for relation in relations {
+        let DocumentRelationIr::CrossItemEntryCounterRider { mover, rider } = relation else {
+            continue;
+        };
+        let Some(mover_pos) = position_of(ability_ids, *mover) else {
+            continue;
+        };
+        let Some(rider_pos) = position_of(ability_ids, *rider) else {
+            continue;
+        };
+        if rider_pos <= mover_pos
+            || !accepts_cross_item_entry_counter_rider(&result.abilities[mover_pos])
+        {
+            continue;
+        }
+        let Some(folded) = cross_item_entry_counter_rider(&result.abilities[rider_pos]) else {
+            continue;
+        };
+        result.abilities.remove(rider_pos);
+        ability_ids.remove(rider_pos);
+        result.abilities[mover_pos].sub_ability = Some(Box::new(folded));
+        for (slot, def) in result.abilities.iter_mut().enumerate() {
+            stamp_printed_ability_slot(def, slot);
+        }
+    }
 }
 
 /// CR 608.2c + CR 611.2c: Pair an adjacent mass-population producer with a
@@ -5195,6 +5309,24 @@ fn prepare_spell_resolution_line(raw_line: &str) -> Option<SpellResolutionLine> 
     })
 }
 
+/// CR 608.2c + CR 701.14a: "<instruction> before it fights" (Savage Punch:
+/// "The creature you control gets +2/+2 until end of turn before it fights") —
+/// the instruction is performed before the fight that an earlier paragraph of
+/// the same spell describes. Returns the paragraph without the ordering marker,
+/// so its own duration and condition read as printed; `None` when the paragraph
+/// carries no marker (or its lowercase form would shift byte offsets).
+fn strip_precedes_fight_marker(line: &str) -> Option<String> {
+    let lower = line.to_lowercase();
+    if lower.len() != line.len() {
+        return None;
+    }
+    let (offset, (), rest) = scan_at_word_boundaries_with_offset(&lower, |i| {
+        value((), tag::<_, _, OracleError<'_>>("before it fights")).parse(i)
+    })?;
+    let tail = &line[line.len() - rest.len()..];
+    Some(format!("{}{tail}", line[..offset].trim_end()))
+}
+
 fn is_self_exile_cleanup_line(line: &str, card_name: &str) -> bool {
     let normalized = normalize_card_name_refs(line, card_name);
     let normalized_lower = normalized.to_lowercase();
@@ -6231,6 +6363,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     );
     apply_self_replacement_override(&mut result, &ir.relations, &mut ability_ids);
     apply_cross_item_mass_population_anaphor(&mut result, &ir.relations, &mut ability_ids);
+    apply_cross_item_entry_counter_rider(&mut result, &ir.relations, &mut ability_ids);
     apply_linked_choice_etb_counter(&mut result, &ir.relations, &mut replacement_ids);
     apply_linked_choice_constrained_card_type_static(
         &mut result,
@@ -6298,6 +6431,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
                 DocumentRelationIr::CrossItemMassPopulationAnaphor { consumer, .. } => {
                     *consumer == item.id
                 }
+                DocumentRelationIr::CrossItemEntryCounterRider { rider, .. } => *rider == item.id,
                 DocumentRelationIr::LinkedExile { .. }
                 | DocumentRelationIr::ActivePlayerPunisher { .. }
                 | DocumentRelationIr::LinkedChoice(_) => false,
@@ -7745,6 +7879,63 @@ impl<'a> DocEmitter<'a> {
         );
         *floor = (*floor).max(min_x_value);
         self.reemit_node(&source, node, ability_history);
+    }
+
+    /// Whether the last emitted spell paragraph is a fight (CR 701.14a) — the
+    /// antecedent a later "… before it fights" paragraph orders itself against.
+    fn last_spell_is_fight(&self) -> bool {
+        self.last_ability_definition()
+            .is_some_and(|def| matches!(*def.effect, Effect::Fight { .. }))
+    }
+
+    /// CR 608.2c + CR 701.14a: perform `instruction` (the paragraph at `line`)
+    /// before the fight of the last emitted spell paragraph — "… before it
+    /// fights". The two paragraphs become one spell item spanning both lines:
+    /// `instruction` first, then the fight as the next instruction, so each keeps
+    /// its own condition and the fight's declared targets stay the spell's slots.
+    /// Returns `false`, changing nothing, unless the last spell is a fight and
+    /// `instruction` is a single step.
+    fn prepend_to_last_fight_spell(
+        &mut self,
+        line: usize,
+        mut instruction: AbilityDefinition,
+    ) -> bool {
+        let Some(mut fight) = self
+            .last_ability_definition()
+            .filter(|def| matches!(*def.effect, Effect::Fight { .. }))
+        else {
+            return false;
+        };
+        if instruction.sub_ability.is_some() {
+            return false;
+        }
+        let Some(OracleItemIr {
+            source,
+            ability_history,
+            ..
+        }) = self.builder.take_last_spell()
+        else {
+            return false;
+        };
+        let old_id = source.id().item;
+        fight.sub_link = SubAbilityLink::SequentialSibling;
+        instruction.description = match (fight.description.take(), instruction.description.take())
+        {
+            (Some(first), Some(second)) => Some(format!("{first}\n{second}")),
+            (first, second) => first.or(second),
+        };
+        instruction.sub_ability = Some(Box::new(fight));
+        let new_id = self.emit_span(
+            source.span().first_line,
+            line,
+            OracleNodeIr::PreLoweredSpell(instruction),
+            OuterRoute::ImperativeEffect,
+        );
+        self.builder.set_ability_history(new_id, ability_history);
+        if let Some(observer) = self.observer.as_deref_mut() {
+            observer.events.retain(|event| event.item_id != old_id);
+        }
+        true
     }
 
     /// Seal parse-time provenance after all retention/deduplication decisions.
@@ -11036,6 +11227,14 @@ fn parse_normalized_oracle_ir(
             }
 
             let effect_line = spell_body_lines.join(" ");
+            // CR 608.2c + CR 701.14a: "… before it fights" orders this paragraph
+            // before the previous paragraph's fight; read it without the marker.
+            let precedes_fight = emitter
+                .last_spell_is_fight()
+                .then(|| strip_precedes_fight_marker(&effect_line))
+                .flatten();
+            let precedes_fight_marker = precedes_fight.is_some();
+            let effect_line = precedes_fight.unwrap_or(effect_line);
             let description = spell_description_lines.join("\n");
             // CR 608.2c: Pre-strip "instead if [condition]" or trailing "instead"
             // from the effect text before chain parsing. This allows
@@ -11161,6 +11360,11 @@ fn parse_normalized_oracle_ir(
             // this paragraph's die roll, even when the same ability has later
             // instructions based on that result.
             i = attach_following_die_result_table(&mut ability_ir, &lines, i);
+            if precedes_fight_marker
+                && emitter.prepend_to_last_fight_spell(item_line, lower_ability_ir(&ability_ir))
+            {
+                continue;
+            }
             // CR 608.2c + CR 614.15: Cross-line "instead" self-replacement — a
             // separate printed line (usually an ability word, per CR 614.15)
             // replaces the preceding ability's effect. Emit the paragraph as its
@@ -11837,6 +12041,19 @@ fn parse_activated_ability_ir(
             (None, effect_zone) => effect_zone,
         }
     });
+    // CR 601.2b + CR 601.2c: a removal cost with an announced count fixes "the
+    // counters removed this way" before targets are chosen.
+    if find_mandatory_cost(&cost, |component| match component {
+        AbilityCost::RemoveCounter { count, .. } => {
+            (*count == crate::types::ability::REMOVE_COUNTER_COST_X).then_some(())
+        }
+        _ => None,
+    })
+    .is_some()
+    {
+        ir.root_transforms
+            .push(AbilityRootTransform::BindRemovedCountersToAnnouncedX);
+    }
     ir.shell.cost = Some(cost);
     ir.shell.description = Some(description.to_string());
     if !constraints.restrictions.is_empty() {

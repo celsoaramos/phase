@@ -33597,10 +33597,11 @@ fn enters_with_n_additional_counters_parses_canonical_type() {
     }
 
     // CR 608.2c + CR 614.12: riders whose subject a preceding mover supplies are
-    // not replacements on the card. Necromantic Summons gates its rider on spell
-    // mastery and Turntimber Symbiosis on the card's mana value — neither is an
-    // "enters this way" gate the mover's entry counters can carry — so each rider
-    // is an explicit gap, never a `PutCounter` replacement on the sorcery itself.
+    // not replacements on the card. Turntimber Symbiosis gates its rider on the
+    // card's mana value after a `Dig` — not an "enters this way" gate the mover's
+    // entry counters can carry — so the rider is an explicit gap, never a
+    // `PutCounter` replacement on the sorcery itself. (Necromantic Summons' spell
+    // mastery rider folds into its mover; see the assertion after this loop.)
     let battlefield_mover = |effect: &Effect| {
         matches!(
             effect,
@@ -33617,13 +33618,6 @@ fn enters_with_n_additional_counters_parses_canonical_type() {
         is_primary_mover: fn(&Effect) -> bool,
     }
     let cases = [
-        PrimaryMoverCase {
-            card: "Necromantic Summons",
-            text: "Put target creature card from a graveyard onto the battlefield under your control.\n\
-             Spell mastery — If there are two or more instant and/or sorcery cards in your graveyard, \
-             that creature enters with two additional +1/+1 counters on it.",
-            is_primary_mover: battlefield_mover,
-        },
         PrimaryMoverCase {
             card: "Turntimber Symbiosis",
             text: "Look at the top seven cards of your library. You may put a creature card from among them \
@@ -33668,6 +33662,41 @@ fn enters_with_n_additional_counters_parses_canonical_type() {
             "{name}: the rider stays an explicit gap: {parsed:?}"
         );
     }
+
+    // CR 614.1c + CR 614.12 + CR 608.2c: Necromantic Summons' separate spell
+    // mastery paragraph folds into the battlefield mover as its gated
+    // entry-counter sub-ability (the cross-item entry-counter relation), so the
+    // engine applies the two counters as part of the move.
+    let parsed = parse_oracle_text(
+        "Put target creature card from a graveyard onto the battlefield under your control.\n\
+         Spell mastery — If there are two or more instant and/or sorcery cards in your graveyard, \
+         that creature enters with two additional +1/+1 counters on it.",
+        "Necromantic Summons",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert!(parsed.replacements.is_empty(), "{parsed:?}");
+    let [summons] = parsed.abilities.as_slice() else {
+        panic!("Necromantic Summons: one spell ability after the fold: {parsed:?}");
+    };
+    assert!(battlefield_mover(&*summons.effect), "{summons:#?}");
+    let rider = summons
+        .sub_ability
+        .as_deref()
+        .unwrap_or_else(|| panic!("Necromantic Summons: folded rider missing: {summons:#?}"));
+    assert!(
+        matches!(
+            &*rider.effect,
+            Effect::AddPendingETBCounters { counter_type: CounterType::Plus1Plus1, count }
+                if *count == QuantityExpr::Fixed { value: 2 }
+        ),
+        "Necromantic Summons rider: {rider:#?}"
+    );
+    assert!(
+        rider.condition.is_some(),
+        "the spell mastery gate stays on the rider"
+    );
 
     // "it enters with two additional +1/+1 counters on it" (Heroic Return).
     //
@@ -39094,10 +39123,13 @@ fn aspiring_champion_keeps_demon_rider_after_rest_shuffle() {
     );
 }
 
-/// CR 701.24c: Selvala's Stampede keeps the optional hand-to-battlefield put
-/// for each free vote after the rest pile is shuffled into the library.
+/// CR 701.38 + CR 608.2c: Selvala's Stampede's council's dilemma binds each
+/// tally to its own instruction. The wild slot reveals until that many creature
+/// cards, puts them onto the battlefield and shuffles the rest back (the "Put
+/// those creature cards …" sentence continues the vote sentence); the free slot
+/// is one optional pick of up to that many permanent cards from hand.
 #[test]
-fn selvalas_stampede_keeps_free_vote_put_after_rest_shuffle() {
+fn selvalas_stampede_binds_each_vote_tally_to_its_instruction() {
     let result = parse(
         "Council's dilemma — Starting with you, each player votes for wild or free. Reveal cards from the top of your library until you reveal a creature card for each wild vote. Put those creature cards onto the battlefield, then shuffle the rest into your library. You may put a permanent card from your hand onto the battlefield for each free vote.",
         "Selvala's Stampede",
@@ -39105,32 +39137,53 @@ fn selvalas_stampede_keeps_free_vote_put_after_rest_shuffle() {
         &["Sorcery"],
         &[],
     );
-    let defs = reveal_chain_defs(&result.abilities[0]);
-    let shuffle_idx = defs
-        .iter()
-        .position(|d| {
-            matches!(
-                &*d.effect,
-                Effect::Shuffle {
-                    target: TargetFilter::Controller
-                }
-            )
-        })
-        .unwrap_or_else(|| panic!("expected a rest Shuffle, got {defs:?}"));
-    let put = defs
-        .get(shuffle_idx + 1)
-        .unwrap_or_else(|| panic!("expected the free-vote put after the Shuffle, got {defs:?}"));
+    let Effect::Vote {
+        choices,
+        per_choice_effect,
+        ..
+    } = &*result.abilities[0].effect
+    else {
+        panic!("expected a Vote, got {:?}", result.abilities[0].effect);
+    };
+    assert_eq!(choices, &["wild".to_string(), "free".to_string()]);
+    let tally = |choice_index| QuantityExpr::Ref {
+        qty: QuantityRef::VoteCount { choice_index },
+    };
+    let wild = &per_choice_effect[0];
     assert!(
         matches!(
-            &*put.effect,
+            &*wild.effect,
+            Effect::RevealUntil {
+                count,
+                kept_destination: Zone::Battlefield,
+                rest_destination: Zone::Library,
+                ..
+            } if *count == tally(0)
+        ),
+        "wild: {wild:?}"
+    );
+    assert!(matches!(
+        wild.sub_ability.as_deref().map(|sub| &*sub.effect),
+        Some(Effect::Shuffle {
+            target: TargetFilter::Controller
+        })
+    ));
+    let free = &per_choice_effect[1];
+    assert!(
+        matches!(
+            &*free.effect,
             Effect::ChangeZone {
                 origin: Some(Zone::Hand),
                 destination: Zone::Battlefield,
+                up_to: true,
                 ..
             }
-        ) && put.optional,
-        "expected optional hand → battlefield ChangeZone, got {put:?}"
+        ) && free.optional,
+        "free: {free:?}"
     );
+    let spec = free.multi_target.as_ref().expect("an up-to-N pick");
+    assert_eq!(spec.min, QuantityExpr::Fixed { value: 0 });
+    assert_eq!(spec.max, Some(tally(1)));
 }
 
 /// CR 608.2c: an unparsed selection ("Choose one of the revealed creature

@@ -23367,7 +23367,10 @@ fn effect_gain_keyword_and_must_be_blocked_splits_into_chained_generic_effects()
         } => {
             assert_eq!(
                 static_abilities[0].mode,
-                StaticMode::MustBeBlocked { by: None }
+                StaticMode::MustBeBlocked {
+                    by: None,
+                    min_blockers: 1
+                }
             );
             assert_eq!(*duration, Some(Duration::UntilEndOfTurn));
             assert_eq!(
@@ -32642,7 +32645,7 @@ fn must_be_blocked_imperative() {
             if static_abilities.iter().any(|sd|
                 matches!(
                     sd.mode,
-                    crate::types::statics::StaticMode::MustBeBlocked { by: None }
+                    crate::types::statics::StaticMode::MustBeBlocked { by: None, min_blockers: 1 }
                 )
             )
         ),
@@ -32660,7 +32663,7 @@ fn must_be_blocked_if_able_variant() {
             if static_abilities.iter().any(|sd|
                 matches!(
                     sd.mode,
-                    crate::types::statics::StaticMode::MustBeBlocked { by: None }
+                    crate::types::statics::StaticMode::MustBeBlocked { by: None, min_blockers: 1 }
                 )
             )
         ),
@@ -32692,7 +32695,7 @@ fn pump_compound_with_must_be_blocked() {
             if static_abilities.iter().any(|sd|
                 matches!(
                     sd.mode,
-                    crate::types::statics::StaticMode::MustBeBlocked { by: None }
+                    crate::types::statics::StaticMode::MustBeBlocked { by: None, min_blockers: 1 }
                 )
             )
         ),
@@ -51158,7 +51161,7 @@ fn for_each_pump_with_keyword_preserves_must_be_blocked_followup() {
             if static_abilities.iter().any(|sd|
                 matches!(
                     sd.mode,
-                    crate::types::statics::StaticMode::MustBeBlocked { by: None }
+                    crate::types::statics::StaticMode::MustBeBlocked { by: None, min_blockers: 1 }
                 )
             )
         ),
@@ -72932,6 +72935,30 @@ fn parse_mana_charged_dragon_pump_body_is_not_player_scoped() {
     );
 }
 
+/// CR 101.4: Mana-Charged Dragon prints the turn-order anchor after the subject
+/// ("each player starting with you may pay any amount of mana"). It reads as
+/// the anchor-first join forces preamble, with the Pump still unscoped.
+#[test]
+fn post_subject_turn_order_anchor_reads_as_the_anchor_first_preamble() {
+    let def = parse_effect_chain(
+        "Each player starting with you may pay any amount of mana. This creature gets +X/+0 until end of turn, where X is the total amount of mana paid this way.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        &*def.effect,
+        Effect::PayCost {
+            cost: AbilityCost::Mana { .. },
+            payer: TargetFilter::Controller,
+            ..
+        }
+    ));
+    assert_eq!(def.player_scope, Some(PlayerFilter::All));
+    assert_eq!(def.starting_with, Some(ControllerRef::You.into()));
+    let sub = def.sub_ability.as_ref().expect("expected Pump sub_ability");
+    assert!(matches!(&*sub.effect, Effect::Pump { .. }));
+    assert_eq!(sub.player_scope, None);
+}
+
 /// Shared Trauma — Join Forces with a mill body. Each player mills X cards.
 /// CR 121 (Mill is shorthand for "puts that many cards from their library
 /// into their graveyard" — encoded as `Effect::Mill`).
@@ -75772,13 +75799,13 @@ fn duelists_flame_same_clause_rest_routes_on_the_fused_dig() {
 }
 
 /// CR 401.4 + CR 608.2c (F3): a remainder split of a library the controller
-/// may not own fails closed: `split_rest_pile_or_park` would hand the
-/// arrangement to that library's owner, but a card's "in any order" is its
-/// controller's instruction (Sealed Fate ruling: "The controller of this spell
-/// decides the order of the cards on the library."). The paired positive is
-/// Ancestral Knowledge, whose all-top split reads its controller's own library.
+/// may not own, with a printed "in any order", lowers to the split Dig: the
+/// card's "in any order" is its controller's instruction (Sealed Fate ruling:
+/// "The controller of this spell decides the order of the cards on the
+/// library."), and `split_rest_pile_or_park` gives that arrangement to the
+/// controller. The paired self-library case is Ancestral Knowledge.
 #[test]
-fn rest_split_in_a_library_the_controller_may_not_own_fails_closed() {
+fn rest_split_in_another_library_with_a_printed_order_is_the_controllers() {
     fn is_split_receipt(node: &AbilityDefinition) -> bool {
         matches!(
             &*node.effect,
@@ -75846,17 +75873,23 @@ fn rest_split_in_a_library_the_controller_may_not_own_fails_closed() {
             )
             .collect();
         assert!(
-            bodies
+            !bodies
                 .iter()
                 .any(|body| any_ability_node(body, &is_split_receipt)),
-            "{name}: expected the dig_rest_split_unsupported_shape receipt, got {bodies:?}"
+            "{name}: a printed order must not take the unsupported receipt, got {bodies:?}"
         );
         assert!(
-            !bodies.iter().any(|body| any_ability_node(body, &|node| matches!(
+            bodies.iter().any(|body| any_ability_node(body, &|node| matches!(
                 &*node.effect,
-                Effect::Dig { .. }
+                Effect::Dig {
+                    player,
+                    rest_destination: Some(Zone::Library),
+                    rest_split_top_count: Some(_),
+                    rest_order: DigRestOrder::PlayerChoice,
+                    ..
+                } if *player != TargetFilter::Controller
             ))),
-            "{name}: the receipt replaces the look Dig, got {bodies:?}"
+            "{name}: expected the split Dig over the other library, got {bodies:?}"
         );
     }
 }
@@ -86185,11 +86218,18 @@ fn chunk_level_you_may_have_keeps_the_may_with_the_controller() {
             .expect("Psychic Surgery has a shuffles trigger");
         assert!(node.optional, "reach-guard: the clause carries a may");
         // CR 401.4 + CR 608.2c: the trigger body was reached and lowered; its
-        // rest split in the opponent's library fails closed (see
-        // `unsupported_rest_split`).
+        // rest split in the opponent's library carries the printed "in any
+        // order", which the controller follows (see `unsupported_rest_split`).
         assert!(
-            matches!(&*node.effect, Effect::Unimplemented { name, .. } if name == "dig_rest_split_unsupported_shape"),
-            "reach-guard: expected the dig_rest_split_unsupported_shape receipt, got {:?}",
+            matches!(
+                &*node.effect,
+                Effect::Dig {
+                    rest_order: DigRestOrder::PlayerChoice,
+                    rest_split_top_count: Some(_),
+                    ..
+                }
+            ),
+            "reach-guard: expected the split Dig, got {:?}",
             node.effect
         );
         assert_eq!(
@@ -118899,44 +118939,49 @@ fn which_of_you_burns_brightest_full_oracle_parses_pay_x_compound_damage() {
     assert!(execute.optional, "the pay must be optional");
     // DealDamage primary to the opponent-or-planeswalker disjunction.
     let primary = execute.sub_ability.as_ref().expect("damage must chain");
-    let Effect::DealDamage {
-        amount,
-        target,
-        damage_source,
-        ..
-    } = primary.effect.as_ref()
-    else {
-        panic!("primary must be DealDamage, got: {:?}", primary.effect);
+    // CR 115.1: the head only announces the opponent-or-planeswalker target.
+    let Effect::TargetOnly { target } = primary.effect.as_ref() else {
+        panic!(
+            "primary must be the TargetOnly announcement, got {:?}",
+            primary.effect
+        );
     };
-    assert_eq!(
-        *amount,
-        QuantityExpr::Ref {
-            qty: QuantityRef::Variable {
-                name: "X".to_string()
-            }
-        },
-        "primary amount is the paid X"
-    );
     assert!(
         matches!(target, TargetFilter::Or { .. }),
         "primary target must be the opponent-or-planeswalker disjunction, got {target:?}"
     );
-    // Sweep leg: same X, same source, creatures of the inherited target.
+    // CR 120.3 + CR 608.2c: one DamageAll deals X to the announced target (an
+    // object leg for a planeswalker, the player audience for a player) and to
+    // each creature of the inherited target's controller.
     let sweep = primary.sub_ability.as_ref().expect("sweep must chain");
     let Effect::DamageAll {
         amount: sweep_amount,
         target: sweep_target,
         player_filter,
-        damage_source: sweep_source,
+        ..
     } = sweep.effect.as_ref()
     else {
-        panic!("sweep must be DamageAll, got: {:?}", sweep.effect);
+        panic!("sweep must be DamageAll, got {:?}", sweep.effect);
     };
-    assert_eq!(sweep_amount, amount, "sweep shares the primary X");
-    assert_eq!(sweep_source, damage_source, "sweep shares the source");
-    assert_eq!(*player_filter, None, "no player scope on the sweep");
-    let TargetFilter::Typed(tf) = sweep_target else {
-        panic!("sweep must target creatures, got {sweep_target:?}");
+    assert_eq!(
+        *sweep_amount,
+        QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string()
+            }
+        },
+        "the sweep deals the paid X"
+    );
+    assert_eq!(
+        *player_filter,
+        Some(PlayerFilter::TargetPlayer),
+        "the announced player is in the same damage event"
+    );
+    let TargetFilter::Or { filters } = sweep_target else {
+        panic!("sweep must be [ParentTarget, creatures], got {sweep_target:?}");
+    };
+    let [TargetFilter::ParentTarget, TargetFilter::Typed(tf)] = filters.as_slice() else {
+        panic!("sweep must be [ParentTarget, creatures], got {filters:?}");
     };
     assert_eq!(
         tf.type_filters,
@@ -124618,7 +124663,9 @@ fn declared_player_sweep_damage_is_one_event_bound_to_the_declared_group() {
 }
 
 /// Control: an ANNOUNCED "target player" primary keeps its own target slot —
-/// the declared-player sweep declines and the announced-target shape stays.
+/// the declared-player sweep declines, the head announces the target, and one
+/// `DamageAll` deals the damage to the announced player and their creatures
+/// (CR 115.1 + CR 120.3).
 #[test]
 fn declared_player_sweep_damage_declines_an_announced_target_primary() {
     let chain = parse_effect_chain(
@@ -124626,9 +124673,27 @@ fn declared_player_sweep_damage_declines_an_announced_target_primary() {
         AbilityKind::Spell,
     );
     assert!(
-        matches!(&*chain.effect, Effect::DealDamage { .. }),
+        matches!(
+            &*chain.effect,
+            Effect::TargetOnly {
+                target: TargetFilter::Player
+            }
+        ),
         "{:?}",
         chain.effect
+    );
+    let sweep = chain.sub_ability.as_ref().expect("sweep must chain");
+    assert!(
+        matches!(
+            sweep.effect.as_ref(),
+            Effect::DamageAll {
+                amount: QuantityExpr::Fixed { value: 3 },
+                player_filter: Some(PlayerFilter::TargetPlayer),
+                ..
+            }
+        ),
+        "{:?}",
+        sweep.effect
     );
 }
 
@@ -125675,5 +125740,39 @@ fn copy_the_next_loyalty_ability_waits_for_a_loyalty_activation() {
         ),
         "{:?}",
         effect.effect
+    );
+}
+
+/// CR 601.2b + CR 601.2c + CR 122.1: a removal cost with an announced count
+/// ("Remove one or more +1/+1 counters") fixes "the number of counters removed
+/// this way" before targets are chosen, so the target restriction reads X.
+#[test]
+fn simic_manipulator_target_restriction_reads_the_announced_removal_count() {
+    let parsed = parse_oracle_text(
+        "{T}, Remove one or more +1/+1 counters from this creature: Gain control of target creature with power less than or equal to the number of +1/+1 counters removed this way.",
+        "Simic Manipulator",
+        &[],
+        &["Creature".into()],
+        &["Mutant".into(), "Wizard".into()],
+    );
+    let ability = &parsed.abilities[0];
+    let Effect::GainControl {
+        target: TargetFilter::Typed(typed),
+    } = ability.effect.as_ref()
+    else {
+        panic!("expected a targeted GainControl, got {:?}", ability.effect);
+    };
+    assert_eq!(
+        typed.properties,
+        vec![FilterProp::PtComparison {
+            stat: crate::types::ability::PtStat::Power,
+            scope: crate::types::ability::PtValueScope::Current,
+            comparator: Comparator::LE,
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::Variable {
+                    name: "X".to_string(),
+                },
+            },
+        }]
     );
 }

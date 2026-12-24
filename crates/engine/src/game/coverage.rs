@@ -26901,10 +26901,16 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             Effect::GenericEffect {
                 static_abilities: vec![StaticDefinition {
                     origin: Default::default(),
-                    mode: StaticMode::MustBeBlocked { by: None },
+                    mode: StaticMode::MustBeBlocked {
+                        by: None,
+                        min_blockers: 1,
+                    },
                     affected: None,
                     modifications: vec![ContinuousModification::AddStaticMode {
-                        mode: StaticMode::MustBeBlocked { by: None },
+                        mode: StaticMode::MustBeBlocked {
+                            by: None,
+                            min_blockers: 1,
+                        },
                     }],
                     condition: None,
                     per_player_condition: None,
