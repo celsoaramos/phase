@@ -23732,7 +23732,13 @@ fn continue_cast_after_face_choice(
     //
     // CR 702.140a: bind ownership to the spell, not the caster.
     if let Some(obj) = state.objects.get(&object_id) {
+        // CR 702.140a + CR 118.9b: from the graveyard, only under a permission
+        // that admits the mutate method (Brokkos, Apex of Forever).
+        let from_graveyard = obj.zone == Zone::Graveyard
+            && graveyard_mutate_offer(state, player, object_id, obj, OfferRoute::Unannounced)
+                .is_some();
         if matches!(obj.zone, Zone::Hand | Zone::Command)
+            || from_graveyard
             || (obj.zone == Zone::Exile
                 && has_exile_cast_permission(
                     state,
@@ -23753,8 +23759,14 @@ fn continue_cast_after_face_choice(
                 // CR 601.2f + CR 118.9d: affordability and displayed costs reflect
                 // active cost modifiers — applied to BOTH the printed cost and the
                 // mutate alternative cost.
-                let (normal_cost, normal_affordable) =
+                let (normal_cost, normal_cost_affordable) =
                     normal_cast_choice_cost_and_affordability(state, player, object_id, obj);
+                // CR 601.2a + CR 118.9b: a "using its mutate ability" permission
+                // grants only the mutate cast; the printed cost stays open from
+                // the graveyard only under another, unconstrained permission.
+                let printed_cost_cast_allowed =
+                    !from_graveyard || graveyard_printed_cast_allowed(state, player, object_id);
+                let normal_affordable = printed_cost_cast_allowed && normal_cost_affordable;
                 let (mutate_cost_eff, mutate_affordable) = transformed_alternative_offer(
                     state,
                     player,
@@ -23787,6 +23799,11 @@ fn continue_cast_after_face_choice(
                         payment_mode,
                         events,
                     );
+                }
+                if !printed_cost_cast_allowed {
+                    return Err(EngineError::InvalidAction(
+                        "No legal mutate cast from graveyard".to_string(),
+                    ));
                 }
                 // Otherwise (normal-only / no legal target / neither affordable):
                 // fall through to the normal cast path.
@@ -33939,6 +33956,47 @@ fn warp_offer(
     )
 }
 
+/// CR 702.140a + CR 118.9b: whether the Mutate alternative can be cast from the
+/// graveyard under `route` ("You may cast this card from your graveyard using
+/// its mutate ability." — Brokkos, Apex of Forever): `None` when the object has
+/// no Mutate or no graveyard permission admits the method; otherwise whether a
+/// legal "non-Human creature you own" exists to merge with and the mutate cost,
+/// priced on the spell as mutate casts it, is payable. The single authority for
+/// the graveyard Mutate offer, read by the cast handler and by legal-action
+/// castability so the two can't disagree.
+fn graveyard_mutate_offer(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    obj: &GameObject,
+    route: OfferRoute<'_>,
+) -> Option<bool> {
+    if obj.zone != Zone::Graveyard {
+        return None;
+    }
+    let mutate_cost = effective_spell_keywords(state, player, object_id)
+        .iter()
+        .find_map(|k| match k {
+            Keyword::Mutate(cost) => Some(cost.clone()),
+            _ => None,
+        })?;
+    route
+        .authority(state, player, object_id, obj, CastingVariant::Mutate)
+        .ok()?;
+    let has_legal_target =
+        !targeting::find_legal_targets(state, &mutate_target_filter(obj.owner), player, object_id)
+            .is_empty();
+    let affordable = transformed_alternative_offer(
+        state,
+        player,
+        object_id,
+        CastingVariant::Mutate,
+        &mutate_cost,
+    )
+    .is_some_and(|(_, affordable)| affordable);
+    Some(has_legal_target && affordable)
+}
+
 /// CR 601.2f-h + CR 118.9d: an alternative cost already split into its mana
 /// sub-cost and non-mana residual ("Discard a card" / "Pay 2 life"), priced
 /// for `variant` under `route`. Active cost modifiers apply to the mana
@@ -34175,6 +34233,8 @@ fn graveyard_alternative_cost_castable(
             .is_some_and(|offer| offer.affordable)
         || bestow_offer(state, player, obj.id, obj, OfferRoute::Unannounced)
             .is_some_and(|offer| offer.offerable)
+        || graveyard_mutate_offer(state, player, obj.id, obj, OfferRoute::Unannounced)
+            .unwrap_or(false)
 }
 
 /// CR 601.2a + CR 601.2b + CR 118.9b: the card's own alternative-cost casts
@@ -34219,6 +34279,30 @@ fn graveyard_rider_candidates(
                 }),
         );
     }
+    // CR 702.140a + CR 118.9b: Brokkos's "using its mutate ability", offered
+    // only while a legal non-Human creature you own exists to merge with.
+    if has(KeywordKind::Mutate)
+        && !targeting::find_legal_targets(
+            state,
+            &mutate_target_filter(obj.owner),
+            player,
+            object_id,
+        )
+        .is_empty()
+    {
+        riders.extend(
+            graveyard_authority_announcements(
+                state,
+                player,
+                object_id,
+                Some(CastingVariant::Mutate),
+            )
+            .into_iter()
+            .map(|authority| {
+                CastingCandidate::announced(CastingVariant::Mutate, authority.announcement)
+            }),
+        );
+    }
     if has(KeywordKind::Bestow) {
         if let Some(bestowed) = bestowed_form(state, object_id) {
             riders.extend(
@@ -34252,7 +34336,10 @@ fn graveyard_permission_option_folds_rider(
         .any(|variant| {
             matches!(
                 variant,
-                CastingVariant::Blitz | CastingVariant::Warp | CastingVariant::Bestow
+                CastingVariant::Blitz
+                    | CastingVariant::Warp
+                    | CastingVariant::Bestow
+                    | CastingVariant::Mutate
             )
         })
 }
@@ -34283,6 +34370,9 @@ fn graveyard_rider_option_castable(
         })),
         CastingVariant::Bestow => Some(route.is_some_and(|route| {
             bestow_offer(state, player, obj.id, obj, route).is_some_and(|offer| offer.offerable)
+        })),
+        CastingVariant::Mutate => Some(route.is_some_and(|route| {
+            graveyard_mutate_offer(state, player, obj.id, obj, route).unwrap_or(false)
         })),
         _ => None,
     }

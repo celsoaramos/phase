@@ -2696,13 +2696,13 @@ pub(crate) fn try_parse_max_hand_size(tp: &TextPair<'_>, text: &str) -> Option<S
 /// CR 118.9b: the casting methods a "using its <keyword> ability" graveyard
 /// permission can be honored with, because the engine casts them from the
 /// graveyard: Blitz (Sabin, Master Monk; Tenacious Underdog), Bestow
-/// (Detective's Phoenix) and Warp (Timeline Culler). Sneak and Mutate have no
-/// graveyard cast route, so a permission requiring them is declined rather than
-/// modeled.
+/// (Detective's Phoenix), Warp (Timeline Culler) and Mutate (Brokkos, Apex of
+/// Forever, CR 702.140a). Sneak has no graveyard cast route, so a permission
+/// requiring it is declined rather than modeled.
 fn graveyard_cast_method_is_modeled(kind: KeywordKind) -> bool {
     matches!(
         kind,
-        KeywordKind::Blitz | KeywordKind::Bestow | KeywordKind::Warp
+        KeywordKind::Blitz | KeywordKind::Bestow | KeywordKind::Warp | KeywordKind::Mutate
     )
 }
 
@@ -2951,7 +2951,7 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     // certain alternative cost to be paid." The rider is the permission's
     // required casting method, carried typed on the permission (not as a card
     // selector in `affected`). A method the engine can't cast from the
-    // graveyard (sneak: Ninja Teen; mutate: Brokkos, Apex of Forever) declines the whole permission, so it stays an honest
+    // graveyard (sneak: Ninja Teen) declines the whole permission, so it stays an honest
     // gap rather than a permission whose only legal cast doesn't exist. A
     // " using ..." rider that isn't recognized declines too, so an unknown
     // method never becomes an unrestricted permission.

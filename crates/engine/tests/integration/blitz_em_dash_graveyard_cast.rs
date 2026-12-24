@@ -1983,25 +1983,24 @@ fn brokkos_in_graveyard(unconstrained: bool) -> (GameRunner, ObjectId) {
     (runner, brokkos)
 }
 
-/// CR 118.9b: Brokkos's graveyard permission requires its mutate cast, and the
-/// engine has no graveyard mutate route, so the permission is an honest gap:
-/// the clause is not modeled as a graveyard permission, and Brokkos is neither
-/// offered nor cast from the graveyard (before, it was cast for its printed
-/// {2}{B}{G}{U}, measured).
+/// CR 118.9b + CR 702.140a: Brokkos's graveyard permission requires its mutate
+/// cast. It is modeled as a mutate-only permission, and with no non-Human
+/// creature to mutate onto, Brokkos is neither offered nor cast from the
+/// graveyard: the permission never admits the printed {2}{B}{G}{U}.
 #[test]
-fn graveyard_mutate_only_permission_is_an_honest_gap() {
+fn graveyard_mutate_only_permission_without_a_host_admits_no_cast() {
     let (mut runner, brokkos) = brokkos_in_graveyard(false);
     assert!(
-        !runner.state().objects[&brokkos]
+        runner.state().objects[&brokkos]
             .static_definitions
             .as_slice()
             .iter()
-            .any(|s| format!("{s:?}").contains("GraveyardCastPermission")),
-        "the mutate-only permission must not be modeled"
+            .any(|s| format!("{s:?}").contains("required_cast_keyword: Some(Mutate)")),
+        "the permission is modeled as mutate-only"
     );
     assert!(
         offered_cast(&runner, brokkos).is_none(),
-        "no modeled permission, so no graveyard cast is offered"
+        "no mutate host, so no graveyard cast is offered"
     );
     assert!(
         cast_from_graveyard(&mut runner, brokkos).is_err(),
