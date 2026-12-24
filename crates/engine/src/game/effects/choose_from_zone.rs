@@ -3080,6 +3080,7 @@ pub(crate) fn fix_choice_constraint_bound(
             }
         }
         ChooseFromZoneConstraint::DistinctCardTypes { .. }
+        | ChooseFromZoneConstraint::MatchEachFilter { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. } => constraint.clone(),
     })
 }
@@ -3093,6 +3094,12 @@ pub fn selection_satisfies_constraint(
         None => true,
         Some(ChooseFromZoneConstraint::DistinctCardTypes { categories }) => {
             selected_cards_cover_distinct_card_types(state, chosen, categories)
+        }
+        // CR 608.2d: each chosen card stands for a different printed
+        // description — the same assignment a library search's
+        // `MatchEachFilter` makes (single authority in `search_library`).
+        Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) => {
+            super::search_library::selection_matches_each_filter(state, chosen, filters)
         }
         Some(ChooseFromZoneConstraint::SharesQualities {
             qualities,

@@ -8514,6 +8514,57 @@ fn distinct_permanent_type_return_from_graveyard() {
     assert!(matches!(&*life.effect, Effect::LoseLife { .. }), "{:?}", life.effect);
 }
 
+/// CR 608.2d + CR 105.2: "For each color pair, choose a card that's exactly
+/// those colors from among them" (Niv-Mizzet Reborn) is one choice among the
+/// revealed cards, each chosen card standing for a different color pair; the
+/// next sentence moves the chosen cards to hand and the rest to the bottom.
+#[test]
+fn color_pair_choice_from_revealed_cards_matches_each_pair() {
+    use crate::types::ability::{ChooseFromZoneConstraint, LibraryPosition};
+    let r = parse(
+        "Flying\nWhen Niv-Mizzet enters, reveal the top ten cards of your library. For each color pair, choose a card that's exactly those colors from among them. Put the chosen cards into your hand and the rest on the bottom of your library in a random order.",
+        "Niv-Mizzet Reborn",
+        &[Keyword::Flying],
+        &["Creature"],
+        &["Dragon", "Avatar"],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let execute = r.triggers[0].execute.as_ref().expect("the ETB");
+    let choose = execute.sub_ability.as_ref().expect("the choice");
+    let Effect::ChooseFromZone {
+        count: 10,
+        zone: Zone::Library,
+        up_to: true,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*choose.effect
+    else {
+        panic!("expected the color-pair choice, got {:?}", choose.effect);
+    };
+    assert_eq!(filters.len(), 10, "ten color pairs");
+    let to_hand = choose.sub_ability.as_ref().expect("the chosen cards' move");
+    assert!(matches!(
+        &*to_hand.effect,
+        Effect::ChangeZone {
+            origin: Some(Zone::Library),
+            destination: Zone::Hand,
+            ..
+        }
+    ));
+    let rest = to_hand.sub_ability.as_ref().expect("the rest");
+    assert!(
+        matches!(
+            &*rest.effect,
+            Effect::PutAtLibraryPosition {
+                position: LibraryPosition::Bottom,
+                ..
+            }
+        ),
+        "{:?}",
+        rest.effect
+    );
+}
+
 #[test]
 fn blocked_wurms_beyond_first_pump_have_dynamic_quantity_no_warning() {
     for (name, pt, expected_power_factor) in

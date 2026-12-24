@@ -3745,7 +3745,9 @@ fn copy_mana_value_limits_cover_all_equal_to_markers(
 /// cards into your hand." (Atraxa, Grand Unifier) realizes its per-card-type pick
 /// as `ChooseFromZone { up_to: true, constraint: DistinctCardTypes { .. } }`: the
 /// constraint IS the iteration, so no `QuantityExpr` carrier exists and the
-/// generic quantity probes cannot see it. The walk is the authoritative
+/// generic quantity probes cannot see it. "For each color pair, choose a card
+/// that's exactly those colors from among them" (Niv-Mizzet Reborn) is the same
+/// iteration over printed descriptions (`MatchEachFilter`). The walk is the authoritative
 /// [`visit_ability_def`], so every nested carrier (`sub_ability`, `else_ability`,
 /// `mode_abilities`) counts.
 fn def_tree_distinct_card_type_constraint_count(def: &AbilityDefinition) -> usize {
@@ -3754,7 +3756,10 @@ fn def_tree_distinct_card_type_constraint_count(def: &AbilityDefinition) -> usiz
         if matches!(
             effect,
             Effect::ChooseFromZone {
-                constraint: Some(ChooseFromZoneConstraint::DistinctCardTypes { .. }),
+                constraint: Some(
+                    ChooseFromZoneConstraint::DistinctCardTypes { .. }
+                        | ChooseFromZoneConstraint::MatchEachFilter { .. }
+                ),
                 ..
             }
         ) {

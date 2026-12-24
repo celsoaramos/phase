@@ -1968,6 +1968,9 @@ export interface SerializedAbility {
 
 export type ChooseFromZoneConstraint =
   | { type: "DistinctCardTypes"; categories: string[] }
+  // Mirrors Rust `MatchEachFilter`: the descriptions are engine filters, so
+  // the engine validates the selected set on submission.
+  | { type: "MatchEachFilter"; filters: TargetFilter[] }
   | { type: "SharesQualities"; qualities: string[]; relation: SharedQualityRelation }
   | { type: "TotalManaValue"; comparator: string; value: number };
 

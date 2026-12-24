@@ -6242,6 +6242,16 @@ fn rw_effect(
             }
             p.merge(zone_choice_candidate_source_read(*candidate_source));
             p.merge(reciprocal_zone_choice_role_read(*reciprocal_role));
+            // CR 608.2d: each description of a match-each choice is a filter
+            // read against the offered cards.
+            if let Some(crate::types::ability::ChooseFromZoneConstraint::MatchEachFilter {
+                filters,
+            }) = constraint
+            {
+                for category in filters {
+                    p.merge(rw_target_filter(category));
+                }
+            }
             if matches!(constraint, Some(crate::types::ability::ChooseFromZoneConstraint::SharesQualities {
                 qualities, relation: _,
             }) if qualities.iter().any(|quality| matches!(

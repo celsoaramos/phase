@@ -1256,6 +1256,14 @@ pub enum ChooseFromZoneConstraint {
     /// The chosen cards must admit an injective assignment to distinct card types
     /// from the listed categories.
     DistinctCardTypes { categories: Vec<CoreType> },
+    /// CR 608.2d: "for each <description>, choose a card that is <it>" — each
+    /// chosen card must stand for a different printed description, given as a
+    /// filter over printed object qualities (a color pair, a mana value, a
+    /// creature type). The resolution-time choice mirror of
+    /// `SearchSelectionConstraint::MatchEachFilter`; leftover descriptions may go
+    /// unfilled. `DistinctCardTypes` is the card-type case the client checks by
+    /// itself; this one the engine validates on submission.
+    MatchEachFilter { filters: Vec<TargetFilter> },
     /// CR 608.2c/d + CR 202.3: the resolution-time chosen set's combined
     /// mana value must satisfy the printed bound — a literal ("4 or less") or
     /// a game-state quantity ("less than or equal to the sacrificed artifact's

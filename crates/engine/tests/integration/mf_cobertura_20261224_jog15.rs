@@ -639,3 +639,157 @@ fn sudden_salvation_returning_only_your_permanent_draws_nothing() {
         "no opponent controls one"
     );
 }
+
+/// Niv-Mizzet Reborn {W}{U}{B}{R}{G} 6/6, verbatim Scryfall Oracle text.
+const NIV_MIZZET_REBORN: &str = "Flying\nWhen Niv-Mizzet enters, reveal the top ten cards of \
+your library. For each color pair, choose a card that's exactly those colors from among them. \
+Put the chosen cards into your hand and the rest on the bottom of your library in a random order.";
+
+struct Niv {
+    runner: GameRunner,
+    niv: ObjectId,
+    /// Revealed, top first: blue-red, blue-red, white-black, red, white-blue-black.
+    izzet_a: ObjectId,
+    izzet_b: ObjectId,
+    orzhov: ObjectId,
+    mono_red: ObjectId,
+    three_color: ObjectId,
+    /// The five revealed fillers and the card beneath the ten.
+    fillers: Vec<ObjectId>,
+    eleventh: ObjectId,
+}
+
+fn niv() -> Niv {
+    use engine::types::mana::ManaColor::{Black, Blue, Red, White};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P1, &["Their Card"; 6]);
+    scenario.with_library_top(P0, &["Beneath"]);
+    let mut fillers = Vec::new();
+    for _ in 0..5 {
+        fillers.push(scenario.add_card_to_library_top(P0, "Colorless Filler"));
+    }
+    fillers.reverse();
+    let mut colored = |name: &str, colors: Vec<engine::types::mana::ManaColor>| {
+        scenario
+            .add_creature_to_library_top(P0, name, 1, 1)
+            .with_color(colors)
+            .id()
+    };
+    let three_color = colored("Esper Card", vec![White, Blue, Black]);
+    let mono_red = colored("Red Card", vec![Red]);
+    let orzhov = colored("Orzhov Card", vec![White, Black]);
+    let izzet_b = colored("Izzet Card B", vec![Blue, Red]);
+    let izzet_a = colored("Izzet Card A", vec![Red, Blue]);
+    let niv = scenario
+        .add_creature_to_hand_from_oracle(P0, "Niv-Mizzet Reborn", 6, 6, NIV_MIZZET_REBORN)
+        .with_mana_cost(mana_value(0))
+        .id();
+    let runner = scenario.build();
+    let library = &runner.state().players[0].library;
+    let eleventh = library[10];
+    assert_eq!(runner.state().objects[&eleventh].name, "Beneath");
+    Niv {
+        runner,
+        niv,
+        izzet_a,
+        izzet_b,
+        orzhov,
+        mono_red,
+        three_color,
+        fillers,
+        eleventh,
+    }
+}
+
+/// Casts Niv-Mizzet and passes until its color-pair choice is offered.
+fn cast_niv(board: &mut Niv) -> Vec<ObjectId> {
+    let card_id = board.runner.state().objects[&board.niv].card_id;
+    act(
+        &mut board.runner,
+        GameAction::CastSpell {
+            object_id: board.niv,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..12 {
+        match board.runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice {
+                player,
+                cards,
+                up_to,
+                ..
+            } => {
+                assert_eq!(player, P0);
+                assert!(up_to, "a color pair with no card goes unfilled");
+                return cards;
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut board.runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("no color-pair choice: {:?}", board.runner.state().waiting_for);
+}
+
+#[test]
+fn niv_mizzet_reborn_takes_one_card_per_color_pair_and_bottoms_the_rest() {
+    let mut board = niv();
+    let offered = cast_niv(&mut board);
+    assert_eq!(offered.len(), 10, "the ten revealed cards");
+    assert!(!offered.contains(&board.eleventh));
+    act(
+        &mut board.runner,
+        GameAction::SelectCards {
+            cards: vec![board.izzet_a, board.orzhov],
+        },
+    );
+    board.runner.advance_until_stack_empty();
+    assert_eq!(zone(&board.runner, board.izzet_a), Zone::Hand);
+    assert_eq!(zone(&board.runner, board.orzhov), Zone::Hand);
+    assert_eq!(zone(&board.runner, board.niv), Zone::Battlefield);
+    // The other eight revealed cards went to the bottom; the card beneath the
+    // ten is now on top.
+    let library = board.runner.state().players[0].library.clone();
+    assert_eq!(library.len(), 9);
+    assert_eq!(library[0], board.eleventh, "the unrevealed card is on top");
+    let mut rest: Vec<_> = board.fillers.clone();
+    rest.extend([board.izzet_b, board.mono_red, board.three_color]);
+    for id in rest {
+        assert!(
+            library.iter().skip(1).any(|card| *card == id),
+            "{id:?} is on the bottom"
+        );
+    }
+}
+
+/// Control: two cards for one color pair, a one-color card and a three-color
+/// card are each refused, and the choice stays pending.
+#[test]
+fn niv_mizzet_reborn_refuses_cards_that_are_not_one_per_exact_pair() {
+    let mut board = niv();
+    cast_niv(&mut board);
+    for bad in [
+        vec![board.izzet_a, board.izzet_b],
+        vec![board.mono_red],
+        vec![board.three_color],
+    ] {
+        let result = board
+            .runner
+            .act(GameAction::SelectCards { cards: bad.clone() });
+        assert!(result.is_err(), "{bad:?} must be refused");
+        assert!(matches!(
+            board.runner.state().waiting_for,
+            WaitingFor::ChooseFromZoneChoice { .. }
+        ));
+    }
+    // Choosing nothing is legal: every revealed card goes to the bottom.
+    act(&mut board.runner, GameAction::SelectCards { cards: vec![] });
+    board.runner.advance_until_stack_empty();
+    let library = board.runner.state().players[0].library.clone();
+    assert_eq!(library.len(), 11);
+    assert_eq!(library[0], board.eleventh);
+}

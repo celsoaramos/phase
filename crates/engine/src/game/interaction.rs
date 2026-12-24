@@ -4787,6 +4787,7 @@ fn chosen_set_selection_constraint(
             }
         }
         Some(ChooseFromZoneConstraint::DistinctCardTypes { .. })
+        | Some(ChooseFromZoneConstraint::MatchEachFilter { .. })
         | Some(ChooseFromZoneConstraint::TotalManaValue { .. })
         | Some(ChooseFromZoneConstraint::SharesQualities { .. }) => {
             SelectionConstraint::EngineValidatedCount {

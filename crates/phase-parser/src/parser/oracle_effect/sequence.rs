@@ -1342,8 +1342,30 @@ fn parse_revealed_not_put_remainder(input: &str) -> OracleResult<'_, RevealedNot
 /// the order instruction is read (Black Cat / Gonti: "... of their library in a
 /// random order" / "... of that library in a random order").
 fn parse_put_rest_on_bottom_line(input: &str) -> OracleResult<'_, DigRestOrder> {
+    preceded(tag("put "), parse_rest_on_bottom_tail).parse(input)
+}
+
+/// CR 608.2c + CR 401.4: "Put the chosen cards into your hand and the rest on
+/// the bottom of your library in a random order" (Niv-Mizzet Reborn) — the
+/// chosen cards' move, then the same remainder placement as
+/// [`parse_put_rest_on_bottom_line`].
+fn parse_put_chosen_to_hand_rest_on_bottom_line(input: &str) -> OracleResult<'_, DigRestOrder> {
+    preceded(
+        (
+            tag("put "),
+            parse_chosen_cards_reference,
+            tag(" into your hand and "),
+            opt(tag("put ")),
+        ),
+        parse_rest_on_bottom_tail,
+    )
+    .parse(input)
+}
+
+/// "the rest [of the cards] on the bottom of <library> [in a random/any order]".
+fn parse_rest_on_bottom_tail(input: &str) -> OracleResult<'_, DigRestOrder> {
     let (input, _) = (
-        tag("put the rest "),
+        tag("the rest "),
         // "put the rest of the cards on the bottom" (Winota) is the same pile.
         opt(alt((tag("of the cards "), tag("of them ")))),
         tag("on the bottom of "),
@@ -8588,10 +8610,42 @@ pub(super) fn apply_clause_continuation(
                 previous.face_down_in_exile = ExileConcealment::FaceDown;
             }
         }
-        ContinuationAst::PutChoiceRemainderOnBottom => {
+        ContinuationAst::PutChoiceRemainderOnBottom { chosen_destination } => {
             let Some(previous) = defs.last_mut() else {
                 return;
             };
+            // CR 608.2c: the sentence moves the chosen cards itself — from the
+            // zone the choice read — before the rest are placed.
+            if let (
+                Some(destination),
+                Effect::ChooseFromZone {
+                    zone: Zone::Library,
+                    ..
+                },
+                None,
+            ) = (chosen_destination, &*previous.effect, &previous.sub_ability)
+            {
+                previous.sub_ability = Some(Box::new(AbilityDefinition::new(
+                    kind,
+                    Effect::ChangeZone {
+                        actor: crate::types::ability::LibraryInstructionActor::Controller,
+                        origin: Some(Zone::Library),
+                        destination,
+                        target: TargetFilter::Any,
+                        owner_library: false,
+                        library_shuffle: Default::default(),
+                        enter_transformed: false,
+                        enters_under: None,
+                        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+                        enters_attacking: false,
+                        up_to: false,
+                        enter_with_counters: vec![],
+                        conditional_enter_with_counters: vec![],
+                        face_down_profile: None,
+                        enters_modified_if: None,
+                    },
+                )));
+            }
             let bottom_def = AbilityDefinition::new(
                 kind,
                 Effect::PutAtLibraryPosition {
@@ -9763,6 +9817,7 @@ pub(super) fn unsupported_budgeted_keep(
         } => !(up_to && keep_count.is_some_and(|keep| keep > 0)),
         ChooseFromZoneConstraint::TotalManaValue { .. }
         | ChooseFromZoneConstraint::DistinctCardTypes { .. }
+        | ChooseFromZoneConstraint::MatchEachFilter { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. } => true,
     }
 }
@@ -10009,7 +10064,7 @@ pub(super) fn continuation_absorbs_current(
         ContinuationAst::SearchRevealResult => true,
         ContinuationAst::SearchResultClauseHandled => true,
         ContinuationAst::ExileSearchResultFaceDown => true,
-        ContinuationAst::PutChoiceRemainderOnBottom => true,
+        ContinuationAst::PutChoiceRemainderOnBottom { .. } => true,
         ContinuationAst::ChoicePartitionDestinations { .. } => true,
         ContinuationAst::PutChosenCardsAtLibraryPosition { .. } => true,
         // Recognition is gated on a self multi-zone SearchLibrary, and lowering
@@ -12793,7 +12848,16 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 source_keyword_condition,
             }),
         Effect::ChooseFromZone { .. } if parse_put_rest_on_bottom_line(&lower).is_ok() => {
-            Some(ContinuationAst::PutChoiceRemainderOnBottom)
+            Some(ContinuationAst::PutChoiceRemainderOnBottom {
+                chosen_destination: None,
+            })
+        }
+        Effect::ChooseFromZone { .. }
+            if parse_put_chosen_to_hand_rest_on_bottom_line(lower.trim()).is_ok() =>
+        {
+            Some(ContinuationAst::PutChoiceRemainderOnBottom {
+                chosen_destination: Some(Zone::Hand),
+            })
         }
         Effect::ChooseFromZone { .. } => parse_choice_partition_destinations(&lower)
             .map(|(chosen_destination, rest_destination, rest_enter_tapped)| {
@@ -12931,7 +12995,9 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             ..
         } if matches_put_rest_on_bottom_line(&lower) =>
         {
-            Some(ContinuationAst::PutChoiceRemainderOnBottom)
+            Some(ContinuationAst::PutChoiceRemainderOnBottom {
+                chosen_destination: None,
+            })
         }
         // CR 614.1c + CR 614.12: type-gated entry-counter riders with a shared
         // "where X is" (Chief Montgomery Scott).

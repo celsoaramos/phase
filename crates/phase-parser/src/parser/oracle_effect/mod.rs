@@ -13539,6 +13539,102 @@ fn try_parse_distinct_card_types_from_revealed(tp: TextPair<'_>) -> Option<Parse
     })
 }
 
+/// CR 105.1 + CR 105.2: the ten pairs of the five colors, each as the filter
+/// "exactly those colors" — both colors and no other.
+fn color_pair_descriptions() -> Vec<TargetFilter> {
+    let colors = crate::types::mana::ManaColor::ALL;
+    colors
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &first)| {
+            colors.iter().skip(i + 1).map(move |&second| {
+                TargetFilter::Typed(crate::types::ability::TypedFilter {
+                    type_filters: vec![],
+                    controller: None,
+                    properties: vec![
+                        crate::types::ability::FilterProp::HasColor { color: first },
+                        crate::types::ability::FilterProp::HasColor { color: second },
+                        crate::types::ability::FilterProp::ColorCount {
+                            comparator: crate::types::ability::Comparator::EQ,
+                            count: 2,
+                        },
+                    ],
+                })
+            })
+        })
+        .collect()
+}
+
+/// CR 608.2c + CR 608.2d: "For each color pair, choose a card that's exactly
+/// those colors from among them" (Niv-Mizzet Reborn) — one choice among the
+/// revealed cards in which each chosen card stands for a different
+/// description (`ChooseFromZoneConstraint::MatchEachFilter`). The choice
+/// publishes the chosen cards for the instruction that moves them.
+#[inline(never)]
+fn try_parse_choose_each_description_from_revealed(
+    tp: TextPair<'_>,
+) -> Option<ParsedEffectClause> {
+    type E<'a> = OracleError<'a>;
+
+    let (rest, filters) = preceded(
+        tag::<_, _, E>("for each "),
+        map(alt((tag("color pair"), tag("pair of colors"))), |_| {
+            color_pair_descriptions()
+        }),
+    )
+    .parse(tp.lower)
+    .ok()?;
+    let (rest, _) = (
+        tag::<_, _, E>(", choose "),
+        nom_primitives::parse_article,
+        tag("card "),
+        alt((tag("that's "), tag("that is "))),
+        tag("exactly those colors from among "),
+        alt((
+            tag("them"),
+            tag("the revealed cards"),
+            tag("those revealed cards"),
+        )),
+    )
+        .parse(rest)
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    Some(ParsedEffectClause {
+        history: Vec::new(),
+        damage_source_subject: None,
+        head_text: None,
+        optional_targeting: false,
+        unlowered_guard: None,
+        linked_exile_return: None,
+        effect: Effect::ChooseFromZone {
+            count: filters.len() as u32,
+            // CR 400.1: the revealed cards stay in the library until moved.
+            zone: Zone::Library,
+            additional_zones: Vec::new(),
+            zone_owner: crate::types::ability::ZoneOwner::Controller,
+            filter: None,
+            chooser: crate::types::ability::Chooser::Controller.into(),
+            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+            reciprocal_role: None,
+            gather_role: None,
+            // A description with no matching card goes unfilled.
+            up_to: true,
+            selection: crate::types::ability::CardSelectionMode::Chosen,
+            constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        },
+        duration: None,
+        sub_ability: None,
+        distribute: None,
+        multi_target: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
 /// CR 608.2c + CR 105.1 / CR 205.2a: Parse the for-each-category exile clause —
 /// "for each color, you may exile a card of that color from among the revealed
 /// cards" (Sanar), "for each card type, you may exile a card of that type from
@@ -16987,6 +17083,9 @@ fn parse_effect_clause_inner_with_damage_context(
         return clause;
     }
 
+    if let Some(clause) = try_parse_choose_each_description_from_revealed(tp) {
+        return clause;
+    }
     if let Some(clause) = try_parse_distinct_card_types_from_revealed(tp) {
         return clause;
     }

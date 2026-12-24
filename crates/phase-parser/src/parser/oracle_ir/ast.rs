@@ -601,7 +601,10 @@ pub(crate) enum ContinuationAst {
     /// "Put the rest on the bottom of your library ..." after a tracked-set choice that
     /// already moved chosen cards out of the library. Appends a library-bottom placement
     /// step onto the preceding ChangeZone so the unchosen cards are handled by that chain.
-    PutChoiceRemainderOnBottom,
+    /// `chosen_destination` is `Some` when the same sentence first moves the chosen
+    /// cards ("Put the chosen cards into your hand and the rest on the bottom of your
+    /// library" — Niv-Mizzet Reborn): that move is added before the placement.
+    PutChoiceRemainderOnBottom { chosen_destination: Option<Zone> },
     /// "Put/shuffle the chosen cards into <zone> and put the rest into <zone>"
     /// after a tracked-set choice. The choice resolver injects chosen cards into
     /// the first continuation and unchosen cards into its immediate sub-ability.
