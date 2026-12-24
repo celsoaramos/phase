@@ -106,6 +106,8 @@ mod mf_flags_1223;
 mod mf_flags_1223b;
 mod mf_flags_1223c;
 mod mf_flags_1223d;
+mod mf_flags_1224c;
+mod mf_flags_1224d;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -607,6 +609,20 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // of the robot's own power than the opponents' is a net loss. Proof-backed;
     // fails open.
     if let Some(decision) = mf_flags_1124b::assess_self_sweeper(ctx) {
+        return decision;
+    }
+
+    // 24/12/2026 ("jogada ruim do robô" c1b7648a): Vanquish the Horde on a board that
+    // had lethal on the attack. Fails open.
+    if let Some(decision) = mf_flags_1224c::assess_sweep_before_lethal_attack(ctx) {
+        return decision;
+    }
+
+    // 24/12/2026 ("jogada ruim do robô" 5377375d, 3aaea67a): Deadly Dispute sacrificing
+    // the only creature, Academic Dispute in the end step. Proof-backed; both fail open.
+    if let Some(decision) = mf_flags_1224d::assess_cantrip_for_the_only_body(ctx)
+        .or_else(|| mf_flags_1224d::assess_combat_requirement_after_combat(ctx))
+    {
         return decision;
     }
 
