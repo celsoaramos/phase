@@ -21079,7 +21079,7 @@ fn slippery_bogbonder_gathers_counters_from_among_your_creatures() {
 fn slippery_bogbonder_moves_only_what_is_chosen() {
     let (counters, offered) = slippery_bogbonder(&[("Lobo", 1)]);
     assert_eq!(counters, (1, 2, 0, 1));
-    assert!(!offered.contains(&"Alvo".to_string()), "{offered:?}");
+    assert!(!offered.iter().any(|name| name == "Alvo"), "{offered:?}");
 }
 
 const RADIATE: &str = "Choose target instant or sorcery spell that targets only a single \
