@@ -125637,3 +125637,43 @@ fn copy_targets_names_the_source_or_the_created_token() {
         }
     );
 }
+
+/// CR 603.7: "copy the next loyalty ability you activate this turn when you
+/// activate it" is a one-shot delayed trigger on the next loyalty activation
+/// (Jaya's Phoenix), the activation sibling of "copy the next … spell you cast
+/// this turn when you cast it".
+#[test]
+fn copy_the_next_loyalty_ability_waits_for_a_loyalty_activation() {
+    let parsed = parse_oracle_text(
+        "Copy the next loyalty ability you activate this turn when you activate it. You may choose new targets for the copy.",
+        "Probe",
+        &[],
+        &["Instant".to_string()],
+        &[],
+    );
+    let Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WhenNextEvent { trigger, .. },
+        effect,
+        ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!(
+            "expected a when-next delayed trigger: {:?}",
+            parsed.abilities[0].effect
+        );
+    };
+    assert_eq!(trigger.mode, TriggerMode::LoyaltyAbilityActivated);
+    assert_eq!(trigger.valid_card, None);
+    assert!(
+        matches!(
+            &*effect.effect,
+            Effect::CopySpell {
+                target: TargetFilter::TriggeringSource,
+                retarget: CopyRetargetPermission::MayChooseNewTargets,
+                ..
+            }
+        ),
+        "{:?}",
+        effect.effect
+    );
+}

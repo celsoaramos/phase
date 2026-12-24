@@ -4930,13 +4930,13 @@ fn build_reflexive_coin_flip_trigger(is_win: bool, inner: AbilityDefinition) -> 
 /// `valid_target` would name the player who GAINS control.
 fn build_when_next_delayed_trigger(
     mode: crate::types::triggers::TriggerMode,
-    valid_card: TargetFilter,
+    valid_card: Option<TargetFilter>,
     event_player: Option<TargetFilter>,
     inner: AbilityDefinition,
     or_branch: Option<(crate::types::triggers::TriggerMode, Option<TargetFilter>)>,
 ) -> ParsedEffectClause {
     let mut trigger_def = crate::types::ability::TriggerDefinition::new(mode);
-    trigger_def.valid_card = Some(valid_card);
+    trigger_def.valid_card = valid_card;
     trigger_def.valid_target = event_player.clone();
     let or_trigger = or_branch.map(|(or_mode, or_filter)| {
         let mut alt = crate::types::ability::TriggerDefinition::new(or_mode);
@@ -5107,7 +5107,7 @@ fn try_parse_lose_control_delayed_trigger(
         TriggerMode::ChangesController {
             side: ControlChangeSide::Loses,
         },
-        valid_card,
+        Some(valid_card),
         None,
         inner,
         None,
@@ -5348,7 +5348,7 @@ fn try_parse_when_next_event(tp: TextPair) -> Option<ParsedEffectClause> {
 
         let mut clause = build_when_next_delayed_trigger(
             TriggerMode::SpellCast,
-            spell_filter,
+            Some(spell_filter),
             Some(TargetFilter::Controller),
             inner,
             Some((TriggerMode::AbilityActivated, Some(ability_filter))),
@@ -5366,7 +5366,7 @@ fn try_parse_when_next_event(tp: TextPair) -> Option<ParsedEffectClause> {
     if let Some(spell_filter) = try_parse_when_next_spell_pair_or_loyalty(condition_fragment) {
         let mut clause = build_when_next_delayed_trigger(
             TriggerMode::SpellCast,
-            spell_filter,
+            Some(spell_filter),
             Some(TargetFilter::Controller),
             inner,
             // Any loyalty ability: no object qualifier on the activation leg.
@@ -5809,19 +5809,35 @@ fn parse_reflexive_excess_damage_trigger(before_lower: &str) -> Option<TriggerDe
 }
 
 /// CR 603.7: nom body for "copy the next [type] spell you cast this turn when
-/// you cast it[, optionally with copy retarget permission]".
+/// you cast it" / "copy the next loyalty ability you activate this turn when
+/// you activate it" (Jaya's Phoenix) [, optionally with copy retarget
+/// permission]. Yields the event the delayed trigger waits for and its object
+/// qualifier (none for any loyalty ability).
 fn parse_copy_next_spell_when_cast_body(
     input: &str,
-) -> OracleResult<'_, (TargetFilter, CopyRetargetPermission)> {
-    let (rest, spell_part) = preceded(
+) -> OracleResult<'_, ((TriggerMode, Option<TargetFilter>), CopyRetargetPermission)> {
+    let (rest, event) = preceded(
         tag("copy the next "),
-        take_until(" you cast this turn when you cast it"),
+        alt((
+            // CR 606.3: a loyalty ability is an activated ability of a
+            // planeswalker; any one qualifies.
+            value(
+                (TriggerMode::LoyaltyAbilityActivated, None),
+                tag("loyalty ability you activate this turn when you activate it"),
+            ),
+            map_opt(
+                terminated(
+                    take_until(" you cast this turn when you cast it"),
+                    tag(" you cast this turn when you cast it"),
+                ),
+                |spell_part: &str| {
+                    extract_when_next_spell_filter(spell_part.trim())
+                        .map(|filter| (TriggerMode::SpellCast, Some(filter)))
+                },
+            ),
+        )),
     )
     .parse(input)?;
-    let (rest, _) = tag(" you cast this turn when you cast it").parse(rest)?;
-
-    let filter =
-        extract_when_next_spell_filter(spell_part.trim()).ok_or_else(|| oracle_err(spell_part))?;
 
     let (rest, retarget) = alt((
         map(
@@ -5838,14 +5854,14 @@ fn parse_copy_next_spell_when_cast_body(
     ))
     .parse(rest)?;
 
-    Ok((rest, (filter, retarget)))
+    Ok((rest, (event, retarget)))
 }
 
 /// CR 603.7: Parse "copy the next [type] spell you cast this turn when you cast it"
 /// — a one-shot delayed trigger that copies the next matching spell at cast time.
 /// Tzaangor Shaman (issue #1191) uses this wording instead of "when you next cast …".
 fn try_parse_copy_next_spell_when_cast(tp: TextPair) -> Option<ParsedEffectClause> {
-    let (_, (combined_filter, retarget)) = all_consuming(parse_copy_next_spell_when_cast_body)
+    let (_, ((mode, valid_card), retarget)) = all_consuming(parse_copy_next_spell_when_cast_body)
         .parse(tp.lower)
         .ok()?;
 
@@ -5861,8 +5877,8 @@ fn try_parse_copy_next_spell_when_cast(tp: TextPair) -> Option<ParsedEffectClaus
     );
 
     Some(build_when_next_delayed_trigger(
-        TriggerMode::SpellCast,
-        combined_filter,
+        mode,
+        valid_card,
         Some(TargetFilter::Controller),
         inner,
         None,

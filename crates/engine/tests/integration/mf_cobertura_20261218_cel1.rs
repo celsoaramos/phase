@@ -21426,3 +21426,105 @@ fn captured_by_the_consulate_leaves_a_two_target_spell_alone() {
         (Zone::Graveyard, Zone::Battlefield, 18)
     );
 }
+
+/// Passa a prioridade (resolvendo o que estiver na pilha) até o segundo
+/// principal de P0 com a pilha vazia; numa escolha, prefere a opção que cita
+/// "Teste" (o tipo de planeswalker dos testes).
+fn pass_to_postcombat_main(runner: &mut GameRunner) {
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { player } if player == P0)
+        {
+            return;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains("Teste"))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!(
+        "não chegou ao segundo principal: {:?}",
+        runner.state().waiting_for
+    );
+}
+
+const JAYAS_PHOENIX: &str = "Flying, haste\nWhenever this creature deals combat damage to a \
+player or planeswalker, copy the next loyalty ability you activate this turn when you activate \
+it. You may choose new targets for the copy.\nWhenever you cast a planeswalker spell, you may \
+return this card from your graveyard to the battlefield.";
+
+const DRAINING_WALKER: &str = "[−1]: Target player loses 2 life.";
+
+/// P0 tem Jaya's Phoenix (2/2) e um planeswalker com "−1: Target player
+/// loses 2 life". Se `attack`, a Fênix ataca P1 sem bloqueio; no segundo
+/// principal P0 ativa o −1 mirando P1. Devolve a vida de P1.
+fn jayas_phoenix(attack: bool) -> i32 {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let phoenix = scenario
+        .add_creature_from_oracle(P0, "Jaya's Phoenix", 2, 2, JAYAS_PHOENIX)
+        .id();
+    let walker = scenario
+        .add_planeswalker_from_oracle(P0, "Andarilho", "Teste", 3, DRAINING_WALKER)
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    let attacks = if attack {
+        vec![(phoenix, AttackTarget::Player(P1))]
+    } else {
+        Vec::new()
+    };
+    runner.declare_attackers(&attacks).expect("declara ataque");
+    pass_to_postcombat_main(&mut runner);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: walker,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −1");
+    for _ in 0..60 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(P1)),
+                }
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    life(&runner, P1)
+}
+
+/// CR 603.7: depois do dano de combate, o −1 ativado no mesmo turno é
+/// copiado: 2 do ataque + 2 do −1 + 2 da cópia.
+#[test]
+fn jayas_phoenix_copies_the_next_loyalty_ability() {
+    assert_eq!(jayas_phoenix(true), 14);
+}
+
+/// Controle: sem dano de combate não há cópia: só os 2 do −1.
+#[test]
+fn jayas_phoenix_without_combat_damage_copies_nothing() {
+    assert_eq!(jayas_phoenix(false), 18);
+}
