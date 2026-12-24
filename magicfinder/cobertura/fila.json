@@ -4795,9 +4795,10 @@
   },
   {
    "carta": "Nick Fury, Spymaster",
-   "estado": "bloqueada",
-   "grupo": 112,
-   "motivo": "\"It enters tapped and attacking and gains indestructible until end of turn\": o \"e ganha indestrutível\" cai junto com o \"entra virada e atacando\"; e separado, o \"ela\" depois de uma colocação sem alvo (da mão) vira a própria fonte — o indestrutível iria para a Nick Fury"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec34): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec34",
+   "grupo": 112
   },
   {
    "carta": "Intet, the Dreamer",
@@ -7801,8 +7802,9 @@
   },
   {
    "carta": "Turntimber Symbiosis",
-   "estado": "bloqueada",
-   "motivo": "'If that card has mana value 3 or less, it enters with three additional +1/+1 counters' é marcador condicional na ENTRADA da carta escolhida no Dig; Effect::Dig não carrega marcadores de entrada (só enter_tapped/enters_attacking, que passam pelo DigChoice e pelas completions em lote). Pôr os marcadores depois da entrada seria erro calado (gatilhos de entrada veriam a criatura sem eles)"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec34): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec34"
   },
   {
    "carta": "Banefire",
