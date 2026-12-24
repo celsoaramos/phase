@@ -2496,9 +2496,9 @@
   {
    "carta": "Varchild's War-Riders",
    "estado": "bloqueada",
-   "grupo": 338,
-   "motivo": "o custo de manutenção cumulativa \"have an opponent create a 1/1 red Survivor creature token\" é um custo-efeito feito por outro jogador, que o motor não paga",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "motivo": "o custo \"have an opponent create a token\" exige escolher um oponente por marcador de idade (em multijogador, oponentes diferentes por ficha); o pagamento por escolha (mec38) só escolhe objetos, não jogadores, e o Token do custo cria para o controlador quando não há jogador escolhido",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 338
   },
   {
    "carta": "War Historian",
@@ -2744,10 +2744,10 @@
   },
   {
    "carta": "Anurid Scavenger",
-   "estado": "bloqueada",
-   "grupo": 386,
-   "motivo": "o custo do \"unless\" (\"put a card from your graveyard on the bottom of your library\") não existe como custo: o custo de pôr no grimório só cobre o próprio card",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec38): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 386
   },
   {
    "carta": "Kotose, the Silent Spider",
@@ -3690,31 +3690,31 @@
   },
   {
    "carta": "Sheltering Ancient",
-   "estado": "bloqueada",
-   "grupo": 81,
-   "motivo": "o custo de cumulative upkeep \"put a +1/+1 counter on a creature an opponent controls\" (escolha de criatura do oponente como custo) não é suportado",
-   "branch": "card/mf-cobertura-20261219-cel2"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec38): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 81
   },
   {
    "carta": "Herald of Leshrac",
-   "estado": "bloqueada",
-   "grupo": 81,
-   "motivo": "O custo de cumulative upkeep \"Gain control of a land you don't control\" (EffectCost GainControl com escolha de terreno) não é pagável pela autoridade de pagamento de cumulative upkeep, então o gatilho de manutenção não é sintetizado.",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec38): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 81
   },
   {
    "carta": "Jötun Grunt",
    "estado": "bloqueada",
-   "grupo": 81,
-   "motivo": "O custo de cumulative upkeep \"Put two cards from a single graveyard on the bottom of their owner's library\" (EffectCost PutAtLibraryPosition com escolha de cards) não é pagável pela autoridade de pagamento de cumulative upkeep, então o gatilho de manutenção não é sintetizado.",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "motivo": "o pagamento por escolha de objeto (mec38) cobre um card por perna, mas aqui cada marcador de idade pede dois cards de um mesmo cemitério (cemitérios diferentes por marcador são permitidos); a restrição \"from a single graveyard\" só existe para alvos (TargetSelectionConstraint::SameZoneOwner) e o PutAtLibraryPosition do custo não a carrega",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 81
   },
   {
    "carta": "Karplusan Minotaur",
    "estado": "bloqueada",
-   "grupo": 81,
-   "motivo": "O custo de cumulative upkeep \"Flip a coin\" (EffectCost FlipCoins) não é aceito pela autoridade de pagamento (supports_effect_cost_payment só cobre marcadores, mana fixa e compra), então o gatilho de manutenção não é sintetizado e nenhuma moeda é lançada.",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "motivo": "os gatilhos de moeda agora jogam certo (o alvo do dano da moeda perdida é anunciado por um oponente, testado), mas o custo de manutenção cumulativa \"Flip a coin\" segue sem pagamento: a escolha do Krark's Thumb (CR 614.1a) teria de suspender e retomar o pagamento da manutenção, e o pagador determinístico de custo-efeito não carrega isso, então o gatilho de manutenção não é instalado",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 81
   },
   {
    "carta": "Drana, the Last Bloodchief",
@@ -4301,10 +4301,10 @@
   },
   {
    "carta": "Thought Lash",
-   "estado": "bloqueada",
-   "grupo": 551,
-   "motivo": "não existe gatilho \"when a player doesn't pay ~'s cumulative upkeep\": o cumulative upkeep sintetizado não emite evento de recusa",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec38): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 551
   },
   {
    "carta": "Graceful Reprieve",
