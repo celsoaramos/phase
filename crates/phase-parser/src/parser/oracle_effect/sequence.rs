@@ -1,7 +1,7 @@
 use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{is_not, tag, tag_no_case, take_till, take_until};
-use nom::character::complete::{anychar, multispace0, multispace1, one_of};
+use nom::character::complete::{alpha1, anychar, multispace0, multispace1, one_of};
 use nom::combinator::{
     all_consuming, eof, map, map_opt, not, opt, peek, recognize, rest, value, verify,
 };
@@ -492,6 +492,43 @@ fn has_conditional_search_result_destination(lower: &str) -> bool {
         value((), parse_search_result_put_onto_battlefield_restatement).parse(input)
     }
 
+    // CR 400.7 + CR 608.2c: a leading "still <zone>" source gate owns the
+    // delivery and its "Otherwise" alternative (Auratouched Mage: "If ~ is
+    // still on the battlefield, put that Aura card onto the battlefield
+    // attached to it. Otherwise, reveal the Aura card and put it into your
+    // hand").
+    fn parse_source_still_guarded_put(
+        input: &str,
+    ) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
+        fn found_card_referent(input: &str) -> OracleResult<'_, ()> {
+            alt((
+                value((), parse_search_result_referent),
+                value(
+                    (),
+                    (alt((tag("that "), tag("the "))), alpha1, tag(" card ")),
+                ),
+            ))
+            .parse(input)
+        }
+        let (input, _) = (
+            tag("if "),
+            super::super::oracle_nom::condition::parse_source_still_in_zone_condition,
+            tag(", "),
+            opt(tag("you may ")),
+            tag("put "),
+            found_card_referent,
+            tag("onto the battlefield"),
+            is_not("."),
+            tag(". otherwise, "),
+            opt((tag("reveal "), found_card_referent, tag("and "))),
+            tag("put "),
+            found_card_referent,
+            tag("into your hand"),
+        )
+            .parse(input)?;
+        Ok((input, ()))
+    }
+
     let bare = strip_search_result_subject(lower.trim().trim_end_matches('.'));
     parse_clause(bare).is_ok()
         || nom_primitives::scan_at_word_boundaries(lower, |input| {
@@ -499,6 +536,7 @@ fn has_conditional_search_result_destination(lower: &str) -> bool {
         })
         .is_some()
         || nom_primitives::scan_at_word_boundaries(lower, parse_searched_for_guarded_put).is_some()
+        || nom_primitives::scan_at_word_boundaries(lower, parse_source_still_guarded_put).is_some()
 }
 
 /// CR 608.2c: a later "put/shuffle the chosen … and the rest …" instruction owns where the found cards go.

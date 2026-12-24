@@ -4415,7 +4415,17 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         // (Sovereigns of Lost Alara). With no target in the trigger, "that
         // creature" is the attacker the event names.
         if def.mode == TriggerMode::Attacks && def.valid_target.is_none() {
-            rebind_attack_aura_fetch_to_attacker(execute);
+            rebind_aura_fetch_subject(execute, &TargetFilter::TriggeringSource);
+        }
+        // CR 303.4f + CR 608.2k: "When this creature enters, search your library
+        // for an Aura card that could enchant it" (Auratouched Mage). With no
+        // target in the trigger, "it" is the source that entered.
+        if def.mode == TriggerMode::ChangesZone
+            && def.destination == Some(Zone::Battlefield)
+            && def.valid_card == Some(TargetFilter::SelfRef)
+            && def.valid_target.is_none()
+        {
+            rebind_aura_fetch_subject(execute, &TargetFilter::SelfRef);
         }
         if mode_carries_event_source_object(&def.mode)
             && !valid_target_blocks_event_source_lift(
@@ -5186,16 +5196,18 @@ fn positive_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRef> 
     }
 }
 
-/// CR 303.4f + CR 608.2k: in an untargeted attack trigger, the Aura-fetch chain's
-/// "that creature" (`CanEnchant { ParentTarget }` on the search, and the attach
-/// host) is the attacking creature (`TriggeringSource`). Stops at the first
-/// link that introduces a chosen object target.
-fn rebind_attack_aura_fetch_to_attacker(ability: &mut AbilityDefinition) {
+/// CR 303.4f + CR 608.2k: in an untargeted trigger, the Aura-fetch chain's
+/// "that creature" / "it" (`CanEnchant { ParentTarget }` on the search, and the
+/// attach host) is the trigger's subject: the attacking creature
+/// (`TriggeringSource`) of an attack trigger, or the source of a self-ETB
+/// trigger (`SelfRef`). Stops at the first link that introduces a chosen
+/// object target.
+fn rebind_aura_fetch_subject(ability: &mut AbilityDefinition, subject: &TargetFilter) {
     let Effect::SearchLibrary { filter, .. } = ability.effect.as_mut() else {
         return;
     };
     let mut rebound = false;
-    rebind_can_enchant_parent_target(filter, &mut rebound);
+    rebind_can_enchant_parent_target(filter, subject, &mut rebound);
     if !rebound {
         return;
     }
@@ -5206,20 +5218,24 @@ fn rebind_attack_aura_fetch_to_attacker(ability: &mut AbilityDefinition) {
         }
         if let Effect::Attach { target, .. } = link.effect.as_mut() {
             if matches!(target, TargetFilter::ParentTarget) {
-                *target = TargetFilter::TriggeringSource;
+                *target = subject.clone();
             }
         }
         node = link.sub_ability.as_deref_mut();
     }
 }
 
-fn rebind_can_enchant_parent_target(filter: &mut TargetFilter, rebound: &mut bool) {
+fn rebind_can_enchant_parent_target(
+    filter: &mut TargetFilter,
+    subject: &TargetFilter,
+    rebound: &mut bool,
+) {
     match filter {
         TargetFilter::Typed(tf) => {
             for prop in tf.properties.iter_mut() {
                 if let FilterProp::CanEnchant { target } = prop {
                     if matches!(target.as_ref(), TargetFilter::ParentTarget) {
-                        **target = TargetFilter::TriggeringSource;
+                        **target = subject.clone();
                         *rebound = true;
                     }
                 }
@@ -5227,7 +5243,7 @@ fn rebind_can_enchant_parent_target(filter: &mut TargetFilter, rebound: &mut boo
         }
         TargetFilter::Or { filters } | TargetFilter::And { filters } => {
             for f in filters.iter_mut() {
-                rebind_can_enchant_parent_target(f, rebound);
+                rebind_can_enchant_parent_target(f, subject, rebound);
             }
         }
         _ => {}

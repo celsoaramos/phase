@@ -21472,7 +21472,8 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         //
         // CR 303.4: `CanEnchant` resolves its referent through
         // `filter::referenced_targets_for_filter`, which answers the EMPTY list
-        // for every filter except `ParentTarget` / `ParentTargetSlot` — so it
+        // for every filter except `ParentTarget` / `ParentTargetSlot` /
+        // `TriggeringSource` / `SelfRef` — so it
         // diverges exactly when the nested filter does, and this recursion is
         // precise rather than merely conservative.
         FilterProp::CanEnchant { target } => filter_binding_diverges(target, reader),

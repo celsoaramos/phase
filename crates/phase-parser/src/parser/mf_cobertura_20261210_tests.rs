@@ -1077,3 +1077,115 @@ fn counted_number_keeps_the_life_total_reader_and_needs_the_anaphor() {
     let text = format!("{:?}", probe.abilities);
     assert!(text.contains("Unimplemented"), "{text}");
 }
+
+/// CR 400.7 + CR 608.2c + CR 303.4f: Auratouched Mage — the "still on the
+/// battlefield" gate reads the source, the gated put attaches the found Aura to
+/// the source ("it" after a gate that names ~), and "Otherwise" reveals the
+/// found card and puts it into the hand. The search has no intrinsic delivery.
+#[test]
+fn auratouched_mage_gates_the_attached_put_on_the_source_staying() {
+    use crate::types::ability::{AbilityCondition, FilterProp, TypedFilter};
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "When this creature enters, search your library for an Aura card that could enchant it. If this creature is still on the battlefield, put that Aura card onto the battlefield attached to it. Otherwise, reveal the Aura card and put it into your hand. Then shuffle.",
+        "Auratouched Mage",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let text = format!("{:?}", parsed.triggers);
+    assert!(!text.contains("Unimplemented"), "{text}");
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(matches!(&*execute.effect, Effect::SearchLibrary { .. }));
+    let put = execute.sub_ability.as_deref().expect("gated put");
+    assert!(
+        matches!(
+            &*put.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{put:?}"
+    );
+    assert_eq!(
+        put.condition,
+        Some(AbilityCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(TypedFilter {
+                properties: vec![FilterProp::InZone {
+                    zone: Zone::Battlefield
+                }],
+                ..Default::default()
+            }),
+        })
+    );
+    let attach = put.sub_ability.as_deref().expect("attach");
+    assert!(
+        matches!(
+            &*attach.effect,
+            Effect::Attach {
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        ),
+        "{attach:?}"
+    );
+    let otherwise = put.else_ability.as_deref().expect("otherwise");
+    assert!(
+        matches!(
+            &*otherwise.effect,
+            Effect::Reveal {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{otherwise:?}"
+    );
+    let to_hand = otherwise.sub_ability.as_deref().expect("to hand");
+    assert!(
+        matches!(
+            &*to_hand.effect,
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{to_hand:?}"
+    );
+}
+
+/// Control: the bare source-zone gate ("if ~ is on the battlefield") may name
+/// a new object an earlier instruction moved, so it stays unread outside an
+/// activated ability's head; and "reveal the top card" is not a back-reference.
+#[test]
+fn source_still_gate_requires_still_and_reveal_needs_a_type_word() {
+    let bare = parse(
+        "When this creature enters, draw a card. If this creature is on the battlefield, put a +1/+1 counter on it.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let text = format!("{:?}", bare.triggers);
+    assert!(!text.contains("SourceMatchesFilter"), "{text}");
+    let still = parse(
+        "When this creature enters, draw a card. If this creature is still on the battlefield, put a +1/+1 counter on it.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let text = format!("{:?}", still.triggers);
+    assert!(text.contains("SourceMatchesFilter"), "{text}");
+    let top = parse(
+        "Look at the top card of your library. Reveal the top card.",
+        "Probe",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let text = format!("{:?}", top.abilities);
+    assert!(!text.contains("Reveal { target: ParentTarget"), "{text}");
+}

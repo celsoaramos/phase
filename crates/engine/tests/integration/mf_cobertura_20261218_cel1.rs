@@ -22176,3 +22176,97 @@ fn broadcast_cant_block_reaches_a_creature_that_enters_later() {
     assert!(!stomp(true));
     assert!(stomp(false));
 }
+
+// ---------------------------------------------------------------------------
+// Auratouched Mage — When this creature enters, search your library for an
+// Aura card that could enchant it. If this creature is still on the
+// battlefield, put that Aura card onto the battlefield attached to it.
+// Otherwise, reveal the Aura card and put it into your hand. Then shuffle.
+// ---------------------------------------------------------------------------
+
+const AURATOUCHED_MAGE: &str = "When this creature enters, search your library for an Aura card that could enchant it. If this creature is still on the battlefield, put that Aura card onto the battlefield attached to it. Otherwise, reveal the Aura card and put it into your hand. Then shuffle.";
+
+/// Conjura o Auratouched Mage; com o gatilho de entrada na pilha, o Mage vai
+/// (ou não) para o cemitério. Devolve a zona da Aura buscada, se ela ficou
+/// presa ao Mage, e a zona do Mage.
+fn auratouched_mage(leaves: bool) -> (Zone, bool, Zone) {
+    use engine::game::game_object::AttachTarget;
+    use engine::types::ability::{TargetFilter, TypedFilter};
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let mage = s
+        .add_creature_to_hand_from_oracle(P0, "Auratouched Mage", 3, 3, AURATOUCHED_MAGE)
+        .with_mana_cost(free())
+        .id();
+    let aura = s
+        .add_spell_to_library_top(P0, "Asa", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .with_keyword(Keyword::Enchant(TargetFilter::Typed(
+            TypedFilter::creature(),
+        )))
+        .id();
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, mage), "conjura o Mage");
+    for _ in 0..10 {
+        if runner.state().stack.len() == 1
+            && runner.state().objects[&mage].zone == Zone::Battlefield
+        {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    assert_eq!(
+        runner.state().stack.len(),
+        1,
+        "o gatilho de entrada está na pilha"
+    );
+    if leaves {
+        let st = runner.state_mut();
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(st, mage, Zone::Graveyard, &mut events);
+    }
+    for _ in 0..4 {
+        if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    // CR 701.23a: the search offers the Aura; pick it.
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::SearchChoice { ref cards, .. } if cards == &vec![aura]),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::SelectCards { cards: vec![aura] })
+        .expect("escolhe a Aura");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (
+        st.objects[&aura].zone,
+        st.objects[&aura].attached_to == Some(AttachTarget::Object(mage)),
+        st.objects[&mage].zone,
+    )
+}
+
+/// CR 303.4f + CR 608.2c: com o Mage no campo, a Aura buscada entra presa a
+/// ele.
+#[test]
+fn auratouched_mage_attaches_the_found_aura_while_it_stays() {
+    assert_eq!(
+        auratouched_mage(false),
+        (Zone::Battlefield, true, Zone::Battlefield)
+    );
+}
+
+/// CR 400.7 + CR 608.2c: o Mage saiu do campo antes da resolução, então ele
+/// não está "ainda" no campo; a Aura vai para a mão.
+#[test]
+fn auratouched_mage_sends_the_aura_to_hand_once_it_left() {
+    assert_eq!(auratouched_mage(true), (Zone::Hand, false, Zone::Graveyard));
+}

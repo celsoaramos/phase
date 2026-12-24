@@ -1006,6 +1006,24 @@ pub(super) fn strip_activated_head_source_zone_gate(
     Some((source_zone_ability_condition(&condition)?, body))
 }
 
+/// CR 400.7 + CR 608.2c: a resolving instruction's opening "If <this object> is
+/// still <zone>, …" (Auratouched Mage: "If this creature is still on the
+/// battlefield, put that Aura card onto the battlefield attached to it").
+/// "Still" names the ability's own source object, so the gate reads that exact
+/// incarnation wherever the instruction stands in the chain: once the source has
+/// changed zones it is a new object and the gate is false.
+pub(super) fn strip_source_still_in_zone_gate(text: &str) -> Option<(AbilityCondition, String)> {
+    let (condition_fragment, body) = split_leading_conditional(text)?;
+    let condition_lower = condition_fragment.to_lowercase();
+    let (_, condition) = all_consuming(preceded(
+        tag("if "),
+        nom_condition::parse_source_still_in_zone_condition,
+    ))
+    .parse(condition_lower.trim())
+    .ok()?;
+    Some((source_zone_ability_condition(&condition)?, body))
+}
+
 pub(super) fn strip_additional_cost_conditional(text: &str) -> (Option<AbilityCondition>, String) {
     let lower = text.to_lowercase();
 

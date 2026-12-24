@@ -8075,6 +8075,11 @@ pub(crate) fn source_subject_matches_filter(
         crate::types::game_state::TriggerSourceRead::ExactLive(object) => {
             matches_target_filter(state, object.id, filter, &context)
         }
+        // CR 400.7: the captured incarnation has left its zone, so it is in no
+        // zone at all; last known information cannot answer where it is now.
+        crate::types::game_state::TriggerSourceRead::Latched(_) if is_source_zone_query(filter) => {
+            false
+        }
         crate::types::game_state::TriggerSourceRead::Latched(_) => {
             // Prefer the exact-incarnation EXIT snapshot over the trigger-time
             // appearance. A designation gained after triggering but before
@@ -8108,6 +8113,26 @@ pub(crate) fn source_subject_matches_filter(
             }
         }
     }
+}
+
+/// CR 400.7: true when `filter` asks only where the source is (the
+/// `SourceInZone` reading: a typed filter whose every property is `InZone`).
+/// An object that changes zones becomes a new object, so a departed
+/// incarnation is in no zone and such a query is false for it, whatever its
+/// last known information says.
+fn is_source_zone_query(filter: &TargetFilter) -> bool {
+    matches!(
+        filter,
+        TargetFilter::Typed(TypedFilter {
+            type_filters,
+            controller: None,
+            properties,
+        }) if type_filters.is_empty()
+            && !properties.is_empty()
+            && properties
+                .iter()
+                .all(|property| matches!(property, FilterProp::InZone { .. }))
+    )
 }
 
 /// CR 400.7 + CR 608.2h: The exit last-known information recorded for one exact
@@ -8195,6 +8220,10 @@ pub(crate) fn source_incarnation_matches_filter(
         .is_some_and(|object| object.incarnation == incarnation)
     {
         return matches_target_filter(state, object_id, filter, context);
+    }
+    // CR 400.7: a departed incarnation is in no zone.
+    if is_source_zone_query(filter) {
+        return false;
     }
     exit_lki_for_incarnation(state, object_id, incarnation).is_some_and(|lki| {
         matches_target_filter_on_lki_snapshot_for_incarnation(
@@ -12848,6 +12877,12 @@ pub(crate) fn referenced_targets_for_filter(
                 .into_iter()
                 .collect()
         }
+        // CR 303.4f + CR 608.2k: "an Aura card that could enchant it" in an
+        // untargeted self-ETB trigger (Auratouched Mage) names the ability's
+        // source. Its ruling reads the source as it currently exists, or as it
+        // last existed if it has left; the object's own characteristics are
+        // what the enchant filter reads either way.
+        TargetFilter::SelfRef => vec![TargetRef::Object(ability.source_id)],
         _ => vec![],
     }
 }

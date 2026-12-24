@@ -60424,7 +60424,11 @@ fn unsupported_search_result_guard(
     ctx: &ParseContext,
 ) -> Option<(String, ParsedEffectClause)> {
     adjacent_search_result_owners(clauses, ctx, None)?;
-    if search_result_reveal_guard(text, clauses, ctx).is_some() {
+    // CR 400.7 + CR 608.2c: a "still <zone>" source gate reads only the
+    // ability's source, never the found card, so it is a supported guard.
+    if search_result_reveal_guard(text, clauses, ctx).is_some()
+        || conditions::strip_source_still_in_zone_gate(text).is_some()
+    {
         return None;
     }
     let mut trial = ctx.clone_throwaway();
@@ -63383,6 +63387,17 @@ fn parse_effect_chain_ir_body(
         } else {
             (condition, text)
         };
+        // CR 400.7 + CR 608.2c: "If <this object> is still <zone>, …" reads
+        // the ability's own source incarnation at any point of the chain
+        // (Auratouched Mage's search delivery).
+        let (condition, text, source_gate_named_source) = if condition.is_none() {
+            match conditions::strip_source_still_in_zone_gate(&text) {
+                Some((cond, body)) => (Some(cond), body, true),
+                None => (None, text, false),
+            }
+        } else {
+            (condition, text, false)
+        };
         // CR 602.2a + CR 608.2c + CR 400.7: an activated ability's opening "If
         // <this object> is <zone>, …" gates its resolution on the source
         // incarnation it was activated from (Frenetic Sliver, Durkwood Tracker).
@@ -65086,16 +65101,26 @@ fn parse_effect_chain_ir_body(
             // (CR 109.2b), not the ability's source (CR 113.7) — so Decree of
             // Silence and Charitable Levy stopped sacrificing themselves, and
             // Thing in the Ice and The Emperor of Palamecia stopped transforming.
-            object_pronoun_ref: chunk_object_referent.clone().or_else(|| {
-                (!binds_source_counter_pronoun)
-                    .then(|| ctx.object_pronoun_ref.clone())
-                    .flatten()
-            }),
+            // CR 608.2c: a "still <zone>" gate of THIS instruction names the
+            // source, nearer than any earlier clause's referent (Auratouched
+            // Mage: "If ~ is still on the battlefield, put that Aura card onto
+            // the battlefield attached to it").
+            object_pronoun_ref: if source_gate_named_source {
+                Some(TargetFilter::SelfRef)
+            } else {
+                chunk_object_referent.clone().or_else(|| {
+                    (!binds_source_counter_pronoun)
+                        .then(|| ctx.object_pronoun_ref.clone())
+                        .flatten()
+                })
+            },
             // CR 608.2c: the per-member iteration's member, from the
             // published-population for-each arm ONLY — never from the chain's
             // prior typed referent or the trigger-level pronoun pin.
             iterated_member_ref: chunk_iterated_member_ref,
-            object_pronoun_role: if chunk_object_referent.is_none() && !binds_source_counter_pronoun
+            object_pronoun_role: if chunk_object_referent.is_none()
+                && !binds_source_counter_pronoun
+                && !source_gate_named_source
             {
                 ctx.object_pronoun_role
             } else {
@@ -69403,16 +69428,17 @@ pub(super) struct PutZoneChangeParts {
     /// bound controller and an honest `Effect::unimplemented`.
     pub(super) enters_under: EntersUnderSpec,
     /// CR 303.4i + CR 608.2c: the object the moved permanent enters attached to
-    /// — `Some` only for "... onto the battlefield attached to it" inside a
-    /// per-member iteration, where "it" is the iterated member
-    /// ([`ParseContext::iterated_member_ref`]).
+    /// — `Some` only for "... onto the battlefield attached to it" where "it"
+    /// is the iterated member of a per-member iteration
+    /// ([`ParseContext::iterated_member_ref`]) or the source an instruction or
+    /// source gate just named.
     pub(super) attach_host: Option<TargetFilter>,
 }
 
 /// CR 303.4i + CR 608.2c: the post-destination tail "[tapped] [under your
 /// control] attached to it" of a put-onto-the-battlefield clause, consumed to
-/// the end of the clause. Only the iteration-member "it" is recognized; a
-/// self-reference or named host ("attached to this creature") is not.
+/// the end of the clause. Only the bare pronoun "it" is recognized; a named
+/// host ("attached to this creature") is not.
 fn parse_put_attached_to_iterated_member_tail(after_lower: &str) -> bool {
     (
         opt(tag::<_, _, OracleError<'_>>(" tapped")),
@@ -69861,8 +69887,17 @@ fn try_parse_put_zone_change_parts(
             // attached to it" under a per-member iteration — the host is the
             // iterated member. Tried only when an iterated member exists, so
             // every other put clause lowers exactly as before.
+            // CR 303.4f + CR 608.2c: outside an iteration, "it" is the source
+            // when an instruction or a source gate just named it (Auratouched
+            // Mage: "If ~ is still on the battlefield, put that Aura card onto
+            // the battlefield attached to it").
             let attach_host = (destination == Zone::Battlefield)
-                .then(|| ctx.iterated_member_ref.clone())
+                .then(|| {
+                    ctx.iterated_member_ref.clone().or_else(|| {
+                        (ctx.object_pronoun_ref == Some(TargetFilter::SelfRef))
+                            .then_some(TargetFilter::SelfRef)
+                    })
+                })
                 .flatten()
                 .filter(|_| parse_put_attached_to_iterated_member_tail(after.lower));
             return Some(PutZoneChangeParts {
