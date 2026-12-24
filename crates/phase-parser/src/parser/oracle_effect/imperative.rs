@@ -17760,13 +17760,19 @@ fn assimilate_card_chain(target: TargetFilter, origin: Option<Zone>) -> AbilityD
 /// period before end of input. The target phrase itself is delegated to
 /// `parse_target_with_ctx`, the shared target-phrase authority.
 ///
+/// The subject is either an announced target ("target attacking creature",
+/// Portal Mage) or the per-member anaphor "that creature" of a leading
+/// "for each attacking creature, …" (Windshaper Planetar) or "for each of
+/// them, …" (Tuvok) loop, which the target-phrase authority reads as
+/// `TargetFilter::ParentTarget` and the member-driven `repeat_for` driver
+/// rebinds to each member in turn (CR 608.2c).
+///
 /// Fails closed (returns `None`, so the caller falls through to the imperative
 /// `Effect::Unimplemented` fallback and coverage stays red) when the subject is
-/// not an announced target, when the target phrase leaves an unconsumed
-/// remainder, or when it does not resolve to a typed filter. This keeps the
-/// per-attacker "for each attacking creature, you may reselect … that
-/// creature" (Windshaper Planetar, Tuvok) and the player-only "reselect which
-/// player ~ is attacking" (Capricopian) shapes reporting as unsupported.
+/// neither of those, when the target phrase leaves an unconsumed remainder, or
+/// when it does not resolve to a typed filter or the parent anaphor. This keeps
+/// the player-only "reselect which player ~ is attacking" (Capricopian) shape
+/// reporting as unsupported.
 fn parse_reselect_attack_target(lower: &str, ctx: &mut ParseContext) -> Option<TargetFilter> {
     let (rest, _) = (
         tag::<_, _, OracleError<'_>>("reselect which "),
@@ -17782,13 +17788,21 @@ fn parse_reselect_attack_target(lower: &str, ctx: &mut ParseContext) -> Option<T
     )
         .parse(rest)
         .ok()?;
-    // Only an announced target is claimed; "that creature" (Windshaper Planetar,
-    // Tuvok) and "~" (Capricopian) stay red.
-    peek(tag::<_, _, OracleError<'_>>("target "))
-        .parse(subject)
-        .ok()?;
+    // Only an announced target or the loop member's "that creature" is
+    // claimed; "~" (Capricopian) stays red.
+    let (_, member_anaphor) = alt((
+        value(false, peek(tag::<_, _, OracleError<'_>>("target "))),
+        value(true, terminated(tag("that creature"), eof)),
+    ))
+    .parse(subject)
+    .ok()?;
     let (target, remainder) = parse_target_with_ctx(subject, ctx);
-    (remainder.trim().is_empty() && !matches!(target, TargetFilter::Any)).then_some(target)
+    let claimed = if member_anaphor {
+        matches!(target, TargetFilter::ParentTarget)
+    } else {
+        !matches!(target, TargetFilter::Any)
+    };
+    (remainder.trim().is_empty() && claimed).then_some(target)
 }
 
 /// CR 701.71a: recognize the `empower Jace N` keyword action.

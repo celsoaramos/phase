@@ -48327,12 +48327,13 @@ fn reaches_reselect_attack_target(def: &AbilityDefinition) -> bool {
     found
 }
 
-/// CR 508.7: the anchored reselection production claims only an announced
-/// target subject. The per-attacker "that creature" forms (Windshaper Planetar,
-/// Tuvok) and the player-only self form (Capricopian) stay unimplemented, while
-/// Misleading Signpost's full Oracle text parses to the reselection.
+/// CR 508.7 + CR 608.2c: the anchored reselection production claims an
+/// announced target subject (Misleading Signpost) and the per-member "that
+/// creature" anaphor of a for-each loop (Windshaper Planetar's "for each
+/// attacking creature"), which binds as `ParentTarget`. The player-only self
+/// form (Capricopian) stays unimplemented.
 #[test]
-fn reselect_production_keeps_out_of_claim_subjects_unimplemented() {
+fn reselect_production_claims_member_anaphors_and_keeps_self_form_unimplemented() {
     // Each parsed ability or trigger body, paired with the printed description
     // of the ability that carries it.
     let defs = |text: &str, name: &str, keywords: &[&str], types: &[&str], subtypes: &[&str]| {
@@ -48385,19 +48386,41 @@ fn reselect_production_keeps_out_of_claim_subjects_unimplemented() {
         "{signpost:?}"
     );
 
+    // Windshaper Planetar: one optional reselection repeated per attacking
+    // creature, each iteration's "that creature" bound as `ParentTarget`.
+    let windshaper = defs(
+        "Flash\nFlying\nWhen this creature enters during the declare attackers step, for each attacking creature, you may reselect which player or permanent that creature is attacking. (It can't attack its controller or their permanents.)",
+        "Windshaper Planetar",
+        &["Flash", "Flying"],
+        &["Creature"],
+        &["Angel"],
+    );
+    let [(_, planetar)] = windshaper.as_slice() else {
+        panic!("one trigger: {windshaper:?}");
+    };
+    assert!(!has_unimplemented(planetar), "{planetar:?}");
+    assert!(planetar.optional, "{planetar:?}");
+    assert!(
+        matches!(
+            &*planetar.effect,
+            Effect::ReselectAttackTarget {
+                target: TargetFilter::ParentTarget
+            }
+        ),
+        "{planetar:?}"
+    );
+    let Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount { filter },
+    }) = &planetar.repeat_for
+    else {
+        panic!("a per-attacker loop: {planetar:?}");
+    };
+    assert!(
+        filter_contains_filter_prop(filter, &|prop| matches!(prop, FilterProp::Attacking { .. })),
+        "{filter:?}"
+    );
+
     for (text, name, keywords, subtypes) in [
-        (
-            "Flash\nFlying\nWhen this creature enters during the declare attackers step, for each attacking creature, you may reselect which player or permanent that creature is attacking. (It can't attack its controller or their permanents.)",
-            "Windshaper Planetar",
-            &["Flash", "Flying"][..],
-            &["Angel"][..],
-        ),
-        (
-            "Flash\nWhen Tuvok enters during the declare attackers step, choose up to two target attacking creatures. For each of them, you may reselect which player or permanent that creature is attacking. (A creature can't attack its controller.)",
-            "Tuvok, Chief Tactical Officer",
-            &["Flash"][..],
-            &["Vulcan", "Officer"][..],
-        ),
         (
             "This creature enters with X +1/+1 counters on it.\n{2}: Put a +1/+1 counter on this creature, then you may reselect which player this creature is attacking. Only the player this creature is attacking may activate this ability and only during the declare attackers step. (It can't attack its controller.)",
             "Capricopian",

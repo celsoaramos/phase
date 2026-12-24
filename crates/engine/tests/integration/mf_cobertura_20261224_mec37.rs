@@ -1,0 +1,291 @@
+//! Cobertura da faixa C (mec37): reescolher o alvo de ataque de cada atacante.
+//!
+//! - Windshaper Planetar: "When this creature enters during the declare
+//!   attackers step, for each attacking creature, you may reselect which player
+//!   or permanent that creature is attacking." Cada criatura atacante tem a sua
+//!   própria reescolha, uma de cada vez (CR 508.7 + CR 608.2c), e continua
+//!   atacando (CR 508.7a), sempre um oponente do seu controlador (CR 508.7c).
+
+use engine::game::combat::AttackTarget;
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
+use engine::types::actions::GameAction;
+use engine::types::game_state::{AttackTargetChoicePurpose, GameState, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+
+const P2: PlayerId = PlayerId(2);
+
+const WINDSHAPER: &str = "Flash\nFlying\nWhen this creature enters during the declare attackers step, for each attacking creature, you may reselect which player or permanent that creature is attacking. (It can't attack its controller or their permanents.)";
+
+fn add_windshaper(sc: &mut GameScenario, owner: PlayerId) -> ObjectId {
+    sc.add_creature_to_hand_from_oracle(owner, "Windshaper Planetar", 4, 4, WINDSHAPER)
+        .from_oracle_text_with_keywords(&["Flash", "Flying"], WINDSHAPER)
+        .id()
+}
+
+fn life(state: &GameState, player: PlayerId) -> i32 {
+    state.players.iter().find(|p| p.id == player).unwrap().life
+}
+
+fn attack_target(state: &GameState, attacker: ObjectId) -> AttackTarget {
+    let combat = state.combat.as_ref().expect("combat");
+    combat
+        .attackers
+        .iter()
+        .find(|info| info.object_id == attacker)
+        .map(|info| info.attack_target)
+        .expect("still attacking")
+}
+
+/// Three players; P0 attacks P1 with `count` vanilla creatures of power 1, 2, 3, …;
+/// P1 holds the flash card built by `card`. Each player has a library.
+struct Board {
+    r: GameRunner,
+    attackers: Vec<ObjectId>,
+    card: ObjectId,
+}
+
+fn board(count: i32, card: fn(&mut GameScenario, PlayerId) -> ObjectId) -> Board {
+    let mut sc = GameScenario::new_n_player(3, 37);
+    sc.at_phase(Phase::PreCombatMain);
+    let attackers = (1..=count)
+        .map(|power| {
+            sc.add_creature(P0, &format!("Probe Attacker {power}"), power, 4)
+                .id()
+        })
+        .collect();
+    let card = card(&mut sc, P1);
+    for player in [P0, P1, P2] {
+        for _ in 0..5 {
+            sc.add_card_to_library_top(player, "Probe Library Card");
+        }
+    }
+    Board {
+        r: sc.build(),
+        attackers,
+        card,
+    }
+}
+
+impl Board {
+    fn act(&mut self, action: GameAction) {
+        self.r
+            .act(action.clone())
+            .unwrap_or_else(|error| panic!("{action:?} rejected: {error:?}"));
+    }
+
+    /// Declare every attacker at P1 and pass until P1 holds priority in the
+    /// declare attackers step.
+    fn attack_and_pass_to_p1(&mut self) {
+        self.r.advance_to_combat();
+        let attacks: Vec<_> = self
+            .attackers
+            .iter()
+            .map(|id| (*id, AttackTarget::Player(P1)))
+            .collect();
+        self.r.declare_attackers(&attacks).expect("legal attack");
+        for _ in 0..8 {
+            match self.r.state().waiting_for {
+                WaitingFor::Priority { player } if player == P1 => break,
+                WaitingFor::Priority { .. } => self.act(GameAction::PassPriority),
+                ref other => panic!("unexpected prompt before the flash cast: {other:?}"),
+            }
+        }
+        assert_eq!(self.r.state().phase, Phase::DeclareAttackers);
+    }
+
+    /// Cast the flash card and pass until the trigger reaches a decision,
+    /// answering a trigger target prompt with `targets`.
+    fn cast_until_decision(&mut self, targets: &[ObjectId]) {
+        self.r.cast(self.card).commit();
+        let mut pending_targets = targets.to_vec();
+        for _ in 0..24 {
+            match self.r.state().waiting_for.clone() {
+                WaitingFor::Priority { .. } if self.r.state().stack.is_empty() => return,
+                WaitingFor::Priority { .. } => self.act(GameAction::PassPriority),
+                WaitingFor::TriggerTargetSelection { .. } => {
+                    let target = (!pending_targets.is_empty())
+                        .then(|| TargetRef::Object(pending_targets.remove(0)));
+                    self.act(GameAction::ChooseTarget { target });
+                }
+                WaitingFor::OptionalEffectChoice { .. }
+                | WaitingFor::EntryAttackTargetChoice { .. } => return,
+                other => panic!("unexpected prompt while resolving the trigger: {other:?}"),
+            }
+        }
+        panic!("the trigger never reached a decision");
+    }
+
+    /// Answer the "you may" question if it is asked.
+    fn accept_optional(&mut self) {
+        if matches!(
+            self.r.state().waiting_for,
+            WaitingFor::OptionalEffectChoice { .. }
+        ) {
+            self.act(GameAction::DecideOptionalEffect { accept: true });
+        }
+    }
+
+    /// The pending reselection: its attacker and offered destinations.
+    fn reselect_prompt(&self) -> (ObjectId, Vec<AttackTarget>) {
+        match &self.r.state().waiting_for {
+            WaitingFor::EntryAttackTargetChoice {
+                player,
+                object_id,
+                valid_targets,
+                purpose,
+                ..
+            } => {
+                assert_eq!(*player, P1, "the trigger's controller chooses");
+                assert_eq!(*purpose, AttackTargetChoicePurpose::Reselect);
+                (*object_id, valid_targets.clone())
+            }
+            other => panic!("expected a reselection prompt, got {other:?}"),
+        }
+    }
+
+    /// Answer every reselection prompt through `pick`, recording which
+    /// attackers were asked, in order.
+    fn answer_reselections(&mut self, pick: impl Fn(ObjectId) -> AttackTarget) -> Vec<ObjectId> {
+        let mut asked = Vec::new();
+        for _ in 0..8 {
+            self.accept_optional();
+            if !matches!(
+                self.r.state().waiting_for,
+                WaitingFor::EntryAttackTargetChoice { .. }
+            ) {
+                break;
+            }
+            let (attacker, offered) = self.reselect_prompt();
+            assert_eq!(
+                offered.len(),
+                2,
+                "CR 508.7c: the two opponents of the attacking creature's controller"
+            );
+            assert!(offered.contains(&AttackTarget::Player(P1)));
+            assert!(offered.contains(&AttackTarget::Player(P2)));
+            asked.push(attacker);
+            self.act(GameAction::ChooseEntryAttackTarget {
+                target: pick(attacker),
+            });
+        }
+        asked
+    }
+
+    fn assert_trigger_done(&self) {
+        assert!(
+            self.r.state().stack.is_empty(),
+            "{:?}",
+            self.r.state().stack
+        );
+        assert!(
+            matches!(self.r.state().waiting_for, WaitingFor::Priority { .. }),
+            "{:?}",
+            self.r.state().waiting_for
+        );
+    }
+
+    fn finish_combat(&mut self) {
+        for _ in 0..60 {
+            if matches!(
+                self.r.state().phase,
+                Phase::EndCombat | Phase::PostCombatMain
+            ) {
+                return;
+            }
+            match self.r.state().waiting_for.clone() {
+                WaitingFor::Priority { .. } => self.act(GameAction::PassPriority),
+                WaitingFor::DeclareBlockers { .. } => self.act(GameAction::DeclareBlockers {
+                    assignments: Vec::new(),
+                }),
+                other => panic!("unexpected prompt in combat: {other:?}"),
+            }
+        }
+        panic!("combat damage was not reached");
+    }
+}
+
+/// CR 508.7 + CR 608.2c: Windshaper asks once per attacking creature, in turn;
+/// the first moves to P2, the second keeps P1, and combat damage follows.
+#[test]
+fn windshaper_planetar_reselects_each_attacking_creature() {
+    let mut b = board(2, add_windshaper);
+    let (first, second) = (b.attackers[0], b.attackers[1]);
+    b.attack_and_pass_to_p1();
+    b.cast_until_decision(&[]);
+    let asked = b.answer_reselections(|attacker| {
+        if attacker == first {
+            AttackTarget::Player(P2)
+        } else {
+            AttackTarget::Player(P1)
+        }
+    });
+    assert_eq!(asked.len(), 2, "one reselection per attacking creature");
+    assert!(asked.contains(&first) && asked.contains(&second));
+    b.assert_trigger_done();
+    // CR 508.7a: both creatures are still attacking.
+    assert_eq!(attack_target(b.r.state(), first), AttackTarget::Player(P2));
+    assert_eq!(attack_target(b.r.state(), second), AttackTarget::Player(P1));
+
+    b.finish_combat();
+    assert_eq!(life(b.r.state(), P2), 19, "the 1-power attacker hits P2");
+    assert_eq!(
+        life(b.r.state(), P1),
+        18,
+        "the 2-power attacker still hits P1"
+    );
+}
+
+/// CR 508.7: Windshaper moves every attacking creature when each choice says so.
+#[test]
+fn windshaper_planetar_moves_every_attacker() {
+    let mut b = board(3, add_windshaper);
+    b.attack_and_pass_to_p1();
+    b.cast_until_decision(&[]);
+    let asked = b.answer_reselections(|_| AttackTarget::Player(P2));
+    assert_eq!(asked.len(), 3);
+    b.assert_trigger_done();
+    for attacker in b.attackers.clone() {
+        assert_eq!(
+            attack_target(b.r.state(), attacker),
+            AttackTarget::Player(P2)
+        );
+    }
+    b.finish_combat();
+    assert_eq!(life(b.r.state(), P2), 14);
+    assert_eq!(life(b.r.state(), P1), 20);
+}
+
+/// Control: cast outside the declare attackers step, Windshaper's trigger does
+/// not apply, so nothing is reselected.
+#[test]
+fn windshaper_planetar_outside_declare_attackers_changes_nothing() {
+    let mut b = board(1, add_windshaper);
+    b.r.advance_to_combat();
+    b.r.declare_attackers(&[(b.attackers[0], AttackTarget::Player(P1))])
+        .expect("legal attack");
+    // Move on to the declare blockers step before P1 flashes it in.
+    for _ in 0..12 {
+        if b.r.state().phase == Phase::DeclareBlockers
+            && matches!(b.r.state().waiting_for, WaitingFor::Priority { player } if player == P1)
+        {
+            break;
+        }
+        match b.r.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => b.act(GameAction::PassPriority),
+            WaitingFor::DeclareBlockers { .. } => b.act(GameAction::DeclareBlockers {
+                assignments: Vec::new(),
+            }),
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert_eq!(b.r.state().phase, Phase::DeclareBlockers);
+    b.cast_until_decision(&[]);
+    b.assert_trigger_done();
+    assert_eq!(
+        attack_target(b.r.state(), b.attackers[0]),
+        AttackTarget::Player(P1)
+    );
+}
