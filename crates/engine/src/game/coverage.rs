@@ -9495,11 +9495,6 @@ fn check_entry_projection(face: &CardFace, missing: &mut Vec<String>) {
     }
 }
 
-/// The coverage label for a graveyard-cast permission whose extra cost
-/// replaces the mana cost (CR 118.9): the graveyard route can't pay it, so a
-/// cast through it is refused. Unsupported and fails closed.
-pub const GRAVEYARD_ALTERNATIVE_COST_GAP: &str = "GraveyardCastPermission:alternative_cost";
-
 /// The coverage label for a graveyard-cast permission whose extra cost is a
 /// choice of costs (CR 601.2f): the graveyard route can't pay it, so the
 /// permission is never offered. Unsupported and fails closed.
@@ -9749,8 +9744,8 @@ fn check_untargeted_opponent_pile_assimilate(face: &CardFace, missing: &mut Vec<
 }
 
 /// A graveyard-cast permission whose extra cost the graveyard route can't pay:
-/// one that replaces the mana cost (`GRAVEYARD_ALTERNATIVE_COST_GAP`), or one
-/// that is a choice of costs (`GRAVEYARD_CHOICE_COST_GAP`). Checked on every
+/// one that is a choice of costs (`GRAVEYARD_CHOICE_COST_GAP`). One that
+/// replaces the mana cost is paid (CR 118.9: Glimpse the Cosmos). Checked on every
 /// static definition, printed or granted (`check_static_definition`), so a face
 /// that grants such a permission is marked like one that prints it.
 fn check_graveyard_permission_extra_cost(definition: &StaticDefinition, missing: &mut Vec<String>) {
@@ -9766,9 +9761,6 @@ fn check_graveyard_permission_extra_cost(definition: &StaticDefinition, missing:
             missing.push(label.to_string());
         }
     };
-    if extra.mode == crate::types::statics::CastCostMode::Alternative {
-        push(GRAVEYARD_ALTERNATIVE_COST_GAP);
-    }
     if crate::game::casting::cost_contains_choice(&extra.cost) {
         push(GRAVEYARD_CHOICE_COST_GAP);
     }
@@ -24789,10 +24781,10 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         assert!(!card_face_gaps(&unlimited).contains(&shared));
     }
 
-    /// A graveyard permission whose extra cost replaces the mana cost can't be
-    /// paid by the graveyard route: the face is unsupported with that reason.
+    /// A graveyard permission whose extra cost replaces the mana cost is paid
+    /// by the graveyard route (CR 118.9): the face carries no gap for it.
     #[test]
-    fn an_alternative_cost_graveyard_permission_is_a_named_gap() {
+    fn an_alternative_cost_graveyard_permission_is_supported() {
         use crate::types::statics::CastFrequency;
         let mut definition = graveyard_permission(CastFrequency::Unlimited, None);
         if let StaticMode::GraveyardCastPermission { extra_cost, .. } = &mut definition.mode {
@@ -24805,9 +24797,11 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         }
         let mut face = make_face();
         face.static_abilities.push(definition);
-        assert!(card_face_gaps(&face)
-            .iter()
-            .any(|i| i == GRAVEYARD_ALTERNATIVE_COST_GAP));
+        let gaps = card_face_gaps(&face);
+        assert!(
+            !gaps.iter().any(|gap| gap.contains("alternative_cost")),
+            "{gaps:?}"
+        );
     }
 
     /// A graveyard permission whose extra cost is a choice can't be paid by the
@@ -24842,8 +24836,8 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
     }
 
     /// A face whose continuous static GRANTS a graveyard permission with an
-    /// extra cost the graveyard route can't pay (a choice of costs; one that
-    /// replaces the mana cost) is marked like a face that prints one.
+    /// extra cost the graveyard route can't pay (a choice of costs) is marked
+    /// like a face that prints one.
     #[test]
     fn granting_an_unpayable_extra_cost_graveyard_permission_is_a_named_gap() {
         use crate::types::ability::{AbilityCost, QuantityExpr};
@@ -24851,20 +24845,13 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         let life = |value| AbilityCost::PayLife {
             amount: QuantityExpr::Fixed { value },
         };
-        for (cost, mode, label) in [
-            (
-                AbilityCost::OneOf {
-                    costs: vec![life(2), life(3)],
-                },
-                CastCostMode::Additional,
-                GRAVEYARD_CHOICE_COST_GAP,
-            ),
-            (
-                life(2),
-                CastCostMode::Alternative,
-                GRAVEYARD_ALTERNATIVE_COST_GAP,
-            ),
-        ] {
+        for (cost, mode, label) in [(
+            AbilityCost::OneOf {
+                costs: vec![life(2), life(3)],
+            },
+            CastCostMode::Additional,
+            GRAVEYARD_CHOICE_COST_GAP,
+        )] {
             let mut permission = graveyard_permission(CastFrequency::Unlimited, None);
             if let StaticMode::GraveyardCastPermission { extra_cost, .. } = &mut permission.mode {
                 *extra_cost = Some(CastExtraCost { cost, mode });

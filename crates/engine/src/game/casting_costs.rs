@@ -13184,8 +13184,18 @@ pub(super) fn cast_alternative_ability_cost(
     casting_variant: CastingVariant,
     casting_permission_index: Option<CastingPermissionIndex>,
 ) -> Option<AbilityCost> {
+    let graveyard_alternative = ability
+        .context
+        .graveyard_permission_latch
+        .as_ref()
+        .and_then(super::casting::graveyard_alternative_cost_split);
     let cost = if let Some(latch) = &ability.context.top_of_library_cast_latch {
         latch.alt_cost.clone()
+    } else if let Some((_, residual)) = graveyard_alternative {
+        // CR 118.9 + CR 601.2h: a graveyard permission's alternative cost, as
+        // latched when the cast was announced; its mana part already replaced
+        // the mana cost, so only the non-mana residual is owed here.
+        residual
     } else {
         elected_cast_alternative_ability_cost(
             state,

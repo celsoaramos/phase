@@ -2401,26 +2401,41 @@ pub(crate) fn parse_graveyard_permission_condition(
 }
 
 /// CR 614.1a + CR 607.1: The linked stack-exit destination sentence shared by
-/// every "cast this way" permission ("… If a spell cast this way would be put
-/// into your graveyard, exile it instead."). Single authority for the literal:
-/// both the all-consuming recognizer below and
-/// `restriction::split_exile_spell_cast_this_way_rider` (which peels the
-/// sentence off a rider run before the additional-cost parse) key on this text.
-pub(crate) const EXILE_SPELL_CAST_THIS_WAY_RIDER: &str =
-    "if a spell cast this way would be put into your graveyard, exile it instead";
+/// every "cast this way" permission, as a sentence head: "If a spell cast this
+/// way would be put into your graveyard, exile it instead." (the permission
+/// form) or "If you cast this card this way and it would be put into your
+/// graveyard, exile it instead." (a card's own permission: Glimpse the Cosmos).
+/// Single authority for the sentence: both the all-consuming recognizer below
+/// and `restriction::split_exile_spell_cast_this_way_rider` (which peels the
+/// sentence off a rider run before the cost riders parse) use it.
+pub(crate) fn parse_exile_spell_cast_this_way_sentence(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("if "),
+            alt((
+                tag("a spell cast this way would be put"),
+                recognize((
+                    tag("you cast "),
+                    alt((tag("this card"), tag("this spell"), tag("~"))),
+                    tag(" this way and it would be put"),
+                )),
+            )),
+            tag(" into your graveyard, exile it instead"),
+        ),
+    )
+    .parse(input)
+}
 
-/// CR 614.1a + CR 607.1: Recognize the trailing "If a spell cast this way
-/// would be put into your graveyard, exile it instead." sentence as a
-/// whole-text suffix (leading period/space tolerated). The sentence is the
-/// CR 614.1a replacement of the stack→graveyard event, linked back to the
-/// cast permission by "this way" (CR 607.1).
+/// CR 614.1a + CR 607.1: Recognize the trailing destination sentence
+/// ([`parse_exile_spell_cast_this_way_sentence`]) as a whole-text suffix
+/// (leading period/space tolerated). The sentence is the CR 614.1a
+/// replacement of the stack→graveyard event, linked back to the cast
+/// permission by "this way" (CR 607.1).
 pub(crate) fn parse_exile_spell_cast_this_way_rider(input: &str) -> OracleResult<'_, ()> {
     all_consuming(preceded(
         terminated(opt(tag(".")), space0),
-        value(
-            (),
-            terminated(tag(EXILE_SPELL_CAST_THIS_WAY_RIDER), opt(tag("."))),
-        ),
+        terminated(parse_exile_spell_cast_this_way_sentence, opt(tag("."))),
     ))
     .parse(input)
 }

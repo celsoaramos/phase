@@ -18058,15 +18058,26 @@ fn graveyard_cast_permission_scourge_of_nel_toth_self_ref() {
     // graveyard card).
     //
     // The printed alternative-cost rider ("by paying {B}{B} and sacrificing two
-    // creatures rather than paying its mana cost") is unmodelled, so that line
-    // now DECLINES (CR 601.3 + CR 118.9): an unconsumed residual fails closed
-    // rather than granting a cast at the printed cost. The self-reference
-    // lowering this test guards is pinned on the rider-free form.
+    // creatures rather than paying its mana cost") is the permission's CR 118.9
+    // alternative cost: the mana and the sacrifice, both on the self-ref
+    // permission. (The card line itself is read as escape, CR 702.138a.)
     let printed = "You may cast ~ from your graveyard by paying {B}{B} \
                     and sacrificing two creatures rather than paying its mana cost.";
+    let printed_def = parse_static_line(printed).expect("the alternative cost is read");
+    assert_eq!(printed_def.affected, Some(TargetFilter::SelfRef));
     assert!(
-        parse_static_line(printed).is_none(),
-        "an unmodelled alternative-cost rider declines the permission"
+        matches!(
+            &printed_def.mode,
+            StaticMode::GraveyardCastPermission {
+                extra_cost: Some(CastExtraCost {
+                    cost: AbilityCost::Composite { costs },
+                    mode: CastCostMode::Alternative,
+                }),
+                ..
+            } if costs.len() == 2
+        ),
+        "{:?}",
+        printed_def.mode
     );
     let text = "You may cast ~ from your graveyard.";
     let def = parse_static_line(text).expect("should parse the self-ref permission");

@@ -16,6 +16,10 @@
 //!   pay {1} more to cast it for each other creature card in your graveyard"
 //!   é a permissão do cemitério mais um aumento de custo que vale só para a
 //!   conjuração vinda do cemitério (CR 601.2a + CR 601.2f).
+//! - Glimpse the Cosmos: "As long as you control a Giant, you may cast this
+//!   card from your graveyard by paying {U} rather than paying its mana cost"
+//!   é a permissão condicional com custo alternativo (CR 118.9 + CR 601.2a),
+//!   e a carta conjurada assim vai para o exílio (CR 614.1a).
 //!
 //! Cada teste joga a carta pelo caminho de produção (`GameScenario` +
 //! `GameRunner`), com casos de controle.
@@ -411,4 +415,89 @@ fn risen_executioner_from_hand_pays_only_its_mana_cost() {
     cast_from_graveyard(&mut runner, risen).expect("the hand cast is accepted");
     assert_eq!(runner.state().objects[&risen].zone, Zone::Stack);
     assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+}
+
+const GLIMPSE_THE_COSMOS: &str = "Look at the top three cards of your library. Put one of them into your hand and the rest on the bottom of your library in any order.\nAs long as you control a Giant, you may cast this card from your graveyard by paying {U} rather than paying its mana cost. If you cast this card this way and it would be put into your graveyard, exile it instead.";
+
+/// Glimpse the Cosmos ({1}{U}) no cemitério de P0, com um Giant em campo se
+/// `giant`, e {U} mais um incolor na reserva.
+fn glimpse_setup(giant: bool) -> (GameRunner, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        for name in LIBRARY {
+            scenario.add_card_to_library_top(player, name);
+        }
+    }
+    if giant {
+        scenario
+            .add_creature(P0, "Hill Giant", 3, 3)
+            .with_subtypes(vec!["Giant"]);
+    } else {
+        scenario
+            .add_creature(P0, "Grizzly Bears", 2, 2)
+            .with_subtypes(vec!["Bear"]);
+    }
+    let glimpse = {
+        let mut builder = scenario.add_spell_to_graveyard(P0, "Glimpse the Cosmos", false);
+        builder.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 1,
+        });
+        builder.from_oracle_text(GLIMPSE_THE_COSMOS);
+        builder.id()
+    };
+    let mut runner = scenario.build();
+    add_mana(&mut runner, ManaType::Blue, 1);
+    add_mana(&mut runner, ManaType::Colorless, 1);
+    (runner, glimpse)
+}
+
+#[test]
+fn glimpse_the_cosmos_parses_without_gaps() {
+    let found = gaps_of("Glimpse the Cosmos", &["Sorcery"], &[], GLIMPSE_THE_COSMOS);
+    assert!(found.is_empty(), "lacunas: {found:?}");
+}
+
+/// CR 118.9 + CR 601.2a: com um Giant, conjura do cemitério pagando {U} em vez
+/// de {1}{U} (sobra o incolor); resolve, põe uma das três cartas do topo na mão
+/// e vai para o exílio em vez do cemitério (CR 614.1a).
+#[test]
+fn glimpse_the_cosmos_is_cast_from_the_graveyard_for_u_with_a_giant() {
+    let (mut runner, glimpse) = glimpse_setup(true);
+    assert!(offered_cast(&runner, glimpse).is_some());
+    let hand_before = runner.state().players[0].hand.len();
+    cast_from_graveyard(&mut runner, glimpse).expect("the graveyard cast is accepted");
+    assert_eq!(runner.state().objects[&glimpse].zone, Zone::Stack);
+    assert_eq!(
+        runner.state().players[0].mana_pool.total(),
+        1,
+        "only {{U}} was paid"
+    );
+    runner.resolve_top();
+    let WaitingFor::DigChoice { cards, .. } = runner.state().waiting_for.clone() else {
+        panic!(
+            "Glimpse looks at the top three: {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(cards.len(), 3);
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![cards[0]],
+        })
+        .expect("keep one card");
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().players[0].hand.len(), hand_before + 1);
+    assert_eq!(runner.state().objects[&glimpse].zone, Zone::Exile);
+}
+
+/// Controle: sem um Giant a permissão não vale, e o Glimpse fica no cemitério.
+#[test]
+fn glimpse_the_cosmos_without_a_giant_stays_in_the_graveyard() {
+    let (mut runner, glimpse) = glimpse_setup(false);
+    assert!(offered_cast(&runner, glimpse).is_none());
+    assert!(cast_from_graveyard(&mut runner, glimpse).is_err());
+    assert_eq!(runner.state().objects[&glimpse].zone, Zone::Graveyard);
+    assert_eq!(runner.state().players[0].mana_pool.total(), 2);
 }

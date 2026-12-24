@@ -4815,6 +4815,13 @@ pub(super) fn cast_has_elected_alternative_cost(
             permission_index,
         )
         .is_some()
+        // CR 118.9a: so is a graveyard permission that replaces it (Glimpse
+        // the Cosmos).
+        || (matches!(variant, CastingVariant::GraveyardPermission { .. })
+            && graveyard_static_permission_extra_cost(state, player, object_id, variant)
+                .is_some_and(|extra| {
+                    matches!(extra.mode, crate::types::statics::CastCostMode::Alternative)
+                }))
         // CR 118.9a: a static exile permission that replaces the mana cost is the cast's
         // alternative cost.
         || elected_exile_permission_source(state, player, object_id, Some(variant), permission_index)
@@ -7934,9 +7941,6 @@ pub(crate) enum GraveyardAuthorityError {
     /// CR 118.9a: the grant is itself an alternative cost, so it can't
     /// authorize a method that brings its own.
     AlternativeRider,
-    /// CR 118.9: the grant's own alternative cost, which a graveyard cast
-    /// can't pay yet.
-    AlternativeCostUnsupported,
     /// CR 601.2f: the grant's extra cost is a choice of costs, which a
     /// graveyard cast can't pay yet.
     ChoiceCostUnsupported,
@@ -7966,9 +7970,6 @@ impl From<GraveyardAuthorityError> for EngineError {
             GraveyardAuthorityError::AlternativeRider => {
                 "This graveyard permission is itself an alternative cost, so it can't be used \
                  with another alternative cost"
-            }
-            GraveyardAuthorityError::AlternativeCostUnsupported => {
-                "Casting from the graveyard for this permission's alternative cost is unsupported"
             }
             GraveyardAuthorityError::ChoiceCostUnsupported => {
                 "Casting from the graveyard for this permission's choice of extra costs is \
@@ -8068,20 +8069,14 @@ fn bind_graveyard_authority(
     }
     // CR 118.9a: only one alternative cost can be applied to a spell, so a
     // permission that is itself one can't carry a method that brings its own.
-    // A printed-cost cast through such a permission would pay that alternative
-    // instead of the mana cost, which the graveyard route doesn't implement
-    // (no printed card has the shape; coverage marks it): refused rather than
-    // charged the mana cost.
-    if candidate
-        .extra_cost
-        .as_ref()
-        .is_some_and(|extra| matches!(extra.mode, crate::types::statics::CastCostMode::Alternative))
+    // A cast without a method pays the permission's alternative cost instead
+    // of the mana cost (CR 118.9: Glimpse the Cosmos's "by paying {U}").
+    if rider.is_some()
+        && candidate.extra_cost.as_ref().is_some_and(|extra| {
+            matches!(extra.mode, crate::types::statics::CastCostMode::Alternative)
+        })
     {
-        return Err(if rider.is_some() {
-            GraveyardAuthorityError::AlternativeRider
-        } else {
-            GraveyardAuthorityError::AlternativeCostUnsupported
-        });
+        return Err(GraveyardAuthorityError::AlternativeRider);
     }
     // CR 601.2f + CR 601.2h: an extra cost that is a choice (`OneOf`, at any
     // depth inside a composite) can't be paid on this route: the required-cost
@@ -8212,6 +8207,27 @@ pub(super) fn graveyard_rider_permission_authority(
         Ok(GraveyardAuthorityResolution::Complete(authority)) => Some(authority),
         _ => None,
     }
+}
+
+/// CR 118.9 + CR 601.2f-h: the alternative cost a graveyard permission makes
+/// its cast pay instead of the mana cost (Glimpse the Cosmos's "by paying
+/// {U}"), split into the mana part that becomes the spell's mana cost ({0}
+/// when there is none) and the non-mana residual owed with the cast's other
+/// costs. `None` when the permission carries no alternative cost.
+pub(crate) fn graveyard_alternative_cost_split(
+    latch: &crate::types::game_state::GraveyardPermissionLatch,
+) -> Option<(crate::types::mana::ManaCost, Option<AbilityCost>)> {
+    latch
+        .extra_cost
+        .as_ref()
+        .filter(|extra| matches!(extra.mode, crate::types::statics::CastCostMode::Alternative))
+        .map(|extra| {
+            let (mana, residual) = split_alt_cost_components(&extra.cost);
+            (
+                mana.unwrap_or_else(crate::types::mana::ManaCost::zero),
+                residual,
+            )
+        })
 }
 
 /// CR 601.2f: the extra-cost rider (Festival of Embers' additional pay-life;
@@ -10521,6 +10537,16 @@ fn casting_variant_choice_option(
                 .map(|extra| extra.cost)
             })
     });
+    // CR 118.9 + CR 601.2h: a graveyard permission's alternative cost shows
+    // its non-mana part, read from the latch its payment charges.
+    let residual = residual.or_else(|| {
+        candidate
+            .prepared
+            .graveyard_authority
+            .as_ref()
+            .and_then(|resolution| graveyard_alternative_cost_split(&resolution.authority().latch))
+            .and_then(|(_, residual)| residual)
+    });
     // CR 601.2a + CR 601.2b: an announced top-of-library option names the
     // terms it was prepared under; an unannounced one names none.
     let library_permission = library_permission
@@ -12274,6 +12300,18 @@ fn prepare_spell_cast_announced_inner(
         }
         _ => casting_variant,
     };
+    // CR 118.9: a printed-cost cast through a graveyard permission that is
+    // itself an alternative cost pays that cost's mana part instead of the
+    // mana cost; the non-mana part is the residual the alternative-cost
+    // authority charges (CR 601.2h).
+    let graveyard_alternative_mana = match &graveyard_authority {
+        Some(resolution)
+            if matches!(casting_variant, CastingVariant::GraveyardPermission { .. }) =>
+        {
+            graveyard_alternative_cost_split(&resolution.authority().latch).map(|(mana, _)| mana)
+        }
+        _ => None,
+    };
     // CR 113.2c + CR 601.2b + CR 118.9a: a card with several distinct instances
     // of the chosen method's keyword (Deep Analysis' printed flashback and
     // Lier's granted one) has one alternative cost per instance, and the cast
@@ -12823,6 +12861,7 @@ fn prepare_spell_cast_announced_inner(
             .or(effective_sneak_cost_for_path)
             .or(effective_web_slinging_cost_for_path)
             .or(alt_cost_from_exile)
+            .or(graveyard_alternative_mana)
             .or(effective_warp_cost_for_path)
             .or(effective_dash_cost_for_path)
             .or(effective_blitz_cost_for_path)

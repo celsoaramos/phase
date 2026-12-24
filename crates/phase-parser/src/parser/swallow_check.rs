@@ -10627,11 +10627,14 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         // below stays at nine — a detector that stops firing here needs a different corpus
         // card, never a shrunken set (the `DamageSubjectConjunction` removal above is
         // the branch's guard stance, not a stop-firing: see its note).
-        // The `Replacement` fixture is Worldheart Phoenix, not the former Mikey & Don
-        // fixture: Mikey & Don's top-of-library rider is now carried as
-        // `TopOfLibraryCastPermission { enters_with_counter: Some(_) }` (CR 614.1c), so it
-        // no longer fires this detector. Worldheart Phoenix's two-counter rider has no
-        // carrier (the cast-this-way rider grammar reads exactly one counter).
+        // The `Replacement` fixture is the two-counter top-of-library rider (the
+        // positive control of the enters-with carrier test), not the former Mikey &
+        // Don or Worldheart Phoenix fixtures: Mikey & Don's rider is now carried as
+        // `TopOfLibraryCastPermission { enters_with_counter: Some(_) }` (CR 614.1c),
+        // and Worldheart Phoenix's graveyard line now declines whole (its CR 118.9
+        // alternative cost is read, its two-counter rider has no carrier), so
+        // neither fires this detector. A two-counter rider has no carrier on the
+        // top-of-library permission either (`PendingEntersCounter` holds one).
         let fixtures: &[(&str, &str, &[&str])] = &[
             ("Protection Racket", "At the beginning of your upkeep, repeat the following process for each opponent in turn order. Reveal the top card of your library. That player may pay life equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.", &["Enchantment"]),
             ("Dementia Sliver", "All Slivers have \"{T}: Choose a card name. Target opponent reveals a card at random from their hand. If that card has the chosen name, that player discards it. Activate only during your turn.\"", &["Creature"]),
@@ -10641,7 +10644,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             ("The Legend of Yangchen", "(As this Saga enters and after your draw step, add a lore counter.)\nI — Starting with you, each player chooses up to one permanent with mana value 3 or greater from among permanents your opponents control. Exile those permanents.\nII — You may have target opponent draw three cards. If you do, draw three cards.\nIII — Exile this Saga, then return it to the battlefield transformed under your control.", &["Enchantment"]),
             ("Ballot Broker", "While voting, you may vote an additional time. (The votes can be for different choices or for the same choice.)", &["Creature"]),
             ("Unbound Pairing Test", "{U}: Return each creature blocking or blocked by it to its owner's hand.", &["Creature"]),
-            ("Worldheart Phoenix", "Flying\nYou may cast this card from your graveyard by paying {W}{U}{B}{R}{G} rather than paying its mana cost. If you do, it enters with two +1/+1 counters on it.", &["Creature"]),
+            ("Probe Prospector", "You may cast creature spells from the top of your library. If you cast a spell this way, it enters with two +1/+1 counters on it.", &["Creature"]),
         ];
 
         let mut observed: BTreeSet<String> = BTreeSet::new();

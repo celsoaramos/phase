@@ -2991,7 +2991,20 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     // that silently skips a required additional cost). The typed outcome carries
     // its own remainder so a successfully modeled rider cannot be mistaken for
     // an absent one by the strict-consumption check below.
-    let (trailing, extra_cost) = parse_optional_additional_cast_cost(trailing)?;
+    // CR 118.9: a "by paying <cost> rather than paying its mana cost" rider
+    // makes the permission's cast pay that alternative cost (Glimpse the
+    // Cosmos); otherwise an additional-cost rider may follow.
+    let (trailing, extra_cost) = match parse_cast_permission_alternative_cost_rider(trailing) {
+        (_, AdditionalCostRider::Unmodeled) => return None,
+        (rest, AdditionalCostRider::Parsed(cost)) => (
+            rest,
+            Some(CastExtraCost {
+                cost,
+                mode: CastCostMode::Alternative,
+            }),
+        ),
+        (_, AdditionalCostRider::Absent) => parse_optional_additional_cast_cost(trailing)?,
+    };
     // `.trim()` (not `.is_empty()`): a two-sentence "if X. If you do, Y."
     // permission leaves a whitespace-only residual (Undead Sprinter) that must
     // still be treated as fully consumed so the gate condition is not re-dropped.
@@ -3418,25 +3431,59 @@ enum GraveyardDestinationRider {
 /// CR 614.1a + CR 607.1: Split the trailing "If a spell cast this way would be
 /// put into your graveyard, exile it instead." sentence off a rider text run,
 /// returning the text before the sentence and the destination outcome. The
-/// sentence is recognized only when the shared all-consuming
-/// [`parse_exile_spell_cast_this_way_rider`] recognizes it as the trailing
-/// suffix; any rider text following the sentence makes the outcome `Unmodeled`
-/// (the clause cannot be dropped silently). The search text is the shared
-/// [`EXILE_SPELL_CAST_THIS_WAY_RIDER`] const, so the splitter and the
-/// recognizer cannot drift.
+/// sentence is found at a word boundary by the shared
+/// [`parse_exile_spell_cast_this_way_sentence`] head, and recognized only when
+/// the all-consuming [`parse_exile_spell_cast_this_way_rider`] reads it as the
+/// trailing suffix; any rider text following the sentence makes the outcome
+/// `Unmodeled` (the clause cannot be dropped silently). One grammar drives
+/// both, so the splitter and the recognizer cannot drift.
 fn split_exile_spell_cast_this_way_rider(trailing: &str) -> (&str, GraveyardDestinationRider) {
-    let Ok((_, (before, _after))) =
-        nom_primitives::split_once_on(trailing, EXILE_SPELL_CAST_THIS_WAY_RIDER)
-    else {
+    let Some((offset, (), _)) = nom_primitives::scan_at_word_boundaries_with_offset(
+        trailing,
+        parse_exile_spell_cast_this_way_sentence,
+    ) else {
         return (trailing, GraveyardDestinationRider::Absent);
     };
     // allow-noncombinator: structural offset back to the rider start so the
-    // all-consuming recognizer sees the full clause (mirrors :2269).
-    let rider = &trailing[before.len()..];
+    // all-consuming recognizer sees the full clause.
+    let (before, rider) = trailing.split_at(offset);
     if parse_exile_spell_cast_this_way_rider(rider.trim_end()).is_ok() {
         (before, GraveyardDestinationRider::Parsed(Zone::Exile))
     } else {
         (before, GraveyardDestinationRider::Unmodeled)
+    }
+}
+
+/// CR 118.9 + CR 601.2b: Parse a trailing ALTERNATIVE-cost rider on a
+/// cast-from-zone permission — "by paying <cost> rather than paying its mana
+/// cost" (Glimpse the Cosmos's "by paying {U}"). The cost replaces the spell's
+/// mana cost (CR 118.9), distinct from the CR 601.2f "in addition to … other
+/// costs" rider below. The cost lowers through [`parse_gerund_cost`], the
+/// single cost authority; an unmodeled cost is `Unmodeled`, so the caller
+/// declines the permission. Returns the text after the closer: a gate or the
+/// sentence end follows it, which the caller's gate and strict-consumption
+/// checks consume.
+fn parse_cast_permission_alternative_cost_rider(trailing: &str) -> (&str, AdditionalCostRider) {
+    let res: nom::IResult<&str, &str, OracleError<'_>> = preceded(
+        (space0, tag("by ")),
+        terminated(
+            take_until(" rather than pay"),
+            (
+                tag(" rather than pay"),
+                alt((tag("ing"), tag(""))),
+                alt((tag(" its mana cost"), tag(" this spell's mana cost"))),
+            ),
+        ),
+    )
+    .parse(trailing);
+    let Ok((rest, cost_phrase)) = res else {
+        return (trailing, AdditionalCostRider::Absent);
+    };
+    match parse_gerund_cost(cost_phrase) {
+        crate::types::ability::AbilityCost::Unimplemented { .. } => {
+            (trailing, AdditionalCostRider::Unmodeled)
+        }
+        cost => (rest, AdditionalCostRider::Parsed(cost)),
     }
 }
 
