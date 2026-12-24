@@ -7279,7 +7279,25 @@ pub(super) fn parse_choose_ast(
         });
     }
 
-    None
+    try_parse_choose_unclaimed_battlefield_object(text, lower, ctx)
+}
+
+/// CR 115.10 + CR 608.2d: "choose an attacking creature" — a battlefield
+/// object class with no "target" word is chosen while the ability resolves,
+/// so hexproof and shroud do not restrict it. Reached only after every
+/// targeting, named-choice and zone-choice reader declined the clause, so a
+/// phrase one of them already claims keeps its reading. A subject that names
+/// another player ("that player chooses …") is bound as the chooser by the
+/// subject injection, and a later bare "it" names the chosen object.
+fn try_parse_choose_unclaimed_battlefield_object(
+    text: &str,
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ChooseImperativeAst> {
+    let ((), rest) = nom_on_lower(text, lower, |input| value((), tag("choose ")).parse(input))?;
+    let rest_lower = &lower[lower.len() - rest.len()..];
+    let (filter, min, max) = parse_battlefield_object_choice_core(rest, rest_lower, ctx)?;
+    Some(ChooseImperativeAst::BattlefieldObject { filter, min, max })
 }
 
 /// CR 400.7j + CR 601.2h + CR 602.2b + CR 608.2d + CR 608.2k: "one of the

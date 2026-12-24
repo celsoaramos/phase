@@ -370,6 +370,7 @@ fn parse_single_inner_condition(input: &str) -> OracleResult<'_, StaticCondition
     alt((
         parse_you_attacked_with_total_power_this_combat,
         parse_you_are_attacking_opponent_count,
+        parse_attacking_player_is_attacking_you,
         // CR 500.8 + CR 506.1 + CR 109.5 + CR 608.2c: the first-combat-phase
         // occurrence gate, scope-composed (non-possessive "the turn" vs
         // possessive "your turn"). The single shared recognizer for this
@@ -416,6 +417,57 @@ fn parse_first_combat_phase_of_turn(input: &str) -> OracleResult<'_, StaticCondi
             StaticCondition::FirstCombatPhaseOfTurn
         },
     ))
+}
+
+/// CR 506.2 + CR 508.1b: "they aren't attacking you" / "that player is
+/// attacking you" — whether the attacking player has a creature attacking YOU,
+/// the player. Only the active player attacks (CR 506.2), so the attacking
+/// player attacks you exactly when some creature is attacking you. The attack
+/// must be on the player itself (`DirectPlayer`): a creature attacking a
+/// planeswalker you control or a battle you protect does not attack you
+/// (CR 506.3; Mirkwood Trapper ruling 2023-06-16). Polarity is one axis:
+/// the negated copula wraps the presence test in `Not`.
+fn parse_attacking_player_is_attacking_you(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, negated) = alt((
+        preceded(
+            tag("they"),
+            alt((
+                value(
+                    true,
+                    alt((tag(" aren't "), tag(" aren\u{2019}t "), tag(" are not "))),
+                ),
+                value(false, alt((tag("'re "), tag("\u{2019}re "), tag(" are ")))),
+            )),
+        ),
+        preceded(
+            tag("that player"),
+            alt((
+                value(
+                    true,
+                    alt((tag(" isn't "), tag(" isn\u{2019}t "), tag(" is not "))),
+                ),
+                value(false, tag(" is ")),
+            )),
+        ),
+    ))
+    .parse(input)?;
+    let (rest, _) = tag("attacking you").parse(rest)?;
+    let attacking_you = StaticCondition::IsPresent {
+        filter: Some(TargetFilter::Typed(
+            TypedFilter::creature().properties(vec![FilterProp::Attacking {
+                scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
+                defender: Some(ControllerRef::You),
+            }]),
+        )),
+    };
+    let condition = if negated {
+        StaticCondition::Not {
+            condition: Box::new(attacking_you),
+        }
+    } else {
+        attacking_you
+    };
+    Ok((rest, condition))
 }
 
 /// CR 508.6: "you're attacking two or more opponents" (Nemesis Phoenix) — the
@@ -29511,6 +29563,41 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// CR 506.2 + CR 506.3: "they aren't attacking you" tests for a creature
+    /// attacking the player itself (not a planeswalker or battle); the
+    /// positive copula is the bare presence test.
+    #[test]
+    fn test_attacking_player_is_attacking_you_polarity() {
+        let attacking_you = StaticCondition::IsPresent {
+            filter: Some(TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                FilterProp::Attacking {
+                    scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
+                    defender: Some(ControllerRef::You),
+                },
+            ]))),
+        };
+        for text in [
+            "they aren't attacking you",
+            "they are not attacking you",
+            "that player isn't attacking you",
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            assert_eq!(
+                c,
+                StaticCondition::Not {
+                    condition: Box::new(attacking_you.clone()),
+                },
+                "{text}"
+            );
+        }
+        for text in ["they're attacking you", "that player is attacking you"] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            assert_eq!(c, attacking_you, "{text}");
+        }
     }
 
     /// "as long as" prefix should also flow through the same combinator.

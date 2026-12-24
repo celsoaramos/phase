@@ -125610,3 +125610,48 @@ fn simic_manipulator_target_restriction_reads_the_announced_removal_count() {
         }]
     );
 }
+
+/// CR 115.10 + CR 608.2c + CR 608.2d: "that player chooses an attacking
+/// creature. It gets +2/+0" — the trigger's player chooses while resolving
+/// (no target), and the bare "it" names the chosen object.
+#[test]
+fn that_player_chooses_an_object_and_it_names_the_chosen_object() {
+    let parsed = parse_oracle_text(
+        "Whenever a player attacks, that player chooses an attacking creature. It gets +2/+0 until end of turn.",
+        "Test Trapper",
+        &[],
+        &["Creature".into()],
+        &[],
+    );
+    let execute = parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger body");
+    let Effect::ChooseObjectsIntoTrackedSet {
+        chooser,
+        filter: TargetFilter::Typed(typed),
+        min: 1,
+        max: Some(1),
+        ..
+    } = execute.effect.as_ref()
+    else {
+        panic!("expected a resolution-time object choice, got {:?}", execute.effect);
+    };
+    assert_eq!(*chooser, TargetFilter::TriggeringPlayer);
+    assert!(typed
+        .properties
+        .iter()
+        .any(|prop| matches!(prop, FilterProp::Attacking { .. })));
+    let pump = execute.sub_ability.as_deref().expect("the pump");
+    assert!(
+        matches!(
+            pump.effect.as_ref(),
+            Effect::PumpAll {
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ),
+        "\"it\" names the chosen object, got {:?}",
+        pump.effect
+    );
+}

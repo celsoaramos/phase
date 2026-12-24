@@ -5283,6 +5283,31 @@ fn parse_subject_application_for(
                 player_anaphor: None,
             });
         }
+        // CR 608.2c + CR 115.10: the immediately preceding instruction chose an
+        // object on the battlefield while resolving ("that player chooses an
+        // attacking creature. It gets +2/+0 until end of turn"). That object is
+        // the nearest antecedent, nearer than the trigger's own subject, so "it"
+        // names the chosen set the choice published.
+        if consumer == AnaphorConsumer::AffectedObject
+            && matches!(
+                ctx.pending_tracked_set,
+                Some(crate::parser::oracle_ir::context::PendingTrackedSet {
+                    zone: crate::types::zones::Zone::Battlefield,
+                    producer: crate::parser::oracle_ir::context::TrackedSetProducer::Chosen,
+                })
+            )
+        {
+            return Some(SubjectApplication {
+                affected: TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                },
+                target: None,
+                multi_target: None,
+                inherits_parent: false,
+                is_optional: false,
+                player_anaphor: None,
+            });
+        }
         if ctx.subject.is_none() && ctx.parent_target_available {
             return Some(SubjectApplication {
                 affected: TargetFilter::ParentTarget,

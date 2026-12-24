@@ -44660,6 +44660,22 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
                 _ => {}
             }
         }
+        // CR 608.2d + CR 115.10: "that player chooses an attacking creature" —
+        // the named player makes the resolution-time object choice, not the
+        // source's controller. Only the event- and chain-bound players the
+        // chooser slot resolves (`targeting::resolve_effect_player_ref`) are
+        // stamped; any other subject keeps the controller default.
+        Effect::ChooseObjectsIntoTrackedSet { chooser, .. }
+            if *chooser == TargetFilter::Controller
+                && matches!(
+                    subject_filter,
+                    TargetFilter::TriggeringPlayer
+                        | TargetFilter::ScopedPlayer
+                        | TargetFilter::DeclaredPlayer { .. }
+                ) =>
+        {
+            *chooser = subject_filter;
+        }
         // CR 122.1: "target player gets a poison counter" — inject subject target
         Effect::GivePlayerCounter { target, .. } if *target == TargetFilter::Controller => {
             *target = subject_filter;
@@ -60376,6 +60392,13 @@ pub(crate) fn pending_tracked_set_from_clause(clause: &ClauseIr) -> Option<Pendi
     match &clause.parsed.effect {
         Effect::ChooseFromZone { zone, .. } => Some(PendingTrackedSet {
             zone: *zone,
+            producer: TrackedSetProducer::Chosen,
+        }),
+        // CR 608.2c + CR 115.10: a resolution-time battlefield choice ("that
+        // player chooses an attacking creature. It gets +2/+0") publishes the
+        // chosen objects, which a following bare "it" names.
+        Effect::ChooseObjectsIntoTrackedSet { .. } => Some(PendingTrackedSet {
+            zone: Zone::Battlefield,
             producer: TrackedSetProducer::Chosen,
         }),
         // CR 701.20b + CR 701.20e: revealed/looked-at cards remain in the
