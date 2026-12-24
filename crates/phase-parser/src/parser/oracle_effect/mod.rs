@@ -41176,10 +41176,15 @@ fn lower_targeted_opponent_causative(
 }
 
 /// CR 115.10a: a sentence opening "Each <permanents> …" acts on every one of them.
+/// "Each of X target creatures …" names targets (CR 115.1a) and is not one.
 fn names_each_of_a_population(clause: &str) -> bool {
     let lower = clause.trim_start().to_lowercase();
-    let each = tag::<_, _, OracleError<'_>>("each ").parse(lower.as_str());
-    each.is_ok()
+    let population = preceded(
+        tag::<_, _, OracleError<'_>>("each "),
+        not(tag::<_, _, OracleError<'_>>("of ")),
+    )
+    .parse(lower.as_str());
+    population.is_ok()
 }
 
 /// The body of [`lower_subject_predicate_ast`]. `seeded` is the subject
