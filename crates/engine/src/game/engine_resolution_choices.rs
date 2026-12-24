@@ -69,11 +69,20 @@ pub(super) fn advance_after_cleanup_settlement(
 /// `sub_ability` is an independent trailing clause), nor for a parked
 /// untargeted `TargetOnly` chooser, whose pick is the whole choice (CR 115.10a).
 /// A `Stack`-timed `TargetOnly` is an ordinary wrapper and keeps the forward.
+/// Nor for a continuation that reveals the pick (CR 701.20a): revealing shows
+/// the chosen card and leaves it where it is, so the next instruction ("If you
+/// reveal a creature card this way, put it onto the battlefield" — Eladamri,
+/// Korvecdal) still acts on the chosen card, never on the cards left unpicked.
 fn continuation_forwards_unchosen_complement(chain: &ResolvedAbility) -> bool {
-    use crate::types::ability::{Effect, TargetChoiceTiming};
+    use crate::types::ability::{Effect, TargetChoiceTiming, TargetFilter};
     !matches!(
         chain.effect,
-        Effect::PutCounter { .. } | Effect::ChooseCounterKind { .. } | Effect::Bolster { .. }
+        Effect::PutCounter { .. }
+            | Effect::ChooseCounterKind { .. }
+            | Effect::Bolster { .. }
+            | Effect::Reveal {
+                target: TargetFilter::ParentTarget,
+            }
     ) && !(matches!(chain.effect, Effect::TargetOnly { .. })
         && chain.target_choice_timing == TargetChoiceTiming::Resolution)
 }

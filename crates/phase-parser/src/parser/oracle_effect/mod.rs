@@ -29058,6 +29058,12 @@ fn lower_imperative_clause(
 
     // CR 107.1c + CR 608.2d: "deals an amount of damage of your choice to …"
     // chooses the amount while resolving, then deals it.
+    // CR 701.20a + CR 401.2 + CR 608.2d: "reveal a card from your hand or the
+    // top card of your library" — one card chosen from two places, then
+    // revealed.
+    if let Some(clause) = try_parse_reveal_card_from_hand_or_library_top(text) {
+        return clause;
+    }
     if let Some(clause) = try_parse_damage_amount_of_your_choice(text, ctx, damage_context) {
         return clause;
     }
@@ -33261,6 +33267,78 @@ fn try_parse_declared_player_sweep_damage(
         },
         duration: None,
         sub_ability: None,
+        distribute: None,
+        multi_target: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
+/// CR 701.20a + CR 401.2 + CR 608.2d: "reveal a card from your hand or the top
+/// card of your library" (Eladamri, Korvecdal). While the ability resolves, the
+/// controller picks one card: any card in their hand, or the card on top of
+/// their library. That card is then revealed. Lowered as a direct
+/// `ChooseFromZone` over the controller's hand and library, filtered to "in
+/// hand, or the library's top card", whose sub reveals the pick the choice
+/// installs as its continuation's target, so a following "if you reveal a
+/// <type> card this way" reads it through the reveal record and "it" names the
+/// same card.
+#[inline(never)]
+fn try_parse_reveal_card_from_hand_or_library_top(text: &str) -> Option<ParsedEffectClause> {
+    use crate::types::ability::{
+        CardSelectionMode, FilterProp, TypedFilter, ZoneChoiceCandidateSource,
+        ZoneChoiceChooser, ZoneOwner,
+    };
+    let lower = text.trim().trim_end_matches('.').to_lowercase();
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("reveal "), tag("reveals "))),
+        tag("a card from your hand or the top card of your library"),
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    let in_zone = |prop: FilterProp| {
+        TargetFilter::Typed(TypedFilter {
+            properties: vec![prop],
+            ..TypedFilter::default()
+        })
+    };
+    let candidates = TargetFilter::Or {
+        filters: vec![
+            in_zone(FilterProp::InZone { zone: Zone::Hand }),
+            in_zone(FilterProp::TopOfLibrary),
+        ],
+    };
+    let reveal = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Reveal {
+            target: TargetFilter::ParentTarget,
+        },
+    );
+    Some(ParsedEffectClause {
+        history: Vec::new(),
+        damage_source_subject: None,
+        head_text: None,
+        optional_targeting: false,
+        unlowered_guard: None,
+        linked_exile_return: None,
+        effect: Effect::ChooseFromZone {
+            count: 1,
+            zone: Zone::Hand,
+            additional_zones: vec![Zone::Library],
+            zone_owner: ZoneOwner::Controller,
+            filter: Some(candidates),
+            chooser: ZoneChoiceChooser::Controller,
+            candidate_source: ZoneChoiceCandidateSource::Direct,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: false,
+            selection: CardSelectionMode::Chosen,
+            constraint: None,
+        },
+        duration: None,
+        sub_ability: Some(Box::new(reveal)),
         distribute: None,
         multi_target: None,
         condition: None,

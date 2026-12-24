@@ -45440,3 +45440,78 @@ fn volcano_hellion_echo_life_total_and_chosen_damage() {
         to_creature.effect
     );
 }
+
+/// CR 701.20a + CR 401.2 + CR 608.2d: Eladamri, Korvecdal. "Reveal a card from
+/// your hand or the top card of your library" is one card the controller picks
+/// from their hand and their library's top card; the pick is revealed, and the
+/// gated "put it onto the battlefield" acts on it.
+#[test]
+fn eladamri_reveals_a_card_from_hand_or_library_top() {
+    use crate::types::ability::{FilterProp, ZoneChoiceCandidateSource, ZoneOwner};
+    let r = parse(
+        "{G}, {T}, Tap two untapped creatures you control: Reveal a card from your hand or the top card of your library. If you reveal a creature card this way, put it onto the battlefield. Activate only during your turn.",
+        "Eladamri, Korvecdal",
+        &[],
+        &["Creature"],
+        &["Elf", "Warrior"],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let ability = &r.abilities[0];
+    let Effect::ChooseFromZone {
+        count,
+        zone,
+        additional_zones,
+        zone_owner,
+        filter: Some(TargetFilter::Or { filters }),
+        candidate_source,
+        up_to,
+        ..
+    } = &*ability.effect
+    else {
+        panic!("expected a hand-or-library-top choice, got {:?}", ability.effect);
+    };
+    assert_eq!((*count, *zone, *up_to), (1, Zone::Hand, false));
+    assert_eq!(additional_zones, &vec![Zone::Library]);
+    assert_eq!(*zone_owner, ZoneOwner::Controller);
+    assert_eq!(*candidate_source, ZoneChoiceCandidateSource::Direct);
+    let props: Vec<&FilterProp> = filters
+        .iter()
+        .flat_map(|f| match f {
+            TargetFilter::Typed(typed) => typed.properties.iter().collect::<Vec<_>>(),
+            other => panic!("unexpected branch {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        props,
+        vec![&FilterProp::InZone { zone: Zone::Hand }, &FilterProp::TopOfLibrary]
+    );
+    let reveal = ability.sub_ability.as_deref().expect("reveal step");
+    assert!(
+        matches!(
+            &*reveal.effect,
+            Effect::Reveal {
+                target: TargetFilter::ParentTarget
+            }
+        ),
+        "{:?}",
+        reveal.effect
+    );
+    let put = reveal.sub_ability.as_deref().expect("put step");
+    assert!(
+        matches!(
+            &*put.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{:?}",
+        put.effect
+    );
+    assert!(
+        matches!(put.condition, Some(AbilityCondition::RevealedHasCardType { .. })),
+        "{:?}",
+        put.condition
+    );
+}
