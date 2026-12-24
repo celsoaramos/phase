@@ -106,6 +106,7 @@ mod mf_flags_1223;
 mod mf_flags_1223b;
 mod mf_flags_1223c;
 mod mf_flags_1223d;
+mod mf_flags_1224;
 mod mf_flags_1224c;
 mod mf_flags_1224d;
 
@@ -594,6 +595,15 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         .or_else(|| mf_flags_1222b::assess_sacrifice_to_destroy_nothing(ctx))
         // Flag 12835245: Monstrous Rage on an attacker Path to Exile is exiling.
         .or_else(|| mf_flags_1222b::assess_pump_on_a_doomed_combatant(ctx))
+    {
+        return decision;
+    }
+
+    // 24/12/2026 ("jogada ruim do robô" 17c4189b): Fling with a 2-power creature that
+    // kills nothing. Flag 51ba56e5: a second Monstrous Rage before the first resolves.
+    // Proof-backed; both fail open.
+    if let Some(decision) = mf_flags_1224::assess_fling_for_nothing(ctx)
+        .or_else(|| mf_flags_1224::assess_pump_over_own_pump(ctx))
     {
         return decision;
     }
@@ -3102,17 +3112,29 @@ fn conditional_destroy_kills(
 /// attack trigger), which would keep almost every real board from proving a
 /// whiff. An opponent's cast hook is a reason NOT to cast, never a payoff.
 fn caster_has_cast_payoff(state: &GameState, spell_id: ObjectId) -> bool {
+    caster_has_cast_payoff_besides(state, spell_id, None)
+}
+
+/// [`caster_has_cast_payoff`] leaving out `gone`: a permanent sacrificed to pay for the
+/// spell has left before the spell becomes cast (CR 601.2h-i) and sees nothing.
+fn caster_has_cast_payoff_besides(
+    state: &GameState,
+    spell_id: ObjectId,
+    gone: Option<ObjectId>,
+) -> bool {
     let Some(spell) = state.objects.get(&spell_id) else {
         return true;
     };
     let caster = spell.controller;
     if state.battlefield.iter().copied().any(|source_id| {
-        synthetic_keyword_spell_cast_trigger_applies(state, source_id, caster, spell_id)
+        Some(source_id) != gone
+            && synthetic_keyword_spell_cast_trigger_applies(state, source_id, caster, spell_id)
     }) {
         return true;
     }
     battlefield_active_triggers(state).any(|(source, active)| {
         source.controller == caster
+            && Some(source.id) != gone
             && matches!(
                 active.definition.mode,
                 TriggerMode::SpellCast
