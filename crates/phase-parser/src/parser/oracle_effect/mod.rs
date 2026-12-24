@@ -25282,6 +25282,29 @@ enum KeeperHead {
 enum KeeperQuantifier {
     Exact(u32),
     UpTo(u32),
+    /// CR 700.8d: "a party from among <domain>" — up to one each of Cleric,
+    /// Rogue, Warrior and Wizard (Stick Together).
+    Party,
+}
+
+/// CR 700.8: the creature types a party is made of.
+const PARTY_CREATURE_TYPES: [&str; 4] = ["Cleric", "Rogue", "Warrior", "Wizard"];
+
+/// CR 700.8 + CR 700.8d: one keeper slot per party creature type, each the
+/// keeper domain narrowed to that type. `None` for a domain that is not a typed
+/// filter the slots can narrow.
+fn party_keeper_slots(domain: &TargetFilter) -> Option<Vec<TargetFilter>> {
+    let TargetFilter::Typed(domain) = domain else {
+        return None;
+    };
+    Some(
+        PARTY_CREATURE_TYPES
+            .iter()
+            .map(|creature_type| {
+                TargetFilter::Typed(domain.clone().subtype((*creature_type).to_string()))
+            })
+            .collect(),
+    )
 }
 
 /// The keeper-selection axis: whether a player nominates the keepers or the
@@ -25408,6 +25431,7 @@ fn parse_keeper_dispose_head(input: &str) -> OracleResult<'_, KeeperDisposeHead>
     .parse(rest)?;
 
     let (rest, quantifier) = alt((
+        value(KeeperQuantifier::Party, tag("a party from among ")),
         map(
             preceded(tag("up to "), parse_keeper_count),
             KeeperQuantifier::UpTo,
@@ -25613,6 +25637,25 @@ fn parse_keeper_dispose_head(input: &str) -> OracleResult<'_, KeeperDisposeHead>
             KeeperQuantifier::UpTo(_),
             KeeperDisposalVerb::Sacrifice,
         ) => return Err(oracle_err(start)),
+        // CR 700.8d: "each player chooses a party from among creatures they
+        // control, then sacrifices the rest" (Stick Together).
+        (
+            KeeperChooserScope::EachPlayer | KeeperChooserScope::EachOpponent,
+            KeeperHead::Choose,
+            KeeperQuantifier::Party,
+            KeeperDisposalVerb::Sacrifice,
+        ) => {}
+        // Zero-card axis: Stick Together is the only card that chooses a party
+        // (CR 700.8d); no other scope or head chooses one.
+        (
+            KeeperChooserScope::Controller | KeeperChooserScope::ThatPlayer,
+            _,
+            KeeperQuantifier::Party,
+            _,
+        )
+        | (_, KeeperHead::Counter { .. }, KeeperQuantifier::Party, _) => {
+            return Err(oracle_err(start))
+        }
         // Deferred axis: the per-player keeper-and-DESTROY form. Divine
         // Reckoning is its only card. CR 701.8a destroy and CR 701.21a sacrifice
         // are different keyword actions, and `Effect::ChooseAndSacrificeRest` is
@@ -25790,7 +25833,8 @@ fn parse_keeper_dispose_rest_ir(
                         Some(ObjectSelectionCardinality::AtRandom { count: n }),
                     ),
                     (KeeperQuantifier::Exact(_), KeeperSelection::Chosen)
-                    | (KeeperQuantifier::UpTo(_), KeeperSelection::AtRandom) => return None,
+                    | (KeeperQuantifier::UpTo(_), KeeperSelection::AtRandom)
+                    | (KeeperQuantifier::Party, _) => return None,
                 };
                 builder
                     .clause(
@@ -25832,13 +25876,21 @@ fn parse_keeper_dispose_rest_ir(
         | KeeperChooserScope::ThatPlayer => {
             // CR 101.4 + CR 701.21a: an exact count, or a maximum the seat may keep
             // fewer of (Covetous Elegy). CR 609.3 clamps an exact count at resolution.
-            let count = match head.quantifier {
-                KeeperQuantifier::Exact(n) => QuantityExpr::Fixed {
-                    value: i32::try_from(n).ok()?,
+            // CR 700.8d: a party keeps up to one creature per party type.
+            let keeper_constraint = match head.quantifier {
+                KeeperQuantifier::Exact(n) => KeeperConstraint::Count {
+                    count: QuantityExpr::Fixed {
+                        value: i32::try_from(n).ok()?,
+                    },
                 },
-                KeeperQuantifier::UpTo(n) => QuantityExpr::up_to(QuantityExpr::Fixed {
-                    value: i32::try_from(n).ok()?,
-                }),
+                KeeperQuantifier::UpTo(n) => KeeperConstraint::Count {
+                    count: QuantityExpr::up_to(QuantityExpr::Fixed {
+                        value: i32::try_from(n).ok()?,
+                    }),
+                },
+                KeeperQuantifier::Party => KeeperConstraint::OnePerFilter {
+                    filters: party_keeper_slots(&head.filter)?,
+                },
             };
             // CR 101.4: every player in scope nominates, in APNAP order. The
             // effect iterates players itself, so the keeper filter carries NO
@@ -25887,7 +25939,7 @@ fn parse_keeper_dispose_rest_ir(
                                 choose_filter: head.filter.clone(),
                                 sacrifice_filter: head.filter,
                                 total_power_cap: None,
-                                keeper_constraint: Some(KeeperConstraint::Count { count }),
+                                keeper_constraint: Some(keeper_constraint),
                                 keeper_counter,
                             }),
                             remainder_source.map(|_| ClauseBoundary::Sentence),

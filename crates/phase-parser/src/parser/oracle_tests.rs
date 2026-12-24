@@ -8603,6 +8603,37 @@ fn choose_each_description_from_revealed_hand() {
     assert!(matches!(&*discard.effect, Effect::DiscardCard { .. }));
 }
 
+/// CR 700.8d + CR 701.21a: "Each player chooses a party from among creatures
+/// they control, then sacrifices the rest" keeps up to one creature per party
+/// type (Cleric, Rogue, Warrior, Wizard) for each player.
+#[test]
+fn choose_a_party_then_sacrifice_the_rest() {
+    use crate::types::ability::KeeperConstraint;
+    let r = parse(
+        "Each player chooses a party from among creatures they control, then sacrifices the rest. (To choose a party, choose up to one each of Cleric, Rogue, Warrior, and Wizard.)",
+        "Stick Together",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let Effect::ChooseAndSacrificeRest {
+        keeper_constraint: Some(KeeperConstraint::OnePerFilter { filters }),
+        ..
+    } = &*r.abilities[0].effect
+    else {
+        panic!("expected a party keeper, got {:?}", r.abilities[0].effect);
+    };
+    let slots: Vec<String> = filters
+        .iter()
+        .filter_map(|filter| match filter {
+            TargetFilter::Typed(tf) => tf.get_subtype().map(str::to_string),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(slots, ["Cleric", "Rogue", "Warrior", "Wizard"]);
+}
+
 /// CR 608.2d + CR 701.9a: "You may choose an artifact or creature card with
 /// mana value 1 you discarded this way, then do the same for artifact or
 /// creature cards with mana values 2 and 3" is one up-to choice among the

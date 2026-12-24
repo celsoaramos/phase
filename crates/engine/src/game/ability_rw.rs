@@ -3826,9 +3826,14 @@ fn legacy_effect(x: &Effect) -> bool {
             legacy_target_filter(choose_filter)
                 || legacy_target_filter(sacrifice_filter)
                 || oqe(total_power_cap)
-                || keeper_constraint.as_ref().is_some_and(
-                    |KeeperConstraint::Count { count }| legacy_quantity_expr(count),
-                )
+                || keeper_constraint
+                    .as_ref()
+                    .is_some_and(|constraint| match constraint {
+                        KeeperConstraint::Count { count } => legacy_quantity_expr(count),
+                        KeeperConstraint::OnePerFilter { filters } => {
+                            filters.iter().any(legacy_target_filter)
+                        }
+                    })
                 || keeper_counter
                     .as_ref()
                     .is_some_and(|mark| legacy_quantity_expr(&mark.count))

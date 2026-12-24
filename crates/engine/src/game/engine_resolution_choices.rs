@@ -11811,6 +11811,7 @@ pub(super) fn handle_resolution_choice(
                 required_count,
                 minimum_count,
                 keeper_counter,
+                keeper_slots,
                 choose_filter,
                 sacrifice_filter,
                 chooser_scope,
@@ -11844,6 +11845,16 @@ pub(super) fn handle_resolution_choice(
                 }
                 chosen.push(*id);
             }
+            // CR 700.8b + CR 700.8d: each kept permanent fills its own slot.
+            if let Some(slots) = keeper_slots.as_deref() {
+                if effects::search_library::max_each_filter_assignment(state, &chosen, slots)
+                    < chosen.len()
+                {
+                    return Err(EngineError::InvalidAction(
+                        "Each kept permanent must fill a different slot".to_string(),
+                    ));
+                }
+            }
             all_kept.extend(chosen);
 
             let events_before_sacrifice = events.len();
@@ -11860,6 +11871,7 @@ pub(super) fn handle_resolution_choice(
                 required_count,
                 minimum_count,
                 keeper_counter.as_ref(),
+                keeper_slots.as_deref(),
                 &scoped_players,
                 events,
             )

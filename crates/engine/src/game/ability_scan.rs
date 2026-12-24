@@ -2631,8 +2631,16 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             if let Some(x) = total_power_cap {
                 acc = acc.or(scan_quantity_expr(x, mode));
             }
-            if let Some(KeeperConstraint::Count { count }) = keeper_constraint {
-                acc = acc.or(scan_quantity_expr(count, mode));
+            match keeper_constraint {
+                Some(KeeperConstraint::Count { count }) => {
+                    acc = acc.or(scan_quantity_expr(count, mode));
+                }
+                Some(KeeperConstraint::OnePerFilter { filters }) => {
+                    for filter in filters {
+                        acc = acc.or(scan_target_filter(filter, target_ctx, mode));
+                    }
+                }
+                None => {}
             }
             // CR 608.2c + CR 122.1: the printed keeper mark's count.
             if let Some(mark) = keeper_counter {

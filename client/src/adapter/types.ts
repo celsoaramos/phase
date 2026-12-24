@@ -3591,6 +3591,8 @@ export type WaitingFor =
       minimum_count?: number | null;
       // CR 608.2c + CR 122.1: the printed keeper mark, already resolved (CR 608.2h).
       keeper_counter?: [CounterType, number] | null;
+      // CR 700.8d: each kept permanent fills a different one of these filters (the engine validates).
+      keeper_slots?: TargetFilter[] | null;
       choose_filter?: TargetFilter;
       sacrifice_filter?: TargetFilter;
       chooser_scope?: "EachPlayerSelf" | "ControllerForAll";

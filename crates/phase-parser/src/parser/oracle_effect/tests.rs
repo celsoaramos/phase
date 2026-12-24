@@ -95368,19 +95368,27 @@ fn keeper_dispose_head_declines_a_category_list_quantifier() {
     );
 }
 
-/// N3 — the domain axis. `parse_type_phrase` is the single strict domain
-/// reader; a subtype-category keeper spec is `Err`, so Stick Together keeps its
-/// current parse. Paired positive: Razia's Purification's `permanents`, a
-/// domain that DOES parse — so the decline is the domain, not the head.
+/// N3 — the party quantifier (CR 700.8d). Stick Together's "a party from
+/// among creatures" reads as the `Party` quantifier over the creature domain,
+/// and only per player: no other scope chooses a party. Paired positive:
+/// Razia's Purification's counted `permanents` domain is unchanged.
 #[test]
-fn keeper_dispose_head_declines_an_unreadable_domain() {
+fn keeper_dispose_head_reads_a_party_only_per_player() {
     // Stick Together, verbatim.
+    let head = keeper_head(
+        "each player chooses a party from among creatures they control, then sacrifices the rest.",
+    )
+    .expect("a party is a keeper quantifier");
+    assert_eq!(head.quantifier, KeeperQuantifier::Party);
+    assert!(matches!(
+        &head.filter,
+        TargetFilter::Typed(tf) if tf.type_filters == vec![TypeFilter::Creature]
+    ));
+    // Synthetic: no card chooses a party for the controller alone.
     assert!(
-        keeper_head(
-            "each player chooses a party from among creatures they control, then sacrifices the rest."
-        )
-        .is_none(),
-        "a party (a subtype category, not a type phrase) is not a keeper domain"
+        keeper_head("choose a party from among creatures you control, then destroy the rest.")
+            .is_none(),
+        "only a per-player party keeper is admitted"
     );
     assert!(
         keeper_head("each player chooses three permanents they control, then sacrifices the rest.")

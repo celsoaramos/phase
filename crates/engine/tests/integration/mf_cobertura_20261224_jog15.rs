@@ -737,7 +737,10 @@ fn cast_niv(board: &mut Niv) -> Vec<ObjectId> {
             other => panic!("unexpected prompt: {other:?}"),
         }
     }
-    panic!("no color-pair choice: {:?}", board.runner.state().waiting_for);
+    panic!(
+        "no color-pair choice: {:?}",
+        board.runner.state().waiting_for
+    );
 }
 
 #[test]
@@ -1049,7 +1052,10 @@ fn activate_kayla(board: &mut Kayla) -> Vec<ObjectId> {
             other => panic!("unexpected prompt: {other:?}"),
         }
     }
-    panic!("no discarded-card choice: {:?}", board.runner.state().waiting_for);
+    panic!(
+        "no discarded-card choice: {:?}",
+        board.runner.state().waiting_for
+    );
 }
 
 #[test]
@@ -1097,7 +1103,14 @@ fn queen_kayla_refuses_cards_outside_one_per_mana_value() {
     }
     act(&mut board.runner, GameAction::SelectCards { cards: vec![] });
     board.runner.advance_until_stack_empty();
-    for id in [board.relic, board.bear, board.second_bear, board.ape, board.ogre, board.bolt] {
+    for id in [
+        board.relic,
+        board.bear,
+        board.second_bear,
+        board.ape,
+        board.ogre,
+        board.bolt,
+    ] {
         assert_eq!(zone(&board.runner, id), Zone::Graveyard, "nothing returns");
     }
 }
@@ -1136,7 +1149,176 @@ fn queen_kayla_declining_returns_nothing() {
         }
     }
     assert!(asked, "the player is asked");
-    for id in [board.relic, board.bear, board.second_bear, board.ape, board.ogre, board.bolt] {
+    for id in [
+        board.relic,
+        board.bear,
+        board.second_bear,
+        board.ape,
+        board.ogre,
+        board.bolt,
+    ] {
         assert_eq!(zone(&board.runner, id), Zone::Graveyard, "nothing returns");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Stick Together
+// ---------------------------------------------------------------------------
+
+/// Stick Together, verbatim.
+const STICK_TOGETHER: &str = "Each player chooses a party from among creatures they control, then sacrifices the rest. (To choose a party, choose up to one each of Cleric, Rogue, Warrior, and Wizard.)";
+
+struct Party {
+    runner: GameRunner,
+    /// P0: a Cleric Wizard, two Wizards, two Rogues and a Soldier.
+    cleric_wizard: ObjectId,
+    wizard: ObjectId,
+    second_wizard: ObjectId,
+    rogue: ObjectId,
+    second_rogue: ObjectId,
+    soldier: ObjectId,
+    /// P1: a Warrior and an Elf.
+    warrior: ObjectId,
+    elf: ObjectId,
+}
+
+fn party_board() -> Party {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mut creature = |player, name: &str, subtypes: Vec<&str>| {
+        scenario
+            .add_creature(player, name, 2, 2)
+            .with_subtypes(subtypes)
+            .id()
+    };
+    let cleric_wizard = creature(P0, "Cleric Wizard", vec!["Human", "Cleric", "Wizard"]);
+    let wizard = creature(P0, "Wizard", vec!["Wizard"]);
+    let second_wizard = creature(P0, "Second Wizard", vec!["Wizard"]);
+    let rogue = creature(P0, "Rogue", vec!["Rogue"]);
+    let second_rogue = creature(P0, "Second Rogue", vec!["Rogue"]);
+    let soldier = creature(P0, "Soldier", vec!["Soldier"]);
+    let warrior = creature(P1, "Warrior", vec!["Warrior"]);
+    let elf = creature(P1, "Elf", vec!["Elf"]);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Stick Together", false, STICK_TOGETHER)
+        .id();
+    let mut runner = scenario.build();
+    drop(runner.cast(spell).resolve());
+    Party {
+        runner,
+        cleric_wizard,
+        wizard,
+        second_wizard,
+        rogue,
+        second_rogue,
+        soldier,
+        warrior,
+        elf,
+    }
+}
+
+/// The keep prompt's chooser, eligible creatures and bounds.
+fn party_prompt(runner: &GameRunner) -> (engine::types::player::PlayerId, Vec<ObjectId>, usize) {
+    match &runner.state().waiting_for {
+        WaitingFor::KeepExactPermanentsChoice {
+            player,
+            eligible,
+            required_count,
+            minimum_count,
+            keeper_slots,
+            ..
+        } => {
+            assert_eq!(*minimum_count, Some(0), "every party slot is up to one");
+            assert_eq!(keeper_slots.as_ref().map(Vec::len), Some(4));
+            (*player, eligible.clone(), *required_count)
+        }
+        other => panic!("expected the party prompt, got {other:?}"),
+    }
+}
+
+fn zone_of(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+/// CR 700.8d + CR 701.21a: each player, in turn order, keeps up to one
+/// Cleric, Rogue, Warrior and Wizard, then every unchosen creature is
+/// sacrificed. A creature with no party type can't be kept.
+#[test]
+fn stick_together_keeps_one_party_per_player_and_sacrifices_the_rest() {
+    let mut b = party_board();
+    let (player, eligible, max) = party_prompt(&b.runner);
+    assert_eq!(player, P0);
+    assert_eq!(max, 4);
+    assert!(
+        !eligible.contains(&b.soldier),
+        "a Soldier fills no party slot"
+    );
+    assert_eq!(eligible.len(), 5);
+
+    // CR 700.8b: the Cleric Wizard fills the Cleric slot, so a Wizard still fits.
+    act(
+        &mut b.runner,
+        GameAction::ChooseKeptPermanents {
+            kept: vec![b.cleric_wizard, b.wizard, b.rogue],
+        },
+    );
+    let (player, eligible, _) = party_prompt(&b.runner);
+    assert_eq!(player, P1);
+    assert_eq!(eligible, vec![b.warrior]);
+    act(
+        &mut b.runner,
+        GameAction::ChooseKeptPermanents {
+            kept: vec![b.warrior],
+        },
+    );
+    b.runner.advance_until_stack_empty();
+
+    for kept in [b.cleric_wizard, b.wizard, b.rogue, b.warrior] {
+        assert_eq!(zone_of(&b.runner, kept), Zone::Battlefield);
+    }
+    for gone in [b.second_wizard, b.second_rogue, b.soldier, b.elf] {
+        assert_eq!(zone_of(&b.runner, gone), Zone::Graveyard);
+    }
+}
+
+/// Control: two creatures can't fill one slot, a creature with two party types
+/// fills only one of them (CR 700.8b), and a party may be empty.
+#[test]
+fn stick_together_refuses_a_party_with_two_creatures_in_one_slot() {
+    let mut b = party_board();
+    for kept in [
+        vec![b.rogue, b.second_rogue],
+        vec![b.cleric_wizard, b.wizard, b.second_wizard],
+        vec![b.soldier],
+        vec![b.rogue, b.rogue],
+    ] {
+        assert!(
+            b.runner
+                .act(GameAction::ChooseKeptPermanents { kept: kept.clone() })
+                .is_err(),
+            "{kept:?} is not a party"
+        );
+        assert_eq!(party_prompt(&b.runner).0, P0, "the prompt stays open");
+    }
+    act(
+        &mut b.runner,
+        GameAction::ChooseKeptPermanents { kept: vec![] },
+    );
+    act(
+        &mut b.runner,
+        GameAction::ChooseKeptPermanents { kept: vec![] },
+    );
+    b.runner.advance_until_stack_empty();
+    for gone in [
+        b.cleric_wizard,
+        b.wizard,
+        b.second_wizard,
+        b.rogue,
+        b.second_rogue,
+        b.soldier,
+        b.warrior,
+        b.elf,
+    ] {
+        assert_eq!(zone_of(&b.runner, gone), Zone::Graveyard);
     }
 }

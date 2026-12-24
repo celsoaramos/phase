@@ -1197,6 +1197,11 @@ pub enum KeeperConstraint {
     /// `exact_count` is the legacy serialized tag.
     #[serde(alias = "exact_count")]
     Count { count: QuantityExpr },
+    /// CR 700.8d + CR 700.8b: the chooser protects up to one eligible permanent
+    /// per filter, each kept permanent filling a different filter (Stick
+    /// Together's "chooses a party": up to one each of Cleric, Rogue, Warrior
+    /// and Wizard). A permanent matching several filters fills only one.
+    OnePerFilter { filters: Vec<TargetFilter> },
 }
 
 /// CR 122.1 + CR 608.2c: the counter a keeper-and-dispose instruction places to
@@ -39494,6 +39499,10 @@ macro_rules! define_effect_quantity_walk {
                 if let Some(constraint) = keeper_constraint {
                     match constraint {
                         KeeperConstraint::Count { count } => f(count),
+                        // The slot filters carry no keeper cardinality; the
+                        // choose/sacrifice filters' own quantities are not
+                        // walked here either.
+                        KeeperConstraint::OnePerFilter { .. } => {}
                     }
                 }
                 // CR 608.2c + CR 122.1: the printed keeper mark's count.
