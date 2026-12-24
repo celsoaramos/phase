@@ -121247,6 +121247,82 @@ fn optional_per_player_fanout_leaves_those_players_unbound() {
     );
 }
 
+/// CR 608.2c + CR 115.1: "for each of those opponents who didn't discard
+/// <object>" counts the announced players less the owners of the matching
+/// cards that discard published.
+#[test]
+fn for_each_declared_player_who_didnt_counts_the_rest_of_the_declaration() {
+    use crate::types::ability::{PossessionAxis, ThisWayCause};
+    for (oracle, cause, possession) in [
+        (
+            "Any number of target opponents each discard a card. For each of those \
+             opponents who didn't discard a card with mana value 4 or greater, draw a card.",
+            ThisWayCause::Discarded,
+            PossessionAxis::Owner,
+        ),
+        (
+            "Any number of target players each discard a card. For each of those \
+             players who didn't discard a creature card, draw a card.",
+            ThisWayCause::Discarded,
+            PossessionAxis::Owner,
+        ),
+    ] {
+        let def = per_player_fanout_spell(oracle);
+        let group = def.declares_chosen_group.expect("player declaration");
+        let draw = def.sub_ability.as_deref().expect("the draw");
+        assert!(
+            matches!(draw.effect.as_ref(), Effect::Draw { .. }),
+            "{draw:#?}"
+        );
+        let Some(QuantityExpr::ClampMin { inner, minimum: 0 }) = &draw.repeat_for else {
+            panic!("expected a clamped count, got {draw:#?}");
+        };
+        let QuantityExpr::Sum { exprs } = inner.as_ref() else {
+            panic!("expected a difference, got {inner:#?}");
+        };
+        assert_eq!(
+            exprs[0],
+            QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount {
+                    filter: PlayerFilter::DeclaredPlayers { group }
+                }
+            }
+        );
+        let QuantityExpr::Multiply { factor: -1, inner } = &exprs[1] else {
+            panic!("expected a subtraction, got {exprs:#?}");
+        };
+        assert!(
+            matches!(
+                inner.as_ref(),
+                QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerCount {
+                        filter: PlayerFilter::TrackedSetPossessor {
+                            possession: p,
+                            caused_by: Some(c),
+                            ..
+                        }
+                    }
+                } if *p == possession && *c == cause
+            ),
+            "{inner:#?}"
+        );
+    }
+}
+
+/// A single announced player is no plural "those opponents".
+#[test]
+fn for_each_declared_player_who_didnt_declines_a_single_declaration() {
+    let def = per_player_fanout_spell(
+        "Target opponent discards a card. For each of those opponents who didn't \
+         discard a creature card, draw a card.",
+    );
+    let draw = def.sub_ability.as_deref().expect("the second sentence");
+    assert!(
+        !matches!(draw.repeat_for, Some(QuantityExpr::ClampMin { .. })),
+        "{draw:#?}"
+    );
+}
+
 fn assert_afterlife_mover_and_rider(oracle: &str) {
     let parsed = parse_oracle_text(
         oracle,

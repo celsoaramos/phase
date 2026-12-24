@@ -322,3 +322,105 @@ fn vaevictis_does_nothing_when_a_player_controls_no_permanent() {
     assert_eq!(zone_of(runner, board.vaevictis), Zone::Battlefield);
     assert_eq!(zone_of(runner, board.my_top), Zone::Library);
 }
+
+// ---------------------------------------------------------------------------
+// Hollow Marauder
+// ---------------------------------------------------------------------------
+
+/// Hollow Marauder {6}{B} Creature — Specter 4/2, verbatim Scryfall Oracle
+/// text.
+const HOLLOW_MARAUDER: &str = "This spell costs {1} less to cast for each creature card in your \
+graveyard.\nFlying\nWhen this creature enters, any number of target opponents each discard a \
+card. For each of those opponents who didn't discard a card with mana value 4 or greater, draw \
+a card.";
+
+fn generic_cost(generic: u32) -> engine::types::mana::ManaCost {
+    engine::types::mana::ManaCost::Cost {
+        shards: vec![],
+        generic,
+    }
+}
+
+/// Three players in P0's precombat main. P1's hand holds one sorcery card of
+/// mana value 4 and P2's one of mana value 1. P0 casts Hollow Marauder for
+/// free, targets `targets` with its trigger, and the trigger resolves.
+/// Returns how many cards P0 drew and each opponent's hand size.
+fn hollow_marauder(targets: &[PlayerId]) -> (usize, usize, usize) {
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Library Card"; 6]);
+    sc.add_spell_to_hand(P1, "Big Sorcery", false)
+        .with_mana_cost(generic_cost(4));
+    sc.add_spell_to_hand(P2, "Small Sorcery", false)
+        .with_mana_cost(generic_cost(1));
+    let marauder = sc
+        .add_creature_to_hand_from_oracle(P0, "Hollow Marauder", 4, 2, HOLLOW_MARAUDER)
+        .with_subtypes(vec!["Specter"])
+        .with_mana_cost(generic_cost(0))
+        .id();
+    let mut runner = sc.build();
+    let hand = |runner: &GameRunner, p: PlayerId| runner.state().players[p.0 as usize].hand.len();
+    let card_id = runner.state().objects[&marauder].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: marauder,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        },
+    );
+    let p0_before = hand(&runner, P0);
+    // Target selection is one slot at a time: name each wanted opponent, then
+    // stop choosing.
+    let mut remaining: Vec<String> = targets.iter().map(|p| format!("{p:?}")).collect();
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let pick = match remaining.first() {
+                    Some(next) => actions
+                        .iter()
+                        .find(|a| format!("{a:?}").contains(next.as_str()))
+                        .cloned(),
+                    None => Some(GameAction::ChooseTarget { target: None }),
+                };
+                let pick = pick.unwrap_or_else(|| panic!("no target action: {actions:?}"));
+                if !remaining.is_empty() {
+                    remaining.remove(0);
+                }
+                act(&mut runner, pick);
+            }
+            other => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let first = actions
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| panic!("no answer at {other:?}"));
+                act(&mut runner, first);
+            }
+        }
+    }
+    (
+        hand(&runner, P0) - p0_before,
+        hand(&runner, P1),
+        hand(&runner, P2),
+    )
+}
+
+/// CR 701.9a + CR 608.2c: both opponents are targeted; P1 discards its mana
+/// value 4 card, P2 its mana value 1 card. Only P2 didn't discard a card with
+/// mana value 4 or greater, so P0 draws one card.
+#[test]
+fn hollow_marauder_draws_for_each_target_that_kept_its_big_card() {
+    assert_eq!(hollow_marauder(&[P1, P2]), (1, 0, 0));
+}
+
+/// Control: only P1 is targeted and discards its mana value 4 card. P2 isn't
+/// one of "those opponents": it keeps its card and P0 draws nothing.
+#[test]
+fn hollow_marauder_counts_only_the_targeted_opponents() {
+    assert_eq!(hollow_marauder(&[P1]), (0, 0, 1));
+}

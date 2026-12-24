@@ -43292,6 +43292,96 @@ fn chain_required_per_player_fanout_population(clauses: &[ClauseIr]) -> Option<P
     .then(|| filter.clone())
 }
 
+/// CR 608.2c + CR 115.1: "for each of those opponents who didn't discard a card
+/// with mana value 4 or greater, <body>" (Hollow Marauder) — one repetition per
+/// player the nearest earlier clause announced as several targets, less those
+/// who performed that clause's action on a matching object this way.
+///
+/// The players who performed it are the possessors of the action's published
+/// set (`TrackedSetPossessor`): the owner of a discarded card (CR 701.9a +
+/// CR 400.3 — a hand holds only its player's own cards). Only the announced
+/// players discarded, so the subtraction counts exactly the announced players
+/// who didn't; a player who had nothing to discard counts as one who didn't.
+#[inline(never)]
+fn strip_for_each_declared_players_who_didnt_prefix(
+    text: &str,
+    clauses: &[ClauseIr],
+    declarations: &mut PlayerDeclarations,
+    groups: &mut u32,
+) -> Option<(QuantityExpr, String)> {
+    use crate::types::ability::{PlayerRelation, PossessionAxis, ThisWayCause};
+    let lower = text.to_lowercase();
+    let ((relation, (cause, possession), phrase), body) = nom_on_lower(text, &lower, |i| {
+        let (i, _) = tag("for each of those ").parse(i)?;
+        let (i, relation) = alt((
+            value(PlayerRelation::Opponent, tag("opponents")),
+            value(PlayerRelation::All, tag("players")),
+        ))
+        .parse(i)?;
+        let (i, _) = tag(" who didn't ").parse(i)?;
+        // CR 701.9a + CR 400.3: a discarded card's possessor is its owner, the
+        // player whose hand it left.
+        let (i, action) = value(
+            (ThisWayCause::Discarded, PossessionAxis::Owner),
+            tag("discard "),
+        )
+        .parse(i)?;
+        let (i, _) = opt(alt((tag("an "), tag("a ")))).parse(i)?;
+        let (i, phrase) = terminated(take_until(", "), tag(", ")).parse(i)?;
+        Ok((i, (relation, action, phrase.to_string())))
+    })?;
+    let (filter, remainder) = parse_type_phrase_folding(&phrase);
+    if !remainder.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    // The announcing clause is the nearest independent one, and its action is
+    // the one the clause names.
+    let index = clauses
+        .iter()
+        .rposition(|clause| !matches!(clause.disposition, ClauseDisposition::Continue { .. }))?;
+    let announcer = &clauses[index];
+    let performs_action = matches!(announcer.parsed.effect, Effect::Discard { .. });
+    let spec = announcer
+        .multi_target
+        .as_ref()
+        .or(announcer.parsed.multi_target.as_ref())?;
+    if !performs_action
+        || announcer.condition.is_some()
+        || !clause_announces_player(&announcer.parsed.effect)
+        || spec_admits_one_player_only(spec)
+    {
+        return None;
+    }
+    let group = match announcer.declares_chosen_clause {
+        Some(id) => ChosenGroupId(id.0),
+        None => declaration_group(declarations, groups, index),
+    };
+    let player_count = |filter| QuantityExpr::Ref {
+        qty: QuantityRef::PlayerCount { filter },
+    };
+    let performed = player_count(PlayerFilter::TrackedSetPossessor {
+        relation,
+        possession,
+        filter,
+        caused_by: Some(cause),
+    });
+    Some((
+        QuantityExpr::ClampMin {
+            inner: Box::new(QuantityExpr::Sum {
+                exprs: vec![
+                    player_count(PlayerFilter::DeclaredPlayers { group }),
+                    QuantityExpr::Multiply {
+                        factor: -1,
+                        inner: Box::new(performed),
+                    },
+                ],
+            }),
+            minimum: 0,
+        },
+        body.to_string(),
+    ))
+}
+
 fn strip_those_players_subject(text: &str) -> Option<String> {
     let ((), rest) = nom_on_lower(text, &text.to_lowercase(), |i| {
         value((), tag("those players ")).parse(i)
@@ -64763,6 +64853,19 @@ fn parse_effect_chain_ir_body(
             strip_for_each_chosen_target_copy_prefix(&text, builder.clauses(), ctx)
         {
             (None, body, None, None, None)
+        } else if let Some((count, body)) = strip_for_each_declared_players_who_didnt_prefix(
+            &text,
+            builder.clauses(),
+            &mut declarations,
+            &mut chain_declared_groups,
+        ) {
+            (
+                Some(RepeatCount::for_each_prefix(count)),
+                body,
+                None,
+                None,
+                None,
+            )
         } else if let Some((body, whole_chain)) =
             strip_for_each_chosen_target_prefix(&text, builder.clauses(), ctx)
         {

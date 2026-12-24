@@ -6410,7 +6410,19 @@ fn resolve_ref(
             if ctx.scoped_player.is_none() {
                 ctx.scoped_player = ability.and_then(|a| a.scoped_player);
             }
-            resolve_player_count(state, filter, controller, ctx)
+            match (filter, ability) {
+                // CR 608.2c + CR 115.1 + CR 608.2b: "each of those opponents" —
+                // the declared player targets of the resolving ability, read
+                // through the shared declared-group authority (illegal and
+                // departed players excluded). Ability-aware only.
+                (PlayerFilter::DeclaredPlayers { group }, Some(ability)) => {
+                    usize_to_i32_saturating(
+                        crate::game::targeting::live_declared_group_players(state, ability, *group)
+                            .len(),
+                    )
+                }
+                _ => resolve_player_count(state, filter, controller, ctx),
+            }
         }
         // CR 120.1 + CR 603.2c + CR 608.2c: "for each opponent dealt damage"
         // on a batched damage trigger counts DISTINCT damaged players carried by
