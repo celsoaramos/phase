@@ -17061,6 +17061,57 @@ fn cost_needs_activation_x_announcement(cost: &AbilityCost) -> bool {
     }
 }
 
+/// Widest X range [`some_discard_x_has_a_target`] checks value by value.
+const DISCARD_X_PROBE_LIMIT: u32 = 64;
+
+/// CR 602.2b + CR 601.2c: "Discard a card with mana value X: Counter target spell with
+/// mana value X" (Kozilek, the Great Distortion) can be activated only when one X has both
+/// a card to discard and a legal target. Any other cost shape is left to its own checks.
+pub(super) fn some_discard_x_has_a_target(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    ability: &ResolvedAbility,
+    cost: &AbilityCost,
+    target_constraints: &[crate::types::game_state::TargetSelectionConstraint],
+) -> bool {
+    let AbilityCost::Discard {
+        filter: Some(filter),
+        ..
+    } = cost
+    else {
+        return true;
+    };
+    if !super::cost_payability::target_filter_has_x_mana_value_constraint(filter) {
+        return true;
+    }
+    let max = additional_cost_x_max(
+        state,
+        player,
+        source_id,
+        ability.context.granting_object,
+        cost,
+    )
+    .unwrap_or(0);
+    if max > DISCARD_X_PROBE_LIMIT {
+        return true;
+    }
+    (ability.min_x_value..=max).any(|value| {
+        let mut announced = ability.clone();
+        announced.set_chosen_x_recursive(value);
+        activation_cost_is_payable_after_x_choice(state, player, source_id, cost, &announced)
+            && build_target_slots(state, &announced).is_ok_and(|slots| {
+                slots.is_empty()
+                    || super::ability_utils::has_legal_target_assignment_for_ability(
+                        state,
+                        &announced,
+                        &slots,
+                        target_constraints,
+                    )
+            })
+    })
+}
+
 /// CR 107.3a + CR 601.2b: Once X is announced, a discard cost whose card
 /// filter references X must have enough matching cards before target selection
 /// can proceed. This preserves the all-or-nothing cast proposal when the
@@ -23174,17 +23225,13 @@ fn plan_all_auto_tap_rows(
         // floated, paid the Signet's `{1}`, and the outer `{1}` was left
         // unpaid). When unused sources cannot fund it, the sub-cost still relies
         // on the plan's surplus (Sol Ring beside a Signet): free sources first.
-        // Only a floating `{C}` row is at risk: colored mana is never a better
-        // fit for a sub-cost's generic pip than for the outer cost's colors.
+        // A floating colored row is at risk as well: beside a Mountain, Rakdos
+        // Signet's `{1}` was paid with the Plains' `{W}` that Boros Charm needs.
         if plan.covers_cost
             && plan
                 .to_tap
                 .iter()
                 .any(|option| mana_source_has_mana_sub_cost(state, option))
-            && plan.to_tap.iter().any(|option| {
-                !mana_source_has_mana_sub_cost(state, option)
-                    && option.mana_type == ManaType::Colorless
-            })
             && planned_mana_sub_costs_fundable(
                 state,
                 mana_trigger_sources,

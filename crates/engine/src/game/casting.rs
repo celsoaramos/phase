@@ -35603,7 +35603,15 @@ pub(crate) fn activation_verdict(
                         casting_costs::extract_x_mana_cost(cost).is_some()
                             || find_non_self_sacrifice_cost(cost)
                                 .is_some_and(|c| c.requirement == SacrificeRequirement::Variable)
-                            || casting_costs::activation_cost_needs_x_choice(&resolved, cost)
+                            || (casting_costs::activation_cost_needs_x_choice(&resolved, cost)
+                                && casting_costs::some_discard_x_has_a_target(
+                                    simulated,
+                                    player,
+                                    source_id,
+                                    &resolved,
+                                    cost,
+                                    &ability_def.target_constraints,
+                                ))
                     })
                 }
                 Err(_) => false,

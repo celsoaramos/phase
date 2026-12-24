@@ -22860,6 +22860,19 @@ fn effect_iterates_over_parent_target(effect: &Effect) -> bool {
     {
         return true;
     }
+    // CR 705.2 + CR 608.2c: "for each creature, flip a coin. If you lose the flip,
+    // destroy that creature": the member is named by the coin's outcome.
+    if let Effect::FlipCoins {
+        win_effect,
+        lose_effect,
+        ..
+    } = effect
+    {
+        return [win_effect, lose_effect]
+            .into_iter()
+            .flatten()
+            .any(|branch| effect_iterates_over_parent_target(&branch.effect));
+    }
     // CR 701.55a + CR 608.2c: a villainous choice faced by the parent object's
     // controller or owner (Hunted by The Family's "For each of them, that
     // creature's controller faces a villainous choice") is slot-less, but its
@@ -34210,6 +34223,7 @@ fn resolve_chain_body(
                     .as_deref()
                     .is_some_and(tail_reads_created_referent);
             let mut repetition_created: Vec<ObjectIncarnationRef> = Vec::new();
+            let repetition_events_start = events.len();
             while iteration < iterations {
                 // CR 104.1: a prior iteration ended the game; the counted loop
                 // must not resolve its effect again.
@@ -34593,6 +34607,14 @@ fn resolve_chain_body(
                     fold_repetition_created_referent(state, &mut repetition_created);
                 }
                 iteration += 1;
+            }
+            // CR 705.1 + CR 603.10a: "flip a coin for each creature … Destroy each creature
+            // whose coin comes up tails" (Rakdos, the Showstopper) destroys the losers in
+            // one instruction, so they leave together and see each other die.
+            if member_driven && matches!(effective.effect, Effect::FlipCoins { .. }) {
+                if let Some(batch) = events.get_mut(repetition_events_start..) {
+                    crate::game::zones::stamp_simultaneous_from_slice(state, batch);
+                }
             }
             if repeated_full_chain {
                 return Ok(progress);

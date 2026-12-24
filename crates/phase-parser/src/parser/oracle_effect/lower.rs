@@ -11306,8 +11306,8 @@ pub(crate) fn extract_bounded_target_multi_target(text: &str) -> Option<MultiTar
 /// passes the remainder through unchanged — a malformed quoted "up to one
 /// target" is accepted as visible text; no corpus card has one.
 ///
-/// Capacity exclusions: `Counter`, `Attach`, `CopySpell`, `BecomeCopy`,
-/// `MoveCounters` and `Transform` decline. `MoveCounters` gets its recipient
+/// Capacity exclusions: `Counter`, `Attach`, `CopySpell`, `MoveCounters` and
+/// `Transform` decline. `MoveCounters` gets its recipient
 /// quantifier from the counter AST (bullet below). The other effects
 /// have no safe representation for a declined optional target yet (the resolver
 /// errors, acts on the wrong object, or a later stage drops the spec), so keep
@@ -11322,8 +11322,6 @@ pub(crate) fn extract_bounded_target_multi_target(text: &str) -> Option<MultiTar
 ///   Aetherspark; Sting, Bilbo's Sword).
 /// - `CopySpell` copies one object and a zero-target decline would copy the top
 ///   of the stack instead (Display of Power).
-/// - `BecomeCopy` errors `MissingParam` on a declined copy source (Fleeting
-///   Reflection).
 /// - `MoveCounters` gets its recipient quantifier from
 ///   `counter_recipient_quantifier`, which `try_parse_move_counters` applies and
 ///   the counter AST carries onto the clause (Heroic Sacrifice). The engine's
@@ -11338,11 +11336,8 @@ pub(crate) fn extract_bounded_target_multi_target(text: &str) -> Option<MultiTar
 ///   declared optional target instead of falling through to `source_id`, then
 ///   lift the exclusion.
 ///
-/// Follow-ups (the reason each capacity exclusion is temporary): `become_copy.rs`
-/// already honours `multi_target` in its slot path, but its resolver needs an
-/// explicit empty-source no-op instead of `MissingParam` (`become_copy.rs:64-74`);
-/// `copy_spell.rs` needs an explicit zero-target decline; and the
-/// `Transform` follow-up named above.
+/// Follow-ups (the reason each capacity exclusion is temporary): `copy_spell.rs`
+/// needs an explicit zero-target decline; and the `Transform` follow-up named above.
 ///
 /// The write-side guards (no existing authority, announced non-context target)
 /// live in [`apply_optional_target_fixup`], the single clause-level caller. The
@@ -11358,7 +11353,6 @@ pub(crate) fn extract_optional_target_multi_target(
         Effect::Counter { .. }
             | Effect::Attach { .. }
             | Effect::CopySpell { .. }
-            | Effect::BecomeCopy { .. }
             | Effect::MoveCounters { .. }
             | Effect::Transform { .. }
     ) {

@@ -24483,6 +24483,84 @@ fn clause_is_pay_to_end_effect_termination(source_text: &str) -> bool {
     )
 }
 
+/// CR 705.1 + CR 608.2c: "Flip a coin for each <permanents>. Destroy each <permanents>
+/// whose coin comes up tails" (Rakdos, the Showstopper): one coin per object of the
+/// population, and the object whose own coin was lost (tails) or won (heads) is destroyed.
+fn parse_coin_flip_per_object_ir(
+    text: &str,
+    kind: AbilityKind,
+    ctx: &ParseContext,
+) -> Option<EffectChainIr> {
+    let lower = text.to_lowercase();
+    let (population, (noun, tails)) = nom_on_lower(text, &lower, |input| {
+        let (input, _) = tag("flip a coin for each ").parse(input)?;
+        let (input, population) = take_until(". ").parse(input)?;
+        let (input, _) = tag(". destroy each ").parse(input)?;
+        let (input, noun) = take_until(" whose coin comes up ").parse(input)?;
+        let (input, _) = tag(" whose coin comes up ").parse(input)?;
+        let (input, tails) =
+            alt((value(true, tag("tails")), value(false, tag("heads")))).parse(input)?;
+        let (input, _) = opt(tag(".")).parse(input)?;
+        let (input, _) = eof.parse(input)?;
+        Ok((input, (population.to_string(), (noun.to_string(), tails))))
+    })?
+    .0;
+    // The second sentence names the flipped population again by its bare noun.
+    if !population
+        .strip_prefix(noun.as_str())
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    {
+        return None;
+    }
+    let (filter, rest) = parse_type_phrase_folding(&population);
+    if !rest.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let destroy = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Destroy {
+            target: TargetFilter::ParentTarget,
+            cant_regenerate: false,
+        },
+    )));
+    let (win_effect, lose_effect) = if tails {
+        (None, destroy)
+    } else {
+        (destroy, None)
+    };
+    let mut builder = ClauseIrBuilder::new(text);
+    builder
+        .clause(
+            text,
+            parsed_clause(Effect::FlipCoins {
+                flips: crate::types::ability::CoinFlipRun::single(),
+                win_effect,
+                lose_effect,
+                flipper: TargetFilter::Controller,
+            }),
+            None,
+            ClauseDisposition::Emit {
+                followup: None,
+                intrinsic: None,
+            },
+        )
+        .repeat_for(Some(RepeatCount::for_each_prefix(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter },
+        })))
+        .push();
+    Some(EffectChainIr {
+        clauses: builder.finish(),
+        kind,
+        continuation_kind: Some(kind),
+        player_scope_rewrite: PlayerScopeRewrite::Apply,
+        chain_rounding: None,
+        actor: ctx.actor.clone(),
+        in_trigger: ctx.in_trigger,
+        repeat_until: None,
+        injected_color_choice: InjectedColorChoice::Permitted,
+    })
+}
+
 pub(crate) fn parse_exile_top_each_library_with_collection_counter_ir(
     text: &str,
     kind: AbilityKind,
@@ -61595,6 +61673,9 @@ fn parse_effect_chain_ir_body(
         return ir;
     }
     if let Some(ir) = top_card_contest::parse_exile_top_card_contest_ir(text, kind, ctx) {
+        return ir;
+    }
+    if let Some(ir) = parse_coin_flip_per_object_ir(text, kind, ctx) {
         return ir;
     }
     if let Some(ir) = parse_balance_equalization_ir(text, kind, ctx) {

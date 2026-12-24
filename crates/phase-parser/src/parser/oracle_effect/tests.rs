@@ -25699,8 +25699,8 @@ fn optional_target_detector_declines_effects_without_a_declined_target_represent
         Some(MultiTargetSpec::unlimited(0))
     );
 
-    // `Effect::BecomeCopy` errors `MissingParam` on a declined copy source
-    // (Fleeting Reflection).
+    // `Effect::BecomeCopy` changes nothing on a declined copy source
+    // (Fleeting Reflection), so its count is stamped.
     let become_text = "Until end of turn, it becomes a copy of up to one other target creature.";
     let become_copy = parse_effect(become_text);
     assert!(
@@ -25709,7 +25709,7 @@ fn optional_target_detector_declines_effects_without_a_declined_target_represent
     );
     assert_eq!(
         extract_optional_target_multi_target(become_text, &become_copy),
-        None
+        Some(MultiTargetSpec::fixed(0, 1))
     );
     assert_eq!(
         extract_optional_target_multi_target(become_text, &destroy_stand_in()),
@@ -26148,15 +26148,9 @@ fn role_token_carriers_stamp_the_optional_host_on_the_full_card() {
     }
 }
 
+/// CR 115.6: Fleeting Reflection's copy source is optional.
 #[test]
-fn fleeting_reflection_keeps_base_behavior_while_excluded() {
-    // Residual (labelled, not a spec claim): `Effect::BecomeCopy` errors
-    // `MissingParam` on a declined copy source, so the detector excludes it and
-    // this clause keeps base behavior. Follow-up: `become_copy.rs` already
-    // honours `multi_target` in its slot path, but its resolver needs an
-    // explicit empty-source no-op (`become_copy.rs:64-74`). Display of Power's
-    // "copy any number of target … spells" lowers to a target declaration plus
-    // a per-target copy instead (`display_of_power_announces_targets_then_copies_each_selected_spell`).
+fn become_a_copy_of_up_to_one_target_is_optional() {
     let reflection = parse_effect_clause(
         "Until end of turn, it becomes a copy of up to one other target creature.",
         &mut ParseContext::default(),
@@ -26167,11 +26161,11 @@ fn fleeting_reflection_keeps_base_behavior_while_excluded() {
         reflection.effect
     );
     assert_eq!(
-        reflection.multi_target, None,
+        reflection.multi_target,
+        Some(MultiTargetSpec::fixed(0, 1)),
         "{:?}",
         reflection.multi_target
     );
-    assert!(!reflection.optional_targeting);
 }
 
 #[test]
@@ -125683,7 +125677,10 @@ fn that_player_chooses_an_object_and_it_names_the_chosen_object() {
         ..
     } = execute.effect.as_ref()
     else {
-        panic!("expected a resolution-time object choice, got {:?}", execute.effect);
+        panic!(
+            "expected a resolution-time object choice, got {:?}",
+            execute.effect
+        );
     };
     assert_eq!(*chooser, TargetFilter::TriggeringPlayer);
     assert!(typed
