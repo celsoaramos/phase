@@ -20746,3 +20746,226 @@ fn chronomantic_escape_stops_every_creature_attacking_you_even_later_ones() {
 fn chronomantic_escape_absent_leaves_attacks_legal() {
     assert_eq!(chronomantic_escape(false), (true, true, None));
 }
+
+// ---------------------------------------------------------------------------
+// Remover marcadores "do meio de" uma população (CR 608.2d + CR 107.1c): o
+// controlador escolhe permanente por permanente, com um limite total
+// compartilhado, e "removed this way" conta a soma.
+// ---------------------------------------------------------------------------
+
+const GALLOPING_LIZROG: &str = "Trample\nWhen this creature enters, you may remove any number of \
++1/+1 counters from among creatures you control. If you do, put twice that many +1/+1 counters \
+on this creature.";
+
+/// Responde às perguntas de remoção de marcadores com a quantidade que
+/// `take` dá ao nome da permanente oferecida (0 quando não está na lista) e
+/// devolve os nomes oferecidos, na ordem.
+fn answer_counter_removals(
+    runner: &mut GameRunner,
+    accept: bool,
+    take: &[(&str, u32)],
+    target: Option<ObjectId>,
+    mut finished: impl FnMut(&GameRunner) -> bool,
+) -> Vec<String> {
+    use engine::types::game_state::CounterRemoveChoice;
+    let mut offered = Vec::new();
+    for _ in 0..60 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::RemoveCountersChoice {
+                source_id,
+                available,
+                max_total,
+                ..
+            } => {
+                let name = st.objects[source_id].name.clone();
+                let wanted = take
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map_or(0, |(_, count)| *count);
+                let (kind, there) = available[0].clone();
+                let count = wanted.min(there).min(max_total.unwrap_or(u32::MAX));
+                offered.push(name);
+                GameAction::ChooseCountersToRemove {
+                    selections: if count == 0 {
+                        vec![]
+                    } else {
+                        vec![CounterRemoveChoice {
+                            counter_type: kind,
+                            count,
+                        }]
+                    },
+                }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::TargetSelection { .. } if target.is_some() => GameAction::ChooseTarget {
+                target: target.map(engine::types::ability::TargetRef::Object),
+            },
+            WaitingFor::Priority { .. } if finished(runner) => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    offered
+}
+
+/// P0 controla Urso (2 marcadores +1/+1) e Lobo (1) e conjura Galloping
+/// Lizrog. Devolve os marcadores do Lizrog, do Urso e do Lobo depois do
+/// gatilho, e quais criaturas foram oferecidas.
+fn galloping_lizrog(accept: bool, take: &[(&str, u32)]) -> ((u32, u32, u32), Vec<String>) {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_creature(P0, "Urso", 2, 2).id();
+    let wolf = scenario.add_creature(P0, "Lobo", 2, 2).id();
+    let lizrog = scenario
+        .add_creature_to_hand_from_oracle(P0, "Galloping Lizrog", 3, 3, GALLOPING_LIZROG)
+        .id();
+    let mut runner = scenario.build();
+    for (id, n) in [(bear, 2), (wolf, 1)] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .expect("criatura")
+            .counters
+            .insert(CounterType::Plus1Plus1, n);
+    }
+    assert!(try_cast(&mut runner, lizrog), "conjura o Lizrog");
+    let offered = answer_counter_removals(&mut runner, accept, take, None, |r| {
+        r.state().stack.is_empty() && r.state().objects[&lizrog].zone == Zone::Battlefield
+    });
+    (
+        (
+            plus_counters(&runner, lizrog),
+            plus_counters(&runner, bear),
+            plus_counters(&runner, wolf),
+        ),
+        offered,
+    )
+}
+
+/// CR 608.2d + CR 608.2h: tirando 2 do Urso e 1 do Lobo, foram removidos 3,
+/// e o Lizrog recebe o dobro, 6.
+#[test]
+fn galloping_lizrog_removes_from_among_creatures_and_doubles_the_total() {
+    let (counters, offered) = galloping_lizrog(true, &[("Urso", 2), ("Lobo", 1)]);
+    assert_eq!(counters, (6, 0, 0));
+    assert_eq!(offered, vec!["Urso".to_string(), "Lobo".to_string()]);
+}
+
+/// Controle: tirando só 1 do Lobo, o Lizrog recebe 2 e o Urso fica com os
+/// dele; recusando, ninguém é oferecido e nada muda.
+#[test]
+fn galloping_lizrog_counts_only_what_was_removed() {
+    assert_eq!(galloping_lizrog(true, &[("Lobo", 1)]).0, (2, 2, 0));
+    let (counters, offered) = galloping_lizrog(false, &[("Urso", 2)]);
+    assert_eq!(counters, (0, 2, 1));
+    assert!(offered.is_empty(), "{offered:?}");
+}
+
+const SENSATIONAL_SPIDER_MAN: &str =
+    "Whenever Sensational Spider-Man attacks, tap target creature \
+defending player controls and put a stun counter on it. Then you may remove up to three stun \
+counters from among all permanents. Draw cards equal to the number of stun counters removed this \
+way.";
+
+/// Sensational Spider-Man ataca; o alvo é o Alvo de P1. A Muralha de P1 já
+/// tem 3 marcadores de atordoamento e a Sentinela de P0 tem 1. Devolve
+/// quantas cartas P0 comprou, os marcadores que sobraram no Alvo, na
+/// Muralha e na Sentinela, e quem foi oferecido.
+fn sensational_spider_man(
+    accept: bool,
+    take: &[(&str, u32)],
+) -> (u32, (u32, u32, u32), Vec<String>) {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spidey = scenario
+        .add_creature_from_oracle(P0, "Sensational Spider-Man", 3, 3, SENSATIONAL_SPIDER_MAN)
+        .id();
+    let sentinel = scenario.add_creature(P0, "Sentinela", 1, 1).id();
+    let target = scenario.add_creature(P1, "Alvo", 2, 2).id();
+    let wall = scenario.add_creature(P1, "Muralha", 0, 4).id();
+    for _ in 0..5 {
+        scenario.add_card_to_library_top(P0, "Carta");
+    }
+    let mut runner = scenario.build();
+    for (id, n) in [(wall, 3), (sentinel, 1)] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .expect("permanente")
+            .counters
+            .insert(CounterType::Stun, n);
+    }
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&spidey)
+        .expect("Spider-Man")
+        .summoning_sick = false;
+    let hand_before = runner.state().players[0].hand.len() as u32;
+    runner.advance_to_combat();
+    let mut declared = false;
+    let mut offered = Vec::new();
+    for _ in 0..20 {
+        if let WaitingFor::DeclareAttackers { .. } = runner.state().waiting_for {
+            declared = true;
+            runner
+                .act(GameAction::DeclareAttackers {
+                    attacks: vec![(spidey, engine::game::combat::AttackTarget::Player(P1))],
+                    bands: vec![],
+                })
+                .expect("ataca");
+            offered = answer_counter_removals(&mut runner, accept, take, Some(target), |r| {
+                r.state().stack.is_empty()
+            });
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    assert!(declared, "chegou à declaração de atacantes");
+    let stun = |id: ObjectId| {
+        runner.state().objects[&id]
+            .counters
+            .get(&CounterType::Stun)
+            .copied()
+            .unwrap_or(0)
+    };
+    (
+        runner.state().players[0].hand.len() as u32 - hand_before,
+        (stun(target), stun(wall), stun(sentinel)),
+        offered,
+    )
+}
+
+/// CR 608.2d: o limite de três vale para a soma. As permanentes são
+/// oferecidas uma a uma (Sentinela, Alvo, Muralha); depois de 1 da Sentinela
+/// e 1 do Alvo, a Muralha só pode perder mais 1. P0 compra 3.
+#[test]
+fn sensational_spider_man_caps_the_shared_total_at_three() {
+    let (drawn, left, offered) =
+        sensational_spider_man(true, &[("Sentinela", 1), ("Alvo", 1), ("Muralha", 3)]);
+    assert_eq!(drawn, 3);
+    assert_eq!(left, (0, 2, 0));
+    assert_eq!(offered, vec!["Sentinela", "Alvo", "Muralha"]);
+}
+
+/// Controle: pedindo 4 da Muralha, só saem 3 (o limite); recusando, P0 não
+/// compra e o Alvo fica atordoado.
+#[test]
+fn sensational_spider_man_never_exceeds_three_and_may_decline() {
+    let (drawn, left, _) = sensational_spider_man(true, &[("Muralha", 4)]);
+    assert_eq!(drawn, 3);
+    assert_eq!(left, (1, 0, 1));
+    let (drawn, left, offered) = sensational_spider_man(false, &[("Muralha", 3)]);
+    assert_eq!(drawn, 0);
+    assert_eq!(left, (1, 3, 1));
+    assert!(offered.is_empty(), "{offered:?}");
+}

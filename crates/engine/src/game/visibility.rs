@@ -9250,6 +9250,7 @@ mod tests {
                     available: Vec::new(),
                     max_total: None,
                     pending_effect: effect(),
+                    among: None,
                 }),
             ),
             (

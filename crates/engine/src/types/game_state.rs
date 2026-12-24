@@ -9248,6 +9248,28 @@ pub struct PendingCounterRemoval {
     pub count: u32,
 }
 
+/// CR 608.2d + CR 107.1c: the progress of a counter removal chosen "from among"
+/// a population ("remove any number of counters from among permanents on the
+/// battlefield", "remove up to three stun counters from among all
+/// permanents"). The controller is offered one member at a time, each prompt a
+/// `RemoveCountersChoice` over that member's counters, and every member's
+/// choice shares one total cap. Nothing is removed until the last member is
+/// answered: the chosen removals are then applied together as one removal, so
+/// "the number of counters removed this way" reads their sum (CR 608.2h).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CounterRemovalAmong {
+    /// Members still to be offered after the current one, in object order. The
+    /// population is fixed when the effect starts applying (CR 608.2h).
+    pub remaining_sources: Vec<ObjectId>,
+    /// Removals the controller chose from members already answered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen: Vec<PendingCounterRemoval>,
+    /// The most counters still removable in total before the current prompt;
+    /// `None` is "any number" (CR 107.1c).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_cap: Option<u32>,
+}
+
 /// A removal awaiting its replacement-pipeline result. The pre-removal count
 /// lets the queue record the actual clamped or replacement-modified removal
 /// when a `ReplacementChoice` resumes the parked queue.
@@ -29527,6 +29549,12 @@ pub enum WaitingFor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_total: Option<u32>,
         pending_effect: Box<ResolvedAbility>,
+        /// CR 608.2d: set when this prompt is one member of a removal chosen
+        /// "from among" a population; carries the members still to offer, the
+        /// removals already chosen and the shared cap. `None` is a removal from
+        /// one object.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        among: Option<CounterRemovalAmong>,
     },
     /// CR 107.1c + CR 107.14: "Pay any amount of {E}" — mid-resolution prompt.
     /// Player picks any integer between `min` and `max` inclusive; the chosen

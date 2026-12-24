@@ -1287,22 +1287,32 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
     })?;
     let target_text = target_text.trim();
 
-    // CR 608.2d: "remove any number of counters from among <objects>" distributes
-    // the removal, at resolution, among any number of UNTARGETED permanents — a
-    // MULTI-SOURCE choice. The single-source interactive path (Rhys, Tetravus)
-    // cannot model "from among", so leave such cards Unimplemented (out of scope)
-    // rather than silently collapsing them to a single-source removal (Galloping
-    // Lizrog, Eventide's Shadow, and the capped "remove up to three stun
-    // counters from among all permanents" of Sensational Spider-Man). Scoped to
-    // the `UpTo` ("any number" / "up to N") branches so non-interactive removals
-    // are untouched.
-    if count.is_up_to()
-        && nom_on_lower(target_text, target_text, |i| {
+    // CR 608.2d + CR 107.1c: "remove any number of counters from among
+    // <objects>" / "remove up to N … from among <objects>" distributes the
+    // removal, at resolution, among the UNTARGETED members of a population (a
+    // multi-source choice whose cap is their shared total — Galloping Lizrog,
+    // Eventide's Shadow, Sensational Spider-Man). It lowers to the mass scope
+    // with the `UpTo` count, which the resolver offers member by member. A
+    // population the mass gate would not enumerate declines.
+    if count.is_up_to() {
+        if let Some(((), population_text)) = nom_on_lower(target_text, target_text, |i| {
             value((), tag("among ")).parse(i)
-        })
-        .is_some()
-    {
-        return None;
+        }) {
+            let population_text = population_text.trim().trim_end_matches('.');
+            let (target, remainder) = resolve_counter_target_with_remainder(population_text, ctx);
+            let admissible = target.names_enumerable_population()
+                && !target.is_context_ref()
+                && !target.contains_source_attachment_host()
+                && !contains_target_word(population_text)
+                && remainder.trim().is_empty()
+                && population_names_at_most_one_zone(&target);
+            return admissible.then_some(Effect::RemoveCounter {
+                counter_type,
+                count,
+                target,
+                scope: EffectScope::All,
+            });
+        }
     }
 
     // CR 115.10a + CR 608.2d: a recipient the text chooses ("a creature you
@@ -3713,23 +3723,63 @@ mod tests {
         assert_eq!(count, QuantityExpr::up_to(QuantityExpr::Fixed { value: 4 }));
     }
 
-    /// CR 608.2d: the capped "up to N ... from among <objects>" is the same
-    /// multi-source distribution as "any number ... from among", which the
-    /// single-source removal cannot model; it stays out of this builder. The
-    /// positive control is the single-source sibling of the same clause.
+    /// CR 608.2d + CR 107.1c: "up to N" / "any number of" counters "from
+    /// among" a population is the mass scope with the `UpTo` count: the cap is
+    /// the members' shared total, chosen member by member at resolution. A
+    /// population that names a target, or a single-source recipient, is not
+    /// this reading.
     #[test]
-    fn remove_counter_up_to_n_from_among_is_not_a_single_source_removal() {
-        assert!(
-            try_parse_remove_counter(
-                "remove up to three stun counters from target permanent",
-                &mut default_ctx(),
-            )
-            .is_some(),
-            "reach guard: the single-source clause parses"
+    fn remove_counter_from_among_a_population_is_a_shared_cap_mass_removal() {
+        for (text, counter_type, count) in [
+            (
+                "remove up to three stun counters from among all permanents",
+                Some(CounterType::Stun),
+                QuantityExpr::up_to(QuantityExpr::Fixed { value: 3 }),
+            ),
+            (
+                "remove any number of +1/+1 counters from among creatures you control",
+                Some(CounterType::Plus1Plus1),
+                QuantityExpr::up_to(QuantityExpr::Fixed { value: -1 }),
+            ),
+            (
+                "remove any number of counters from among permanents on the battlefield",
+                None,
+                QuantityExpr::up_to(QuantityExpr::Fixed { value: -1 }),
+            ),
+        ] {
+            let result = try_parse_remove_counter(text, &mut default_ctx());
+            let Some(Effect::RemoveCounter {
+                counter_type: parsed_type,
+                count: parsed_count,
+                target,
+                scope: EffectScope::All,
+            }) = result
+            else {
+                panic!("{text}: expected a mass RemoveCounter, got {result:?}");
+            };
+            assert_eq!(parsed_type, counter_type, "{text}");
+            assert_eq!(parsed_count, count, "{text}");
+            assert!(target.names_enumerable_population(), "{text}: {target:?}");
+        }
+        // The single-source sibling keeps its scope.
+        let single = try_parse_remove_counter(
+            "remove up to three stun counters from target permanent",
+            &mut default_ctx(),
         );
+        assert!(
+            matches!(
+                single,
+                Some(Effect::RemoveCounter {
+                    scope: EffectScope::Single,
+                    ..
+                })
+            ),
+            "{single:?}"
+        );
+        // A population that names a target is not enumerable this way.
         assert_eq!(
             try_parse_remove_counter(
-                "remove up to three stun counters from among all permanents",
+                "remove any number of counters from among creatures target player controls",
                 &mut default_ctx(),
             ),
             None
@@ -5872,11 +5922,12 @@ mod tests {
     }
 
     /// N2: Sensational Spider-Man's "up to three ... from among all permanents"
-    /// is still refused by the multi-source "from among" rule, not reclassified.
+    /// is the shared-cap mass removal, distinct from the single-target form.
     #[test]
-    fn up_to_from_among_stays_refused() {
+    fn up_to_from_among_is_a_mass_removal() {
         let text = "remove up to three stun counters from among all permanents";
-        assert!(remove_counter(text).is_none());
+        let among = remove_counter(text).expect("from-among removal parses");
+        assert_eq!(scope_of(&among), EffectScope::All);
         // Reach guard: the same count and kind parse against a single target.
         let single = remove_counter("remove up to three stun counters from target permanent")
             .expect("single up-to removal parses");

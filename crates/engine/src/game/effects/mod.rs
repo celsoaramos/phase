@@ -10106,6 +10106,14 @@ fn resolve_optional_effect_decision_step(
                     }
                 }
             }
+            // CR 107.1c + CR 608.2h: a declined "you may remove any number of
+            // / up to N counters" removed none, so "the number of counters
+            // removed this way" reads 0, not an earlier instruction's amount.
+            if let Effect::RemoveCounter { count, .. } = &ability.effect {
+                if count.is_up_to() {
+                    counters::publish_counter_removal_total(state, 0);
+                }
+            }
             let decline_branch = optional_decline_branch(state, &ability);
             // CR 608.2c: Declining the optional return skips its action, but
             // an independent following instruction can still read its named
