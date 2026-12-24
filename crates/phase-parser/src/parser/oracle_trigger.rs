@@ -3872,6 +3872,15 @@ pub(crate) fn lower_trigger_ir_with_provenance(
             );
         }
     }
+    if modifiers.relative_player_scope
+        == Some(ControllerRef::DefendingPlayer {
+            reading: AttackRelationReading::AsDeclared,
+        })
+    {
+        if let Some(ability) = execute.as_deref_mut() {
+            crate::parser::oracle_effect::rebind_other_opponent_to_attacked_player(ability);
+        }
+    }
     // Sword of War and Peace class (issue #9280 follow-up): damage-done
     // triggers scope "that player" to the event player (`TriggeringPlayer`
     // via `relative_player_scope_for_condition`), so an anaphoric zone count

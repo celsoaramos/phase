@@ -55130,6 +55130,60 @@ pub(crate) fn rebind_attack_anaphor_placeholders_to_attacked_player(def: &mut Ab
     }
 }
 
+/// CR 102.3 + CR 506.2 + CR 608.2c: under a head that declares an attack
+/// against a player ("Whenever ~ attacks a player"), the antecedent of "other"
+/// in "each other opponent" is that attacked player, not the event's actor (the
+/// attacking player, whom `OpponentOtherThanTriggering` would exclude). Rewrites
+/// the "other opponent" populations the body counts or seats tokens at — the
+/// counted repeat, a token count, a per-player token destination — to every
+/// opponent except the defending player (Shredder, Shadow Master: "for each
+/// other opponent, create a token that's a copy of ~ tapped and attacking that
+/// player").
+pub(crate) fn rebind_other_opponent_to_attacked_player(def: &mut AbilityDefinition) {
+    fn rebind(filter: &mut PlayerFilter) {
+        if matches!(filter, PlayerFilter::OpponentOtherThanTriggering) {
+            *filter = PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::DefendingPlayer),
+                relation: PlayerRelation::Opponent,
+            };
+        }
+    }
+    fn rebind_count(qty: &mut QuantityExpr) {
+        if let QuantityExpr::Ref {
+            qty: QuantityRef::PlayerCount { filter },
+        } = qty
+        {
+            rebind(filter);
+        }
+    }
+
+    if let Some(count) = def.repeat_for.as_mut() {
+        rebind_count(count);
+    }
+    if let Effect::Token {
+        count,
+        attack_destination,
+        ..
+    }
+    | Effect::CopyTokenOf {
+        count,
+        attack_destination,
+        ..
+    } = &mut *def.effect
+    {
+        rebind_count(count);
+        if let TokenAttackDestination::EachPlayer { filter, .. } = attack_destination {
+            rebind(filter);
+        }
+    }
+    if let Some(sub) = def.sub_ability.as_mut() {
+        rebind_other_opponent_to_attacked_player(sub);
+    }
+    if let Some(else_branch) = def.else_ability.as_mut() {
+        rebind_other_opponent_to_attacked_player(else_branch);
+    }
+}
+
 /// CR 603.2 + CR 608.2c + CR 115.1: Lower an event-anchored anaphoric zone
 /// count to a scoped-player read. In a damage-done trigger whose recipient is
 /// the event player ("... deals damage to that player equal to the number of
@@ -69572,10 +69626,11 @@ fn try_fold_token_repeat_into_count(effect: &mut Effect, qty: &QuantityExpr) -> 
             attach_to: None,
             ..
         } => count,
-        // CR 608.2c + CR 508.4: the donor is the same linked card for
-        // every opponent and the destination names the iterated player.
+        // CR 608.2c + CR 508.4: the donor is the same object for every
+        // opponent — the linked exiled card, or the source itself (Shredder,
+        // Shadow Master) — and the destination names the iterated player.
         Effect::CopyTokenOf {
-            target: TargetFilter::ExiledBySource,
+            target: TargetFilter::ExiledBySource | TargetFilter::SelfRef,
             owner: TargetFilter::Controller,
             source_filter: None,
             attack_destination:

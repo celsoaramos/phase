@@ -4466,7 +4466,10 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             let has_delayed_copy_cleanup =
                 matches!(def.effect.as_ref(), Effect::CopyTokenOf { .. })
                     && matches!(ir.clauses.as_slice(), [_, cleanup]
-                    if cleanup.prefix_delayed_condition.is_some()
+                    if (cleanup.prefix_delayed_condition.is_some()
+                        // CR 603.7a: the delay may also trail the instruction
+                        // ("Sacrifice those tokens at end of combat").
+                        || cleanup.delayed_condition.is_some())
                         && cleanup.source.fragment().is_some_and(|fragment| {
                             let lower = fragment.to_lowercase();
                             super::imperative::countless_plural_sacrifice_referent(

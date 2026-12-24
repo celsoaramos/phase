@@ -4686,6 +4686,19 @@ fn parse_for_each_clause_with_they_controller(
         });
     }
 
+    // CR 102.3 + CR 608.2c: "other opponent" — every opponent but the one the
+    // trigger names, the same anaphor as the "each other opponent" recipient
+    // scope. An attack head rebinds the antecedent to the attacked player
+    // (`rebind_attack_anaphor_placeholders_to_attacked_player`).
+    if all_consuming(tag::<_, _, OracleError<'_>>("other opponent"))
+        .parse(clause)
+        .is_ok()
+    {
+        return Some(QuantityRef::PlayerCount {
+            filter: PlayerFilter::OpponentOtherThanTriggering,
+        });
+    }
+
     // CR 102.3: "other player" — every player except the controller, so it is
     // teammate-inclusive in team games, unlike "opponent" (Kaya, Spirits'
     // Justice: "For each other player, exile up to one target creature that
@@ -6231,6 +6244,20 @@ mod tests {
     fn for_each_card_exiled_from_your_hand_this_way_tracks_hand_exiles() {
         let qty = parse_for_each_clause("card exiled from your hand this way").unwrap();
         assert_eq!(qty, QuantityRef::ExiledFromHandThisResolution);
+    }
+
+    /// CR 102.3 + CR 608.2c: "for each other opponent" counts the opponents
+    /// other than the one the trigger names, the same anaphor as the "each
+    /// other opponent" recipient scope.
+    #[test]
+    fn for_each_other_opponent_counts_opponents_but_the_triggering_one() {
+        assert_eq!(
+            parse_for_each_clause("other opponent"),
+            Some(QuantityRef::PlayerCount {
+                filter: PlayerFilter::OpponentOtherThanTriggering,
+            })
+        );
+        assert_eq!(parse_for_each_clause("other opponent you control"), None);
     }
 
     /// CR 608.2c + CR 122.1: "[type] counter[s] removed this way" must dispatch
