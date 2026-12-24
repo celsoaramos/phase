@@ -793,3 +793,68 @@ fn typhoid_mary_discard_turns_the_random_mode_into_a_choice() {
         "{modal:#?}"
     );
 }
+
+/// CR 607.2d: Dauntless Bodyguard — the activated ability's "the chosen
+/// creature" names the object the as-enters choice remembers, so the choice
+/// becomes a remembered pick and the grant applies to `ChosenCard`.
+#[test]
+fn chosen_object_reader_links_an_activated_ability_to_the_entry_choice() {
+    let parsed = parse(
+        "As this creature enters, choose another creature you control.\nSacrifice this creature: The chosen creature gains indestructible until end of turn.",
+        "Dauntless Bodyguard",
+        &[],
+        &["Creature"],
+        &["Human", "Knight"],
+    );
+    assert_eq!(parsed.replacements.len(), 1, "{parsed:#?}");
+    let execute = parsed.replacements[0]
+        .execute
+        .as_deref()
+        .expect("the entry choice runs");
+    assert!(
+        matches!(&*execute.effect, Effect::ChooseObjectsIntoTrackedSet { .. }),
+        "{execute:#?}"
+    );
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|a| a.cost.is_some())
+        .expect("the sacrifice ability");
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*activated.effect
+    else {
+        panic!("expected a grant, got {:?}", activated.effect);
+    };
+    assert_eq!(
+        static_abilities[0].affected,
+        Some(TargetFilter::ChosenCard),
+        "{activated:#?}"
+    );
+}
+
+/// Control: an ability that targets on its own names no chosen object, so it
+/// keeps its target and the entry choice links to nothing.
+#[test]
+fn targeted_ability_does_not_link_to_the_entry_choice() {
+    let parsed = parse(
+        "As this creature enters, choose another creature you control.\nSacrifice this creature: Target creature gains indestructible until end of turn.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &["Human"],
+    );
+    assert!(parsed.replacements.is_empty(), "{parsed:#?}");
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|a| a.cost.is_some())
+        .expect("the sacrifice ability");
+    let Effect::GenericEffect { target, .. } = &*activated.effect else {
+        panic!("expected a grant, got {:?}", activated.effect);
+    };
+    assert!(
+        matches!(target, Some(TargetFilter::Typed(_))),
+        "{activated:#?}"
+    );
+}

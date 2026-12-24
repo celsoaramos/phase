@@ -21528,3 +21528,139 @@ fn jayas_phoenix_copies_the_next_loyalty_ability() {
 fn jayas_phoenix_without_combat_damage_copies_nothing() {
     assert_eq!(jayas_phoenix(false), 18);
 }
+
+const DAUNTLESS_BODYGUARD: &str = "As this creature enters, choose another creature you \
+control.\nSacrifice this creature: The chosen creature gains indestructible until end of turn.";
+
+const TYRANNICAL_PITLORD_TEXT: &str = "Flying, trample\nAs this creature enters, choose another \
+creature you control.\nThe chosen creature gets +3/+3 and has flying.\nWhen this creature leaves \
+the battlefield, sacrifice the chosen creature.";
+
+/// P0 conjura `name` (texto `text`) com Alvo e Outro (2/2) no campo e, na
+/// escolha de quando entra, escolhe o Alvo (`pick_first`) ou o Outro. P0 tem
+/// ainda na mão a instantânea Matar ("Destroy target creature."), devolvida
+/// por último.
+fn cast_with_entry_choice(
+    name: &str,
+    text: &str,
+    pick_first: bool,
+) -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let first = scenario.add_creature(P0, "Alvo", 2, 2).id();
+    let second = scenario.add_creature(P0, "Outro", 2, 2).id();
+    let host = scenario
+        .add_creature_to_hand_from_oracle(P0, name, 2, 1, text)
+        .id();
+    let kill = scenario
+        .add_spell_to_hand_from_oracle(P0, "Matar", true, "Destroy target creature.")
+        .id();
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, host), "conjura {name}");
+    let pick = if pick_first { first } else { second };
+    let mut prompted = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::ChooseObjectsSelection { .. } => {
+                prompted = true;
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(pick)],
+                }
+            }
+            WaitingFor::Priority { .. }
+                if st.stack.is_empty() && st.objects[&host].zone == Zone::Battlefield =>
+            {
+                break;
+            }
+            _ => GameAction::PassPriority,
+        };
+        runner.act(action).expect("a conjuração segue");
+    }
+    assert!(prompted, "a escolha de quando entra é pedida");
+    (runner, host, first, second, kill)
+}
+
+/// Passa a prioridade até a pilha esvaziar, respondendo um alvo com `target`.
+fn resolve_stack_choosing(runner: &mut GameRunner, target: Option<ObjectId>) {
+    use engine::types::ability::TargetRef;
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => return,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: target.map(TargetRef::Object),
+            },
+            _ => GameAction::PassPriority,
+        };
+        runner.act(action).expect("a pilha resolve");
+    }
+}
+
+/// Sacrifica o Dauntless Bodyguard e devolve se o Alvo e o Outro ficaram
+/// indestrutíveis, e a zona do Bodyguard.
+fn dauntless_bodyguard(pick_first: bool) -> (bool, bool, Zone) {
+    use engine::types::keywords::Keyword;
+    let (mut runner, bodyguard, first, second, _) =
+        cast_with_entry_choice("Dauntless Bodyguard", DAUNTLESS_BODYGUARD, pick_first);
+    assert!(activate(&mut runner, bodyguard, 0), "sacrifica o Bodyguard");
+    resolve_stack_choosing(&mut runner, None);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let st = runner.state();
+    let indestructible = |id: ObjectId| st.objects[&id].has_keyword(&Keyword::Indestructible);
+    (
+        indestructible(first),
+        indestructible(second),
+        st.objects[&bodyguard].zone,
+    )
+}
+
+/// CR 607.2d + CR 400.7: a habilidade lê a escolha feita quando o Bodyguard
+/// entrou, mesmo depois de ele ter sido sacrificado como custo: só a criatura
+/// escolhida fica indestrutível.
+#[test]
+fn dauntless_bodyguard_protects_the_creature_chosen_as_it_entered() {
+    assert_eq!(dauntless_bodyguard(true), (true, false, Zone::Graveyard));
+}
+
+/// Controle: escolhendo a outra criatura, é ela que fica indestrutível.
+#[test]
+fn dauntless_bodyguard_follows_a_different_choice() {
+    assert_eq!(dauntless_bodyguard(false), (false, true, Zone::Graveyard));
+}
+
+/// P0 destrói o próprio Pitlord com Matar; o gatilho de deixar o campo
+/// sacrifica a criatura escolhida. Devolve as zonas do Alvo e do Outro.
+fn tyrannical_pitlord_leaves(pick_first: bool) -> (Zone, Zone) {
+    let (mut runner, pitlord, first, second, kill) =
+        cast_with_entry_choice("Tyrannical Pitlord", TYRANNICAL_PITLORD_TEXT, pick_first);
+    assert!(try_cast(&mut runner, kill), "conjura Matar");
+    resolve_stack_choosing(&mut runner, Some(pitlord));
+    let st = runner.state();
+    assert_eq!(
+        st.objects[&pitlord].zone,
+        Zone::Graveyard,
+        "o Pitlord morreu"
+    );
+    (st.objects[&first].zone, st.objects[&second].zone)
+}
+
+/// CR 607.2d + CR 603.10a: ao deixar o campo, o Pitlord sacrifica a criatura
+/// que escolheu quando entrou, e só ela.
+#[test]
+fn tyrannical_pitlord_sacrifices_the_chosen_creature_when_it_leaves() {
+    assert_eq!(
+        tyrannical_pitlord_leaves(true),
+        (Zone::Graveyard, Zone::Battlefield)
+    );
+}
+
+/// Controle: com a outra escolha, a outra criatura é a sacrificada.
+#[test]
+fn tyrannical_pitlord_sacrifice_follows_a_different_choice() {
+    assert_eq!(
+        tyrannical_pitlord_leaves(false),
+        (Zone::Battlefield, Zone::Graveyard)
+    );
+}
