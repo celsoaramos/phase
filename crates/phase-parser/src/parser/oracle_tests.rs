@@ -39779,17 +39779,16 @@ fn static_shaped_as_enters_lines_are_one_enters_with_clause_gap() {
     }
 }
 
-/// CR 614.1c + CR 608.2c: Gluttonous Hellkite's trigger-prefixed line (the
-/// Priority 5-pre route) prints the trigger's own instruction and a source
-/// enters-with sentence whose count depends on it ("sacrificed this way"). One
-/// replacement cannot carry both, so the whole line is one `enters_with_clause`
-/// gap rather than a cast trigger whose body silently carries the replacement's
-/// sentence.
+/// CR 614.1c + CR 608.2c: a trigger-prefixed line (the Priority 5-pre route)
+/// that prints the trigger's own instruction and a GATED source enters-with
+/// sentence (synthetic variant of Gluttonous Hellkite) cannot install the entry
+/// on the cast spell, so the whole line is one `enters_with_clause` gap rather
+/// than a cast trigger whose body silently carries the replacement's sentence.
 #[test]
 fn trigger_prefixed_enters_with_sentence_is_one_enters_with_clause_gap() {
-    let oracle = "When you cast this spell, each player sacrifices X creatures. This creature enters with two +1/+1 counters on it for each creature sacrificed this way.\nFlying, trample";
-    let line = "When you cast this spell, each player sacrifices X creatures. This creature enters with two +1/+1 counters on it for each creature sacrificed this way.";
-    let description = "When you cast this spell, each player sacrifices X creatures. ~ enters with two +1/+1 counters on it for each creature sacrificed this way.";
+    let oracle = "When you cast this spell, each player sacrifices X creatures. If you control a Dragon, this creature enters with two +1/+1 counters on it for each creature sacrificed this way.\nFlying, trample";
+    let line = "When you cast this spell, each player sacrifices X creatures. If you control a Dragon, this creature enters with two +1/+1 counters on it for each creature sacrificed this way.";
+    let description = "When you cast this spell, each player sacrifices X creatures. If you control a Dragon, ~ enters with two +1/+1 counters on it for each creature sacrificed this way.";
     let parsed = parse_oracle_text(
         oracle,
         "Gluttonous Hellkite",
@@ -39841,6 +39840,32 @@ fn trigger_prefixed_enters_with_sentence_is_one_enters_with_clause_gap() {
         "{:?}",
         parsed.extracted_keywords
     );
+}
+
+/// CR 603.1 + CR 614.1c + CR 608.2h: Gluttonous Hellkite's printed line is a
+/// cast trigger that sacrifices, then installs the entry rider on the spell; no
+/// gap and no object-hosted replacement remain.
+#[test]
+fn self_cast_trigger_with_entry_sentence_is_one_trigger() {
+    let parsed = parse_oracle_text(
+        "When you cast this spell, each player sacrifices X creatures. This creature enters with two +1/+1 counters on it for each creature sacrificed this way.\nFlying, trample",
+        "Gluttonous Hellkite",
+        &["Flying".into(), "Trample".into()],
+        &["Creature".into()],
+        &["Dragon".into()],
+    );
+    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+    assert!(parsed.replacements.is_empty(), "{:?}", parsed.replacements);
+    let [trigger] = parsed.triggers.as_slice() else {
+        panic!("one trigger, got {:?}", parsed.triggers);
+    };
+    assert_eq!(trigger.mode, crate::types::triggers::TriggerMode::SpellCast);
+    let head = trigger.execute.as_ref().expect("execute");
+    assert!(matches!(&*head.effect, Effect::Sacrifice { .. }));
+    assert!(matches!(
+        head.sub_ability.as_deref().map(|sub| &*sub.effect),
+        Some(Effect::AddTargetReplacement { .. })
+    ));
 }
 
 /// CR 614.1c + CR 608.2c: a distributive for-each enters-with line (the

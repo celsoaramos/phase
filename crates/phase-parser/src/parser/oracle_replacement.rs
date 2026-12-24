@@ -8622,6 +8622,82 @@ pub(crate) enum CastEntersWithOutcome {
 
 /// Tri-state form of [`parse_whenever_you_cast_enters_with_trigger`] — see
 /// [`CastEntersWithOutcome`] for why the caller needs more than `Option`.
+/// CR 603.1 + CR 614.1c + CR 608.2h: "When you cast this spell, <instructions>.
+/// ~ enters with <counters> on it[ …]" (Gluttonous Hellkite). The cast trigger
+/// resolves while this spell is on the stack: its instructions run first, then
+/// it installs the one-shot entry rider on the spell. The rider's counter count
+/// is fixed as the trigger resolves, so a "this way" count reads the result of
+/// the instructions before it.
+///
+/// `None` unless the line is exactly that shape: a self cast-trigger head and a
+/// last sentence that is an ungated enters-with naming only this permanent whose
+/// execute is self entry modifiers only.
+pub(crate) fn parse_self_cast_trigger_with_entry_rider(
+    text: &str,
+    card_name: &str,
+) -> Option<TriggerDefinition> {
+    let stripped = strip_reminder_text(text);
+    let normalized = replace_self_refs(&stripped, card_name);
+    let norm_lower = normalized.to_lowercase();
+    // The head is sliced from the normalized text by the lowercase offsets.
+    if normalized.len() != norm_lower.len() {
+        return None;
+    }
+    alt((
+        tag::<_, _, OracleError<'_>>("when you cast this spell, "),
+        tag("when you cast ~, "),
+    ))
+    .parse(norm_lower.as_str())
+    .ok()?;
+    let units = alphanumeric_sentence_units(&norm_lower);
+    let (sentence, head_units) = units.split_last()?;
+    if head_units.is_empty() {
+        return None;
+    }
+    let mut entry = enters_with_counters_outcome(sentence, sentence).ok()?;
+    // CR 614.12: the sentence names only this permanent, with no gate of its own.
+    if !matches!(entry.event, ReplacementEvent::Moved)
+        || entry.valid_card != Some(TargetFilter::SelfRef)
+        || entry.condition.is_some()
+    {
+        return None;
+    }
+    let execute = entry.execute.take()?;
+    if !chain_is_self_entry_modifiers(&execute) {
+        return None;
+    }
+    let head_end = norm_lower.offset(sentence);
+    let head = normalized.get(..head_end)?.trim_end();
+    let mut trigger = super::oracle_trigger::parse_trigger_line(head, card_name);
+    if trigger.mode != TriggerMode::SpellCast {
+        return None;
+    }
+    let mut install = triggering_spell_entry_rider(*execute, sentence.to_string());
+    install.sub_link = SubAbilityLink::SequentialSibling;
+    let mut node = trigger.execute.as_deref_mut()?;
+    if has_unimplemented_node(node) {
+        return None;
+    }
+    while node.sub_ability.is_some() {
+        node = node.sub_ability.as_deref_mut()?;
+    }
+    node.sub_ability = Some(Box::new(install));
+    trigger.description = Some(text.to_string());
+    Some(trigger)
+}
+
+/// Whether any node of `def` (through `sub_ability`) is a parser gap.
+fn has_unimplemented_node(def: &AbilityDefinition) -> bool {
+    let mut node = Some(def);
+    while let Some(current) = node {
+        if matches!(*current.effect, Effect::Unimplemented { .. }) {
+            return true;
+        }
+        node = current.sub_ability.as_deref();
+    }
+    false
+}
+
 pub(crate) fn parse_whenever_you_cast_enters_with_outcome(
     text: &str,
     card_name: &str,
@@ -34537,6 +34613,53 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             parse_whenever_you_cast_enters_with_trigger(text, "Filler").is_none(),
             "the trigger recognizer must also fail closed when its payload builder does"
         );
+    }
+
+    /// CR 603.1 + CR 614.1c + CR 608.2h: a self cast trigger whose last sentence
+    /// is this permanent's enters-with runs its instructions, then installs the
+    /// entry rider on the cast spell. A gated or foreign enters-with is refused.
+    #[test]
+    fn self_cast_trigger_installs_its_entry_rider_after_its_instructions() {
+        let text = "When you cast this spell, each player sacrifices X creatures. This creature enters with two +1/+1 counters on it for each creature sacrificed this way.";
+        let trigger = parse_self_cast_trigger_with_entry_rider(text, "Filler").expect("parses");
+        assert_eq!(trigger.mode, TriggerMode::SpellCast);
+        let head = trigger.execute.as_ref().expect("execute");
+        assert!(matches!(&*head.effect, Effect::Sacrifice { .. }));
+        let rider = head.sub_ability.as_ref().expect("rider");
+        let Effect::AddTargetReplacement {
+            replacement,
+            target,
+        } = &*rider.effect
+        else {
+            panic!("expected AddTargetReplacement, got {:?}", rider.effect);
+        };
+        assert_eq!(target, &TargetFilter::None);
+        assert!(replacement.consume_on_apply);
+        assert_eq!(
+            replacement.valid_card,
+            Some(TargetFilter::SpecificObject {
+                id: crate::types::identifiers::TRIGGERING_SPELL_PLACEHOLDER,
+            })
+        );
+        let put = replacement.execute.as_ref().expect("counters");
+        assert!(matches!(
+            &*put.effect,
+            Effect::PutCounter {
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        ));
+
+        for refused in [
+            "When you cast this spell, each player sacrifices a creature. If you control a Dragon, this creature enters with a +1/+1 counter on it.",
+            "When you cast this spell, each player sacrifices a creature. Target creature enters with a +1/+1 counter on it.",
+            "When you cast this spell, this creature enters with a +1/+1 counter on it.",
+        ] {
+            assert!(
+                parse_self_cast_trigger_with_entry_rider(refused, "Filler").is_none(),
+                "{refused}"
+            );
+        }
     }
 
     /// Regression: "Whenever you cast" with a fixed additional counter amount

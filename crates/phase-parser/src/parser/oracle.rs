@@ -143,8 +143,8 @@ use super::oracle_replacement::{
     parse_as_enters_discard_keyword_counters, parse_as_enters_one_shot_replacement_with_provenance,
     parse_bidirectional_damage_prevention, parse_escape_entry_counter_override,
     parse_oneshot_damage_replacement, parse_replacement_line, parse_replacement_line_ir,
-    parse_whenever_you_cast_enters_with_outcome, parse_windowed_graveyard_redirect_install,
-    CastEntersWithOutcome, EntersWithGap,
+    parse_self_cast_trigger_with_entry_rider, parse_whenever_you_cast_enters_with_outcome,
+    parse_windowed_graveyard_redirect_install, CastEntersWithOutcome, EntersWithGap,
 };
 use super::oracle_saga::{is_saga_chapter, parse_saga_chapters};
 use super::oracle_spacecraft::parse_spacecraft_threshold_lines;
@@ -9318,9 +9318,17 @@ fn parse_normalized_oracle_ir(
                 i += 1;
                 continue;
             }
-            // CR 614.1c + CR 608.2c: a source enters-with sentence beside the
-            // trigger's own instructions ("When you cast this spell, … . This
-            // creature enters with …") is one line-owned gap, not a trigger
+            // CR 603.1 + CR 614.1c + CR 608.2h: a self cast trigger whose last
+            // sentence is this permanent's enters-with ("When you cast this
+            // spell, … . This creature enters with …") installs that entry on
+            // the spell as the trigger resolves, after its own instructions.
+            if let Some(trigger) = parse_self_cast_trigger_with_entry_rider(&line, card_name) {
+                emitter.trigger_ir_at(item_line, TriggerNodeIr::from_definition(&line, trigger));
+                i += 1;
+                continue;
+            }
+            // CR 614.1c + CR 608.2c: any other source enters-with sentence beside
+            // the trigger's own instructions is one line-owned gap, not a trigger
             // whose body silently carries the replacement's sentence.
             if emit_enters_with_clause_gap(&mut emitter, item_line, &line, card_name) {
                 i += 1;

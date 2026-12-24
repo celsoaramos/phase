@@ -20504,3 +20504,132 @@ fn signal_the_clans_puts_one_random_found_card_into_hand() {
 fn signal_the_clans_with_a_repeated_name_keeps_all_in_library() {
     assert_eq!(signal_the_clans(["Urso", "Urso", "Corvo"]), (0, 3, true));
 }
+
+/// Primeira linha do texto oficial de Gluttonous Hellkite (a segunda é
+/// "Flying, trample").
+const GLUTTONOUS_HELLKITE: &str = "When you cast this spell, each player sacrifices X creatures. \
+This creature enters with two +1/+1 counters on it for each creature sacrificed this way.";
+
+/// Conjura Gluttonous Hellkite com X = 1. P0 controla uma criatura; P1
+/// controla uma se `opponent_creature`. Devolve os marcadores +1/+1 do
+/// Hellkite no campo e quantas criaturas foram sacrificadas.
+fn gluttonous_hellkite(opponent_creature: bool) -> (u32, usize) {
+    use engine::types::mana::ManaCostShard;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mine = scenario.add_creature(P0, "Lobo", 2, 2).id();
+    let theirs = opponent_creature.then(|| scenario.add_creature(P1, "Corvo", 1, 1).id());
+    let spell = scenario
+        .add_creature_to_hand_from_oracle(P0, "Gluttonous Hellkite", 3, 3, GLUTTONOUS_HELLKITE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::X],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 2]);
+    assert!(try_cast(&mut runner, spell), "conjura o Hellkite");
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ChooseXValue { max, .. } => GameAction::ChooseX { value: *max },
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let hellkite = st
+        .battlefield
+        .iter()
+        .find(|id| st.objects[*id].name == "Gluttonous Hellkite")
+        .expect("o Hellkite entra");
+    let counters = st.objects[hellkite]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    let sacrificed = std::iter::once(mine)
+        .chain(theirs)
+        .filter(|id| st.objects[id].zone == Zone::Graveyard)
+        .count();
+    (counters, sacrificed)
+}
+
+/// CR 603.1 + CR 614.1c + CR 608.2h: o gatilho de conjurar sacrifica uma
+/// criatura de cada jogador e a contagem fica fixa nesse momento: o Hellkite
+/// entra com dois marcadores por criatura sacrificada (4).
+#[test]
+fn gluttonous_hellkite_enters_with_two_counters_per_creature_sacrificed() {
+    assert_eq!(gluttonous_hellkite(true), (4, 2));
+}
+
+/// Controle: sem criatura do oponente só uma é sacrificada, e o Hellkite
+/// entra com dois marcadores.
+#[test]
+fn gluttonous_hellkite_counts_only_the_creatures_actually_sacrificed() {
+    assert_eq!(gluttonous_hellkite(false), (2, 1));
+}
+
+/// Primeira linha do texto oficial de Naya Soulbeast (a segunda é "Trample").
+const NAYA_SOULBEAST: &str = "When you cast this spell, each player reveals the top card of their library. \
+This creature enters with X +1/+1 counters on it, where X is the total mana value of all cards revealed this way.";
+
+/// Conjura Naya Soulbeast com o topo do grimório de P0 custando `mine` e o
+/// de P1 custando `theirs` (mana genérica). Devolve os marcadores +1/+1 da
+/// criatura no campo.
+fn naya_soulbeast(mine: u32, theirs: u32) -> u32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for (player, generic, name) in [(P0, mine, "Topo A"), (P1, theirs, "Topo B")] {
+        scenario
+            .add_creature_to_library_top(player, name, 1, 1)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic,
+            });
+    }
+    let spell = scenario
+        .add_creature_to_hand_from_oracle(P0, "Naya Soulbeast", 0, 0, NAYA_SOULBEAST)
+        .id();
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, spell), "conjura o Soulbeast");
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let beast = st
+        .battlefield
+        .iter()
+        .find(|id| st.objects[*id].name == "Naya Soulbeast")
+        .expect("o Soulbeast entra");
+    st.objects[beast]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 603.1 + CR 701.20b + CR 614.1c: cada jogador revela o topo; o
+/// Soulbeast entra com marcadores iguais à soma dos valores de mana (3 + 2).
+#[test]
+fn naya_soulbeast_enters_with_the_total_mana_value_revealed() {
+    assert_eq!(naya_soulbeast(3, 2), 5);
+}
+
+/// Controle: o topo de P1 sem custo não soma nada; só os 4 de P0 contam.
+#[test]
+fn naya_soulbeast_counts_each_players_revealed_card() {
+    assert_eq!(naya_soulbeast(4, 0), 4);
+}
