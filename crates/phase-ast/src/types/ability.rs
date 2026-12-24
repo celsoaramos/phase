@@ -23036,6 +23036,9 @@ pub fn supported_at_resolution(cost: &AbilityCost) -> bool {
         // CR 118.3: The shared effect-cost predicate admits only deterministic
         // payment effects that the authority resolves directly.
         AbilityCost::EffectCost { .. } if cost.supports_effect_cost_payment() => true,
+        // CR 118.3 + CR 118.12: an effect cost on an object the payer chooses is
+        // paid through the interactive `PayCost { EffectOnChosen }` prompt.
+        AbilityCost::EffectCost { .. } if cost.chosen_object_effect_filter().is_some() => true,
         // CR 614.12a + CR 118.3 + CR 701.4a: a single-object "behold a [quality]"
         // replacement cost has an interactive resolution path.
         AbilityCost::Behold {

@@ -348,8 +348,14 @@ fn cumulative_upkeep_prompt(
 }
 
 /// The objects the open chosen-object cost prompt offers, and how many were
-/// already chosen.
+/// already chosen, for a two-leg payment.
 fn effect_cost_prompt(state: &GameState) -> (Vec<ObjectId>, usize) {
+    effect_cost_prompt_of(state, 2)
+}
+
+/// The objects P0's open chosen-object cost prompt offers for a `legs`-leg
+/// payment, and how many were already chosen.
+fn effect_cost_prompt_of(state: &GameState, expected_legs: u32) -> (Vec<ObjectId>, usize) {
     match &state.waiting_for {
         WaitingFor::PayCost {
             player,
@@ -357,7 +363,7 @@ fn effect_cost_prompt(state: &GameState) -> (Vec<ObjectId>, usize) {
             choices,
             count: 1,
             ..
-        } if *player == P0 && *legs == 2 => (choices.clone(), chosen.len()),
+        } if *player == P0 && *legs == expected_legs => (choices.clone(), chosen.len()),
         other => panic!("expected P0's chosen-object cost prompt, got {other:?}"),
     }
 }
@@ -462,6 +468,34 @@ fn sheltering_ancient_without_an_opponents_creature_is_sacrificed() {
     let (runner, ancient, _) =
         unpayable_cumulative_upkeep("Sheltering Ancient", SHELTERING_ANCIENT, |_| Vec::new());
     assert_eq!(runner.state().objects[&ancient].zone, Zone::Graveyard);
+}
+
+/// CR 702.24a: with one age counter the cost is a single choice — the leaf
+/// cost is offered and paid like the repeated one.
+#[test]
+fn sheltering_ancient_with_one_age_counter_pays_one_counter() {
+    let mut sc = GameScenario::new_n_player(2, 38);
+    sc.at_phase(Phase::Untap);
+    sc.with_library_top(P0, &["Own A", "Own B", "Own C"]);
+    sc.with_library_top(P1, &["Other A", "Other B", "Other C"]);
+    let bear = sc.add_creature(P1, "Bear", 2, 2).id();
+    let ancient = sc
+        .add_creature_from_oracle(P0, "Sheltering Ancient", 5, 5, SHELTERING_ANCIENT)
+        .id();
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    runner.resolve_top();
+    runner
+        .act(GameAction::PayUnlessCost { pay: true })
+        .expect("one age counter: one counter to put");
+    let (options, done) = effect_cost_prompt_of(runner.state(), 1);
+    assert_eq!((options, done), (vec![bear], 0));
+    runner
+        .act(GameAction::SelectCards { cards: vec![bear] })
+        .expect("the only choice");
+    runner.advance_until_stack_empty();
+    assert_eq!(plus_counters(runner.state(), bear), 1);
+    assert_eq!(runner.state().objects[&ancient].zone, Zone::Battlefield);
 }
 
 /// CR 702.24a: Herald gains control of a different land for each age counter —

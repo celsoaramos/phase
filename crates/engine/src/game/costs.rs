@@ -4696,6 +4696,11 @@ fn can_pay_resolution(
         AbilityCost::EffectCost { .. } if cost.supports_effect_cost_payment() => {
             !resolution_cost_includes_impossible_event(state, payer, cost, ability)
         }
+        // CR 118.3: a chosen-object effect cost can be paid when some object fits
+        // its description (the impossible-event check walks the choices).
+        AbilityCost::EffectCost { .. } if cost.chosen_object_effect_filter().is_some() => {
+            !resolution_cost_includes_impossible_event(state, payer, cost, ability)
+        }
         // Variants below have no resolution-time payment arm
         // (`supported_at_resolution` is the shared membership authority).
         // Refusing here is the conservative affordability answer (treat as
