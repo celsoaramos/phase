@@ -13571,9 +13571,7 @@ fn color_pair_descriptions() -> Vec<TargetFilter> {
 /// description (`ChooseFromZoneConstraint::MatchEachFilter`). The choice
 /// publishes the chosen cards for the instruction that moves them.
 #[inline(never)]
-fn try_parse_choose_each_description_from_revealed(
-    tp: TextPair<'_>,
-) -> Option<ParsedEffectClause> {
+fn try_parse_choose_each_description_from_revealed(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
     type E<'a> = OracleError<'a>;
 
     let (rest, filters) = preceded(
@@ -13656,9 +13654,9 @@ fn try_parse_choose_discarded_per_mana_value(tp: TextPair<'_>) -> Option<ParsedE
         .parse(tp.lower)
         .ok()?;
     let (first, rest) = super::oracle_target::parse_type_phrase_folding(rest);
-    let (rest, _) = (
-        tag::<_, _, E>("you discarded this way, then do the same for "),
-    )
+    let (rest, _) = (tag::<_, _, E>(
+        "you discarded this way, then do the same for ",
+    ),)
         .parse(rest)
         .ok()?;
     let (base, rest) = super::oracle_target::parse_type_phrase_folding(rest);
@@ -13671,7 +13669,9 @@ fn try_parse_choose_discarded_per_mana_value(tp: TextPair<'_>) -> Option<ParsedE
     )
     .parse(rest)
     .ok()?;
-    if !rest.trim().is_empty() || matches!(first, TargetFilter::Any) || matches!(base, TargetFilter::Any)
+    if !rest.trim().is_empty()
+        || matches!(first, TargetFilter::Any)
+        || matches!(base, TargetFilter::Any)
     {
         return None;
     }
@@ -29064,6 +29064,10 @@ fn lower_imperative_clause(
     if let Some(clause) = try_parse_reveal_card_from_hand_or_library_top(text) {
         return clause;
     }
+    // CR 701.20a: "reveal the cards in your library" — the whole library.
+    if let Some(clause) = try_parse_reveal_whole_library(text) {
+        return clause;
+    }
     if let Some(clause) = try_parse_damage_amount_of_your_choice(text, ctx, damage_context) {
         return clause;
     }
@@ -33276,6 +33280,25 @@ fn try_parse_declared_player_sweep_damage(
     })
 }
 
+/// CR 701.20a: "reveal the cards in your library" (Guided Passage) reveals every
+/// card of the controller's library, a `RevealTop` over the whole library
+/// (`Effect::REVEAL_TOP_WHOLE_LIBRARY`); the revealed cards are the set a
+/// following "chooses from among them" reads.
+#[inline(never)]
+fn try_parse_reveal_whole_library(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.trim().trim_end_matches('.').to_lowercase();
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("reveal "), tag("reveals "))),
+        tag("the cards in your library"),
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    Some(parsed_clause(Effect::RevealTop {
+        player: TargetFilter::Controller,
+        count: Effect::REVEAL_TOP_WHOLE_LIBRARY,
+    }))
+}
+
 /// CR 701.20a + CR 401.2 + CR 608.2d: "reveal a card from your hand or the top
 /// card of your library" (Eladamri, Korvecdal). While the ability resolves, the
 /// controller picks one card: any card in their hand, or the card on top of
@@ -33288,8 +33311,8 @@ fn try_parse_declared_player_sweep_damage(
 #[inline(never)]
 fn try_parse_reveal_card_from_hand_or_library_top(text: &str) -> Option<ParsedEffectClause> {
     use crate::types::ability::{
-        CardSelectionMode, FilterProp, TypedFilter, ZoneChoiceCandidateSource,
-        ZoneChoiceChooser, ZoneOwner,
+        CardSelectionMode, FilterProp, TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser,
+        ZoneOwner,
     };
     let lower = text.trim().trim_end_matches('.').to_lowercase();
     all_consuming((
@@ -67814,6 +67837,17 @@ fn parse_effect_chain_ir_body(
                             constraint: None,
                         })
                     }
+                    // CR 608.2d: the description choice the previous clause
+                    // continued into is what the next instruction follows.
+                    Some(ContinuationAst::ChooseEachDescriptionFromReveal {
+                        filters,
+                        chooser,
+                        zone,
+                    }) => Some(sequence::choose_each_description_effect(
+                        filters.clone(),
+                        *chooser,
+                        *zone,
+                    )),
                     _ => None,
                 }
             } else {

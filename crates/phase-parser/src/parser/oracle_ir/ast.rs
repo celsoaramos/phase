@@ -590,7 +590,18 @@ pub(crate) enum ContinuationAst {
     /// with mana value 4 or greater" after a whole-hand `RevealHand` → one choice
     /// among the revealed cards, each chosen card standing for a different
     /// description (`ChooseFromZoneConstraint::MatchEachFilter`).
-    ChooseEachDescriptionFromReveal { filters: Vec<TargetFilter> },
+    ///
+    /// The same shape follows a whole-library `RevealTop` with the chooser
+    /// printed as the subject ("An opponent chooses from among them a creature
+    /// card, a land card, and a noncreature, nonland card" — Guided Passage).
+    ChooseEachDescriptionFromReveal {
+        filters: Vec<TargetFilter>,
+        chooser: crate::types::ability::Chooser,
+        /// The zone the revealed cards are read from: `Exile` (the legacy
+        /// revealed-card pool) after a hand reveal, `Library` after a library
+        /// reveal, whose cards stay in the library (CR 701.20a).
+        zone: Zone,
+    },
     /// Clauses like "reveal that card" / "put it into your hand" immediately after a
     /// library-to-hand search continuation are already represented by the intrinsic
     /// SearchDestination + reveal flag and should be absorbed.
@@ -610,6 +621,10 @@ pub(crate) enum ContinuationAst {
     /// cards ("Put the chosen cards into your hand and the rest on the bottom of your
     /// library" — Niv-Mizzet Reborn): that move is added before the placement.
     PutChoiceRemainderOnBottom { chosen_destination: Option<Zone> },
+    /// "[You] put the chosen cards into your hand" after a choice among library
+    /// cards, with no instruction for the rest (Guided Passage): the chosen
+    /// cards leave the library and the unchosen cards stay where they are.
+    PutChosenLibraryCardsIntoHand,
     /// "Put/shuffle the chosen cards into <zone> and put the rest into <zone>"
     /// after a tracked-set choice. The choice resolver injects chosen cards into
     /// the first continuation and unchosen cards into its immediate sub-ability.

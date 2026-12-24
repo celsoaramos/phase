@@ -35901,6 +35901,13 @@ enum CreatedReferentPublisher {
 }
 
 impl Effect {
+    /// CR 701.20a + CR 609.3: the `RevealTop` count of "reveal the cards in
+    /// your library" (Guided Passage) — every card of the library. The reveal
+    /// takes the top `count` cards and a library holding fewer reveals all it
+    /// has, so the largest count names the whole library, as the `Dig` "all"
+    /// keep count does.
+    pub const REVEAL_TOP_WHOLE_LIBRARY: u32 = u32::MAX;
+
     /// CR 603.7a: an ambiguous object operand may name the creating instruction's set.
     pub fn create_delayed_trigger(
         condition: DelayedTriggerCondition,

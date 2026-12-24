@@ -200,3 +200,158 @@ fn eladamri_refuses_a_card_below_the_top() {
     assert_eq!(e.runner.state().objects[&e.second_bear].zone, Zone::Library);
     let _ = P1;
 }
+
+/// Guided Passage {G}{U}{R} Sorcery, verbatim Scryfall Oracle text.
+const GUIDED_PASSAGE: &str = "Reveal the cards in your library. An opponent chooses from among \
+them a creature card, a land card, and a noncreature, nonland card. You put the chosen cards \
+into your hand. Then shuffle.";
+
+struct Passage {
+    runner: GameRunner,
+    passage: ObjectId,
+    /// P0's library, top first: two creatures, a land, an instant, and an
+    /// artifact deep down.
+    wolf: ObjectId,
+    bear: ObjectId,
+    land: ObjectId,
+    bolt: ObjectId,
+    relic: ObjectId,
+}
+
+fn passage() -> Passage {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P1, &["Their Card"; 4]);
+    let relic = sc.add_card_to_library_top(P0, "Deep Relic");
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    let bolt = sc.add_spell_to_library_top(P0, "Library Bolt", true).id();
+    let land = sc.add_land_to_library_top(P0, "Library Forest").id();
+    let bear = sc
+        .add_creature_to_library_top(P0, "Library Bear", 2, 2)
+        .id();
+    let wolf = sc
+        .add_creature_to_library_top(P0, "Library Wolf", 3, 3)
+        .id();
+    let passage = sc
+        .add_spell_to_hand_from_oracle(P0, "Guided Passage", false, GUIDED_PASSAGE)
+        .with_mana_cost(engine::types::mana::ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = sc.build();
+    // The deep card is an artifact: a noncreature, nonland card too.
+    if let Some(obj) = runner.state_mut().objects.get_mut(&relic) {
+        obj.card_types
+            .core_types
+            .push(engine::types::card_type::CoreType::Artifact);
+        obj.base_card_types = obj.card_types.clone();
+    }
+    Passage {
+        runner,
+        passage,
+        wolf,
+        bear,
+        land,
+        bolt,
+        relic,
+    }
+}
+
+/// Casts Guided Passage and passes until the opponent's choice is offered.
+fn cast_passage(board: &mut Passage) -> (Vec<ObjectId>, usize) {
+    let card_id = board.runner.state().objects[&board.passage].card_id;
+    act(
+        &mut board.runner,
+        GameAction::CastSpell {
+            object_id: board.passage,
+            card_id,
+            targets: vec![],
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..12 {
+        match board.runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice {
+                player,
+                cards,
+                count,
+                up_to,
+                ..
+            } => {
+                assert_eq!(player, P1, "an opponent chooses");
+                assert!(!up_to, "the choice is mandatory");
+                return (cards, count);
+            }
+            WaitingFor::Priority { .. } => act(&mut board.runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("no choice: {:?}", board.runner.state().waiting_for);
+}
+
+fn zone_of(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+/// CR 701.20a + CR 608.2d: the whole library is revealed and the opponent
+/// picks one card for each description; those go to P0's hand and the rest of
+/// the library stays a library.
+#[test]
+fn guided_passage_puts_one_card_per_description_into_hand() {
+    let mut board = passage();
+    let library_size = board.runner.state().players[0].library.len();
+    let (offered, count) = cast_passage(&mut board);
+    assert_eq!(offered.len(), library_size, "every card of the library");
+    assert_eq!(count, 3);
+    act(
+        &mut board.runner,
+        GameAction::SelectCards {
+            cards: vec![board.bear, board.land, board.relic],
+        },
+    );
+    board.runner.advance_until_stack_empty();
+    for chosen in [board.bear, board.land, board.relic] {
+        assert_eq!(zone_of(&board.runner, chosen), Zone::Hand);
+    }
+    for kept in [board.wolf, board.bolt] {
+        assert_eq!(zone_of(&board.runner, kept), Zone::Library);
+    }
+    assert_eq!(
+        board.runner.state().players[0].library.len(),
+        library_size - 3
+    );
+}
+
+/// Control: two creatures, or a creature standing in for the
+/// noncreature-nonland card, are refused; the choice stays pending.
+#[test]
+fn guided_passage_refuses_a_set_that_misses_a_description() {
+    let mut board = passage();
+    cast_passage(&mut board);
+    for bad in [
+        vec![board.wolf, board.bear, board.land],
+        vec![board.wolf, board.land, board.land],
+        vec![board.wolf, board.bolt],
+    ] {
+        let result = board
+            .runner
+            .act(GameAction::SelectCards { cards: bad.clone() });
+        assert!(result.is_err(), "{bad:?} must be refused");
+        assert!(matches!(
+            board.runner.state().waiting_for,
+            WaitingFor::ChooseFromZoneChoice { .. }
+        ));
+    }
+    act(
+        &mut board.runner,
+        GameAction::SelectCards {
+            cards: vec![board.wolf, board.land, board.bolt],
+        },
+    );
+    board.runner.advance_until_stack_empty();
+    for chosen in [board.wolf, board.land, board.bolt] {
+        assert_eq!(zone_of(&board.runner, chosen), Zone::Hand);
+    }
+    assert_eq!(zone_of(&board.runner, board.bear), Zone::Library);
+}

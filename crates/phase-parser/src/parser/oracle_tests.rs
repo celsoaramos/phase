@@ -8497,7 +8497,10 @@ fn distinct_permanent_type_return_from_graveyard() {
         ..
     } = &*def.effect
     else {
-        panic!("expected the distinct permanent type choice, got {:?}", def.effect);
+        panic!(
+            "expected the distinct permanent type choice, got {:?}",
+            def.effect
+        );
     };
     assert!(!categories.contains(&CoreType::Instant));
     assert!(!categories.contains(&CoreType::Sorcery));
@@ -8511,7 +8514,11 @@ fn distinct_permanent_type_return_from_graveyard() {
         }
     ));
     let life = returned.sub_ability.as_ref().expect("the life loss");
-    assert!(matches!(&*life.effect, Effect::LoseLife { .. }), "{:?}", life.effect);
+    assert!(
+        matches!(&*life.effect, Effect::LoseLife { .. }),
+        "{:?}",
+        life.effect
+    );
 }
 
 /// CR 608.2d + CR 105.2: "For each color pair, choose a card that's exactly
@@ -8596,11 +8603,82 @@ fn choose_each_description_from_revealed_hand() {
         ..
     } = &*choose.effect
     else {
-        panic!("expected the two-description choice, got {:?}", choose.effect);
+        panic!(
+            "expected the two-description choice, got {:?}",
+            choose.effect
+        );
     };
     assert_eq!(filters.len(), 2);
     let discard = choose.sub_ability.as_ref().expect("the discard");
     assert!(matches!(&*discard.effect, Effect::DiscardCard { .. }));
+}
+
+/// CR 701.20a + CR 608.2d: "Reveal the cards in your library. An opponent
+/// chooses from among them a creature card, a land card, and a noncreature,
+/// nonland card. You put the chosen cards into your hand." — a whole-library
+/// reveal, one opponent choice in the library with three separate descriptions
+/// (the list is not folded into one disjunction), then the chosen cards move
+/// from the library to the hand.
+#[test]
+fn choose_each_description_from_revealed_library() {
+    use crate::types::ability::{ChooseFromZoneConstraint, ZoneChoiceChooser};
+    let r = parse(
+        "Reveal the cards in your library. An opponent chooses from among them a creature card, a land card, and a noncreature, nonland card. You put the chosen cards into your hand. Then shuffle.",
+        "Guided Passage",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let reveal = r.abilities[0].clone();
+    assert_eq!(
+        *reveal.effect,
+        Effect::RevealTop {
+            player: TargetFilter::Controller,
+            count: Effect::REVEAL_TOP_WHOLE_LIBRARY,
+        }
+    );
+    let choose = reveal.sub_ability.as_ref().expect("the choice");
+    let Effect::ChooseFromZone {
+        count: 3,
+        zone: Zone::Library,
+        chooser: ZoneChoiceChooser::Opponent,
+        up_to: false,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*choose.effect
+    else {
+        panic!(
+            "expected the three-description opponent choice, got {:?}",
+            choose.effect
+        );
+    };
+    assert_eq!(
+        filters[..2],
+        [
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature)),
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Land)),
+        ]
+    );
+    let TargetFilter::Typed(third) = &filters[2] else {
+        panic!("expected a typed third description, got {:?}", filters[2]);
+    };
+    assert!(third
+        .type_filters
+        .contains(&TypeFilter::Non(Box::new(TypeFilter::Creature))));
+    assert!(third
+        .type_filters
+        .contains(&TypeFilter::Non(Box::new(TypeFilter::Land))));
+    let moved = choose.sub_ability.as_ref().expect("the move");
+    assert!(matches!(
+        &*moved.effect,
+        Effect::ChangeZone {
+            origin: Some(Zone::Library),
+            destination: Zone::Hand,
+            target: TargetFilter::Any,
+            ..
+        }
+    ));
 }
 
 /// CR 700.8d + CR 701.21a: "Each player chooses a party from among creatures
@@ -8662,7 +8740,10 @@ fn choose_discarded_card_per_mana_value_keeps_its_may() {
         ..
     } = &*choose.effect
     else {
-        panic!("expected the per-mana-value choice, got {:?}", choose.effect);
+        panic!(
+            "expected the per-mana-value choice, got {:?}",
+            choose.effect
+        );
     };
     assert_eq!(filters.len(), 3);
     let returned = choose.sub_ability.as_ref().expect("the return");
@@ -45402,10 +45483,9 @@ fn volcano_hellion_echo_life_total_and_chosen_damage() {
 
     let execute = r.triggers[0].execute.as_deref().expect("enters trigger");
     let Effect::Choose {
-        choice_type:
-            ChoiceType::NumberRange {
-                min: 0, max: None, ..
-            },
+        choice_type: ChoiceType::NumberRange {
+            min: 0, max: None, ..
+        },
         chooser: ControllerRef::You,
         ..
     } = &*execute.effect
@@ -45433,7 +45513,10 @@ fn volcano_hellion_echo_life_total_and_chosen_damage() {
         "{:?}",
         to_you.effect
     );
-    let to_creature = to_you.sub_ability.as_deref().expect("damage to the creature");
+    let to_creature = to_you
+        .sub_ability
+        .as_deref()
+        .expect("damage to the creature");
     assert!(
         matches!(&*to_creature.effect, Effect::DealDamage { amount, .. } if *amount == chosen),
         "{:?}",
@@ -45468,7 +45551,10 @@ fn eladamri_reveals_a_card_from_hand_or_library_top() {
         ..
     } = &*ability.effect
     else {
-        panic!("expected a hand-or-library-top choice, got {:?}", ability.effect);
+        panic!(
+            "expected a hand-or-library-top choice, got {:?}",
+            ability.effect
+        );
     };
     assert_eq!((*count, *zone, *up_to), (1, Zone::Hand, false));
     assert_eq!(additional_zones, &vec![Zone::Library]);
@@ -45483,7 +45569,10 @@ fn eladamri_reveals_a_card_from_hand_or_library_top() {
         .collect();
     assert_eq!(
         props,
-        vec![&FilterProp::InZone { zone: Zone::Hand }, &FilterProp::TopOfLibrary]
+        vec![
+            &FilterProp::InZone { zone: Zone::Hand },
+            &FilterProp::TopOfLibrary
+        ]
     );
     let reveal = ability.sub_ability.as_deref().expect("reveal step");
     assert!(
@@ -45510,7 +45599,10 @@ fn eladamri_reveals_a_card_from_hand_or_library_top() {
         put.effect
     );
     assert!(
-        matches!(put.condition, Some(AbilityCondition::RevealedHasCardType { .. })),
+        matches!(
+            put.condition,
+            Some(AbilityCondition::RevealedHasCardType { .. })
+        ),
         "{:?}",
         put.condition
     );
