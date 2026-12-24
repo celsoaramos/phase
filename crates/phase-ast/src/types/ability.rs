@@ -23745,7 +23745,8 @@ impl AbilityCost {
     /// +1/+1 counter on a creature an opponent controls" (Sheltering Ancient),
     /// "gain control of a land you don't control" (Herald of Leshrac). The
     /// object is described, never targeted: a cost names no "target", so
-    /// hexproof and protection don't stop the choice (CR 115.10a).
+    /// hexproof and protection don't stop the choice (CR 115.10a). The object
+    /// may sit outside the battlefield ("a card from your graveyard").
     ///
     /// Only a typed description qualifies: a context reference (the source, a
     /// parent target) names its object without a choice and is paid by
@@ -23762,9 +23763,26 @@ impl AbilityCost {
             }
             | Effect::GainControl {
                 target: filter @ TargetFilter::Typed(_),
+            }
+            // CR 118.3 + CR 400.3: "put a card from your graveyard on the bottom of your
+            // library" (Anurid Scavenger) — one chosen card per leg, to its owner's library.
+            | Effect::PutAtLibraryPosition {
+                count: QuantityExpr::Fixed { value: 1 },
+                target: filter @ TargetFilter::Typed(_),
+                ..
             } => Some(filter),
             _ => None,
         }
+    }
+
+    /// The zone a chosen-object effect cost's object is chosen from: the zone
+    /// its description names, else the battlefield (a permanent).
+    pub fn chosen_object_effect_zone(&self) -> Option<crate::types::zones::Zone> {
+        self.chosen_object_effect_filter().map(|filter| {
+            filter
+                .extract_in_zone()
+                .unwrap_or(crate::types::zones::Zone::Battlefield)
+        })
     }
 
     /// CR 118.1 + CR 702.24a: a cost every leg of which is a deterministic effect cost

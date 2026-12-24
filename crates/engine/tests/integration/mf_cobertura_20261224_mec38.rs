@@ -21,6 +21,9 @@
 //!   pagamento inteiro é impossível (CR 601.2h). Ao sair do campo de batalha,
 //!   cada terreno volta ao dono: o "you" do filtro é o controlador do Herald
 //!   (CR 109.5).
+//! - Anurid Scavenger: "sacrifice this creature unless you put a card from your
+//!   graveyard on the bottom of your library" — o custo escolhe uma carta do
+//!   próprio cemitério (CR 118.12 + CR 118.3); sem nenhuma, é sacrificada.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
@@ -581,4 +584,85 @@ fn herald_of_leshrac_with_too_few_lands_is_sacrificed() {
         });
     assert_eq!(runner.state().objects[&herald].zone, Zone::Graveyard);
     assert_eq!(runner.state().objects[&lands[0]].controller, P1);
+}
+
+// Verbatim Oracle text (Scryfall).
+const ANURID_SCAVENGER: &str = "Protection from black\nAt the beginning of your upkeep, sacrifice this creature unless you put a card from your graveyard on the bottom of your library.";
+
+/// Anurid Scavenger under P0, run to its upkeep trigger's unless prompt.
+/// `graveyards` fills the graveyards first and returns what it made.
+fn anurid_at_upkeep(
+    graveyards: impl FnOnce(&mut GameScenario) -> Vec<ObjectId>,
+) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    let mut sc = GameScenario::new_n_player(2, 38);
+    sc.at_phase(Phase::Untap);
+    sc.with_library_top(P0, &["Own A", "Own B", "Own C"]);
+    sc.with_library_top(P1, &["Other A", "Other B", "Other C"]);
+    let cards = graveyards(&mut sc);
+    let anurid = sc
+        .add_creature_from_oracle(P0, "Anurid Scavenger", 3, 3, ANURID_SCAVENGER)
+        .id();
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    runner.resolve_top();
+    (runner, anurid, cards)
+}
+
+/// CR 118.12 + CR 118.3: paying the unless cost puts a chosen card from P0's
+/// own graveyard on the bottom of P0's library; cards in another player's
+/// graveyard are not "a card from your graveyard".
+#[test]
+fn anurid_scavenger_pays_with_a_card_from_its_controllers_graveyard() {
+    let (mut runner, anurid, cards) = anurid_at_upkeep(|sc| {
+        vec![
+            sc.add_creature_to_graveyard(P0, "Dead Bear", 2, 2).id(),
+            sc.add_creature_to_graveyard(P1, "Their Dead Elf", 1, 1)
+                .id(),
+        ]
+    });
+    let (mine, theirs) = (cards[0], cards[1]);
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::UnlessPayment { player, .. } if player == P0
+        ),
+        "reach: P0 is asked to pay; got {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::PayUnlessCost { pay: true })
+        .expect("P0's graveyard holds a card");
+    let (options, _) = effect_cost_prompt_of(runner.state(), 1);
+    assert_eq!(options, vec![mine], "only P0's own graveyard is offered");
+    runner
+        .act(GameAction::SelectCards { cards: vec![mine] })
+        .expect("choose the card");
+    runner.advance_until_stack_empty();
+
+    let state = runner.state();
+    assert_eq!(state.objects[&anurid].zone, Zone::Battlefield);
+    assert_eq!(state.players[0].library.back(), Some(&mine));
+    assert_eq!(state.objects[&theirs].zone, Zone::Graveyard);
+}
+
+/// Control: with P0's graveyard empty (only an opponent's card in a
+/// graveyard) the cost can't be paid, so Anurid Scavenger is sacrificed.
+#[test]
+fn anurid_scavenger_with_an_empty_graveyard_is_sacrificed() {
+    let (mut runner, anurid, cards) = anurid_at_upkeep(|sc| {
+        vec![sc
+            .add_creature_to_graveyard(P1, "Their Dead Elf", 1, 1)
+            .id()]
+    });
+    runner.advance_until_stack_empty();
+    assert!(
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::UnlessPayment { .. } | WaitingFor::PayCost { .. }
+        ),
+        "no payment is offered; got {:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(runner.state().objects[&anurid].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&cards[0]].zone, Zone::Graveyard);
 }

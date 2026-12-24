@@ -21930,6 +21930,40 @@ fn trigger_unless_you_remove_plus_counter() {
     );
 }
 
+// CR 118.12 + CR 118.3: "sacrifice ~ unless you put a card from your graveyard
+// on the bottom of your library" — Anurid Scavenger. The unless cost is an
+// effect cost on a card the payer chooses from their own graveyard; a "put"
+// phrase the single-cost authority can't read as a library placement stays a gap.
+#[test]
+fn trigger_unless_you_put_a_card_from_your_graveyard_on_the_bottom() {
+    let def = parse_trigger_line(
+        "At the beginning of your upkeep, sacrifice ~ unless you put a card from your graveyard on the bottom of your library.",
+        "Anurid Scavenger",
+    );
+    let unless_pay = def.unless_pay.as_ref().expect("should have unless_pay");
+    let AbilityCost::EffectCost { effect } = &unless_pay.cost else {
+        panic!("expected an effect cost, got {:?}", unless_pay.cost);
+    };
+    let Effect::PutAtLibraryPosition {
+        target: TargetFilter::Typed(filter),
+        count: QuantityExpr::Fixed { value: 1 },
+        position: crate::types::ability::LibraryPosition::Bottom,
+        ..
+    } = effect.as_ref()
+    else {
+        panic!("expected one card put on the bottom, got {effect:?}");
+    };
+    assert_eq!(filter.controller, Some(ControllerRef::You));
+    assert!(filter.properties.contains(&FilterProp::InZone {
+        zone: Zone::Graveyard
+    }));
+    assert_eq!(
+        unless_pay.cost.chosen_object_effect_zone(),
+        Some(Zone::Graveyard)
+    );
+    assert!(parse_unless_alt_cost("you put a +1/+1 counter on it").is_none());
+}
+
 // CR 118.12 + CR 122.1: "return ~ to its owner's hand unless you remove
 // two oil counters from it" — Magmatic Sprinter. Numeric count, typed
 // counter, self target.

@@ -8216,7 +8216,35 @@ fn parse_unless_you_single_alt_cost(after_unless: &str) -> Option<AbilityCost> {
         }
     }
 
+    // CR 118.12 + CR 118.3: "you put [a card] from [zone] on the bottom of
+    // [a] library" — an effect cost on an object the payer chooses (Anurid
+    // Scavenger). Cards: Anurid Scavenger.
+    if let Ok((put, _)) = tag::<_, _, OracleError<'_>>("you ").parse(after_unless) {
+        if let Some(cost) = parse_unless_put_effect_cost(put) {
+            return Some(cost);
+        }
+    }
+
     None
+}
+
+/// CR 118.12 + CR 118.3: the "put …" tail of an unless cost, read by the
+/// shared single-cost authority; only an effect cost that names the object it
+/// moves is accepted, so a phrase it can't read stays an honest gap.
+#[inline(never)]
+fn parse_unless_put_effect_cost(text: &str) -> Option<AbilityCost> {
+    let (put, _) = peek(tag::<_, _, OracleError<'_>>("put "))
+        .parse(text)
+        .ok()?;
+    let cost = super::oracle_cost::parse_single_cost(put.trim_end_matches('.').trim());
+    match &cost {
+        AbilityCost::EffectCost { effect }
+            if matches!(effect.as_ref(), Effect::PutAtLibraryPosition { .. }) =>
+        {
+            Some(cost)
+        }
+        _ => None,
+    }
 }
 
 /// CR 118.12 + CR 701.26a: Parse the tail of "you tap ..." unless costs.

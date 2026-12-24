@@ -25789,8 +25789,22 @@ fn pay_cost_choice_zones(kind: &PayCostKind) -> &[Zone] {
         | PayCostKind::ExilePermanent { .. }
         | PayCostKind::UnattachFrom { .. }
         | PayCostKind::RemoveCounter { .. }
-        | PayCostKind::TapCreatures { .. }
-        | PayCostKind::EffectOnChosen { .. } => &[Zone::Battlefield],
+        | PayCostKind::TapCreatures { .. } => &[Zone::Battlefield],
+        // CR 118.3: the zone the chosen-object cost's description names.
+        PayCostKind::EffectOnChosen { effect, .. } => {
+            let cost = crate::types::ability::AbilityCost::EffectCost {
+                effect: effect.clone(),
+            };
+            match cost.chosen_object_effect_zone() {
+                Some(Zone::Library) => &[Zone::Library],
+                Some(Zone::Hand) => &[Zone::Hand],
+                Some(Zone::Battlefield) | None => &[Zone::Battlefield],
+                Some(Zone::Graveyard) => &[Zone::Graveyard],
+                Some(Zone::Stack) => &[Zone::Stack],
+                Some(Zone::Exile) => &[Zone::Exile],
+                Some(Zone::Command) => &[Zone::Command],
+            }
+        }
         // CR 701.4a: a card in hand or a permanent on the battlefield.
         PayCostKind::Behold { .. } => &[Zone::Hand, Zone::Battlefield],
         // CR 702.167a: craft materials from the battlefield or the graveyard.

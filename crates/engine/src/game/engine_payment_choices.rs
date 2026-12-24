@@ -2559,14 +2559,15 @@ fn chosen_object_effect_candidates_on(
     let cost = AbilityCost::EffectCost {
         effect: Box::new(effect.clone()),
     };
-    let Some(filter) = cost.chosen_object_effect_filter() else {
+    let (Some(filter), Some(zone)) = (
+        cost.chosen_object_effect_filter(),
+        cost.chosen_object_effect_zone(),
+    ) else {
         return Vec::new();
     };
     let ctx = crate::game::filter::FilterContext::from_source_with_controller(source_id, payer);
-    board
-        .battlefield
-        .iter()
-        .copied()
+    crate::game::targeting::zone_object_ids(board, zone)
+        .into_iter()
         .filter(|id| crate::game::filter::matches_target_filter(board, *id, filter, &ctx))
         // CR 614.17b: an object the counters can't be put on offers no way to
         // pay ("can't have counters put on it").
