@@ -13190,6 +13190,7 @@ fn as_enters_roller(roll: &GameEvent) -> Option<ObjectId> {
         } => *pre_entry_source,
         GameEvent::Explored { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
         | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }

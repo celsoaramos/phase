@@ -23969,6 +23969,33 @@ fn trigger_opponents_creatures_dealt_excess_noncombat_damage() {
     assert_eq!(def.valid_target, None);
 }
 
+/// CR 702.24a: "When [a player / you] [doesn't / don't] pay ~'s cumulative
+/// upkeep" names the trigger's own permanent and the non-paying player; any
+/// other upkeep phrasing stays outside the mode.
+#[test]
+fn trigger_cumulative_upkeep_unpaid_mode() {
+    for (text, payer) in [
+        (
+            "When a player doesn't pay this enchantment's cumulative upkeep, that player exiles all cards from their library.",
+            TargetFilter::Player,
+        ),
+        (
+            "When you don't pay this enchantment's cumulative upkeep, you lose 2 life.",
+            TargetFilter::Controller,
+        ),
+    ] {
+        let def = parse_trigger_line(text, "Thought Lash");
+        assert_eq!(def.mode, TriggerMode::CumulativeUpkeepUnpaid, "{text}");
+        assert_eq!(def.valid_card, Some(TargetFilter::SelfRef), "{text}");
+        assert_eq!(def.valid_target, Some(payer), "{text}");
+    }
+    let paid = parse_trigger_line(
+        "Whenever this creature's cumulative upkeep is paid, it gets +1/+0 until end of turn.",
+        "Balduvian Fallen",
+    );
+    assert_ne!(paid.mode, TriggerMode::CumulativeUpkeepUnpaid);
+}
+
 #[test]
 fn trigger_becomes_monstrous_mode() {
     let def = parse_trigger_line(

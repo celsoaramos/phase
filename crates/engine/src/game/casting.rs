@@ -33133,7 +33133,8 @@ fn alternative_keyword_kind(tag: AbilityTag) -> Option<KeywordKind> {
         | AbilityTag::Backup
         | AbilityTag::PowerUp
         | AbilityTag::Augment
-        | AbilityTag::ClassLevel => None,
+        | AbilityTag::ClassLevel
+        | AbilityTag::CumulativeUpkeep => None,
     }
 }
 

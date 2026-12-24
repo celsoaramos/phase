@@ -26593,6 +26593,7 @@ fn settle_discard_result(state: &mut GameState, source: ObjectId, events: &[Game
             }
             GameEvent::Explored { .. }
             | GameEvent::OptionalEffectDeclined { .. }
+            | GameEvent::CumulativeUpkeepUnpaid { .. }
             | GameEvent::GameStarted
             | GameEvent::HiddenSearchViewed { .. }
             | GameEvent::TurnStarted { .. }
@@ -29838,6 +29839,7 @@ pub(crate) fn resolve_unpaid_unless_ability_chain(
     events: &mut Vec<GameEvent>,
     depth: u32,
 ) -> Result<(), EffectError> {
+    note_unpaid_cumulative_upkeep(ability, events);
     resolve_ability_chain_with_payment_choice(
         state,
         ability,
@@ -29846,6 +29848,22 @@ pub(crate) fn resolve_unpaid_unless_ability_chain(
         Some(AutoMayChoice::Decline),
     )
     .map(|_| ())
+}
+
+/// CR 702.24a: "Then you may pay [cost] for each age counter on it. If you
+/// don't, sacrifice it." When the unpaid instruction belongs to a cumulative
+/// upkeep ability (its context carries the keyword's tag), report the non-payment before that sacrifice resolves, so the
+/// departing permanent still observes it (CR 603.10 + CR 608.2c). Every
+/// unpaid path reaches here exactly once: a declined or failed prompt through
+/// [`resolve_unpaid_unless_ability_chain`], an unpayable or unoffered cost
+/// through the unless fallthrough in the chain resolver.
+fn note_unpaid_cumulative_upkeep(ability: &ResolvedAbility, events: &mut Vec<GameEvent>) {
+    if ability.context.ability_tag == Some(crate::types::ability::AbilityTag::CumulativeUpkeep) {
+        events.push(GameEvent::CumulativeUpkeepUnpaid {
+            player: ability.controller,
+            source_id: ability.source_id,
+        });
+    }
 }
 
 /// What a depth-0 chain entry does with the root's `forwarded_result_context`.
@@ -33427,6 +33445,9 @@ fn resolve_chain_body(
                 return Ok(ResolutionProgress::Waiting);
             }
         }
+        // CR 118.12 + CR 702.24a: no payment was offered (unpayable, or no
+        // payer may pay), so the effect happens unpaid.
+        note_unpaid_cumulative_upkeep(ability, events);
     }
 
     // CR 608.2d + CR 115.10a: An untargeted `PutCounter` recipient ("any

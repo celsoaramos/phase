@@ -25771,6 +25771,19 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((TriggerMode::PayLife, def));
     }
 
+    // CR 702.24a: "When a player doesn't pay ~'s cumulative upkeep" — fires for
+    // the trigger's own permanent when its upkeep goes unpaid.
+    if let Ok((after, valid_target)) = parse_cumulative_upkeep_unpaid_trigger(lower) {
+        if !after.trim().is_empty() {
+            return None;
+        }
+        let mut def = make_base();
+        def.mode = TriggerMode::CumulativeUpkeepUnpaid;
+        def.valid_card = Some(TargetFilter::SelfRef);
+        def.valid_target = Some(valid_target);
+        return Some((TriggerMode::CumulativeUpkeepUnpaid, def));
+    }
+
     // CR 309.4c + CR 701.49: "Whenever you venture into the dungeon" — fires each
     // time the controller's venture marker enters a dungeon room.
     if let Some(after) = parse_venture_into_dungeon_trigger(lower) {
@@ -31234,6 +31247,27 @@ fn parse_pay_life_trigger(lower: &str) -> OracleResult<'_, TargetFilter> {
             value(TargetFilter::Opponent, tag("an opponent pays ")),
         )),
         tag("life"),
+    )
+    .parse(lower)
+}
+
+/// CR 702.24a: Parse "when/whenever [a player / you] [doesn't / don't] pay
+/// ~'s cumulative upkeep", yielding the non-paying player filter.
+#[inline(never)]
+fn parse_cumulative_upkeep_unpaid_trigger(lower: &str) -> OracleResult<'_, TargetFilter> {
+    delimited(
+        alt((tag("whenever "), tag("when "))),
+        alt((
+            value(
+                TargetFilter::Player,
+                (tag("a player "), alt((tag("doesn't"), tag("does not")))),
+            ),
+            value(
+                TargetFilter::Controller,
+                (tag("you "), alt((tag("don't"), tag("do not")))),
+            ),
+        )),
+        tag(" pay ~'s cumulative upkeep"),
     )
     .parse(lower)
 }

@@ -4394,6 +4394,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::CombatTaxPaid { .. }
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
         | GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
         | GameEvent::Saddled { .. }
@@ -4618,6 +4619,10 @@ pub fn extract_player_from_event(
         // CR 122.1 + CR 603.7c: "that player" / `TriggeringPlayer` on a
         // counter-placement trigger is the player who put the counters.
         GameEvent::CounterAdded { actor, .. } => Some(*actor),
+        // CR 702.24a + CR 603.2: "that player" on a "doesn't pay ~'s
+        // cumulative upkeep" trigger is the player whose non-payment is the
+        // trigger event.
+        GameEvent::CumulativeUpkeepUnpaid { player, .. } => Some(*player),
         _ => None,
     }
 }
