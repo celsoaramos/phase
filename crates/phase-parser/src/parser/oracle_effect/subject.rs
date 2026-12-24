@@ -258,6 +258,24 @@ pub(crate) fn classify_targeted_opponent_may(lower: &str) -> Option<TargetedOppo
 /// the may belongs to the chosen object's controller, not to the ability's
 /// controller. Read by the `optional_player` stamp in
 /// `assembly::assemble_effect_chain`.
+/// CR 102.1: the active player as a player reference — the player-shaped
+/// `Typed` filter whose controller axis is `ActivePlayer`, read live when the
+/// effect resolves.
+pub(crate) fn active_player_ref() -> TargetFilter {
+    TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::ActivePlayer))
+}
+
+/// CR 102.1 + CR 608.2d: true when `lower` begins with "the player whose turn
+/// it is may" — the active player announces the may, not the ability's
+/// controller. Read by the `optional_player` stamp in
+/// `assembly::assemble_effect_chain`, since an effect without a player slot
+/// (End the turn) keeps no other record of who decides.
+pub(crate) fn active_player_may(lower: &str) -> bool {
+    tag::<_, _, OracleError<'_>>("the player whose turn it is may ")
+        .parse(lower)
+        .is_ok()
+}
+
 pub(crate) fn parent_target_controller_may_sacrifice(lower: &str) -> bool {
     preceded(
         tag::<_, _, OracleError<'_>>("its controller may sacrifice "),
@@ -5058,6 +5076,29 @@ fn parse_subject_application_for(
             is_optional: false,
             player_anaphor: None,
         });
+    }
+    // CR 102.1 + CR 608.2d: "the player whose turn it is" names the active
+    // player, optionally carrying a "may" modal (Obeka, Brute Chronologist:
+    // "The player whose turn it is may end the turn."). Read live at
+    // resolution, never as a target.
+    if let Ok((after_head, _)) =
+        tag::<_, _, OracleError<'_>>("the player whose turn it is").parse(lower.as_str())
+    {
+        if let Ok((_, may)) = all_consuming(alt((
+            value(true, tag::<_, _, OracleError<'_>>(" may")),
+            value(false, nom::combinator::success(())),
+        )))
+        .parse(after_head)
+        {
+            return Some(SubjectApplication {
+                affected: active_player_ref(),
+                target: None,
+                multi_target: None,
+                inherits_parent: false,
+                is_optional: may,
+                player_anaphor: None,
+            });
+        }
     }
     // CR 608.2c + CR 608.2d: "its controller" / "their controller" as anaphoric
     // subject, optionally carrying a "may" modal ("its controller may search
@@ -11141,6 +11182,16 @@ fn is_restriction_predicate_verb(token: &str) -> bool {
     is_copula_negation(token) || matches!(token, "can't" | "can\u{2019}t" | "cannot")
 }
 
+/// CR 724.1: "end the turn" (Obeka, Brute Chronologist: "The player whose turn
+/// it is may end the turn.") opens a predicate. Only the whole "end the turn"
+/// counts, so the noun in "end step" or "end of turn" never splits a subject.
+fn starts_end_the_turn_predicate(token: &str, rest_after: &str) -> bool {
+    token == "end"
+        && tag::<_, _, OracleError<'_>>(" the turn")
+            .parse(rest_after)
+            .is_ok()
+}
+
 fn token_starts_predicate(token: &str) -> bool {
     is_restriction_predicate_verb(token)
         || PREDICATE_VERBS.contains(&super::normalize_verb_token(token).as_str())
@@ -11206,7 +11257,8 @@ pub(super) fn find_predicate_start(text: &str) -> Option<usize> {
             if let Some(start) = word_start.take() {
                 let token = &lower[start..idx];
                 if !is_embedded_relative_clause_verb(prev_token, token, &lower[idx..])
-                    && token_starts_predicate(token)
+                    && (token_starts_predicate(token)
+                        || starts_end_the_turn_predicate(token, &lower[idx..]))
                 {
                     return Some(start);
                 }

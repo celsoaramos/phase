@@ -35620,6 +35620,19 @@ impl TargetFilter {
     /// to <verb>" sub-effect's acting/recipient player without surfacing a
     /// target slot — the chosen player is fixed during resolution, not at
     /// target declaration.
+    /// CR 102.1: true for the player-only reference to the active player —
+    /// a `Typed` filter with no type or property constraint whose controller
+    /// axis is `ActivePlayer` ("the player whose turn it is").
+    pub fn is_active_player_ref(&self) -> bool {
+        matches!(
+            self,
+            TargetFilter::Typed(tf)
+                if tf.type_filters.is_empty()
+                    && tf.properties.is_empty()
+                    && tf.controller == Some(ControllerRef::ActivePlayer)
+        )
+    }
+
     pub fn chosen_player_index(&self) -> Option<u8> {
         match self {
             TargetFilter::Typed(tf) if tf.type_filters.is_empty() && tf.properties.is_empty() => {

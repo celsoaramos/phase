@@ -4435,6 +4435,15 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 def.optional_player = Some(TargetFilter::ParentTargetController);
             } else if def.optional_for.is_none()
                 && def.optional_player.is_none()
+                && def.optional
+                && super::subject::active_player_may(&fragment_lower)
+            {
+                // CR 102.1 + CR 608.2d: "the player whose turn it is may end the
+                // turn" (Obeka, Brute Chronologist) — the active player, read
+                // live at resolution, announces the may.
+                def.optional_player = Some(super::subject::active_player_ref());
+            } else if def.optional_for.is_none()
+                && def.optional_player.is_none()
                 && matches!(
                     &*def.effect,
                     Effect::ChangeTargets {

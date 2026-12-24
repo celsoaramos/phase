@@ -424,3 +424,78 @@ fn hollow_marauder_draws_for_each_target_that_kept_its_big_card() {
 fn hollow_marauder_counts_only_the_targeted_opponents() {
     assert_eq!(hollow_marauder(&[P1]), (0, 0, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Obeka, Brute Chronologist
+// ---------------------------------------------------------------------------
+
+/// Obeka, Brute Chronologist {1}{U}{B}{R} Legendary Creature — Ogre Wizard 3/4,
+/// verbatim Scryfall Oracle text.
+const OBEKA: &str = "{T}: The player whose turn it is may end the turn. (Exile all spells \
+and abilities from the stack. The player whose turn it is discards down to their maximum hand \
+size. Damage wears off, and \"this turn\" and \"until end of turn\" effects end.)";
+
+/// P0's precombat main. P1 controls Obeka and holds priority; it activates
+/// Obeka. Returns who was asked the "may" and the game after the answer
+/// `accept`.
+fn obeka_activated_on_p0s_turn(accept: bool) -> (PlayerId, GameRunner) {
+    let mut sc = GameScenario::new_n_player(2, 29);
+    sc.at_phase(Phase::PreCombatMain);
+    for seat in 0..2 {
+        sc.with_library_top(PlayerId(seat), &["Library Card"; 10]);
+    }
+    let obeka = sc
+        .add_creature_from_oracle(P1, "Obeka, Brute Chronologist", 3, 4, OBEKA)
+        .with_subtypes(vec!["Ogre", "Wizard"])
+        .id();
+    let mut runner = sc.build();
+    assert_eq!(runner.state().active_player, P0);
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: obeka,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..6 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                act(&mut runner, GameAction::DecideOptionalEffect { accept });
+                return (player, runner);
+            }
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("no optional prompt: {:?}", runner.state().waiting_for);
+}
+
+/// CR 102.1 + CR 608.2d + CR 724.1: the active player (P0), not Obeka's
+/// controller, decides; accepting ends P0's turn, so P1's turn begins.
+#[test]
+fn obeka_the_active_player_may_end_the_turn() {
+    let (asked, mut runner) = obeka_activated_on_p0s_turn(true);
+    assert_eq!(asked, P0, "the player whose turn it is decides");
+    // CR 724.1d: the game skips straight to P0's cleanup step.
+    assert_eq!(runner.state().active_player, P0);
+    assert_eq!(runner.state().phase, Phase::Cleanup);
+    for _ in 0..6 {
+        if runner.state().active_player == P1 {
+            break;
+        }
+        step(&mut runner);
+    }
+    assert_eq!(runner.state().active_player, P1, "P1's turn began");
+}
+
+/// Control: the active player declines; the turn goes on in P0's main phase.
+#[test]
+fn obeka_declined_keeps_the_turn() {
+    let (asked, runner) = obeka_activated_on_p0s_turn(false);
+    assert_eq!(asked, P0);
+    assert_eq!(runner.state().active_player, P0);
+    assert_eq!(runner.state().phase, Phase::PreCombatMain);
+}

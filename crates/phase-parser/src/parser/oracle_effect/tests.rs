@@ -121309,6 +121309,27 @@ fn for_each_declared_player_who_didnt_counts_the_rest_of_the_declaration() {
     }
 }
 
+/// CR 102.1 + CR 608.2d: "the player whose turn it is" is the live active
+/// player. With "may", that player announces the may, even for an effect with
+/// no player slot (CR 724.1 End the turn).
+#[test]
+fn active_player_subject_binds_the_actor_and_the_may() {
+    let active = super::subject::active_player_ref();
+    let def = per_player_fanout_spell("The player whose turn it is may end the turn.");
+    assert!(
+        matches!(def.effect.as_ref(), Effect::EndTheTurn),
+        "{def:#?}"
+    );
+    assert!(def.optional, "{def:#?}");
+    assert_eq!(def.optional_player.as_ref(), Some(&active));
+    let def = per_player_fanout_spell("The player whose turn it is draws a card.");
+    assert!(
+        matches!(def.effect.as_ref(), Effect::Draw { target, .. } if *target == active),
+        "{def:#?}"
+    );
+    assert!(def.optional_player.is_none() && !def.optional, "{def:#?}");
+}
+
 /// A single announced player is no plural "those opponents".
 #[test]
 fn for_each_declared_player_who_didnt_declines_a_single_declaration() {
