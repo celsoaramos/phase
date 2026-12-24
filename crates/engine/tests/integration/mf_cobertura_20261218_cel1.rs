@@ -20633,3 +20633,116 @@ fn naya_soulbeast_enters_with_the_total_mana_value_revealed() {
 fn naya_soulbeast_counts_each_players_revealed_card() {
     assert_eq!(naya_soulbeast(4, 0), 4);
 }
+
+/// Primeira linha do texto oficial de Chronomantic Escape (a segunda é o
+/// Suspend 3—{2}{W}).
+const CHRONOMANTIC_ESCAPE: &str = "Until your next turn, creatures can't attack you. \
+Exile Chronomantic Escape with three time counters on it.";
+
+/// P0 resolve (ou não) Chronomantic Escape no próprio turno. Depois, no
+/// turno de P1, diz se a criatura de P1 que já estava no campo e uma que
+/// entrou depois podem atacar P0, e quantos marcadores de tempo a carta
+/// exilada tem.
+fn chronomantic_escape(cast: bool) -> (bool, bool, Option<u32>) {
+    chronomantic_escape_with(cast).0
+}
+
+fn chronomantic_escape_with(
+    cast: bool,
+) -> (
+    (bool, bool, Option<u32>),
+    Vec<engine::types::ability::GameRestriction>,
+) {
+    use engine::game::combat::{declare_attackers, AttackTarget};
+    use engine::types::card_type::CoreType;
+    use engine::types::identifiers::CardId;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let early = scenario.add_creature(P1, "Urso", 2, 2).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Chronomantic Escape", false, CHRONOMANTIC_ESCAPE)
+        .id();
+    let mut runner = scenario.build();
+    if cast {
+        assert!(try_cast(&mut runner, spell), "conjura Chronomantic Escape");
+        for _ in 0..20 {
+            let action = match &runner.state().waiting_for {
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                _ => engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("uma ação legal"),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    let state = runner.state_mut();
+    // CR 611.2c: uma criatura que entra depois da resolução também é atingida.
+    let late = engine::game::zones::create_object(
+        state,
+        CardId(90_000),
+        P1,
+        "Lobo".to_string(),
+        Zone::Battlefield,
+    );
+    let obj = state.objects.get_mut(&late).expect("Lobo");
+    obj.card_types.core_types.push(CoreType::Creature);
+    obj.base_card_types = obj.card_types.clone();
+    obj.power = Some(2);
+    obj.toughness = Some(2);
+    obj.base_power = Some(2);
+    obj.base_toughness = Some(2);
+    for id in [early, late] {
+        state.objects.get_mut(&id).expect("criatura").summoning_sick = false;
+    }
+    state.active_player = P1;
+    state.priority_player = P1;
+    state.phase = Phase::DeclareAttackers;
+    let can_attack = |id: ObjectId| {
+        let mut probe = state.clone();
+        let mut events = Vec::new();
+        declare_attackers(&mut probe, &[(id, AttackTarget::Player(P0))], &mut events).is_ok()
+    };
+    let time_counters = state
+        .objects
+        .values()
+        .find(|o| o.name == "Chronomantic Escape" && o.zone == Zone::Exile)
+        .map(|o| {
+            o.counters
+                .get(&engine::types::counter::CounterType::Time)
+                .copied()
+                .unwrap_or(0)
+        });
+    (
+        (can_attack(early), can_attack(late), time_counters),
+        state.restrictions.clone(),
+    )
+}
+
+/// CR 508.1c + CR 611.2c: até o próximo turno de P0, nenhuma criatura de P1
+/// pode atacá-lo, inclusive a que entrou depois; a carta vai para o exílio com
+/// três marcadores de tempo.
+#[test]
+fn chronomantic_escape_stops_every_creature_attacking_you_even_later_ones() {
+    let (outcome, restrictions) = chronomantic_escape_with(true);
+    assert_eq!(outcome, (false, false, Some(3)));
+    // CR 611.2a: "until your next turn" acaba quando o próximo turno de P0 começa.
+    use engine::types::ability::{GameRestriction, RestrictionExpiry};
+    assert!(
+        restrictions.iter().any(|r| matches!(
+            r,
+            GameRestriction::ProhibitActivity {
+                expiry: RestrictionExpiry::UntilPlayerNextTurn { player },
+                ..
+            } if *player == P0
+        )),
+        "{restrictions:?}"
+    );
+}
+
+/// Controle: sem a mágica, as duas criaturas de P1 podem atacar P0.
+#[test]
+fn chronomantic_escape_absent_leaves_attacks_legal() {
+    assert_eq!(chronomantic_escape(false), (true, true, None));
+}

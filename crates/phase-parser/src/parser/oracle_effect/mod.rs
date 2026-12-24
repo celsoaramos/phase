@@ -10807,6 +10807,75 @@ fn try_parse_controlled_creatures_cant_attack_prohibition(
     None
 }
 
+/// CR 508.1c + CR 611.2c: "[Until your next turn, ]creatures can't attack
+/// <defended>[ until your next turn| this turn]" (Chronomantic Escape) — a
+/// resolving spell's attack prohibition over every player's creatures. It
+/// grants no characteristic, so it also reaches creatures that enter later
+/// (the card's ruling); `ProhibitActivity` reads each attacker's controller
+/// when attacks are declared, so the creature set stays live. The bare
+/// "creatures" subject is every player (`AllPlayers`); the controlled subjects
+/// have their own recognizers above. A duration is required, so a printed
+/// static "Creatures can't attack you." never reaches this one-shot form.
+fn try_parse_all_creatures_cant_attack_prohibition(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
+    use crate::parser::oracle_static::parse_cant_attack_defended_scope_nom;
+
+    let until_your_next_turn = || {
+        Some(Duration::UntilNextTurnOf {
+            player: PlayerScope::Controller,
+        })
+    };
+    let ((leading, defended, trailing), remaining) =
+        nom_on_lower(tp.original, tp.lower, |input| {
+            let (input, leading) =
+                opt(value(until_your_next_turn(), tag("until your next turn, "))).parse(input)?;
+            let (input, _) = (
+                tag("creatures "),
+                alt((tag("can't"), tag("cannot"))),
+                tag(" attack"),
+            )
+                .parse(input)?;
+            let (input, defended) = parse_cant_attack_defended_scope_nom(input)?;
+            let Some(defended) = defended else {
+                return Err(oracle_err(input));
+            };
+            let (input, trailing) = opt(alt((
+                value(until_your_next_turn(), tag(" until your next turn")),
+                // CR 514.2: "this turn" ends at cleanup through the restriction's
+                // own `EndOfTurn` expiry, with no duration override.
+                value(None, tag(" this turn")),
+            )))
+            .parse(input)?;
+            Ok((input, (leading, defended, trailing)))
+        })?;
+    if !remaining
+        .chars()
+        .all(|character| character == '.' || character.is_whitespace())
+    {
+        return None;
+    }
+    // Exactly one stated duration (CR 611.2a).
+    let duration = match (leading, trailing) {
+        (Some(duration), None) | (None, Some(duration)) => duration,
+        (None, None) | (Some(_), Some(_)) => return None,
+    };
+    let mut clause = parsed_clause(Effect::AddRestriction {
+        restriction: GameRestriction::ProhibitActivity {
+            source: ObjectId(0),
+            affected_players: RestrictionPlayerScope::AllPlayers,
+            // Re-anchored to the controller's next turn by `add_restriction`
+            // when `duration` says so (CR 611.2a).
+            expiry: RestrictionExpiry::EndOfTurn,
+            activity: ProhibitedActivity::Attack {
+                defended,
+                protected_player: None,
+                protected_scope: None,
+            },
+        },
+    });
+    clause.duration = duration;
+    Some(clause)
+}
+
 fn try_parse_self_name_exile(
     tp: TextPair<'_>,
     ctx: &mut ParseContext,
@@ -13977,6 +14046,12 @@ fn parse_effect_clause_with_damage_context_inner(
         return attach_unless_slots(clause, unless_condition, unless_pay_deferred);
     }
     if let Some(clause) = try_parse_that_player_cant_attack_prohibition(TextPair::new(
+        prohibition_probe,
+        &prohibition_probe_lower,
+    )) {
+        return attach_unless_slots(clause, unless_condition, unless_pay_deferred);
+    }
+    if let Some(clause) = try_parse_all_creatures_cant_attack_prohibition(TextPair::new(
         prohibition_probe,
         &prohibition_probe_lower,
     )) {

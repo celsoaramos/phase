@@ -96134,12 +96134,12 @@ fn keeper_dispose_sentence_two_requires_a_bare_defended_scope() {
 }
 
 /// N10 + N11 — the sentence-two deferrals, driven on the REAL cards rather
-/// than a synthetic subject swap. The broadcast leg (Chronomantic Escape) and
-/// the player-subject leg (Champions of Minas Tirith) stay deferred on
-/// rules-correctness grounds: a broadcast subject's affected set must stay
+/// than a synthetic subject swap. A broadcast subject's affected set must stay
 /// LIVE (CR 611.2c, second sentence — which is what Chronomantic Escape's
-/// printed ruling says), and a player-scoped subject is not an object
-/// restriction at all (CR 508.1c).
+/// printed ruling says), so the frozen grant shape must never claim it; it is
+/// claimed instead by `try_parse_all_creatures_cant_attack_prohibition`, whose
+/// `ProhibitActivity` reads attackers when attacks are declared. A
+/// player-scoped subject is not an object restriction at all (CR 508.1c).
 ///
 /// The controller-anaphor leg (Web of Inertia, "creatures they control") IS
 /// claimed: the N10/N11 premise is discharged for this shape — the affected
@@ -96147,10 +96147,9 @@ fn keeper_dispose_sentence_two_requires_a_bare_defended_scope() {
 /// creature set stays live (per-pairing `attacker_controller` read at
 /// `combat.rs:5566`, compared at `:5591-5612`), enforced through the
 /// bare-`Player` defended arm (`restrictions.rs:2476`).
-/// "Fixing" the remaining decline (Chronomantic Escape) by widening the subject
-/// match of the sentence-two branch is the failure this row exists to catch: the
-/// card must keep the `Effect::Unimplemented` gap it carries at BASE_SHA, so
-/// coverage stays honestly red. Paired positives: Promise of Loyalty's
+/// Widening the subject match of the sentence-two grant branch to a broadcast
+/// subject is the failure this row exists to catch: the claim must be the live
+/// restriction, not a grant. Paired positives: Promise of Loyalty's
 /// anaphoric subject IS claimed, and so is Inertia's, in the same test, so a
 /// blanket decline cannot green this row.
 ///
@@ -96164,7 +96163,7 @@ fn keeper_dispose_sentence_two_requires_a_bare_defended_scope() {
 /// the pin below asserts the claimed shape instead of a gap. If that
 /// integration proof ever goes red, this row must revert to a gap.
 #[test]
-fn sentence_two_broadcast_and_player_subjects_stay_declined_while_anaphoric_claims_hold() {
+fn sentence_two_broadcast_is_a_live_restriction_while_anaphoric_claims_hold() {
     fn has_cant_attack_gap(def: &AbilityDefinition) -> bool {
         let mut current = Some(def);
         while let Some(ability) = current {
@@ -96189,10 +96188,33 @@ fn sentence_two_broadcast_and_player_subjects_stay_declined_while_anaphoric_clai
         &["Sorcery".to_string()],
         &[],
     );
+    // CR 508.1c + CR 611.2c: the broadcast leg is claimed as a live
+    // `ProhibitActivity` over every player's creatures, never as a frozen grant.
     assert!(
-        escape.abilities.iter().any(has_cant_attack_gap),
-        "Chronomantic Escape's broadcast restriction must stay an honest gap: {:?}",
+        !escape.abilities.iter().any(has_cant_attack_gap),
+        "Chronomantic Escape's restriction is claimed: {:?}",
         escape.abilities
+    );
+    let head = &escape.abilities[0];
+    assert!(
+        matches!(
+            head.effect.as_ref(),
+            Effect::AddRestriction {
+                restriction: GameRestriction::ProhibitActivity {
+                    affected_players: RestrictionPlayerScope::AllPlayers,
+                    activity: ProhibitedActivity::Attack { .. },
+                    ..
+                },
+            }
+        ),
+        "{:?}",
+        head.effect
+    );
+    assert_eq!(
+        head.duration,
+        Some(Duration::UntilNextTurnOf {
+            player: PlayerScope::Controller,
+        })
     );
 
     // Web of Inertia, verbatim: the controller-anaphor leg ("creatures they
