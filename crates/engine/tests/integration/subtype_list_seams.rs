@@ -210,7 +210,7 @@ fn rakdos_the_showstopper_population_leaves_out_every_listed_subtype() {
     assert!(!debug.contains("Unimplemented"), "{debug}");
     for subtype in ["Demon", "Devil", "Imp"] {
         assert!(
-            debug.contains(&format!("Non(Subtype(\"{subtype}\"))")),
+            debug.contains(&format!("{{\"Non\":{{\"Subtype\":\"{subtype}\"}}}}")),
             "{subtype}: {debug}"
         );
     }
