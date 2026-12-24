@@ -194,16 +194,26 @@ fn one_ring_ring_bearer_power_is_read() {
     );
 }
 
+/// "the number of creatures those opponents control" reads the declared target
+/// opponents (CR 608.2c + CR 115.1).
+#[test]
+fn call_the_coppercoats_has_no_gap() {
+    assert_eq!(
+        gaps(
+            "Call the Coppercoats",
+            &["Strive"],
+            &["Instant"],
+            COPPERCOATS
+        ),
+        Vec::<String>::new()
+    );
+}
+
 #[test]
 fn blocked_cards_keep_their_gaps() {
-    assert!(!gaps(
-        "Call the Coppercoats",
-        &["Strive"],
-        &["Instant"],
-        COPPERCOATS
-    )
-    .is_empty());
     // Fork: v0.145 reads Dire Fleet Daredevil and Lord of the Nazgûl
-    // (protection from Ring-bearers), so they left this list.
+    // (protection from Ring-bearers), so they left this list; Call the
+    // Coppercoats left it once "those opponents control" read the declared
+    // target opponents.
     assert!(!gaps("Biomancer's Familiar", &[], &["Creature"], FAMILIAR).is_empty());
 }

@@ -253,10 +253,13 @@ fn neyam_shai_murad_declining_moves_nothing() {
 // ---------------------------------------------------------------------------
 // "where X is the [total] number of creatures those players control" after
 // "Choose any number of target players" counts the creatures of every declared
-// player target (CR 608.2c + CR 115.1): Officious Interrogation
+// player target (CR 608.2c + CR 115.1): Officious Interrogation, Call the
+// Coppercoats
 // ---------------------------------------------------------------------------
 
 const OFFICIOUS_INTERROGATION: &str = "This spell costs {W}{U} more to cast for each target beyond the first.\nChoose any number of target players. Investigate X times, where X is the total number of creatures those players control.";
+
+const CALL_THE_COPPERCOATS: &str = "Strive \u{2014} This spell costs {1}{W} more to cast for each target beyond the first.\nChoose any number of target opponents. Create X 1/1 white Human Soldier creature tokens, where X is the number of creatures those opponents control.";
 
 /// P0 controls one creature and P1 two; P0 casts `text` (printed cost waived,
 /// extra-target costs funded) choosing `targets`. Returns the number of tokens
@@ -348,4 +351,22 @@ fn officious_interrogation_ignores_creatures_of_players_not_targeted() {
         "Clue",
     );
     assert_eq!(one, 2, "only the targeted player's creatures count");
+}
+
+#[test]
+fn call_the_coppercoats_counts_the_creatures_of_the_target_opponents() {
+    let tokens = cast_choosing_players(
+        "Call the Coppercoats",
+        CALL_THE_COPPERCOATS,
+        &[P1],
+        "Soldier",
+    );
+    assert_eq!(tokens, 2, "one Soldier per creature the opponent controls");
+}
+
+#[test]
+fn call_the_coppercoats_with_no_target_creates_nothing() {
+    let tokens =
+        cast_choosing_players("Call the Coppercoats", CALL_THE_COPPERCOATS, &[], "Soldier");
+    assert_eq!(tokens, 0, "no declared opponent, no creature counted");
 }
