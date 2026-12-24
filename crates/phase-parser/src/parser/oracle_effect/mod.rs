@@ -14067,6 +14067,13 @@ fn parse_effect_clause_with_damage_context_inner(
         }
         return attach_unless_slots(clause, None, unless_pay_deferred);
     }
+    if let Some(mut clause) = try_parse_for_each_target_attached_token(text, &original_lower, ctx) {
+        peel_ctx.apply_optional(&mut clause.optional);
+        if clause.condition.is_none() {
+            clause.condition = peel_ctx.condition().cloned().or(unless_condition.clone());
+        }
+        return attach_unless_slots(clause, None, unless_pay_deferred);
+    }
     if let Some(mut clause) = try_parse_for_each_copy_token_source(text, &original_lower, ctx) {
         peel_ctx.apply_optional(&mut clause.optional);
         if clause.condition.is_none() {
@@ -14354,6 +14361,86 @@ fn try_parse_for_each_target_copy_token(
         attach_to: None,
     });
     clause.multi_target = Some(MultiTargetSpec::exact(target_count));
+    Some(clause)
+}
+
+/// CR 115.1a + CR 601.2c + CR 608.2c + CR 303.4b: "For each of up to <N>
+/// target <type>, create <Aura token> attached to that <noun>" (Smoke
+/// Spirits' Aid). The distributor declares its target set inline, as the
+/// spell is cast; the body then runs once for each chosen target, creating
+/// one Aura token attached to that target.
+///
+/// This is the inline-target twin of "Choose up to <N> target <type>. For
+/// each of them, …" (`strip_for_each_chosen_target_prefix`), and it lowers to
+/// the same shape: a `TargetOnly` head that announces the target set, with
+/// the body as its sequential sibling repeated once per chosen target
+/// (`repeat_for: ObjectCount { ParentTarget }`), each iteration binding that
+/// target as the body's `ParentTarget`.
+#[inline(never)]
+fn try_parse_for_each_target_attached_token(
+    text: &str,
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let (after_prefix, _) = tag::<_, _, OracleError<'_>>("for each of ")
+        .parse(lower)
+        .ok()?;
+    let quantifier_start = lower.len() - after_prefix.len();
+    let (target_text, spec) = match strip_optional_target_prefix(&text[quantifier_start..]) {
+        (rest, Some(spec)) => (rest, spec),
+        (_, None) => {
+            let (count, rest) = strip_exact_target_prefix(&text[quantifier_start..])?;
+            (rest, MultiTargetSpec::exact(count))
+        }
+    };
+    // The iterated set must be a printed target ("target creatures"), so a
+    // "for each of them" or an untargeted filter never reaches this arm.
+    let target_lower = target_text.to_ascii_lowercase();
+    peek(tag::<_, _, OracleError<'_>>("target "))
+        .parse(target_lower.as_str())
+        .ok()?;
+    let mut target_ctx = ctx.clone_throwaway();
+    let (target, target_rem) = parse_target_with_ctx(target_text, &mut target_ctx);
+    if !matches!(target, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let (body, _) = tag::<_, _, OracleError<'_>>(",")
+        .parse(target_rem.trim_start())
+        .ok()?;
+    let body = body.trim();
+    if body.is_empty() {
+        return None;
+    }
+    // CR 608.2c: inside an iteration "that <noun>" is that iteration's target.
+    let mut body_ctx = ctx.clone_throwaway();
+    body_ctx.iterated_member_ref = Some(TargetFilter::ParentTarget);
+    let mut body_def =
+        parse_effect_chain_with_context_and_provenance(body, AbilityKind::Spell, &mut body_ctx)
+            .value;
+    // CR 303.4b: the claimed body is a single token creation attached to the
+    // iterated target, created by the spell's controller.
+    if body_def.sub_ability.is_some()
+        || !matches!(
+            &*body_def.effect,
+            Effect::Token {
+                attach_to: Some(TargetFilter::ParentTarget),
+                owner: TargetFilter::Controller,
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    body_def.repeat_for = Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::ParentTarget,
+        },
+    });
+    body_def.repeat_timing = RepeatForTiming::SimultaneousInstances;
+    body_def.sub_link = SubAbilityLink::SequentialSibling;
+    let mut clause = parsed_clause(Effect::TargetOnly { target });
+    clause.multi_target = Some(spec);
+    clause.sub_ability = Some(Box::new(body_def));
     Some(clause)
 }
 
@@ -16643,6 +16730,9 @@ fn parse_effect_clause_inner_with_damage_context(
     }
 
     if let Some(clause) = try_parse_for_each_target_copy_token(text, &lower, ctx) {
+        return clause;
+    }
+    if let Some(clause) = try_parse_for_each_target_attached_token(text, &lower, ctx) {
         return clause;
     }
     if let Some(clause) = try_parse_for_each_copy_token_source(text, &lower, ctx) {
@@ -40245,7 +40335,18 @@ fn chain_prior_referent_is_created_token(clauses: &[ClauseIr]) -> bool {
             .sub_ability
             .as_deref()
             .is_none_or(instruction_spine_is_continuation);
+        // CR 608.2c: a head that only announces targets and carries the token
+        // creation as its own sibling ("For each of up to X target creatures,
+        // create … attached to that creature") publishes those tokens as the
+        // chain's latest object referent.
+        let announced_head_creates_tokens = matches!(prev.parsed.effect, Effect::TargetOnly { .. })
+            && prev
+                .parsed
+                .sub_ability
+                .as_deref()
+                .is_some_and(|sub| publishes_chain_created_referent(&sub.effect));
         if publishes_chain_created_referent(&prev.parsed.effect)
+            || announced_head_creates_tokens
             || lower::chosen_card_copy(&prev.parsed.effect, prev.parsed.sub_ability.as_deref())
                 .is_some()
         {

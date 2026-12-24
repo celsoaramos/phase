@@ -22847,6 +22847,116 @@ fn doppelgang_full_parse() {
     }
 }
 
+/// CR 115.1a + CR 601.2c + CR 608.2c + CR 303.4b: "For each of <quantifier>
+/// target <type>, create <token> attached to that <noun>" announces its targets
+/// as the spell is cast and creates one attached token for each chosen target:
+/// a `TargetOnly` head with the target count, and the token creation as its
+/// sibling repeated once per chosen target, each attached to that target.
+#[test]
+fn for_each_of_target_creates_a_token_attached_to_each_target() {
+    use crate::types::ability::{
+        Effect, MultiTargetSpec, QuantityExpr, QuantityRef, RepeatForTiming, TargetFilter,
+    };
+    let x = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    for (text, spec) in [
+        (
+            "For each of up to X target creatures, create a red Aura enchantment token named Smoke Blessing attached to that creature.",
+            MultiTargetSpec::up_to(x.clone()),
+        ),
+        (
+            "For each of two target creatures, create a white Aura enchantment token named Ward attached to that creature.",
+            MultiTargetSpec::exact(QuantityExpr::Fixed { value: 2 }),
+        ),
+    ] {
+        let r = parse(text, "Probe", &[], &["Sorcery"], &[]);
+        let ab = &r.abilities[0];
+        assert!(
+            matches!(&*ab.effect, Effect::TargetOnly { target: TargetFilter::Typed(_) }),
+            "{text}: {:?}",
+            ab.effect
+        );
+        assert_eq!(ab.multi_target, Some(spec), "{text}");
+        let body = ab.sub_ability.as_deref().expect("the token creation");
+        assert!(
+            matches!(
+                &*body.effect,
+                Effect::Token {
+                    attach_to: Some(TargetFilter::ParentTarget),
+                    owner: TargetFilter::Controller,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            body.effect
+        );
+        assert_eq!(
+            body.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget,
+                },
+            }),
+            "{text}"
+        );
+        assert_eq!(body.repeat_timing, RepeatForTiming::SimultaneousInstances);
+    }
+}
+
+/// CR 111.3: the sentence that defines the attached tokens ("Those tokens have
+/// enchant creature and "…"") is those tokens' own text, so it folds into the
+/// repeated token creation rather than granting abilities after the fact.
+#[test]
+fn for_each_of_target_attached_token_folds_its_defining_sentence() {
+    use crate::types::ability::{ContinuousModification, Effect, TargetFilter};
+    let r = parse(
+        "For each of up to X target creatures, create a red Aura enchantment token named Smoke Blessing attached to that creature. Those tokens have enchant creature and \"When enchanted creature dies, it deals 1 damage to its controller and you create a Treasure token.\"",
+        "Smoke Spirits' Aid",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let body = r.abilities[0]
+        .sub_ability
+        .as_deref()
+        .expect("the token creation");
+    let Effect::Token {
+        static_abilities, ..
+    } = &*body.effect
+    else {
+        panic!("expected Token, got {:?}", body.effect);
+    };
+    assert!(body.sub_ability.is_none(), "{:?}", body.sub_ability);
+    assert!(static_abilities.iter().any(|s| {
+        s.affected == Some(TargetFilter::SelfRef)
+            && s.modifications
+                .iter()
+                .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))
+    }));
+}
+
+/// Negative: a body that attaches nothing keeps its prior parse — this arm
+/// claims only a token created attached to the iterated target.
+#[test]
+fn for_each_of_target_unattached_token_is_not_claimed() {
+    use crate::types::ability::Effect;
+    let r = parse(
+        "For each of up to two target creatures, create a 1/1 white Spirit creature token.",
+        "Probe",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert!(
+        !matches!(&*r.abilities[0].effect, Effect::TargetOnly { .. }),
+        "{:?}",
+        r.abilities[0].effect
+    );
+}
+
 // ── Mana spend restriction extensions ─────────────────────────────
 
 #[test]

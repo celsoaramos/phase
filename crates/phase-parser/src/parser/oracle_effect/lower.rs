@@ -5259,13 +5259,29 @@ pub(super) fn resolve_populated_token_anaphors(defs: &mut [AbilityDefinition]) {
             if is_token_creating_effect(&d.effect) {
                 return Some(d.effect.as_ref());
             }
-            chosen_card_copy(&d.effect, d.sub_ability.as_deref())
+            announced_head_token_creation(d)
+                .or_else(|| chosen_card_copy(&d.effect, d.sub_ability.as_deref()))
         }) else {
             continue;
         };
         let token_is_attachable = token_creator_is_attachable(nearest_creator);
         rewrite_populated_anaphor_in_def(&mut defs[i], token_is_attachable);
     }
+}
+
+/// CR 608.2c: a head that only announces targets ("For each of up to X target
+/// creatures, create … attached to that creature") carries its token creation
+/// as its own sibling chain; those tokens are the referent of the next
+/// instruction.
+fn announced_head_token_creation(def: &AbilityDefinition) -> Option<&Effect> {
+    if !matches!(&*def.effect, Effect::TargetOnly { .. }) {
+        return None;
+    }
+    std::iter::successors(def.sub_ability.as_deref(), |node| {
+        node.sub_ability.as_deref()
+    })
+    .map(|node| node.effect.as_ref())
+    .find(|effect| is_token_creating_effect(effect))
 }
 
 /// A resolution choice immediately consumed by a token copy leaves the token

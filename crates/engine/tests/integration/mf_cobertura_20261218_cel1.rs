@@ -20079,3 +20079,117 @@ fn reliquary_dragon_has_its_defined_abilities_once() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Smoke Spirits' Aid — "For each of up to X target creatures, create a red
+// Aura enchantment token named Smoke Blessing attached to that creature. Those
+// tokens have enchant creature and "When enchanted creature dies, it deals 1
+// damage to its controller and you create a Treasure token.""
+// ---------------------------------------------------------------------------
+
+const SMOKE_SPIRITS_AID: &str = "For each of up to X target creatures, create a red Aura enchantment token named Smoke Blessing attached to that creature. Those tokens have enchant creature and \"When enchanted creature dies, it deals 1 damage to its controller and you create a Treasure token.\"";
+
+/// Casts Smoke Spirits' Aid for X = 2 choosing `chosen` of P1's two creatures,
+/// then destroys the first chosen creature. Returns (Smoke Blessing hosts in
+/// choice order, P0 life, P1 life, P0 Treasures).
+fn smoke_spirits_aid(chosen: usize) -> (Vec<ObjectId>, i32, i32, usize) {
+    use engine::game::game_object::AttachTarget;
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaCostShard;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let aid = scenario
+        .add_spell_to_hand_from_oracle(P0, "Smoke Spirits' Aid", false, SMOKE_SPIRITS_AID)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let execute = scenario
+        .add_spell_to_hand_from_oracle(P0, "Execute", true, "Destroy target creature.")
+        .id();
+    let foes = [
+        scenario.add_creature(P1, "Bear", 2, 2).id(),
+        scenario.add_creature(P1, "Wolf", 2, 2).id(),
+    ];
+    let mut runner = scenario.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Red, ManaType::Colorless, ManaType::Colorless],
+    );
+    assert!(try_cast(&mut runner, aid), "casts Smoke Spirits' Aid");
+    let mut picked = 0;
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 2 },
+            WaitingFor::TargetSelection { .. } if picked < chosen => {
+                picked += 1;
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(foes[picked - 1])),
+                }
+            }
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget { target: None },
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("a legal action"),
+        };
+        runner.act(action).expect("action accepted");
+    }
+    let hosts: Vec<ObjectId> = foes
+        .iter()
+        .copied()
+        .filter(|foe| {
+            runner.state().battlefield.iter().any(|id| {
+                let obj = &runner.state().objects[id];
+                obj.name == "Smoke Blessing" && obj.attached_to == Some(AttachTarget::Object(*foe))
+            })
+        })
+        .collect();
+    let blessings = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| runner.state().objects[*id].name == "Smoke Blessing")
+        .count();
+    assert_eq!(
+        blessings,
+        hosts.len(),
+        "every Smoke Blessing enchants a target"
+    );
+    let _ = runner.cast(execute).target_object(foes[0]).resolve();
+    resolve_stack(&mut runner);
+    let treasures = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &runner.state().objects[*id];
+            obj.name == "Treasure" && obj.controller == P0
+        })
+        .count();
+    (hosts, life(&runner, P0), life(&runner, P1), treasures)
+}
+
+/// CR 601.2c + CR 608.2c + CR 303.4b: one Smoke Blessing enchants each chosen
+/// target. CR 603.10a + CR 120.3a: when an enchanted creature dies, the Aura
+/// deals 1 damage to that creature's controller and its controller creates a
+/// Treasure, once.
+#[test]
+fn smoke_spirits_aid_blesses_each_chosen_creature() {
+    let (hosts, p0, p1, treasures) = smoke_spirits_aid(2);
+    assert_eq!(hosts.len(), 2);
+    assert_eq!((p0, p1, treasures), (20, 19, 1));
+}
+
+/// Control: choosing fewer targets than X creates a Smoke Blessing only for the
+/// chosen creature.
+#[test]
+fn smoke_spirits_aid_blesses_only_the_chosen_creatures() {
+    let (hosts, p0, p1, treasures) = smoke_spirits_aid(1);
+    assert_eq!(hosts.len(), 1);
+    assert_eq!((p0, p1, treasures), (20, 19, 1));
+}
