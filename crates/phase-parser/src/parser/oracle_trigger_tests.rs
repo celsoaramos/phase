@@ -10405,6 +10405,24 @@ fn extract_if_preserves_leading_intervening_if_with_later_then() {
     );
 }
 
+/// CR 603.4 + CR 115.9a: the leading "if it has a single target," hoists to a
+/// `HasSingleTarget` condition on the triggering spell and leaves the effect.
+#[test]
+fn extract_if_single_target_hoists_triggering_spell_condition() {
+    let (text, cond) = extract_if_condition(
+        "if it has a single target, change the target to enchanted creature if able.",
+    );
+    assert_eq!(text, "change the target to enchanted creature if able");
+    assert_eq!(
+        cond,
+        Some(TriggerCondition::TriggeringSpellMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::HasSingleTarget]),
+            ),
+        })
+    );
+}
+
 /// CR 603.4 + CR 603.6a: "if it wasn't put onto the battlefield with this
 /// ability" — Kodama of the East Tree anti-recursion guard. Must hoist to
 /// `Not(PlacedByAbilitySource)` and excise the clause so no `Condition_If`

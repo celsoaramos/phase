@@ -71558,6 +71558,10 @@ fn starts_with_you_may_choose_new_targets(text: &str) -> bool {
 fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effect> {
     type E<'a> = OracleError<'a>;
 
+    if let Some(effect) = try_parse_change_the_target_to(lower, ctx) {
+        return Some(effect);
+    }
+
     let (rest, scope) = alt((
         value(
             RetargetScope::Single,
@@ -71625,6 +71629,34 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
         target,
         scope,
         forced_to,
+    })
+}
+
+/// CR 115.7a + CR 608.2c: "change the target to <destination> [if able]"
+/// (Captured by the Consulate) names no spell: the target being changed is the
+/// one the sentence already mentioned — on a spell-cast trigger, the
+/// triggering spell. The destination is a forced retarget, and CR 115.7a's
+/// "if able" is the forced retarget's own semantics (no legal change keeps
+/// every target), so the qualifier adds nothing to the effect.
+#[inline(never)]
+fn try_parse_change_the_target_to(lower: &str, ctx: &ParseContext) -> Option<Effect> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("change the target to ")
+        .parse(lower)
+        .ok()?;
+    let (forced_to, after) = parse_target(rest);
+    let (after, _) = opt(tag::<_, _, OracleError<'_>>(" if able"))
+        .parse(after)
+        .ok()?;
+    if !after.trim().trim_end_matches('.').is_empty() || matches!(forced_to, TargetFilter::Any) {
+        return None;
+    }
+    Some(Effect::ChangeTargets {
+        target: crate::parser::oracle_target::bind_spell_anaphor_to_context(
+            ctx,
+            TargetFilter::TriggeringSource,
+        ),
+        scope: RetargetScope::Single,
+        forced_to: Some(forced_to),
     })
 }
 
@@ -73013,6 +73045,39 @@ mod change_targets_stack_object_tests {
                 "{phrase}: a handed-down EventSource binding keeps the event source"
             );
         }
+    }
+
+    /// CR 115.7a + CR 608.2c: "change the target to <destination> if able"
+    /// names no spell — on a trigger it retargets the triggering spell, with
+    /// the destination as a forced retarget. A destination the target grammar
+    /// can't read, or text after it, declines.
+    #[test]
+    fn change_the_target_to_forces_the_triggering_spell() {
+        let mut ctx = ParseContext {
+            in_trigger: true,
+            ..Default::default()
+        };
+        let Some(Effect::ChangeTargets {
+            target,
+            scope,
+            forced_to: Some(TargetFilter::Typed(forced)),
+        }) = try_parse_change_targets("change the target to enchanted creature if able", &mut ctx)
+        else {
+            panic!("expected a forced ChangeTargets");
+        };
+        assert_eq!(target, TargetFilter::TriggeringSource);
+        assert_eq!(scope, crate::types::game_state_kinds::RetargetScope::Single);
+        assert!(forced.properties.contains(&FilterProp::EnchantedBy));
+
+        let mut ctx = ParseContext {
+            in_trigger: true,
+            ..Default::default()
+        };
+        assert!(try_parse_change_targets(
+            "change the target to enchanted creature and draw a card",
+            &mut ctx
+        )
+        .is_none());
     }
 
     /// The ten printed "spell or ability" retarget cards (Bolt Bend, Spellskite,

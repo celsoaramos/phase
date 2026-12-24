@@ -11548,6 +11548,20 @@ fn extract_if_condition_with_card_name(
         };
     }
 
+    // CR 603.4 + CR 115.9a: "if it has a single target," — the triggering spell
+    // or ability chose exactly one target (Captured by the Consulate).
+    let leading_lower = lower.trim_start();
+    if let Ok((rest, condition)) = parse_single_target_intervening_if(leading_lower) {
+        return IfExtraction::hoisted(
+            strip_condition_clause(
+                text,
+                lower.len() - leading_lower.len(),
+                leading_lower.len() - rest.len(),
+            ),
+            condition,
+        );
+    }
+
     // CR 508.1 + CR 603.4: "if a Pirate and a Vehicle attacked this combat" —
     // typed attack-declaration conjunction (Fearless Swashbuckler). Placed before
     // the generic bridge so the conjunction is captured as one typed
@@ -13225,6 +13239,21 @@ fn try_extract_spell_targets_intervening_if(
         remaining.to_string(),
         Some(TriggerCondition::TriggeringSpellTargetsFilter { filter }),
     ))
+}
+
+/// CR 603.4 + CR 115.9a: the leading intervening-if "if it has a single
+/// target," on a cast or activation trigger. The subject is the triggering
+/// spell or ability, so the condition is its `HasSingleTarget` filter.
+fn parse_single_target_intervening_if(lower: &str) -> OracleResult<'_, TriggerCondition> {
+    value(
+        TriggerCondition::TriggeringSpellMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::HasSingleTarget]),
+            ),
+        },
+        (tag("if it has a single target"), peek(tag(","))),
+    )
+    .parse(lower)
 }
 
 /// CR 603.4: Leading `if <spell-targets-filter>,` intervening-if on a trigger.

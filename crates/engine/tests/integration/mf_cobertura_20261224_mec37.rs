@@ -26,8 +26,13 @@
 //!   é anunciado por um oponente (CR 603.3d + CR 601.2c). A carta segue
 //!   bloqueada: pagar "Flip a coin" como custo de manutenção cumulativa exige
 //!   retomar um pagamento suspenso pela escolha do Krark's Thumb (CR 614.1a).
+//! - Captured by the Consulate: "Whenever an opponent casts a spell, if it has
+//!   a single target, change the target to enchanted creature if able." A
+//!   condição conta os alvos escolhidos pelo sort (CR 115.9a + CR 603.4) e a
+//!   troca forçada mantém o alvo se a criatura não for legal (CR 115.7a).
 
 use engine::game::combat::AttackTarget;
+use engine::game::effects::attach::attach_to;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
@@ -790,4 +795,98 @@ fn karplusan_minotaur_lost_flip_opponent_aims() {
     runner.advance_until_stack_empty();
     assert_eq!(life(runner.state(), P0), 19, "the opponent aimed it at P0");
     assert_eq!(damage_on(runner.state(), opp_bear), 0);
+}
+
+const CAPTURED_BY_THE_CONSULATE: &str = "Enchant creature you don't control\nEnchanted creature can't attack.\nWhenever an opponent casts a spell, if it has a single target, change the target to enchanted creature if able.";
+
+/// P0's Captured by the Consulate enchants P1's Bear; P1 also has an Elf and
+/// one free instant in hand. P1 holds priority in P0's main phase.
+struct ConsulateBoard {
+    r: GameRunner,
+    bear: ObjectId,
+    elf: ObjectId,
+    spell: ObjectId,
+}
+
+fn consulate_board(spell_name: &str, spell_oracle: &str) -> ConsulateBoard {
+    let mut sc = GameScenario::new_n_player(2, 37);
+    sc.at_phase(Phase::PreCombatMain);
+    let aura = sc
+        .add_enchantment_from_oracle(P0, "Captured by the Consulate", CAPTURED_BY_THE_CONSULATE)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let bear = sc.add_creature(P1, "Captured Bear", 2, 2).id();
+    let elf = sc.add_creature(P1, "Free Elf", 1, 1).id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P1, spell_name, true, spell_oracle)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    for player in [P0, P1] {
+        for _ in 0..4 {
+            sc.add_card_to_library_top(player, "Probe Library Card");
+        }
+    }
+    let mut r = sc.build();
+    attach_to(r.state_mut(), aura, bear);
+    r.act(GameAction::PassPriority).expect("P0 passes");
+    assert!(
+        matches!(r.state().waiting_for, WaitingFor::Priority { player } if player == P1),
+        "reach: P1 holds priority"
+    );
+    ConsulateBoard {
+        r,
+        bear,
+        elf,
+        spell,
+    }
+}
+
+/// CR 115.7a: P1's single-target Shock aimed at P0 is moved to the enchanted
+/// creature, which takes the damage instead.
+#[test]
+fn captured_by_the_consulate_redirects_a_single_target_spell() {
+    let mut b = consulate_board("Shock", "Shock deals 2 damage to any target.");
+    b.r.cast(b.spell).target_player(P0).resolve();
+    b.r.advance_until_stack_empty();
+    assert_eq!(life(b.r.state(), P0), 20, "the Shock no longer hits P0");
+    assert_eq!(
+        b.r.state().objects[&b.bear].zone,
+        Zone::Graveyard,
+        "the enchanted creature took the 2 damage"
+    );
+}
+
+/// CR 603.4 + CR 115.9a: a spell with two targets doesn't have a single
+/// target, so the trigger doesn't fire and both targets stay.
+#[test]
+fn captured_by_the_consulate_ignores_a_two_target_spell() {
+    let mut b = consulate_board(
+        "Probe Twin Boost",
+        "Target creature gets +1/+1 until end of turn. Target creature gets +1/+1 until end of turn.",
+    );
+    b.r.cast(b.spell).target_objects(&[b.elf, b.elf]).resolve();
+    b.r.advance_until_stack_empty();
+    let elf = &b.r.state().objects[&b.elf];
+    assert_eq!(
+        (elf.power, elf.toughness),
+        (Some(3), Some(3)),
+        "both boosts hit the Elf"
+    );
+    let bear = &b.r.state().objects[&b.bear];
+    assert_eq!((bear.power, bear.toughness), (Some(2), Some(2)));
+}
+
+/// CR 115.7a "if able": when the enchanted creature isn't a legal target for
+/// the spell, the target stays unchanged.
+#[test]
+fn captured_by_the_consulate_keeps_a_target_the_creature_cannot_replace() {
+    let mut b = consulate_board("Probe Insight", "Target player draws two cards.");
+    let hand_before = b.r.state().players[1].hand.len();
+    b.r.cast(b.spell).target_player(P1).resolve();
+    b.r.advance_until_stack_empty();
+    assert_eq!(
+        b.r.state().players[1].hand.len(),
+        hand_before + 1,
+        "P1 cast the spell (−1) and drew two (+2)"
+    );
 }

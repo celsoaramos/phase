@@ -5460,6 +5460,7 @@ fn matches_stack_entry_filter(
                 ),
                 FilterProp::InZone { zone } => *zone == Zone::Stack,
                 FilterProp::InAnyZone { zones } => zones.contains(&Zone::Stack),
+                FilterProp::HasSingleTarget => stack_entry_has_single_target(entry, &tf.properties),
                 _ => {
                     state.objects.contains_key(&stack_obj_id)
                         && matches_target_filter(state, stack_obj_id, filter, ctx)
@@ -9088,6 +9089,13 @@ fn filter_inner_for_object(
                     zone_axis_admits(state, licensed, obj.owner, |owner| {
                         owned_axis_admits(state, &source_ctx, controller, owner)
                     })
+                }
+                // CR 115.9a + CR 115.9c: a spell on the stack is read through
+                // its stack entry; any other object is permissive.
+                FilterProp::HasSingleTarget => {
+                    crate::game::targeting::targetable_stack_spell_entries(state)
+                        .find(|entry| entry.id == object_id)
+                        .is_none_or(|entry| stack_entry_has_single_target(entry, properties))
                 }
                 _ => matches_filter_prop(p, state, obj, object_id, held, &source_ctx),
             })
@@ -16392,6 +16400,29 @@ impl SingleTargetCount {
                 .is_some_and(|first| targets.iter().all(|t| t == first)),
         }
     }
+}
+
+/// CR 115.9a + CR 115.9c: whether a stack entry "has a single target" — counted
+/// over what it chose as targets when it was put on the stack (CR 115.10a: not
+/// what it holds now). A property list that also carries `TargetsOnly` is
+/// CR 115.9c's "targets only a single …" count; otherwise CR 115.9a's.
+pub(crate) fn stack_entry_has_single_target(
+    entry: &crate::types::game_state::StackEntry,
+    properties: &[FilterProp],
+) -> bool {
+    let count = if properties
+        .iter()
+        .any(|p| matches!(p, FilterProp::TargetsOnly { .. }))
+    {
+        SingleTargetCount::DifferentObjectsOrPlayers
+    } else {
+        SingleTargetCount::Instances
+    };
+    entry.ability().is_some_and(|ability| {
+        count.admits(&crate::game::ability_utils::declared_targets_in_chain(
+            ability,
+        ))
+    })
 }
 
 /// The `HasSingleTarget` requirement anywhere in `filter`'s tree, if any. It
