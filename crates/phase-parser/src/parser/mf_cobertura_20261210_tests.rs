@@ -929,3 +929,61 @@ fn bare_player_target_keeps_the_restriction_scope() {
         "{activated:#?}"
     );
 }
+
+/// CR 508.7 + CR 608.2c: "for each attacking creature, you may reselect which
+/// player or permanent that creature is attacking" (Windshaper Planetar) — the
+/// loop counts the attacking creatures and each iteration reselects its own
+/// member, bound as the parent target.
+#[test]
+fn per_member_reselection_reads_the_loop_member() {
+    use crate::types::ability::{QuantityExpr, QuantityRef};
+    let parsed = parse(
+        "Flash\nFlying\nWhen this creature enters during the declare attackers step, for each attacking creature, you may reselect which player or permanent that creature is attacking. (It can't attack its controller or their permanents.)",
+        "Windshaper Planetar",
+        &[
+            crate::types::keywords::Keyword::Flash,
+            crate::types::keywords::Keyword::Flying,
+        ],
+        &["Creature"],
+        &["Angel"],
+    );
+    let execute = parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger body");
+    assert!(
+        matches!(
+            &*execute.effect,
+            Effect::ReselectAttackTarget {
+                target: TargetFilter::ParentTarget
+            }
+        ),
+        "{execute:#?}"
+    );
+    assert!(execute.optional, "{execute:#?}");
+    assert!(
+        matches!(
+            execute.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { .. }
+            })
+        ),
+        "{execute:#?}"
+    );
+}
+
+/// Control: "for each of them" over two announced targets cannot hand one
+/// reselection several creatures, so Tuvok's clause stays a gap.
+#[test]
+fn per_target_reselection_stays_a_gap() {
+    let parsed = parse(
+        "Flash\nWhen Tuvok enters during the declare attackers step, choose up to two target attacking creatures. For each of them, you may reselect which player or permanent that creature is attacking. (A creature can't attack its controller.)",
+        "Tuvok, Chief Tactical Officer",
+        &[crate::types::keywords::Keyword::Flash],
+        &["Creature"],
+        &["Vulcan"],
+    );
+    let rendered = format!("{:?}", parsed.triggers);
+    assert!(!rendered.contains("ReselectAttackTarget"), "{rendered}");
+    assert!(rendered.contains("Unimplemented"), "{rendered}");
+}

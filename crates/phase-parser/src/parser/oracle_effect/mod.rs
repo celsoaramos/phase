@@ -16954,6 +16954,18 @@ fn parse_effect_clause_inner_with_damage_context(
         .parse(input)
     }) {
         let mut clause = parse_effect_clause_with_damage_context(rest, ctx, damage_context);
+        // CR 508.7: a reselection names one attacking creature
+        // (`effects::reselect_attack_target`), so this distributor cannot hand
+        // it several targets; the clause stays a gap (Tuvok). The per-member
+        // loop "for each attacking creature, … that creature" binds one member
+        // per iteration and does not pass through here (Windshaper Planetar).
+        if matches!(clause.effect, Effect::ReselectAttackTarget { .. }) {
+            let gap = nom_on_lower(rest, &rest.to_lowercase(), |input| {
+                value((), opt(tag("you may "))).parse(input)
+            })
+            .map_or(rest, |((), clause_text)| clause_text);
+            return parsed_clause(Effect::unimplemented("for_each_target_reselection", gap));
+        }
         bind_trigger_batch_copy_distributor(&mut clause, ctx);
         return clause;
     }

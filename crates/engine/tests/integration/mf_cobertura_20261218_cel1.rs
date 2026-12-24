@@ -21745,3 +21745,101 @@ fn hope_of_ghirapur_stops_the_damaged_player_casting_noncreature_spells() {
 fn hope_of_ghirapur_without_combat_damage_has_no_legal_target() {
     assert_eq!(hope_of_ghirapur(false), (false, true));
 }
+
+// ---------------------------------------------------------------------------
+// cel44 — reselecionar o alvo de ataque de cada criatura atacante
+// ---------------------------------------------------------------------------
+
+const WINDSHAPER_PLANETAR: &str = "Flash\nFlying\nWhen this creature enters during the declare attackers step, for each attacking creature, you may reselect which player or permanent that creature is attacking. (It can't attack its controller or their permanents.)";
+
+/// Duas criaturas de P0 atacam P1 numa mesa de três; P0 conjura Windshaper
+/// Planetar no passo de declarar atacantes. `accept` responde ao "you may" de
+/// cada atacante; quem aceita manda a primeira criatura para P2 e mantém a
+/// segunda em P1. Devolve (alvo da primeira, alvo da segunda, criaturas que
+/// receberam a pergunta de destino).
+fn windshaper_planetar(
+    accept: bool,
+) -> (
+    engine::game::combat::AttackTarget,
+    engine::game::combat::AttackTarget,
+    Vec<ObjectId>,
+) {
+    use engine::game::combat::AttackTarget;
+    const P2: PlayerId = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let first = scenario.add_creature(P0, "Primeira", 2, 2).id();
+    let second = scenario.add_creature(P0, "Segunda", 2, 2).id();
+    let planetar = scenario
+        .add_creature_to_hand_from_oracle(P0, "Windshaper Planetar", 2, 2, WINDSHAPER_PLANETAR)
+        .from_oracle_text_with_keywords(&["Flash", "Flying"], WINDSHAPER_PLANETAR)
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (first, AttackTarget::Player(P1)),
+            (second, AttackTarget::Player(P1)),
+        ])
+        .expect("declara os ataques");
+    assert_eq!(runner.state().phase, Phase::DeclareAttackers);
+    runner.cast(planetar).commit();
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. }
+                if st.stack.is_empty() && st.objects[&planetar].zone == Zone::Battlefield =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::EntryAttackTargetChoice { object_id, .. } => {
+                asked.push(*object_id);
+                let target = if *object_id == first {
+                    AttackTarget::Player(P2)
+                } else {
+                    AttackTarget::Player(P1)
+                };
+                GameAction::ChooseEntryAttackTarget { target }
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        };
+        runner.act(action).expect("ação legal");
+    }
+    assert_eq!(runner.state().phase, Phase::DeclareAttackers);
+    let combat = runner.state().combat.as_ref().expect("combate");
+    let target_of = |id: ObjectId| {
+        combat
+            .attackers
+            .iter()
+            .find(|info| info.object_id == id)
+            .map(|info| info.attack_target)
+            .expect("segue atacando")
+    };
+    (target_of(first), target_of(second), asked)
+}
+
+/// CR 508.7 + CR 608.2c: cada criatura atacante recebe a sua pergunta, e a
+/// reescolha vale só para a criatura daquela volta.
+#[test]
+fn windshaper_planetar_reselects_each_attacking_creature_separately() {
+    use engine::game::combat::AttackTarget;
+    let (first, second, mut asked) = windshaper_planetar(true);
+    assert_eq!(first, AttackTarget::Player(PlayerId(2)));
+    assert_eq!(second, AttackTarget::Player(P1));
+    asked.sort();
+    asked.dedup();
+    assert_eq!(asked.len(), 2, "uma pergunta por atacante: {asked:?}");
+}
+
+/// Controle: recusando o "you may", nenhum ataque muda.
+#[test]
+fn windshaper_planetar_declined_keeps_every_attack() {
+    use engine::game::combat::AttackTarget;
+    let (first, second, asked) = windshaper_planetar(false);
+    assert_eq!(first, AttackTarget::Player(P1));
+    assert_eq!(second, AttackTarget::Player(P1));
+    assert!(asked.is_empty(), "{asked:?}");
+}

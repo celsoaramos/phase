@@ -17754,8 +17754,18 @@ fn parse_reselect_attack_target(lower: &str, ctx: &mut ParseContext) -> Option<T
     )
         .parse(rest)
         .ok()?;
-    // Only an announced target is claimed; "that creature" (Windshaper Planetar,
-    // Tuvok) and "~" (Capricopian) stay red.
+    // CR 608.2c: "that creature" names the member of the enclosing "for each
+    // attacking creature" / "for each of them" loop (Windshaper Planetar,
+    // Tuvok), which the loop driver binds as the parent target each iteration.
+    // "~" (Capricopian) stays red: its reselection is activated by the attacked
+    // player, which the engine does not model.
+    if all_consuming(tag::<_, _, OracleError<'_>>("that creature"))
+        .parse(subject)
+        .is_ok()
+    {
+        return Some(TargetFilter::ParentTarget);
+    }
+    // Otherwise only an announced target is claimed.
     peek(tag::<_, _, OracleError<'_>>("target "))
         .parse(subject)
         .ok()?;
