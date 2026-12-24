@@ -49606,6 +49606,7 @@ impl GameState {
                 | GameEvent::CombatTaxPaid { .. }
                 | GameEvent::CombatTaxDeclined { .. }
                 | GameEvent::OptionalEffectDeclined { .. }
+                | GameEvent::CumulativeUpkeepUnpaid { .. }
                 | GameEvent::BecomesTarget { .. }
                 | GameEvent::VehicleCrewed { .. }
                 | GameEvent::Stationed { .. }
@@ -49997,6 +49998,7 @@ impl GameState {
                 | GameEvent::CombatTaxPaid { .. }
                 | GameEvent::CombatTaxDeclined { .. }
                 | GameEvent::OptionalEffectDeclined { .. }
+                | GameEvent::CumulativeUpkeepUnpaid { .. }
                 | GameEvent::BecomesTarget { .. }
                 | GameEvent::VehicleCrewed { .. }
                 | GameEvent::Stationed { .. }
@@ -50185,6 +50187,7 @@ impl GameState {
                 | GameEvent::CombatTaxPaid { .. }
                 | GameEvent::CombatTaxDeclined { .. }
                 | GameEvent::OptionalEffectDeclined { .. }
+                | GameEvent::CumulativeUpkeepUnpaid { .. }
                 | GameEvent::BecomesTarget { .. }
                 | GameEvent::VehicleCrewed { .. }
                 | GameEvent::Stationed { .. }

@@ -1,0 +1,124 @@
+//! Cobertura da faixa C (mec38).
+//!
+//! - Thought Lash: "When a player doesn't pay this enchantment's cumulative
+//!   upkeep, that player exiles all cards from their library." Recusar a
+//!   manutenção cumulativa (CR 702.24a) dispara o gatilho antes do sacrifício
+//!   que ela causa (CR 603.10 + CR 608.2c); pagar não dispara.
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::actions::GameAction;
+use engine::types::counter::CounterType;
+use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
+
+// Verbatim Oracle text (Scryfall).
+const THOUGHT_LASH: &str = "Cumulative upkeep\u{2014}Exile the top card of your library. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhen a player doesn't pay this enchantment's cumulative upkeep, that player exiles all cards from their library.\nExile the top card of your library: Prevent the next 1 damage that would be dealt to you this turn.";
+
+/// Thought Lash under P0 with one age counter already on it, both libraries
+/// seeded, paused at its cumulative upkeep prompt: the trigger added the
+/// second age counter, so the cost is "exile the top two cards".
+fn thought_lash_at_upkeep_prompt() -> (GameRunner, ObjectId) {
+    let mut sc = GameScenario::new_n_player(2, 37);
+    sc.at_phase(Phase::Untap);
+    sc.with_library_top(P0, &["Lash A", "Lash B", "Lash C", "Lash D", "Lash E"]);
+    sc.with_library_top(P1, &["Other A", "Other B", "Other C", "Other D", "Other E"]);
+    let lash = sc
+        .add_enchantment_from_oracle(P0, "Thought Lash", THOUGHT_LASH)
+        .id();
+    sc.with_counter(lash, CounterType::Age, 1);
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    runner.resolve_top();
+    assert_eq!(
+        runner.state().objects[&lash]
+            .counters
+            .get(&CounterType::Age)
+            .copied(),
+        Some(2),
+        "reach: the upkeep trigger adds the second age counter"
+    );
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::UnlessPayment { player, .. } if player == P0
+        ),
+        "reach: P0 is asked to pay the cumulative upkeep; got {:?}",
+        runner.state().waiting_for
+    );
+    (runner, lash)
+}
+
+fn library_len(state: &GameState, player: PlayerId) -> usize {
+    state
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .unwrap()
+        .library
+        .len()
+}
+
+#[test]
+fn thought_lash_unpaid_upkeep_exiles_that_players_library() {
+    let (mut runner, lash) = thought_lash_at_upkeep_prompt();
+    let library: Vec<ObjectId> = runner.state().players[0].library.iter().copied().collect();
+
+    runner
+        .act(GameAction::PayUnlessCost { pay: false })
+        .expect("declining the cumulative upkeep is legal");
+    runner.advance_until_stack_empty();
+
+    assert_eq!(
+        runner.state().objects[&lash].zone,
+        Zone::Graveyard,
+        "CR 702.24a: unpaid, Thought Lash is sacrificed"
+    );
+    assert_eq!(
+        library_len(runner.state(), P0),
+        0,
+        "P0 exiles their whole library"
+    );
+    assert!(
+        library
+            .iter()
+            .all(|id| runner.state().objects[id].zone == Zone::Exile),
+        "every card of P0's library is exiled"
+    );
+    assert_eq!(
+        library_len(runner.state(), P1),
+        5,
+        "the other library is untouched"
+    );
+}
+
+#[test]
+fn thought_lash_paid_upkeep_keeps_the_library() {
+    let (mut runner, lash) = thought_lash_at_upkeep_prompt();
+    let library: Vec<ObjectId> = runner.state().players[0].library.iter().copied().collect();
+
+    runner
+        .act(GameAction::PayUnlessCost { pay: true })
+        .expect("paying the cumulative upkeep is legal");
+    runner.advance_until_stack_empty();
+
+    assert_eq!(
+        runner.state().objects[&lash].zone,
+        Zone::Battlefield,
+        "paid, Thought Lash stays"
+    );
+    assert_eq!(
+        library_len(runner.state(), P0),
+        3,
+        "only the two cards paid for the two age counters left the library"
+    );
+    assert!(
+        library[..2]
+            .iter()
+            .all(|id| runner.state().objects[id].zone == Zone::Exile),
+        "the paid cost exiled the top two cards"
+    );
+    assert_eq!(library_len(runner.state(), P1), 5);
+}

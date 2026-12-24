@@ -1269,7 +1269,8 @@ export type AbilityTag = {
     | "PowerUp"
     | "Equip"
     | "Augment"
-    | "ClassLevel";
+    | "ClassLevel"
+    | "CumulativeUpkeep";
 };
 
 export type ZoneSpendPolarity = "From" | "NotFrom";

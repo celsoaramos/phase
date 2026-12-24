@@ -41785,6 +41785,12 @@ pub enum AbilityTag {
     /// bar ("[Cost]: Level N"). CR 716.2c: "to gain a Class level" means to
     /// activate such an ability.
     ClassLevel,
+    /// CR 702.24a: This ability originated from a Cumulative upkeep keyword
+    /// definition. Its resolution context carries the tag to the "sacrifice it
+    /// unless you pay" instruction, so declining that payment is reported as
+    /// the event "a player doesn't pay ~'s cumulative upkeep" (Thought Lash,
+    /// Heart of Bogardan).
+    CumulativeUpkeep,
 }
 
 impl AbilityTag {
@@ -41804,6 +41810,7 @@ impl AbilityTag {
             AbilityTag::Equip => "equip",
             AbilityTag::Augment => "augment",
             AbilityTag::ClassLevel => "class level",
+            AbilityTag::CumulativeUpkeep => "cumulative upkeep",
         }
     }
 
@@ -41821,6 +41828,7 @@ impl AbilityTag {
             "equip" => Some(AbilityTag::Equip),
             "augment" => Some(AbilityTag::Augment),
             "class level" => Some(AbilityTag::ClassLevel),
+            "cumulative upkeep" => Some(AbilityTag::CumulativeUpkeep),
             _ => None,
         }
     }
