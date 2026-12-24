@@ -57362,8 +57362,11 @@ fn rewrite_choose_tracked_set_exclusion(def: &mut AbilityDefinition) {
     // `try_parse_choose_objects_into_tracked_set` handles the un-stripped case).
     maybe_convert_choose_head_into_tracked_set(def);
     maybe_convert_choose_head_with_set_reader(def);
-    if !matches!(*def.effect, Effect::ChooseObjectsIntoTrackedSet { .. }) {
-        maybe_convert_choose_head_with_damage_exclusion(def);
+    // The damage-exclusion head is either still unread or already a one-object
+    // selection (the unclaimed battlefield-object reader); both are converted.
+    let head_is_selection = matches!(*def.effect, Effect::ChooseObjectsIntoTrackedSet { .. });
+    maybe_convert_choose_head_with_damage_exclusion(def);
+    if !head_is_selection {
         return;
     }
     let mut node = def.sub_ability.as_deref_mut();
@@ -57578,6 +57581,37 @@ fn parse_self_damage_excluding_chosen(text: &str) -> Option<(QuantityExpr, Typed
         .then_some((amount, target))
 }
 
+/// CR 608.2d + CR 115.10: the object filter of a singular "choose a/an
+/// <object>" the controller makes while the ability resolves — either still
+/// an unread clause, or already lowered by the unclaimed battlefield-object
+/// reader to a one-object `ChooseObjectsIntoTrackedSet`.
+fn singular_controller_object_choice(effect: &Effect) -> Option<TargetFilter> {
+    match effect {
+        Effect::ChooseObjectsIntoTrackedSet {
+            chooser: TargetFilter::Controller,
+            filter: filter @ TargetFilter::Typed(_),
+            min: 1,
+            max: Some(1),
+            cardinality: None,
+            eligibility: None,
+            constraint: None,
+        } => Some(filter.clone()),
+        _ => {
+            let description = effect.unimplemented_description()?;
+            let lower = description.to_ascii_lowercase();
+            let ((), selection) = nom_on_lower(description, &lower, |input| {
+                value((), (tag("choose "), alt((tag("a "), tag("an "))))).parse(input)
+            })?;
+            let mut selection_ctx = ParseContext::default();
+            let filter = parse_choose_object_selection_filter(selection, &mut selection_ctx)?;
+            selection_ctx
+                .target_selection_mode
+                .is_chosen()
+                .then_some(filter)
+        }
+    }
+}
+
 /// CR 608.2c + CR 608.2d: Resolve a singular object choice before damage to
 /// the remaining objects. An optional choice publishes even an empty set.
 fn maybe_convert_choose_head_with_damage_exclusion(def: &mut AbilityDefinition) {
@@ -57590,22 +57624,9 @@ fn maybe_convert_choose_head_with_damage_exclusion(def: &mut AbilityDefinition) 
     {
         return;
     }
-    let Some(description) = def.effect.unimplemented_description() else {
+    let Some(filter) = singular_controller_object_choice(&def.effect) else {
         return;
     };
-    let lower = description.to_ascii_lowercase();
-    let Some(((), selection)) = nom_on_lower(description, &lower, |input| {
-        value((), (tag("choose "), alt((tag("a "), tag("an "))))).parse(input)
-    }) else {
-        return;
-    };
-    let mut selection_ctx = ParseContext::default();
-    let Some(filter) = parse_choose_object_selection_filter(selection, &mut selection_ctx) else {
-        return;
-    };
-    if !selection_ctx.target_selection_mode.is_chosen() {
-        return;
-    }
 
     let Some(sub) = def.sub_ability.as_deref_mut() else {
         return;
