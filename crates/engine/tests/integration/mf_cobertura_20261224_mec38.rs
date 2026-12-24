@@ -4,15 +4,23 @@
 //!   upkeep, that player exiles all cards from their library." Recusar a
 //!   manutenção cumulativa (CR 702.24a) dispara o gatilho antes do sacrifício
 //!   que ela causa (CR 603.10 + CR 608.2c); pagar não dispara.
+//! - Cuombajj Witches: "deals 1 damage to any target and 1 damage to any
+//!   target of an opponent's choice" — o segundo alvo é anunciado por um
+//!   oponente (CR 601.2c + CR 115.1).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
+
+fn life(state: &GameState, player: PlayerId) -> i32 {
+    state.players.iter().find(|p| p.id == player).unwrap().life
+}
 
 // Verbatim Oracle text (Scryfall).
 const THOUGHT_LASH: &str = "Cumulative upkeep\u{2014}Exile the top card of your library. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhen a player doesn't pay this enchantment's cumulative upkeep, that player exiles all cards from their library.\nExile the top card of your library: Prevent the next 1 damage that would be dealt to you this turn.";
@@ -121,4 +129,72 @@ fn thought_lash_paid_upkeep_keeps_the_library() {
         "the paid cost exiled the top two cards"
     );
     assert_eq!(library_len(runner.state(), P1), 5);
+}
+
+const CUOMBAJJ_WITCHES: &str = "{T}: This creature deals 1 damage to any target and 1 damage to any target of an opponent's choice.";
+
+fn announcer(state: &GameState) -> PlayerId {
+    match &state.waiting_for {
+        WaitingFor::TargetSelection { player, .. }
+        | WaitingFor::TriggerTargetSelection { player, .. } => *player,
+        other => panic!("expected a target prompt, got {other:?}"),
+    }
+}
+
+fn choose(runner: &mut GameRunner, target: TargetRef) {
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(target),
+        })
+        .expect("legal target");
+}
+
+fn damage_on(state: &GameState, id: ObjectId) -> u32 {
+    state.objects[&id].damage_marked
+}
+
+/// CR 601.2c + CR 115.1: Cuombajj Witches' controller announces the first
+/// "any target", an opponent announces the second; both are targets of the
+/// controller's ability.
+#[test]
+fn cuombajj_witches_second_target_is_announced_by_an_opponent() {
+    let mut sc = GameScenario::new_n_player(2, 37);
+    sc.at_phase(Phase::PreCombatMain);
+    let witches = sc
+        .add_creature_from_oracle(P0, "Cuombajj Witches", 1, 3, CUOMBAJJ_WITCHES)
+        .id();
+    let own_bear = sc.add_creature(P0, "Own Bear", 2, 2).id();
+    let mut runner = sc.build();
+
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: witches,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the Witches can tap");
+    assert_eq!(
+        announcer(runner.state()),
+        P0,
+        "the controller announces the first target"
+    );
+    choose(&mut runner, TargetRef::Player(P1));
+    assert_eq!(
+        announcer(runner.state()),
+        P1,
+        "the opponent announces the target of their choice"
+    );
+    choose(&mut runner, TargetRef::Object(own_bear));
+    runner.advance_until_stack_empty();
+
+    assert_eq!(
+        life(runner.state(), P1),
+        19,
+        "the controller's target took 1"
+    );
+    assert_eq!(
+        damage_on(runner.state(), own_bear),
+        1,
+        "the opponent aimed the second damage at the controller's creature"
+    );
 }

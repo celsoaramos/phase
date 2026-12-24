@@ -1,6 +1,6 @@
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till, take_till1, take_until, take_while1};
-use nom::character::complete::{multispace0, one_of, satisfy, space0, space1};
+use nom::character::complete::{multispace0, multispace1, one_of, satisfy, space0, space1};
 use nom::combinator::{
     all_consuming, cut, eof, map, map_opt, not, opt, peek, success, value, verify,
 };
@@ -1636,6 +1636,7 @@ fn parse_target_with_referent<'a>(
     }
 
     if let Some((filter, rest)) = parse_any_target(text, &lower) {
+        let rest = consume_opponent_choice_announcer(rest, ctx);
         return (filter, rest, syntax);
     }
 
@@ -6012,9 +6013,7 @@ fn parse_type_phrase_folding_unbound<'a>(
     // (see `ChooseAnnouncingOpponent`).
     let remaining_opp_choice = lower[pos..].trim_start();
     let opp_choice_offset = lower[pos..].len() - remaining_opp_choice.len();
-    if let Ok((rest, _)) =
-        tag::<_, _, OracleError<'_>>("of an opponent's choice").parse(remaining_opp_choice)
-    {
+    if let Ok((rest, ())) = parse_opponent_choice_qualifier(remaining_opp_choice) {
         pos += opp_choice_offset + (remaining_opp_choice.len() - rest.len());
         ctx.target_chooser = Some(TargetFilter::Opponent);
     }
@@ -14088,6 +14087,31 @@ pub(crate) fn parse_amassed_army_phrase(input: &str) -> OracleResult<'_, &str> {
     .parse(input)
 }
 
+/// CR 601.2c + CR 102.3: "of an opponent's choice" names an opponent of the
+/// controller as the player who announces this target slot. The single
+/// recognizer of the qualifier for every target grammar that admits it.
+fn parse_opponent_choice_qualifier(input: &str) -> OracleResult<'_, ()> {
+    value((), tag("of an opponent's choice")).parse(input)
+}
+
+/// CR 601.2c + CR 115.4: "any target of an opponent's choice" (Cuombajj
+/// Witches, Karplusan Minotaur) — the slot is still a target of the
+/// controller's ability, announced by an opponent. Consumes the qualifier and
+/// records the announcer in `ctx.target_chooser`, exactly as the typed target
+/// grammar does for "target creature of an opponent's choice".
+fn consume_opponent_choice_announcer<'a>(rest: &'a str, ctx: &mut ParseContext) -> &'a str {
+    let lower = rest.to_lowercase();
+    match nom_on_lower(rest, &lower, |input| {
+        preceded(multispace1, parse_opponent_choice_qualifier).parse(input)
+    }) {
+        Some(((), after)) => {
+            ctx.target_chooser = Some(TargetFilter::Opponent);
+            after
+        }
+        None => rest,
+    }
+}
+
 #[inline(never)]
 fn parse_any_target<'a>(text: &'a str, lower: &str) -> Option<(TargetFilter, &'a str)> {
     // "any target" — matches any legal target, optionally narrowed by a trailing
@@ -15810,6 +15834,24 @@ mod tests {
             parse_target("any target. Draw"),
             (TargetFilter::Any, ". Draw")
         );
+    }
+
+    /// CR 601.2c + CR 115.4: "any target of an opponent's choice" consumes the
+    /// announcer qualifier and records an opponent as the slot's chooser; the
+    /// bare "any target" leaves the chooser unset.
+    #[test]
+    fn any_target_of_an_opponents_choice_records_the_announcer() {
+        let mut ctx = ParseContext::default();
+        let (filter, rest) = parse_target_with_ctx("any target of an opponent's choice.", &mut ctx);
+        assert_eq!(filter, TargetFilter::Any);
+        assert_eq!(rest, ".");
+        assert_eq!(ctx.target_chooser, Some(TargetFilter::Opponent));
+
+        let mut bare = ParseContext::default();
+        let (filter, rest) = parse_target_with_ctx("any target and 1 damage", &mut bare);
+        assert_eq!(filter, TargetFilter::Any);
+        assert_eq!(rest, " and 1 damage");
+        assert_eq!(bare.target_chooser, None);
     }
 
     #[test]
