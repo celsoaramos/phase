@@ -249,3 +249,103 @@ fn neyam_shai_murad_declining_moves_nothing() {
     assert_eq!(t.runner.state().objects[&my_bear].zone, Zone::Graveyard);
     assert_eq!(t.runner.state().objects[&my_ogre].zone, Zone::Graveyard);
 }
+
+// ---------------------------------------------------------------------------
+// "where X is the [total] number of creatures those players control" after
+// "Choose any number of target players" counts the creatures of every declared
+// player target (CR 608.2c + CR 115.1): Officious Interrogation
+// ---------------------------------------------------------------------------
+
+const OFFICIOUS_INTERROGATION: &str = "This spell costs {W}{U} more to cast for each target beyond the first.\nChoose any number of target players. Investigate X times, where X is the total number of creatures those players control.";
+
+/// P0 controls one creature and P1 two; P0 casts `text` (printed cost waived,
+/// extra-target costs funded) choosing `targets`. Returns the number of tokens
+/// with `subtype` P0 then controls.
+fn cast_choosing_players(name: &str, text: &str, targets: &[PlayerId], subtype: &str) -> usize {
+    use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["P0 Top A", "P0 Top B"]);
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B"]);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, name, true, text)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    scenario.add_creature(P0, "My Bear", 2, 2);
+    scenario.add_creature(P1, "Their Bear", 2, 2);
+    scenario.add_creature(P1, "Their Ogre", 3, 3);
+    let mana = |kind| ManaUnit::new(kind, ObjectId(0), false, vec![]);
+    scenario.with_mana_pool(
+        P0,
+        vec![
+            mana(ManaType::White),
+            mana(ManaType::Blue),
+            mana(ManaType::White),
+            mana(ManaType::Colorless),
+        ],
+    );
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("the spell is cast");
+    let mut chosen = Vec::new();
+    for _ in 0..80 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => {
+                let next = targets.iter().find(|player| !chosen.contains(*player));
+                chosen.extend(next);
+                GameAction::ChooseTarget {
+                    target: next.map(|player| TargetRef::Player(*player)),
+                }
+            }
+            _ => engine::ai_support::legal_actions(state)
+                .into_iter()
+                .next()
+                .expect("an action"),
+        };
+        runner.act(action).expect("the action is legal");
+    }
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &state.objects[*id];
+            obj.controller == P0 && obj.card_types.subtypes.iter().any(|s| s == subtype)
+        })
+        .count()
+}
+
+#[test]
+fn officious_interrogation_counts_the_creatures_of_every_target_player() {
+    let both = cast_choosing_players(
+        "Officious Interrogation",
+        OFFICIOUS_INTERROGATION,
+        &[P0, P1],
+        "Clue",
+    );
+    assert_eq!(both, 3, "one Clue per creature both players control");
+}
+
+#[test]
+fn officious_interrogation_ignores_creatures_of_players_not_targeted() {
+    let one = cast_choosing_players(
+        "Officious Interrogation",
+        OFFICIOUS_INTERROGATION,
+        &[P1],
+        "Clue",
+    );
+    assert_eq!(one, 2, "only the targeted player's creatures count");
+}

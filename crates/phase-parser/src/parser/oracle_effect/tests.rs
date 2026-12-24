@@ -125687,3 +125687,27 @@ fn triggering_player_chooses_a_card_in_your_graveyard() {
         crate::types::ability::ZoneChoiceChooser::TriggeringPlayer
     );
 }
+
+/// CR 608.2c + CR 115.1: "where X is the [total] number of creatures those
+/// players control" after "Choose any number of target players" counts the
+/// creatures controlled by any of the declared player targets.
+#[test]
+fn those_players_control_counts_the_declared_player_targets() {
+    for (name, text) in [
+        (
+            "Test Interrogation",
+            "Choose any number of target players. Investigate X times, where X is the total number of creatures those players control.",
+        ),
+        (
+            "Test Coppercoats",
+            "Choose any number of target opponents. Create X 1/1 white Human Soldier creature tokens, where X is the number of creatures those opponents control.",
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, name, &[], &["Sorcery".into()], &[]);
+        let json = serde_json::to_string(&parsed.abilities).unwrap();
+        assert!(
+            json.contains("DeclaredPlayers") && !json.contains("Unimplemented"),
+            "{name}: {json}"
+        );
+    }
+}

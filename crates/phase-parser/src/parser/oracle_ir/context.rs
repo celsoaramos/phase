@@ -126,6 +126,10 @@ pub(crate) struct PlayerAntecedents {
     pub third_person: Option<ControllerRef>,
     /// Event referent specific to the “that opponent” spelling.
     pub relative_opponent: Option<RelativeOpponent>,
+    /// CR 608.2c + CR 115.1: the group of players the chain declared as several
+    /// targets ("Choose any number of target players"), the antecedent of the
+    /// plural "those players" / "those opponents".
+    pub declared_players: Option<ChosenGroupId>,
     /// The referent of "its controller" / "their controller".
     pub object_controller: Option<ControllerRef>,
     /// CR 608.2k + CR 608.2c: the object a possessive-pronoun characteristic
@@ -1351,6 +1355,11 @@ pub struct ParseContext {
     pub prior_player_declaration: bool,
     /// The sentence's where-X definition, when it reads an anaphoric player population.
     pub where_x_player_population: Option<String>,
+    /// CR 608.2c + CR 115.1: the player group the chain's nearest earlier clause
+    /// declared as several player targets ("Choose any number of target players"),
+    /// which "those players" names. Seeded per chunk from the chain; `None` on
+    /// every standalone parse.
+    pub chain_plural_player_group: Option<ChosenGroupId>,
     /// CR 608.2c + CR 115.1a: the controller scope "that player controls" and "they
     /// control" take after a player the chain already declared. Seeded per chunk from
     /// the chain; `None` on every standalone parse, which keeps `relative_player_scope`
@@ -1618,6 +1627,7 @@ impl ParseContext {
                 .clone()
                 .filter(|_| self.prior_player_declaration),
             third_person: self.relative_player_scope.clone(),
+            declared_players: self.chain_plural_player_group,
             relative_opponent: self.relative_opponent_scope,
             // CR 508.1 + CR 608.2c: "its controller" is the controller of the
             // anaphoric object ("it"). In a trigger subject context the anaphor
@@ -1682,6 +1692,7 @@ impl ParseContext {
             relative_opponent_scope: self.relative_opponent_scope,
             declared_player_scope: self.declared_player_scope.clone(),
             prior_player_declaration: self.prior_player_declaration,
+            chain_plural_player_group: self.chain_plural_player_group,
             trigger_condition_scope: self.trigger_condition_scope,
             departure_subject_noun: self.departure_subject_noun(),
             demonstrative_object_ref: self.event_mana_value_pin().map(|pin| Box::new(pin.clone())),

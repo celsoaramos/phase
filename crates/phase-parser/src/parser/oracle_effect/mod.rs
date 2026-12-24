@@ -38048,6 +38048,31 @@ fn chain_prior_controller_target(clauses: &[ClauseIr]) -> Option<ControllerRef> 
 /// Continuation clauses carry the antecedent forward. The nearest independent
 /// clause must unconditionally declare a player-only target group whose
 /// targeting specification allows multiple players.
+/// CR 608.2c + CR 115.1: the group of the nearest earlier clause that declared
+/// several player targets ("Choose any number of target players"), the
+/// antecedent the plural "those players" / "those opponents" names. The clause
+/// carries its declared multiplicity on the clause itself; a clause that can
+/// declare only one player, or that is conditional, names no plural group.
+fn chain_declared_plural_player_group(clauses: &[ClauseIr]) -> Option<ChosenGroupId> {
+    let clause = clauses
+        .iter()
+        .rev()
+        .find(|clause| !matches!(clause.disposition, ClauseDisposition::Continue { .. }))?;
+    let Effect::TargetOnly { target } = &clause.parsed.effect else {
+        return None;
+    };
+    let spec = clause
+        .multi_target
+        .as_ref()
+        .or(clause.parsed.multi_target.as_ref())?;
+    (clause.condition.is_none()
+        && filter_names_only_players(target)
+        && !target.is_context_ref()
+        && !spec_admits_one_player_only(spec))
+    .then(|| clause.declared_group())
+    .flatten()
+}
+
 fn chain_plural_player_group(clauses: &[ClauseIr]) -> Option<ChosenGroupId> {
     let clause = clauses
         .iter()
@@ -65044,6 +65069,7 @@ fn parse_effect_chain_ir_body(
             declared_player_scope,
             clause_declared_group: None,
             where_x_player_population: None,
+            chain_plural_player_group: chain_declared_plural_player_group(builder.clauses()),
             // CR 608.2c + CR 301.5 + CR 303.4: bind a bare "it" in this chunk's
             // Attach to the SOURCE when an earlier clause animated the source
             // into an Aura/Equipment (the Licid class). Nothing else in the

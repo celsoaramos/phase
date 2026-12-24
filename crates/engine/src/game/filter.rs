@@ -13360,6 +13360,14 @@ fn matches_filter_prop(
                             .with_recipient(recipient),
                     )
             }
+            // CR 608.2c + CR 115.1: "those players control" — the declared player
+            // targets of the resolving ability, read through the shared
+            // declared-group authority (illegal and departed players excluded).
+            // Outside a resolving ability no player is declared.
+            (PlayerFilter::DeclaredPlayers { group }, _) => source.ability.is_some_and(|ability| {
+                crate::game::targeting::live_declared_group_players(state, ability, *group)
+                    .contains(&obj.controller)
+            }),
             _ => crate::game::effects::matches_player_scope(
                 state,
                 obj.controller,

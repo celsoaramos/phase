@@ -3690,6 +3690,7 @@ pub(crate) fn bind_where_x_player_population(
 ) -> Option<BoundPopulation<QuantityRef>> {
     let input = input.trim().trim_end_matches('.');
     alt((
+        |input| parse_declared_players_population(input, antecedents),
         |input| parse_object_property_aggregate(input, Some(antecedents)),
         preceded(
             tag("the number of "),
@@ -3707,6 +3708,38 @@ pub(crate) fn bind_where_x_player_population(
     .parse(input)
     .ok()
     .map(|(_, bound)| bound)
+}
+
+/// CR 608.2c + CR 115.1: "the [total] number of creatures those players control"
+/// after "Choose any number of target players" (Officious Interrogation; "those
+/// opponents", Call the Coppercoats) — every object of the class controlled by
+/// any of the declared player targets, counted once each. With no plural player
+/// declaration in the chain the population is recognized but unbound.
+fn parse_declared_players_population<'a>(
+    input: &'a str,
+    antecedents: &PlayerAntecedents,
+) -> OracleResult<'a, BoundPopulation<QuantityRef>> {
+    let (input, _) = (tag("the "), opt(tag("total ")), tag("number of ")).parse(input)?;
+    let (mut filter, rest) = parse_type_phrase_folding(input);
+    let (rest, _) = all_consuming((
+        tag("those "),
+        alt((tag("players"), tag("opponents"))),
+        tag(" control"),
+    ))
+    .parse(rest.trim_start())?;
+    if !quantity_filter_has_meaningful_content(&filter) {
+        return Err(oracle_err(input));
+    }
+    let Some(group) = antecedents.declared_players else {
+        return Ok((rest, Err(InvalidWhereXPlayerPopulation)));
+    };
+    attach_property_to_quantity_filter(
+        &mut filter,
+        FilterProp::ControllerMatches {
+            player: Box::new(PlayerFilter::DeclaredPlayers { group }),
+        },
+    );
+    Ok((rest, Ok(QuantityRef::ObjectCount { filter })))
 }
 
 /// A recognized where-X population whose player antecedent could not be bound.
@@ -14473,6 +14506,40 @@ mod tests {
             "planeswalker types among planeswalkers you control"
         )
         .is_err());
+    }
+
+    /// CR 608.2c + CR 115.1: "the [total] number of creatures those players
+    /// control" binds to the chain's declared plural player group; with no
+    /// such group the population is recognized but unbound.
+    #[test]
+    fn those_players_control_binds_the_declared_player_group() {
+        let group = crate::types::ability::ChosenGroupId::declared_player(0);
+        let bound = PlayerAntecedents {
+            declared_players: Some(group),
+            ..Default::default()
+        };
+        let expected = QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                FilterProp::ControllerMatches {
+                    player: Box::new(PlayerFilter::DeclaredPlayers { group }),
+                },
+            ])),
+        };
+        for text in [
+            "the total number of creatures those players control",
+            "the number of creatures those opponents control",
+        ] {
+            assert_eq!(
+                bind_where_x_player_population(text, &bound),
+                Some(Ok(expected.clone())),
+                "{text}"
+            );
+            assert_eq!(
+                bind_where_x_player_population(text, &PlayerAntecedents::default()),
+                Some(Err(InvalidWhereXPlayerPopulation)),
+                "{text}"
+            );
+        }
     }
 
     /// CR 115.1 + CR 119.1: "the difference between those players' life
