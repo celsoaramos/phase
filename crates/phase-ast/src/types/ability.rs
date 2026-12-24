@@ -27278,6 +27278,14 @@ pub enum Effect {
         /// Mirrors `Effect::ChangeZone.enter_with_counters`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         enter_with_counters: Vec<(CounterType, QuantityExpr)>,
+        /// CR 614.1c + CR 614.12: entry counters a kept card gets only when it
+        /// matches the filter, read as it would exist on the battlefield ("If
+        /// that card has mana value 3 or less, it enters with three additional
+        /// +1/+1 counters on it" — Turntimber Symbiosis). Each entry is
+        /// `(filter, counter_type, count)`. Mirrors
+        /// `Effect::ChangeZone.conditional_enter_with_counters`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conditional_enter_with_counters: Vec<(TargetFilter, CounterType, QuantityExpr)>,
         /// CR 701.20e + CR 608.2c: an optional second keep from the same
         /// looked-at set. See [`DigSecondKeep`]. `None` = the single-keep
         /// form every existing card uses.

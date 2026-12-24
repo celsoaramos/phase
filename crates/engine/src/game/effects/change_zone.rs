@@ -3299,6 +3299,42 @@ pub(crate) fn enter_with_counters_for_object(
     enter_with_counters_for_entry(state, ability, obj_id, entry, base, conditional)
 }
 
+/// CR 614.1c + CR 614.12: the counters one kept Dig card enters the
+/// battlefield with: the keep's unconditional counters plus each conditional
+/// entry whose filter matches the card as it would exist on the battlefield
+/// ("If that card has mana value 3 or less, it enters with three additional
+/// +1/+1 counters on it" — Turntimber Symbiosis).
+pub(crate) fn dig_keep_entry_counters(
+    state: &GameState,
+    source_id: ObjectId,
+    controller: PlayerId,
+    obj_id: ObjectId,
+    base: &[(CounterType, u32)],
+    conditional: &[(TargetFilter, CounterType, u32)],
+) -> Vec<(CounterType, u32)> {
+    let mut counters = base.to_vec();
+    if conditional.is_empty() {
+        return counters;
+    }
+    let ctx =
+        crate::game::filter::FilterContext::from_source_with_controller(source_id, controller);
+    let projection = entry_gate_projection(
+        state,
+        obj_id,
+        EntryGateContext {
+            destination: Zone::Battlefield,
+            controller_override: None,
+            enter_transformed: false,
+        },
+    );
+    for (filter, counter_type, n) in conditional {
+        if entry_gate_matches(state, obj_id, projection.as_ref(), filter, &ctx) {
+            counters.push((counter_type.clone(), *n));
+        }
+    }
+    counters
+}
+
 /// CR 122.1 + CR 608.2c: resolve an instruction's unconditional entry-counter
 /// counts once, at resolver entry, except a count that reads the moved object
 /// itself ("exile a card from your hand with a number of time counters on it

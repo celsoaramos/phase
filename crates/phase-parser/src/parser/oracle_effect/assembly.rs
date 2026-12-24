@@ -2495,6 +2495,7 @@ fn bind_those_cards_bottom_to_prior_look(
         enter_with_counters: vec![],
         second_keep: None,
         constraint: None,
+        conditional_enter_with_counters: Vec::new(),
     };
     if current.description.is_none() {
         current.description =

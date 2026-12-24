@@ -2913,6 +2913,7 @@ fn raise_second_dig_keep_choice(
         second_keep: None,
         prior_kept: pending.prior_kept,
         constraint: None,
+        conditional_enter_with_counters: Vec::new(),
     };
     crate::game::zone_pipeline::BatchMoveResult::Done
 }
@@ -6622,6 +6623,7 @@ pub(super) fn handle_resolution_choice(
                 enter_tapped,
                 enters_attacking,
                 enter_with_counters,
+                conditional_enter_with_counters,
                 second_keep,
                 prior_kept,
                 source_id: dig_source_id,
@@ -6878,8 +6880,17 @@ pub(super) fn handle_resolution_choice(
                             // CR 122.6 + CR 614.1c: entry counters ride the
                             // battlefield entry only — a keep routed elsewhere
                             // never carries them (the parser only reads the
-                            // tail on battlefield keeps).
-                            request.mods.enter_with_counters = enter_with_counters.clone();
+                            // tail on battlefield keeps). A conditional entry
+                            // (CR 614.12) is read per kept card as it enters.
+                            request.mods.enter_with_counters =
+                                effects::change_zone::dig_keep_entry_counters(
+                                    state,
+                                    dig_source_id.unwrap_or(obj_id),
+                                    player,
+                                    obj_id,
+                                    &enter_with_counters,
+                                    &conditional_enter_with_counters,
+                                );
                         }
                         request
                     })
@@ -13790,6 +13801,7 @@ pub(crate) fn run_batch_completion(
             enter_tapped,
             enters_attacking,
             enter_with_counters,
+            conditional_enter_with_counters,
         } => {
             crate::game::effects::dig::move_mass_put_all_selected(
                 state,
@@ -13800,6 +13812,7 @@ pub(crate) fn run_batch_completion(
                 enter_tapped,
                 enters_attacking,
                 enter_with_counters,
+                &conditional_enter_with_counters,
                 events,
             );
             crate::game::zone_pipeline::BatchMoveResult::Done
@@ -18062,6 +18075,7 @@ mod tests {
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             GameAction::SelectCards { cards: vec![white] },
             &mut events,
@@ -18152,6 +18166,7 @@ mod tests {
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             GameAction::SelectCards { cards: vec![keep] },
             &mut events,
@@ -18199,6 +18214,7 @@ mod tests {
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             GameAction::SelectCards { cards: vec![keep] },
             &mut events,
@@ -18975,6 +18991,7 @@ mod tests {
                     second_keep: None,
                     prior_kept: vec![],
                     constraint: None,
+                    conditional_enter_with_counters: Vec::new(),
                 },
                 GameAction::SelectCards {
                     cards: if keep_first { vec![first] } else { Vec::new() },

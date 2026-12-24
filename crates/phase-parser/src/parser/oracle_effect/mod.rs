@@ -7631,6 +7631,15 @@ fn entry_counter_rider_clause(
         Some((condition, prior)) if lower::entry_rider_folds_into(prior, condition) => {
             try_parse_enters_this_way_counter_rider_clause(&rider_lower(), Some(condition))
         }
+        // CR 614.1c + CR 614.12: a rider gated on the kept card after a Dig onto
+        // the battlefield ("If that card has mana value 3 or less, it enters
+        // with three additional +1/+1 counters on it"); lowering folds it into
+        // the Dig (`lower::dig_entry_rider_gate`).
+        Some((condition, prior))
+            if lower::kept_card_entry_rider_gate(prior, condition).is_some() =>
+        {
+            try_parse_enters_this_way_additional_counter(&rider_lower()).map(parsed_clause)
+        }
         Some((condition, prior)) => {
             try_parse_state_gated_entry_counter_rider(&rider_lower(), condition, prior)
         }
@@ -37632,9 +37641,30 @@ fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: 
         if search_closed_by_shuffle(clauses, index).is_some() {
             continue;
         }
+        // CR 508.4 + CR 614.1c: an entry-modifier sentence ("It enters tapped
+        // and attacking", "It enters with N additional counters") only patches
+        // how the moved object enters; it names no new object, so the walk
+        // steps to the move, whose object stays the referent.
+        if clause_patches_entry_of_prior(prev) {
+            continue;
+        }
         return false;
     }
     false
+}
+
+/// CR 508.4 + CR 614.1c: a clause absorbed as an entry modifier of the
+/// preceding move — it changes how that object enters, never which object.
+fn clause_patches_entry_of_prior(clause: &ClauseIr) -> bool {
+    matches!(
+        &clause.disposition,
+        ClauseDisposition::Continue {
+            continuation: Some(
+                ContinuationAst::EntersTappedAttacking { .. }
+                    | ContinuationAst::TokenEntersWithCounters { .. }
+            ),
+        }
+    )
 }
 
 /// CR 608.2c + CR 701.23a + CR 701.24a: the index of the library search that

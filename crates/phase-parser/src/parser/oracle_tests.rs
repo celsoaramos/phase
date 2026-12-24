@@ -33426,10 +33426,10 @@ fn enters_with_n_additional_counters_parses_canonical_type() {
 
     // CR 608.2c + CR 614.12: riders whose subject a preceding mover supplies are
     // not replacements on the card. Turntimber Symbiosis gates its rider on the
-    // card's mana value after a `Dig` — not an "enters this way" gate the mover's
-    // entry counters can carry — so the rider is an explicit gap, never a
-    // `PutCounter` replacement on the sorcery itself. (Necromantic Summons' spell
-    // mastery rider folds into its mover; see the assertion after this loop.)
+    // kept card's mana value after a `Dig`; the rider folds into the Dig's
+    // per-card conditional entry counters (read as the kept card enters), never
+    // a `PutCounter` replacement on the sorcery itself, and the trailing "put
+    // the rest" still patches the Dig.
     let battlefield_mover = |effect: &Effect| {
         matches!(
             effect,
@@ -33439,57 +33439,49 @@ fn enters_with_n_additional_counters_parses_canonical_type() {
             }
         )
     };
-    let dig = |effect: &Effect| matches!(effect, Effect::Dig { .. });
-    struct PrimaryMoverCase {
-        card: &'static str,
-        text: &'static str,
-        is_primary_mover: fn(&Effect) -> bool,
-    }
-    let cases = [
-        PrimaryMoverCase {
-            card: "Turntimber Symbiosis",
-            text: "Look at the top seven cards of your library. You may put a creature card from among them \
-             onto the battlefield. If that card has mana value 3 or less, it enters with three \
-             additional +1/+1 counters on it. Put the rest on the bottom of your library in a random order.",
-            is_primary_mover: dig,
-        },
-    ];
-    for PrimaryMoverCase {
-        card: name,
-        text: oracle,
-        is_primary_mover: primary_mover,
-    } in cases
-    {
-        let parsed = parse_oracle_text(oracle, name, &[], &["Sorcery".to_string()], &[]);
-        fn chain_nodes(ability: &AbilityDefinition) -> impl Iterator<Item = &AbilityDefinition> {
-            let mut cursor = Some(ability);
-            std::iter::from_fn(move || {
-                let node = cursor?;
-                cursor = node.sub_ability.as_deref();
-                Some(node)
-            })
-        }
-        assert!(
-            parsed
-                .abilities
-                .iter()
-                .flat_map(chain_nodes)
-                .any(|node| primary_mover(&node.effect)),
-            "{name}: reach guard: the primary mover parses: {parsed:?}"
+    let parsed = parse_oracle_text(
+        "Look at the top seven cards of your library. You may put a creature card from among them \
+         onto the battlefield. If that card has mana value 3 or less, it enters with three \
+         additional +1/+1 counters on it. Put the rest on the bottom of your library in a random order.",
+        "Turntimber Symbiosis",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert!(parsed.replacements.is_empty(), "{parsed:?}");
+    let [symbiosis] = parsed.abilities.as_slice() else {
+        panic!("Turntimber Symbiosis: one spell ability: {parsed:?}");
+    };
+    let Effect::Dig {
+        destination: Some(Zone::Battlefield),
+        rest_destination: Some(Zone::Library),
+        conditional_enter_with_counters,
+        ..
+    } = &*symbiosis.effect
+    else {
+        panic!("Turntimber Symbiosis: battlefield Dig with a library rest: {symbiosis:#?}");
+    };
+    assert!(
+        symbiosis.sub_ability.is_none(),
+        "the rider and the rest fold into the Dig: {symbiosis:#?}"
+    );
+    let [(gate, CounterType::Plus1Plus1, QuantityExpr::Fixed { value: 3 })] =
+        conditional_enter_with_counters.as_slice()
+    else {
+        panic!(
+            "Turntimber Symbiosis: one gated +1/+1 x3 entry: {conditional_enter_with_counters:?}"
         );
-        assert!(
-            parsed.replacements.is_empty(),
-            "{name}: the rider is not a replacement on the sorcery: {parsed:?}"
-        );
-        assert!(
-            parsed.abilities.iter().flat_map(chain_nodes).any(|node| {
-                node.effect
-                    .unimplemented_description()
-                    .is_some_and(|text| text.contains("enters with"))
-            }),
-            "{name}: the rider stays an explicit gap: {parsed:?}"
-        );
-    }
+    };
+    assert!(
+        matches!(
+            gate,
+            TargetFilter::Typed(typed) if typed.properties.iter().any(|p| matches!(
+                p,
+                FilterProp::Cmc { comparator: Comparator::LE, value: QuantityExpr::Fixed { value: 3 } }
+            ))
+        ),
+        "the gate reads the kept card's mana value: {gate:?}"
+    );
 
     // CR 614.1c + CR 614.12 + CR 608.2c: Necromantic Summons' separate spell
     // mastery paragraph folds into the battlefield mover as its gated
@@ -41387,13 +41379,6 @@ fn mana_value_referent_gate_binds_the_object_the_clause_names() {
             "Look at the top six cards of your library. You may reveal a creature card from among them. If that card has mana value 2 or less, you may put it onto the battlefield and it gains haste until end of turn. If you didn't put the revealed card onto the battlefield this way, put it into your hand. Put the rest on the bottom of your library in a random order.",
             ("ChangeZone", ObjectScope::Target, false, Comparator::LE, 2),
         ),
-        (
-            "Turntimber Symbiosis",
-            "Sorcery",
-            &[][..],
-            "Look at the top seven cards of your library. You may put a creature card from among them onto the battlefield. If that card has mana value 3 or less, it enters with three additional +1/+1 counters on it. Put the rest on the bottom of your library in a random order.",
-            ("Unimplemented", ObjectScope::Target, false, Comparator::LE, 3),
-        ),
     ] {
         let found = gates_of(text, name, type_line, keywords);
         let (effect, subject, use_lki, comparator, threshold) = expected;
@@ -41948,11 +41933,11 @@ fn break_out_that_card_mana_value_gate() {
 
 /// Turntimber Symbiosis (verbatim ZNR sorcery face): the same "that card has
 /// mana value N or less" gate, here over the "it enters with three additional
-/// +1/+1 counters" rider. The rider itself stays the explicit gap the primary-
-/// mover test pins (CR 608.2c + CR 614.12: a preceding mover's subject is not a
-/// replacement on the sorcery) — the fix only represents the gate on it.
+/// +1/+1 counters" rider. CR 614.1c + CR 614.12: the counters are part of how the
+/// kept card enters, so the gate rides the Dig's conditional entry counters
+/// (the primary-mover test pins the whole shape); this pins the gate itself.
 #[test]
-fn turntimber_that_card_mana_value_gate_on_counters_gap() {
+fn turntimber_that_card_mana_value_gate_on_dig_entry_counters() {
     let r = parse(
         "Look at the top seven cards of your library. You may put a creature card from among them \
          onto the battlefield. If that card has mana value 3 or less, it enters with three \
@@ -41973,36 +41958,23 @@ fn turntimber_that_card_mana_value_gate_on_counters_gap() {
         "the rider is not a replacement on the sorcery: {r:?}"
     );
     let root = &r.abilities[0];
-    assert!(
-        matches!(root.effect.as_ref(), Effect::Dig { .. }),
-        "expected Dig root, got {:?}",
-        root.effect
-    );
-    let rider = root.sub_ability.as_deref().expect("counters rider");
-    assert!(
-        rider
-            .effect
-            .unimplemented_description()
-            .is_some_and(|text| text.contains("enters with")),
-        "the rider stays an explicit gap: {r:?}"
-    );
-    let AbilityCondition::TargetMatchesFilter {
-        filter,
-        use_lki,
-        subject,
+    let Effect::Dig {
+        conditional_enter_with_counters,
+        enter_with_counters,
         ..
-    } = rider
-        .condition
-        .as_ref()
-        .expect("rider must carry the MV gate")
+    } = root.effect.as_ref()
     else {
-        panic!(
-            "expected TargetMatchesFilter gate on rider, got {:?}",
-            rider.condition
-        );
+        panic!("expected Dig root, got {:?}", root.effect);
     };
-    assert!(!*use_lki, "present-tense gate reads live, not LKI");
-    assert_eq!(*subject, ObjectScope::Target);
+    assert!(
+        enter_with_counters.is_empty(),
+        "the counters are gated, never unconditional"
+    );
+    let [(filter, counter_type, count)] = conditional_enter_with_counters.as_slice() else {
+        panic!("expected one gated entry, got {conditional_enter_with_counters:?}");
+    };
+    assert_eq!(*counter_type, CounterType::Plus1Plus1);
+    assert_eq!(*count, QuantityExpr::Fixed { value: 3 });
     let TargetFilter::Typed(typed) = filter else {
         panic!("expected typed MV filter, got {filter:?}");
     };

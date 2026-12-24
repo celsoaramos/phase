@@ -5653,6 +5653,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         },
         SearchCreationImperativeAst::ExileTopLookedAt {
             player,
