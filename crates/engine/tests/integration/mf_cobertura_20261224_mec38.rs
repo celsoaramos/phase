@@ -206,7 +206,6 @@ fn cuombajj_witches_second_target_is_announced_by_an_opponent() {
     );
 }
 
-
 const KARPLUSAN_MINOTAUR: &str = "Cumulative upkeep\u{2014}Flip a coin. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhenever you win a coin flip, this creature deals 1 damage to any target.\nWhenever you lose a coin flip, this creature deals 1 damage to any target of an opponent's choice.";
 
 /// Pin the next coin flips' outcomes by reseeding the game RNG.
