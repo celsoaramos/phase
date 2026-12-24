@@ -8,6 +8,8 @@
 //! - Kaervek's Torch: "As long as ~ is on the stack, spells that target it cost
 //!   {2} more to cast" é uma estática que funciona na pilha (CR 113.6b) e
 //!   aumenta o custo de quem a mira (CR 601.2f).
+//! - Shackles of Treachery: no gatilho concedido, "Equipment attached to it" é
+//!   o Equipamento preso à própria criatura (CR 301.5 + CR 603.2).
 //!
 //! Cada teste joga a carta pelo caminho de produção (`GameScenario` +
 //! `GameRunner::cast`), com casos de controle.
@@ -335,4 +337,144 @@ fn kaerveks_torch_does_not_tax_other_targets() {
     runner.advance_until_stack_empty();
     assert_eq!(runner.life(P0), 18);
     assert_eq!(runner.life(P1), 19);
+}
+
+// ---------------------------------------------------------- Shackles of Treachery
+
+/// Shackles of Treachery {2}{R} Sorcery — texto Oracle literal (Scryfall).
+const SHACKLES: &str = "Gain control of target creature until end of turn. Untap that \
+     creature. Until end of turn, it gains haste and \"Whenever this creature deals damage, \
+     destroy target Equipment attached to it.\"";
+
+const EQUIPMENT: &str = "Equipped creature gets +1/+1.";
+
+struct ShacklesSetup {
+    runner: GameRunner,
+    /// Criatura de P1 virada, com dois Equipamentos.
+    stolen: ObjectId,
+    /// Equipamentos presos à criatura roubada.
+    own_gear: [ObjectId; 2],
+    /// Equipamento preso a outra criatura de P1.
+    other_gear: ObjectId,
+}
+
+fn equipment(sc: &mut GameScenario, name: &str) -> ObjectId {
+    sc.add_artifact_from_oracle(P1, name, EQUIPMENT).id()
+}
+
+fn make_equipment(runner: &mut GameRunner, id: ObjectId, host: ObjectId) {
+    let obj = runner
+        .state_mut()
+        .objects
+        .get_mut(&id)
+        .expect("equipamento");
+    obj.card_types.subtypes.push("Equipment".to_string());
+    obj.base_card_types = obj.card_types.clone();
+    engine::game::effects::attach::attach_to(runner.state_mut(), id, host);
+}
+
+/// P0 conjura Shackles of Treachery na criatura virada de P1 e ataca P1 com
+/// ela.
+fn shackles_attack() -> ShacklesSetup {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let stolen = sc.add_creature(P1, "Hill Giant", 3, 3).id();
+    let other = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let gear_a = equipment(&mut sc, "Gear A");
+    let gear_b = equipment(&mut sc, "Gear B");
+    let other_gear = equipment(&mut sc, "Gear C");
+    let shackles = sc
+        .add_spell_to_hand_from_oracle(P0, "Shackles of Treachery", false, SHACKLES)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    sc.with_library_top(P0, &LIBRARY);
+    sc.with_library_top(P1, &LIBRARY);
+    let mut runner = sc.build();
+    make_equipment(&mut runner, gear_a, stolen);
+    make_equipment(&mut runner, gear_b, stolen);
+    make_equipment(&mut runner, other_gear, other);
+    runner.state_mut().objects.get_mut(&stolen).unwrap().tapped = true;
+
+    runner.cast(shackles).target_object(stolen).commit();
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().objects[&stolen].controller, P0);
+    assert!(
+        !runner.state().objects[&stolen].tapped,
+        "a criatura desvira"
+    );
+
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(stolen, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("a criatura roubada ataca com ímpeto");
+    ShacklesSetup {
+        runner,
+        stolen,
+        own_gear: [gear_a, gear_b],
+        other_gear,
+    }
+}
+
+#[test]
+fn shackles_of_treachery_parses_without_gaps() {
+    let gaps = gaps("Shackles of Treachery", &["Sorcery"], SHACKLES);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// CR 603.2 + CR 701.3a + CR 115.1: ao causar dano, o gatilho concedido mira
+/// um Equipamento preso à própria criatura; o preso a outra criatura não é
+/// alvo legal.
+#[test]
+fn shackles_of_treachery_destroys_equipment_attached_to_it() {
+    let ShacklesSetup {
+        mut runner,
+        stolen,
+        own_gear,
+        other_gear,
+    } = shackles_attack();
+    let mut chose = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                assert!(
+                    runner
+                        .act(engine::types::actions::GameAction::ChooseTarget {
+                            target: Some(engine::types::ability::TargetRef::Object(other_gear)),
+                        })
+                        .is_err(),
+                    "o Equipamento de outra criatura não pode ser alvo"
+                );
+                runner
+                    .act(engine::types::actions::GameAction::ChooseTarget {
+                        target: Some(engine::types::ability::TargetRef::Object(own_gear[0])),
+                    })
+                    .expect("mira o Equipamento preso à criatura");
+                chose = true;
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(engine::types::actions::GameAction::DeclareBlockers {
+                        assignments: vec![],
+                    })
+                    .expect("sem bloqueio");
+            }
+            WaitingFor::Priority { .. } if chose && runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(engine::types::actions::GameAction::PassPriority)
+                    .expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    assert!(chose, "o gatilho de dano devia pedir o alvo");
+    assert_eq!(runner.state().objects[&own_gear[0]].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&own_gear[1]].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&other_gear].zone, Zone::Battlefield);
+    assert_eq!(
+        runner.life(P1),
+        20 - 5,
+        "3 de poder mais +1/+1 de cada Equipamento"
+    );
+    assert_eq!(runner.state().objects[&stolen].zone, Zone::Battlefield);
 }

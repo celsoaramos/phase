@@ -14893,9 +14893,10 @@ fn legs_carry(filter: &TargetFilter, prop: &FilterProp) -> bool {
 
 /// CR 701.3a + CR 601.2c: " attached to <demonstrative>" naming exactly one
 /// numbered declared target slot of the earlier clauses
-/// (`resolve_declared_slot_anaphor`), followed only by the clause terminator —
-/// a trailing restriction is never swallowed. Returns the prop and the
-/// unconsumed (terminator-only) remainder in original case.
+/// (`resolve_declared_slot_anaphor`), or the ability's own source
+/// ([`parse_attached_source_referent`]), followed only by the clause
+/// terminator — a trailing restriction is never swallowed. Returns the prop
+/// and the unconsumed (terminator-only) remainder in original case.
 pub(super) fn parse_attached_to_declared_referent<'a>(
     remainder: &'a str,
     ctx: &ParseContext,
@@ -14904,16 +14905,42 @@ pub(super) fn parse_attached_to_declared_referent<'a>(
     let (after_relation, _) = tag::<_, _, OracleError<'_>>(" attached to ")
         .parse(lower.as_str())
         .ok()?;
-    let (slot, rest) = super::resolve_declared_slot_anaphor(after_relation, ctx)?;
+    let (to, rest) = match super::resolve_declared_slot_anaphor(after_relation, ctx) {
+        Some((slot, rest)) => (AttachmentReferent::DeclaredTarget { slot }, rest),
+        None => (
+            AttachmentReferent::Source,
+            parse_attached_source_referent(after_relation, ctx)?,
+        ),
+    };
     all_consuming((space0::<_, OracleError<'_>>, opt(tag(".")), space0, eof))
         .parse(rest)
         .ok()?;
     Some((
-        FilterProp::AttachedTo {
-            to: AttachmentReferent::DeclaredTarget { slot },
-        },
+        FilterProp::AttachedTo { to },
         &remainder[remainder.len() - rest.len()..],
     ))
+}
+
+/// CR 201.5 + CR 608.2k: an attachment host that is the ability's own source.
+/// "~" always is (self-reference is normalized upstream). The bare pronoun
+/// "it" is only when the enclosing trigger's subject is the source and no
+/// event object claims object-position pronouns ("Whenever this creature deals
+/// damage, destroy target Equipment attached to it." — Shackles of
+/// Treachery's granted trigger); any other "it" is left to the declared-slot
+/// authority or fails closed. Returns the unconsumed tail.
+fn parse_attached_source_referent<'a>(lower: &'a str, ctx: &ParseContext) -> Option<&'a str> {
+    if let Ok((rest, _)) = crate::parser::oracle_target::parse_word_bounded(lower, "~") {
+        return Some(rest);
+    }
+    let pronoun_names_source = ctx.in_trigger
+        && ctx.subject == Some(TargetFilter::SelfRef)
+        && ctx.object_pronoun_ref.is_none();
+    if !pronoun_names_source {
+        return None;
+    }
+    crate::parser::oracle_target::parse_word_bounded(lower, "it")
+        .ok()
+        .map(|(rest, _)| rest)
 }
 
 /// Detect "target {player,opponent}'s {graveyard,library,hand}" prefixes and
