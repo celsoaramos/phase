@@ -35,10 +35,10 @@
   },
   {
    "carta": "Slippery Bogbonder",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 1,
-   "motivo": "\"mova quaisquer marcadores de entre criaturas que você controla para aquela criatura\" pede várias origens para um destino; a distribuição de marcadores do motor só move de uma origem e o filtro de origem se perde",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "\"move any number of counters from among creatures you control onto that creature\" mantém a população de origem (antes virava \"qualquer permanente\") e vira o modo de juntar: o motor oferece as criaturas uma a uma, cada uma passando quantos marcadores quiser para o alvo, que nunca é origem de si mesmo, e aplica tudo junto no fim (CR 122.5 + CR 608.2d). Teste no motor: com 2 marcadores de uma criatura e 1 de outra, o alvo fica com 3 e o de hexproof; movendo só 1, as outras criaturas ficam com os delas.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Frantic Scapegoat",
@@ -49,10 +49,10 @@
   },
   {
    "carta": "Jaya's Phoenix",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 1,
-   "motivo": "'copy the next loyalty ability you activate this turn' vira cópia imediata de um feitiço qualquer; falta o efeito atrasado que copia a próxima habilidade de lealdade ativada.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"copy the next loyalty ability you activate this turn when you activate it\" vira gatilho atrasado de uma vez na próxima ativação de habilidade de lealdade do turno, que copia a habilidade (CR 603.7).",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Fear of Ridicule",
@@ -243,10 +243,10 @@
   },
   {
    "carta": "Radiate",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 4,
-   "motivo": "'Copy that spell for each other permanent or player the spell could target' vira uma única cópia com os alvos originais; falta uma cópia por alvo possível, cada uma com um alvo diferente.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Copy that spell for each other permanent or player the spell could target\" vira o modo de cópia por alvo possível (CR 707.10d): uma cópia para cada jogador ou permanente, fora o alvo atual, que seja alvo legal para cada \"target\" da mágica, cada cópia mirando só esse jogador ou permanente. Teste no motor: Choque (2 de dano em qualquer alvo) copiado para as outras criaturas e os dois jogadores, sem cópia para o terreno; sem o Radiate, só o alvo original leva dano.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Soulfire Eruption",
@@ -322,8 +322,8 @@
    "carta": "Eventide's Shadow",
    "estado": "bloqueada",
    "grupo": 13,
-   "motivo": "'remove any number of counters from among permanents' = remoção espalhada por várias permanentes, recusada de propósito no parser (counter.rs, CR 608.2d); falta a escolha distribuída no motor",
-   "branch": "card/mf-cobertura-20261219-11"
+   "motivo": "a remoção \"from among permanents on the battlefield\" agora é lida (escolha permanente por permanente, com a soma publicada), mas \"You draw cards and lose life equal to the number of counters removed this way\" segue sem leitura: as duas instruções compartilham a contagem da remoção, e a primeira (comprar) regrava o valor que a segunda (perder vida) leria; falta congelar a contagem para as duas.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Three Dog, Galaxy News DJ",
@@ -518,10 +518,10 @@
   },
   {
    "carta": "Frontline Heroism",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 43,
-   "motivo": "'The copy targets that token' (cópia de feitiço redirecionada ao token criado) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"The copy targets that token\": a cópia passa a mirar a ficha Soldier criada pelo gatilho (CR 707.10e), via RetargetTo { LastCreated }.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Scion of Halaster",
@@ -708,8 +708,8 @@
    "carta": "Soulfire Grand Master",
    "estado": "bloqueada",
    "grupo": 70,
-   "motivo": "'The next time you cast an instant or sorcery spell from your hand this turn, put that card into your hand instead of into your graveyard' (substituição ligada à próxima mágica) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"The next time you cast ... this turn, put that card into your hand instead of into your graveyard as it resolves\" não é gatilho (não usa a pilha): pede um efeito que marque a próxima mágica conjurada com o desvio SpellStackToGraveyardReplacement::Hand já na conjuração (o motor só aplica esse desvio via permissão de conjurar de uma zona); a peça WhenNext de cel41 seria um gatilho atrasado, o que não é fiel. Única carta da forma.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Impact Resonance",
@@ -1078,8 +1078,8 @@
    "carta": "Aurelia's Fury",
    "estado": "bloqueada",
    "grupo": 130,
-   "motivo": "\"Tap each creature dealt damage this way\" vira virar todas as criaturas (sem filtro de quem sofreu o dano) e \"Players dealt damage this way can't cast noncreature spells\" não é reconhecido.",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "duas peças — \"Tap each creature dealt damage this way\" precisa do filtro And[ParentTarget, Creature] no parser, e \"Players dealt damage this way can't cast noncreature spells\" pede um escopo de restrição para VÁRIOS jogadores danificados pela instrução anterior (RestrictionPlayerScope só fixa um jogador: SpecificPlayer/ParentTargetedPlayer).",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Terrifying Presence",
@@ -1542,8 +1542,8 @@
    "carta": "Obeka, Brute Chronologist",
    "estado": "bloqueada",
    "grupo": 198,
-   "motivo": "o motor já tem \"end the turn\" (CR 724.1) e o \"you may end the turn\" joga; falta o sujeito \"the player whose turn it is\" decidir o \"may\": o parser não reconhece esse sujeito (nem \"the active player\" como sujeito de efeito, que hoje cai no controlador sem aviso), e o motor não tem como resolver \"o jogador ativo\" como quem decide um efeito opcional (o resolvedor de jogador do efeito não lê o jogador ativo e não há escopo de jogador para ele).",
-   "branch": "card/mf-cobertura-20261223-jog14"
+   "motivo": "o 'may' é do jogador ativo; não existe referência de jogador (TargetFilter) que resolva para o jogador ativo em optional_player/resolve_effect_player_ref — ControllerRef::ActivePlayer só existe como eixo de controlador em filtro de objeto.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Prairie Dog",
@@ -1770,10 +1770,10 @@
   },
   {
    "carta": "Captured by the Consulate",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 232,
-   "motivo": "'change the target to enchanted creature if able' (redirecionar alvo de mágica de oponente) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"if it has a single target\" lê a contagem de alvos do feitiço na pilha, e \"change the target to enchanted creature if able\" troca o alvo para a criatura encantada, mantendo o original quando ela não é alvo legal (CR 115.7a).",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Psychotic Episode",
@@ -1995,8 +1995,8 @@
    "carta": "Biomantic Mastery",
    "estado": "bloqueada",
    "grupo": 264,
-   "motivo": "duas peças: a segunda contagem (\"for each creature another target player controls\") precisa declarar um segundo jogador-alvo, diferente do primeiro, ligado à própria contagem, e hoje fica unparsed_quantity; e a primeira frase vira um alvo extra com filtro vazio (TargetOnly sem tipo) antes da compra, o que pediria um alvo que a carta não tem.",
-   "branch": "card/mf-cobertura-20261223-jog14"
+   "motivo": "a segunda contagem pede um segundo jogador-alvo distinto ligado ao próprio filtro (ControllerRef só lê o primeiro jogador-alvo), e a primeira frase gera um TargetOnly com filtro vazio; precisa de referência por slot de jogador-alvo.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Mindstorm Crown",
@@ -2302,8 +2302,8 @@
    "carta": "Exterminator Magmarch",
    "estado": "bloqueada",
    "grupo": 308,
-   "motivo": "o trecho \"if another opponent controls one or more nonland permanents that spell could target,…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "mesma forma da Beamsplitter, mais \"another opponent\" (outro oponente que não o dono do alvo original) na condição e na escolha.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Matoc, Lavamancer",
@@ -2407,8 +2407,8 @@
    "carta": "Beamsplitter Mage",
    "estado": "bloqueada",
    "grupo": 324,
-   "motivo": "são três peças de parser encadeadas: o sufixo \"that spell could target\" no filtro da condição \"if you control one or more other creatures …\", o \"choose one of those creatures\" herdando a população da condição, e \"The copy targets the chosen creature\" redirecionando a cópia à criatura escolhida.",
-   "branch": "card/mf-cobertura-20261223-cel30"
+   "motivo": "ainda faltam três coisas: (1) no gatilho de conjurar, o \"other creatures\" do intervening-if vira OtherThanTriggerObject (o objeto do gatilho é a mágica), então a própria Beamsplitter contaria e a condição seria sempre verdadeira; (2) \"choose one of those creatures\" vira ChooseFromZone(Exile) em vez de uma escolha no campo com o mesmo filtro \"que essa mágica poderia mirar\"; (3) \"The copy targets the chosen creature\" pede RetargetTo{ParentTarget}, resolvido pela escolha. Só 2 cartas na classe (com Exterminator Magmarch).",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Undercellar Sweep",
@@ -2674,17 +2674,17 @@
   },
   {
    "carta": "Galloping Lizrog",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 374,
-   "motivo": "\"remove any number of +1/+1 counters from among creatures you control\": remover marcadores de várias criaturas numa escolha só não existe",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"remove any number of +1/+1 counters from among creatures you control\" vira a remoção \"do meio de\" uma população: o motor oferece as criaturas uma a uma e aplica tudo junto no fim (CR 608.2d + CR 107.1c), e \"twice that many\" lê a soma removida (CR 608.2h). Teste no motor: tirando 2 de uma criatura e 1 de outra, o Lizrog recebe 6; tirando só 1, recebe 2; recusando, nada muda.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Sensational Spider-Man",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 375,
-   "motivo": "\"remove up to three stun counters from among all permanents\" distribui a remoção entre várias permanentes na resolução; o motor só remove marcadores de uma fonte por vez, falta a primitiva de remoção distribuída.",
-   "branch": "card/mf-cobertura-20261220-cel11"
+   "motivo": "\"remove up to three stun counters from among all permanents\" é a remoção \"do meio de\" todas as permanentes, oferecidas uma a uma com o limite de três compartilhado (CR 608.2d), e \"Draw cards equal to the number of stun counters removed this way\" lê a soma (CR 608.2h). Recusar a remoção conta 0 removidos. Teste no motor: o limite vale para a soma (pedindo 4, saem 3), e recusando não compra nada.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Plague of Vermin",
@@ -3009,10 +3009,10 @@
   },
   {
    "carta": "Chronomantic Escape",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 427,
-   "motivo": "\"Until your next turn, creatures can't attack you\": o sujeito amplo tem de alcançar criaturas que entrem depois (CR 611.2c), mas a proibição de ataque como efeito de mágica só congela o conjunto; falta o efeito transitório com filtro vivo.",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "\"Until your next turn, creatures can't attack you\" vira uma proibição de ataque (ProhibitActivity) sobre as criaturas de todos os jogadores, lida no momento de declarar atacantes; por isso alcança também criaturas que entram depois da resolução (CR 611.2c, como diz a ruling), e acaba no começo do próximo turno do controlador (CR 611.2a). Ainda é possível atacar os planeswalkers dele. Teste no motor: a criatura que já estava e a que entrou depois não podem atacar; sem a mágica, ambas podem.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "March of Reckless Joy",
@@ -3121,8 +3121,8 @@
    "carta": "Archfiend of Spite",
    "estado": "bloqueada",
    "grupo": 443,
-   "motivo": "o trecho \"that source's controller loses that much life unless they sacrifice that many…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o custo do 'unless' é 'sacrifice that many permanents' — SacrificeRequirement/CostObjectCount só guarda contagem fixa (u32); a contagem pela quantidade do evento pede quantidade dinâmica no custo de sacrifício.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Sacred Ground",
@@ -3247,8 +3247,8 @@
    "carta": "Strong, the Brutish Thespian",
    "estado": "bloqueada",
    "grupo": 465,
-   "motivo": "o trecho \"You gain life rather than lose life from radiation\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "'gain life rather than lose life from radiation' pede substituição de perda de vida por ganho com eixo de causa (CR 728.1a); o ProposedEvent::LifeLoss não carrega a causa radiação e não há substituição perda→ganho. Caso único.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Risen Executioner",
@@ -3753,9 +3753,10 @@
   },
   {
    "carta": "Radiant Performer",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 88,
-   "motivo": "as cópias são de uma mágica ou habilidade ALVO (não a que disparou o gatilho) e podem mirar jogadores; a contagem \"could target\" só lê a mágica que disparou o gatilho e o laço que distribui um alvo por cópia só percorre objetos"
+   "motivo": "dentro do gatilho, \"that spell or ability\" depois de \"choose target spell or ability\" passa a ser o alvo escolhido (CR 608.2c), e a cópia usa o mesmo modo por alvo possível do Radiate (CR 707.10d). Teste no motor: o Performer copia o Choque para as outras criaturas, para si mesmo e para os dois jogadores; sem mágica na pilha quando entra, nada é copiado.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Devious Cover-Up",
@@ -5372,7 +5373,8 @@
    "carta": "Valiant Changeling",
    "estado": "bloqueada",
    "grupo": 157,
-   "motivo": "o teto \"This effect can't reduce the amount of mana this spell costs by more than {5}\" não tem onde morar: a redução de custo (ModifyCost) não tem campo de teto"
+   "motivo": "o teto \"can't reduce ... by more than {5}\" precisaria de campo novo em StaticMode::ModifyCost (cerca de 220 construções literais) ou de dynamic_count como QuantityExpr (hoje QuantityRef, sem Min); carta única da forma.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Callous Oppressor",
@@ -5456,7 +5458,8 @@
    "carta": "Flying Drone",
    "estado": "bloqueada",
    "grupo": 297,
-   "motivo": "a redução de custo do motor só reduz mana genérica; a carta reduz {1}{U}"
+   "motivo": "duas peças — o \"this turn\" da condição é arrancado como duração (strip_trailing_duration não respeita a frase de redução de custo) e CostReduction só carrega mana genérica (amount_per: u32); o {U} pede um campo novo construído em ~68 lugares (motor, IA, testes) para 2 cartas (com Kami of Jealous Thirst).",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Mistbind Clique",
@@ -6075,7 +6078,8 @@
    "carta": "Hinder",
    "estado": "bloqueada",
    "grupo": 2,
-   "motivo": "\"put that card on your choice of the top or bottom of its owner's library\": o redirecionamento da contramágica só tem destino fixo (SpellStackToGraveyardReplacement), falta a escolha topo/fundo na resolução."
+   "motivo": "o desvio da contramágica só tem destino fixo (SpellStackToGraveyardReplacement::Library{Top|Bottom}); \"your choice of the top or bottom\" pede uma escolha interativa dentro da resolução do Counter (hoje vira ChangeZone para o cemitério). Única carta da classe.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Erebos's Intervention",
@@ -7084,7 +7088,8 @@
    "carta": "Joint Assault",
    "estado": "bloqueada",
    "grupo": 5,
-   "motivo": "\"that creature\" (a criatura emparelhada com o alvo) vira o próprio alvo e ele ganha +4/+4; falta filtro \"a criatura emparelhada com o alvo\""
+   "motivo": "\"that creature\" pede um filtro relacional \"a criatura emparelhada com o alvo\" (só existe SourceOrPaired, relativo à fonte) e a condição \"if it's paired with a creature\" é engolida; única carta da classe.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Lethal Throwdown",
@@ -7210,15 +7215,17 @@
   },
   {
    "carta": "Windshaper Planetar",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 189,
-   "motivo": "reselecionar o alvo de VÁRIOS atacantes pede laço com pergunta por criatura; o resolvedor ReselectAttackTarget só aceita um"
+   "motivo": "\"for each attacking creature, you may reselect which player or permanent that creature is attacking\" agora reescolhe o alvo de ataque de cada criatura atacante, uma pergunta por criatura, lendo o membro da volta (CR 508.7 + CR 608.2c).",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Tuvok, Chief Tactical Officer",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 189,
-   "motivo": "mesmo motivo do Windshaper Planetar (dois atacantes, uma pergunta para cada)"
+   "motivo": "\"For each of them, you may reselect which player or permanent that creature is attacking\" agora repete a reescolha uma vez por criatura escolhida como alvo, cada uma com o seu \"you may\" (CR 508.7 + CR 608.2c); a criatura não escolhida não muda.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Nature's Chosen",
@@ -7477,8 +7484,9 @@
   },
   {
    "carta": "Dauntless Bodyguard",
-   "estado": "bloqueada",
-   "motivo": "o leitor de \"the chosen creature\" é a habilidade ativada que sacrifica o próprio Bodyguard como custo: a escolha lembrada vive num objeto que já saiu do campo (CR 400.7) e o parser só liga o \"As ~ enters, choose\" a uma estática (Tyrannical Pitlord). Precisa ligar a escolha à habilidade pela última informação conhecida"
+   "estado": "corrigida",
+   "motivo": "\"Sacrifice this creature: The chosen creature gains indestructible until end of turn\" agora lê a criatura escolhida quando o Bodyguard entrou (CR 607.2d), pela última informação conhecida depois do sacrifício como custo; a escolha de quando entra vira escolha lembrada (ChooseObjectsIntoTrackedSet + RememberCard).",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Ib Halfheart, Goblin Tactician",
@@ -7584,8 +7592,9 @@
   },
   {
    "carta": "Firebender Ascension",
-   "estado": "bloqueada",
-   "motivo": "'Whenever a creature you control attacking causes a triggered ability of that creature to trigger' é gatilho disparado por OUTRO gatilho, com a causa (o ataque) e a fonte (a criatura atacante) como filtro, e 'copy that ability' copia a habilidade disparada; o motor não tem evento de 'habilidade disparou' com causa (TriggerMode::AbilityTriggered só existe na compatibilidade Forge, sem evento)"
+   "estado": "corrigida",
+   "motivo": "Já joga no motor atual: o gatilho \"a creature you control attacking causes a triggered ability of that creature to trigger\" (TriggerMode::AbilityTriggered) e a cópia da habilidade observada com quatro marcadores de missão vieram do upstream; os 5 testes issue_11338_firebender_ascension_parse (integration_3) passam neste ramo.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Sting, the Glinting Dagger",
@@ -7621,7 +7630,7 @@
   {
    "carta": "Emrakul, the World Anew",
    "estado": "parcial",
-   "motivo": "Madness—Pay six {C} e a proteção \"from spells\" (InZone { Stack }) corrigidas; segue lacuna a proteção \"from permanents that were cast this turn\": o casador de proteção não lê se a permanente foi conjurada neste turno",
+   "motivo": "\"protection from permanents that were cast this turn\" — o casador de proteção (protection_filter_matches) só aceita qualidades intrínsecas da fonte (ProtectionSourceRead::SourceIntrinsic); \"cast this turn\" lê o registro do turno e o caster pode ser qualquer jogador (FilterProp::CastThisTurn só tem escopo You/Opponent/time, sem \"qualquer jogador\"). Única carta da forma.",
    "branch": "card/mf-cobertura-20261222-mec26"
   },
   {
@@ -7631,8 +7640,9 @@
   },
   {
    "carta": "Hope of Ghirapur",
-   "estado": "bloqueada",
-   "motivo": "o alvo jogador de uma restrição é sempre um jogador qualquer (TargetFilter::Player); 'jogador que recebeu dano de combate de ~ neste turno' precisa de filtro no alvo da restrição (AST + alvo no motor)"
+   "estado": "corrigida",
+   "motivo": "o alvo \"target player who was dealt combat damage by ~ this turn\" agora é anunciado com o filtro (TargetOnly) e a proibição de conjurar mágicas não criatura lê esse jogador (CR 115.1 + CR 608.2c); sem dano de combate dela não há alvo legal.",
+   "branch": "card/mf-cobertura-20261224-cel46"
   },
   {
    "carta": "Duplicant",
