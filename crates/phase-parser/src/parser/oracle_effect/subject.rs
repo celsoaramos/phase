@@ -4254,11 +4254,9 @@ fn parse_subject_application_for(
         let (target_text, multi_target) = super::strip_optional_target_prefix(subject);
         if multi_target.is_some() {
             let (filter, rest) = parse_target_with_ctx(target_text, ctx);
-            // CR 115.1d (issue #8581): an unread "other than <anchor>" is not
-            // silently dropped here. ("Other than that player" inside a
-            // trigger — Curse of Surveillance — is read by
-            // `parse_target_with_ctx` as the triggering player's exclusion and
-            // never reaches this guard.) The plural-noun coordinated-player arm inside
+            // CR 115.1d (issue #8581): "any number of target players other
+            // than that player" (Curse of Surveillance) is not silently
+            // dropped here. The plural-noun coordinated-player arm inside
             // `parse_target_with_ctx` matches the singular "player" tag
             // against "players", so `rest` routinely carries a benign
             // leftover "s" even on the fully-supported "any number of target

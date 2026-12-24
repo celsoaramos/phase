@@ -17647,11 +17647,6 @@ fn mass_player_scope_filter(effect: &Effect) -> Option<&TargetFilter> {
 fn is_multi_target_player_filter(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Player | TargetFilter::Opponent => true,
-        // CR 115.1 + CR 601.2c: a player-PREDICATE target ("any number of
-        // target players other than that player" — Curse of Surveillance) still
-        // names a chosen player set, so each chosen player gets its own
-        // resolution exactly like a bare `Player` target.
-        TargetFilter::PlayerMatching { .. } => true,
         TargetFilter::Typed(typed) => {
             typed.type_filters.is_empty()
                 && typed.properties.is_empty()

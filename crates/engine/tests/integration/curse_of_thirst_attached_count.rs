@@ -215,15 +215,18 @@ fn curse_of_thirst_excludes_curses_attached_to_a_different_player() {
 const CURSE_OF_SURVEILLANCE: &str = "Enchant player
 At the beginning of enchanted player's upkeep, any number of target players other than that player each draw cards equal to the number of Curses attached to that player.";
 
-/// CR 115.1d (issue #8581) + CR 603.2 + CR 608.2k: the "other than that
-/// player" exclusion used to fall through as a bare `target=player` filter,
-/// so a fail-closed guard turned it into `Effect::Unimplemented`. Inside a
-/// trigger, "that player" is the triggering player, and the target reader
-/// now carries the exclusion itself: every player except the triggering one
-/// (the enchanted player whose upkeep it is) — never a bare player target.
+/// CR 115.1d (issue #8581): the "other than that player" exclusion has no
+/// player-scoped counterpart to `FilterProp::Another` yet. Before the
+/// fail-closed guard in `parser::oracle_effect::subject`, the coordinated
+/// player/opponent target arm in `parser::oracle_target` matched the bare
+/// "player" tag against the plural "players", left "other than that player"
+/// as an unconsumed remainder, and the "any number of target X" subject
+/// application silently discarded that remainder — producing a bare
+/// `target=player` filter and reporting the card as fully supported despite
+/// dropping the exclusion entirely. The card must now fail closed to
+/// `Effect::Unimplemented` instead.
 #[test]
-fn curse_of_surveillance_target_exclusion_is_read() {
-    use engine::types::ability::{PlayerFilter, PlayerRelation, TargetFilter};
+fn curse_of_surveillance_target_exclusion_fails_closed() {
     let parsed = parse_oracle_text(
         CURSE_OF_SURVEILLANCE,
         "Curse of Surveillance",
@@ -242,17 +245,9 @@ fn curse_of_surveillance_target_exclusion_is_read() {
         .as_ref()
         .expect("the upkeep trigger must have an execute ability");
 
-    let Effect::Draw { target, .. } = &*execute.effect else {
-        panic!("expected a draw, got {:?}", execute.effect);
-    };
-    assert_eq!(
-        *target,
-        TargetFilter::PlayerMatching {
-            player: Box::new(PlayerFilter::AllExcept {
-                exclude: Box::new(PlayerFilter::TriggeringPlayer),
-                relation: PlayerRelation::All,
-            }),
-        },
-        "the exclusion must be carried, not dropped to a bare player target"
+    assert!(
+        matches!(&*execute.effect, Effect::Unimplemented { .. }),
+        "the 'other than that player' exclusion must fail closed to          Effect::Unimplemented, not silently succeed as a bare target=player          filter; got {:?}",
+        execute.effect
     );
 }
