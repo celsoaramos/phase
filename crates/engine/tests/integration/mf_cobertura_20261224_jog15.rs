@@ -523,3 +523,119 @@ fn revival_experiment_refuses_two_of_one_type() {
     assert_eq!(zone(&board.runner, board.bear), Zone::Graveyard);
     assert_eq!(life(&board.runner), start - 3);
 }
+
+/// Sudden Salvation, verbatim Scryfall Oracle text.
+const SUDDEN_SALVATION: &str = "Choose up to three target permanent cards in graveyards that \
+were put there from the battlefield this turn. Return them to the battlefield tapped under \
+their owners' control. You draw a card for each opponent who controls one or more of those \
+permanents.";
+
+/// Three players. Each one's creature died this turn; P1 also has a card that
+/// was already in the graveyard. Returns the runner, the spell, the three
+/// creatures that died (P0, P1, P2) and P1's old card.
+fn salvation_board() -> (GameRunner, ObjectId, [ObjectId; 3], ObjectId) {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let players = [P0, P1, engine::types::player::PlayerId(2)];
+    for player in players {
+        scenario.with_library_top(player, &["Library Card"; 5]);
+    }
+    let victims = players.map(|player| scenario.add_creature(player, "Fallen", 2, 2).id());
+    let old = scenario
+        .add_creature_to_graveyard(P1, "Long Gone", 2, 2)
+        .id();
+    let wrath = scenario
+        .add_spell_to_hand_from_oracle(P0, "Wrath", true, "Destroy all creatures.")
+        .with_mana_cost(mana_value(0))
+        .id();
+    let salvation = scenario
+        .add_spell_to_hand_from_oracle(P0, "Sudden Salvation", true, SUDDEN_SALVATION)
+        .with_mana_cost(mana_value(0))
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(wrath).try_resolve().expect("resolve Wrath");
+    runner.advance_until_stack_empty();
+    for victim in victims {
+        assert_eq!(zone(&runner, victim), Zone::Graveyard);
+    }
+    (runner, salvation, victims, old)
+}
+
+fn hand_size(runner: &GameRunner, player: engine::types::player::PlayerId) -> usize {
+    runner
+        .state()
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .expect("player")
+        .hand
+        .len()
+}
+
+fn returned_under(runner: &GameRunner, controller: engine::types::player::PlayerId) -> usize {
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .map(|id| &state.objects[id])
+        .filter(|o| o.name == "Fallen" && o.controller == controller && o.tapped)
+        .count()
+}
+
+/// Returning one creature of each opponent and one of yours draws two cards:
+/// one per opponent who controls a returned permanent, not one per permanent,
+/// and your own permanent does not count.
+#[test]
+fn sudden_salvation_draws_one_card_per_opponent_controlling_a_returned_permanent() {
+    let (mut runner, salvation, victims, _) = salvation_board();
+    let before = hand_size(&runner, P0);
+    runner
+        .cast(salvation)
+        .target_objects(&victims)
+        .try_resolve()
+        .expect("resolve Sudden Salvation");
+    runner.advance_until_stack_empty();
+    assert_eq!(returned_under(&runner, P0), 1);
+    assert_eq!(returned_under(&runner, P1), 1);
+    assert_eq!(
+        returned_under(&runner, engine::types::player::PlayerId(2)),
+        1
+    );
+    // The spell left the hand; two cards were drawn.
+    assert_eq!(hand_size(&runner, P0), before - 1 + 2);
+}
+
+/// Control: returning only your own creature draws nothing, and a card that
+/// went to the graveyard before this turn cannot be chosen.
+#[test]
+fn sudden_salvation_returning_only_your_permanent_draws_nothing() {
+    let (mut runner, salvation, victims, old) = salvation_board();
+    let before = hand_size(&runner, P0);
+    // A card put into the graveyard before this turn is not a legal target:
+    // naming it is refused, or the spell resolves without returning it.
+    if runner
+        .cast(salvation)
+        .target_objects(&[old])
+        .try_resolve()
+        .is_ok()
+    {
+        runner.advance_until_stack_empty();
+    }
+    assert_eq!(zone(&runner, old), Zone::Graveyard, "the old card stays");
+
+    let (mut runner, salvation, victims2, _) = salvation_board();
+    let _ = victims;
+    runner
+        .cast(salvation)
+        .target_objects(&[victims2[0]])
+        .try_resolve()
+        .expect("resolve Sudden Salvation");
+    runner.advance_until_stack_empty();
+    assert_eq!(returned_under(&runner, P0), 1);
+    assert_eq!(returned_under(&runner, P1), 0);
+    assert_eq!(
+        hand_size(&runner, P0),
+        before - 1,
+        "no opponent controls one"
+    );
+}
