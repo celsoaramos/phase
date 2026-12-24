@@ -1,0 +1,239 @@
+//! Coverage block jog15 (lane A): engine tests that play each card.
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::actions::GameAction;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::zones::Zone;
+
+/// Ecological Appreciation {X}{2}{G} Sorcery, verbatim Scryfall Oracle text.
+const ECOLOGICAL_APPRECIATION: &str = "Search your library and graveyard for up to four \
+creature cards with different names that each have mana value X or less and reveal them. An \
+opponent chooses two of those cards. Shuffle the chosen cards into your library and put the \
+rest onto the battlefield. Exile Ecological Appreciation.";
+
+fn mana_value(generic: u32) -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![],
+        generic,
+    }
+}
+
+fn act(runner: &mut GameRunner, action: GameAction) {
+    let waiting = runner.state().waiting_for.clone();
+    runner
+        .act(action.clone())
+        .unwrap_or_else(|err| panic!("{action:?} at {waiting:?} failed: {err:?}"));
+}
+
+struct Board {
+    runner: GameRunner,
+    spell: ObjectId,
+    /// Library creatures: mana value 1, 2 and 5.
+    lib_elf: ObjectId,
+    lib_bear: ObjectId,
+    lib_giant: ObjectId,
+    /// Graveyard creatures: mana value 3 and 2.
+    grave_wolf: ObjectId,
+    grave_hound: ObjectId,
+}
+
+fn board() -> Board {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P1, &["Their Card"; 6]);
+    scenario.with_library_top(P0, &["Filler A", "Filler B", "Filler C"]);
+    let lib_elf = scenario
+        .add_creature_to_library_top(P0, "Lib Elf", 1, 1)
+        .with_mana_cost(mana_value(1))
+        .id();
+    let lib_bear = scenario
+        .add_creature_to_library_top(P0, "Lib Bear", 2, 2)
+        .with_mana_cost(mana_value(2))
+        .id();
+    let lib_giant = scenario
+        .add_creature_to_library_top(P0, "Lib Giant", 5, 5)
+        .with_mana_cost(mana_value(5))
+        .id();
+    let grave_wolf = scenario
+        .add_creature_to_graveyard(P0, "Grave Wolf", 3, 3)
+        .with_mana_cost(mana_value(3))
+        .id();
+    let grave_hound = scenario
+        .add_creature_to_graveyard(P0, "Grave Hound", 2, 2)
+        .with_mana_cost(mana_value(2))
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Ecological Appreciation",
+            false,
+            ECOLOGICAL_APPRECIATION,
+        )
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X],
+            generic: 0,
+        })
+        .id();
+    Board {
+        runner: scenario.build(),
+        spell,
+        lib_elf,
+        lib_bear,
+        lib_giant,
+        grave_wolf,
+        grave_hound,
+    }
+}
+
+/// P0 announces X, pays it and both players pass; returns the cards the search
+/// offers.
+fn cast_to_search(board: &mut Board, x: u32) -> Vec<ObjectId> {
+    let runner = &mut board.runner;
+    for _ in 0..x {
+        runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    }
+    let card_id = runner.state().objects[&board.spell].card_id;
+    act(
+        runner,
+        GameAction::CastSpell {
+            object_id: board.spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..8 {
+        match &runner.state().waiting_for {
+            WaitingFor::ChooseXValue { .. } => act(runner, GameAction::ChooseX { value: x }),
+            WaitingFor::ManaPayment { .. } | WaitingFor::Priority { .. } => {
+                act(runner, GameAction::PassPriority)
+            }
+            WaitingFor::SearchChoice {
+                player,
+                cards,
+                count,
+                ..
+            } => {
+                assert_eq!(*player, P0);
+                // "up to four", clamped to the eligible cards.
+                assert_eq!(*count, 4.min(cards.len()));
+                return cards.clone();
+            }
+            other => panic!("unexpected prompt while casting: {other:?}"),
+        }
+    }
+    panic!("the search never opened: {:?}", runner.state().waiting_for);
+}
+
+fn zone(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+/// X = 3: the search offers the creatures of mana value 3 or less from the
+/// library and the graveyard, not the 5-drop. The opponent picks two; those
+/// are shuffled into the library (one comes from the graveyard), the other
+/// two enter the battlefield under P0's control, and the spell is exiled.
+#[test]
+fn ecological_appreciation_opponent_sends_two_back_and_the_rest_enter() {
+    let mut b = board();
+    let offered = cast_to_search(&mut b, 3);
+    let mut eligible = vec![b.lib_elf, b.lib_bear, b.grave_wolf, b.grave_hound];
+    eligible.sort();
+    let mut offered_sorted = offered.clone();
+    offered_sorted.sort();
+    assert_eq!(offered_sorted, eligible, "mana value X or less, both zones");
+    assert!(!offered.contains(&b.lib_giant));
+
+    let found = vec![b.lib_elf, b.lib_bear, b.grave_wolf, b.grave_hound];
+    act(
+        &mut b.runner,
+        GameAction::SelectCards {
+            cards: found.clone(),
+        },
+    );
+    let WaitingFor::ChooseFromZoneChoice {
+        player,
+        cards,
+        count,
+        ..
+    } = b.runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the opponent's choice, got {:?}",
+            b.runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P1, "an opponent chooses");
+    assert_eq!(count, 2);
+    let mut cards_sorted = cards.clone();
+    cards_sorted.sort();
+    assert_eq!(cards_sorted, eligible);
+
+    act(
+        &mut b.runner,
+        GameAction::SelectCards {
+            cards: vec![b.lib_bear, b.grave_wolf],
+        },
+    );
+    let r = &b.runner;
+    assert_eq!(zone(r, b.lib_bear), Zone::Library);
+    assert_eq!(
+        zone(r, b.grave_wolf),
+        Zone::Library,
+        "shuffled into the library"
+    );
+    assert!(r.state().library_of(P0).contains(&b.grave_wolf));
+    for id in [b.lib_elf, b.grave_hound] {
+        assert_eq!(zone(r, id), Zone::Battlefield, "{id:?}");
+        assert_eq!(r.state().objects[&id].controller, P0);
+    }
+    assert_eq!(zone(r, b.lib_giant), Zone::Library);
+    assert_eq!(
+        zone(r, b.spell),
+        Zone::Exile,
+        "Exile Ecological Appreciation"
+    );
+    assert!(r.state().stack.is_empty());
+}
+
+/// Control: X = 1 offers only the 1-drop, so the opponent's choice takes it
+/// back and nothing enters.
+#[test]
+fn ecological_appreciation_low_x_offers_only_small_creatures() {
+    let mut b = board();
+    let offered = cast_to_search(&mut b, 1);
+    assert_eq!(offered, vec![b.lib_elf]);
+    act(
+        &mut b.runner,
+        GameAction::SelectCards {
+            cards: vec![b.lib_elf],
+        },
+    );
+    for _ in 0..4 {
+        match b.runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice { player, cards, .. } => {
+                assert_eq!(player, P1);
+                act(&mut b.runner, GameAction::SelectCards { cards });
+            }
+            _ => break,
+        }
+    }
+    let r = &b.runner;
+    assert_eq!(zone(r, b.lib_elf), Zone::Library);
+    for id in [b.lib_bear, b.lib_giant] {
+        assert_eq!(zone(r, id), Zone::Library, "{id:?}");
+    }
+    for id in [b.grave_wolf, b.grave_hound] {
+        assert_eq!(zone(r, id), Zone::Graveyard, "{id:?}");
+    }
+    assert!(r.state().battlefield.is_empty(), "nothing enters");
+    assert_eq!(zone(r, b.spell), Zone::Exile);
+}

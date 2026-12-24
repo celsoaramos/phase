@@ -600,7 +600,7 @@ fn parse_choice_partition_destinations(lower: &str) -> Option<(Option<Zone>, Zon
         .map(|(chosen, rest, tapped)| (Some(chosen), rest, tapped))
         .or_else(|| {
             parse_shuffle_choice_partition_destinations(lower)
-                .map(|(chosen, rest)| (Some(chosen), rest, false))
+                .map(|(chosen, rest, tapped)| (Some(chosen), rest, tapped))
         })
         .or_else(|| {
             parse_leave_choice_partition_destinations(lower).map(|rest| (None, rest, false))
@@ -700,7 +700,11 @@ fn parse_put_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone, b
     Some((chosen_destination, rest_destination, rest_tapped))
 }
 
-fn parse_shuffle_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone)> {
+/// CR 701.24a + CR 608.2c: "Shuffle the chosen cards into your library and
+/// put the rest <destination>" — the rest leg takes every destination the put
+/// form takes, including the battlefield (Ecological Appreciation: "... and
+/// put the rest onto the battlefield").
+fn parse_shuffle_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone, bool)> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("shuffle ").parse(lower).ok()?;
     let (rest, _) = parse_chosen_cards_reference(rest).ok()?;
     let (rest, _) = alt((
@@ -712,8 +716,8 @@ fn parse_shuffle_choice_partition_destinations(lower: &str) -> Option<(Zone, Zon
     .ok()?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" and put ").parse(rest).ok()?;
     let (rest, _) = parse_rest_cards_reference(rest).ok()?;
-    let (_, rest_destination) = parse_choice_partition_destination(rest).ok()?;
-    Some((Zone::Library, rest_destination))
+    let (_, (rest_destination, rest_tapped)) = parse_rest_partition_destination(rest).ok()?;
+    Some((Zone::Library, rest_destination, rest_tapped))
 }
 
 fn parse_chosen_cards_reference(input: &str) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
@@ -20448,6 +20452,29 @@ mod tests {
                 rest_destination: Zone::Hand,
                 rest_enter_tapped: false,
             })
+        );
+    }
+
+    #[test]
+    fn shuffle_choice_partition_rest_can_enter_the_battlefield() {
+        // CR 701.24a + CR 608.2c: Ecological Appreciation's rest leg.
+        assert_eq!(
+            parse_choice_partition_destinations(
+                "shuffle the chosen cards into your library and put the rest onto the battlefield"
+            ),
+            Some((Some(Zone::Library), Zone::Battlefield, false))
+        );
+        assert_eq!(
+            parse_choice_partition_destinations(
+                "shuffle the chosen cards into your library and put the rest onto the battlefield tapped"
+            ),
+            Some((Some(Zone::Library), Zone::Battlefield, true))
+        );
+        assert_eq!(
+            parse_choice_partition_destinations(
+                "shuffle the chosen cards into your library and put the rest into your hand"
+            ),
+            Some((Some(Zone::Library), Zone::Hand, false))
         );
     }
 
