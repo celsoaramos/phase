@@ -30,6 +30,7 @@ fn ai_chooses_ragavans_attack_target_and_completes_token_entry() {
         object_id,
         valid_targets,
         purpose: AttackTargetChoicePurpose::EnterAttacking,
+        ..
     } = &runner.state().waiting_for
     else {
         panic!("Ragavan must prompt the AI to choose a defender");

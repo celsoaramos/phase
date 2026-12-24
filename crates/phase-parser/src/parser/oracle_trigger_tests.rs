@@ -48330,8 +48330,8 @@ fn reaches_reselect_attack_target(def: &AbilityDefinition) -> bool {
 /// CR 508.7 + CR 608.2c: the anchored reselection production claims an
 /// announced target subject (Misleading Signpost) and the per-member "that
 /// creature" anaphor of a for-each loop (Windshaper Planetar's "for each
-/// attacking creature"), which binds as `ParentTarget`. The player-only self
-/// form (Capricopian) stays unimplemented.
+/// attacking creature", Tuvok's "for each of them"), which binds as
+/// `ParentTarget`. The player-only self form (Capricopian) stays unimplemented.
 #[test]
 fn reselect_production_claims_member_anaphors_and_keeps_self_form_unimplemented() {
     // Each parsed ability or trigger body, paired with the printed description
@@ -48418,6 +48418,38 @@ fn reselect_production_claims_member_anaphors_and_keeps_self_form_unimplemented(
     assert!(
         filter_contains_filter_prop(filter, &|prop| matches!(prop, FilterProp::Attacking { .. })),
         "{filter:?}"
+    );
+
+    // Tuvok: up to two targets, then one optional reselection over them.
+    let tuvok = defs(
+        "Flash\nWhen Tuvok enters during the declare attackers step, choose up to two target attacking creatures. For each of them, you may reselect which player or permanent that creature is attacking. (A creature can't attack its controller.)",
+        "Tuvok, Chief Tactical Officer",
+        &["Flash"],
+        &["Creature"],
+        &["Vulcan", "Officer"],
+    );
+    let [(_, officer)] = tuvok.as_slice() else {
+        panic!("one trigger: {tuvok:?}");
+    };
+    assert!(!has_unimplemented(officer), "{officer:?}");
+    assert_eq!(
+        officer
+            .multi_target
+            .as_ref()
+            .and_then(|spec| spec.max.clone()),
+        Some(QuantityExpr::Fixed { value: 2 }),
+        "up to two targets: {officer:?}"
+    );
+    let reselect = officer.sub_ability.as_deref().expect("the reselection");
+    assert!(reselect.optional, "{reselect:?}");
+    assert!(
+        matches!(
+            &*reselect.effect,
+            Effect::ReselectAttackTarget {
+                target: TargetFilter::ParentTarget
+            }
+        ),
+        "{reselect:?}"
     );
 
     for (text, name, keywords, subtypes) in [

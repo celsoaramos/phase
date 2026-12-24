@@ -3805,6 +3805,7 @@ pub(super) fn handle_resolution_choice(
                 object_id,
                 valid_targets,
                 purpose,
+                queued_reselections,
             },
             GameAction::ChooseEntryAttackTarget { target },
         ) => {
@@ -3835,8 +3836,17 @@ pub(super) fn handle_resolution_choice(
                 // creature's controller's (CR 508.7c), re-validated by the writer.
                 crate::types::game_state::AttackTargetChoicePurpose::Reselect => {
                     match crate::game::combat::reselect_attack_target(state, object_id, target) {
+                        // CR 508.7 + CR 608.2c: the next queued creature's
+                        // reselection is asked before the instruction completes.
                         crate::game::combat::ReselectOutcome::Reselected
-                        | crate::game::combat::ReselectOutcome::Unchanged => false,
+                        | crate::game::combat::ReselectOutcome::Unchanged => {
+                            crate::game::combat::choose_reselections_or_apply(
+                                state,
+                                &queued_reselections,
+                                player,
+                            )
+                            .is_some()
+                        }
                         // CR 608.2d + CR 508.7c: the offered destination stopped
                         // being legal while the choice was pending (its player left
                         // the game, CR 104.3a / CR 800.4a, or the permanent left or
@@ -3852,10 +3862,11 @@ pub(super) fn handle_resolution_choice(
                                 .contains(&target),
                                 "the writer refuses only a destination that is no longer listed"
                             );
-                            crate::game::combat::choose_reselected_attack_target_or_apply(
-                                state, object_id, player,
-                            )
-                            .is_some()
+                            let again: Vec<_> = std::iter::once(object_id)
+                                .chain(queued_reselections.iter().copied())
+                                .collect();
+                            crate::game::combat::choose_reselections_or_apply(state, &again, player)
+                                .is_some()
                         }
                     }
                 }

@@ -1546,6 +1546,7 @@ pub fn choose_entry_attack_target_or_enter(
                 object_id,
                 valid_targets,
                 purpose: crate::types::game_state::AttackTargetChoicePurpose::EnterAttacking,
+                queued_reselections: Vec::new(),
             };
             Some(controller)
         }
@@ -1696,27 +1697,45 @@ pub fn choose_reselected_attack_target_or_apply(
     attacker: ObjectId,
     chooser: PlayerId,
 ) -> Option<PlayerId> {
-    let valid_targets = valid_reselect_attack_targets(state, attacker);
-    match valid_targets.as_slice() {
-        [] => None,
-        [target] => {
-            // CR 608.2d: the sole legal destination is forced. It is listed, so
-            // the writer cannot refuse it (`valid_entry_attack_targets` offers
-            // only phased-in destinations that `bind_attack_target` pins).
-            let outcome = reselect_attack_target(state, attacker, *target);
-            debug_assert_ne!(outcome, ReselectOutcome::Refused);
-            None
-        }
-        _ => {
-            state.waiting_for = crate::types::game_state::WaitingFor::EntryAttackTargetChoice {
-                player: chooser,
-                object_id: attacker,
-                valid_targets,
-                purpose: crate::types::game_state::AttackTargetChoicePurpose::Reselect,
-            };
-            Some(chooser)
+    choose_reselections_or_apply(state, &[attacker], chooser)
+}
+
+/// CR 508.7 + CR 608.2c: reselect what each of `attackers` is attacking, in
+/// order ("for each attacking creature, you may reselect …", Windshaper
+/// Planetar; "for each of them", Tuvok). A creature with no legal destination
+/// is left as it is and one with a single destination takes it; the first
+/// creature with several parks the choice, carrying the creatures after it in
+/// `queued_reselections`, and returns the chooser. `None` when every creature
+/// was settled without a choice.
+pub fn choose_reselections_or_apply(
+    state: &mut GameState,
+    attackers: &[ObjectId],
+    chooser: PlayerId,
+) -> Option<PlayerId> {
+    for (index, &attacker) in attackers.iter().enumerate() {
+        let valid_targets = valid_reselect_attack_targets(state, attacker);
+        match valid_targets.as_slice() {
+            [] => {}
+            [target] => {
+                // CR 608.2d: the sole legal destination is forced. It is listed, so
+                // the writer cannot refuse it (`valid_entry_attack_targets` offers
+                // only phased-in destinations that `bind_attack_target` pins).
+                let outcome = reselect_attack_target(state, attacker, *target);
+                debug_assert_ne!(outcome, ReselectOutcome::Refused);
+            }
+            _ => {
+                state.waiting_for = crate::types::game_state::WaitingFor::EntryAttackTargetChoice {
+                    player: chooser,
+                    object_id: attacker,
+                    valid_targets,
+                    purpose: crate::types::game_state::AttackTargetChoicePurpose::Reselect,
+                    queued_reselections: attackers[index + 1..].to_vec(),
+                };
+                return Some(chooser);
+            }
         }
     }
+    None
 }
 
 /// CR 509.1g + CR 509.1h: Record both directions of a block edge.

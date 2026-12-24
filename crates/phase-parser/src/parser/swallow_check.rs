@@ -4135,6 +4135,25 @@ fn detect_dynamic_qty(
     {
         return;
     }
+    //   CR 508.7 + CR 608.2c  "Choose up to two target attacking creatures. For each
+    //              of them, you may reselect which player or permanent that creature
+    //              is attacking" (Tuvok, Chief Tactical Officer) — a multi-target spec
+    //              whose `ReselectAttackTarget { ParentTarget }` reselects each chosen
+    //              target in turn (`combat::choose_reselections_or_apply`).
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("for each of them, you may reselect which ")
+        && evidence.has_slot("multi_target")
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::ReselectAttackTarget {
+                    target: TargetFilter::ParentTarget,
+                }
+            )
+        })
+    {
+        return;
+    }
     //   CR 702.143d AddKeywordWithDerivedCost — foretell cost "equal to its mana cost
     //              reduced by {N}", computed per recipient by `CostDerivation`.
     //   CR 702.20a  AssignDamageFromToughness / AssignDamageAsThoughUnblocked —

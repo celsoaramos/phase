@@ -150,6 +150,7 @@ pub(super) fn offered_token_destination(
         object_id,
         valid_targets,
         purpose: AttackTargetChoicePurpose::EnterAttacking,
+        ..
     } = &runner.state().waiting_for
     else {
         panic!(

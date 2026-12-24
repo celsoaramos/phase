@@ -307,6 +307,7 @@ fn reselect_prompt(state: &GameState, chooser: PlayerId, attacker: ObjectId) -> 
             object_id,
             valid_targets,
             purpose,
+            ..
         } => {
             assert_eq!(*player, chooser, "the ability's controller chooses");
             assert_eq!(*object_id, attacker);

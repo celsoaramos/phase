@@ -4751,6 +4751,7 @@ fn an_owner_asks_the_attack_target_with_its_frame_in_place() {
             object_id,
             valid_targets,
             purpose,
+            ..
         } = &state.waiting_for
         else {
             unreachable!("checked by the driver");
@@ -5100,6 +5101,7 @@ fn a_seat_frame_asks_the_attack_target_after_the_entry() {
             object_id,
             valid_targets,
             purpose,
+            ..
         } = &state.waiting_for
         else {
             unreachable!("checked by the driver");

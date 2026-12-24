@@ -3,7 +3,7 @@
 //!
 //! The resolver only selects the attacking creature and the chooser; the
 //! legal destinations, the in-place rewrite and its journal entry all belong
-//! to `combat::choose_reselected_attack_target_or_apply` and
+//! to `combat::choose_reselections_or_apply` and
 //! `combat::reselect_attack_target`.
 
 use crate::game::combat;
@@ -26,22 +26,13 @@ pub fn resolve(
             "ReselectAttackTarget target".to_string(),
         ));
     };
+    // CR 608.2b: an illegal target leaves nothing to reselect. CR 506.4: an
+    // object that is not a listed attacking creature has no destinations
+    // (`combat::valid_reselect_attack_targets`), so nothing is offered or
+    // changed. CR 508.7 + CR 608.2c: several creatures ("for each attacking
+    // creature", "for each of them") are reselected one at a time, in order.
     let ids = super::resolved_effect_object_ids(state, ability, target);
-    match ids.as_slice() {
-        // CR 608.2b: an illegal target leaves nothing to reselect.
-        [] => {}
-        // CR 506.4: an object that is not a listed attacking creature has no
-        // destinations (`combat::valid_reselect_attack_targets`), so nothing is
-        // offered or changed.
-        [attacker] => {
-            combat::choose_reselected_attack_target_or_apply(state, *attacker, ability.controller);
-        }
-        _ => {
-            return Err(EffectError::InvalidParam(
-                "reselection names one attacking creature".to_string(),
-            ));
-        }
-    }
+    combat::choose_reselections_or_apply(state, &ids, ability.controller);
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::ReselectAttackTarget,
         source_id: ability.source_id,

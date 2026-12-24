@@ -667,6 +667,7 @@ fn raph_and_mikey_kept_creature_entry_attack_choice_selects_a_planeswalker() {
             object_id,
             valid_targets,
             purpose,
+            ..
         } => {
             assert_eq!(*player, P0, "the entrant's controller chooses");
             assert_eq!(

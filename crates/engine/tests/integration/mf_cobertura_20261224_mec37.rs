@@ -5,6 +5,10 @@
 //!   or permanent that creature is attacking." Cada criatura atacante tem a sua
 //!   própria reescolha, uma de cada vez (CR 508.7 + CR 608.2c), e continua
 //!   atacando (CR 508.7a), sempre um oponente do seu controlador (CR 508.7c).
+//! - Tuvok, Chief Tactical Officer: "choose up to two target attacking
+//!   creatures. For each of them, you may reselect which player or permanent
+//!   that creature is attacking." Só os alvos escolhidos são reescolhidos, cada
+//!   um com a sua escolha (CR 115.1d + CR 508.7).
 
 use engine::game::combat::AttackTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
@@ -18,10 +22,17 @@ use engine::types::player::PlayerId;
 const P2: PlayerId = PlayerId(2);
 
 const WINDSHAPER: &str = "Flash\nFlying\nWhen this creature enters during the declare attackers step, for each attacking creature, you may reselect which player or permanent that creature is attacking. (It can't attack its controller or their permanents.)";
+const TUVOK: &str = "Flash\nWhen Tuvok enters during the declare attackers step, choose up to two target attacking creatures. For each of them, you may reselect which player or permanent that creature is attacking. (A creature can't attack its controller.)";
 
 fn add_windshaper(sc: &mut GameScenario, owner: PlayerId) -> ObjectId {
     sc.add_creature_to_hand_from_oracle(owner, "Windshaper Planetar", 4, 4, WINDSHAPER)
         .from_oracle_text_with_keywords(&["Flash", "Flying"], WINDSHAPER)
+        .id()
+}
+
+fn add_tuvok(sc: &mut GameScenario, owner: PlayerId) -> ObjectId {
+    sc.add_creature_to_hand_from_oracle(owner, "Tuvok, Chief Tactical Officer", 2, 3, TUVOK)
+        .from_oracle_text_with_keywords(&["Flash"], TUVOK)
         .id()
 }
 
@@ -288,4 +299,47 @@ fn windshaper_planetar_outside_declare_attackers_changes_nothing() {
         attack_target(b.r.state(), b.attackers[0]),
         AttackTarget::Player(P1)
     );
+}
+
+/// CR 115.1d + CR 508.7: Tuvok reselects only its two chosen targets, each with
+/// its own choice; the third attacker keeps attacking P1.
+#[test]
+fn tuvok_reselects_each_chosen_attacking_creature() {
+    let mut b = board(3, add_tuvok);
+    let (first, second, third) = (b.attackers[0], b.attackers[1], b.attackers[2]);
+    b.attack_and_pass_to_p1();
+    b.cast_until_decision(&[first, second]);
+    let asked = b.answer_reselections(|attacker| {
+        if attacker == first {
+            AttackTarget::Player(P2)
+        } else {
+            AttackTarget::Player(P1)
+        }
+    });
+    assert_eq!(asked, vec![first, second], "the two targets, in order");
+    b.assert_trigger_done();
+    assert_eq!(attack_target(b.r.state(), first), AttackTarget::Player(P2));
+    assert_eq!(attack_target(b.r.state(), second), AttackTarget::Player(P1));
+    assert_eq!(attack_target(b.r.state(), third), AttackTarget::Player(P1));
+
+    b.finish_combat();
+    assert_eq!(life(b.r.state(), P2), 19);
+    assert_eq!(life(b.r.state(), P1), 15);
+}
+
+/// CR 508.7: Tuvok with both targets sent to P2 moves both; the untargeted
+/// attacker is never asked.
+#[test]
+fn tuvok_moves_both_targets_and_leaves_the_rest() {
+    let mut b = board(3, add_tuvok);
+    let (first, second, third) = (b.attackers[0], b.attackers[1], b.attackers[2]);
+    b.attack_and_pass_to_p1();
+    b.cast_until_decision(&[second, third]);
+    let asked = b.answer_reselections(|_| AttackTarget::Player(P2));
+    assert_eq!(asked, vec![second, third]);
+    assert!(!asked.contains(&first));
+    b.assert_trigger_done();
+    assert_eq!(attack_target(b.r.state(), first), AttackTarget::Player(P1));
+    assert_eq!(attack_target(b.r.state(), second), AttackTarget::Player(P2));
+    assert_eq!(attack_target(b.r.state(), third), AttackTarget::Player(P2));
 }

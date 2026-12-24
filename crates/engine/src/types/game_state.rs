@@ -26619,6 +26619,12 @@ pub enum WaitingFor {
             skip_serializing_if = "AttackTargetChoicePurpose::is_enter_attacking"
         )]
         purpose: AttackTargetChoicePurpose,
+        /// CR 508.7 + CR 608.2c: the attacking creatures still waiting for
+        /// their own reselection after `object_id` ("for each attacking
+        /// creature, you may reselect …", Windshaper Planetar), asked in this
+        /// order once this choice is answered. Empty for a single creature.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        queued_reselections: Vec<ObjectId>,
     },
     /// CR 103.5 + 103.5b: London mulligan — each un-kept player decides
     /// simultaneously. The `pending` list holds every player who has not yet
@@ -75817,6 +75823,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 AttackTarget::Player(PlayerId(2)),
             ],
             purpose,
+            queued_reselections: Vec::new(),
         }
     }
 

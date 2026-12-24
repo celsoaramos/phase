@@ -824,6 +824,7 @@ mod tests {
                 object_id: ObjectId(1),
                 valid_targets: Vec::new(),
                 purpose: Default::default(),
+                queued_reselections: Vec::new(),
             }),
             None,
         );
