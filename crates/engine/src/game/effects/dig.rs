@@ -874,10 +874,6 @@ pub(crate) fn move_mass_put_all_selected(
     );
 }
 
-/// Shared fixture for the whole-set-constraint (total mana value budget) dig
-/// tests in this module and in `ai_support::candidates`, `game::interaction`
-/// and `game::visibility`.
-
 /// CR 614.1c + CR 614.12 + CR 122.1: the Dig's per-card conditional entry
 /// counters with their counts resolved as the Dig resolves (the filters are
 /// read later, per kept card, as it enters the battlefield).
@@ -901,6 +897,9 @@ fn resolve_conditional_keep_counters(
         .collect()
 }
 
+/// Shared fixture for the whole-set-constraint (total mana value budget) dig
+/// tests in this module and in `ai_support::candidates`, `game::interaction`
+/// and `game::visibility`.
 #[cfg(test)]
 pub(crate) mod constrained_dig_fixture {
     use super::*;
