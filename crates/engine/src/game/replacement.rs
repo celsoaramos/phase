@@ -222,6 +222,26 @@ fn replacement_source_host(rid: ReplacementId, def: &ReplacementDefinition) -> O
     def.source_object.unwrap_or(rid.source)
 }
 
+/// CR 614.1a: whether a floating (pending-state) replacement's player scope
+/// covers `player`. A floating replacement has no host permanent, so "you" is
+/// the installing player latched at resolution (`source_controller`), and it
+/// has no enchanted player (CR 303.4m).
+fn floating_player_scope_matches(
+    repl_def: &ReplacementDefinition,
+    player: PlayerId,
+    source_controller: PlayerId,
+) -> bool {
+    match &repl_def.valid_player {
+        Some(crate::types::ability::ReplacementPlayerScope::Opponent) => {
+            player != source_controller
+        }
+        Some(crate::types::ability::ReplacementPlayerScope::You) => player == source_controller,
+        Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
+        Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer) => false,
+        None => player == source_controller,
+    }
+}
+
 /// CR 614.1a + CR 611.2a: the floating replacements a spell or ability created
 /// that still stand (not used up), each with the host its host-relative
 /// references name, as the candidate scan in `find_applicable_replacements`
@@ -8199,15 +8219,22 @@ fn planeswalk_replacement_scope_matches(
 /// `find_applicable_replacements`, like the other player events. A definition
 /// without an `execute` (the parser's stub for a body it can't read in full)
 /// never matches, so it can't stop a loss without doing its effect.
+///
+/// CR 614.1a + CR 611.2a: a floating shield a resolving spell created ("The
+/// next time you would lose the game this turn, instead …" — Stunning
+/// Reversal) is read from the pending store under its host (the sentinel when
+/// it has none), under the same carries-a-body rule.
 fn game_loss_matcher(event: &ProposedEvent, source: ObjectId, state: &GameState) -> bool {
+    let carries_body = |def: &ReplacementDefinition| {
+        def.event == ReplacementEvent::GameLoss && def.execute.is_some()
+    };
     matches!(event, ProposedEvent::GameLoss { .. })
-        && state.objects.get(&source).is_some_and(|obj| {
+        && (state.objects.get(&source).is_some_and(|obj| {
             // The pipeline already gated the candidate as functioning; this
             // only reads whether its definition carries a body.
-            obj.replacement_definitions
-                .iter_all()
-                .any(|def| def.event == ReplacementEvent::GameLoss && def.execute.is_some())
-        })
+            obj.replacement_definitions.iter_all().any(carries_body)
+        }) || live_floating_replacements(state)
+            .any(|(host, def)| host == source && carries_body(def)))
 }
 
 /// CR 104.3 + CR 614.6: "If you would lose the game, instead [effect]" — the
@@ -8223,18 +8250,24 @@ fn game_loss_applier(
     state: &mut GameState,
     events: &mut Vec<GameEvent>,
 ) -> ApplyResult {
-    let Some(source) = state.objects.get(&rid.source) else {
+    // CR 614.1a: the sentinel-aware lookup reads a floating shield from the
+    // pending store and an object's own definition otherwise. A floating
+    // shield's "you" is the player who created it (latched at install).
+    let Some(def) = replacement_choice_definition(state, rid) else {
         return ApplyResult::Modified(event);
     };
-    let Some(execute) = source
-        .replacement_definitions
-        .get_by_rid(rid)
-        .and_then(|def| def.execute.clone())
+    let Some(execute) = def.execute.clone() else {
+        return ApplyResult::Modified(event);
+    };
+    let host = replacement_source_host(rid, def);
+    let Some(controller) = def
+        .source_controller
+        .filter(|_| rid.source == ObjectId(0))
+        .or_else(|| state.objects.get(&host).map(|obj| obj.controller))
     else {
         return ApplyResult::Modified(event);
     };
-    let controller = source.controller;
-    let chain = build_resolved_from_def(&execute, rid.source, controller);
+    let chain = build_resolved_from_def(&execute, host, controller);
     let _ = crate::game::effects::resolve_ability_chain(state, &chain, events, 1);
     ApplyResult::Prevented
 }
@@ -12808,23 +12841,13 @@ fn find_applicable_replacements_for_batch(
                     // (Words of Worship/Wilding) scope by the installing player
                     // captured at resolution, not the source permanent's live
                     // controller.
-                    if let ProposedEvent::Draw { player_id, .. } = event {
-                        let player_ok = match &repl_def.valid_player {
-                            Some(crate::types::ability::ReplacementPlayerScope::Opponent) => {
-                                *player_id != source_controller
-                            }
-                            Some(crate::types::ability::ReplacementPlayerScope::You) => {
-                                *player_id == source_controller
-                            }
-                            Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
-                            // CR 303.4m: a pending-state replacement has no
-                            // host permanent, so it has no enchanted player.
-                            Some(
-                                crate::types::ability::ReplacementPlayerScope::EnchantedPlayer,
-                            ) => false,
-                            None => *player_id == source_controller,
-                        };
-                        if !player_ok {
+                    // CR 104.3 + CR 614.1a: a floating "the next time you would
+                    // lose the game" shield (Stunning Reversal) scopes by the
+                    // installing player the same way.
+                    if let ProposedEvent::Draw { player_id, .. }
+                    | ProposedEvent::GameLoss { player_id, .. } = event
+                    {
+                        if !floating_player_scope_matches(repl_def, *player_id, source_controller) {
                             continue;
                         }
                     }
@@ -12842,22 +12865,7 @@ fn find_applicable_replacements_for_batch(
                         if !planeswalk_replacement_scope_matches(repl_def, *cause) {
                             continue;
                         }
-                        let player_ok = match &repl_def.valid_player {
-                            Some(crate::types::ability::ReplacementPlayerScope::Opponent) => {
-                                *player_id != source_controller
-                            }
-                            Some(crate::types::ability::ReplacementPlayerScope::You) => {
-                                *player_id == source_controller
-                            }
-                            Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
-                            // CR 303.4m: a pending-state replacement has no
-                            // host permanent, so it has no enchanted player.
-                            Some(
-                                crate::types::ability::ReplacementPlayerScope::EnchantedPlayer,
-                            ) => false,
-                            None => *player_id == source_controller,
-                        };
-                        if !player_ok {
+                        if !floating_player_scope_matches(repl_def, *player_id, source_controller) {
                             continue;
                         }
                     }

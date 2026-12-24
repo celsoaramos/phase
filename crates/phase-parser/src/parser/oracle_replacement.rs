@@ -10214,7 +10214,14 @@ pub(crate) fn parse_windowed_graveyard_redirect_install(text: &str) -> Option<Ef
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
     let Some(def) = parse_graveyard_redirect_replacement(&lower, &stripped, &stripped) else {
-        return parse_turn_scoped_die_exile_install(&lower);
+        return parse_turn_scoped_die_exile_install(&lower).or_else(|| {
+            // CR 611.2a: the one-shot "next time you would lose the game this
+            // turn" shield installs as a floating replacement.
+            parse_next_game_loss_shield(&lower, &stripped).map(|def| Effect::AddTargetReplacement {
+                replacement: Box::new(def),
+                target: TargetFilter::None,
+            })
+        });
     };
     def.expiry.as_ref()?;
     Some(Effect::AddTargetReplacement {
@@ -19355,6 +19362,14 @@ fn parse_event_substitution_replacement(
         return Some(def);
     }
 
+    // CR 611.2a: "The next time you would lose the game this turn, instead …"
+    // states its own window, so it is created by the resolving spell
+    // (Stunning Reversal), not printed on the card: decline it here and let
+    // the windowed-install route read it as a floating shield.
+    if parse_next_game_loss_shield(norm_lower, original_text).is_some() {
+        return None;
+    }
+
     // "would lose the game" — Platinum Angel, Lich's Mastery
     if nom_primitives::scan_contains(norm_lower, "would lose the game") {
         return Some(
@@ -19392,8 +19407,15 @@ fn parse_you_would_lose_the_game_instead(
             tag::<_, _, OracleError<'_>>("if you would lose the game, instead ").parse(i)?;
         Ok((i, ()))
     })?;
-    // Pull the effect from the original line (same normalization, original
-    // case) so card-name casing survives into the effect parser.
+    game_loss_instead_definition(rest, original_text)
+}
+
+/// CR 104.3 + CR 614.1a + CR 614.6: the "you would lose the game … instead
+/// [effect]" definition both the printed form and the spell-created form
+/// share. `rest` is the lowercase tail after "instead "; the body is read from
+/// the same offset of `original_text` (same normalization, original case) so
+/// card-name casing survives into the effect parser.
+fn game_loss_instead_definition(rest: &str, original_text: &str) -> Option<ReplacementDefinition> {
     let body = original_text
         .get(original_text.len().checked_sub(rest.len())?..)?
         .trim()
@@ -19413,6 +19435,29 @@ fn parse_you_would_lose_the_game_instead(
         .execute(execute)
         .description(original_text.to_string());
     def.valid_player = Some(ReplacementPlayerScope::You);
+    Some(def)
+}
+
+/// CR 104.3 + CR 614.1a + CR 614.5 + CR 611.2a: "The next time you would lose
+/// the game this turn, instead [effect]." (Stunning Reversal). A resolving
+/// spell creates a one-shot shield: it gets a single opportunity to replace a
+/// loss of its controller (consumed on use) and ends with the turn
+/// (CR 514.2) if unused.
+#[inline(never)]
+fn parse_next_game_loss_shield(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("the next time you would lose the game"),
+        tag(" this turn"),
+        tag(", instead "),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let mut def = game_loss_instead_definition(rest, original_text)?;
+    def.consume_on_apply = true;
+    def.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
     Some(def)
 }
 

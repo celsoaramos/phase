@@ -5503,6 +5503,11 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // carried-subject player-counter clause (Vraska's Fall). Trailing `.or()` arm
     // mirroring `starts_remove_counter_clause_lower`.
     .or(value((), starts_gets_counter_clause_lower))
+    // CR 119.5 + CR 608.2c: "your life total becomes N" is its own
+    // subject-predicate instruction (Stunning Reversal: "draw seven cards and
+    // your life total becomes 1"); a possessive life-total subject followed by
+    // "becomes" never continues the prior conjunct's noun phrase.
+    .or(value((), tag("your life total becomes ")))
     // CR 205.1a + CR 613.1d + CR 702.171b: a bare "becomes <descriptor>"
     // conjunct joined by " and " is a second animation/designation predicate whose
     // subject is carried over (anaphorically) from the prior conjunct — the same
