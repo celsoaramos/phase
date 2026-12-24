@@ -10,6 +10,8 @@
 //!   aumenta o custo de quem a mira (CR 601.2f).
 //! - Shackles of Treachery: no gatilho concedido, "Equipment attached to it" é
 //!   o Equipamento preso à própria criatura (CR 301.5 + CR 603.2).
+//! - Animal Friend: "for each Aura and Equipment attached to this creature other
+//!   than Animal Friend" exclui o concedente da contagem (CR 201.5a).
 //!
 //! Cada teste joga a carta pelo caminho de produção (`GameScenario` +
 //! `GameRunner::cast`), com casos de controle.
@@ -477,4 +479,98 @@ fn shackles_of_treachery_destroys_equipment_attached_to_it() {
         "3 de poder mais +1/+1 de cada Equipamento"
     );
     assert_eq!(runner.state().objects[&stolen].zone, Zone::Battlefield);
+}
+
+// ---------------------------------------------------------------- Animal Friend
+
+/// Animal Friend {1}{G} Enchantment — Aura — texto Oracle literal (Scryfall).
+const ANIMAL_FRIEND: &str = "Enchant creature\nEnchanted creature has \"Whenever this \
+     creature attacks, create a 1/1 green Squirrel creature token. Put a +1/+1 counter on \
+     that token for each Aura and Equipment attached to this creature other than Animal \
+     Friend.\"";
+
+fn make_attachment(runner: &mut GameRunner, id: ObjectId, subtype: &str, host: ObjectId) {
+    let obj = runner.state_mut().objects.get_mut(&id).expect("anexo");
+    obj.card_types.subtypes.push(subtype.to_string());
+    obj.base_card_types = obj.card_types.clone();
+    engine::game::effects::attach::attach_to(runner.state_mut(), id, host);
+}
+
+/// P0 ataca com uma criatura que tem Animal Friend e, se `extras`, mais uma
+/// Aura e um Equipamento. Devolve os marcadores +1/+1 do Esquilo criado.
+fn animal_friend_attack(extras: bool) -> u32 {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let bear = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let friend = sc
+        .add_enchantment_from_oracle(P0, "Animal Friend", ANIMAL_FRIEND)
+        .id();
+    let others = extras.then(|| {
+        (
+            sc.add_enchantment_from_oracle(P0, "Other Aura", "Enchant creature")
+                .id(),
+            sc.add_artifact_from_oracle(P0, "Gear", EQUIPMENT).id(),
+        )
+    });
+    sc.with_library_top(P0, &LIBRARY);
+    sc.with_library_top(P1, &LIBRARY);
+    let mut runner = sc.build();
+    make_attachment(&mut runner, friend, "Aura", bear);
+    if let Some((aura, gear)) = others {
+        make_attachment(&mut runner, aura, "Aura", bear);
+        make_attachment(&mut runner, gear, "Equipment", bear);
+    }
+
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("o urso ataca");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(engine::types::actions::GameAction::PassPriority)
+                    .expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let squirrels: Vec<_> = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name.contains("Squirrel"))
+        .collect();
+    assert_eq!(squirrels.len(), 1, "o gatilho de ataque cria um Esquilo");
+    squirrels[0]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[test]
+fn animal_friend_parses_without_gaps() {
+    let gaps = gaps_with(
+        "Animal Friend",
+        &["Enchant"],
+        &["Enchantment"],
+        &["Aura"],
+        ANIMAL_FRIEND,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// CR 303.4 + CR 301.5 + CR 201.5a: conta a outra Aura e o Equipamento presos à
+/// criatura, sem contar o próprio Animal Friend.
+#[test]
+fn animal_friend_counts_other_attachments() {
+    assert_eq!(animal_friend_attack(true), 2);
+}
+
+/// Controle: só o Animal Friend preso — o Esquilo entra sem marcadores.
+#[test]
+fn animal_friend_alone_counts_nothing() {
+    assert_eq!(animal_friend_attack(false), 0);
 }

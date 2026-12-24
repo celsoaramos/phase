@@ -10242,7 +10242,26 @@ pub(crate) fn attachment_object_count(types: Vec<TypeFilter>, prop: FilterProp) 
 fn parse_for_each_attached_to_source(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, types) = parse_attachment_type_list(input)?;
     let (rest, prop) = parse_attachment_referent_prop(rest)?;
-    Ok((rest, attachment_object_count(types, prop)))
+    let (rest, exclusion) = opt(preceded(
+        tag(" "),
+        crate::parser::oracle_target::parse_other_than_exclusion,
+    ))
+    .parse(rest)?;
+    let mut count = attachment_object_count(types, prop);
+    if let (
+        Some(exclusion),
+        QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(typed),
+        },
+    ) = (exclusion, &mut count)
+    {
+        // CR 109.1 + CR 201.5a: "… attached to this creature other than
+        // <granter>" (Animal Friend) leaves the named object out of the count;
+        // the shared "other than" authority maps a granted body's own card name
+        // to the granting object and "~" to the source.
+        typed.properties.push(exclusion);
+    }
+    Ok((rest, count))
 }
 
 fn parse_for_each_attacking_controller_type(input: &str) -> OracleResult<'_, QuantityRef> {

@@ -12372,7 +12372,7 @@ pub(crate) fn starts_attachment_relative_clause(input: &str) -> bool {
 /// forms are refused, leaving the suffix unconsumed. The host noun is the
 /// closed singular set of `parse_attached_host_noun`. CR 201.5a: a granted
 /// body's own card name excludes the granting object (`FilterProp::DistinctFrom`).
-fn parse_other_than_exclusion(input: &str) -> OracleResult<'_, FilterProp> {
+pub(crate) fn parse_other_than_exclusion(input: &str) -> OracleResult<'_, FilterProp> {
     preceded(
         tag("other than "),
         alt((
