@@ -1016,3 +1016,64 @@ fn per_target_reselection_loops_over_the_chosen_creatures() {
         "{reselect:#?}"
     );
 }
+
+/// CR 608.2c + CR 608.2h: "Count the number of <objects>. <sentence using that
+/// number>" folds the counted quantity into the second sentence — Rumbling
+/// Ruin's "can't block" reads power against the counter count.
+#[test]
+fn counted_number_feeds_the_following_sentence() {
+    let parsed = parse(
+        "When this creature enters, count the number of +1/+1 counters on creatures you control. Creatures your opponents control with power less than or equal to that number can't block this turn.",
+        "Rumbling Ruin",
+        &[],
+        &["Creature"],
+        &["Elemental"],
+    );
+    let execute = parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger runs");
+    let text = format!("{execute:?}");
+    assert!(!text.contains("Unimplemented"), "{text}");
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*execute.effect
+    else {
+        panic!("expected a grant, got {:?}", execute.effect);
+    };
+    assert_eq!(
+        static_abilities[0].mode,
+        crate::types::statics::StaticMode::CantBlock
+    );
+    assert!(
+        text.contains("PtComparison") && text.contains("CountersOnObjects"),
+        "{text}"
+    );
+}
+
+/// Control: Invincible Hymn's life-total sentence still reads the count, and a
+/// second sentence without "that number" is left alone.
+#[test]
+fn counted_number_keeps_the_life_total_reader_and_needs_the_anaphor() {
+    let hymn = parse(
+        "Count the number of cards in your library. Your life total becomes that number.",
+        "Invincible Hymn",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let text = format!("{:?}", hymn.abilities);
+    assert!(
+        !text.contains("Unimplemented") && text.contains("SetLifeTotal"),
+        "{text}"
+    );
+    let probe = parse(
+        "Count the number of cards in your library. Draw a card.",
+        "Probe",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let text = format!("{:?}", probe.abilities);
+    assert!(text.contains("Unimplemented"), "{text}");
+}

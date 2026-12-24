@@ -21947,3 +21947,180 @@ fn tuvok_declined_keeps_every_attack() {
     assert_eq!(targets, [AttackTarget::Player(P1); 3]);
     assert!(asked.is_empty(), "{asked:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Rumbling Ruin — "When this creature enters, count the number of +1/+1
+// counters on creatures you control. Creatures your opponents control with
+// power less than or equal to that number can't block this turn."
+// Seismic Stomp (classe) — "Creatures without flying can't block this turn."
+// ---------------------------------------------------------------------------
+
+const RUMBLING_RUIN: &str = "When this creature enters, count the number of +1/+1 counters on creatures you control. Creatures your opponents control with power less than or equal to that number can't block this turn.";
+
+/// O que muda no tabuleiro depois que o efeito resolveu.
+#[derive(Clone, Copy, PartialEq)]
+enum AfterResolution {
+    Nothing,
+    /// Mais três marcadores +1/+1 no Lobo de P0 (o número contado não muda).
+    MoreCounters,
+    /// Uma criatura 1/1 "Novo" de P1 entra no campo.
+    NewCreature,
+}
+
+/// Põe no campo, depois da resolução, uma criatura `name` de P1 (1/1, sem
+/// voar) e devolve a sua id.
+fn new_p1_creature(runner: &mut GameRunner, name: &str) -> ObjectId {
+    use engine::types::card_type::CoreType;
+    let state = runner.state_mut();
+    let card_id = engine::types::identifiers::CardId(state.next_object_id);
+    let id =
+        engine::game::zones::create_object(state, card_id, P1, name.to_string(), Zone::Battlefield);
+    let obj = state.objects.get_mut(&id).unwrap();
+    obj.card_types.core_types.push(CoreType::Creature);
+    obj.base_card_types = obj.card_types.clone();
+    obj.power = Some(1);
+    obj.toughness = Some(1);
+    obj.base_power = Some(1);
+    obj.base_toughness = Some(1);
+    state.layers_dirty.mark_full();
+    engine::game::layers::evaluate_layers(state);
+    id
+}
+
+/// Passa a prioridade até a pilha esvaziar.
+fn settle_stack(runner: &mut GameRunner) {
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    panic!("a pilha não esvaziou");
+}
+
+/// O Lobo de P0 ataca P1; devolve se o bloqueio de `blocker` foi aceito.
+fn lobo_blocked_by(runner: &mut GameRunner, lobo: ObjectId, blocker: ObjectId) -> bool {
+    use engine::game::combat::AttackTarget;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(lobo, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    runner.declare_blockers(&[(blocker, lobo)]).is_ok()
+}
+
+/// Rumbling Ruin entra (com `cast`) com dois marcadores +1/+1 entre as
+/// criaturas de P0; `after` muda o tabuleiro; devolve, para cada criatura de
+/// P1 nomeada em `blocker`, se ela pôde bloquear o Lobo.
+fn rumbling_ruin(cast: bool, after: AfterResolution, blocker: &str) -> bool {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let lobo = s.add_creature(P0, "Lobo", 1, 1).id();
+    s.with_counter(lobo, CounterType::Plus1Plus1, 2);
+    let mut p1 = std::collections::HashMap::new();
+    p1.insert("Dois", s.add_creature(P1, "Dois", 2, 2).id());
+    p1.insert("Tres", s.add_creature(P1, "Tres", 3, 3).id());
+    let ruin = s
+        .add_creature_to_hand_from_oracle(P0, "Rumbling Ruin", 6, 6, RUMBLING_RUIN)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if cast {
+        assert!(try_cast(&mut runner, ruin), "conjura");
+        settle_stack(&mut runner);
+    }
+    match after {
+        AfterResolution::Nothing => {}
+        AfterResolution::MoreCounters => {
+            let state = runner.state_mut();
+            *state
+                .objects
+                .get_mut(&lobo)
+                .unwrap()
+                .counters
+                .entry(CounterType::Plus1Plus1)
+                .or_insert(0) += 3;
+            state.layers_dirty.mark_full();
+            engine::game::layers::evaluate_layers(state);
+        }
+        AfterResolution::NewCreature => {
+            let novo = new_p1_creature(&mut runner, "Novo");
+            p1.insert("Novo", novo);
+        }
+    }
+    let blocker = p1[blocker];
+    lobo_blocked_by(&mut runner, lobo, blocker)
+}
+
+/// CR 608.2h: o número (2) é contado na resolução; a criatura de poder 2 não
+/// bloqueia e a de poder 3 bloqueia.
+#[test]
+fn rumbling_ruin_compares_power_with_the_counted_number() {
+    assert!(!rumbling_ruin(true, AfterResolution::Nothing, "Dois"));
+    assert!(rumbling_ruin(true, AfterResolution::Nothing, "Tres"));
+}
+
+/// CR 608.2h: marcadores que chegam depois não mudam o número contado — a
+/// criatura de poder 3 continua podendo bloquear.
+#[test]
+fn rumbling_ruin_number_stays_fixed_after_resolution() {
+    assert!(rumbling_ruin(true, AfterResolution::MoreCounters, "Tres"));
+}
+
+/// CR 611.2c: "can't block" não muda características, então o conjunto é
+/// relido: a criatura que entra depois, com poder 1, não bloqueia.
+///
+/// Lacuna conhecida (a carta fica parcial): uma mudança de poder depois da
+/// resolução, por marcadores ou bônus (camada 7), não é relida, porque o
+/// motor enxerta a restrição na camada 6, antes das camadas de P/T.
+#[test]
+fn rumbling_ruin_population_stays_live() {
+    assert!(!rumbling_ruin(true, AfterResolution::NewCreature, "Novo"));
+}
+
+/// Controle: sem o Rumbling Ruin, a criatura de poder 2 bloqueia.
+#[test]
+fn rumbling_ruin_control_without_the_trigger_blocks() {
+    assert!(rumbling_ruin(false, AfterResolution::Nothing, "Dois"));
+}
+
+/// CR 611.2c + CR 509.1b: "Creatures without flying can't block this turn"
+/// (Seismic Stomp) alcança a criatura sem voar que entra depois da resolução;
+/// o controle sem a mágica bloqueia.
+#[test]
+fn broadcast_cant_block_reaches_a_creature_that_enters_later() {
+    let stomp = |cast: bool| {
+        let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
+        let lobo = s.add_creature(P0, "Lobo", 2, 2).id();
+        let spell = s
+            .add_spell_to_hand_from_oracle(
+                P0,
+                "Seismic Stomp",
+                false,
+                "Creatures without flying can't block this turn.",
+            )
+            .with_mana_cost(free())
+            .id();
+        let mut runner = s.build();
+        if cast {
+            assert!(try_cast(&mut runner, spell), "conjura");
+            settle_stack(&mut runner);
+        }
+        let novo = new_p1_creature(&mut runner, "Novo");
+        lobo_blocked_by(&mut runner, lobo, novo)
+    };
+    assert!(!stomp(true));
+    assert!(stomp(false));
+}

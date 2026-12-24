@@ -54918,23 +54918,30 @@ fn rewrite_each_creature_sacrificed_by_its_controller(text: &str) -> Option<Stri
     ))
 }
 
-/// CR 119.5 + CR 608.2c: "Count the number of <objects>. Your life total
-/// becomes that number." (Invincible Hymn) — the first sentence only names the
-/// number the second one uses; it does nothing by itself. Fold it into the
-/// life-total sentence ("your life total becomes the number of <objects>"),
-/// which the life-total grammar already reads. Only this two-sentence shape is
-/// folded.
-fn rewrite_count_then_life_total_becomes(text: &str) -> Option<String> {
+/// CR 608.2c + CR 608.2h: "Count the number of <objects>. <instruction using
+/// that number>" — the first sentence only names the number the second one
+/// uses; it does nothing by itself, and the number is determined once, as the
+/// ability resolves. Fold it into the second sentence by replacing its single
+/// "that number" with "the number of <objects>", which that sentence's own
+/// grammar already reads: Invincible Hymn ("Your life total becomes that
+/// number", CR 119.5) and Rumbling Ruin ("Creatures your opponents control with
+/// power less than or equal to that number can't block this turn"). Only this
+/// two-sentence shape, with exactly one "that number", is folded.
+fn rewrite_count_then_that_number(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let body = lower.trim_end().trim_end_matches('.');
     let (rest, _) = tag::<_, _, OracleError<'_>>("count the number of ")
         .parse(body)
         .ok()?;
     let (_, (counted, tail)) = nom_primitives::split_once_on(rest, ". ").ok()?;
-    if tail != "your life total becomes that number" || counted.contains('.') {
+    if counted.contains('.') || tail.contains('.') {
         return None;
     }
-    Some(format!("your life total becomes the number of {counted}."))
+    let (_, (before, after)) = nom_primitives::split_once_on(tail, "that number").ok()?;
+    if nom_primitives::split_once_on(after, "that number").is_ok() {
+        return None;
+    }
+    Some(format!("{before}the number of {counted}{after}."))
 }
 
 /// CR 608.2c + CR 707.12: "Choose a <type> card exiled this way and copy it
@@ -61281,8 +61288,8 @@ fn parse_effect_chain_ir_body(
     let text = shuffled_self_and_target.as_deref().unwrap_or(text);
     let chosen_then_copied = split_choose_exiled_and_copy(text);
     let text = chosen_then_copied.as_deref().unwrap_or(text);
-    let counted_life_total = rewrite_count_then_life_total_becomes(text);
-    let text = counted_life_total.as_deref().unwrap_or(text);
+    let counted_number = rewrite_count_then_that_number(text);
+    let text = counted_number.as_deref().unwrap_or(text);
     let passive_sacrifice = rewrite_each_creature_sacrificed_by_its_controller(text);
     let text = passive_sacrifice.as_deref().unwrap_or(text);
     let lower = text.to_ascii_lowercase();
