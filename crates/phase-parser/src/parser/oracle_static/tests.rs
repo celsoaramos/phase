@@ -18625,21 +18625,25 @@ fn assert_rider_reaches_the_rider_branch(text: &str, rider: &str, expected: Opti
     assert_eq!(read, expected, "{rider:?}");
 }
 
-/// CR 118.9b: Ninja Teen's Level 3 rider requires sneak, which the engine can't
-/// cast from the graveyard, so the permission is declined (an honest gap)
-/// rather than modeled with a method that has no legal cast.
+/// CR 118.9b + CR 702.190a: Ninja Teen's Level 3 rider requires sneak, so the
+/// permission is modeled with `required_cast_keyword == Some(Sneak)` and a
+/// creature-card selection.
 #[test]
-fn graveyard_cast_permission_ninja_teen_sneak_rider_is_declined() {
+fn graveyard_cast_permission_ninja_teen_sneak_rider_is_modeled() {
     let text = "You may cast creature spells from your graveyard using their sneak abilities.";
-    assert_rider_reaches_the_rider_branch(
-        text,
-        " using their sneak abilities",
-        Some(KeywordKind::Sneak),
-    );
+    let def = parse_static_line(text).expect("the sneak-only permission parses");
+    let StaticMode::GraveyardCastPermission {
+        required_cast_keyword,
+        ..
+    } = def.mode
+    else {
+        panic!("expected a graveyard permission, got {:?}", def.mode);
+    };
+    assert_eq!(required_cast_keyword, Some(KeywordKind::Sneak));
     assert!(
-        parse_static_line(text)
-            .is_none_or(|def| !matches!(def.mode, StaticMode::GraveyardCastPermission { .. })),
-        "a sneak-only graveyard permission must not be modeled"
+        format!("{:?}", def.affected).contains("Creature"),
+        "the permission selects creature cards: {:?}",
+        def.affected
     );
 }
 

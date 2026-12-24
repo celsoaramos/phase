@@ -2507,6 +2507,35 @@ pub(in crate::game) fn priority_activate_ability_announcements(
         .collect()
 }
 
+/// CR 702.190a + CR 118.9b + CR 601.2a: whether `object_id`, in a graveyard,
+/// can be cast for its sneak cost (returning `creature_to_return`) under a
+/// graveyard permission that admits the sneak method ("You may cast creature
+/// spells from your graveyard using their sneak abilities." — Ninja Teen).
+fn graveyard_sneak_admitted(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    creature_to_return: ObjectId,
+) -> bool {
+    state
+        .objects
+        .get(&object_id)
+        .is_some_and(|object| object.zone == Zone::Graveyard)
+        && matches!(
+            resolve_graveyard_authority(
+                state,
+                player,
+                object_id,
+                Some(CastingVariant::Sneak {
+                    returned_creature: creature_to_return,
+                    placement: None,
+                }),
+                None,
+            ),
+            Ok(GraveyardAuthorityResolution::Complete(_))
+        )
+}
+
 /// Enumerates Sneak casts through the existing keyword-cost, affordability,
 /// and combat authorities for the active player in declare blockers.
 pub(in crate::game) fn priority_sneak_announcements(
@@ -2533,7 +2562,15 @@ pub(in crate::game) fn priority_sneak_announcements(
         .iter()
         .find(|candidate| candidate.id == player)
         .into_iter()
-        .flat_map(|candidate| candidate.hand.iter().copied())
+        // CR 702.190a + CR 118.9b: the hand, and the graveyard cards a
+        // permission lets be cast using their sneak abilities (Ninja Teen).
+        .flat_map(|candidate| {
+            candidate
+                .hand
+                .iter()
+                .copied()
+                .chain(candidate.graveyard.iter().copied())
+        })
         .filter_map(|hand_object| {
             crate::game::keywords::effective_sneak_cost(state, hand_object)?;
             state
@@ -2546,6 +2583,15 @@ pub(in crate::game) fn priority_sneak_announcements(
                 .iter()
                 .copied()
                 .filter_map(move |creature_to_return| {
+                    let in_graveyard = state
+                        .objects
+                        .get(&hand_object)
+                        .is_some_and(|object| object.zone == Zone::Graveyard);
+                    if in_graveyard
+                        && !graveyard_sneak_admitted(state, player, hand_object, creature_to_return)
+                    {
+                        return None;
+                    }
                     let cost = effective_spell_cost_for_variant(
                         state,
                         player,
@@ -12035,7 +12081,10 @@ fn prepare_spell_cast_announced_inner(
     // declare-blockers timing (CR 702.190a), returns the unblocked attacker
     // as cost payment, and — for permanent spells only (CR 702.190b) —
     // places the permanent tapped+attacking on resolution.
-    let sneak_cost = if obj.zone == Zone::Hand {
+    // CR 702.190a + CR 118.9b: sneak is paid from the hand, or from the
+    // graveyard under a permission admitting the sneak method (Ninja Teen),
+    // which the rider authority above has already bound.
+    let sneak_cost = if matches!(obj.zone, Zone::Hand | Zone::Graveyard) {
         super::keywords::effective_sneak_cost(state, object_id)
     } else {
         None
@@ -21637,8 +21686,9 @@ pub fn handle_cast_spell_as_sneak_with_payment_mode(
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
     // Sanity: object exists, matches card_id, and is in the caster's hand.
-    // CR 702.190a: Sneak is a hand-cast alt-cost; graveyard/exile casts are
-    // not legal under this keyword.
+    // CR 702.190a + CR 601.2a: Sneak is cast from wherever the card may be
+    // cast: the hand, or the graveyard under a permission that admits the
+    // sneak method (CR 118.9b: Ninja Teen's "using their sneak abilities").
     let obj = state.objects.get(&hand_object).ok_or_else(|| {
         EngineError::InvalidAction(format!("Object {hand_object:?} does not exist"))
     })?;
@@ -21647,9 +21697,14 @@ pub fn handle_cast_spell_as_sneak_with_payment_mode(
             "Object {hand_object:?} does not match card_id {card_id:?}",
         )));
     }
-    if obj.zone != Zone::Hand || obj.owner != player {
+    let castable_zone = match obj.zone {
+        Zone::Hand => obj.owner == player,
+        Zone::Graveyard => graveyard_sneak_admitted(state, player, hand_object, creature_to_return),
+        _ => false,
+    };
+    if !castable_zone {
         return Err(EngineError::ActionNotAllowed(
-            "Sneak-cast requires a hand card owned by the caster".to_string(),
+            "Sneak-cast requires a hand card owned by the caster, or a graveyard card a permission lets be cast using its sneak ability".to_string(),
         ));
     }
 

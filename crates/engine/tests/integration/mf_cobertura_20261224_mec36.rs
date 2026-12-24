@@ -7,11 +7,16 @@
 //!   não-Humana sua em jogo, Brokkos sai do cemitério pelo custo de mutação e
 //!   se funde a ela (CR 702.140c); sem essa criatura, não há conjuração, nem
 //!   pelo custo impresso.
+//! - Ninja Teen: no nível 3, "Creature cards in your graveyard have sneak
+//!   {3}{B}" e "You may cast creature spells from your graveyard using their
+//!   sneak abilities" deixam conjurar a criatura do cemitério por sneak na
+//!   etapa de declaração de bloqueadores, devolvendo um atacante não bloqueado
+//!   (CR 702.190a + CR 118.9b); ela entra virada e atacando (CR 702.190b).
 //!
 //! Cada teste joga a carta pelo caminho de produção (`GameScenario` +
 //! `GameRunner`), com casos de controle.
 
-use engine::game::scenario::{GameRunner, GameScenario, P0};
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -36,7 +41,7 @@ fn add_mana(runner: &mut GameRunner, mana: ManaType, count: usize) {
 fn brokkos_setup(host: bool) -> (GameRunner, ObjectId, Option<ObjectId>) {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    for player in [P0, engine::game::scenario::P1] {
+    for player in [P0, P1] {
         for name in LIBRARY {
             scenario.add_card_to_library_top(player, name);
         }
@@ -64,6 +69,29 @@ fn brokkos_setup(host: bool) -> (GameRunner, ObjectId, Option<ObjectId>) {
     add_mana(&mut runner, ManaType::Green, 2);
     add_mana(&mut runner, ManaType::Colorless, 2);
     (runner, brokkos, host_id)
+}
+
+/// Lacunas de cobertura da face montada a partir do texto Oracle.
+fn gaps_of(name: &str, types: &[&str], subtypes: &[&str], oracle: &str) -> Vec<String> {
+    let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+    let subtypes: Vec<String> = subtypes.iter().map(|t| t.to_string()).collect();
+    let parsed = engine::parser::parse_oracle_text(oracle, name, &[], &types, &subtypes);
+    let face = engine::types::card::CardFace {
+        name: name.to_string(),
+        oracle_text: Some(oracle.to_string()),
+        keywords: parsed.extracted_keywords.clone(),
+        abilities: parsed.abilities,
+        triggers: parsed.triggers,
+        static_abilities: parsed.statics,
+        replacements: parsed.replacements,
+        modal: parsed.modal,
+        parse_warnings: parsed.parse_warnings,
+        additional_cost: parsed.additional_cost,
+        casting_restrictions: parsed.casting_restrictions,
+        casting_options: parsed.casting_options,
+        ..Default::default()
+    };
+    engine::game::coverage::card_face_gaps(&face)
 }
 
 fn offered_cast(runner: &GameRunner, id: ObjectId) -> Option<GameAction> {
@@ -190,4 +218,123 @@ fn brokkos_without_a_mutate_host_stays_in_the_graveyard() {
     assert!(cast_from_graveyard(&mut runner, brokkos).is_err());
     assert_eq!(runner.state().objects[&brokkos].zone, Zone::Graveyard);
     assert_eq!(runner.state().players[0].mana_pool.total(), 6);
+}
+
+const NINJA_TEEN: &str = "(Gain the next level as a sorcery to add its ability.)\nWhenever a creature you control leaves the battlefield, each opponent loses 1 life.\n{1}{B}: Level 2\nCreatures you control get +1/+0 and have menace.\n{B}: Level 3\nCreature cards in your graveyard have sneak {3}{B}.\nYou may cast creature spells from your graveyard using their sneak abilities.";
+
+/// Ninja Teen em `level` no campo de P0, uma criatura atacante de P0 não
+/// bloqueada na etapa de declaração de bloqueadores, um Ogro {2}{R}{R} no
+/// cemitério de P0 e {3}{B} na reserva.
+fn ninja_teen_setup(level: u8) -> (GameRunner, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::DeclareBlockers);
+    for player in [P0, P1] {
+        for name in LIBRARY {
+            scenario.add_card_to_library_top(player, name);
+        }
+    }
+    // O subtipo Class liga cada habilidade ao seu nível (CR 716.2a).
+    let teen = {
+        let mut builder = scenario.add_enchantment_from_oracle(P0, "Ninja Teen", "");
+        builder.with_subtypes(vec!["Class"]);
+        builder.from_oracle_text(NINJA_TEEN);
+        builder.id()
+    };
+    let attacker = scenario.add_creature(P0, "Sneaky Scout", 1, 1).id();
+    let ogre = scenario
+        .add_creature_to_graveyard(P0, "Graveyard Ogre", 4, 4)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red, ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&teen)
+        .unwrap()
+        .class_level = Some(level);
+    runner.state_mut().phase = Phase::DeclareBlockers;
+    runner.state_mut().active_player = P0;
+    runner.state_mut().priority_player = P0;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P0 };
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&attacker)
+        .unwrap()
+        .tapped = true;
+    runner.state_mut().combat = Some(engine::game::combat::CombatState {
+        attackers: vec![engine::game::combat::AttackerInfo::attacking_player(
+            attacker, P1,
+        )],
+        ..Default::default()
+    });
+    engine::game::layers::flush_layers(runner.state_mut());
+    add_mana(&mut runner, ManaType::Black, 1);
+    add_mana(&mut runner, ManaType::Colorless, 3);
+    (runner, ogre, attacker)
+}
+
+fn offered_sneak(runner: &GameRunner, spell: ObjectId) -> Option<GameAction> {
+    engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .find(|action| {
+            matches!(action, GameAction::CastSpellAsSneak { hand_object, .. } if *hand_object == spell)
+        })
+}
+
+#[test]
+fn ninja_teen_parses_without_gaps() {
+    let found = gaps_of("Ninja Teen", &["Enchantment"], &["Class"], NINJA_TEEN);
+    assert!(found.is_empty(), "lacunas: {found:?}");
+}
+
+/// CR 702.190a + CR 118.9b: no nível 3, um card de criatura do cemitério tem
+/// sneak {3}{B} e pode ser conjurado do cemitério por ele, devolvendo um
+/// atacante não bloqueado; entra virado e atacando (CR 702.190b).
+#[test]
+fn ninja_teen_level_3_sneaks_a_creature_from_the_graveyard() {
+    let (mut runner, ogre, attacker) = ninja_teen_setup(3);
+    let action = offered_sneak(&runner, ogre).expect("the graveyard sneak cast is offered");
+    runner.act(action).expect("the sneak cast is accepted");
+    assert_eq!(runner.state().objects[&attacker].zone, Zone::Hand);
+    assert_eq!(runner.state().objects[&ogre].zone, Zone::Stack);
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+    // O gatilho do Ninja Teen (a criatura devolvida saiu do campo) resolve
+    // antes, por cima do Ogro.
+    let p1_life = runner.state().players[1].life;
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().players[1].life, p1_life - 1);
+    let ogre_obj = &runner.state().objects[&ogre];
+    assert_eq!(ogre_obj.zone, Zone::Battlefield);
+    assert!(ogre_obj.tapped, "a sneaked permanent enters tapped");
+    assert!(
+        runner
+            .state()
+            .combat
+            .as_ref()
+            .is_some_and(|combat| combat.attackers.iter().any(|a| a.object_id == ogre)),
+        "and attacking"
+    );
+}
+
+/// Controle: no nível 1 o card do cemitério não tem sneak nem permissão, e não
+/// sai do cemitério.
+#[test]
+fn ninja_teen_level_1_leaves_the_graveyard_creature_alone() {
+    let (mut runner, ogre, attacker) = ninja_teen_setup(1);
+    assert!(offered_sneak(&runner, ogre).is_none());
+    let card_id = runner.state().objects[&ogre].card_id;
+    assert!(runner
+        .act(GameAction::CastSpellAsSneak {
+            hand_object: ogre,
+            card_id,
+            creature_to_return: attacker,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_err());
+    assert_eq!(runner.state().objects[&ogre].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&attacker].zone, Zone::Battlefield);
 }
