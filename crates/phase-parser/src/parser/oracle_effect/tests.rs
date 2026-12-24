@@ -121191,6 +121191,62 @@ fn each_player_chosen_graveyard_group_binds_its_mover() {
     }
 }
 
+fn per_player_fanout_spell(oracle: &str) -> AbilityDefinition {
+    let parsed = parse_oracle_text(oracle, "Fanout", &[], &["Sorcery".to_string()], &[]);
+    parsed.abilities.first().expect("fanout spell").clone()
+}
+
+/// CR 115.1 + CR 603.3d: an unquantified "target" in a per-player fanout is
+/// one required target per seat, and "those players" names those seats, each
+/// sacrificing the announced permanent it controls (CR 701.21a).
+#[test]
+fn required_per_player_fanout_binds_those_players_to_its_seats() {
+    let def = per_player_fanout_spell(
+        "For each player, choose target permanent that player controls. \
+         Those players sacrifice those permanents.",
+    );
+    let Effect::TargetOnly { target } = def.effect.as_ref() else {
+        panic!("expected a stack target declaration, got {def:#?}");
+    };
+    assert_eq!(
+        super::target_filter_controller_ref(target),
+        Some(ControllerRef::TargetPlayer)
+    );
+    assert_eq!(def.target_choice_timing, TargetChoiceTiming::Stack);
+    assert_eq!(
+        def.multi_target,
+        Some(MultiTargetSpec::bounded_expr(
+            QuantityExpr::Fixed { value: 1 },
+            QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount {
+                    filter: PlayerFilter::All
+                }
+            }
+        ))
+    );
+    let sacrifice = def.sub_ability.as_deref().expect("the sacrifice");
+    assert!(
+        matches!(sacrifice.effect.as_ref(), Effect::Sacrifice { .. }),
+        "{sacrifice:#?}"
+    );
+    assert_eq!(sacrifice.player_scope, Some(PlayerFilter::All));
+}
+
+/// An "up to one" fanout names no "those players": a seat that chose nothing
+/// is not one of them, so the subject stays an honest gap.
+#[test]
+fn optional_per_player_fanout_leaves_those_players_unbound() {
+    let def = per_player_fanout_spell(
+        "For each player, choose up to one target permanent that player controls. \
+         Those players sacrifice those permanents.",
+    );
+    let sacrifice = def.sub_ability.as_deref().expect("the second sentence");
+    assert!(
+        matches!(sacrifice.effect.as_ref(), Effect::Unimplemented { .. }),
+        "{sacrifice:#?}"
+    );
+}
+
 fn assert_afterlife_mover_and_rider(oracle: &str) {
     let parsed = parse_oracle_text(
         oracle,

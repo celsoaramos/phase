@@ -7621,13 +7621,27 @@ pub(super) fn probe_each_player_target_fanout(
     })?;
     // The verb-level strip also accepts counts on untargeted objects.
     // Require the target article in the original body before peeling it.
-    let (optional_target, target_phrase) =
-        scan_fanout_target_spec(body, is_optional_single_target)?;
-    let (stripped, spec) = strip_any_number_quantifier(body);
-    let spec = spec.unwrap_or(optional_target);
-    if !is_optional_single_target(&spec) {
-        return None;
-    }
+    let (spec, target_phrase, stripped) =
+        match scan_fanout_target_spec(body, is_optional_single_target) {
+            Some((optional_target, target_phrase)) => {
+                let (stripped, spec) = strip_any_number_quantifier(body);
+                let spec = spec.unwrap_or(optional_target);
+                if !is_optional_single_target(&spec) {
+                    return None;
+                }
+                (spec, target_phrase, stripped)
+            }
+            // CR 115.1 + CR 603.3d: an unquantified "target" in a bare
+            // declaration ("choose target permanent that player controls" —
+            // Vaevictis Asmadi, the Dire) names one required target for every
+            // seat; a seat with no legal target leaves the ability without one.
+            // An action verb keeps its own route (Turf War's counter).
+            None => (
+                MultiTargetSpec::fixed(1, 1),
+                scan_required_fanout_target(body)?,
+                body.to_string(),
+            ),
+        };
     let mut scratch = ctx.clone();
     scratch.relative_player_scope = Some(ControllerRef::TargetPlayer);
     scratch.head_window = HeadWindowProbe::Armed;
@@ -7640,8 +7654,10 @@ pub(super) fn probe_each_player_target_fanout(
         &mut scratch,
         super::DamageTargetContext::InheritedTargets,
     );
+    let declaration_only = matches!(clause.effect, Effect::TargetOnly { .. });
     (is_per_player_target_fanout_clause(&clause, &population)
-        && fully_parsed_fanout_target(target_remainder, &clause))
+        && fully_parsed_fanout_target(target_remainder, &clause)
+        && (declaration_only || is_optional_single_target(&spec)))
     .then_some(EachPlayerTargetFanoutAdmission {
         body_offset: text.len() - body.len(),
         population,
@@ -7888,6 +7904,15 @@ pub(crate) fn target_filter_is_single_object_target(filter: &TargetFilter) -> bo
 /// from becoming optional target slots.
 fn per_opponent_target_fanout_min(text: &str) -> usize {
     usize::from(scan_fanout_target_spec(text, MultiTargetSpec::min_is_fixed_zero).is_none())
+}
+
+/// CR 115.1: the bare target phrase ("target permanent that player controls")
+/// of a fanout body that prints no quantifier.
+fn scan_required_fanout_target(text: &str) -> Option<&str> {
+    nom_primitives::scan_at_word_boundaries(text, |input| {
+        let (_, ()) = peek(value((), tag("target "))).parse(input)?;
+        Ok((input, input))
+    })
 }
 
 fn scan_fanout_target_spec(

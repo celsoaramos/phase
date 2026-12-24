@@ -178,3 +178,147 @@ fn shredder_makes_no_copy_without_another_opponent() {
         Some(AttackTarget::Player(P1))
     );
 }
+
+// ---------------------------------------------------------------------------
+// Vaevictis Asmadi, the Dire
+// ---------------------------------------------------------------------------
+
+/// Vaevictis Asmadi, the Dire {3}{B}{B}{R}{R} Legendary Creature — Elder
+/// Dragon 6/6, verbatim Scryfall Oracle text.
+const VAEVICTIS: &str = "Flying\nWhenever Vaevictis Asmadi attacks, for each player, choose \
+target permanent that player controls. Those players sacrifice those permanents. Each player \
+who sacrificed a permanent this way reveals the top card of their library, then puts it onto \
+the battlefield if it's a permanent card.";
+
+struct VaevictisBoard {
+    runner: GameRunner,
+    vaevictis: ObjectId,
+    my_bear: ObjectId,
+    their_bear: Option<ObjectId>,
+    my_top: ObjectId,
+    their_top: ObjectId,
+}
+
+/// Two players in P0's precombat main. P0 controls Vaevictis and a Bear, and
+/// a creature card is on top of P0's library. P1 controls a Grizzly when
+/// `their_permanent`, and an instant card is on top of P1's library.
+fn vaevictis_board(their_permanent: bool) -> VaevictisBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Library Card"; 4]);
+    let my_top = sc.add_creature_to_library_top(P0, "Top Beast", 3, 3).id();
+    let their_top = sc.add_spell_to_library_top(P1, "Top Bolt", true).id();
+    let vaevictis = sc
+        .add_creature_from_oracle(P0, "Vaevictis Asmadi, the Dire", 6, 6, VAEVICTIS)
+        .as_legendary()
+        .with_subtypes(vec!["Elder", "Dragon"])
+        .id();
+    let my_bear = sc.add_creature(P0, "Bear", 2, 2).id();
+    let their_bear = their_permanent.then(|| sc.add_creature(P1, "Grizzly", 2, 2).id());
+    let mut runner = sc.build();
+    for _ in 0..12 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
+            break;
+        }
+        step(&mut runner);
+    }
+    VaevictisBoard {
+        runner,
+        vaevictis,
+        my_bear,
+        their_bear,
+        my_top,
+        their_top,
+    }
+}
+
+/// Declares Vaevictis attacking P1 and answers its trigger, choosing the
+/// first offered target that is one of `picks`, until the trigger is gone.
+fn vaevictis_attacks(board: &mut VaevictisBoard, picks: &[ObjectId]) {
+    let runner = &mut board.runner;
+    runner
+        .declare_attackers(&[(board.vaevictis, AttackTarget::Player(P1))])
+        .expect("declare attackers");
+    let needles: Vec<String> = picks
+        .iter()
+        .map(|id| format!("ObjectId({})", id.0))
+        .collect();
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let named = actions
+                    .iter()
+                    .find(|a| {
+                        let text = format!("{a:?}");
+                        needles.iter().any(|n| text.contains(n.as_str()))
+                    })
+                    .cloned();
+                let action = named
+                    .or_else(|| actions.into_iter().next())
+                    .expect("a legal answer");
+                act(runner, action);
+            }
+        }
+    }
+    panic!(
+        "the attack trigger never resolved: {:?}",
+        runner.state().waiting_for
+    );
+}
+
+fn zone_of(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+/// CR 115.1 + CR 701.21a + CR 608.2c: P0 targets its own Bear and P1's
+/// Grizzly; each controller sacrifices the one it controls. Each player who
+/// sacrificed reveals their top card: P0's creature card enters the
+/// battlefield, P1's instant card stays on top of the library.
+#[test]
+fn vaevictis_each_player_sacrifices_the_chosen_permanent_and_reveals() {
+    let mut board = vaevictis_board(true);
+    let their_bear = board.their_bear.expect("P1 controls the Grizzly");
+    let picks = [board.my_bear, their_bear];
+    vaevictis_attacks(&mut board, &picks);
+    let runner = &board.runner;
+
+    assert_eq!(zone_of(runner, board.my_bear), Zone::Graveyard);
+    assert_eq!(zone_of(runner, their_bear), Zone::Graveyard);
+    assert_eq!(zone_of(runner, board.vaevictis), Zone::Battlefield);
+    assert_eq!(
+        zone_of(runner, board.my_top),
+        Zone::Battlefield,
+        "P0 sacrificed and revealed a creature card: it enters"
+    );
+    assert_eq!(runner.state().objects[&board.my_top].controller, P0);
+    assert_eq!(
+        zone_of(runner, board.their_top),
+        Zone::Library,
+        "P1 revealed an instant card: it stays"
+    );
+    assert_eq!(
+        runner.state().players[1].library.front(),
+        Some(&board.their_top)
+    );
+}
+
+/// Control (2018-07-13 ruling): P1 controls no permanents, so the ability
+/// has no legal target for P1 and is removed from the stack: nothing is
+/// sacrificed and nothing is revealed.
+#[test]
+fn vaevictis_does_nothing_when_a_player_controls_no_permanent() {
+    let mut board = vaevictis_board(false);
+    let picks = [board.my_bear];
+    vaevictis_attacks(&mut board, &picks);
+    let runner = &board.runner;
+
+    assert_eq!(zone_of(runner, board.my_bear), Zone::Battlefield);
+    assert_eq!(zone_of(runner, board.vaevictis), Zone::Battlefield);
+    assert_eq!(zone_of(runner, board.my_top), Zone::Library);
+}

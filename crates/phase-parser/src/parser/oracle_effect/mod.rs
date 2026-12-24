@@ -43262,6 +43262,43 @@ fn strip_owner_relative_each_other_player_subject(text: &str) -> Option<&str> {
     .map(|(_, rest)| rest)
 }
 
+/// CR 608.2c + CR 115.1: the seats of the nearest earlier independent clause
+/// when it is a per-player target fanout whose every seat names a required
+/// target ("for each player, choose target permanent that player controls" —
+/// Vaevictis Asmadi, the Dire). Each seat controls one announced target, so the
+/// plural "those players" names exactly that population. An "up to one" fanout
+/// names no such set: a seat that chose nothing is not one of "those players".
+fn chain_required_per_player_fanout_population(clauses: &[ClauseIr]) -> Option<PlayerFilter> {
+    let clause = clauses
+        .iter()
+        .rev()
+        .find(|clause| !matches!(clause.disposition, ClauseDisposition::Continue { .. }))?;
+    let Effect::TargetOnly { target } = &clause.parsed.effect else {
+        return None;
+    };
+    let spec = clause
+        .multi_target
+        .as_ref()
+        .or(clause.parsed.multi_target.as_ref())?;
+    let Some(QuantityExpr::Ref {
+        qty: QuantityRef::PlayerCount { filter },
+    }) = &spec.max
+    else {
+        return None;
+    };
+    (clause.condition.is_none()
+        && !spec.min_is_fixed_zero()
+        && target_filter_controller_ref(target) == Some(ControllerRef::TargetPlayer))
+    .then(|| filter.clone())
+}
+
+fn strip_those_players_subject(text: &str) -> Option<String> {
+    let ((), rest) = nom_on_lower(text, &text.to_lowercase(), |i| {
+        value((), tag("those players ")).parse(i)
+    })?;
+    Some(subject::deconjugate_verb(rest))
+}
+
 fn strip_each_of_them_subject(text: &str) -> Option<String> {
     let ((), rest) = nom_on_lower(text, &text.to_lowercase(), |i| {
         value((), tag("each of them ")).parse(i)
@@ -64919,6 +64956,11 @@ fn parse_effect_chain_ir_body(
                         stripped,
                         true,
                     )
+                } else if let Some((population, stripped)) =
+                    chain_required_per_player_fanout_population(builder.clauses())
+                        .zip(strip_those_players_subject(&text))
+                {
+                    (Some(population), stripped, true)
                 } else {
                     let subject_worded = nom_on_lower(&text, &text.to_lowercase(), |i| {
                         value((), tag("each ")).parse(i)
