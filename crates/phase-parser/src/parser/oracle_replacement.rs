@@ -15532,8 +15532,10 @@ fn parse_during_draw_step_antecedent(lower: &str) -> Option<ControllerRef> {
 /// count change is consumed by `copy_spell::copy_count_with_replacements` at the
 /// copy-count site — copies are produced by the `repeat_for` loop, not the
 /// `ProposedEvent` pipeline, so this replacement is queried directly rather than
-/// proposed. The additional copies always permit new targets (standard wording
-/// for this class), satisfied by each copy's existing retarget step.
+/// proposed. The additional copies permit new targets — CR 707.10c, granted by
+/// the printed "You may choose new targets for the additional copy" — which the
+/// copy loop gives every replacement-added copy. That rider is part of this
+/// grammar: a line without it, or with anything after it, is not this class.
 fn parse_copy_count_replacement(lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
     use crate::types::ability::QuantityModification;
 
@@ -15551,9 +15553,16 @@ fn parse_copy_count_replacement(lower: &str, original_text: &str) -> Option<Repl
         let (i, n) = alt((value(1u32, tag("an")), nom_primitives::parse_number)).parse(i)?;
         let (i, _) = tag(" additional ").parse(i)?;
         let (i, _) = alt((tag("times"), tag("time"))).parse(i)?;
+        // CR 707.10c: the retarget rider for the added copies.
+        let (i, _) = (
+            tag(". you may choose new targets for the additional "),
+            alt((tag("copies"), tag("copy"))),
+            opt(tag(".")),
+        )
+            .parse(i)?;
         Ok((i, n))
     })
-    .map(|(n, _)| n)?;
+    .and_then(|(n, rest)| rest.trim().is_empty().then_some(n))?;
 
     Some(
         ReplacementDefinition::new(ReplacementEvent::CopySpell)
@@ -41520,7 +41529,7 @@ mod snapshot_tests {
 
         let def = super::parse_replacement_line(
             "If you would copy a spell one or more times, instead copy it that many times \
-             plus 2 additional times.",
+             plus 2 additional times. You may choose new targets for the additional copies.",
             "Hypothetical Double Staff",
         )
         .expect("plural numbered copy-count replacement must parse");
@@ -41530,6 +41539,16 @@ mod snapshot_tests {
             def.quantity_modification,
             Some(QuantityModification::Plus { value: 2 })
         );
+    }
+
+    /// CR 707.10c: the added copies' retarget permission is printed, so a line
+    /// without that rider is not this class.
+    #[test]
+    fn copy_count_replacement_requires_the_additional_copy_retarget_rider() {
+        let text = "If you would copy a spell one or more times, instead copy it that many \
+                    times plus an additional time.";
+        let lower = text.to_lowercase();
+        assert!(super::parse_copy_count_replacement(&lower, text).is_none());
     }
 
     #[test]

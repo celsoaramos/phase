@@ -2927,6 +2927,12 @@ fn any_ability_is_optional(parsed: &ParsedAbilities) -> bool {
                 r.mode,
                 ReplacementMode::Optional { .. } | ReplacementMode::MayCost { .. }
             ) || r.execute.as_deref().is_some_and(def_tree_has_optional)
+                // CR 707.10c: a copy-count replacement (Twinning Staff) is built
+                // only with its "you may choose new targets for the additional
+                // copy" rider; the copy loop opens that retarget choice for each
+                // copy the replacement adds.
+                || (r.event == crate::types::replacements::ReplacementEvent::CopySpell
+                    && r.quantity_modification.is_some())
         })
         // Static modes that ARE the "you may" permission — their entire
         // semantic content is granting an optional player action:

@@ -20321,3 +20321,66 @@ fn open_the_way_without_the_cap_line_is_bounded_by_mana() {
     let uncapped = OPEN_THE_WAY.split_once('\n').expect("two lines").1;
     assert_eq!(open_the_way(uncapped), (5, 5));
 }
+
+const TWINNING_STAFF: &str = "If you would copy a spell one or more times, instead copy it that many times plus an additional time. You may choose new targets for the additional copy.\n{7}, {T}: Copy target instant or sorcery spell you control. You may choose new targets for the copy.";
+
+/// Copia um Shock (alvo: P1) com uma mágica que mantém os alvos do original.
+/// Devolve (cópias criadas, escolhas de novos alvos oferecidas).
+fn twinning_staff(with_staff: bool) -> (usize, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    if with_staff {
+        scenario.add_artifact_from_oracle(P0, "Twinning Staff", TWINNING_STAFF);
+    }
+    let shock = scenario
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, "Shock deals 2 damage to any target.")
+        .with_mana_cost(free())
+        .id();
+    let copier = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Eco Fiel",
+            true,
+            "Copy target instant or sorcery spell.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(shock).target_player(P1).commit();
+    runner.cast(copier).target_object(shock).commit();
+    let mut prompts = 0;
+    for _ in 0..6 {
+        match runner.state().waiting_for {
+            WaitingFor::CopyRetarget { player: P0, .. } => {
+                prompts += 1;
+                runner
+                    .act(GameAction::KeepAllCopyTargets)
+                    .expect("keep the copy's targets");
+            }
+            WaitingFor::Priority { .. } if runner.state().objects[&copier].zone == Zone::Stack => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    let copies = runner
+        .state()
+        .stack
+        .iter()
+        .filter(|entry| entry.id != shock)
+        .count();
+    (copies, prompts)
+}
+
+/// CR 707.10 + CR 707.10c: Twinning Staff soma uma cópia; a cópia original
+/// mantém o alvo sem perguntar e só a cópia adicional oferece novos alvos.
+#[test]
+fn twinning_staff_adds_a_copy_that_may_choose_new_targets() {
+    assert_eq!(twinning_staff(true), (2, 1));
+}
+
+/// Controle: sem o cajado, uma cópia, com os alvos do original e sem pergunta.
+#[test]
+fn copy_without_twinning_staff_keeps_its_targets_silently() {
+    assert_eq!(twinning_staff(false), (1, 0));
+}
