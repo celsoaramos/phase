@@ -1158,10 +1158,17 @@ pub fn parse_target_with_syntax<'a>(
 /// player target noun — the slot names every player of the head noun's
 /// population except the anchor player. The anchor must end at a word
 /// boundary, so a longer anchor phrase is never half-read.
+///
+/// CR 603.2 + CR 608.2k: "other than that player" names the triggering
+/// event's player ("At the beginning of enchanted player's upkeep, any number
+/// of target players other than that player …" — Curse of Surveillance), read
+/// only when `that_player` carries that player as a player filter; anywhere
+/// else the anaphor has no anchor and the arm declines.
 #[inline(never)]
 fn parse_target_player_other_than(
     input: &str,
     head_relation: PlayerRelation,
+    that_player: Option<PlayerFilter>,
 ) -> Option<(TargetFilter, &str)> {
     let lower = input.to_lowercase();
     let (exclude, rest) = nom_on_lower(input, &lower, |i| {
@@ -1171,6 +1178,10 @@ fn parse_target_player_other_than(
                 alt((
                     value(PlayerFilter::Controller, tag("you")),
                     value(PlayerFilter::SourceOwner, tag("~'s owner")),
+                    |i| match that_player.clone() {
+                        Some(anchor) => value(anchor, tag("that player")).parse(i),
+                        None => Err(oracle_err(i)),
+                    },
                 )),
             ),
             peek(alt((eof, tag(" "), tag(","), tag(".")))),
@@ -1929,8 +1940,18 @@ fn parse_target_with_referent<'a>(
             };
             // CR 115.1 + CR 601.2c: "target player other than <anchor>" excludes
             // the anchor player from the slot's legal domain (Crown of Doom).
+            // CR 603.2 + CR 608.2k: inside a trigger, "that player" is the
+            // triggering event's player — the same default
+            // `parse_event_context_ref` reads — unless the condition bound the
+            // anaphor to another player, in which case the arm declines.
+            let that_player = (ctx.in_trigger
+                && matches!(
+                    ctx.relative_player_scope,
+                    None | Some(ControllerRef::TriggeringPlayer)
+                ))
+            .then_some(PlayerFilter::TriggeringPlayer);
             if let Some((bound, clause_rest)) =
-                parse_target_player_other_than(after_noun, head_relation)
+                parse_target_player_other_than(after_noun, head_relation, that_player)
             {
                 return (bound, clause_rest, syntax);
             }
