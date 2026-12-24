@@ -2060,6 +2060,9 @@ fn seeded_set_split_put_chain(
 ///   to that card's mana value to that permanent or player" (Soulfire
 ///   Eruption) — one exile and one damage event for each target, which may be
 ///   a player.
+/// - CR 508.7: "you may reselect which player or permanent that creature is
+///   attacking" (Tuvok, Chief Tactical Officer) — one reselection, and one
+///   "you may", for each chosen attacking creature.
 ///
 /// Other bodies keep their prior parse.
 #[inline(never)]
@@ -2153,6 +2156,12 @@ fn strip_for_each_chosen_target_prefix(
                     true
                 }
         }),
+        // CR 508.7 + CR 608.2c: "you may reselect which player or permanent that
+        // creature is attacking" (Tuvok) — each chosen attacking creature is
+        // reselected on its own, with its own "you may".
+        Effect::ReselectAttackTarget {
+            target: TargetFilter::ParentTarget,
+        } => parsed.sub_ability.is_none(),
         _ => false,
     };
     claimed.then_some((body, whole_chain))
@@ -16956,9 +16965,10 @@ fn parse_effect_clause_inner_with_damage_context(
         let mut clause = parse_effect_clause_with_damage_context(rest, ctx, damage_context);
         // CR 508.7: a reselection names one attacking creature
         // (`effects::reselect_attack_target`), so this distributor cannot hand
-        // it several targets; the clause stays a gap (Tuvok). The per-member
-        // loop "for each attacking creature, … that creature" binds one member
-        // per iteration and does not pass through here (Windshaper Planetar).
+        // it several targets; such a clause stays a gap. The per-target loop
+        // (`strip_for_each_chosen_target_prefix`, Tuvok) and the per-member loop
+        // "for each attacking creature, … that creature" (Windshaper Planetar)
+        // bind one creature per iteration and do not pass through here.
         if matches!(clause.effect, Effect::ReselectAttackTarget { .. }) {
             let gap = nom_on_lower(rest, &rest.to_lowercase(), |input| {
                 value((), opt(tag("you may "))).parse(input)

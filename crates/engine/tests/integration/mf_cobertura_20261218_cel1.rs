@@ -21843,3 +21843,107 @@ fn windshaper_planetar_declined_keeps_every_attack() {
     assert_eq!(second, AttackTarget::Player(P1));
     assert!(asked.is_empty(), "{asked:?}");
 }
+
+const TUVOK: &str = "Flash\nWhen Tuvok enters during the declare attackers step, choose up to two target attacking creatures. For each of them, you may reselect which player or permanent that creature is attacking. (A creature can't attack its controller.)";
+
+/// Tuvok, Chief Tactical Officer: três atacantes contra P1, os dois primeiros
+/// escolhidos como alvo. Aceitando, o primeiro passa a atacar P2 e o segundo
+/// fica em P1. Devolve o alvo de ataque de cada atacante e quem foi perguntado.
+fn tuvok(accept: bool) -> ([engine::game::combat::AttackTarget; 3], Vec<ObjectId>) {
+    use engine::game::combat::AttackTarget;
+    const P2: PlayerId = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let first = scenario.add_creature(P0, "Primeira", 2, 2).id();
+    let second = scenario.add_creature(P0, "Segunda", 2, 2).id();
+    let third = scenario.add_creature(P0, "Terceira", 2, 2).id();
+    let tuvok = scenario
+        .add_creature_to_hand_from_oracle(P0, "Tuvok, Chief Tactical Officer", 3, 3, TUVOK)
+        .from_oracle_text_with_keywords(&["Flash"], TUVOK)
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (first, AttackTarget::Player(P1)),
+            (second, AttackTarget::Player(P1)),
+            (third, AttackTarget::Player(P1)),
+        ])
+        .expect("declara os ataques");
+    assert_eq!(runner.state().phase, Phase::DeclareAttackers);
+    runner.cast(tuvok).commit();
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. }
+                if st.stack.is_empty() && st.objects[&tuvok].zone == Zone::Battlefield =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::SelectTargets {
+                    targets: vec![
+                        engine::types::ability::TargetRef::Object(first),
+                        engine::types::ability::TargetRef::Object(second),
+                    ],
+                }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::EntryAttackTargetChoice { object_id, .. } => {
+                asked.push(*object_id);
+                let target = if *object_id == first {
+                    AttackTarget::Player(P2)
+                } else {
+                    AttackTarget::Player(P1)
+                };
+                GameAction::ChooseEntryAttackTarget { target }
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        };
+        runner.act(action).expect("ação legal");
+    }
+    assert_eq!(runner.state().phase, Phase::DeclareAttackers);
+    let combat = runner.state().combat.as_ref().expect("combate");
+    let target_of = |id: ObjectId| {
+        combat
+            .attackers
+            .iter()
+            .find(|info| info.object_id == id)
+            .map(|info| info.attack_target)
+            .expect("segue atacando")
+    };
+    (
+        [target_of(first), target_of(second), target_of(third)],
+        asked,
+    )
+}
+
+/// CR 508.7 + CR 608.2c: cada criatura escolhida como alvo recebe a sua
+/// pergunta; a que não foi escolhida não é perguntada nem muda.
+#[test]
+fn tuvok_reselects_each_chosen_attacker_separately() {
+    use engine::game::combat::AttackTarget;
+    let (targets, mut asked) = tuvok(true);
+    assert_eq!(
+        targets,
+        [
+            AttackTarget::Player(PlayerId(2)),
+            AttackTarget::Player(P1),
+            AttackTarget::Player(P1)
+        ]
+    );
+    asked.sort();
+    asked.dedup();
+    assert_eq!(asked.len(), 2, "uma pergunta por alvo: {asked:?}");
+}
+
+/// Controle: recusando o "you may", nenhum ataque muda.
+#[test]
+fn tuvok_declined_keeps_every_attack() {
+    use engine::game::combat::AttackTarget;
+    let (targets, asked) = tuvok(false);
+    assert_eq!(targets, [AttackTarget::Player(P1); 3]);
+    assert!(asked.is_empty(), "{asked:?}");
+}

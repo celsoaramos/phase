@@ -48328,11 +48328,10 @@ fn reaches_reselect_attack_target(def: &AbilityDefinition) -> bool {
 }
 
 /// CR 508.7: the anchored reselection production claims an announced target
-/// subject and the member of a per-attacker loop ("for each attacking creature,
-/// … that creature" — Windshaper Planetar). The per-target distributor form
-/// (Tuvok, whose two targets one reselection cannot take) and the player-only
-/// self form (Capricopian) stay unimplemented, while Misleading Signpost's full
-/// Oracle text parses to the reselection.
+/// subject and the member of a per-creature loop ("for each attacking
+/// creature, … that creature" — Windshaper Planetar; "For each of them, …" —
+/// Tuvok). The player-only self form (Capricopian) stays unimplemented, while
+/// Misleading Signpost's full Oracle text parses to the reselection.
 #[test]
 fn reselect_production_keeps_out_of_claim_subjects_unimplemented() {
     // Each parsed ability or trigger body, paired with the printed description
@@ -48388,6 +48387,23 @@ fn reselect_production_keeps_out_of_claim_subjects_unimplemented() {
     );
 
     // CR 608.2c: the loop member is the reselected creature.
+    let tuvok = defs(
+        "Flash\nWhen Tuvok enters during the declare attackers step, choose up to two target attacking creatures. For each of them, you may reselect which player or permanent that creature is attacking. (A creature can't attack its controller.)",
+        "Tuvok, Chief Tactical Officer",
+        &["Flash"],
+        &["Creature"],
+        &["Vulcan", "Officer"],
+    );
+    assert!(
+        tuvok
+            .iter()
+            .any(|(_, def)| reaches_reselect_attack_target(def)),
+        "{tuvok:?}"
+    );
+    assert!(
+        tuvok.iter().all(|(_, def)| !has_unimplemented(def)),
+        "{tuvok:?}"
+    );
     let windshaper = defs(
         "Flash\nFlying\nWhen this creature enters during the declare attackers step, for each attacking creature, you may reselect which player or permanent that creature is attacking. (It can't attack its controller or their permanents.)",
         "Windshaper Planetar",
@@ -48410,12 +48426,6 @@ fn reselect_production_keeps_out_of_claim_subjects_unimplemented() {
     );
 
     for (text, name, keywords, subtypes) in [
-        (
-            "Flash\nWhen Tuvok enters during the declare attackers step, choose up to two target attacking creatures. For each of them, you may reselect which player or permanent that creature is attacking. (A creature can't attack its controller.)",
-            "Tuvok, Chief Tactical Officer",
-            &["Flash"][..],
-            &["Vulcan", "Officer"][..],
-        ),
         (
             "This creature enters with X +1/+1 counters on it.\n{2}: Put a +1/+1 counter on this creature, then you may reselect which player this creature is attacking. Only the player this creature is attacking may activate this ability and only during the declare attackers step. (It can't attack its controller.)",
             "Capricopian",

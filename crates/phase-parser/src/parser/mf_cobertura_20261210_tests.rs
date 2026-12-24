@@ -972,10 +972,12 @@ fn per_member_reselection_reads_the_loop_member() {
     );
 }
 
-/// Control: "for each of them" over two announced targets cannot hand one
-/// reselection several creatures, so Tuvok's clause stays a gap.
+/// CR 508.7 + CR 608.2c: "choose up to two target attacking creatures. For
+/// each of them, you may reselect …" (Tuvok) repeats the reselection once per
+/// chosen creature, each bound as the parent target.
 #[test]
-fn per_target_reselection_stays_a_gap() {
+fn per_target_reselection_loops_over_the_chosen_creatures() {
+    use crate::types::ability::{QuantityExpr, QuantityRef};
     let parsed = parse(
         "Flash\nWhen Tuvok enters during the declare attackers step, choose up to two target attacking creatures. For each of them, you may reselect which player or permanent that creature is attacking. (A creature can't attack its controller.)",
         "Tuvok, Chief Tactical Officer",
@@ -983,7 +985,34 @@ fn per_target_reselection_stays_a_gap() {
         &["Creature"],
         &["Vulcan"],
     );
-    let rendered = format!("{:?}", parsed.triggers);
-    assert!(!rendered.contains("ReselectAttackTarget"), "{rendered}");
-    assert!(rendered.contains("Unimplemented"), "{rendered}");
+    let execute = parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger body");
+    assert!(
+        matches!(&*execute.effect, Effect::TargetOnly { .. }),
+        "{execute:#?}"
+    );
+    let reselect = execute.sub_ability.as_deref().expect("the reselection");
+    assert!(
+        matches!(
+            &*reselect.effect,
+            Effect::ReselectAttackTarget {
+                target: TargetFilter::ParentTarget
+            }
+        ),
+        "{reselect:#?}"
+    );
+    assert!(reselect.optional, "{reselect:#?}");
+    assert!(
+        matches!(
+            &reselect.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget
+                }
+            })
+        ),
+        "{reselect:#?}"
+    );
 }
