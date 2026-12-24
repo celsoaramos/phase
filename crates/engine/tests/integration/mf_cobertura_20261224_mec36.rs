@@ -28,6 +28,9 @@
 //!   permanente de valor até 3 do cemitério, e ele ganha "quando for para o
 //!   cemitério vindo do campo, exile-o e você ganha 2 de vida"
 //!   (CR 601.2a + CR 305.1 + CR 611.3d).
+//! - The Eighth Doctor: a mesma permissão para terreno ou permanente histórico,
+//!   e o objeto ganha "se fosse sair do campo, exile-o em vez disso"
+//!   (CR 611.3d + CR 614.1a).
 //!
 //! Cada teste joga a carta pelo caminho de produção (`GameScenario` +
 //! `GameRunner`), com casos de controle.
@@ -820,4 +823,114 @@ fn serra_paragon_controls() {
     destroy_with(&mut runner, destroy, paragon);
     assert_eq!(runner.state().objects[&paragon].zone, Zone::Graveyard);
     assert_eq!(runner.state().players[0].life, life_before);
+}
+
+const THE_EIGHTH_DOCTOR: &str = "When The Eighth Doctor enters, mill three cards.\nOnce during each of your turns, you may play a historic land or cast a historic permanent spell from your graveyard. If you do, it gains \"If this permanent would leave the battlefield, exile it instead of putting it anywhere else.\"";
+
+/// The Eighth Doctor em campo; no cemitério de P0 um terreno lendário, um
+/// Plains comum e um artefato de {1}; na mão "Destroy target permanent." por
+/// {0}; um incolor na reserva. Devolve (runner, lendário, plains, artefato, destroy).
+fn eighth_doctor_setup() -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        for name in LIBRARY {
+            scenario.add_card_to_library_top(player, name);
+        }
+    }
+    scenario
+        .add_creature(P0, "The Eighth Doctor", 3, 3)
+        .as_legendary()
+        .from_oracle_text(THE_EIGHTH_DOCTOR);
+    let legendary_land = {
+        let mut builder = scenario.add_land_to_graveyard(P0, "Probe Legendary Ruins");
+        builder.as_legendary();
+        builder.id()
+    };
+    let plains = scenario.add_land_to_graveyard(P0, "Plains").id();
+    let artifact = scenario
+        .add_artifact_to_graveyard(P0, "Probe Trinket")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 1,
+        })
+        .id();
+    let destroy = {
+        let mut builder = scenario.add_spell_to_hand_from_oracle(
+            P0,
+            "Unmake Probe",
+            true,
+            "Destroy target permanent.",
+        );
+        builder.with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        });
+        builder.id()
+    };
+    let mut runner = scenario.build();
+    add_mana(&mut runner, ManaType::Colorless, 1);
+    (runner, legendary_land, plains, artifact, destroy)
+}
+
+#[test]
+fn the_eighth_doctor_parses_without_gaps() {
+    let found = gaps_of_with_keywords(
+        "The Eighth Doctor",
+        &[],
+        &["Creature"],
+        &["Time Lord", "Doctor"],
+        THE_EIGHTH_DOCTOR,
+    );
+    assert!(found.is_empty(), "lacunas: {found:?}");
+}
+
+/// CR 305.1 + CR 611.3d + CR 614.1a: o terreno lendário é jogado do cemitério
+/// e ganha a substituição: destruído, vai para o exílio em vez do cemitério.
+#[test]
+fn the_eighth_doctor_plays_a_historic_land_that_is_exiled_instead() {
+    let (mut runner, legendary_land, _plains, artifact, destroy) = eighth_doctor_setup();
+    let card_id = runner.state().objects[&legendary_land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: legendary_land,
+            card_id,
+        })
+        .expect("the historic land is played from the graveyard");
+    assert_eq!(
+        runner.state().objects[&legendary_land].zone,
+        Zone::Battlefield
+    );
+    assert!(
+        offered_cast(&runner, artifact).is_none(),
+        "once during each turn: the slot is spent"
+    );
+    destroy_with(&mut runner, destroy, legendary_land);
+    assert_eq!(runner.state().objects[&legendary_land].zone, Zone::Exile);
+}
+
+/// CR 601.2a + CR 611.3d + CR 614.1a: o artefato é conjurado do cemitério e,
+/// destruído, vai para o exílio.
+#[test]
+fn the_eighth_doctor_casts_a_historic_permanent_that_is_exiled_instead() {
+    let (mut runner, _legendary_land, _plains, artifact, destroy) = eighth_doctor_setup();
+    cast_from_graveyard(&mut runner, artifact).expect("the graveyard cast is accepted");
+    runner.resolve_top();
+    assert_eq!(runner.state().objects[&artifact].zone, Zone::Battlefield);
+    destroy_with(&mut runner, destroy, artifact);
+    assert_eq!(runner.state().objects[&artifact].zone, Zone::Exile);
+}
+
+/// Controle: um terreno que não é histórico não pode ser jogado do cemitério.
+#[test]
+fn the_eighth_doctor_refuses_a_nonhistoric_land() {
+    let (mut runner, _legendary_land, plains, _artifact, _destroy) = eighth_doctor_setup();
+    let card_id = runner.state().objects[&plains].card_id;
+    assert!(runner
+        .act(GameAction::PlayLand {
+            object_id: plains,
+            card_id,
+        })
+        .is_err());
+    assert_eq!(runner.state().objects[&plains].zone, Zone::Graveyard);
 }

@@ -2591,8 +2591,26 @@ fn any_ability_has_replacement_carrier(parsed: &ParsedAbilities) -> bool {
         || parsed.statics.iter().any(|s| {
             s.modifications
                 .iter()
+                .chain(graveyard_permission_entering_rider(s))
                 .any(|m| matches!(m, ContinuousModification::GrantReplacement { .. }))
         })
+}
+
+/// CR 611.3d: the abilities a graveyard play/cast permission grants to the
+/// object played or cast through it ("If you do, it gains \"…\"", The Eighth
+/// Doctor). They are carried on the permission's `enters_modifications`, not on
+/// the static's own `modifications`.
+fn graveyard_permission_entering_rider(
+    s: &StaticDefinition,
+) -> impl Iterator<Item = &ContinuousModification> {
+    let rider = match &s.mode {
+        StaticMode::GraveyardCastPermission {
+            enters_modifications,
+            ..
+        } => enters_modifications.modifications.as_slice(),
+        _ => &[],
+    };
+    rider.iter()
 }
 
 fn def_tree_has_conditional_mana_spell_grant(def: &AbilityDefinition) -> bool {

@@ -3151,6 +3151,30 @@ fn moved_matcher(event: &ProposedEvent, source: ObjectId, _state: &GameState) ->
     }
 }
 
+/// CR 614.1a: whether a self-scoped `Moved` replacement names the zone its
+/// object leaves ("If this permanent would leave the battlefield" carries
+/// `origin: Some(Battlefield)` on its self move) and `event` moves the object
+/// from a different zone, so the replacement does not describe that event.
+fn moved_replacement_names_another_origin(
+    definition: &ReplacementDefinition,
+    event: &ProposedEvent,
+) -> bool {
+    let ProposedEvent::ZoneChange { from, .. } = event else {
+        return false;
+    };
+    definition.event == ReplacementEvent::Moved
+        && definition.execute.as_deref().is_some_and(|execute| {
+            matches!(
+                execute.effect.as_ref(),
+                Effect::ChangeZone {
+                    origin: Some(origin),
+                    target: TargetFilter::SelfRef,
+                    ..
+                } if origin != from
+            )
+        })
+}
+
 fn moved_applier(
     event: ProposedEvent,
     _rid: ReplacementId,
@@ -10898,6 +10922,15 @@ fn object_replacement_candidate_applies_on_entry_board(
         && !declared_zone_admits_own_entry
         && (declares_zones || (!is_entering && !is_being_discarded && !is_stack_self_move))
     {
+        return false;
+    }
+    // CR 113.6 + CR 614.12: the carve-outs above admit an object's OWN
+    // replacement for the move it is making; they do not widen what that
+    // replacement replaces. "If this permanent would leave the battlefield, exile
+    // it instead" (a permanent spell that gained it through a cast permission,
+    // The Eighth Doctor) names a move from the battlefield, so it does not
+    // replace the spell's own move from the stack onto the battlefield.
+    if !in_scanned_zone && moved_replacement_names_another_origin(repl_def, event) {
         return false;
     }
 
