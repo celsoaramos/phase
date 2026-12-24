@@ -4004,7 +4004,8 @@ fn layer_restored_on_remote_objects(layer: Layer) -> bool {
         | Layer::ModifyPT
         | Layer::CounterPT
         | Layer::SwitchPT => true,
-        Layer::Copy | Layer::Control | Layer::Text | Layer::Ability => false,
+        // CR 613.11: a game-rule effect reaches battlefield objects only.
+        Layer::Copy | Layer::Control | Layer::Text | Layer::Ability | Layer::GameRule => false,
     }
 }
 
@@ -37623,6 +37624,8 @@ mod tests {
             }
             // CR 613.4c: no `ContinuousModification` maps here.
             Layer::CounterPT => None,
+            // CR 613.11: a granted combat rule rides on the object's abilities.
+            Layer::GameRule => Some(CharacteristicKinds::ABILITIES),
         }
     }
 

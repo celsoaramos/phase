@@ -39,6 +39,12 @@ pub enum Layer {
     CounterPT,
     /// CR 613.4d: Layer 7d — Effects that switch P/T.
     SwitchPT,
+    /// CR 613.11: effects that affect game rules rather than objects, applied
+    /// after every other continuous effect. A granted combat restriction or
+    /// requirement ("creatures with power 3 or less can't block this turn",
+    /// "… attacks this turn if able") lands here, so the set it reaches is
+    /// read against the final power and toughness of layer 7.
+    GameRule,
 }
 
 impl Layer {
@@ -56,6 +62,7 @@ impl Layer {
             Layer::ModifyPT,
             Layer::CounterPT,
             Layer::SwitchPT,
+            Layer::GameRule,
         ]
     }
 
@@ -145,8 +152,17 @@ impl ContinuousModification {
             // ability-adding effect (Layer 6), beside GrantTrigger.
             | ContinuousModification::GrantReplacement { .. }
             | ContinuousModification::RemoveAllAbilities
-            | ContinuousModification::AddStaticMode { .. }
             | ContinuousModification::GrantStaticAbility { .. } => Layer::Ability,
+            // CR 613.11: a combat restriction or requirement is a game-rule
+            // effect, applied after the characteristic layers; every other
+            // granted static mode is an ability-adding effect (CR 613.1f).
+            ContinuousModification::AddStaticMode { mode } => {
+                if mode.is_combat_rule_effect() {
+                    Layer::GameRule
+                } else {
+                    Layer::Ability
+                }
+            }
             // CR 613.1d (Layer 4): type-changing effects cover an object's card
             // type, subtype, and/or supertype alike. Every arm below changes one
             // of those three, so they all resolve in the same layer.
@@ -320,8 +336,34 @@ mod tests {
     use crate::types::mana::ManaColor;
 
     #[test]
-    fn layer_all_returns_eleven_variants() {
-        assert_eq!(Layer::all().len(), 11);
+    fn layer_all_returns_twelve_variants() {
+        assert_eq!(Layer::all().len(), 12);
+    }
+
+    /// CR 613.11: a granted combat restriction or requirement is applied after
+    /// every characteristic layer; any other granted static mode is an
+    /// ability-adding effect (CR 613.1f).
+    #[test]
+    fn granted_combat_rule_modes_apply_after_the_characteristic_layers() {
+        assert_eq!(Layer::all().last(), Some(&Layer::GameRule));
+        for mode in [
+            StaticMode::CantBlock,
+            StaticMode::CantAttack,
+            StaticMode::CantBeBlocked,
+            StaticMode::MustAttack,
+        ] {
+            assert_eq!(
+                ContinuousModification::AddStaticMode { mode }.layer(),
+                Layer::GameRule
+            );
+        }
+        assert_eq!(
+            ContinuousModification::AddStaticMode {
+                mode: StaticMode::CantBeCountered
+            }
+            .layer(),
+            Layer::Ability
+        );
     }
 
     #[test]

@@ -21965,6 +21965,11 @@ enum AfterResolution {
     MoreCounters,
     /// Uma criatura 1/1 "Novo" de P1 entra no campo.
     NewCreature,
+    /// A criatura de P1 com esse nome ganha esse bônus de poder até o fim do
+    /// turno (camada 7c).
+    PowerBonus(&'static str, i32),
+    /// A criatura de P1 com esse nome recebe um marcador +1/+1 (camada 7c).
+    CounterOn(&'static str),
 }
 
 /// Põe no campo, depois da resolução, uma criatura `name` de P1 (1/1, sem
@@ -22058,6 +22063,34 @@ fn rumbling_ruin(cast: bool, after: AfterResolution, blocker: &str) -> bool {
             let novo = new_p1_creature(&mut runner, "Novo");
             p1.insert("Novo", novo);
         }
+        AfterResolution::PowerBonus(name, value) => {
+            use engine::types::ability::{ContinuousModification, Duration, TargetFilter};
+            let id = p1[name];
+            let state = runner.state_mut();
+            state.add_transient_continuous_effect(
+                lobo,
+                P0,
+                Duration::UntilEndOfTurn,
+                TargetFilter::SpecificObject { id },
+                vec![ContinuousModification::AddPower { value }],
+                None,
+            );
+            state.layers_dirty.mark_full();
+            engine::game::layers::evaluate_layers(state);
+        }
+        AfterResolution::CounterOn(name) => {
+            let id = p1[name];
+            let state = runner.state_mut();
+            *state
+                .objects
+                .get_mut(&id)
+                .unwrap()
+                .counters
+                .entry(CounterType::Plus1Plus1)
+                .or_insert(0) += 1;
+            state.layers_dirty.mark_full();
+            engine::game::layers::evaluate_layers(state);
+        }
     }
     let blocker = p1[blocker];
     lobo_blocked_by(&mut runner, lobo, blocker)
@@ -22080,13 +22113,32 @@ fn rumbling_ruin_number_stays_fixed_after_resolution() {
 
 /// CR 611.2c: "can't block" não muda características, então o conjunto é
 /// relido: a criatura que entra depois, com poder 1, não bloqueia.
-///
-/// Lacuna conhecida (a carta fica parcial): uma mudança de poder depois da
-/// resolução, por marcadores ou bônus (camada 7), não é relida, porque o
-/// motor enxerta a restrição na camada 6, antes das camadas de P/T.
 #[test]
 fn rumbling_ruin_population_stays_live() {
     assert!(!rumbling_ruin(true, AfterResolution::NewCreature, "Novo"));
+}
+
+/// CR 613.11 + CR 611.2c: a restrição é um efeito de regra de jogo, aplicado
+/// depois das camadas de P/T, então compara o poder final. A criatura de poder
+/// 3 que encolhe para 2 depois da resolução não bloqueia; a de poder 2 que
+/// cresce para 3, por bônus ou por marcador, bloqueia.
+#[test]
+fn rumbling_ruin_reads_power_after_layer_seven() {
+    assert!(!rumbling_ruin(
+        true,
+        AfterResolution::PowerBonus("Tres", -1),
+        "Tres"
+    ));
+    assert!(rumbling_ruin(
+        true,
+        AfterResolution::PowerBonus("Dois", 1),
+        "Dois"
+    ));
+    assert!(rumbling_ruin(
+        true,
+        AfterResolution::CounterOn("Dois"),
+        "Dois"
+    ));
 }
 
 /// Controle: sem o Rumbling Ruin, a criatura de poder 2 bloqueia.

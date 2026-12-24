@@ -3033,6 +3033,26 @@ pub enum DefendingPlayerAnchorPolarity {
 }
 
 impl StaticMode {
+    /// CR 613.11 + CR 508.1c + CR 508.1d + CR 509.1b + CR 509.1c: a combat
+    /// restriction or requirement on the object it is granted to — "can't
+    /// attack", "can't block", "can't be blocked", "attacks [that player] this
+    /// turn if able", "blocks [that creature] this turn if able". Granted by a
+    /// continuous effect, such a mode affects a game rule rather than the
+    /// object, so it is applied after every characteristic-changing effect.
+    pub fn is_combat_rule_effect(&self) -> bool {
+        matches!(
+            self,
+            StaticMode::CantAttack
+                | StaticMode::CantBlock
+                | StaticMode::CantAttackOrBlock
+                | StaticMode::CantBeBlocked
+                | StaticMode::MustAttack
+                | StaticMode::MustAttackDefender { .. }
+                | StaticMode::MustBlock
+                | StaticMode::MustBlockAttacker { .. }
+        )
+    }
+
     /// Maps this [`StaticMode`] to its fieldless [`StaticModeKind`] discriminant.
     ///
     /// Wildcard-free exhaustive match — see the no-wildcard contract on [`StaticModeKind`].

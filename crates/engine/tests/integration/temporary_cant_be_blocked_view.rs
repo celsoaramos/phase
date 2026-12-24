@@ -1,5 +1,6 @@
-//! CR 509.1b + CR 611.2c + CR 613.1f: client projection for temporary
-//! `CantBeBlocked` grants, sourced only from current Layer 6 attribution.
+//! CR 509.1b + CR 611.2c + CR 613.11: client projection for temporary
+//! `CantBeBlocked` grants, sourced only from current layer attribution (the
+//! game-rule step for a granted static mode, layer 6 for a granted ability).
 
 use engine::game::derived_views::{
     derive_filtered_views, derive_views, ClientGameStateRef, DerivedViews,
@@ -72,12 +73,12 @@ fn derives_only_the_live_until_end_of_turn_cant_be_blocked_attribution() {
     assert!(
         active_static_definitions(state, &state.objects[&recipient])
             .any(|definition| definition.mode == StaticMode::CantBeBlocked),
-        "reach guard: Layer 6 applied the temporary CantBeBlocked modification"
+        "reach guard: the game-rule step applied the temporary CantBeBlocked modification"
     );
     assert!(
         active_static_definitions(state, &state.objects[&permanent_recipient])
             .any(|definition| definition.mode == StaticMode::CantBeBlocked),
-        "reach guard: Layer 6 applied the permanent CantBeBlocked modification"
+        "reach guard: the game-rule step applied the permanent CantBeBlocked modification"
     );
 
     let views = derive_views(state, None);
@@ -238,9 +239,10 @@ fn first_departed_grant_withholds_later_public_source_attribution() {
 const ROGUES_PASSAGE_ORACLE: &str =
     "{T}: Add {C}.\n{4}, {T}: Target creature can't be blocked this turn.";
 
-/// CR 509.1b + CR 611.2c + CR 613.1f + CR 514.2: a resolved Rogues Passage
-/// activation registers a target-bound, Layer 6 `CantBeBlocked` grant, which
-/// remains client-visible only through this turn's cleanup.
+/// CR 509.1b + CR 611.2c + CR 613.11 + CR 514.2: a resolved Rogues Passage
+/// activation registers a target-bound `CantBeBlocked` grant in the game-rule
+/// step that follows the characteristic layers, which remains client-visible
+/// only through this turn's cleanup.
 #[test]
 fn rogues_passage_activation_projects_only_its_target_until_cleanup() {
     let mut scenario = GameScenario::new();
@@ -266,8 +268,8 @@ fn rogues_passage_activation_projects_only_its_target_until_cleanup() {
 
     let ability_attribution = runner.state().attribution[&target]
         .by_layer
-        .get(&Layer::Ability)
-        .expect("the target must have a live Layer 6 attribution");
+        .get(&Layer::GameRule)
+        .expect("the target must have a live game-rule attribution");
     assert!(
         ability_attribution.iter().any(|effect_ref| {
             let EffectRef::Transient { id, mod_index } = effect_ref else {
@@ -289,7 +291,7 @@ fn rogues_passage_activation_projects_only_its_target_until_cleanup() {
                         )
                 })
         }),
-        "the real Rogues Passage grant must be attributed as its live UET Layer 6 CantBeBlocked modification"
+        "the real Rogues Passage grant must be attributed as its live UET game-rule CantBeBlocked modification"
     );
 
     let views = derive_views(runner.state(), None);
