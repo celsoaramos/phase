@@ -1029,8 +1029,8 @@
    "carta": "Anrakyr the Traveller",
    "estado": "bloqueada",
    "grupo": 121,
-   "motivo": "conjurar um artefato \"da mão ou do cemitério\" pagando vida: o parser lê só a mão e engole a frase como modificador de custo; o motor não oferece escolha de card em duas zonas durante a resolução",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "três peças: (1) a frase inteira \"you may cast … by paying life equal to its mana value rather than paying its mana cost\" é tomada como cláusula solta de custo alternativo de um lançamento anterior e some (o lançamento com o próprio custo não é reconhecido); (2) a gramática de zona recusa \"from your hand or graveyard\" (segunda zona sem preposição) e o lançamento cai só na mão; (3) o lançamento durante a resolução (EffectZoneChoice) abre uma zona só, e a retomada acha a carta por essa zona — falta a escolha entre mão e cemitério",
+   "branch": "card/mf-cobertura-20261224-jog16"
   },
   {
    "carta": "Protection Racket",
@@ -1679,10 +1679,10 @@
   },
   {
    "carta": "Curse of Surveillance",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 218,
-   "motivo": "\"any number of target players other than that player\" pede um alvo de jogador com exclusão do jogador encantado; o filtro de jogador-alvo não tem exclusão (hoje \"target player other than you\" perde a exclusão em silêncio), e \"each draw cards equal to the number of Curses attached to that player\" precisa da contagem de Maldições presas ao jogador encantado.",
-   "branch": "card/mf-cobertura-20261222-jog4"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog16"
   },
   {
    "carta": "Nightmare Moon",
@@ -1702,8 +1702,8 @@
    "carta": "Council of the Absolute",
    "estado": "bloqueada",
    "grupo": 221,
-   "motivo": "Escolha de nome de carta não-criatura não-terreno ao entrar, proibição para oponentes e redução para você: o filtro de nome com restrição de tipo não é lido.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a escolha de nome com característica (\"a noncreature, nonland card name\") não é lida, e mesmo a forma \"a nonland card name\" descarta a característica: ChoiceType::CardName não a carrega, e a única checagem da resposta é a lista all_card_names (nome existe). Falta o estado conhecer os tipos de cada nome para recusar um nome de criatura ou terreno",
+   "branch": "card/mf-cobertura-20261224-jog16"
   },
   {
    "carta": "Grifter's Blade",
@@ -2599,8 +2599,8 @@
    "carta": "Revivify",
    "estado": "bloqueada",
    "grupo": 358,
-   "motivo": "a rolagem com \"and add …\" já existe, mas a contagem \"the number of creature cards in your graveyard that were put there from the battlefield this turn\" não é lida pelo leitor de \"the number of\" (só \"for each … that was put there\" é), então o cabeçalho e a tabela viram lacunas; e \"Return those cards\" da faixa 15+ ainda precisa mover todos os cards contados",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "três peças: (1) o modificador do dado (\"and add the number of creature cards in your graveyard that were put there from the battlefield this turn\") usa a gramática estreita de quantidade e recusa a oração relativa, então o cabeçalho inteiro cai; (2) \"those cards\" da linha 15+ não tem antecedente: as cartas contadas pelo modificador não são publicadas como conjunto, e a linha procura num conjunto vazio; (3) \"Return those cards from your graveyard to the battlefield\" vira escolha de UMA carta na resolução (conjunto rastreado cruzado com a zona) em vez de mover o conjunto inteiro",
+   "branch": "card/mf-cobertura-20261224-jog16"
   },
   {
    "carta": "Wild Shape",
@@ -2730,10 +2730,10 @@
   },
   {
    "carta": "Guided Passage",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 383,
-   "motivo": "revelar o grimório e o oponente escolhe um card de criatura, um de terreno e um que não seja nenhum dos dois: o motor não tem escolha do oponente por categorias",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog16"
   },
   {
    "carta": "The Everforger",
@@ -4127,8 +4127,8 @@
    "carta": "Squee's Revenge",
    "estado": "bloqueada",
    "grupo": 362,
-   "motivo": "a sequência de moedas só para em número fixo; \"that many times or until you lose a flip\" e \"two cards for each flip\" precisam de laço com parada na derrota e contagem das jogadas",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "motivo": "três peças: (1) \"Flip a coin that many times or until you lose a flip, whichever comes first\" vira um lançamento só de moeda (o resto da frase some): falta o limite de lançamentos na sequência até perder; (2) \"if you win all the flips\" cai no \"you win\" genérico, que numa mágica sem evento lê outra coisa; (3) \"draw two cards for each flip\" não é lida: o motor só conta lançamentos vencidos, não lançamentos feitos",
+   "branch": "card/mf-cobertura-20261224-jog16"
   },
   {
    "carta": "Precursor Golem",
@@ -7651,8 +7651,9 @@
   },
   {
    "carta": "Eladamri, Korvecdal",
-   "estado": "bloqueada",
-   "motivo": "precisa de peça de motor: revelar com escolha da origem na resolução (\"a card from your hand or the top card of your library\"); hoje lê só a mão e põe no campo sem conferir \"if you reveal a creature card this way\""
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog16"
   },
   {
    "carta": "Florian, Voldaren Scion",
