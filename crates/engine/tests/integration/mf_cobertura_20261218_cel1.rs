@@ -21081,3 +21081,194 @@ fn slippery_bogbonder_moves_only_what_is_chosen() {
     assert_eq!(counters, (1, 2, 0, 1));
     assert!(!offered.contains(&"Alvo".to_string()), "{offered:?}");
 }
+
+const RADIATE: &str = "Choose target instant or sorcery spell that targets only a single \
+permanent or player. Copy that spell for each other permanent or player the spell could target. \
+Each copy targets a different one of those permanents and players.";
+
+/// P0 conjura Choque ("deals 2 damage to any target") no Alvo de P1 e, se
+/// `radiate`, responde com Radiate mirando o Choque. Em campo: Mio (P0), Alvo
+/// e Outro (P1), todos 2/2, e um terreno de P1. Devolve as vidas de P0 e P1,
+/// quem continua em campo (Mio, Alvo, Outro, terreno) e o maior tamanho da
+/// pilha.
+fn radiate(cast_radiate: bool) -> ((i32, i32), (bool, bool, bool, bool), usize) {
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mine = scenario.add_creature(P0, "Mio", 2, 2).id();
+    let target = scenario.add_creature(P1, "Alvo", 2, 2).id();
+    let other = scenario.add_creature(P1, "Outro", 2, 2).id();
+    let land = scenario
+        .add_land_from_oracle(P1, "Terreno", "{T}: Add {R}.")
+        .id();
+    let shock = scenario
+        .add_spell_to_hand_from_oracle(P0, "Choque", true, "Choque deals 2 damage to any target.")
+        .id();
+    let copier = scenario
+        .add_spell_to_hand_from_oracle(P0, "Radiate", true, RADIATE)
+        .id();
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, shock), "conjura o Choque");
+    let mut biggest = 0;
+    let mut radiate_cast = !cast_radiate;
+    for _ in 0..80 {
+        let st = runner.state();
+        biggest = biggest.max(st.stack.len());
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                let pick = if radiate_cast && st.objects[&copier].zone != Zone::Hand {
+                    shock
+                } else {
+                    target
+                };
+                Some(GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(pick)),
+                })
+            }
+            WaitingFor::Priority { .. } if !radiate_cast => None,
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => Some(GameAction::PassPriority),
+            _ => Some(
+                engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal"),
+            ),
+        };
+        match action {
+            Some(action) => runner.act(action).map(|_| ()).expect("ação aceita"),
+            None => {
+                radiate_cast = true;
+                assert!(try_cast(&mut runner, copier), "conjura o Radiate");
+            }
+        }
+    }
+    let on_field = |id: ObjectId| runner.state().objects[&id].zone == Zone::Battlefield;
+    (
+        (life(&runner, P0), life(&runner, P1)),
+        (
+            on_field(mine),
+            on_field(target),
+            on_field(other),
+            on_field(land),
+        ),
+        biggest,
+    )
+}
+
+/// CR 707.10d: o Radiate copia o Choque para Mio, Outro, P0 e P1 (cada
+/// outro alvo possível); o terreno não pode ser alvo e não recebe cópia.
+#[test]
+fn radiate_copies_the_spell_for_each_other_permanent_or_player_it_could_target() {
+    let (lives, field, biggest) = radiate(true);
+    assert_eq!(lives, (18, 18));
+    assert_eq!(field, (false, false, false, true));
+    assert_eq!(biggest, 5, "Choque e quatro cópias na pilha");
+}
+
+/// Controle: sem o Radiate, só o Alvo leva o Choque.
+#[test]
+fn radiate_absent_hits_only_the_original_target() {
+    let (lives, field, biggest) = radiate(false);
+    assert_eq!(lives, (20, 20));
+    assert_eq!(field, (true, false, true, true));
+    assert_eq!(biggest, 1);
+}
+
+const RADIANT_PERFORMER: &str = "Flash\nWhen this creature enters, if you cast it from your hand, \
+choose target spell or ability that targets only a single permanent or player. Copy that spell \
+or ability for each other permanent or player the spell or ability could target. Each copy \
+targets a different one of those permanents and players.";
+
+/// P0 tem Mio; P1 tem Alvo e Outro (todos 2/2). Se `respond`, P0 conjura
+/// Choque no Alvo e responde com Radiant Performer (2/2, lampejo), cuja
+/// habilidade de entrada mira o Choque; senão conjura o Performer primeiro,
+/// sem mágica para mirar, e depois o Choque. Devolve as vidas de P0 e P1, quem
+/// continua em campo (Mio, Alvo, Outro, Performer) e o maior tamanho da pilha.
+fn radiant_performer(respond: bool) -> ((i32, i32), (bool, bool, bool, bool), usize) {
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mine = scenario.add_creature(P0, "Mio", 2, 2).id();
+    let target = scenario.add_creature(P1, "Alvo", 2, 2).id();
+    let other = scenario.add_creature(P1, "Outro", 2, 2).id();
+    let shock = scenario
+        .add_spell_to_hand_from_oracle(P0, "Choque", true, "Choque deals 2 damage to any target.")
+        .id();
+    let performer = scenario
+        .add_creature_to_hand_from_oracle(P0, "Radiant Performer", 2, 2, RADIANT_PERFORMER)
+        .id();
+    let mut runner = scenario.build();
+    let mut queue = if respond {
+        vec![shock, performer]
+    } else {
+        vec![performer, shock]
+    };
+    queue.reverse();
+    let mut biggest = 0;
+    for _ in 0..120 {
+        let st = runner.state();
+        biggest = biggest.max(st.stack.len());
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } => Some(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(target)),
+            }),
+            WaitingFor::TriggerTargetSelection { .. } => Some(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(shock)),
+            }),
+            // Responde ao Choque com o Performer ainda com o Choque na pilha;
+            // na ordem inversa, espera a pilha esvaziar antes do Choque.
+            WaitingFor::Priority { .. }
+                if !queue.is_empty() && (respond || st.stack.is_empty()) =>
+            {
+                None
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => Some(GameAction::PassPriority),
+            _ => Some(
+                engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal"),
+            ),
+        };
+        match action {
+            Some(action) => runner.act(action).map(|_| ()).expect("ação aceita"),
+            None => {
+                let next = queue.pop().expect("há o que conjurar");
+                assert!(try_cast(&mut runner, next), "conjura");
+            }
+        }
+    }
+    let on_field = |id: ObjectId| runner.state().objects[&id].zone == Zone::Battlefield;
+    (
+        (life(&runner, P0), life(&runner, P1)),
+        (
+            on_field(mine),
+            on_field(target),
+            on_field(other),
+            on_field(performer),
+        ),
+        biggest,
+    )
+}
+
+/// CR 707.10d: a habilidade do Radiant Performer copia o Choque para Mio,
+/// Outro, o próprio Performer, P0 e P1.
+#[test]
+fn radiant_performer_copies_the_chosen_spell_for_each_other_target() {
+    let (lives, field, biggest) = radiant_performer(true);
+    assert_eq!(lives, (18, 18));
+    assert_eq!(field, (false, false, false, false));
+    assert_eq!(biggest, 6, "Choque e cinco cópias na pilha");
+}
+
+/// Controle: sem mágica para mirar quando o Performer entra, nada é copiado
+/// e o Choque só atinge o Alvo.
+#[test]
+fn radiant_performer_without_a_spell_to_copy_copies_nothing() {
+    let (lives, field, biggest) = radiant_performer(false);
+    assert_eq!(lives, (20, 20));
+    assert_eq!(field, (true, false, true, true));
+    assert!(biggest <= 2, "{biggest}");
+}

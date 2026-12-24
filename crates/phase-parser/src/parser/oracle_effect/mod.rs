@@ -22984,6 +22984,12 @@ fn parse_object_exiler_play_grant(i: &str) -> OracleResult<'_, CardPlayMode> {
     Ok((i, mode))
 }
 
+/// CR 707.10d: Recognizer for the "for each other <population> the spell
+/// could target" copy population (Radiate), consulted by the swallow detector.
+pub(crate) fn is_copy_for_each_other_could_target_tail(lower: &str) -> bool {
+    lower::opens_copy_for_each_other_could_target_tail(lower)
+}
+
 /// CR 611.2a + CR 406.3a: Recognizer for [`parse_object_exiler_play_grant`],
 /// consulted before the generic "for each <X>, " repeat peel — the
 /// distributive head is part of the per-card grant, not a repeat count.
@@ -60936,6 +60942,50 @@ fn strip_temporal_suffix_before_where_x(text: &str) -> Option<(String, DelayedTr
     Some((format!("{head}, {where_clause}"), condition))
 }
 
+/// CR 707.10d: "copy that spell [or ability] for each other <population> the
+/// spell could target. Each copy targets a different one of those …"
+/// (Radiate, Radiant Performer) copies the chosen spell or ability once for
+/// each other player or object of the population it could target. Declines
+/// unless the bare clause is a copy of a chosen (parent-target) spell or
+/// ability; the trigger-scoped Zada form keeps its own repeat path.
+///
+/// CR 608.2c: when the preceding clause chose a target spell or ability
+/// ("choose target spell or ability that …", Radiant Performer's trigger),
+/// "that spell or ability" names that announced target, even inside a
+/// triggered ability where a bare "that spell" otherwise names the trigger's
+/// event source.
+#[inline(never)]
+fn copy_for_each_other_could_target_clause(
+    text: &str,
+    prior: &[ClauseIr],
+    ctx: &mut ParseContext,
+    damage_context: DamageTargetContext,
+) -> Option<Box<ParsedEffectClause>> {
+    let (among, base) = lower::strip_copy_for_each_other_could_target_suffix(text)?;
+    let prior_chose_stack_target = prior.last().is_some_and(|clause| {
+        matches!(
+            &clause.parsed.effect,
+            Effect::TargetOnly { target } if target.is_stack_exclusive()
+        )
+    });
+    let mut clause = parse_effect_clause_with_damage_context(&base, ctx, damage_context);
+    let Effect::CopySpell {
+        target, retarget, ..
+    } = &mut clause.effect
+    else {
+        return None;
+    };
+    match target {
+        TargetFilter::ParentTarget => {}
+        TargetFilter::TriggeringSource if prior_chose_stack_target => {
+            *target = TargetFilter::ParentTarget;
+        }
+        _ => return None,
+    }
+    *retarget = CopyRetargetPermission::EachOtherTargetItCouldTarget { among };
+    Some(Box::new(clause))
+}
+
 fn parse_effect_chain_ir_body(
     text: &str,
     kind: AbilityKind,
@@ -65940,7 +65990,19 @@ fn parse_effect_chain_ir_body(
                 } else {
                     None
                 };
-            if suffix_repeat_for.is_some()
+            let could_target_copy = if suffix_repeat_for.is_none() {
+                copy_for_each_other_could_target_clause(
+                    &text_no_qty,
+                    builder.clauses(),
+                    ctx,
+                    damage_context,
+                )
+            } else {
+                None
+            };
+            if let Some(clause) = could_target_copy {
+                (*clause, repeat_for)
+            } else if suffix_repeat_for.is_some()
                 && matches!(stripped_clause.effect, Effect::CopySpell { .. })
             {
                 let zada_distinct_copy_targets = chain_zada_distinct_copy_targets

@@ -125533,3 +125533,69 @@ fn keyword_kind_conditional_pump_counts_listed_kinds() {
         "terms of different sizes"
     );
 }
+
+/// CR 707.10d: Radiate copies the chosen spell once for each other permanent
+/// or player it could target — the copy names that population, never the
+/// one-copy-with-the-original-targets reading.
+#[test]
+fn copy_for_each_other_target_it_could_target_names_the_population() {
+    let radiate = parse_oracle_text(
+        "Choose target instant or sorcery spell that targets only a single permanent or player. Copy that spell for each other permanent or player the spell could target. Each copy targets a different one of those permanents and players.",
+        "Radiate",
+        &[],
+        &["Instant".to_string()],
+        &[],
+    );
+    let copy = radiate.abilities[0]
+        .sub_ability
+        .as_deref()
+        .expect("the copy follows the choice");
+    let Effect::CopySpell {
+        target,
+        retarget: CopyRetargetPermission::EachOtherTargetItCouldTarget { among },
+        ..
+    } = &*copy.effect
+    else {
+        panic!("expected a copy for each target, got {:?}", copy.effect);
+    };
+    assert_eq!(*target, TargetFilter::ParentTarget);
+    let TargetFilter::Or { filters } = among else {
+        panic!("expected permanent or player, got {among:?}");
+    };
+    assert_eq!(filters.len(), 2);
+    assert!(filters.contains(&TargetFilter::Player), "{filters:?}");
+    assert!(radiate
+        .abilities
+        .iter()
+        .all(|def| def.effect.unimplemented_description().is_none()));
+
+    // CR 608.2c: in Radiant Performer's trigger, "that spell or ability" is
+    // the target the trigger chose, not the trigger's own event source.
+    let performer = parse_oracle_text(
+        "Flash\nWhen this creature enters, if you cast it from your hand, choose target spell or ability that targets only a single permanent or player. Copy that spell or ability for each other permanent or player the spell or ability could target. Each copy targets a different one of those permanents and players.",
+        "Radiant Performer",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Wizard".to_string()],
+    );
+    let execute = performer.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger has a body");
+    let copy = execute
+        .sub_ability
+        .as_deref()
+        .expect("the copy follows the choice");
+    assert!(
+        matches!(
+            &*copy.effect,
+            Effect::CopySpell {
+                target: TargetFilter::ParentTarget,
+                retarget: CopyRetargetPermission::EachOtherTargetItCouldTarget { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        copy.effect
+    );
+}

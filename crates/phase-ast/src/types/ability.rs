@@ -34042,6 +34042,13 @@ pub enum CopyRetargetPermission {
     /// CR 707.10d: "The copy targets ~" (Ivy, Gleeful Spellthief) — the copy's
     /// object target becomes the ability's source. No player choice.
     RetargetToSource,
+    /// CR 707.10d: "copy that spell for each other <population> the spell could
+    /// target. Each copy targets a different one of those …" (Radiate, Radiant
+    /// Performer) — one copy for each player or object, other than the copied
+    /// spell or ability's own targets, that `among` admits and that is a legal
+    /// target for each of its instances of the word "target"; every target of
+    /// that copy is that player or object.
+    EachOtherTargetItCouldTarget { among: TargetFilter },
 }
 
 /// CR 611.2c: Which of a donor object's abilities a resolution-time
