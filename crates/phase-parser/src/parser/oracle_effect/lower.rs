@@ -8006,7 +8006,7 @@ pub(super) fn strip_copy_for_each_other_could_target_suffix(
     tag::<_, _, OracleError<'_>>("copy ")
         .parse(lower.as_str())
         .ok()?;
-    let (base_len, tail) = split_for_each_suffix(&text)?;
+    let (base_len, tail) = split_for_each_suffix(text)?;
     let (_, among) = all_consuming(parse_copy_for_each_other_could_target_tail)
         .parse(tail.as_str())
         .ok()?;
