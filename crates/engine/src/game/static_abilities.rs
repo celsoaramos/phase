@@ -1873,6 +1873,56 @@ pub fn target_ignores_hexproof(
     })
 }
 
+/// CR 702.11c + CR 609.4: Whether a FUNCTIONING `IgnoreHexproof` static whose
+/// `affected` filter names players (Kaya, Bane of the Dead: "Your opponents …
+/// can be the targets of spells and abilities you control as though they didn't
+/// have hexproof") lets a spell or ability `source_controller` controls target
+/// `target_player` as though that player had no hexproof.
+///
+/// The player-side mirror of [`target_ignores_hexproof`]: the `affected` filter
+/// is matched against the player (an object filter such as Glaring Spotlight's
+/// never matches one), relative to the static's controller, and the same
+/// `bypass_beneficiary` rule applies.
+pub fn player_target_ignores_hexproof(
+    state: &GameState,
+    target_player: PlayerId,
+    source_controller: PlayerId,
+) -> bool {
+    // CR 604.1: O(1) presence gate, as in `target_ignores_hexproof`.
+    if !static_kind_present(state, StaticModeKind::IgnoreHexproof) {
+        return false;
+    }
+    crate::game::perf_counters::record_static_full_scan();
+    game_functioning_statics(state).any(|(source_obj, def)| {
+        matches!(def.mode, StaticMode::IgnoreHexproof)
+            && def.affected.as_ref().is_some_and(|filter| {
+                crate::game::filter::player_matches_target_filter_in_state(
+                    state,
+                    filter,
+                    target_player,
+                    Some(source_obj.controller),
+                    Some(source_obj.id),
+                )
+            })
+            && ignore_hexproof_beneficiary_allows(
+                state,
+                def.bypass_beneficiary.as_ref(),
+                source_obj.controller,
+                source_controller,
+            )
+            && static_condition_matches_context(
+                state,
+                source_obj.id,
+                source_obj.controller,
+                def,
+                &StaticCheckContext {
+                    player_id: Some(target_player),
+                    ..Default::default()
+                },
+            )
+    })
+}
+
 /// CR 609.4 + CR 109.5: Whether an object-scoped `IgnoreHexproof` static with the
 /// given `bypass_beneficiary` grants its bypass to a spell or ability controlled
 /// by `source_controller`, given the static's controller is `static_controller`.
@@ -2276,8 +2326,11 @@ pub(crate) fn player_cannot_be_targeted_from(
     // (2HG teammates are not opponents), so reuse `players::is_opponent` rather
     // than a bare `ctrl != player_id` inequality that would treat teammates as
     // opponents.
+    // CR 609.4: a player-scoped "as though they didn't have hexproof" static
+    // (Kaya, Bane of the Dead) lifts that restriction for its beneficiary.
     if player_has_hexproof(state, player_id)
         && crate::game::players::is_opponent(state, player_id, source_controller)
+        && !player_target_ignores_hexproof(state, player_id, source_controller)
     {
         return true;
     }

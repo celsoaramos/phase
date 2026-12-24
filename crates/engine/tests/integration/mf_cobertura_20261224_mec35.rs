@@ -12,6 +12,10 @@
 //!   o Equipamento preso à própria criatura (CR 301.5 + CR 603.2).
 //! - Animal Friend: "for each Aura and Equipment attached to this creature other
 //!   than Animal Friend" exclui o concedente da contagem (CR 201.5a).
+//! - Kaya, Bane of the Dead: "Your opponents and permanents your opponents
+//!   control with hexproof can be the targets … as though they didn't have
+//!   hexproof" vale para o hexproof de jogador (CR 702.11c) e de permanente
+//!   (CR 702.11b), pela regra de "as though" (CR 609.4).
 //!
 //! Cada teste joga a carta pelo caminho de produção (`GameScenario` +
 //! `GameRunner::cast`), com casos de controle.
@@ -573,4 +577,154 @@ fn animal_friend_counts_other_attachments() {
 #[test]
 fn animal_friend_alone_counts_nothing() {
     assert_eq!(animal_friend_attack(false), 0);
+}
+
+// ------------------------------------------------------- Kaya, Bane of the Dead
+
+/// Kaya, Bane of the Dead {3}{W/B}{W/B}{W/B} Legendary Planeswalker — Kaya —
+/// texto Oracle literal (Scryfall).
+const KAYA: &str = "Your opponents and permanents your opponents control with hexproof can \
+     be the targets of spells and abilities you control as though they didn't have \
+     hexproof.\n\u{2212}3: Exile target creature.";
+
+struct KayaSetup {
+    runner: GameRunner,
+    /// Shock de P0.
+    shock: ObjectId,
+    /// Criatura de P1 com hexproof.
+    warded: ObjectId,
+}
+
+/// P1 tem hexproof (estática "You have hexproof.") e uma criatura com hexproof;
+/// P0 tem um Shock na mão e, se `with_kaya`, Kaya no campo.
+fn kaya_setup(with_kaya: bool) -> KayaSetup {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    if with_kaya {
+        sc.add_planeswalker_from_oracle(P0, "Kaya, Bane of the Dead", "Kaya", 7, KAYA);
+    }
+    // Uma criatura de P0 garante mais de um alvo legal, para o Shock perguntar.
+    sc.add_creature(P0, "Own Bear", 2, 2);
+    sc.add_enchantment_from_oracle(P1, "Aegis of P1", "You have hexproof.");
+    let warded = sc.add_creature(P1, "Warded Bear", 2, 2).hexproof().id();
+    let shock = sc
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    sc.with_library_top(P0, &LIBRARY);
+    sc.with_library_top(P1, &LIBRARY);
+    let runner = sc.build();
+    KayaSetup {
+        runner,
+        shock,
+        warded,
+    }
+}
+
+/// Conjura o Shock e tenta mirar `target`; devolve se o alvo foi aceito.
+fn shock_can_target(
+    runner: &mut GameRunner,
+    shock: ObjectId,
+    target: engine::types::ability::TargetRef,
+) -> bool {
+    let card_id = runner.state().objects[&shock].card_id;
+    runner
+        .act(engine::types::actions::GameAction::CastSpell {
+            object_id: shock,
+            card_id,
+            targets: vec![],
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        })
+        .expect("conjura o Shock");
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::TargetSelection { .. }
+        ),
+        "o Shock pede o alvo: {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(engine::types::actions::GameAction::ChooseTarget {
+            target: Some(target),
+        })
+        .is_ok()
+}
+
+#[test]
+fn kaya_bane_of_the_dead_parses_without_gaps() {
+    let gaps = gaps_with(
+        "Kaya, Bane of the Dead",
+        &[],
+        &["Legendary", "Planeswalker"],
+        &["Kaya"],
+        KAYA,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// CR 702.11c + CR 609.4: com Kaya, o Shock de P0 pode mirar o oponente com
+/// hexproof e causa o dano.
+#[test]
+fn kaya_lets_you_target_an_opponent_with_hexproof() {
+    let KayaSetup {
+        mut runner, shock, ..
+    } = kaya_setup(true);
+    assert!(shock_can_target(
+        &mut runner,
+        shock,
+        engine::types::ability::TargetRef::Player(P1)
+    ));
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.life(P1), 18);
+}
+
+/// CR 702.11b + CR 609.4: com Kaya, o Shock de P0 pode mirar a criatura de P1
+/// com hexproof.
+#[test]
+fn kaya_lets_you_target_a_permanent_with_hexproof() {
+    let KayaSetup {
+        mut runner,
+        shock,
+        warded,
+    } = kaya_setup(true);
+    assert!(shock_can_target(
+        &mut runner,
+        shock,
+        engine::types::ability::TargetRef::Object(warded)
+    ));
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().objects[&warded].zone, Zone::Graveyard);
+}
+
+/// Controle: sem Kaya, nem o oponente com hexproof nem a criatura com hexproof
+/// podem ser alvo.
+#[test]
+fn without_kaya_hexproof_stops_the_targets() {
+    let KayaSetup {
+        mut runner,
+        shock,
+        warded,
+    } = kaya_setup(false);
+    assert!(!shock_can_target(
+        &mut runner,
+        shock,
+        engine::types::ability::TargetRef::Player(P1)
+    ));
+    assert!(!shock_can_target_again(
+        &mut runner,
+        engine::types::ability::TargetRef::Object(warded)
+    ));
+}
+
+/// Depois de um alvo recusado o Shock segue esperando o alvo; tenta outro.
+fn shock_can_target_again(
+    runner: &mut GameRunner,
+    target: engine::types::ability::TargetRef,
+) -> bool {
+    runner
+        .act(engine::types::actions::GameAction::ChooseTarget {
+            target: Some(target),
+        })
+        .is_ok()
 }

@@ -133,6 +133,11 @@ pub(crate) fn parse_ignore_hexproof_static(
         ) => return None,
     };
 
+    // CR 702.11c + CR 609.4: a leading player subject ("your opponents and
+    // permanents your opponents control with hexproof" — Kaya, Bane of the
+    // Dead) extends the bypass to those players' own hexproof.
+    let (subject, player_filter) = parse_ignore_hexproof_player_head(subject.trim());
+
     // Map the subject phrase to a typed filter; require it to fully consume so a
     // partial parse never silently scopes the bypass wider than written.
     let (filter, filter_remainder) = parse_type_phrase_folding(subject.trim());
@@ -140,10 +145,17 @@ pub(crate) fn parse_ignore_hexproof_static(
         return None;
     }
 
+    let player_def = player_filter.map(|player_filter| {
+        StaticDefinition::new(StaticMode::IgnoreHexproof)
+            .affected(player_filter)
+            .bypass_beneficiary(beneficiary.clone())
+            .description(text.to_string())
+    });
     let mut defs = vec![StaticDefinition::new(StaticMode::IgnoreHexproof)
         .affected(filter.clone())
         .bypass_beneficiary(beneficiary)
         .description(text.to_string())];
+    defs.extend(player_def);
 
     // Optional sentence 2: ward suppression for the same subject.
     let after_bypass = rest.trim_start_matches('.').trim_start();
@@ -171,6 +183,17 @@ pub(crate) fn parse_ignore_hexproof_static(
     }
 
     Some(defs)
+}
+
+/// CR 702.11c + CR 102.1: the "your opponents and " player head of a
+/// hexproof-bypass subject. Returns the remaining object subject and, when the
+/// head is present, the player filter the bypass also reaches (CR 109.5:
+/// "your opponents" are the static controller's opponents).
+fn parse_ignore_hexproof_player_head(subject: &str) -> (&str, Option<TargetFilter>) {
+    match terminated(tag::<_, _, OracleError<'_>>("your opponents"), tag(" and ")).parse(subject) {
+        Ok((rest, _)) => (rest, Some(TargetFilter::Opponent)),
+        Err(_) => (subject, None),
+    }
 }
 
 /// CR 109.5 vs CR 102.1 + structural distributive: the pronoun-binding axis
