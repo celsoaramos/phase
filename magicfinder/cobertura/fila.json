@@ -30,8 +30,8 @@
    "carta": "Mohiam, Imperial Truthsayer",
    "estado": "bloqueada",
    "grupo": 1,
-   "motivo": "'exile the top card of two target players' libraries' não é reconhecido (vira alvo genérico) e o 'para cada card não terreno exilado, seu dono perde vida igual ao valor de mana e ele fica tramado' não liga cada card ao próprio dono.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"the top card of two target players' libraries\" não é lido, e \"for each nonland card exiled this way, its owner loses life… and it becomes plotted\" é uma repetição contada que não amarra \"it\"/\"its owner\" a cada card exilado; com dois cards erraria",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Slippery Bogbonder",
@@ -666,8 +666,8 @@
    "carta": "Mirror of Fate",
    "estado": "bloqueada",
    "grupo": 64,
-   "motivo": "'Choose up to seven face-up exiled cards you own', exilar o grimório e pôr as escolhidas no topo: escolha entre cartas exiladas próprias não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a escolha de cards no exílio não é lida, e o exílio da biblioteca entraria no mesmo conjunto rastreado dos escolhidos; precisa de grupo escolhido separado",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Cryptic Spires",
@@ -825,24 +825,24 @@
   },
   {
    "carta": "Distended Mindbender",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 91,
-   "motivo": "Escolher duas cartas da mão do oponente com faixas de valor de mana distintas não é representável.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Noxious Vapors",
    "estado": "bloqueada",
    "grupo": 92,
-   "motivo": "'choose one card of each color' na mão de cada jogador não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"chooses one card of each color from it\" pode virar uma escolha um-por-cor (MatchEachFilter), mas a repetição por jogador roda cada instrução para todos antes da seguinte, e o conjunto escolhido de um jogador é trocado pelo do próximo antes de \"discards all other nonland cards\"; falta guardar a escolha por jogador até o descarte",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Pick the Brain",
    "estado": "bloqueada",
    "grupo": 93,
-   "motivo": "Busca em cemitério, mão e grimório por cartas com o mesmo nome (delirium) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a busca em cemitério, mão e grimório por cards de mesmo nome já existe (Surgical Extraction), mas aqui o nome vem do card escolhido da mão revelada e exilado, que não é alvo: o filtro de mesmo nome só lê o primeiro alvo (o oponente) e o leitor recusa \"that player's\" com \"any number\"",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Void",
@@ -1071,8 +1071,8 @@
    "carta": "Karn's Sylex",
    "estado": "bloqueada",
    "grupo": 129,
-   "motivo": "\"Players can't pay life to cast spells or to activate abilities that aren't mana abilities\": a checagem de pagar vida como custo não recebe a habilidade sendo ativada, então não sabe poupar as de mana; seriam cerca de 25 chamadas a ajustar.",
-   "branch": "card/mf-cobertura-20261222-jog6"
+   "motivo": "o CantPayCost de PayLife não tem contexto \"para lançar magias ou ativar habilidades que não sejam de mana\"",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Aurelia's Fury",
@@ -1147,15 +1147,15 @@
    "carta": "Transmutation Font",
    "estado": "bloqueada",
    "grupo": 140,
-   "motivo": "o custo \"Sacrifice three artifact tokens with different names\" fica Unimplemented: o custo de sacrifício não tem restrição de nomes diferentes entre os escolhidos",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o custo \"Sacrifice three artifact tokens with different names\" fica Unimplemented: o custo de sacrifício não tem restrição de nomes diferentes (nem na checagem de poder pagar nem na escolha)",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Assemble the Team",
    "estado": "bloqueada",
    "grupo": 141,
-   "motivo": "procurar só entre as N cartas do topo exige um campo novo na busca de grimório, e o tipo é construído em cerca de 200 lugares para uma única carta.",
-   "branch": "card/mf-cobertura-20261220-cel15"
+   "motivo": "\"look at the top X cards… search that portion\": o SearchLibrary não tem eixo de porção buscada (só o estático RestrictLibrarySearchToTop)",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Split the Spoils",
@@ -1189,8 +1189,8 @@
    "carta": "Olórin's Searing Light",
    "estado": "bloqueada",
    "grupo": 148,
-   "motivo": "o dano a cada oponente igual ao poder da criatura que aquele jogador exilou pede um vínculo por oponente entre o exilado e o dano, que o motor não tem.",
-   "branch": "card/mf-cobertura-20261220-cel12"
+   "motivo": "a criatura exilada não leva restrição de jogador escopado e o dano pelo poder liga duas habilidades",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Arcanum Wings",
@@ -1315,8 +1315,8 @@
    "carta": "Alexander, Ship's Fool",
    "estado": "bloqueada",
    "grupo": 167,
-   "motivo": "três peças: \"deals X damage to a random opponent\" não tem alvo ao acaso (cai em alvo genérico); \"the greatest mana value among cards revealed this way\" precisa do máximo entre os cards revelados por todos os jogadores do escopo; e o escopo \"each player\" engole a compra e o dano, que rodariam uma vez por jogador.",
-   "branch": "card/mf-cobertura-20261222-jog3"
+   "motivo": "oponente aleatório mais maior valor de mana entre os cards revelados não são lidos juntos",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Niv-Mizzet, Guildpact",
@@ -1418,15 +1418,15 @@
    "carta": "Forgotten Lore",
    "estado": "bloqueada",
    "grupo": 180,
-   "motivo": "o trecho \"choose a card in your graveyard\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Target opponent chooses a card in your graveyard\" vira lacuna e \"repeat this process except that opponent can't choose a card already chosen\" não é lido; o motor tem repetição com condição (RepeatContinuation), mas falta lembrar os cards já escolhidos entre as voltas e \"the last chosen card\" depois do laço pago com {G}",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Shrouded Lore",
    "estado": "bloqueada",
    "grupo": 180,
-   "motivo": "o trecho \"choose a card in your graveyard\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Target opponent chooses a card in your graveyard\" vira lacuna e \"repeat this process except that opponent can't choose a card already chosen\" não é lido; o motor tem repetição com condição (RepeatContinuation), mas falta lembrar os cards já escolhidos entre as voltas e \"the last chosen card\" depois do laço pago com {B}",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Coalition Flag",
@@ -1779,8 +1779,8 @@
    "carta": "Psychotic Episode",
    "estado": "bloqueada",
    "grupo": 233,
-   "motivo": "jogado no motor com o texto separado em duas frases: as duas revelações funcionam, mas \"a card revealed this way\" (CR 608.2c) só oferece o topo do grimório, porque cada revelação substitui o conjunto revelado anterior em vez de juntar; e a frase impressa \"reveals their hand and the top card of their library\" (uma revelação só, CR 701.20a) perde a mão no parser. Falta uma revelação conjunta de mão e topo do grimório com um conjunto revelado único.",
-   "branch": "card/mf-cobertura-20261223-jog12"
+   "motivo": "\"Target player reveals their hand and the top card of their library\" vira só a revelação do topo (a mão some sem aviso, pelo atalho genérico de \"reveals … top … library\"), e \"You choose a card revealed this way\" vira escolha no exílio; faltam revelar mão e topo na mesma instrução e escolher entre a mão e só o card do topo",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Calamity, Galloping Inferno",
@@ -1814,15 +1814,15 @@
    "carta": "Dreams of Steel and Oil",
    "estado": "bloqueada",
    "grupo": 238,
-   "motivo": "Escolher uma carta da mão revelada e outra do cemitério do oponente e exilar ambas não é representável.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o \"their graveyard\" da segunda escolha não se amarra ao oponente-alvo: o RevealHand não declara antecedente de jogador para orações posteriores (chain_prior_targeted_player), e o leitor de zona só aceita \"your\"/\"that player's\"",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Queen Kayla bin-Kroog",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 239,
-   "motivo": "Escolher cartas descartadas com valores de mana 1, 2 e 3 e devolvê-las ao campo não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Worldpurge",
@@ -1986,10 +1986,10 @@
   },
   {
    "carta": "Sudden Salvation",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 263,
-   "motivo": "'each opponent who controls one or more of those permanents' precisa ligar o conjunto devolvido ao predicado de controle por jogador; a contagem por jogador não avalia esse conjunto.",
-   "branch": "card/mf-cobertura-20261220-cel12"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Biomantic Mastery",
@@ -2058,8 +2058,8 @@
    "carta": "Keen-Eared Sentry",
    "estado": "bloqueada",
    "grupo": 273,
-   "motivo": "Limitar oponentes a aventurar-se na masmorra uma vez por turno não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "falta modo estático de limite de venture para oponentes",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Prisoner's Dilemma",
@@ -2133,10 +2133,10 @@
   },
   {
    "carta": "Niv-Mizzet Reborn",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 284,
-   "motivo": "'For each color pair, choose a card that's exactly those colors' entre as reveladas não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Eye of the Storm",
@@ -2189,10 +2189,10 @@
   },
   {
    "carta": "Unstable Glyphbridge",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 292,
-   "motivo": "'for each player, choose a creature with power 2 or less that player controls. Then destroy all creatures except creatures chosen this way' não é reconhecido pelo parser.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Guff Rewrites History",
@@ -2210,10 +2210,10 @@
   },
   {
    "carta": "Revival Experiment",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 295,
-   "motivo": "escolher até uma carta de cada tipo de permanente no cemitério não tem primitiva no motor.",
-   "branch": "card/mf-cobertura-20261220-cel15"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Cosmos Charger",
@@ -2414,8 +2414,8 @@
    "carta": "Undercellar Sweep",
    "estado": "bloqueada",
    "grupo": 325,
-   "motivo": "a condição de iniciativa não tem eixo de jogador (IsInitiative vale só para o controlador) e não existe o escopo existencial \"a player you're attacking\".",
-   "branch": "card/mf-cobertura-20261222-jog6"
+   "motivo": "a condição de iniciativa só cobre o controlador; não há escopo \"um jogador que você está atacando\"",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Island Sanctuary",
@@ -2599,8 +2599,8 @@
    "carta": "Revivify",
    "estado": "bloqueada",
    "grupo": 358,
-   "motivo": "o cabeçalho já poderia ser lido (a leitura semântica entende \"the number of creature cards in your graveyard that were put there from the battlefield this turn\") e a rolagem consegue publicar os cards contados; o que falta é a faixa 15+: \"Return those cards …\" vira um retorno de UMA carta sobre o conjunto rastreado, e sem alvos herdados (tabela de dado, ou depois de \"mill\") o motor pede para escolher um card em vez de devolver todos. É a mesma falha de contagem já registrada para Lae'zel's Acrobatics; o \"those cards\" plural precisa virar movimento de todos os membros do conjunto (CR 608.2c).",
-   "branch": "card/mf-cobertura-20261223-jog11"
+   "motivo": "a rolagem com \"and add …\" já existe, mas a contagem \"the number of creature cards in your graveyard that were put there from the battlefield this turn\" não é lida pelo leitor de \"the number of\" (só \"for each … that was put there\" é), então o cabeçalho e a tabela viram lacunas; e \"Return those cards\" da faixa 15+ ainda precisa mover todos os cards contados",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Wild Shape",
@@ -2753,8 +2753,8 @@
    "carta": "Kotose, the Silent Spider",
    "estado": "bloqueada",
    "grupo": 387,
-   "motivo": "o trecho \"Search that player's graveyard, hand, and library for any number of cards with the same…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "além da busca recusada (\"that player's\" com \"any number of cards\" só é aceito para dono/controlador do alvo), o embaralhar vira do jogador que disparou e \"play one of the exiled cards … spend mana as though any color\" vira conjurar qualquer card do exílio, sem limite de um e sem jogar terreno",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Invasion of Arcavios",
@@ -2779,10 +2779,10 @@
   },
   {
    "carta": "Ecological Appreciation",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 391,
-   "motivo": "o trecho \"Shuffle the chosen cards into your library and put the rest onto the battlefield\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Qarsi Deceiver",
@@ -3198,15 +3198,15 @@
    "carta": "Creeping Dread",
    "estado": "bloqueada",
    "grupo": 456,
-   "motivo": "o trecho \"who discarded a card that shares a card type with the card you discarded loses 3 life\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"each opponent who discarded a card that shares a card type with the card you discarded\" pede escopo de jogador pela posse do card descartado comparado com o card descartado pelo controlador; o escopo de quem descartou desta forma não leva filtro relacional",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Scythe Specter",
    "estado": "bloqueada",
    "grupo": 457,
-   "motivo": "o trecho \"who discarded a card with the greatest mana value among cards discarded this way loses…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"each player who discarded a card with the greatest mana value among cards discarded this way\" pede escopo de jogador pelo máximo entre os descartados e a perda de vida pelo valor desse card; não existe",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Collision of Realms",
@@ -3640,8 +3640,8 @@
    "carta": "Leonin Arbiter",
    "estado": "bloqueada",
    "grupo": 57,
-   "motivo": "a ação especial \"Any player may pay {2}: ignore this effect until end of turn\" (CR 116.2d) não existe: falta uma ação de jogo com prioridade, o registro por jogador de quem ignora o efeito até o fim do turno e a checagem disso na proibição de busca; o parser recusa a linha de propósito para não exportar a trava sem a saída.",
-   "branch": "card/mf-cobertura-20261223-jog13"
+   "motivo": "falta mecanismo de \"pagar para ignorar\" a proibição de busca",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Stalking Leonin",
@@ -3816,10 +3816,10 @@
   },
   {
    "carta": "Stick Together",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 140,
-   "motivo": "escolher um grupo (até um Cleric, Rogue, Warrior e Wizard) e sacrificar o resto precisa de uma seleção com um por subtipo distinto, que não existe",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Selective Obliteration",
@@ -4077,8 +4077,8 @@
    "carta": "Throne of the Grim Captain",
    "estado": "bloqueada",
    "grupo": 337,
-   "motivo": "Craft com uma lista de subtipos distintos (um Dinosaur, um Merfolk, um Pirate e um Vampire): o Craft só aceita um filtro com contagem",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "motivo": "\"Craft with a Dinosaur, a Merfolk, a Pirate, and a Vampire\" fica Unimplemented (o Craft não aceita um material por subtipo), e na face de trás \"an exiled creature card used to craft\" vira qualquer criatura no exílio",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "The Enigma Jewel",
@@ -4139,8 +4139,8 @@
    "carta": "Lost in Thought",
    "estado": "bloqueada",
    "grupo": 375,
-   "motivo": "a ação especial \"exile three cards from your graveyard: ignore this effect until end of turn\" (CR 116.2d) não existe: falta uma ação de jogo com prioridade e custo, o registro de quem ignora o efeito até o fim do turno e a checagem disso nas proibições da Aura; o parser recusa a linha de propósito para não exportar a trava sem a saída.",
-   "branch": "card/mf-cobertura-20261223-jog13"
+   "motivo": "falta mecanismo de \"pagar para ignorar\" a restrição",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Shadow Kin",
@@ -6632,10 +6632,10 @@
   },
   {
    "carta": "Volcano Hellion",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 497,
-   "motivo": "duas lacunas: \"echo {X}, where X is your life total\" perde o X (o eco fica {X} sem valor), e \"an amount of damage of your choice to you and target creature\" pede a escolha do valor na resolução e o mesmo valor para dois destinatários.",
-   "branch": "card/mf-cobertura-20261222-jog5"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog15"
   },
   {
    "carta": "Septic Rats",
