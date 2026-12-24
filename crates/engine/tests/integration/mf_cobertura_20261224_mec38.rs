@@ -16,6 +16,11 @@
 //!   an opponent controls." Cada marcador de idade pede uma escolha separada
 //!   (CR 702.24a); a mesma criatura pode ser escolhida de novo, e sem nenhuma
 //!   criatura de oponente o custo não pode ser pago (CR 118.3).
+//! - Herald of Leshrac: "Cumulative upkeep—Gain control of a land you don't
+//!   control." Um terreno diferente por marcador; com terrenos de menos o
+//!   pagamento inteiro é impossível (CR 601.2h). Ao sair do campo de batalha,
+//!   cada terreno volta ao dono: o "you" do filtro é o controlador do Herald
+//!   (CR 109.5).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
@@ -299,6 +304,7 @@ fn karplusan_minotaur_lost_flip_opponent_aims() {
 
 // Verbatim Oracle text (Scryfall).
 const SHELTERING_ANCIENT: &str = "Trample\nCumulative upkeep\u{2014}Put a +1/+1 counter on a creature an opponent controls. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)";
+const HERALD_OF_LESHRAC: &str = "Flying\nCumulative upkeep\u{2014}Gain control of a land you don't control. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nThis creature gets +1/+1 for each land you control but don't own.\nWhen this creature leaves the battlefield, each player gains control of each land they own that you control.";
 
 /// `card` under P0 with one age counter already on it, paused at its
 /// cumulative upkeep prompt: the trigger added the second age counter, so the
@@ -456,4 +462,89 @@ fn sheltering_ancient_without_an_opponents_creature_is_sacrificed() {
     let (runner, ancient, _) =
         unpayable_cumulative_upkeep("Sheltering Ancient", SHELTERING_ANCIENT, |_| Vec::new());
     assert_eq!(runner.state().objects[&ancient].zone, Zone::Graveyard);
+}
+
+/// CR 702.24a: Herald gains control of a different land for each age counter —
+/// a land it already took is no longer "a land you don't control" — and gets
+/// +1/+1 for each land P0 controls but doesn't own.
+#[test]
+fn herald_of_leshrac_takes_a_different_land_for_each_age_counter() {
+    let (mut runner, herald, lands) =
+        cumulative_upkeep_prompt("Herald of Leshrac", HERALD_OF_LESHRAC, 2, 4, |sc| {
+            let mut ids: Vec<ObjectId> = ["Forest A", "Forest B", "Forest C"]
+                .into_iter()
+                .map(|name| sc.add_land(P1, name).id())
+                .collect();
+            ids.push(
+                sc.add_spell_to_hand_from_oracle(P0, "Murder", true, "Destroy target creature.")
+                    .id(),
+            );
+            ids
+        });
+    let murder = lands[3];
+    let lands = &lands[..3];
+
+    runner
+        .act(GameAction::PayUnlessCost { pay: true })
+        .expect("P1 controls three lands");
+    let (options, _) = effect_cost_prompt(runner.state());
+    assert_eq!(options.len(), 3);
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![lands[0]],
+        })
+        .expect("first land");
+    let (options, done) = effect_cost_prompt(runner.state());
+    assert_eq!(done, 1);
+    assert!(
+        !options.contains(&lands[0]),
+        "the land already chosen would be one P0 controls"
+    );
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![lands[1]],
+        })
+        .expect("second land");
+    runner.advance_until_stack_empty();
+
+    let state = runner.state();
+    assert_eq!(state.objects[&lands[0]].controller, P0);
+    assert_eq!(state.objects[&lands[1]].controller, P0);
+    assert_eq!(state.objects[&lands[2]].controller, P1);
+    assert_eq!(state.objects[&herald].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&herald].power,
+        Some(4),
+        "+1/+1 for each of the two lands P0 controls but doesn't own"
+    );
+
+    // Its leaves trigger hands each land back to the player who owns it.
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P0),
+        "reach: P0 holds priority in their upkeep; got {:?}",
+        runner.state().waiting_for
+    );
+    runner.cast(murder).target_objects(&[herald]).commit();
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    assert_eq!(state.objects[&herald].zone, Zone::Graveyard);
+    assert!(
+        lands
+            .iter()
+            .all(|land| state.objects[land].controller == P1),
+        "each land returns to its owner"
+    );
+}
+
+/// Control: two age counters but only one land P0 doesn't control — the full
+/// payment can't be made (CR 601.2h: partial payments aren't allowed), so
+/// Herald is sacrificed and the land stays with P1.
+#[test]
+fn herald_of_leshrac_with_too_few_lands_is_sacrificed() {
+    let (runner, herald, lands) =
+        unpayable_cumulative_upkeep("Herald of Leshrac", HERALD_OF_LESHRAC, |sc| {
+            vec![sc.add_land(P1, "Lonely Forest").id()]
+        });
+    assert_eq!(runner.state().objects[&herald].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&lands[0]].controller, P1);
 }
