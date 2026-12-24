@@ -11548,6 +11548,17 @@ fn extract_if_condition_with_card_name(
         };
     }
 
+    // CR 603.4 + CR 115.9a: "if it has a single target" — the triggering
+    // spell's own target count (Captured by the Consulate). Source-referential:
+    // "it" is the spell the trigger saw cast.
+    if let Some((before, condition, rest)) =
+        scan_preceded(&lower, parse_triggering_spell_single_target_intervening_if)
+    {
+        let pos = before.len();
+        let clause_len = lower.len() - before.len() - rest.len();
+        return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
+    }
+
     // CR 508.1 + CR 603.4: "if a Pirate and a Vehicle attacked this combat" —
     // typed attack-declaration conjunction (Fearless Swashbuckler). Placed before
     // the generic bridge so the conjunction is captured as one typed
@@ -13225,6 +13236,23 @@ fn try_extract_spell_targets_intervening_if(
         remaining.to_string(),
         Some(TriggerCondition::TriggeringSpellTargetsFilter { filter }),
     ))
+}
+
+/// CR 603.4 + CR 115.9a: "if it has a single target" on a spell-cast trigger —
+/// the triggering spell has exactly one instance of the word "target"
+/// (`FilterProp::HasSingleTarget`, the property "with a single target" writes).
+fn parse_triggering_spell_single_target_intervening_if(
+    input: &str,
+) -> OracleResult<'_, TriggerCondition> {
+    value(
+        TriggerCondition::TriggeringSpellMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::card().properties(vec![FilterProp::HasSingleTarget]),
+            ),
+        },
+        tag("if it has a single target"),
+    )
+    .parse(input)
 }
 
 /// CR 603.4: Leading `if <spell-targets-filter>,` intervening-if on a trigger.

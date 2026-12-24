@@ -21343,3 +21343,86 @@ fn frontline_heroism_ignores_a_spell_on_an_opponents_creature() {
     assert_eq!((mine, theirs), (2, 5));
     assert!(soldiers.is_empty(), "{soldiers:?}");
 }
+
+const CAPTURED_BY_THE_CONSULATE: &str = "Enchant creature you don't control\nEnchanted creature \
+can't attack.\nWhenever an opponent casts a spell, if it has a single target, change the target \
+to enchanted creature if able.";
+
+/// P0 controla Captured by the Consulate presa ao Refém (2/2) de P1 e tem a
+/// Guarda (2/2). Na vez de P1, P1 conjura `text` mirando a Guarda (e P0,
+/// quando a mágica pede um jogador). Devolve as zonas da Guarda e do Refém e
+/// a vida de P0.
+fn captured_by_the_consulate(text: &str) -> (Zone, Zone, i32) {
+    use engine::game::game_object::AttachTarget;
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let guard = scenario.add_creature(P0, "Guarda", 2, 2).id();
+    let hostage = scenario.add_creature(P1, "Refém", 2, 2).id();
+    let aura = scenario
+        .add_enchantment_from_oracle(P0, "Captured by the Consulate", CAPTURED_BY_THE_CONSULATE)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P1, "Feitiço", true, text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&aura).unwrap().attached_to = Some(AttachTarget::Object(hostage));
+        st.objects.get_mut(&hostage).unwrap().attachments.push(aura);
+        st.active_player = P1;
+        st.priority_player = P1;
+        st.waiting_for = WaitingFor::Priority { player: P1 };
+        st.layers_dirty.mark_full();
+    }
+    assert!(try_cast(&mut runner, spell), "P1 conjura o feitiço");
+    for _ in 0..60 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { selection, .. } => {
+                let legal = &selection.current_legal_targets;
+                let pick = [TargetRef::Object(guard), TargetRef::Player(P0)]
+                    .into_iter()
+                    .find(|t| legal.contains(t))
+                    .expect("a Guarda ou P0 é alvo legal");
+                GameAction::ChooseTarget { target: Some(pick) }
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (
+        st.objects[&guard].zone,
+        st.objects[&hostage].zone,
+        st.players[0].life,
+    )
+}
+
+/// CR 115.7a: o raio do oponente com um único alvo troca de alvo para a
+/// criatura encantada: o Refém morre e a Guarda fica.
+#[test]
+fn captured_by_the_consulate_redirects_a_single_target_spell() {
+    assert_eq!(
+        captured_by_the_consulate("Feitiço deals 2 damage to target creature."),
+        (Zone::Battlefield, Zone::Graveyard, 20)
+    );
+}
+
+/// Controle: com dois alvos a condição falha e nada muda de alvo.
+#[test]
+fn captured_by_the_consulate_leaves_a_two_target_spell_alone() {
+    assert_eq!(
+        captured_by_the_consulate(
+            "Target creature gets -2/-2 until end of turn. Target player loses 2 life."
+        ),
+        (Zone::Graveyard, Zone::Battlefield, 18)
+    );
+}

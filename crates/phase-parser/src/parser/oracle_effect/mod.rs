@@ -71541,6 +71541,37 @@ fn starts_with_you_may_choose_new_targets(text: &str) -> bool {
 fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effect> {
     type E<'a> = OracleError<'a>;
 
+    // CR 115.7a + CR 608.2c: "change the target to [target] [if able]" names
+    // no spell: on a spell-cast trigger it is the triggering spell ("Whenever
+    // an opponent casts a spell, if it has a single target, change the target
+    // to enchanted creature if able" — Captured by the Consulate). "If able" is
+    // CR 115.7a's own rule: when the new target isn't legal, the original
+    // target is unchanged.
+    if let Ok((forced_phrase, _)) = tag::<_, _, E>("change the target to ").parse(lower) {
+        let forced_phrase = opt(terminated(
+            take_until::<_, _, E>(" if able"),
+            (tag(" if able"), opt(tag(".")), eof),
+        ))
+        .parse(forced_phrase)
+        .ok()
+        .and_then(|(_, before)| before)
+        .unwrap_or(forced_phrase);
+        let (forced_to, remainder) = parse_target(forced_phrase);
+        if !remainder.trim().trim_end_matches('.').is_empty() {
+            return None;
+        }
+        let (spell, _) = parse_target("that spell");
+        let target = crate::parser::oracle_target::bind_spell_anaphor_to_context(
+            ctx,
+            constrain_filter_to_stack(spell),
+        );
+        return Some(Effect::ChangeTargets {
+            target,
+            scope: RetargetScope::Single,
+            forced_to: Some(forced_to),
+        });
+    }
+
     let (rest, scope) = alt((
         value(
             RetargetScope::Single,

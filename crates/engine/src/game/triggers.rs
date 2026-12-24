@@ -26270,6 +26270,9 @@ fn evaluate_trigger_condition_with_source(
                     FilterContext::from_trigger_source,
                 );
                 matches_target_filter(state, *object_id, filter, &context)
+                    && super::targeting::spell_meets_single_target_requirement(
+                        state, *object_id, filter,
+                    )
             }
             // CR 602.2 + CR 115.9c: an activation trigger reads the activated
             // ability's own stack entry ("Whenever you activate an ability that
