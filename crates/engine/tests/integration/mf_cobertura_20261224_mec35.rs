@@ -5,6 +5,9 @@
 //!   CR 611.2a). A derrota por vida 0 (CR 104.3b + CR 704.5a) é substituída por
 //!   comprar sete cards e a vida virar 1; uma segunda derrota no mesmo turno
 //!   acontece, e o escudo acaba com o turno (CR 514.2).
+//! - Kaervek's Torch: "As long as ~ is on the stack, spells that target it cost
+//!   {2} more to cast" é uma estática que funciona na pilha (CR 113.6b) e
+//!   aumenta o custo de quem a mira (CR 601.2f).
 //!
 //! Cada teste joga a carta pelo caminho de produção (`GameScenario` +
 //! `GameRunner::cast`), com casos de controle.
@@ -239,4 +242,97 @@ fn stunning_reversal_shield_ends_with_the_turn() {
         runner.state().players[0].is_eliminated,
         "a derrota no turno seguinte não devia ser substituída"
     );
+}
+
+// --------------------------------------------------------------- Kaervek's Torch
+
+/// Kaervek's Torch {X}{R} Sorcery — texto Oracle literal (Scryfall).
+const KAERVEKS_TORCH: &str = "As long as Kaervek's Torch is on the stack, spells that target it \
+     cost {2} more to cast.\nKaervek's Torch deals X damage to any target.";
+
+const CANCEL: &str = "Counter target spell.";
+
+struct TorchSetup {
+    runner: GameRunner,
+    torch: ObjectId,
+    cancel: ObjectId,
+    shock: ObjectId,
+}
+
+/// P0 conjura Kaervek's Torch com X=1 mirando P1. P1 tem três manas incolores
+/// e, na mão, um Cancel e um Shock de custo {0}.
+fn torch_on_stack() -> TorchSetup {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let torch = sc
+        .add_spell_to_hand_from_oracle(P0, "Kaervek's Torch", false, KAERVEKS_TORCH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let cancel = sc
+        .add_spell_to_hand_from_oracle(P1, "Cancel", true, CANCEL)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let shock = sc
+        .add_spell_to_hand_from_oracle(P1, "Shock", true, SHOCK)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut pool = vec![ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![])];
+    pool.extend(colorless(1));
+    sc.with_mana_pool(P0, pool);
+    sc.with_mana_pool(P1, colorless(3));
+    sc.with_library_top(P0, &LIBRARY);
+    sc.with_library_top(P1, &LIBRARY);
+    let mut runner = sc.build();
+    runner.cast(torch).x(1).target_player(P1).commit();
+    assert_eq!(runner.state().objects[&torch].zone, Zone::Stack);
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+    runner
+        .act(engine::types::actions::GameAction::PassPriority)
+        .expect("P0 passa a prioridade");
+    TorchSetup {
+        runner,
+        torch,
+        cancel,
+        shock,
+    }
+}
+
+#[test]
+fn kaerveks_torch_parses_without_gaps() {
+    let gaps = gaps("Kaervek's Torch", &["Sorcery"], KAERVEKS_TORCH);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// CR 113.6b + CR 601.2f: com a Torch na pilha, o Cancel que a mira custa {2}
+/// a mais; ele resolve e anula a Torch.
+#[test]
+fn kaerveks_torch_taxes_spells_that_target_it() {
+    let TorchSetup {
+        mut runner,
+        torch,
+        cancel,
+        ..
+    } = torch_on_stack();
+    runner.cast(cancel).target_object(torch).commit();
+    assert_eq!(runner.state().players[1].mana_pool.total(), 1);
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().objects[&torch].zone, Zone::Graveyard);
+    assert_eq!(runner.life(P1), 20);
+}
+
+/// Controle: com a Torch na pilha, uma mágica que mira outra coisa paga só o
+/// próprio custo, e a Torch resolve.
+#[test]
+fn kaerveks_torch_does_not_tax_other_targets() {
+    let TorchSetup {
+        mut runner, shock, ..
+    } = torch_on_stack();
+    runner.cast(shock).target_player(P0).commit();
+    assert_eq!(runner.state().players[1].mana_pool.total(), 3);
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.life(P0), 18);
+    assert_eq!(runner.life(P1), 19);
 }

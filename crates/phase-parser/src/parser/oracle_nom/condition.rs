@@ -8496,6 +8496,9 @@ fn parse_zone_phrase(input: &str) -> OracleResult<'_, Zone> {
         }),
         // " in <Z>" — CR 406: exile is a shared zone with no possessive.
         preceded(tag(" in "), |i| zone_in(i, |z| matches!(z, Zone::Exile))),
+        // " on the stack" — CR 405.1: the stack takes "on"; `parse_zone_word`
+        // owns the "the stack" token (Kaervek's Torch, Torrent of Lava).
+        preceded(tag(" on "), |i| zone_in(i, |z| matches!(z, Zone::Stack))),
     ))
     .parse(input)
 }

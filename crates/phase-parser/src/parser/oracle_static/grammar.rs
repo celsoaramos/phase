@@ -2903,10 +2903,27 @@ pub(crate) fn parse_cost_modifier_target_filter(lower: &str) -> Option<TargetFil
     let (_, target_text) = take_until::<_, _, VE>(" cost").parse(input).ok()?;
 
     let target_text = target_text.trim();
-    let target_filter = if matches!(
-        target_text,
-        "this creature" | "this permanent" | "this card" | "~" | "itself"
-    ) {
+    // CR 109.5 + CR 113.6b: a self-referential target ("that target this
+    // creature", "… target ~") names the static's own source. "it" is the same
+    // referent when the static is the source's own ("As long as ~ is on the
+    // stack, spells that target it cost {2} more" — Kaervek's Torch).
+    let self_target: nom::IResult<&str, (), VE> = value(
+        (),
+        (
+            alt((
+                tag("this creature"),
+                tag("this permanent"),
+                tag("this card"),
+                tag("this spell"),
+                tag("~"),
+                tag("itself"),
+                tag("it"),
+            )),
+            nom::combinator::eof,
+        ),
+    )
+    .parse(target_text);
+    let target_filter = if self_target.is_ok() {
         Some(TargetFilter::SelfRef)
     } else {
         parse_commander_subject_filter(target_text).or_else(|| {

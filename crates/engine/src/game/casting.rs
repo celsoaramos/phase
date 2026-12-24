@@ -13382,6 +13382,7 @@ fn cast_can_have_order_relevant_reductions(
     }
     if found < needed {
         found += super::functioning_abilities::game_functioning_statics(state)
+            .chain(stack_cost_statics(state, pending.object_id))
             .filter(|(_, def)| mode_is_order_relevant_reduction(&def.mode))
             .take(needed - found)
             .count();
@@ -14009,7 +14010,9 @@ fn locked_cost_with(
 /// directly because a self-spell reducer ("This spell costs {1} less to cast")
 /// lives on a card in hand, which that index does not cover.
 fn cast_can_have_cost_modifiers(state: &GameState, pending: &PendingCast) -> bool {
-    if static_kind_present(state, StaticModeKind::ModifyCost) {
+    if static_kind_present(state, StaticModeKind::ModifyCost)
+        || stack_modify_cost_present(state, pending.object_id)
+    {
         return true;
     }
     state.objects.get(&pending.object_id).is_some_and(|obj| {
@@ -16247,6 +16250,24 @@ fn battlefield_cost_modifier_applies_on_view(
     )
 }
 
+/// CR 113.6b + CR 601.2f: the stack-functioning statics another spell on the
+/// stack contributes to the cost of `spell_id` ("As long as ~ is on the stack,
+/// spells that target it cost {2} more to cast" — Kaervek's Torch). The spell
+/// being cast is excluded: its own cost statics are the self-spell channel's.
+fn stack_cost_statics(
+    state: &GameState,
+    spell_id: ObjectId,
+) -> impl Iterator<Item = (&GameObject, &StaticDefinition)> {
+    super::functioning_abilities::stack_functioning_statics(state)
+        .filter(move |(obj, _)| obj.id != spell_id)
+}
+
+/// CR 113.6b: presence gate for [`stack_cost_statics`]' `ModifyCost` channel.
+fn stack_modify_cost_present(state: &GameState, spell_id: ObjectId) -> bool {
+    stack_cost_statics(state, spell_id)
+        .any(|(_, def)| matches!(def.mode, StaticMode::ModifyCost { .. }))
+}
+
 /// CR 604.1: presence gate for transient (duration-scoped) `ModifyCost`
 /// grants. The O(1) `static_mode_presence` index tracks only battlefield /
 /// command-zone printed statics, never TCE-borne `GrantStaticAbility` modes,
@@ -16318,7 +16339,10 @@ fn collect_battlefield_cost_modifiers(
     // collector uses for transient `ReduceAbilityCost`.
     let has_static = static_kind_present(state, StaticModeKind::ModifyCost);
     let has_transient = transient_modify_cost_present(state);
-    if !has_static && !has_transient {
+    // CR 113.6b: a stack-functioning `ModifyCost` (Kaervek's Torch) is outside
+    // the battlefield/command-zone index, so it has its own presence check.
+    let has_stack = stack_modify_cost_present(state, spell_id);
+    if !has_static && !has_transient && !has_stack {
         return collected;
     }
     crate::game::perf_counters::record_static_full_scan();
@@ -16339,7 +16363,9 @@ fn collect_battlefield_cost_modifiers(
     // strictly permits. Fixing it means threading one ordinal allocator across
     // both passes of the snapshot.
     let mut ordinals: std::collections::HashMap<ObjectId, u8> = std::collections::HashMap::new();
-    for (src_obj, def) in super::functioning_abilities::game_functioning_statics(state) {
+    for (src_obj, def) in super::functioning_abilities::game_functioning_statics(state)
+        .chain(stack_cost_statics(state, spell_id))
+    {
         let bf_id = src_obj.id;
         let source_controller = src_obj.controller;
 
