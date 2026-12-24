@@ -6176,6 +6176,29 @@ fn detect_condition_if(
     if any_ability_has_graveyard_cast_from_zone(parsed) {
         return;
     }
+    // CR 601.2a + CR 601.2f: "You may cast ~ from your graveyard if you pay
+    // {N} more to cast it for each …" (Risen Executioner) is a cost, not a
+    // gate: the permission plus a self cost increase scoped to the graveyard
+    // cast carry it.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(" if you pay ")
+        && evidence
+            .any_static_mode(|mode| matches!(mode, StaticMode::GraveyardCastPermission { .. }))
+        && parsed.statics.iter().any(|def| {
+            def.affected == Some(crate::types::ability::TargetFilter::SelfRef)
+                && matches!(
+                    def.mode,
+                    StaticMode::ModifyCost {
+                        mode: crate::types::statics::CostModifyMode::Raise,
+                        spell_filter: Some(_),
+                        dynamic_count: Some(_),
+                        ..
+                    }
+                )
+        })
+    {
+        return;
+    }
     // CR 106.6 + CR 101.6: "If that mana is spent on <spell>, that spell can't be
     // countered" (Boseiju, Who Shelters All) — the gate is the mana's spend
     // grant, carried on `Effect::Mana { grants }`.

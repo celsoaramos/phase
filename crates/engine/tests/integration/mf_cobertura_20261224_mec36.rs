@@ -12,6 +12,10 @@
 //!   sneak abilities" deixam conjurar a criatura do cemitério por sneak na
 //!   etapa de declaração de bloqueadores, devolvendo um atacante não bloqueado
 //!   (CR 702.190a + CR 118.9b); ela entra virada e atacando (CR 702.190b).
+//! - Risen Executioner: "You may cast this creature from your graveyard if you
+//!   pay {1} more to cast it for each other creature card in your graveyard"
+//!   é a permissão do cemitério mais um aumento de custo que vale só para a
+//!   conjuração vinda do cemitério (CR 601.2a + CR 601.2f).
 //!
 //! Cada teste joga a carta pelo caminho de produção (`GameScenario` +
 //! `GameRunner`), com casos de controle.
@@ -337,4 +341,74 @@ fn ninja_teen_level_1_leaves_the_graveyard_creature_alone() {
         .is_err());
     assert_eq!(runner.state().objects[&ogre].zone, Zone::Graveyard);
     assert_eq!(runner.state().objects[&attacker].zone, Zone::Battlefield);
+}
+
+const RISEN_EXECUTIONER: &str = "This creature can't block.\nOther Zombie creatures you control get +1/+1.\nYou may cast this creature from your graveyard if you pay {1} more to cast it for each other creature card in your graveyard.";
+
+/// Risen Executioner ({2}{B}{B}) no cemitério de P0 com `others` outros cards
+/// de criatura no cemitério e `mana` manas pretas na reserva.
+fn risen_setup(zone: Zone, others: usize, mana: usize) -> (GameRunner, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        for name in LIBRARY {
+            scenario.add_card_to_library_top(player, name);
+        }
+    }
+    for index in 0..others {
+        scenario.add_creature_to_graveyard(P0, &format!("Dead Bear {index}"), 2, 2);
+    }
+    let mut builder = match zone {
+        Zone::Graveyard => scenario.add_creature_to_graveyard(P0, "Risen Executioner", 4, 3),
+        _ => scenario.add_creature_to_hand(P0, "Risen Executioner", 4, 3),
+    };
+    builder.with_mana_cost(ManaCost::Cost {
+        shards: vec![ManaCostShard::Black, ManaCostShard::Black],
+        generic: 2,
+    });
+    builder.with_subtypes(vec!["Zombie", "Warrior"]);
+    builder.from_oracle_text(RISEN_EXECUTIONER);
+    let risen = builder.id();
+    let mut runner = scenario.build();
+    add_mana(&mut runner, ManaType::Black, mana);
+    (runner, risen)
+}
+
+#[test]
+fn risen_executioner_parses_without_gaps() {
+    let found = gaps_of(
+        "Risen Executioner",
+        &["Creature"],
+        &["Zombie", "Warrior"],
+        RISEN_EXECUTIONER,
+    );
+    assert!(found.is_empty(), "lacunas: {found:?}");
+}
+
+/// CR 601.2a + CR 601.2f: do cemitério, com dois outros cards de criatura
+/// lá, custa {2}{B}{B} + {2} = 6 manas.
+#[test]
+fn risen_executioner_is_cast_from_the_graveyard_paying_one_more_per_other_creature() {
+    let (mut runner, risen) = risen_setup(Zone::Graveyard, 2, 5);
+    assert!(
+        offered_cast(&runner, risen).is_none(),
+        "5 mana does not pay {{2}}{{B}}{{B}} plus {{2}}"
+    );
+    add_mana(&mut runner, ManaType::Black, 1);
+    assert!(offered_cast(&runner, risen).is_some());
+    cast_from_graveyard(&mut runner, risen).expect("the graveyard cast is accepted");
+    assert_eq!(runner.state().objects[&risen].zone, Zone::Stack);
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().objects[&risen].zone, Zone::Battlefield);
+}
+
+/// Controle: da mão o aumento não vale; com os mesmos dois cards de criatura
+/// no cemitério, custa só {2}{B}{B}.
+#[test]
+fn risen_executioner_from_hand_pays_only_its_mana_cost() {
+    let (mut runner, risen) = risen_setup(Zone::Hand, 2, 4);
+    cast_from_graveyard(&mut runner, risen).expect("the hand cast is accepted");
+    assert_eq!(runner.state().objects[&risen].zone, Zone::Stack);
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
 }

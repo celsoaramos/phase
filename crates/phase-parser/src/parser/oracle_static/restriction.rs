@@ -3000,8 +3000,9 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     // modelled declines the WHOLE permission. Emitting it with no condition
     // would make the card castable from the graveyard unconditionally (strictly
     // more permissive than printed). Declining leaves the line an honest
-    // unsupported gap. Measured over the export: only Risen Executioner's "if
-    // you pay {1} more …" cost-shaped gate moves.
+    // unsupported gap. Risen Executioner's cost-shaped "if you pay {1} more
+    // …" is read upstream as a permission plus a self cost increase
+    // (`parse_graveyard_cast_with_scaling_cost`), never as a gate here.
     let gate_present = alt((
         tag::<_, _, OracleError<'_>>(" as long as "),
         tag::<_, _, OracleError<'_>>(" if "),

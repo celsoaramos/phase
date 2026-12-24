@@ -3654,6 +3654,56 @@ fn parse_inverted_attached_gate_with_otherwise(
     Some(defs)
 }
 
+/// CR 601.2a + CR 601.2f: "You may cast ~ from your graveyard if you pay {N}
+/// more to cast it for each <type phrase>." (Risen Executioner) is two
+/// statics: the self graveyard-cast permission and a self cost increase that
+/// applies only to a cast from the graveyard (CR 601.2f adds the increase to
+/// the total cost), counted per matching object.
+#[inline(never)]
+fn parse_graveyard_cast_with_scaling_cost(tp: &TextPair<'_>) -> Option<Vec<StaticDefinition>> {
+    type E<'a> = OracleError<'a>;
+    let lower = tp.lower.trim_end();
+    let (after_head, head_lower) = take_until::<_, _, E>(" if you pay ").parse(lower).ok()?;
+    let (count_text, (_, amount, _)) = (
+        tag::<_, _, E>(" if you pay "),
+        nom_primitives::parse_mana_cost,
+        tag(" more to cast it for each "),
+    )
+        .parse(after_head)
+        .ok()?;
+    let count_text = count_text.strip_suffix('.').unwrap_or(count_text); // allow-noncombinator: punctuation cleanup on a pre-tokenized chunk, not parsing dispatch.
+    let head_original = &tp.original[..head_lower.len()];
+    let permission =
+        super::restriction::try_parse_graveyard_cast_permission(head_original, head_lower)?;
+    // CR 601.2a: only the card's own permission is scaled by its own cost.
+    if permission.affected != Some(TargetFilter::SelfRef) {
+        return None;
+    }
+    let (count_filter, remainder) = parse_type_phrase_folding(count_text);
+    if !remainder.trim().is_empty() || count_filter == TargetFilter::Typed(TypedFilter::default()) {
+        return None;
+    }
+    let raise = StaticDefinition::new(StaticMode::ModifyCost {
+        mode: CostModifyMode::Raise,
+        amount,
+        // CR 601.2a: the increase belongs to the graveyard cast this
+        // permission grants, so it reads the cast's origin zone.
+        spell_filter: Some(TargetFilter::Typed(TypedFilter::default().properties(
+            vec![FilterProp::InZone {
+                zone: Zone::Graveyard,
+            }],
+        ))),
+        dynamic_count: Some(QuantityRef::ObjectCount {
+            filter: count_filter,
+        }),
+        reach: Default::default(),
+    })
+    .affected(TargetFilter::SelfRef)
+    .active_zones(crate::types::zones::self_spell_cost_mod_active_zones())
+    .description(tp.original.to_string());
+    Some(vec![permission, raise])
+}
+
 fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
@@ -3681,6 +3731,12 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     }
 
     if let Some(defs) = parse_gated_top_card_look_and_cast(&tp) {
+        return defs;
+    }
+
+    // CR 601.2a + CR 601.2f: "You may cast ~ from your graveyard if you pay
+    // {N} more to cast it for each <type phrase>." (Risen Executioner).
+    if let Some(defs) = parse_graveyard_cast_with_scaling_cost(&tp) {
         return defs;
     }
 
