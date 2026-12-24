@@ -20438,3 +20438,69 @@ fn weftwalking_without_the_free_line_needs_mana() {
     let etb_only = WEFTWALKING.split_once('\n').expect("two lines").0;
     assert_eq!(weftwalking(etb_only), (false, false, false));
 }
+
+/// Texto oficial de Signal the Clans.
+const SIGNAL_THE_CLANS: &str = "Search your library for three creature cards and reveal them. \
+If you reveal three cards with different names, choose one of them at random and put that card \
+into your hand. Shuffle the rest into your library.";
+
+/// Conjura Signal the Clans com três criaturas de `names` no topo do grimório
+/// de P0 e escolhe as três na busca. Devolve quantas das achadas foram para a
+/// mão e quantas ficaram no grimório, e se a resolução terminou sem outra
+/// pergunta.
+fn signal_the_clans(names: [&str; 3]) -> (usize, usize, bool) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let found: Vec<ObjectId> = names
+        .iter()
+        .map(|name| scenario.add_creature_to_library_top(P0, name, 2, 2).id())
+        .collect();
+    scenario.with_library_top(P0, &["Topo"]);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Signal the Clans", true, SIGNAL_THE_CLANS)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).resolve();
+    let WaitingFor::SearchChoice { cards, .. } = runner.state().waiting_for.clone() else {
+        panic!("esperava a busca, veio {:?}", runner.state().waiting_for);
+    };
+    for id in &found {
+        assert!(cards.contains(id), "a criatura {id:?} deve ser oferecida");
+    }
+    runner
+        .act(GameAction::SelectCards {
+            cards: found.clone(),
+        })
+        .expect("a escolha da busca retoma a mágica");
+    for _ in 0..4 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    let zone_of = |id: &ObjectId| runner.state().objects[id].zone;
+    let in_hand = found.iter().filter(|id| zone_of(id) == Zone::Hand).count();
+    let in_library = found
+        .iter()
+        .filter(|id| zone_of(id) == Zone::Library)
+        .count();
+    let settled = runner.state().stack.is_empty()
+        && matches!(runner.state().waiting_for, WaitingFor::Priority { .. });
+    (in_hand, in_library, settled)
+}
+
+/// CR 701.23a + CR 201.2a + CR 608.2d: com três nomes diferentes, uma das
+/// três achadas vai ao acaso para a mão e as outras duas voltam embaralhadas
+/// ao grimório.
+#[test]
+fn signal_the_clans_puts_one_random_found_card_into_hand() {
+    assert_eq!(signal_the_clans(["Urso", "Lobo", "Corvo"]), (1, 2, true));
+}
+
+/// Controle: com dois nomes iguais a condição falha e as três ficam no
+/// grimório.
+#[test]
+fn signal_the_clans_with_a_repeated_name_keeps_all_in_library() {
+    assert_eq!(signal_the_clans(["Urso", "Urso", "Corvo"]), (0, 3, true));
+}

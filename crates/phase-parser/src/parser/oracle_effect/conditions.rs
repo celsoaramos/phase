@@ -2921,6 +2921,48 @@ fn parse_if_revealed_distinct_mana_values_conditional(
     ))
 }
 
+/// CR 701.20a + CR 701.23a + CR 201.2a: "If you reveal N cards with different
+/// <quality>, …" (Signal the Clans) — the cards a preceding search found and
+/// revealed stay in the library, published as the chain's tracked set. The gate
+/// holds only when that set holds at least N cards whose `<quality>` values all
+/// differ, so a short find (CR 701.23b) or a repeated name fails it.
+fn parse_if_you_reveal_distinct_quality_conditional(
+    text: &str,
+) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let ((n, quality), remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("if you reveal ").parse(input)?;
+        let (rest, n) = nom_primitives::parse_number(rest)?;
+        let (rest, _) = tag::<_, _, OracleError<'_>>(" cards with different ").parse(rest)?;
+        let (rest, quality) = crate::parser::oracle_target::parse_shared_quality(rest)?;
+        let (rest, _) = opt(tag::<_, _, OracleError<'_>>(" this way")).parse(rest)?;
+        Ok((rest, (n, quality)))
+    })?;
+    let found_in_library = TargetFilter::And {
+        filters: vec![
+            TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
+            TargetFilter::Typed(TypedFilter::card().properties(vec![FilterProp::InZone {
+                zone: Zone::Library,
+            }])),
+        ],
+    };
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCountDistinct {
+                    filter: found_in_library,
+                    qualities: vec![quality],
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: n as i32 },
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
 /// CR 608.2c + CR 406.6: "If the exiled card is a [type] card, ..." — gates a
 /// sub_ability / repeat-process loop on the type of the card just moved by the
 /// preceding step. `RevealedHasCardType` falls back to `last_zone_changed_ids`
@@ -3517,6 +3559,9 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_revealed_distinct_mana_values_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) = parse_if_you_reveal_distinct_quality_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_exiled_card_type_conditional(text) {
@@ -20143,6 +20188,51 @@ mod tests {
                 value: QuantityExpr::Fixed { value: 3 },
             })
         );
+    }
+
+    /// CR 701.23a + CR 201.2a: "if you reveal N cards with different <quality>"
+    /// counts the distinct values among the found cards still in the library,
+    /// for any shared quality the vocabulary names.
+    #[test]
+    fn you_reveal_cards_with_different_quality_gates_on_the_found_set() {
+        for (text, quality, n) in [
+            (
+                "If you reveal three cards with different names, choose one of them at random.",
+                SharedQuality::Name,
+                3,
+            ),
+            (
+                "If you reveal two cards with different powers, draw a card.",
+                SharedQuality::Power,
+                2,
+            ),
+        ] {
+            let (cond, body) = strip_card_type_conditional(text);
+            assert!(!body.starts_with("If"), "{text}: {body}");
+            let Some(AbilityCondition::QuantityCheck {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCountDistinct { filter, qualities },
+                    },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value },
+            }) = cond
+            else {
+                panic!("{text}: expected a distinct-count gate, got {cond:?}");
+            };
+            assert_eq!(qualities, vec![quality], "{text}");
+            assert_eq!(value, n, "{text}");
+            let TargetFilter::And { filters } = filter else {
+                panic!("{text}: expected the found-set filter");
+            };
+            assert!(filters.contains(&TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            }));
+        }
+        // Without the count the phrase is not this gate.
+        let (cond, _) =
+            strip_card_type_conditional("If you reveal cards with different names, draw a card.");
+        assert!(cond.is_none(), "{cond:?}");
     }
 
     /// CR 205.3m: class evidence on a SECOND suffix branch — the chosen-type

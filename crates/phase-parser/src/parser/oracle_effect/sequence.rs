@@ -509,6 +509,29 @@ fn has_choice_partition_destinations(lower: &str) -> bool {
     .is_some()
 }
 
+/// CR 608.2c + CR 701.23a: a later "choose <N> of them[ at random] and put that
+/// card into <zone>" instruction (Signal the Clans) owns where the chosen found
+/// card goes; the unchosen found cards stay in the library.
+fn has_found_set_choice_delivery(lower: &str) -> bool {
+    fn parse_choice_delivery(input: &str) -> OracleResult<'_, ()> {
+        value(
+            (),
+            (
+                opt(tag("you ")),
+                tag("choose "),
+                nom_primitives::parse_number,
+                alt((tag(" of them"), tag(" of those cards"))),
+                opt(tag(" at random")),
+                tag(" and put "),
+                alt((tag("that card"), tag("it"), tag("them"), tag("those cards"))),
+                tag(" into "),
+            ),
+        )
+        .parse(input)
+    }
+    nom_primitives::scan_at_word_boundaries(lower, parse_choice_delivery).is_some()
+}
+
 /// Parse count from "choose one/two/three/N of them/those" text using nom combinator.
 /// Handles all chooser prefix forms: "choose ", "you choose ", "an opponent chooses ",
 /// "target opponent chooses ".
@@ -10044,7 +10067,9 @@ pub(super) fn parse_intrinsic_continuation_ast(
                 return None;
             }
             // CR 701.24b: the found cards stay in the library until that partition moves them.
-            if has_choice_partition_destinations(&full_lower) {
+            if has_choice_partition_destinations(&full_lower)
+                || has_found_set_choice_delivery(&full_lower)
+            {
                 return None;
             }
             let lower = text.to_lowercase();
@@ -14202,6 +14227,27 @@ mod tests {
             Some(("", Zone::Graveyard))
         );
         assert!(parse_choice_partition_destination(" into their owners' graveyard").is_err());
+    }
+
+    /// CR 608.2c + CR 701.23a: a later choice that delivers one of the found
+    /// cards owns the delivery, whether the pick is random or not and however
+    /// the chosen card is named.
+    #[test]
+    fn found_set_choice_delivery_suppresses_the_default_search_destination() {
+        for text in [
+            "search your library for three creature cards and reveal them. if you reveal three cards with different names, choose one of them at random and put that card into your hand. shuffle the rest into your library.",
+            "search your library for three cards and reveal them. choose two of those cards and put them into your hand. then shuffle.",
+            "you choose one of them and put it into your graveyard.",
+        ] {
+            assert!(has_found_set_choice_delivery(text), "{text}");
+        }
+        for text in [
+            "search your library for a creature card, reveal it, put it into your hand, then shuffle.",
+            "choose one of them at random.",
+            "choose a creature you control and put a +1/+1 counter on it.",
+        ] {
+            assert!(!has_found_set_choice_delivery(text), "{text}");
+        }
     }
 
     /// SHAPE — CR 608.2c: a conditional destination owns movement; this
