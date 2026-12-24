@@ -3920,6 +3920,12 @@ pub enum CounterMoveSelection {
     StackTarget,
     StackTargetAnyNumber,
     ResolutionDistributionAnyNumber,
+    /// CR 122.5 + CR 608.2d: "move any number of counters from among
+    /// <population> onto <one recipient>" (Slippery Bogbonder) — `source` is an
+    /// untargeted population whose members each give up any number of their
+    /// counters to the single recipient `target`, chosen member by member as
+    /// the effect resolves.
+    ResolutionGatherAnyNumber,
 }
 
 /// CR 122.1 + CR 603.2c: The per-kind magnitude axis for
@@ -31535,6 +31541,8 @@ pub fn move_counter_stack_target_filters<'a>(
             vec![source, target]
         }
         CounterMoveSelection::ResolutionDistributionAnyNumber => vec![source],
+        // The gathered-from population names no target; only the recipient can.
+        CounterMoveSelection::ResolutionGatherAnyNumber => vec![target],
     }
 }
 

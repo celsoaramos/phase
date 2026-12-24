@@ -1912,6 +1912,32 @@ pub(super) fn try_parse_move_counters_from(lower: &str, ctx: &mut ParseContext) 
     // Parse source target — delimited by " onto " or " to ".
     let (source_text, target_text) = split_move_counter_from_clause(after_from)?;
 
+    // CR 122.5 + CR 608.2d: "move any number of counters from among
+    // <population> onto <one recipient>" gathers from the untargeted members of
+    // a population (Slippery Bogbonder). A population the resolver cannot
+    // enumerate, or one that names a target, declines.
+    if let Some(((), population_text)) = nom_on_lower(source_text, source_text, |i| {
+        value((), tag("among ")).parse(i)
+    }) {
+        if !any_number || contains_target_word(population_text) {
+            return None;
+        }
+        let (source, remainder) = resolve_counter_target_with_remainder(population_text, ctx);
+        let target = resolve_counter_target(target_text, ctx);
+        let admissible = source.names_enumerable_population()
+            && !source.is_context_ref()
+            && remainder.trim().is_empty()
+            && population_names_at_most_one_zone(&source)
+            && !matches!(target, TargetFilter::Any);
+        return admissible.then_some(Effect::MoveCounters {
+            source,
+            counter_type,
+            count: None,
+            mode: CounterTransferMode::Move,
+            selection: CounterMoveSelection::ResolutionGatherAnyNumber,
+            target,
+        });
+    }
     let source = resolve_counter_target(source_text, ctx);
     let target = resolve_counter_target(target_text, ctx);
     let selection = if any_number {
@@ -4062,6 +4088,45 @@ mod tests {
             CounterMoveSelection::ResolutionDistributionAnyNumber
         );
         assert!(matches!(target, TargetFilter::Typed { .. }));
+    }
+
+    /// CR 122.5 + CR 608.2d: "move any number of counters from among
+    /// <population> onto <recipient>" gathers from the population's members
+    /// (Slippery Bogbonder). The population is the source filter, untargeted;
+    /// a counted move or a targeted population is not this reading.
+    #[test]
+    fn move_any_number_from_among_a_population_gathers_onto_one_recipient() {
+        let result = try_parse_move_counters_from(
+            "move any number of counters from among creatures you control onto target creature",
+            &mut default_ctx(),
+        );
+        let Some(Effect::MoveCounters {
+            source,
+            counter_type,
+            count,
+            mode,
+            selection,
+            target,
+        }) = result
+        else {
+            panic!("expected MoveCounters, got {result:?}");
+        };
+        assert!(source.names_enumerable_population(), "{source:?}");
+        assert_eq!(counter_type, None);
+        assert_eq!(count, None);
+        assert_eq!(mode, CounterTransferMode::Move);
+        assert_eq!(selection, CounterMoveSelection::ResolutionGatherAnyNumber);
+        assert!(matches!(target, TargetFilter::Typed { .. }), "{target:?}");
+        for declined in [
+            "move two counters from among creatures you control onto target creature",
+            "move any number of counters from among creatures target player controls onto target creature",
+        ] {
+            assert_eq!(
+                try_parse_move_counters_from(declined, &mut default_ctx()),
+                None,
+                "{declined}"
+            );
+        }
     }
 
     #[test]

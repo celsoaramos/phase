@@ -15,8 +15,8 @@ use crate::types::counter::parse_counter_type;
 use crate::types::counter::CounterType;
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
-    BattlefieldDepartureSourceContext, CounterAddedRecord, CounterMoveChoice, CounterRemovalAmong,
-    CounterRemoveChoice, DelayedTrigger, GameState, PendingCounterAddition,
+    BattlefieldDepartureSourceContext, CounterAddedRecord, CounterMoveChoice, CounterMoveGather,
+    CounterRemovalAmong, CounterRemoveChoice, DelayedTrigger, GameState, PendingCounterAddition,
     PendingCounterAdditionQueue, PendingCounterMove, PendingCounterMoveQueue,
     PendingCounterPostAction, PendingCounterRemoval, PendingCounterRemovalInFlight,
     PendingCounterRemovalQueue, PendingEffectResolutionEvent, PendingEffectResolved, WaitingFor,
@@ -3185,6 +3185,9 @@ pub fn resolve_move(
                     events,
                 );
             }
+            CounterMoveSelection::ResolutionGatherAnyNumber => {
+                return resolve_move_gather(state, ability, source_filter, target_filter, events);
+            }
             CounterMoveSelection::StackTarget => {}
         }
     }
@@ -3376,6 +3379,7 @@ fn resolve_move_distribution(
         available,
         destinations,
         pending_effect: Box::new(ability.clone()),
+        gather: None,
     };
     Ok(())
 }
@@ -3425,6 +3429,7 @@ fn resolve_stack_target_move_distribution(
         available,
         destinations,
         pending_effect: Box::new(ability.clone()),
+        gather: None,
     };
     Ok(())
 }
@@ -3456,6 +3461,31 @@ pub(crate) fn validate_and_queue_counter_move_distribution(
     destinations: &[ObjectId],
     pending_effect: &ResolvedAbility,
 ) -> Result<(), EffectError> {
+    let moves = validated_counter_moves(
+        selections,
+        source_id,
+        available,
+        destinations,
+        pending_effect,
+    )?;
+    state.push_counter_moves(PendingCounterMoveQueue {
+        remaining: moves,
+        effect_kind: EffectKind::from(&pending_effect.effect),
+        source_id: pending_effect.source_id,
+    });
+    Ok(())
+}
+
+/// CR 122.5 + CR 608.2d: check one source's `MoveCountersDistribution` answer
+/// (legal destinations, positive counts, unique destination/kind pairs, no
+/// kind past what the source has) and return its moves.
+fn validated_counter_moves(
+    selections: &[CounterMoveChoice],
+    source_id: ObjectId,
+    available: &[(CounterType, u32)],
+    destinations: &[ObjectId],
+    pending_effect: &ResolvedAbility,
+) -> Result<Vec<PendingCounterMove>, EffectError> {
     let mut seen_choices = HashSet::new();
     let mut requested_by_type: Vec<(CounterType, u32)> = Vec::new();
     let mut moves = Vec::new();
@@ -3511,12 +3541,129 @@ pub(crate) fn validate_and_queue_counter_move_distribution(
             ));
         }
     }
+    Ok(moves)
+}
 
+/// CR 122.5 + CR 608.2d: offer the next member of a gather "from among" a
+/// population onto `recipient`, or finish it. Members with none of the named
+/// counters are skipped. When it ends, every chosen move is queued as one
+/// batch for `drain_pending_counter_moves`.
+pub(crate) fn offer_counter_gather(
+    state: &mut GameState,
+    pending_effect: Box<ResolvedAbility>,
+    sources: Vec<ObjectId>,
+    chosen: Vec<PendingCounterMove>,
+    recipient: ObjectId,
+) -> CounterChoiceStep {
+    let counter_type = match &pending_effect.effect {
+        Effect::MoveCounters { counter_type, .. } => counter_type.clone(),
+        _ => None,
+    };
+    let mut sources = sources.into_iter();
+    while let Some(source_id) = sources.next() {
+        let available = counter_transfer_source_counters(
+            state,
+            source_id,
+            CounterTransferMode::Move,
+            counter_type.as_ref(),
+            &pending_effect,
+        );
+        if available.is_empty() {
+            continue;
+        }
+        state.waiting_for = WaitingFor::MoveCountersDistribution {
+            player: pending_effect.controller,
+            source_id,
+            counter_type,
+            available,
+            destinations: vec![recipient],
+            gather: Some(CounterMoveGather {
+                remaining_sources: sources.collect(),
+                chosen,
+            }),
+            pending_effect,
+        };
+        return CounterChoiceStep::Prompted;
+    }
     state.push_counter_moves(PendingCounterMoveQueue {
-        remaining: moves,
+        remaining: chosen,
         effect_kind: EffectKind::from(&pending_effect.effect),
         source_id: pending_effect.source_id,
     });
+    CounterChoiceStep::Finished
+}
+
+/// CR 122.5 + CR 608.2d: take one member's answer to a gather "from among" a
+/// population and offer the next member.
+pub(crate) fn continue_counter_gather(
+    state: &mut GameState,
+    selections: &[CounterMoveChoice],
+    source_id: ObjectId,
+    available: &[(CounterType, u32)],
+    destinations: &[ObjectId],
+    gather: CounterMoveGather,
+    pending_effect: Box<ResolvedAbility>,
+) -> Result<CounterChoiceStep, EffectError> {
+    let moves = validated_counter_moves(
+        selections,
+        source_id,
+        available,
+        destinations,
+        &pending_effect,
+    )?;
+    let &[recipient] = destinations else {
+        return Err(EffectError::InvalidParam(
+            "a counter gather has exactly one recipient".to_string(),
+        ));
+    };
+    let CounterMoveGather {
+        remaining_sources,
+        mut chosen,
+    } = gather;
+    chosen.extend(moves);
+    Ok(offer_counter_gather(
+        state,
+        pending_effect,
+        remaining_sources,
+        chosen,
+        recipient,
+    ))
+}
+
+/// CR 122.5 + CR 608.2d + CR 608.2h: start a gather "from among" a population
+/// onto one recipient. The population is fixed now; the recipient is never one
+/// of its own sources.
+fn resolve_move_gather(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    source_filter: &TargetFilter,
+    target_filter: &TargetFilter,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let recipient =
+        resolve_counter_transfer_destinations(state, ability, source_filter, target_filter)
+            .into_iter()
+            .next();
+    let Some(recipient) = recipient else {
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::from(&ability.effect),
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return Ok(());
+    };
+    let mut sources = super::resolved_battlefield_population_ids(state, ability, source_filter);
+    sources.retain(|id| *id != recipient);
+    sources.sort_unstable();
+    if let CounterChoiceStep::Finished = offer_counter_gather(
+        state,
+        Box::new(ability.clone()),
+        sources,
+        Vec::new(),
+        recipient,
+    ) {
+        drain_pending_counter_moves(state, events);
+    }
     Ok(())
 }
 
@@ -3622,7 +3769,17 @@ fn resolve_counter_transfer_destinations(
         return vec![id];
     }
 
-    let skip_source_slot = !source_filter.is_context_ref();
+    // CR 115.1: a described source holds the first object target slot, except
+    // the population a gather reads from (CR 608.2d), which is chosen while
+    // the effect resolves and names no target.
+    let skip_source_slot = !source_filter.is_context_ref()
+        && !matches!(
+            &ability.effect,
+            Effect::MoveCounters {
+                selection: CounterMoveSelection::ResolutionGatherAnyNumber,
+                ..
+            }
+        );
     ability
         .targets
         .iter()
@@ -3893,7 +4050,7 @@ pub fn resolve_remove(
             ) {
                 let sources = counter_removal_targets(state, ability);
                 let ability = Box::new(ability.clone());
-                if let CounterRemovalAmongStep::Finished =
+                if let CounterChoiceStep::Finished =
                     offer_counter_removal_among(state, ability, sources, Vec::new(), max_total)
                 {
                     drain_pending_counter_removals(state, events);
@@ -4182,12 +4339,13 @@ fn resolve_remove_interactive(
     Ok(())
 }
 
-/// Where a removal chosen "from among" a population stands after one step.
-pub(crate) enum CounterRemovalAmongStep {
+/// Where a counter choice made member by member "from among" a population
+/// (a removal or a gather) stands after one step.
+pub(crate) enum CounterChoiceStep {
     /// The next member is offered: `state.waiting_for` holds its prompt.
     Prompted,
-    /// Every member was answered: the chosen removals are queued as one
-    /// removal, ready for `drain_pending_counter_removals`.
+    /// Every member was answered: the chosen counters are queued as one
+    /// batch, ready for its drain.
     Finished,
 }
 
@@ -4224,7 +4382,7 @@ pub(crate) fn offer_counter_removal_among(
     sources: Vec<ObjectId>,
     chosen: Vec<PendingCounterRemoval>,
     remaining_cap: Option<u32>,
-) -> CounterRemovalAmongStep {
+) -> CounterChoiceStep {
     let counter_type = match &pending_effect.effect {
         Effect::RemoveCounter { counter_type, .. } => counter_type.clone(),
         _ => None,
@@ -4252,7 +4410,7 @@ pub(crate) fn offer_counter_removal_among(
                 }),
                 pending_effect,
             };
-            return CounterRemovalAmongStep::Prompted;
+            return CounterChoiceStep::Prompted;
         }
     }
     let total = chosen
@@ -4266,7 +4424,7 @@ pub(crate) fn offer_counter_removal_among(
         applied_total: 0,
         in_flight: None,
     });
-    CounterRemovalAmongStep::Finished
+    CounterChoiceStep::Finished
 }
 
 /// CR 608.2d: take one member's answer to a removal chosen "from among" a
@@ -4281,7 +4439,7 @@ pub(crate) fn continue_counter_removal_among(
     max_total: Option<u32>,
     among: CounterRemovalAmong,
     pending_effect: Box<ResolvedAbility>,
-) -> Result<CounterRemovalAmongStep, EffectError> {
+) -> Result<CounterChoiceStep, EffectError> {
     let total = validate_counter_selection(available, selections)?;
     if max_total.is_some_and(|cap| total > cap) {
         return Err(EffectError::InvalidParam(

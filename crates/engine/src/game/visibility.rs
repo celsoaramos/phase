@@ -9237,6 +9237,7 @@ mod tests {
                     available: Vec::new(),
                     destinations: Vec::new(),
                     pending_effect: effect(),
+                    gather: None,
                 }),
             ),
             (

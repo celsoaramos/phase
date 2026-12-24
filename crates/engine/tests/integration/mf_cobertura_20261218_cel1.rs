@@ -20969,3 +20969,115 @@ fn sensational_spider_man_never_exceeds_three_and_may_decline() {
     assert_eq!(left, (1, 3, 1));
     assert!(offered.is_empty(), "{offered:?}");
 }
+
+const SLIPPERY_BOGBONDER: &str = "Flash\nHexproof\nWhen this creature enters, put a hexproof \
+counter on target creature. Then move any number of counters from among creatures you control \
+onto that creature.";
+
+/// P0 controla Urso (2 marcadores +1/+1), Lobo (1 +1/+1) e o Alvo, e
+/// conjura Slippery Bogbonder mirando o Alvo. `take` diz quantos marcadores
+/// cada criatura oferecida passa ao Alvo. Devolve os +1/+1 do Alvo, do Urso e
+/// do Lobo, os marcadores de hexproof do Alvo e quem foi oferecido.
+fn slippery_bogbonder(take: &[(&str, u32)]) -> ((u32, u32, u32, u32), Vec<String>) {
+    use engine::types::counter::CounterType;
+    use engine::types::game_state::CounterMoveChoice;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_creature(P0, "Urso", 2, 2).id();
+    let wolf = scenario.add_creature(P0, "Lobo", 2, 2).id();
+    let target = scenario.add_creature(P0, "Alvo", 1, 1).id();
+    let frog = scenario
+        .add_creature_to_hand_from_oracle(P0, "Slippery Bogbonder", 1, 1, SLIPPERY_BOGBONDER)
+        .id();
+    let mut runner = scenario.build();
+    for (id, n) in [(bear, 2), (wolf, 1)] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .expect("criatura")
+            .counters
+            .insert(CounterType::Plus1Plus1, n);
+    }
+    assert!(try_cast(&mut runner, frog), "conjura o Bogbonder");
+    let mut offered = Vec::new();
+    for _ in 0..60 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::MoveCountersDistribution {
+                source_id,
+                available,
+                destinations,
+                ..
+            } => {
+                let name = st.objects[source_id].name.clone();
+                let wanted = take
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map_or(0, |(_, count)| *count);
+                let (kind, there) = available[0].clone();
+                offered.push(name);
+                GameAction::ChooseCounterMoveDistribution {
+                    selections: if wanted == 0 {
+                        vec![]
+                    } else {
+                        vec![CounterMoveChoice {
+                            destination_id: destinations[0],
+                            counter_type: kind,
+                            count: wanted.min(there),
+                        }]
+                    },
+                }
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Object(target)),
+                }
+            }
+            WaitingFor::Priority { .. }
+                if st.stack.is_empty() && st.objects[&frog].zone == Zone::Battlefield =>
+            {
+                break
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let hexproof = runner.state().objects[&target]
+        .counters
+        .iter()
+        .filter(|(kind, _)| kind.as_str() == "hexproof")
+        .map(|(_, n)| *n)
+        .sum();
+    (
+        (
+            plus_counters(&runner, target),
+            plus_counters(&runner, bear),
+            plus_counters(&runner, wolf),
+            hexproof,
+        ),
+        offered,
+    )
+}
+
+/// CR 122.5 + CR 608.2d: o Urso e o Lobo são oferecidos um a um e passam os
+/// marcadores ao Alvo, que também recebe o de hexproof.
+#[test]
+fn slippery_bogbonder_gathers_counters_from_among_your_creatures() {
+    let (counters, offered) = slippery_bogbonder(&[("Urso", 2), ("Lobo", 1)]);
+    assert_eq!(counters, (3, 0, 0, 1));
+    assert_eq!(offered, vec!["Urso".to_string(), "Lobo".to_string()]);
+}
+
+/// Controle: sem mover nada, o Alvo só tem o marcador de hexproof e as outras
+/// criaturas ficam com os delas; o próprio Alvo nunca é oferecido como origem.
+#[test]
+fn slippery_bogbonder_moves_only_what_is_chosen() {
+    let (counters, offered) = slippery_bogbonder(&[("Lobo", 1)]);
+    assert_eq!(counters, (1, 2, 0, 1));
+    assert!(!offered.contains(&"Alvo".to_string()), "{offered:?}");
+}
