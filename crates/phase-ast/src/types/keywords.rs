@@ -977,6 +977,11 @@ pub enum ProtectionTarget {
     /// ability per member color, expanded when the grant is applied
     /// (`game::keywords::resolve_granted_protection`).
     EachColor(ProtectionColorSet),
+    /// CR 702.16a + CR 202.3: "protection from each mana value among [permanents]"
+    /// (Rebbec, Architect of Ascension) — one separate protection ability per mana
+    /// value the population holds, expanded into `Filter` qualities when the grant is
+    /// applied (`game::keywords::resolve_granted_protection`).
+    EachManaValueAmong(super::ability::TargetFilter),
     /// CR 702.16a + CR 701.54b: "protection from Ring-bearers" — the quality is
     /// the Ring-bearer designation, which a permanent holds for a player
     /// (`GameState::ring_bearer`), not one of its characteristics. Matched
@@ -4180,6 +4185,9 @@ pub fn parse_protection_target(s: &str) -> ProtectionTarget {
             if let Some(set) = parse_protection_color_set(&lower) {
                 return ProtectionTarget::EachColor(set);
             }
+            if let Some(population) = parse_protection_mana_values_among(&lower) {
+                return ProtectionTarget::EachManaValueAmong(TargetFilter::Typed(population));
+            }
             // CR 702.16a + CR 202.3: "mana value N or less/greater" — protection
             // from objects whose mana value satisfies a comparator threshold.
             if let Some(filter) = parse_protection_mana_value_filter(&lower) {
@@ -4311,6 +4319,30 @@ fn parse_protection_typed_phrase(s: &str) -> Option<TypedFilter> {
     let mut filter = TypedFilter::default();
     filter.type_filters = type_filters;
     Some(filter)
+}
+
+/// CR 702.16a + CR 202.3 + CR 109.5: "each mana value among <type> you control".
+/// One trailing period is tolerated, as in [`parse_protection_color_set`].
+fn parse_protection_mana_values_among(s: &str) -> Option<TypedFilter> {
+    type E<'a> = nom::error::Error<&'a str>;
+
+    all_consuming(delimited(
+        tag::<_, _, E<'_>>("each mana value among "),
+        alt((
+            value(TypeFilter::Artifact, tag("artifacts")),
+            value(TypeFilter::Creature, tag("creatures")),
+            value(TypeFilter::Enchantment, tag("enchantments")),
+            value(TypeFilter::Permanent, tag("permanents")),
+        )),
+        (tag(" you control"), opt(tag("."))),
+    ))
+    .parse(s)
+    .ok()
+    .map(|(_, core)| TypedFilter {
+        type_filters: vec![core],
+        controller: Some(super::ability::ControllerRef::You),
+        ..TypedFilter::default()
+    })
 }
 
 fn parse_protection_mana_value_filter(s: &str) -> Option<TypedFilter> {

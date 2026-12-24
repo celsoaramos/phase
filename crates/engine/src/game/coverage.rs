@@ -6647,7 +6647,12 @@ fn keyword_label(kw: &Keyword) -> String {
 /// deliberately separate from `keyword_is_inert_protection_grant`, which must stay
 /// false for an `EachColor` inside a static's modifications.
 fn printed_color_set_protection_is_unexpanded(kw: &Keyword) -> bool {
-    matches!(kw, Keyword::Protection(ProtectionTarget::EachColor(_)))
+    matches!(
+        kw,
+        Keyword::Protection(
+            ProtectionTarget::EachColor(_) | ProtectionTarget::EachManaValueAmong(_)
+        )
+    )
 }
 
 fn keyword_supported(kw: &Keyword) -> bool {
@@ -12391,7 +12396,8 @@ fn keyword_is_inert_protection_grant(keyword: &Keyword) -> bool {
         | ProtectionTarget::Everything
         | ProtectionTarget::FromPlayer(_)
         | ProtectionTarget::RingBearers
-        | ProtectionTarget::EachColor(_) => false,
+        | ProtectionTarget::EachColor(_)
+        | ProtectionTarget::EachManaValueAmong(_) => false,
     }
 }
 

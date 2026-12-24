@@ -14093,6 +14093,7 @@ fn protection_target_reads_filter_population(
     use crate::types::keywords::{ProtectionColorSet, ProtectionTarget};
     match target {
         ProtectionTarget::Filter(filter)
+        | ProtectionTarget::EachManaValueAmong(filter)
         | ProtectionTarget::EachColor(ProtectionColorSet::ColorsOf(filter)) => {
             filter::filter_operands_contain(filter, leaf)
         }
