@@ -12,13 +12,20 @@
 //!   é anunciado por um oponente (CR 603.3d + CR 601.2c). A carta segue
 //!   bloqueada: pagar "Flip a coin" como custo de manutenção cumulativa exige
 //!   retomar um pagamento suspenso pela escolha do Krark's Thumb (CR 614.1a).
+//! - Sheltering Ancient: "Cumulative upkeep—Put a +1/+1 counter on a creature
+//!   an opponent controls." Cada marcador de idade pede uma escolha separada
+//!   (CR 702.24a); a mesma criatura pode ser escolhida de novo, e sem nenhuma
+//!   criatura de oponente o custo não pode ser pago (CR 118.3).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::{CastPaymentMode, GameRng, GameState, RandomDraw, WaitingFor};
+use engine::types::game_state::{
+    CastPaymentMode, GameRng, GameState, PayCostKind, RandomDraw, WaitingFor,
+};
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
 use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -288,4 +295,165 @@ fn karplusan_minotaur_lost_flip_opponent_aims() {
     runner.advance_until_stack_empty();
     assert_eq!(life(runner.state(), P0), 19, "the opponent aimed it at P0");
     assert_eq!(damage_on(runner.state(), opp_bear), 0);
+}
+
+// Verbatim Oracle text (Scryfall).
+const SHELTERING_ANCIENT: &str = "Trample\nCumulative upkeep\u{2014}Put a +1/+1 counter on a creature an opponent controls. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)";
+
+/// `card` under P0 with one age counter already on it, paused at its
+/// cumulative upkeep prompt: the trigger added the second age counter, so the
+/// cost is paid twice. `opponent` sets up P1's board first.
+fn cumulative_upkeep_prompt(
+    name: &str,
+    oracle: &str,
+    power: i32,
+    toughness: i32,
+    opponent: impl FnOnce(&mut GameScenario) -> Vec<ObjectId>,
+) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    let mut sc = GameScenario::new_n_player(2, 38);
+    sc.at_phase(Phase::Untap);
+    sc.with_library_top(P0, &["Own A", "Own B", "Own C"]);
+    sc.with_library_top(P1, &["Other A", "Other B", "Other C"]);
+    let theirs = opponent(&mut sc);
+    let card = sc
+        .add_creature_from_oracle(P0, name, power, toughness, oracle)
+        .id();
+    sc.with_counter(card, CounterType::Age, 1);
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    runner.resolve_top();
+    assert_eq!(
+        runner.state().objects[&card]
+            .counters
+            .get(&CounterType::Age)
+            .copied(),
+        Some(2),
+        "reach: the upkeep trigger adds the second age counter"
+    );
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::UnlessPayment { player, .. } if player == P0
+        ),
+        "reach: P0 is asked to pay the cumulative upkeep; got {:?}",
+        runner.state().waiting_for
+    );
+    (runner, card, theirs)
+}
+
+/// The objects the open chosen-object cost prompt offers, and how many were
+/// already chosen.
+fn effect_cost_prompt(state: &GameState) -> (Vec<ObjectId>, usize) {
+    match &state.waiting_for {
+        WaitingFor::PayCost {
+            player,
+            kind: PayCostKind::EffectOnChosen { chosen, legs, .. },
+            choices,
+            count: 1,
+            ..
+        } if *player == P0 && *legs == 2 => (choices.clone(), chosen.len()),
+        other => panic!("expected P0's chosen-object cost prompt, got {other:?}"),
+    }
+}
+
+fn plus_counters(state: &GameState, id: ObjectId) -> u32 {
+    state.objects[&id]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 702.24a + CR 115.10a: two age counters, two choices — the same hexproof
+/// creature may be chosen both times (it is described, not targeted), and the
+/// counters land only once both choices are made.
+#[test]
+fn sheltering_ancient_pays_by_choosing_an_opponents_creature_each_time() {
+    let (mut runner, ancient, theirs) =
+        cumulative_upkeep_prompt("Sheltering Ancient", SHELTERING_ANCIENT, 5, 5, |sc| {
+            let bear = sc
+                .add_creature(P1, "Hexproof Bear", 2, 2)
+                .with_keyword(Keyword::Hexproof)
+                .id();
+            let elf = sc.add_creature(P1, "Other Elf", 1, 1).id();
+            vec![bear, elf]
+        });
+    let (bear, elf) = (theirs[0], theirs[1]);
+    let own = runner.state().objects[&ancient].controller;
+    assert_eq!(own, P0);
+
+    runner
+        .act(GameAction::PayUnlessCost { pay: true })
+        .expect("P1 controls a creature, so the cost can be paid");
+    let (options, done) = effect_cost_prompt(runner.state());
+    assert_eq!(done, 0);
+    assert!(options.contains(&bear) && options.contains(&elf));
+    assert!(
+        !options.contains(&ancient),
+        "only creatures an opponent controls are offered"
+    );
+    runner
+        .act(GameAction::SelectCards { cards: vec![bear] })
+        .expect("first choice");
+    assert_eq!(
+        plus_counters(runner.state(), bear),
+        0,
+        "CR 702.24a: nothing is paid before every choice is made"
+    );
+    let (options, done) = effect_cost_prompt(runner.state());
+    assert_eq!(done, 1);
+    assert!(
+        options.contains(&bear),
+        "the same creature may be chosen again"
+    );
+    runner
+        .act(GameAction::SelectCards { cards: vec![bear] })
+        .expect("second choice");
+    runner.advance_until_stack_empty();
+
+    assert_eq!(plus_counters(runner.state(), bear), 2);
+    assert_eq!(plus_counters(runner.state(), elf), 0);
+    assert_eq!(
+        runner.state().objects[&ancient].zone,
+        Zone::Battlefield,
+        "paid, Sheltering Ancient stays"
+    );
+}
+
+/// `card` under P0 with one age counter, run through its upkeep when the
+/// two-leg payment can't be made: CR 118.3, P0 is never asked to pay.
+fn unpayable_cumulative_upkeep(
+    name: &str,
+    oracle: &str,
+    opponent: impl FnOnce(&mut GameScenario) -> Vec<ObjectId>,
+) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    let mut sc = GameScenario::new_n_player(2, 38);
+    sc.at_phase(Phase::Untap);
+    sc.with_library_top(P0, &["Own A", "Own B", "Own C"]);
+    sc.with_library_top(P1, &["Other A", "Other B", "Other C"]);
+    let theirs = opponent(&mut sc);
+    let card = sc.add_creature_from_oracle(P0, name, 2, 4, oracle).id();
+    sc.with_counter(card, CounterType::Age, 1);
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    runner.resolve_top();
+    runner.advance_until_stack_empty();
+    assert!(
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::UnlessPayment { .. } | WaitingFor::PayCost { .. }
+        ),
+        "no payment is offered; got {:?}",
+        runner.state().waiting_for
+    );
+    (runner, card, theirs)
+}
+
+/// Control: with no creature an opponent controls the cost can't be paid, so
+/// Sheltering Ancient is sacrificed.
+#[test]
+fn sheltering_ancient_without_an_opponents_creature_is_sacrificed() {
+    let (runner, ancient, _) =
+        unpayable_cumulative_upkeep("Sheltering Ancient", SHELTERING_ANCIENT, |_| Vec::new());
+    assert_eq!(runner.state().objects[&ancient].zone, Zone::Graveyard);
 }

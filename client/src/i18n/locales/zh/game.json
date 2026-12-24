@@ -846,6 +846,11 @@
       "subtitle": "选择一个要移除其指示物的永久物",
       "title": "移除指示物"
     },
+    "effectOnChosen": {
+      "title": "支付费用",
+      "subtitle": "为费用选择（{{current}}/{{total}}）",
+      "label": "选择"
+    },
     "reorderHint": "拖动以重新排序 · 最上面的牌最先被抓取",
     "moveCardEarlier": "将{{card}}前移",
     "moveCardLater": "将{{card}}后移",

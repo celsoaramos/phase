@@ -18739,6 +18739,18 @@ pub enum PayCostKind {
         value: i32,
         filter: crate::types::ability::TargetFilter,
     },
+    /// CR 118.3 + CR 702.24a: Choose the object an effect-as-cost acts on
+    /// ("put a +1/+1 counter on a creature an opponent controls"), one choice
+    /// per repetition of the cost. `chosen` holds the objects already picked
+    /// for earlier repetitions and `legs` how many choices the whole payment
+    /// takes; nothing happens until every choice is made, then the entire set
+    /// is paid at once (CR 702.24a: partial payments aren't allowed).
+    EffectOnChosen {
+        effect: Box<crate::types::ability::Effect>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<ObjectId>,
+        legs: u32,
+    },
 }
 
 /// CR 601.2b + CR 605.3b: Resumption context after a PayCost choice completes.
@@ -25777,7 +25789,8 @@ fn pay_cost_choice_zones(kind: &PayCostKind) -> &[Zone] {
         | PayCostKind::ExilePermanent { .. }
         | PayCostKind::UnattachFrom { .. }
         | PayCostKind::RemoveCounter { .. }
-        | PayCostKind::TapCreatures { .. } => &[Zone::Battlefield],
+        | PayCostKind::TapCreatures { .. }
+        | PayCostKind::EffectOnChosen { .. } => &[Zone::Battlefield],
         // CR 701.4a: a card in hand or a permanent on the battlefield.
         PayCostKind::Behold { .. } => &[Zone::Hand, Zone::Battlefield],
         // CR 702.167a: craft materials from the battlefield or the graveyard.

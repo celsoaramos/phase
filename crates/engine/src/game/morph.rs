@@ -910,7 +910,8 @@ pub(crate) fn handle_turn_face_up_cost_selection(
         | crate::types::game_state::PayCostKind::RemoveCounter { .. }
         | crate::types::game_state::PayCostKind::TapCreatures { .. }
         | crate::types::game_state::PayCostKind::Behold { .. }
-        | crate::types::game_state::PayCostKind::ExileFromManaZone { .. } => {
+        | crate::types::game_state::PayCostKind::ExileFromManaZone { .. }
+        | crate::types::game_state::PayCostKind::EffectOnChosen { .. } => {
             return Err(EngineError::InvalidAction(
                 "Cost kind cannot resume a turn-face-up PayCost".into(),
             ));

@@ -23665,6 +23665,10 @@ impl AbilityCost {
                 ..
             } => true,
             AbilityCost::EffectCost { .. } if self.supports_effect_cost_payment() => true,
+            // CR 702.24a: a cost whose instruction acts on an object the payer
+            // chooses ("put a +1/+1 counter on a creature an opponent
+            // controls") is paid through the per-age-counter choice prompt.
+            AbilityCost::EffectCost { .. } if self.chosen_object_effect_filter().is_some() => true,
             // CR 118.12a: OneOf at the base must be a disjunction of mana
             // costs; mixed-shape disjunctions are not yet expanded into a
             // payable per-counter form.
@@ -23730,6 +23734,33 @@ impl AbilityCost {
                 target: TargetFilter::Controller | TargetFilter::OriginalController,
             } => !count.is_up_to(),
             _ => false,
+        }
+    }
+
+    /// CR 118.3 + CR 115.10a: the object filter of an effect-as-cost whose
+    /// instruction acts on one object the payer chooses while paying — "put a
+    /// +1/+1 counter on a creature an opponent controls" (Sheltering Ancient),
+    /// "gain control of a land you don't control" (Herald of Leshrac). The
+    /// object is described, never targeted: a cost names no "target", so
+    /// hexproof and protection don't stop the choice (CR 115.10a).
+    ///
+    /// Only a typed description qualifies: a context reference (the source, a
+    /// parent target) names its object without a choice and is paid by
+    /// [`Self::supports_effect_cost_payment`] instead.
+    pub fn chosen_object_effect_filter(&self) -> Option<&TargetFilter> {
+        let AbilityCost::EffectCost { effect } = self else {
+            return None;
+        };
+        match effect.as_ref() {
+            Effect::PutCounter {
+                count: QuantityExpr::Fixed { .. },
+                target: filter @ TargetFilter::Typed(_),
+                ..
+            }
+            | Effect::GainControl {
+                target: filter @ TargetFilter::Typed(_),
+            } => Some(filter),
+            _ => None,
         }
     }
 

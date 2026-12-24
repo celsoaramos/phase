@@ -1240,7 +1240,8 @@ pub(crate) fn restrict_activation_prompt_to_joint_payment(
         | PayCostKind::RemoveCounter { .. }
         | PayCostKind::TapCreatures { .. }
         | PayCostKind::Behold { .. }
-        | PayCostKind::ExileAggregate { .. } => return waiting_for,
+        | PayCostKind::ExileAggregate { .. }
+        | PayCostKind::EffectOnChosen { .. } => return waiting_for,
     };
     let Some(residual) = spell.activation_cost.as_ref() else {
         return waiting_for;

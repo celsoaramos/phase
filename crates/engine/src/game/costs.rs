@@ -3959,7 +3959,19 @@ fn self_counter_placement_is_prohibited(
     counter_type: crate::types::counter::CounterType,
     count: u32,
 ) -> bool {
-    state.objects.get(&source_id).is_some_and(|object| {
+    counter_placement_is_prohibited(state, payer, source_id, counter_type, count)
+}
+
+/// CR 614.17b + CR 122.1: whether `count` counters a cost would put on `object`
+/// can't be put there, so a cost including that placement can't be chosen.
+pub(super) fn counter_placement_is_prohibited(
+    state: &GameState,
+    payer: PlayerId,
+    object: ObjectId,
+    counter_type: crate::types::counter::CounterType,
+    count: u32,
+) -> bool {
+    state.objects.get(&object).is_some_and(|object| {
         super::effects::counters::preview_counter_addition(
             state,
             payer,
@@ -4349,6 +4361,17 @@ pub(crate) fn resolution_cost_includes_impossible_event(
                 std::slice::from_ref(cost),
                 DrawLegFrame::Resolution { ability },
             ),
+            // CR 614.17b + CR 118.3: a chosen-object effect cost whose
+            // description admits no object the effect can act on — none at all,
+            // or only ones the counters can't be put on.
+            _ if cost.chosen_object_effect_filter().is_some() => {
+                super::engine_payment_choices::chosen_object_effect_cost_impossible(
+                    state,
+                    payer,
+                    ability.source_id,
+                    cost,
+                )
+            }
             // `supports_effect_cost_payment` admits exactly the three shapes above
             // (source counters, fixed mana, a context-ref draw) and refuses every
             // other effect-cost shape upstream.
@@ -4374,6 +4397,14 @@ pub(crate) fn resolution_cost_includes_impossible_event(
                 .any(|c| resolution_cost_includes_impossible_event(state, payer, c, ability))
                 // CR 121.2b: draw legs that are each drawable can still exceed a per-turn limit together.
                 || !draw_legs_are_drawable(state, costs, DrawLegFrame::Resolution { ability })
+                // CR 702.24a + CR 601.2h: chosen-object legs that are each payable can still
+                // run out of objects together (Herald of Leshrac's distinct lands).
+                || super::engine_payment_choices::chosen_object_effect_cost_impossible(
+                    state,
+                    payer,
+                    ability.source_id,
+                    cost,
+                )
         }
         // CR 614.17b + CR 118.12a: exactly one option is paid, so the cost is unchoosable
         // only if EVERY option includes an impossible event.

@@ -16391,6 +16391,13 @@ fn apply_non_priority_pass_action(
                             "ExileFromManaZone cost cannot resume a spell cast".into(),
                         ));
                     }
+                    // CR 118.12: a chosen-object effect cost is asked only by an
+                    // unless payment.
+                    PayCostKind::EffectOnChosen { .. } => {
+                        return Err(EngineError::InvalidAction(
+                            "EffectOnChosen cost cannot resume a spell cast".into(),
+                        ));
+                    }
                 }
             }
             CostResume::ManaAbility {
@@ -16452,7 +16459,8 @@ fn apply_non_priority_pass_action(
                 // `CostResume::Spell` (targeted activation), never as a mana
                 // ability — unreachable here.
                 | PayCostKind::UnattachFrom { .. }
-                | PayCostKind::Behold { .. } => {
+                | PayCostKind::Behold { .. }
+                | PayCostKind::EffectOnChosen { .. } => {
                     debug_assert!(
                         !matches!(kind, PayCostKind::UnattachFrom { .. }),
                         "UnattachFrom cost cannot resume a mana ability",
@@ -16515,7 +16523,8 @@ fn apply_non_priority_pass_action(
                 | PayCostKind::ExileAggregate { .. }
                 | PayCostKind::RemoveCounter { .. }
                 | PayCostKind::Behold { .. }
-                | PayCostKind::ExileFromManaZone { .. } => {
+                | PayCostKind::ExileFromManaZone { .. }
+                | PayCostKind::EffectOnChosen { .. } => {
                     return Err(EngineError::InvalidAction(
                         "Cost kind cannot resume a resolution PayCost".into(),
                     ));
@@ -16538,6 +16547,23 @@ fn apply_non_priority_pass_action(
                         &mut events,
                     )?
                 }
+                // CR 702.24a + CR 118.3: one leg's object of a chosen-object
+                // effect cost; the whole set is paid once every leg has one.
+                PayCostKind::EffectOnChosen {
+                    effect,
+                    chosen: earlier,
+                    legs,
+                } => engine_payment_choices::continue_unless_effect_on_chosen(
+                    state,
+                    *player,
+                    effect,
+                    earlier,
+                    *legs,
+                    choices,
+                    &chosen,
+                    unless,
+                    &mut events,
+                )?,
                 _ => {
                     return Err(EngineError::InvalidAction(
                         "Cost kind cannot resume an unless payment".into(),

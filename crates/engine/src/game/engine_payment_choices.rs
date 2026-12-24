@@ -1623,6 +1623,34 @@ pub(super) fn handle_unless_payment(
             )?;
             return Ok(action_result(events, waiting_for));
         }
+        // CR 702.24a + CR 118.3: an effect-as-cost acting on an object the
+        // payer chooses ("put a +1/+1 counter on a creature an opponent
+        // controls") — one choice per repetition, then the whole set is paid.
+        if let Some((effect, legs)) = chosen_object_effect_legs(&cost) {
+            let unless = crate::types::game_state::UnlessCostResume {
+                pending_effect: pending_effect.ability.clone(),
+                trigger_event: trigger_event.clone(),
+            };
+            if let Some(prompt) =
+                chosen_object_leg_prompt(state, player, effect, Vec::new(), legs, unless)?
+            {
+                state.waiting_for = prompt;
+                return Ok(action_result(events, state.waiting_for.clone()));
+            }
+            return finish_unless_payment(
+                state,
+                pay,
+                true,
+                poll_cost,
+                pending_effect,
+                trigger_event,
+                effect_description,
+                remaining,
+                affected_object,
+                post_action_event_start,
+                events,
+            );
+        }
         match cost {
             // CR 118.12: Pay the static mana component of the unless cost
             // through the single payment authority (cost-payment unification,
@@ -2458,6 +2486,277 @@ pub(super) fn finish_unless_tap_payment(
     // Resumed from the payer's selection, like the unless-discard resumes below:
     // the answering action's own pipeline scans the tap events, so no payment
     // event range is handed over.
+    finish_successful_unless_payment(
+        state,
+        Box::new(crate::types::game_state::PendingUnlessEffect::from(
+            unless.pending_effect.clone(),
+        )),
+        &unless.trigger_event,
+        events,
+        None,
+    )
+}
+
+/// CR 702.24a + CR 118.3: the repeated chosen-object effect cost of an unless
+/// payment — the effect and how many separate choices the payment takes. A
+/// single leg is the cost itself; `expand_per_counter` repeats it as a
+/// `Composite` of identical legs, one per age counter.
+fn chosen_object_effect_legs(cost: &AbilityCost) -> Option<(&Effect, u32)> {
+    fn leg_effect(leg: &AbilityCost) -> Option<&Effect> {
+        match leg {
+            AbilityCost::EffectCost { effect } if leg.chosen_object_effect_filter().is_some() => {
+                Some(effect.as_ref())
+            }
+            _ => None,
+        }
+    }
+    match cost {
+        AbilityCost::Composite { costs } => {
+            let (first, rest) = costs.split_first()?;
+            let effect = leg_effect(first)?;
+            rest.iter()
+                .all(|leg| leg == first)
+                .then(|| (effect, u32::try_from(costs.len()).unwrap_or(u32::MAX)))
+        }
+        leaf => leg_effect(leaf).map(|effect| (effect, 1)),
+    }
+}
+
+/// CR 118.3: one leg of a chosen-object effect cost, carried out by the payer
+/// on the object they chose. The object is described, not targeted (CR
+/// 115.10a), so it is handed to the effect as its only object.
+fn apply_chosen_object_effect(
+    state: &mut GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    effect: &Effect,
+    object: ObjectId,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EngineError> {
+    let leg = ResolvedAbility::new(
+        effect.clone(),
+        vec![TargetRef::Object(object)],
+        source_id,
+        payer,
+    );
+    effects::resolve_effect(state, &leg, events)
+        .map_err(|e| EngineError::InvalidAction(format!("{e:?}")))?;
+    // CR 613.1b: a control change takes effect through the layer system, so the
+    // board the next choice is judged on must see it.
+    crate::game::layers::flush_layers(state);
+    Ok(())
+}
+
+/// CR 118.3 + CR 115.10a: the battlefield objects the cost's description
+/// admits on `board`, read from the payer's side ("an opponent controls" is
+/// an opponent of the payer).
+fn chosen_object_effect_candidates_on(
+    board: &GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    effect: &Effect,
+) -> Vec<ObjectId> {
+    let cost = AbilityCost::EffectCost {
+        effect: Box::new(effect.clone()),
+    };
+    let Some(filter) = cost.chosen_object_effect_filter() else {
+        return Vec::new();
+    };
+    let ctx = crate::game::filter::FilterContext::from_source_with_controller(source_id, payer);
+    board
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| crate::game::filter::matches_target_filter(board, *id, filter, &ctx))
+        // CR 614.17b: an object the counters can't be put on offers no way to
+        // pay ("can't have counters put on it").
+        .filter(|id| match effect {
+            Effect::PutCounter {
+                counter_type,
+                count: crate::types::ability::QuantityExpr::Fixed { value },
+                ..
+            } => !costs::counter_placement_is_prohibited(
+                board,
+                payer,
+                *id,
+                counter_type.clone(),
+                u32::try_from(*value).unwrap_or(0),
+            ),
+            _ => true,
+        })
+        .collect()
+}
+
+/// CR 702.24a: the board as it would stand once the legs chosen so far are
+/// paid. Each later choice is made against it, so a choice an earlier leg made
+/// illegal ("a land you don't control" after gaining control of it) is never
+/// offered, while one it leaves legal ("a creature an opponent controls" that
+/// already got a counter) is offered again.
+fn board_after_chosen_legs(
+    state: &GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    effect: &Effect,
+    chosen: &[ObjectId],
+) -> Result<GameState, EngineError> {
+    let mut board = state.clone();
+    let mut scratch = Vec::new();
+    for &object in chosen {
+        apply_chosen_object_effect(&mut board, payer, source_id, effect, object, &mut scratch)?;
+    }
+    Ok(board)
+}
+
+/// CR 601.2h + CR 702.24a: whether `legs` more choices can all be made on
+/// `board`. A greedy walk suffices: every admitted shape either keeps its
+/// population (counters) or removes exactly the chosen object from it
+/// (control), so any choice leaves the same number of options for the rest.
+fn chosen_object_legs_payable(
+    board: &GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    effect: &Effect,
+    legs: u32,
+) -> bool {
+    let mut board = board.clone();
+    let mut scratch = Vec::new();
+    for _ in 0..legs {
+        let Some(&object) =
+            chosen_object_effect_candidates_on(&board, payer, source_id, effect).first()
+        else {
+            return false;
+        };
+        if apply_chosen_object_effect(&mut board, payer, source_id, effect, object, &mut scratch)
+            .is_err()
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// CR 614.17b + CR 118.3: whether a chosen-object effect cost can't be paid on
+/// the current board, so a player can't choose to pay it.
+pub(super) fn chosen_object_effect_cost_impossible(
+    state: &GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    cost: &AbilityCost,
+) -> bool {
+    chosen_object_effect_legs(cost).is_some_and(|(effect, legs)| {
+        !chosen_object_legs_payable(state, payer, source_id, effect, legs)
+    })
+}
+
+/// CR 702.24a + CR 601.2h: the objects the payer may choose for the next leg —
+/// those the description admits once the earlier choices are paid, and after
+/// which the remaining legs can still all be paid (partial payments aren't
+/// allowed, so a choice that strands a later leg is no choice at all).
+fn next_chosen_object_leg_options(
+    state: &GameState,
+    payer: PlayerId,
+    source_id: ObjectId,
+    effect: &Effect,
+    chosen: &[ObjectId],
+    legs: u32,
+) -> Result<Vec<ObjectId>, EngineError> {
+    let board = board_after_chosen_legs(state, payer, source_id, effect, chosen)?;
+    let after = legs
+        .saturating_sub(u32::try_from(chosen.len()).unwrap_or(u32::MAX))
+        .saturating_sub(1);
+    let mut options = Vec::new();
+    for object in chosen_object_effect_candidates_on(&board, payer, source_id, effect) {
+        let mut next = board.clone();
+        let mut scratch = Vec::new();
+        if apply_chosen_object_effect(&mut next, payer, source_id, effect, object, &mut scratch)
+            .is_ok()
+            && chosen_object_legs_payable(&next, payer, source_id, effect, after)
+        {
+            options.push(object);
+        }
+    }
+    Ok(options)
+}
+
+/// CR 118.12 + CR 702.24a: the prompt for the next leg of a chosen-object
+/// effect cost, or `None` when no choice is left that lets the whole payment
+/// be made (the cost is unpayable).
+fn chosen_object_leg_prompt(
+    state: &GameState,
+    payer: PlayerId,
+    effect: &Effect,
+    chosen: Vec<ObjectId>,
+    legs: u32,
+    unless: crate::types::game_state::UnlessCostResume,
+) -> Result<Option<WaitingFor>, EngineError> {
+    let source_id = unless.pending_effect.source_id;
+    let options = next_chosen_object_leg_options(state, payer, source_id, effect, &chosen, legs)?;
+    if options.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(WaitingFor::PayCost {
+        player: payer,
+        kind: crate::types::game_state::PayCostKind::EffectOnChosen {
+            effect: Box::new(effect.clone()),
+            chosen,
+            legs,
+        },
+        choices: options,
+        count: 1,
+        min_count: 1,
+        resume: crate::types::game_state::CostResume::UnlessPayment {
+            unless: Box::new(unless),
+        },
+    }))
+}
+
+/// CR 702.24a + CR 118.3: the payer chose the object for one leg of a
+/// chosen-object effect cost. Until every leg has its object the next choice
+/// is asked; then the entire set of costs is paid at once and the guarded
+/// effect is skipped.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn continue_unless_effect_on_chosen(
+    state: &mut GameState,
+    payer: PlayerId,
+    effect: &Effect,
+    earlier: &[ObjectId],
+    legs: u32,
+    legal: &[ObjectId],
+    chosen: &[ObjectId],
+    unless: &crate::types::game_state::UnlessCostResume,
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let [object] = chosen else {
+        return Err(EngineError::InvalidAction(
+            "Choose exactly one object for this cost".to_string(),
+        ));
+    };
+    if !legal.contains(object) {
+        return Err(EngineError::InvalidAction(
+            "That object can't be chosen for this cost".to_string(),
+        ));
+    }
+    let picked: Vec<ObjectId> = earlier.iter().copied().chain([*object]).collect();
+    if u32::try_from(picked.len()).unwrap_or(u32::MAX) < legs {
+        let Some(prompt) =
+            chosen_object_leg_prompt(state, payer, effect, picked, legs, unless.clone())?
+        else {
+            return Err(EngineError::InvalidAction(
+                "CR 601.2h: no choice is left that completes this payment".to_string(),
+            ));
+        };
+        state.waiting_for = prompt;
+        return Ok(state.waiting_for.clone());
+    }
+    // CR 702.24a: "either the entire set of costs is paid, or none of them is
+    // paid" — every choice is made, so every leg is paid now.
+    let source_id = unless.pending_effect.source_id;
+    for object in picked {
+        apply_chosen_object_effect(state, payer, source_id, effect, object, events)?;
+    }
+    if matches!(state.waiting_for, WaitingFor::PayCost { .. }) {
+        set_active_priority(state);
+    }
     finish_successful_unless_payment(
         state,
         Box::new(crate::types::game_state::PendingUnlessEffect::from(

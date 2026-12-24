@@ -1800,6 +1800,11 @@
       "subtitle": "Wähle eine bleibende Karte, von der eine Marke entfernt wird",
       "label": "Entfernen"
     },
+    "effectOnChosen": {
+      "title": "Kosten bezahlen",
+      "subtitle": "Für die Kosten wählen ({{current}} von {{total}})",
+      "label": "Wählen"
+    },
     "blight": {
       "title": "Verheerung",
       "subtitle_one": "Lege eine -1/-1-Marke auf {{count}} Kreatur, die du kontrollierst",

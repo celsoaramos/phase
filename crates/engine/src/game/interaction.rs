@@ -4966,6 +4966,7 @@ fn pay_cost_intent(kind: &PayCostKind) -> InteractionIntentCode {
         PayCostKind::UnattachFrom { .. } => InteractionIntentCode::Choose,
         PayCostKind::RemoveCounter { .. } => InteractionIntentCode::Pay,
         PayCostKind::TapCreatures { .. } => InteractionIntentCode::Tap,
+        PayCostKind::EffectOnChosen { .. } => InteractionIntentCode::Choose,
     }
 }
 
@@ -5206,7 +5207,8 @@ fn selection_projection(
                 | PayCostKind::ExileFromManaZone { .. }
                 | PayCostKind::UnattachFrom { .. }
                 | PayCostKind::RemoveCounter { .. }
-                | PayCostKind::Behold { .. } => count_constraint(*min_count, *count),
+                | PayCostKind::Behold { .. }
+                | PayCostKind::EffectOnChosen { .. } => count_constraint(*min_count, *count),
             };
             Some(SelectionProjection {
                 object_ids: choices.clone(),

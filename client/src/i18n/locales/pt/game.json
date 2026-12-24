@@ -1800,6 +1800,11 @@
       "subtitle": "Escolha um permanente do qual remover um marcador",
       "label": "Remover"
     },
+    "effectOnChosen": {
+      "title": "Pagar o custo",
+      "subtitle": "Escolha para o custo ({{current}} de {{total}})",
+      "label": "Escolher"
+    },
     "blight": {
       "title": "Praga",
       "subtitle_one": "Coloque um marcador -1/-1 em {{count}} criatura que você controla",
