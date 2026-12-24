@@ -15690,6 +15690,42 @@ fn try_parse_an_opponent_to_verb(
     Some(clause)
 }
 
+/// CR 701.29a: "fateseal N" — the ability's controller looks at the top N
+/// cards of an opponent's library, then puts any number of them on the bottom
+/// of that library and the rest on top, each pile in any order. The keyword
+/// action names no target, so the opponent is chosen while the action is
+/// performed (CR 608.2d): a resolution-time `Choose { Opponent }` whose chosen
+/// player holds the library the controller arranges (CR 701.20e: only the
+/// controller looks at the cards).
+#[inline(never)]
+fn try_parse_fateseal(tp: TextPair<'_>, ctx: &mut ParseContext) -> Option<ParsedEffectClause> {
+    let (_, (_, _, count, _)) = all_consuming((
+        opt(tag::<_, _, OracleError<'_>>("then ")),
+        tag("fateseal "),
+        nom_quantity::parse_quantity_expr_number,
+        opt(tag(".")),
+    ))
+    .parse(tp.lower.trim())
+    .ok()?;
+    let index = ctx.chosen_player_count;
+    let mut clause = parsed_clause(Effect::Choose {
+        chooser: ControllerRef::You,
+        choice_type: ChoiceType::opponent(),
+        persist: false,
+        selection: TargetSelectionMode::Chosen,
+    });
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ArrangeLibraryTop {
+            count,
+            holder: TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ChosenPlayer { index }),
+            ),
+        },
+    )));
+    Some(clause)
+}
+
 /// CR 608.2d + CR 701.20a: "An opponent guesses whether the top card of your
 /// library is the chosen kind" is a non-targeted opponent decision over the same
 /// land/nonland label space used by the preceding "choose land or nonland".
@@ -16723,6 +16759,11 @@ fn parse_effect_clause_inner_with_damage_context(
     // dispatch, which would bind `ControllerRef::Opponent` as a cast-time player
     // target on Draw/Mill/etc.
     if let Some(clause) = try_parse_an_opponent_to_verb(tp, ctx, damage_context) {
+        return clause;
+    }
+
+    // CR 701.29a: "fateseal N" arranges the top of a chosen opponent's library.
+    if let Some(clause) = try_parse_fateseal(tp, ctx) {
         return clause;
     }
 

@@ -19148,8 +19148,48 @@ fn effect_look_at_that_many_cards() {
 
 #[test]
 fn effect_unimplemented_fallback() {
-    let e = parse_effect("Fateseal 2");
+    // "Fateseal 2" served here until fateseal was read; any unknown verb does.
+    let e = parse_effect("Frobnicate 2");
     assert!(matches!(e, Effect::Unimplemented { .. }));
+}
+
+/// CR 701.29a + CR 608.2d: "fateseal N" chooses an opponent on resolution, then
+/// the controller arranges the top N of that player's library; ", then
+/// fateseal N" is its own instruction after the one before it.
+#[test]
+fn fateseal_chooses_an_opponent_and_arranges_their_library_top() {
+    use crate::types::ability::{ChoiceType, ControllerRef, TypedFilter};
+    fn assert_fateseal(def: &AbilityDefinition, n: i32) {
+        assert!(
+            matches!(
+                &*def.effect,
+                Effect::Choose {
+                    choice_type: ChoiceType::Opponent { .. },
+                    ..
+                }
+            ),
+            "{:?}",
+            def.effect
+        );
+        let sub = def.sub_ability.as_deref().expect("arrangement");
+        let Effect::ArrangeLibraryTop { count, holder } = &*sub.effect else {
+            panic!("expected ArrangeLibraryTop, got {:?}", sub.effect);
+        };
+        assert_eq!(*count, QuantityExpr::Fixed { value: n });
+        assert_eq!(
+            *holder,
+            TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ChosenPlayer { index: 0 })
+            )
+        );
+    }
+    assert_fateseal(&parse_effect_chain("Fateseal 1.", AbilityKind::Spell), 1);
+    let spin = parse_effect_chain(
+        "Put target creature on top of its owner's library, then fateseal 2.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(&*spin.effect, Effect::PutAtLibraryPosition { .. }));
+    assert_fateseal(spin.sub_ability.as_deref().expect("fateseal clause"), 2);
 }
 
 #[test]

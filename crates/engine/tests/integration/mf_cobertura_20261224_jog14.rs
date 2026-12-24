@@ -370,3 +370,206 @@ fn call_the_coppercoats_with_no_target_creates_nothing() {
         cast_choosing_players("Call the Coppercoats", CALL_THE_COPPERCOATS, &[], "Soldier");
     assert_eq!(tokens, 0, "no declared opponent, no creature counted");
 }
+
+// ---------------------------------------------------------------------------
+// CR 701.29a: "fateseal N" — the controller looks at the top N cards of an
+// opponent's library (the opponent chosen on resolution) and puts any number on
+// the bottom of that library and the rest on top: Spin into Myth, Mesmeric
+// Sliver
+// ---------------------------------------------------------------------------
+
+const SPIN_INTO_MYTH: &str =
+    "Put target creature on top of its owner's library, then fateseal 2. (To fateseal 2, look at the top two cards of an opponent's library, then put any number of them on the bottom of that player's library and the rest on top in any order.)";
+
+const MESMERIC_SLIVER: &str = "All Slivers have \"When this permanent enters, you may fateseal 1.\" (To fateseal 1, its controller looks at the top card of an opponent's library, then they may put that card on the bottom of that library.)";
+
+fn free_cost() -> engine::types::mana::ManaCost {
+    engine::types::mana::ManaCost::Cost {
+        shards: vec![],
+        generic: 0,
+    }
+}
+
+/// Answers every prompt until the stack is empty. An optional "may" is
+/// answered with `accept`; the fateseal arrangement is answered by `arrange`
+/// with the offered (holder, cards). Returns the arrangements that were offered.
+fn play_out(
+    runner: &mut GameRunner,
+    accept: bool,
+    arrange: impl Fn(PlayerId, &[ObjectId]) -> (Vec<ObjectId>, Vec<ObjectId>),
+) -> Vec<(PlayerId, PlayerId, Vec<ObjectId>)> {
+    use engine::types::actions::LibraryTopArrangement;
+    let mut offered = Vec::new();
+    for _ in 0..80 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::LibraryTopArrangement { chooser, sets } => {
+                let arrangements = sets
+                    .iter()
+                    .map(|set| {
+                        offered.push((*chooser, set.holder, set.cards.clone()));
+                        let (top, bottom) = arrange(set.holder, &set.cards);
+                        LibraryTopArrangement {
+                            holder: set.holder,
+                            top,
+                            bottom,
+                        }
+                    })
+                    .collect();
+                GameAction::ArrangeLibraryTop { arrangements }
+            }
+            _ => engine::ai_support::legal_actions(state)
+                .into_iter()
+                .next()
+                .expect("an action"),
+        };
+        runner.act(action).expect("the action is legal");
+    }
+    offered
+}
+
+fn library(runner: &GameRunner, player: PlayerId) -> Vec<ObjectId> {
+    runner.state().library_of(player).iter().copied().collect()
+}
+
+/// P0 casts Spin into Myth on P1's creature; `arrange` splits the two looked-at
+/// cards. Returns (P1's creature, P1's library before, offered arrangements,
+/// P1's library after).
+fn spin_into_myth(
+    arrange: impl Fn(PlayerId, &[ObjectId]) -> (Vec<ObjectId>, Vec<ObjectId>),
+) -> (
+    ObjectId,
+    Vec<ObjectId>,
+    Vec<(PlayerId, PlayerId, Vec<ObjectId>)>,
+    Vec<ObjectId>,
+) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["P0 Top A", "P0 Top B", "P0 Top C"]);
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B", "P1 Top C"]);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Spin into Myth", true, SPIN_INTO_MYTH)
+        .with_mana_cost(free_cost())
+        .id();
+    let ogre = scenario.add_creature(P1, "Their Ogre", 3, 3).id();
+    let mut runner = scenario.build();
+    let before = library(&runner, P1);
+    runner.cast(spell).target_object(ogre).resolve();
+    let offered = play_out(&mut runner, true, arrange);
+    let after = library(&runner, P1);
+    (ogre, before, offered, after)
+}
+
+#[test]
+fn spin_into_myth_fateseals_the_opponent_and_can_bottom_the_spun_creature() {
+    let (ogre, before, offered, after) = spin_into_myth(|_, cards| (Vec::new(), cards.to_vec()));
+    assert_eq!(
+        offered,
+        vec![(P0, P1, vec![ogre, before[0]])],
+        "the caster looks at the opponent's top two: the spun creature, then the old top"
+    );
+    assert_eq!(after.len(), before.len() + 1);
+    assert_eq!(&after[after.len() - 2..], &[ogre, before[0]]);
+    assert_eq!(after[0], before[1], "the next card becomes the top");
+}
+
+#[test]
+fn spin_into_myth_keeping_both_on_top_leaves_the_creature_on_top() {
+    let (ogre, before, offered, after) = spin_into_myth(|_, cards| (cards.to_vec(), Vec::new()));
+    assert_eq!(offered.len(), 1);
+    assert_eq!(after[0], ogre);
+    assert_eq!(&after[1..], &before[..]);
+}
+
+/// P0 controls Mesmeric Sliver or casts it (`cast_mesmeric`), then casts a
+/// creature with `subtype`; every "may" is answered with `accept` and the
+/// looked-at card goes to the bottom. Returns the offered arrangements and
+/// P1's library before and after.
+fn mesmeric_sliver(
+    cast_mesmeric: bool,
+    subtype: Option<&str>,
+    accept: bool,
+) -> (
+    Vec<(PlayerId, PlayerId, Vec<ObjectId>)>,
+    Vec<ObjectId>,
+    Vec<ObjectId>,
+) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["P0 Top A", "P0 Top B", "P0 Top C"]);
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B", "P1 Top C"]);
+    let mesmeric = if cast_mesmeric {
+        scenario
+            .add_creature_to_hand_from_oracle(P0, "Mesmeric Sliver", 2, 2, MESMERIC_SLIVER)
+            .with_subtypes(vec!["Sliver"])
+            .with_mana_cost(free_cost())
+            .id()
+    } else {
+        scenario
+            .add_creature_from_oracle(P0, "Mesmeric Sliver", 2, 2, MESMERIC_SLIVER)
+            .with_subtypes(vec!["Sliver"])
+            .id()
+    };
+    let other = subtype.map(|subtype| {
+        scenario
+            .add_creature_to_hand(P0, "Newcomer", 1, 1)
+            .with_subtypes(vec![subtype])
+            .with_mana_cost(free_cost())
+            .id()
+    });
+    let mut runner = scenario.build();
+    let before = library(&runner, P1);
+    let to_bottom = |_: PlayerId, cards: &[ObjectId]| (Vec::new(), cards.to_vec());
+    let mut offered = Vec::new();
+    for spell in [cast_mesmeric.then_some(mesmeric), other]
+        .into_iter()
+        .flatten()
+    {
+        // A plain cast, so every prompt (the trigger's "may" included) is
+        // answered here rather than by the scenario helper's defaults.
+        let card_id = runner.state().objects[&spell].card_id;
+        runner
+            .act(GameAction::CastSpell {
+                object_id: spell,
+                card_id,
+                targets: Vec::new(),
+                payment_mode: Default::default(),
+            })
+            .expect("the creature is cast");
+        offered.extend(play_out(&mut runner, accept, to_bottom));
+    }
+    let after = library(&runner, P1);
+    (offered, before, after)
+}
+
+#[test]
+fn mesmeric_sliver_entering_lets_its_controller_bottom_the_opponents_top_card() {
+    let (offered, before, after) = mesmeric_sliver(true, None, true);
+    assert_eq!(offered, vec![(P0, P1, vec![before[0]])]);
+    assert_eq!(after[0], before[1]);
+    assert_eq!(*after.last().unwrap(), before[0]);
+}
+
+#[test]
+fn mesmeric_sliver_declining_the_fateseal_leaves_the_library_alone() {
+    let (offered, before, after) = mesmeric_sliver(true, None, false);
+    assert!(offered.is_empty());
+    assert_eq!(after, before);
+}
+
+#[test]
+fn mesmeric_sliver_grants_the_fateseal_to_another_sliver_entering() {
+    let (offered, before, after) = mesmeric_sliver(false, Some("Sliver"), true);
+    assert_eq!(offered, vec![(P0, P1, vec![before[0]])]);
+    assert_eq!(*after.last().unwrap(), before[0]);
+}
+
+#[test]
+fn mesmeric_sliver_grants_nothing_to_a_creature_that_is_not_a_sliver() {
+    let (offered, before, after) = mesmeric_sliver(false, Some("Bear"), true);
+    assert!(offered.is_empty());
+    assert_eq!(after, before);
+}

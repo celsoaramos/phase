@@ -4342,6 +4342,9 @@ fn starts_clause_text_lower(s: &str) -> bool {
         // start a chained clause ("Draw two cards, then amass Zombies X, where X
         // is the number of cards in your hand." — Commence the Endgame).
         value((), tag("amass ")),
+        // CR 701.29a: "fateseal N" is a keyword action, so "…, then fateseal 2"
+        // (Spin into Myth) is its own instruction after the one before it.
+        value((), tag("fateseal ")),
         // CR 122.1: "give each player <count> <kind> counter(s)" — the dative
         // player-counter instruction ("…, then give each player a rad counter
         // …" — Bloatfly Swarm) is its own clause.
