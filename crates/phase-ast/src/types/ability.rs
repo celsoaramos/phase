@@ -54504,7 +54504,9 @@ mod tests {
         let json = serde_json::to_string(&up_to).unwrap();
         let back: KeeperConstraint = serde_json::from_str(&json).unwrap();
         assert_eq!(back, up_to);
-        let KeeperConstraint::Count { count } = &back;
+        let KeeperConstraint::Count { count } = &back else {
+            panic!("expected a count keeper, got {back:?}");
+        };
         assert!(count.is_up_to());
     }
 
