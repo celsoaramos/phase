@@ -29056,6 +29056,12 @@ fn lower_imperative_clause(
         }
     }
 
+    // CR 107.1c + CR 608.2d: "deals an amount of damage of your choice to …"
+    // chooses the amount while resolving, then deals it.
+    if let Some(clause) = try_parse_damage_amount_of_your_choice(text, ctx, damage_context) {
+        return clause;
+    }
+
     // CR 608.2c: Compound damage actions: "~ deals 3 damage to any target and you gain 3 life"
     let damage_compound = try_split_damage_compound_with_damage_context(text, ctx, damage_context);
     if let Some(clause) = damage_compound {
@@ -33262,6 +33268,97 @@ fn try_parse_declared_player_sweep_damage(
         unless_pay: None,
         entry_onset: ContinuousEffectOnset::WhenFollowed,
     })
+}
+
+/// CR 107.1c + CR 608.2d: "<source> deals an amount of damage of your choice
+/// to <recipients>" (Volcano Hellion). The amount is a number the controller
+/// chooses while the ability resolves — any number, zero included — and every
+/// recipient of the one damage clause takes that same amount. Lowered as a
+/// `Choose { NumberRange { min: 0, max: None } }` whose sub is the damage clause
+/// reading the controller's choice back through
+/// `QuantityRef::PlayerChosenNumber { Controller }`, the reader every
+/// resolution-time number choice already feeds.
+///
+/// The recipient grammar is the shared damage parser's: the clause is handed to
+/// it with an `X` amount, and only the `X` amounts that parse produced are
+/// rebound to the chosen number. A clause whose damage parse yields no such
+/// amount declines.
+#[inline(never)]
+fn try_parse_damage_amount_of_your_choice(
+    text: &str,
+    ctx: &mut ParseContext,
+    damage_context: DamageTargetContext,
+) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    let (offset, verb, rest) = nom_primitives::scan_at_word_boundaries_with_offset(&lower, |i| {
+        terminated(
+            alt((tag("deals "), tag("deal "))),
+            tag("an amount of damage of your choice "),
+        )
+        .parse(i)
+    })?;
+    let recipients = &text[text.len() - rest.len()..];
+    let damage_text = format!("{}{verb}X damage {recipients}", &text[..offset]);
+    let mut damage = parse_effect_clause_with_damage_context(&damage_text, ctx, damage_context);
+    let chosen = QuantityExpr::Ref {
+        qty: QuantityRef::PlayerChosenNumber {
+            player: PlayerScope::Controller,
+        },
+    };
+    let mut rebound = rebind_damage_amount(&mut damage.effect, &chosen);
+    let mut link = damage.sub_ability.as_deref_mut();
+    while let Some(def) = link {
+        rebound |= rebind_damage_amount(&mut def.effect, &chosen);
+        link = def.sub_ability.as_deref_mut();
+    }
+    if !rebound {
+        return None;
+    }
+    let mut sub = AbilityDefinition::new(AbilityKind::Spell, damage.effect);
+    sub.sub_ability = damage.sub_ability;
+    sub.multi_target = damage.multi_target;
+    sub.optional_targeting = damage.optional_targeting;
+    Some(ParsedEffectClause {
+        history: Vec::new(),
+        damage_source_subject: None,
+        head_text: None,
+        optional_targeting: false,
+        unlowered_guard: None,
+        linked_exile_return: None,
+        effect: Effect::Choose {
+            choice_type: ChoiceType::NumberRange {
+                min: 0,
+                max: None,
+                distinctness: NumberDistinctness::Repeatable,
+            },
+            chooser: ControllerRef::You,
+            persist: false,
+            selection: TargetSelectionMode::Chosen,
+        },
+        duration: None,
+        sub_ability: Some(Box::new(sub)),
+        distribute: None,
+        multi_target: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
+/// Rebind a `DealDamage` whose amount is the placeholder `X` to `chosen`.
+fn rebind_damage_amount(effect: &mut Effect, chosen: &QuantityExpr) -> bool {
+    let Effect::DealDamage { amount, .. } = effect else {
+        return false;
+    };
+    let is_placeholder = matches!(
+        &*amount,
+        QuantityExpr::Ref { qty: QuantityRef::Variable { name } } if name == "X"
+    );
+    if is_placeholder {
+        *amount = chosen.clone();
+    }
+    is_placeholder
 }
 
 fn try_split_damage_compound_with_damage_context(

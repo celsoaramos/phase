@@ -45364,3 +45364,79 @@ fn soulfire_eruption_repeats_exile_and_damage_per_chosen_target() {
         "{defs:?}"
     );
 }
+
+/// CR 702.30a + CR 107.1c + CR 608.2d: Volcano Hellion. "Echo {X}, where X is
+/// your life total" keeps X as the life total read at payment, and "it deals an
+/// amount of damage of your choice to you and target creature" chooses one
+/// number (zero allowed) and deals that same amount to both.
+#[test]
+fn volcano_hellion_echo_life_total_and_chosen_damage() {
+    use crate::types::keywords::EchoCost;
+    let r = parse(
+        "Echo {X}, where X is your life total.\nWhen this creature enters, it deals an amount of damage of your choice to you and target creature. The damage can't be prevented.",
+        "Volcano Hellion",
+        &[Keyword::Echo(EchoCost::Mana(ManaCost::default()))],
+        &["Creature"],
+        &["Hellion"],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let echo = r
+        .extracted_keywords
+        .iter()
+        .find_map(|kw| match kw {
+            Keyword::Echo(cost) => Some(cost),
+            _ => None,
+        })
+        .expect("echo keyword");
+    let EchoCost::NonMana(AbilityCost::ManaDynamic {
+        quantity: QuantityExpr::Ref { qty },
+        printed: None,
+    }) = echo
+    else {
+        panic!("expected a dynamic echo cost, got {echo:?}");
+    };
+    assert!(
+        matches!(qty, QuantityRef::LifeTotal { .. }),
+        "X is the life total, got {qty:?}"
+    );
+
+    let execute = r.triggers[0].execute.as_deref().expect("enters trigger");
+    let Effect::Choose {
+        choice_type:
+            ChoiceType::NumberRange {
+                min: 0, max: None, ..
+            },
+        chooser: ControllerRef::You,
+        ..
+    } = &*execute.effect
+    else {
+        panic!("expected a number choice, got {:?}", execute.effect);
+    };
+    let chosen = QuantityExpr::Ref {
+        qty: QuantityRef::PlayerChosenNumber {
+            player: PlayerScope::Controller,
+        },
+    };
+    // "The damage can't be prevented" is in force before the damage is dealt.
+    let shield = execute.sub_ability.as_deref().expect("prevention shield");
+    assert!(
+        matches!(&*shield.effect, Effect::AddRestriction { .. }),
+        "{:?}",
+        shield.effect
+    );
+    let to_you = shield.sub_ability.as_deref().expect("damage to you");
+    assert!(
+        matches!(
+            &*to_you.effect,
+            Effect::DealDamage { amount, target: TargetFilter::Controller, .. } if *amount == chosen
+        ),
+        "{:?}",
+        to_you.effect
+    );
+    let to_creature = to_you.sub_ability.as_deref().expect("damage to the creature");
+    assert!(
+        matches!(&*to_creature.effect, Effect::DealDamage { amount, .. } if *amount == chosen),
+        "{:?}",
+        to_creature.effect
+    );
+}

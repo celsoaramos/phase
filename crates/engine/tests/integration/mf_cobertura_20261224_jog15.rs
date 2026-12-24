@@ -1322,3 +1322,165 @@ fn stick_together_refuses_a_party_with_two_creatures_in_one_slot() {
         assert_eq!(zone_of(&b.runner, gone), Zone::Graveyard);
     }
 }
+
+/// Volcano Hellion {2}{R}{R} Creature — Hellion 6/5, verbatim Scryfall Oracle text.
+const VOLCANO_HELLION: &str = "Echo {X}, where X is your life total. (At the beginning of your \
+upkeep, if this came under your control since the beginning of your last upkeep, sacrifice it \
+unless you pay its echo cost.)\nWhen this creature enters, it deals an amount of damage of your \
+choice to you and target creature. The damage can't be prevented.";
+
+struct Hellion {
+    runner: GameRunner,
+    hellion: ObjectId,
+    ogre: ObjectId,
+}
+
+/// Casts Volcano Hellion at the opponent's 4/4 and answers the damage choice
+/// with `amount`; you control `mountains` untapped Mountains.
+fn hellion(amount: &str, mountains: usize) -> Hellion {
+    use engine::types::ability::{ChoiceType, TargetRef};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P1, &["Their Card"; 6]);
+    scenario.with_library_top(P0, &["Your Card"; 6]);
+    let ogre = scenario.add_creature(P1, "Ogre", 4, 4).id();
+    for _ in 0..mountains {
+        scenario.add_basic_land(P0, engine::types::mana::ManaColor::Red);
+    }
+    let hellion = {
+        let mut card = scenario.add_creature_to_hand(P0, "Volcano Hellion", 6, 5);
+        card.with_mana_cost(mana_value(0));
+        card.from_oracle_text_with_keywords(&["echo"], VOLCANO_HELLION);
+        card.id()
+    };
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&hellion].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: hellion,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut chosen = false;
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => act(
+                &mut runner,
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(ogre)),
+                },
+            ),
+            WaitingFor::NamedChoice {
+                player,
+                choice_type,
+                ..
+            } => {
+                assert_eq!(player, P0, "you choose the amount");
+                assert!(
+                    matches!(
+                        choice_type,
+                        ChoiceType::NumberRange {
+                            min: 0,
+                            max: None,
+                            ..
+                        }
+                    ),
+                    "any number, zero included: {choice_type:?}"
+                );
+                act(
+                    &mut runner,
+                    GameAction::ChooseOption {
+                        choice: amount.to_string(),
+                    },
+                );
+                chosen = true;
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                if chosen && runner.state().stack.is_empty() {
+                    break;
+                }
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert!(chosen, "the damage amount was never asked");
+    runner.advance_until_stack_empty();
+    Hellion {
+        runner,
+        hellion,
+        ogre,
+    }
+}
+
+/// Moves to your next upkeep and returns the echo payment the trigger asks
+/// for, as generic mana.
+fn hellion_echo_prompt(board: &mut Hellion) -> u32 {
+    use engine::types::ability::AbilityCost;
+    let state = board.runner.state_mut();
+    state.turn_number += 1;
+    state.phase = Phase::Untap;
+    state.active_player = P0;
+    state.priority_player = P0;
+    state.waiting_for = WaitingFor::Priority { player: P0 };
+    board.runner.auto_advance_to_main_phase();
+    board.runner.advance_until_stack_empty();
+    let WaitingFor::UnlessPayment { cost, .. } = board.runner.state().waiting_for.clone() else {
+        panic!(
+            "expected the echo payment, got {:?}",
+            board.runner.state().waiting_for
+        );
+    };
+    match cost {
+        AbilityCost::Mana {
+            cost: ManaCost::Cost { shards, generic },
+        } if shards.is_empty() => generic,
+        other => panic!("expected a generic echo cost, got {other:?}"),
+    }
+}
+
+/// You choose 3: you and the Ogre each take 3. At your next upkeep the echo
+/// costs your life total, 17; declining sacrifices the Hellion.
+#[test]
+fn volcano_hellion_deals_the_chosen_amount_to_both_and_echo_costs_life_total() {
+    let mut board = hellion("3", 0);
+    assert_eq!(life(&board.runner), 17, "you take the chosen amount");
+    assert_eq!(board.runner.state().objects[&board.ogre].damage_marked, 3);
+    assert_eq!(zone(&board.runner, board.ogre), Zone::Battlefield);
+    assert_eq!(hellion_echo_prompt(&mut board), 17, "X is your life total");
+    act(&mut board.runner, GameAction::PayUnlessCost { pay: false });
+    board.runner.advance_until_stack_empty();
+    assert_eq!(zone(&board.runner, board.hellion), Zone::Graveyard);
+}
+
+/// Choosing 4 kills the 4/4; with your life at 2 the echo costs {2}, and two
+/// Mountains pay it, so the Hellion stays.
+#[test]
+fn volcano_hellion_lethal_choice_and_paid_echo_at_low_life() {
+    let mut board = hellion("4", 2);
+    assert_eq!(life(&board.runner), 16);
+    assert_eq!(zone(&board.runner, board.ogre), Zone::Graveyard);
+    board.runner.state_mut().players[0].life = 2;
+    assert_eq!(
+        hellion_echo_prompt(&mut board),
+        2,
+        "X follows the life total"
+    );
+    act(&mut board.runner, GameAction::PayUnlessCost { pay: true });
+    for _ in 0..6 {
+        match board.runner.state().waiting_for.clone() {
+            WaitingFor::ManaPayment { .. } => act(&mut board.runner, GameAction::PassPriority),
+            _ => break,
+        }
+    }
+    board.runner.advance_until_stack_empty();
+    assert_eq!(zone(&board.runner, board.hellion), Zone::Battlefield);
+    let untapped_lands = board.runner.state().battlefield.iter().filter(|id| {
+        let obj = &board.runner.state().objects[id];
+        obj.controller == P0 && obj.name != "Volcano Hellion" && !obj.tapped
+    });
+    assert_eq!(untapped_lands.count(), 0, "both Mountains paid the echo");
+}
