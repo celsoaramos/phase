@@ -8279,18 +8279,17 @@ pub(super) fn parse_for_each_player_choose_from_zone(
     }
 
     // NOTE: the battlefield-control choose-only form ("for each player, choose
-    // [up to one] <type> that player controls" — Winnowing, Unstable Glyphbridge,
-    // Kitesail Larcenist) is intentionally NOT handled here. Their CHOOSE clause
-    // parses cleanly via `parse_controlled_battlefield_body`, but each card's
-    // downstream PAYLOAD is not yet supported end-to-end (Winnowing: per-player
-    // `ParentTarget` binding in the sacrifice sweep; Glyphbridge: "destroy all
-    // except creatures chosen this way" tracked-set exclusion; Kitesail: a
-    // duration-bound continuous effect on the chosen set). Emitting the choose
-    // here would yield a silently-wrong chain (the payload over-acts), which is
-    // strictly worse than an honest residual gap — so these stay Unimplemented
-    // until their payloads land. The combined choose+exile NON-target form (Kaya,
-    // below) is verified end-to-end and IS handled; its printed-`target` variant
-    // (CR 115.1c + CR 601.2c) needs announced per-iterated-player target slots the
+    // [up to one] <type> that player controls") is not handled here: it is
+    // `parse_for_each_opponent_choose_controlled`'s, with the population as a
+    // parameter, and `per_opponent_choice::enforce_per_opponent_choice_tail`
+    // keeps every payload it does not support an honest gap (Unstable
+    // Glyphbridge's "destroy all creatures except creatures chosen this way" is
+    // supported). Winnowing ("for each player, YOU choose …") is the
+    // category-keeper reader's, and Kitesail Larcenist's printed-`target` form
+    // is rejected by `parse_controlled_battlefield_body`. The combined
+    // choose+exile NON-target form (Kaya, below) is verified end-to-end and IS
+    // handled; its printed-`target` variant (CR 115.1c + CR 601.2c) needs
+    // announced per-iterated-player target slots the
     // engine cannot yet model, so it is intentionally Unimplemented.
     None
 }
@@ -9106,25 +9105,48 @@ pub(super) fn parse_local_choice(
 /// chain's tracked set, which a following instruction ("Destroy the chosen
 /// permanents") acts on as a whole.
 ///
-/// Only the opponent population is accepted here. "For each player, choose …
-/// that player controls" stays out for the payload reasons recorded in
-/// `parse_for_each_player_choose_from_zone`, and the printed-`target` form is
-/// rejected by `parse_controlled_battlefield_body`.
+/// The population is a parameter: "each opponent" (CR 102.2), "each player"
+/// (CR 101.4) or "each other player" (CR 102.1) — Unstable Glyphbridge's "for
+/// each player, choose a creature with power 2 or less that player controls".
+/// What may follow the choice is governed by
+/// `per_opponent_choice::enforce_per_opponent_choice_tail`, which leaves every
+/// unsupported payload an honest gap. The printed-`target` form (Kitesail
+/// Larcenist) is rejected by `parse_controlled_battlefield_body`, and "for each
+/// player, YOU choose …" (Winnowing) is the category-keeper reader's.
 pub(super) fn parse_for_each_opponent_choose_controlled(
     lower: &str,
     ctx: &mut ParseContext,
 ) -> Option<ParsedEffectClause> {
     type E<'a> = OracleError<'a>;
 
-    let (after_verb, _) = (
-        alt((
-            tag::<_, _, E>("for each opponent, "),
-            tag("for each opponent "),
-        )),
+    // CR 102.2: "each opponent"; CR 101.4: "each player" (APNAP walk);
+    // CR 102.1: "each other player" (every player in the game but you).
+    let (after_verb, (population, _)) = (
+        terminated(
+            preceded(
+                tag::<_, _, E>("for each "),
+                alt((
+                    value(PerPlayerScope::Opponents, tag("opponent")),
+                    value(PerPlayerScope::OtherPlayers, tag("other player")),
+                    value(PerPlayerScope::AllPlayers, tag("player")),
+                )),
+            ),
+            alt((tag(", "), tag(" "))),
+        ),
         tag("choose "),
     )
         .parse(lower)
         .ok()?;
+    // CR 101.4 + CR 701.21a: an every-player choice whose body the keeper reader
+    // claims is Tragic Arrogance's procedure (The Eternal Wanderer's −4: "For
+    // each player, choose a creature that player controls. Each player
+    // sacrifices all creatures they control not chosen this way."); leave it to
+    // that reader, which absorbs the sacrifice sweep.
+    if population != PerPlayerScope::Opponents
+        && parse_category_and_sacrifice_rest_pub(after_verb).is_some()
+    {
+        return None;
+    }
     let (zone, candidate_source, up_to, filter) =
         match parse_owned_exiled_this_way_body(after_verb, ctx) {
             Some((up_to, filter)) => (
@@ -9157,7 +9179,7 @@ pub(super) fn parse_for_each_opponent_choose_controlled(
         count: 1,
         zone,
         additional_zones: Vec::new(),
-        zone_owner: ZoneOwner::Each(PerPlayerScope::Opponents),
+        zone_owner: ZoneOwner::Each(population),
         filter: Some(filter),
         chooser: Chooser::Controller.into(),
         candidate_source,

@@ -237,3 +237,136 @@ fn ecological_appreciation_low_x_offers_only_small_creatures() {
     assert!(r.state().battlefield.is_empty(), "nothing enters");
     assert_eq!(zone(r, b.spell), Zone::Exile);
 }
+
+/// Unstable Glyphbridge (front face), verbatim Scryfall Oracle text of the
+/// enters trigger.
+const UNSTABLE_GLYPHBRIDGE: &str = "When this artifact enters, if you cast it, for each \
+player, choose a creature with power 2 or less that player controls. Then destroy all \
+creatures except creatures chosen this way.";
+
+/// The zone-choice prompts seen while resolving: (chooser, offered cards).
+type OfferedChoices = Vec<(engine::types::player::PlayerId, Vec<ObjectId>)>;
+
+/// P0 casts Unstable Glyphbridge for free and plays the trigger out, picking
+/// from each prompt the first offered card in `keep`. Returns the prompts.
+fn glyphbridge(runner: &mut GameRunner, artifact: ObjectId, keep: &[ObjectId]) -> OfferedChoices {
+    let card_id = runner.state().objects[&artifact].card_id;
+    act(
+        runner,
+        GameAction::CastSpell {
+            object_id: artifact,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut offered = Vec::new();
+    for _ in 0..30 {
+        let done = runner.state().stack.is_empty()
+            && zone(runner, artifact) == Zone::Battlefield
+            && matches!(runner.state().waiting_for, WaitingFor::Priority { .. });
+        if done {
+            return offered;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(runner, GameAction::PassPriority)
+            }
+            // CR 101.4: the controller picks whose choice is made next.
+            WaitingFor::ChooseFromZoneOpponentChooser { candidates, .. } => act(
+                runner,
+                GameAction::ChooseZoneOpponentChooser {
+                    opponent: candidates[0],
+                },
+            ),
+            WaitingFor::ChooseFromZoneChoice { player, cards, .. } => {
+                offered.push((player, cards.clone()));
+                let pick: Vec<ObjectId> = cards
+                    .iter()
+                    .copied()
+                    .filter(|id| keep.contains(id))
+                    .take(1)
+                    .collect();
+                act(runner, GameAction::SelectCards { cards: pick });
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!(
+        "the trigger never finished: {:?}",
+        runner.state().waiting_for
+    );
+}
+
+fn glyphbridge_scenario() -> (GameScenario, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        scenario.with_library_top(player, &["Library Card"; 5]);
+    }
+    let artifact = scenario
+        .add_artifact_to_hand_from_oracle(P0, "Unstable Glyphbridge", UNSTABLE_GLYPHBRIDGE)
+        .with_mana_cost(mana_value(0))
+        .id();
+    (scenario, artifact)
+}
+
+/// One creature with power 2 or less is chosen for each player; every other
+/// creature, on both sides, is destroyed. Power 3 or more is never offered.
+#[test]
+fn unstable_glyphbridge_keeps_one_small_creature_per_player() {
+    let (mut scenario, artifact) = glyphbridge_scenario();
+    let my_small = scenario.add_creature(P0, "My Small", 2, 2).id();
+    let my_big = scenario.add_creature(P0, "My Big", 4, 4).id();
+    let their_small = scenario.add_creature(P1, "Their Small", 1, 1).id();
+    let their_other_small = scenario.add_creature(P1, "Their Other Small", 2, 1).id();
+    let their_big = scenario.add_creature(P1, "Their Big", 3, 3).id();
+    let mut runner = scenario.build();
+
+    let offered = glyphbridge(&mut runner, artifact, &[my_small, their_small]);
+    assert_eq!(offered.len(), 2, "one choice per player: {offered:?}");
+    assert!(
+        offered.iter().all(|(chooser, _)| *chooser == P0),
+        "you choose"
+    );
+    let mut first = offered[0].1.clone();
+    first.sort();
+    assert_eq!(first, vec![my_small]);
+    let mut second = offered[1].1.clone();
+    second.sort();
+    let mut theirs = vec![their_small, their_other_small];
+    theirs.sort();
+    assert_eq!(second, theirs, "power 2 or less, that player's creatures");
+
+    for id in [my_small, their_small] {
+        assert_eq!(zone(&runner, id), Zone::Battlefield, "{id:?} was chosen");
+    }
+    for id in [my_big, their_other_small, their_big] {
+        assert_eq!(zone(&runner, id), Zone::Graveyard, "{id:?} was not chosen");
+    }
+    assert_eq!(zone(&runner, artifact), Zone::Battlefield);
+}
+
+/// Control: a player who controls no creature with power 2 or less gets no
+/// choice, so all of that player's creatures are destroyed while the chosen
+/// one of the other player survives.
+#[test]
+fn unstable_glyphbridge_player_without_a_small_creature_keeps_nothing() {
+    let (mut scenario, artifact) = glyphbridge_scenario();
+    let my_small = scenario.add_creature(P0, "My Small", 1, 1).id();
+    let their_big = scenario.add_creature(P1, "Their Big", 3, 3).id();
+    let their_huge = scenario.add_creature(P1, "Their Huge", 5, 5).id();
+    let mut runner = scenario.build();
+
+    let offered = glyphbridge(&mut runner, artifact, &[my_small]);
+    assert!(
+        offered
+            .iter()
+            .all(|(_, cards)| !cards.contains(&their_big) && !cards.contains(&their_huge)),
+        "{offered:?}"
+    );
+    assert_eq!(zone(&runner, my_small), Zone::Battlefield);
+    for id in [their_big, their_huge] {
+        assert_eq!(zone(&runner, id), Zone::Graveyard, "{id:?}");
+    }
+}
