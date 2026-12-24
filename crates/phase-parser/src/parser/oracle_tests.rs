@@ -8534,7 +8534,7 @@ fn color_pair_choice_from_revealed_cards_matches_each_pair() {
     let Effect::ChooseFromZone {
         count: 10,
         zone: Zone::Library,
-        up_to: true,
+        up_to: false,
         constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
         ..
     } = &*choose.effect

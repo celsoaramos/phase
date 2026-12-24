@@ -657,6 +657,8 @@ struct Niv {
     /// The five revealed fillers and the card beneath the ten.
     fillers: Vec<ObjectId>,
     eleventh: ObjectId,
+    /// How many color pairs the revealed cards can fill at once.
+    expected_count: usize,
 }
 
 fn niv() -> Niv {
@@ -699,6 +701,7 @@ fn niv() -> Niv {
         three_color,
         fillers,
         eleventh,
+        expected_count: 2,
     }
 }
 
@@ -720,10 +723,12 @@ fn cast_niv(board: &mut Niv) -> Vec<ObjectId> {
                 player,
                 cards,
                 up_to,
+                count,
                 ..
             } => {
+                assert_eq!(count, board.expected_count, "one per color pair present");
                 assert_eq!(player, P0);
-                assert!(up_to, "a color pair with no card goes unfilled");
+                assert!(!up_to, "the choice is mandatory");
                 return cards;
             }
             WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
@@ -766,16 +771,19 @@ fn niv_mizzet_reborn_takes_one_card_per_color_pair_and_bottoms_the_rest() {
     }
 }
 
-/// Control: two cards for one color pair, a one-color card and a three-color
-/// card are each refused, and the choice stays pending.
+/// Control: two cards for one color pair, a one-color card, a three-color card
+/// and leaving a fillable pair empty are each refused, and the choice stays
+/// pending.
 #[test]
 fn niv_mizzet_reborn_refuses_cards_that_are_not_one_per_exact_pair() {
     let mut board = niv();
     cast_niv(&mut board);
     for bad in [
         vec![board.izzet_a, board.izzet_b],
-        vec![board.mono_red],
-        vec![board.three_color],
+        vec![board.mono_red, board.orzhov],
+        vec![board.three_color, board.izzet_a],
+        vec![board.izzet_a],
+        vec![],
     ] {
         let result = board
             .runner
@@ -786,10 +794,14 @@ fn niv_mizzet_reborn_refuses_cards_that_are_not_one_per_exact_pair() {
             WaitingFor::ChooseFromZoneChoice { .. }
         ));
     }
-    // Choosing nothing is legal: every revealed card goes to the bottom.
-    act(&mut board.runner, GameAction::SelectCards { cards: vec![] });
+    // The other card of the same pair is an equally legal choice.
+    act(
+        &mut board.runner,
+        GameAction::SelectCards {
+            cards: vec![board.izzet_b, board.orzhov],
+        },
+    );
     board.runner.advance_until_stack_empty();
-    let library = board.runner.state().players[0].library.clone();
-    assert_eq!(library.len(), 11);
-    assert_eq!(library[0], board.eleventh);
+    assert_eq!(zone(&board.runner, board.izzet_b), Zone::Hand);
+    assert_eq!(zone(&board.runner, board.izzet_a), Zone::Library);
 }

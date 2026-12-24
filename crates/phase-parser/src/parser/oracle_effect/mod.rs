@@ -13619,8 +13619,9 @@ fn try_parse_choose_each_description_from_revealed(
             candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Legacy,
             reciprocal_role: None,
             gather_role: None,
-            // A description with no matching card goes unfilled.
-            up_to: true,
+            // CR 608.2d: "choose" is mandatory; a color pair no revealed card
+            // fits goes unfilled (the engine bounds the count by the cards).
+            up_to: false,
             selection: crate::types::ability::CardSelectionMode::Chosen,
             constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
         },

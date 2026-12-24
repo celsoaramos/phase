@@ -510,6 +510,15 @@ fn present_zone_choice(
             trigger_context.or_else(|| frame.pending.trigger_context.clone());
     }
 
+    // CR 608.2d: a choice of one card per description can fill no more
+    // descriptions than the offered cards admit at once; a mandatory one must
+    // fill exactly that many.
+    let clamped_count = match &constraint {
+        Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) => clamped_count.min(
+            super::search_library::max_each_filter_assignment(state, &cards, filters),
+        ),
+        _ => clamped_count,
+    };
     state.waiting_for = WaitingFor::ChooseFromZoneChoice {
         prior_choices: Default::default(),
         player: choosing_player,
