@@ -9851,6 +9851,47 @@ fn try_parse_cant_cast_spells_effect(tp: TextPair<'_>) -> Option<ParsedEffectCla
     )
 }
 
+/// CR 115.1 + CR 608.2c + CR 601.3: "target player who <qualifier> can't cast
+/// …" (Hope of Ghirapur: "target player who was dealt combat damage by ~ this
+/// turn"). The qualifier is a legality condition on the declared player
+/// target, which the restriction's own companion slot (a bare "target
+/// player") cannot carry. The target is therefore declared by a `TargetOnly`
+/// node holding the qualified player filter, and the prohibition binds that
+/// player through the `ParentTargetedPlayer` anaphor, sharing the cast grammar
+/// of every other subject through [`parse_cant_cast_predicate`]. A stated
+/// duration reaches the restriction through the governed-chain stamp.
+#[inline(never)]
+fn lower_qualified_target_player_cant_cast(
+    subject: &SubjectPhraseAst,
+    clause_text: &str,
+    predicate: TextPair<'_>,
+) -> Option<ParsedEffectClause> {
+    let declared = subject.target.as_ref()?;
+    if !matches!(declared, TargetFilter::PlayerMatching { .. }) || subject.multi_target.is_some() {
+        return None;
+    }
+    let restriction = parse_cant_cast_predicate(
+        clause_text,
+        predicate,
+        RestrictionPlayerScope::ParentTargetedPlayer,
+        RestrictionExpiry::EndOfTurn,
+        None,
+    )?;
+    if restriction.sub_ability.is_some()
+        || restriction.condition.is_some()
+        || restriction.multi_target.is_some()
+    {
+        return None;
+    }
+    let mut prohibition = AbilityDefinition::new(AbilityKind::Spell, restriction.effect);
+    prohibition.duration = restriction.duration;
+    let mut clause = parsed_clause(Effect::TargetOnly {
+        target: declared.clone(),
+    });
+    clause.sub_ability = Some(Box::new(prohibition));
+    Some(clause)
+}
+
 /// CR 601.3: both a printed player prefix and an already-bound subject use
 /// the same cast prohibition, spell filter, duration and continuation grammar.
 fn parse_cant_cast_predicate(
@@ -41348,6 +41389,11 @@ fn lower_subject_predicate_ast_body(
                 return parsed_clause(Effect::Shuffle { target: affected });
             }
             let pred_tp = TextPair::new(text.as_str(), pred_lower.as_str());
+            if let Some(clause) =
+                lower_qualified_target_player_cant_cast(&subject, original_clause, pred_tp)
+            {
+                return clause;
+            }
             if affected == TargetFilter::ParentTargetOwner {
                 if let Some(clause) = parse_cant_cast_predicate(
                     original_clause,

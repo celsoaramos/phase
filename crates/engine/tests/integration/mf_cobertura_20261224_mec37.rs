@@ -13,14 +13,22 @@
 //!   upkeep, that player exiles all cards from their library." Recusar a
 //!   manutenção cumulativa (CR 702.24a) dispara o gatilho antes do sacrifício
 //!   que ela causa (CR 603.10 + CR 608.2c); pagar não dispara.
+//! - Hope of Ghirapur: "Sacrifice Hope of Ghirapur: Until your next turn,
+//!   target player who was dealt combat damage by Hope of Ghirapur this turn
+//!   can't cast noncreature spells." O alvo só é legal se recebeu dano de
+//!   combate de Hope neste turno (CR 115.1 + CR 510.1), e a proibição vale até
+//!   o próximo turno do controlador (CR 611.2a).
 
 use engine::game::combat::AttackTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::{AttackTargetChoicePurpose, GameState, WaitingFor};
+use engine::types::game_state::{
+    AttackTargetChoicePurpose, CastPaymentMode, GameState, WaitingFor,
+};
 use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -457,4 +465,168 @@ fn thought_lash_paid_upkeep_keeps_the_library() {
         "the paid cost exiled the top two cards"
     );
     assert_eq!(library_len(runner.state(), P1), 5);
+}
+
+const HOPE_OF_GHIRAPUR: &str = "Flying\nSacrifice Hope of Ghirapur: Until your next turn, target player who was dealt combat damage by Hope of Ghirapur this turn can't cast noncreature spells.";
+
+/// P0 controls Hope of Ghirapur in its precombat main; P1 has two Mountains,
+/// Shock and a flash creature in hand. Both libraries are seeded.
+struct HopeBoard {
+    r: GameRunner,
+    hope: ObjectId,
+    shock: ObjectId,
+    flash_bear: ObjectId,
+}
+
+fn hope_board() -> HopeBoard {
+    let red = ManaCost::Cost {
+        shards: vec![ManaCostShard::Red],
+        generic: 0,
+    };
+    let mut sc = GameScenario::new_n_player(2, 37);
+    sc.at_phase(Phase::PreCombatMain);
+    let hope = sc
+        .add_creature(P0, "Hope of Ghirapur", 1, 1)
+        .from_oracle_text_with_keywords(&["Flying"], HOPE_OF_GHIRAPUR)
+        .id();
+    for _ in 0..2 {
+        sc.add_basic_land(P1, ManaColor::Red);
+    }
+    let shock = sc
+        .add_spell_to_hand_from_oracle(P1, "Shock", true, "Shock deals 2 damage to any target.")
+        .with_mana_cost(red.clone())
+        .id();
+    let flash_bear = sc
+        .add_creature_to_hand_from_oracle(P1, "Probe Flash Bear", 2, 2, "Flash")
+        .from_oracle_text_with_keywords(&["Flash"], "Flash")
+        .with_mana_cost(red)
+        .id();
+    for player in [P0, P1] {
+        for _ in 0..8 {
+            sc.add_card_to_library_top(player, "Probe Library Card");
+        }
+    }
+    HopeBoard {
+        r: sc.build(),
+        hope,
+        shock,
+        flash_bear,
+    }
+}
+
+impl HopeBoard {
+    /// Hope attacks P1 alone and deals its combat damage; stop in P0's
+    /// postcombat main with P0 holding priority.
+    fn connect(&mut self) {
+        self.r.advance_to_combat();
+        self.r
+            .declare_attackers(&[(self.hope, AttackTarget::Player(P1))])
+            .expect("legal attack");
+        self.pass_until(|s| s.phase == Phase::PostCombatMain && s.active_player == P0);
+        assert_eq!(
+            life(self.r.state(), P1),
+            19,
+            "reach: Hope dealt P1 combat damage"
+        );
+    }
+
+    /// Pass priority until `stop` holds while a player has priority.
+    fn pass_until(&mut self, stop: impl Fn(&GameState) -> bool) {
+        for _ in 0..200 {
+            let state = self.r.state();
+            if matches!(state.waiting_for, WaitingFor::Priority { .. }) && stop(state) {
+                return;
+            }
+            match state.waiting_for.clone() {
+                WaitingFor::Priority { .. } => {
+                    self.r.act(GameAction::PassPriority).expect("pass priority");
+                }
+                // P1's flash creature could attack on P1's turn; it stays home.
+                WaitingFor::DeclareAttackers { .. } => {
+                    self.r
+                        .act(GameAction::DeclareAttackers {
+                            attacks: Vec::new(),
+                            bands: Vec::new(),
+                        })
+                        .expect("no attack");
+                }
+                other => panic!("unexpected prompt while passing: {other:?}"),
+            }
+        }
+        panic!("the stop condition was never reached");
+    }
+
+    /// P0 passes with an empty stack so P1 holds priority in the same step.
+    fn hand_priority_to_p1(&mut self) {
+        assert!(
+            matches!(self.r.state().waiting_for, WaitingFor::Priority { player } if player == P0)
+        );
+        self.r.act(GameAction::PassPriority).expect("P0 passes");
+        assert!(
+            matches!(self.r.state().waiting_for, WaitingFor::Priority { player } if player == P1),
+            "reach: P1 holds priority; got {:?}",
+            self.r.state().waiting_for
+        );
+    }
+
+    fn p1_shocks_p0(&mut self) -> bool {
+        self.r
+            .cast(self.shock)
+            .target_player(P0)
+            .try_resolve()
+            .is_ok()
+    }
+}
+
+#[test]
+fn hope_of_ghirapur_stops_noncreature_spells_until_your_next_turn() {
+    let mut b = hope_board();
+    b.connect();
+    b.r.activate(b.hope, 0).target_player(P1).resolve();
+    assert_eq!(
+        b.r.state().objects[&b.hope].zone,
+        Zone::Graveyard,
+        "Hope is sacrificed to pay its cost"
+    );
+
+    // CR 101.2: P1 can't cast Shock, but a creature spell is still allowed.
+    b.hand_priority_to_p1();
+    assert!(!b.p1_shocks_p0(), "P1 can't cast a noncreature spell");
+    assert_eq!(b.r.state().objects[&b.shock].zone, Zone::Hand);
+    b.r.cast(b.flash_bear).resolve();
+    assert_eq!(
+        b.r.state().objects[&b.flash_bear].zone,
+        Zone::Battlefield,
+        "a creature spell is not prohibited"
+    );
+
+    // CR 611.2a: "until your next turn" holds through P1's whole turn …
+    b.pass_until(|s| s.active_player == P1 && s.phase == Phase::PreCombatMain);
+    assert!(!b.p1_shocks_p0(), "still prohibited during P1's own turn");
+
+    // … and ends when P0's next turn begins.
+    b.pass_until(|s| s.active_player == P0 && s.phase == Phase::Upkeep);
+    b.hand_priority_to_p1();
+    assert!(b.p1_shocks_p0(), "the prohibition ended at P0's next turn");
+    assert_eq!(life(b.r.state(), P0), 18);
+}
+
+/// Control: a player Hope has not dealt combat damage to this turn is not a
+/// legal target, so the ability can't be activated and Hope stays.
+#[test]
+fn hope_of_ghirapur_needs_a_player_it_damaged_this_turn() {
+    let mut b = hope_board();
+    let refused = b.r.act(GameAction::ActivateAbility {
+        source_id: b.hope,
+        ability_index: 0,
+        payment_mode: CastPaymentMode::Auto,
+    });
+    assert!(
+        refused.is_err(),
+        "P1 was not dealt combat damage by Hope this turn, so no player is a legal target"
+    );
+    assert_eq!(b.r.state().objects[&b.hope].zone, Zone::Battlefield);
+
+    b.hand_priority_to_p1();
+    assert!(b.p1_shocks_p0(), "with no restriction P1 casts Shock");
 }

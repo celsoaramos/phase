@@ -49665,6 +49665,66 @@ fn cant_cast_spells_this_turn_keeps_end_of_turn_expiry() {
     );
 }
 
+/// CR 115.1 + CR 608.2c: a qualified target player ("target player who was
+/// dealt combat damage by ~ this turn", Hope of Ghirapur) is declared by a
+/// `TargetOnly` node carrying the qualifier, and the cast prohibition binds
+/// that player through `ParentTargetedPlayer`, keeping the governing duration.
+/// A bare "target player" keeps the restriction's own companion slot.
+#[test]
+fn qualified_target_player_cant_cast_declares_the_qualified_target() {
+    let def = parse_effect_chain(
+        "Until your next turn, target player who was dealt combat damage by ~ this turn can't cast noncreature spells.",
+        AbilityKind::Activated,
+    );
+    let Effect::TargetOnly {
+        target: TargetFilter::PlayerMatching { player },
+    } = &*def.effect
+    else {
+        panic!(
+            "expected a qualified player TargetOnly, got {:?}",
+            def.effect
+        );
+    };
+    assert!(matches!(
+        player.as_ref(),
+        PlayerFilter::OpponentDealtDamage {
+            source: Some(_),
+            ..
+        }
+    ));
+    let sub = def.sub_ability.as_ref().expect("the prohibition follows");
+    assert!(matches!(
+        *sub.effect,
+        Effect::AddRestriction {
+            restriction: GameRestriction::ProhibitActivity {
+                affected_players: RestrictionPlayerScope::ParentTargetedPlayer,
+                activity: ProhibitedActivity::CastSpells {
+                    spell_filter: Some(_)
+                },
+                ..
+            }
+        }
+    ));
+    assert!(matches!(
+        sub.duration,
+        Some(Duration::UntilNextTurnOf { .. })
+    ));
+
+    let bare = parse_effect_chain(
+        "Until your next turn, target player can't cast noncreature spells.",
+        AbilityKind::Activated,
+    );
+    assert!(matches!(
+        *bare.effect,
+        Effect::AddRestriction {
+            restriction: GameRestriction::ProhibitActivity {
+                affected_players: RestrictionPlayerScope::TargetedPlayer,
+                ..
+            }
+        }
+    ));
+}
+
 #[test]
 fn abeyance_clause_chain_parses_both_restrictions() {
     let def = parse_effect_chain(
