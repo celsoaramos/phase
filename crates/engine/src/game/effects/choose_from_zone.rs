@@ -219,7 +219,8 @@ pub fn resolve(
             | ZoneChoiceChooser::OwningPlayer
             | ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. }
             | ZoneChoiceChooser::DeclaredPlayer { .. }
-            | ZoneChoiceChooser::DefendingPlayer { .. } => None,
+            | ZoneChoiceChooser::DefendingPlayer { .. }
+            | ZoneChoiceChooser::TriggeringPlayer => None,
         };
         let mut cursor = PerPlayerCursor {
             prior_choices: Default::default(),
@@ -1244,9 +1245,9 @@ fn per_player_order_chooser(
         // A single-pool reciprocal consumer, never a per-player population.
         ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. } => None,
         // No per-player producer announces a player for its choice.
-        ZoneChoiceChooser::DeclaredPlayer { .. } | ZoneChoiceChooser::DefendingPlayer { .. } => {
-            None
-        }
+        ZoneChoiceChooser::DeclaredPlayer { .. }
+        | ZoneChoiceChooser::DefendingPlayer { .. }
+        | ZoneChoiceChooser::TriggeringPlayer => None,
     }
 }
 
@@ -1619,9 +1620,9 @@ fn advance_per_player_iteration(
         ZoneChoiceChooser::Opponent => Some(base_maker),
         // A single-pool reciprocal consumer, never a per-player population.
         ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. } => Some(base_maker),
-        ZoneChoiceChooser::DeclaredPlayer { .. } | ZoneChoiceChooser::DefendingPlayer { .. } => {
-            Some(base_maker)
-        }
+        ZoneChoiceChooser::DeclaredPlayer { .. }
+        | ZoneChoiceChooser::DefendingPlayer { .. }
+        | ZoneChoiceChooser::TriggeringPlayer => Some(base_maker),
     };
     let cursor = PerPlayerCursor {
         prior_choices,
@@ -3031,6 +3032,19 @@ fn resolve_chooser(
                 )
             })
         }
+        // CR 603.2 + CR 608.2d: the player the trigger event names, read through
+        // the shared effect player-ref resolver. No event player (the trigger
+        // context is gone) offers no choice.
+        ZoneChoiceChooser::TriggeringPlayer => crate::game::targeting::resolve_effect_player_ref(
+            state,
+            ability,
+            &crate::types::ability::TargetFilter::TriggeringPlayer,
+        )
+        .ok_or_else(|| {
+            EffectError::MissingParam(
+                "ChooseFromZone triggering-player chooser names no player".to_string(),
+            )
+        }),
     }
 }
 

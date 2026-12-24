@@ -10,6 +10,7 @@ use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
 
 // ---------------------------------------------------------------------------
 // "that player chooses an attacking creature. It gets +2/+0" is a choice made
@@ -126,4 +127,125 @@ fn mirkwood_trapper_attacking_its_controller_shrinks_an_attacker_and_grants_no_b
 
     assert!(asked.is_none(), "an attack on you grants no choice");
     assert_eq!(power(&a, two_two), 0, "the attacker gets -2/-0");
+}
+
+// ---------------------------------------------------------------------------
+// "that player chooses a permanent card in your graveyard" after "deals combat
+// damage to a player": the damaged player makes the choice from the
+// controller's graveyard (CR 603.2 + CR 608.2d): Neyam Shai Murad
+// ---------------------------------------------------------------------------
+
+const NEYAM_SHAI_MURAD: &str = "Rogue Trader \u{2014} Whenever Neyam Shai Murad deals combat damage to a player, you may have that player return target permanent card from their graveyard to their hand. If you do, that player chooses a permanent card in your graveyard, then you put it onto the battlefield under your control.";
+
+struct Trade {
+    runner: GameRunner,
+    neyam: ObjectId,
+    their_card: ObjectId,
+    my_bear: ObjectId,
+    my_ogre: ObjectId,
+}
+
+/// P0 attacks with Neyam Shai Murad; P1's graveyard holds a creature card,
+/// P0's holds two.
+fn trade() -> Trade {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["P0 Top A", "P0 Top B"]);
+    scenario.with_library_top(P1, &["P1 Top A", "P1 Top B"]);
+    let neyam = scenario
+        .add_creature_from_oracle(P0, "Neyam Shai Murad", 3, 3, NEYAM_SHAI_MURAD)
+        .id();
+    let their_card = scenario
+        .add_creature_to_graveyard(P1, "Their Elf", 1, 1)
+        .id();
+    let my_bear = scenario.add_creature_to_graveyard(P0, "My Bear", 2, 2).id();
+    let my_ogre = scenario.add_creature_to_graveyard(P0, "My Ogre", 3, 3).id();
+    Trade {
+        runner: scenario.build(),
+        neyam,
+        their_card,
+        my_bear,
+        my_ogre,
+    }
+}
+
+/// Attack with Neyam unblocked and resolve its trigger: target `their_card`,
+/// answer the "you may" with `accept`, and pick `pick` in the graveyard
+/// choice. Returns who made that choice and what it offered.
+fn rogue_trade(t: &mut Trade, accept: bool, pick: ObjectId) -> Option<(PlayerId, Vec<ObjectId>)> {
+    t.runner.advance_to_combat();
+    t.runner
+        .declare_attackers(&[(t.neyam, AttackTarget::Player(P1))])
+        .expect("declare attackers");
+    let mut asked = None;
+    for _ in 0..80 {
+        let state = t.runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(t.their_card)),
+                }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::ChooseFromZoneChoice { player, cards, .. } => {
+                asked = Some((*player, cards.clone()));
+                GameAction::SelectCards { cards: vec![pick] }
+            }
+            WaitingFor::Priority { .. }
+                if state.stack.is_empty() && state.phase == Phase::PostCombatMain =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        t.runner.act(action).expect("the action is legal");
+    }
+    asked
+}
+
+#[test]
+fn neyam_shai_murad_the_damaged_player_trades_a_card_and_picks_one_of_yours() {
+    let mut t = trade();
+    let (their_card, my_bear, my_ogre) = (t.their_card, t.my_bear, t.my_ogre);
+    let asked = rogue_trade(&mut t, true, my_bear);
+
+    let (chooser, offered) = asked.expect("a permanent card is chosen in your graveyard");
+    assert_eq!(chooser, P1, "the damaged player makes the choice");
+    assert!(offered.contains(&my_bear) && offered.contains(&my_ogre));
+    assert!(
+        !offered.contains(&their_card),
+        "the choice is in your graveyard"
+    );
+    assert_eq!(
+        t.runner.state().objects[&their_card].zone,
+        Zone::Hand,
+        "their card returns to hand"
+    );
+    assert_eq!(
+        t.runner.state().objects[&my_bear].zone,
+        Zone::Battlefield,
+        "the chosen card enters"
+    );
+    assert_eq!(t.runner.state().objects[&my_bear].controller, P0);
+    assert_eq!(
+        t.runner.state().objects[&my_ogre].zone,
+        Zone::Graveyard,
+        "the other card stays"
+    );
+}
+
+#[test]
+fn neyam_shai_murad_declining_moves_nothing() {
+    let mut t = trade();
+    let (their_card, my_bear, my_ogre) = (t.their_card, t.my_bear, t.my_ogre);
+    let asked = rogue_trade(&mut t, false, my_bear);
+
+    assert!(asked.is_none(), "no card is chosen when you decline");
+    assert_eq!(t.runner.state().objects[&their_card].zone, Zone::Graveyard);
+    assert_eq!(t.runner.state().objects[&my_bear].zone, Zone::Graveyard);
+    assert_eq!(t.runner.state().objects[&my_ogre].zone, Zone::Graveyard);
 }

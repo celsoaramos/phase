@@ -41769,6 +41769,13 @@ fn lower_subject_predicate_ast_body(
                     *chooser = ZoneChoiceChooser::DefendingPlayer { reading: *reading };
                     return clause;
                 }
+                // CR 603.2 + CR 608.2d: "that player chooses a permanent card in
+                // your graveyard" after "deals combat damage to a player" (Neyam
+                // Shai Murad) — the trigger event's player makes the choice.
+                if let (None, TargetFilter::TriggeringPlayer) = (&subject.target, &affected) {
+                    *chooser = ZoneChoiceChooser::TriggeringPlayer;
+                    return clause;
+                }
                 if subject.target.is_none()
                     && matches!(
                         &affected,

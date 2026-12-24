@@ -125655,3 +125655,35 @@ fn that_player_chooses_an_object_and_it_names_the_chosen_object() {
         pump.effect
     );
 }
+
+/// CR 603.2 + CR 608.2d: "that player chooses a permanent card in your
+/// graveyard" after "deals combat damage to a player" — the damaged player
+/// chooses, from the controller's graveyard.
+#[test]
+fn triggering_player_chooses_a_card_in_your_graveyard() {
+    let parsed = parse_oracle_text(
+        "Whenever ~ deals combat damage to a player, you may have that player return target permanent card from their graveyard to their hand. If you do, that player chooses a permanent card in your graveyard, then you put it onto the battlefield under your control.",
+        "Test Trader",
+        &[],
+        &["Creature".into()],
+        &[],
+    );
+    let execute = parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger body");
+    let choice = execute.sub_ability.as_deref().expect("the choice");
+    let Effect::ChooseFromZone {
+        chooser,
+        zone: Zone::Graveyard,
+        zone_owner: crate::types::ability::ZoneOwner::Controller,
+        ..
+    } = choice.effect.as_ref()
+    else {
+        panic!("expected a graveyard choice, got {:?}", choice.effect);
+    };
+    assert_eq!(
+        *chooser,
+        crate::types::ability::ZoneChoiceChooser::TriggeringPlayer
+    );
+}

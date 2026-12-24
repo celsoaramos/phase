@@ -233,6 +233,11 @@ pub enum ZoneChoiceChooser {
     /// authority (`ControllerRef::DefendingPlayer`). The pool is still the zone
     /// owner's.
     DefendingPlayer { reading: AttackRelationReading },
+    /// CR 603.2 + CR 608.2d: the player the trigger event names makes the
+    /// choice ("Whenever ~ deals combat damage to a player, … that player
+    /// chooses a permanent card in your graveyard" — Neyam Shai Murad),
+    /// resolved from the trigger event. The pool is still the zone owner's.
+    TriggeringPlayer,
 }
 
 impl From<Chooser> for ZoneChoiceChooser {
