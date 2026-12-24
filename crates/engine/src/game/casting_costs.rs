@@ -21773,6 +21773,23 @@ fn auto_tap_mana_sources_inner(
                         mana_spend_permission,
                     )
                 });
+                // The pre-fund below reserves every color, so it taps another source.
+                // The spend itself does not reserve the colors this activation adds:
+                // for Boros Charm on a Mountain, a Plains and Rakdos Signet, the
+                // Signet makes the {R}, so its {1} takes the Mountain's {R}, never
+                // the {W}.
+                let spend_demand = demand.map(|mut demand| {
+                    for &produced in option
+                        .atomic_combination
+                        .as_deref()
+                        .unwrap_or(std::slice::from_ref(&option.mana_type))
+                    {
+                        if let Some(index) = mana_payment::mana_type_to_demand_index(produced) {
+                            demand[index] = demand[index].saturating_sub(1);
+                        }
+                    }
+                    demand
+                });
                 let excluded: &HashSet<ObjectId> = if sub_cost.is_some() {
                     excluded_buf = excluded_sources
                         .union(&used_sources)
@@ -21835,7 +21852,7 @@ fn auto_tap_mana_sources_inner(
                     override_value,
                     option.selected_taps_for_mana(),
                     excluded,
-                    demand.as_ref(),
+                    spend_demand.as_ref(),
                     resume,
                     parent,
                 ) else {
@@ -22470,79 +22487,6 @@ fn mana_source_has_mana_sub_cost(state: &GameState, option: &ManaSourceOption) -
     })
 }
 
-/// The mana the planned rows add, one unit per symbol of each row.
-fn planned_units<'a>(
-    state: &GameState,
-    rows: impl IntoIterator<Item = &'a ManaSourceOption>,
-) -> Vec<ManaUnit> {
-    rows.into_iter()
-        .flat_map(|option| {
-            let types = option
-                .atomic_combination
-                .as_deref()
-                .unwrap_or(std::slice::from_ref(&option.mana_type));
-            let snow = mana_sources::source_is_snow(state, option.object_id);
-            types.iter().map(move |&mana_type| {
-                let mut unit = ManaUnit::new(
-                    mana_type,
-                    option.object_id,
-                    snow,
-                    option.restrictions.clone(),
-                );
-                unit.source_could_produce_two_or_more_colors =
-                    option.source_could_produce_two_or_more_colors;
-                unit
-            })
-        })
-        .collect()
-}
-
-/// CR 118.10: would a planned row's mana sub-cost, paid from what the plan's free rows
-/// float, leave the outer cost unpaid? True for Boros Charm on Plains ({W}) and Rakdos
-/// Signet ({B}{R}): the Signet's `{1}` can only take the `{W}`. False for Divination on
-/// two Forests and Dimir Signet, whose surplus `{B}` replaces the Forest it spends.
-fn floating_sub_cost_strands_outer_cost(
-    state: &GameState,
-    plan: &AutoTapPlan,
-    requirements: &AutoTapRequirements<'_>,
-    payment_context: Option<&PaymentContext<'_>>,
-) -> bool {
-    let (costed, free): (Vec<_>, Vec<_>) = plan
-        .to_tap
-        .iter()
-        .partition(|option| mana_source_has_mana_sub_cost(state, option));
-    let sub_cost: u32 = costed
-        .iter()
-        .filter_map(|option| {
-            let object = state.objects.get(&option.object_id)?;
-            let ability = object.abilities.get(option.ability_index?)?;
-            mana_abilities::mana_sub_cost_of(&ability.cost).map(|cost| cost.mana_value())
-        })
-        .sum();
-    let mut floating = planned_units(state, free);
-    let produced = planned_units(state, costed);
-    (0..sub_cost).any(|_| {
-        let spare = (0..floating.len()).find(|&spent| {
-            let left = floating
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| *index != spent)
-                .map(|(_, unit)| unit.clone())
-                .chain(produced.iter().cloned());
-            mana_payment::can_pay_for_spell(
-                &left.collect::<ManaPool>(),
-                requirements.cost,
-                payment_context,
-                CostPermissionContext {
-                    mana_spend_permission: requirements.mana_spend_permission,
-                    ..Default::default()
-                },
-            )
-        });
-        spare.map(|index| floating.remove(index)).is_none()
-    })
-}
-
 /// CR 601.2g + CR 601.2h: validate the chosen activations together so the
 /// selector can reassign a unit across sources and hybrid shards. This pool
 /// supplies only the residual mana cost, with no additional life payments.
@@ -22584,7 +22528,28 @@ fn fixed_auto_tap_plan_covers_cost(
     {
         return None;
     }
-    let pool: ManaPool = planned_units(state, &plan.to_tap).into_iter().collect();
+    let pool: ManaPool = plan
+        .to_tap
+        .iter()
+        .flat_map(|option| {
+            let types = option
+                .atomic_combination
+                .as_deref()
+                .unwrap_or(std::slice::from_ref(&option.mana_type));
+            let snow = mana_sources::source_is_snow(state, option.object_id);
+            types.iter().map(move |&mana_type| {
+                let mut unit = ManaUnit::new(
+                    mana_type,
+                    option.object_id,
+                    snow,
+                    option.restrictions.clone(),
+                );
+                unit.source_could_produce_two_or_more_colors =
+                    option.source_could_produce_two_or_more_colors;
+                unit
+            })
+        })
+        .collect();
     Some(mana_payment::can_pay_for_spell(
         &pool,
         requirements.cost,
@@ -23277,22 +23242,17 @@ fn plan_all_auto_tap_rows(
         // floated, paid the Signet's `{1}`, and the outer `{1}` was left
         // unpaid). When unused sources cannot fund it, the sub-cost still relies
         // on the plan's surplus (Sol Ring beside a Signet): free sources first.
-        // A floating `{C}` row is always at risk; a colored one only when the plan
-        // has no unit to spare for the sub-cost (Boros Charm beside Rakdos Signet).
+        // Only a floating `{C}` row is at risk: colored mana is never a better
+        // fit for a sub-cost's generic pip than for the outer cost's colors.
         if plan.covers_cost
             && plan
                 .to_tap
                 .iter()
                 .any(|option| mana_source_has_mana_sub_cost(state, option))
-            && (plan.to_tap.iter().any(|option| {
+            && plan.to_tap.iter().any(|option| {
                 !mana_source_has_mana_sub_cost(state, option)
                     && option.mana_type == ManaType::Colorless
-            }) || floating_sub_cost_strands_outer_cost(
-                state,
-                &plan,
-                requirements,
-                payment_context,
-            ))
+            })
             && planned_mana_sub_costs_fundable(
                 state,
                 mana_trigger_sources,

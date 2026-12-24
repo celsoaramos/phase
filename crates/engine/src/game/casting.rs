@@ -31301,7 +31301,20 @@ fn auto_tap_and_pay_cost_excluding(
             for (slot, &reserved) in d.iter_mut().zip(outer.iter()) {
                 *slot = (*slot).max(reserved);
             }
-            d
+            // The outer cost's reserve is hard, the hand's is a preference: with no
+            // unit free of both, keep only the outer one. A modal spell is still in
+            // hand while its modes are chosen, so its own pips counted here and tied
+            // the {R} Rakdos Signet replaces with the {W} Boros Charm cannot lose.
+            let pool = &state.players[player.0 as usize].mana_pool;
+            let some_unit_is_free = crate::types::mana::ManaType::ALL.into_iter().any(|color| {
+                let reserved = mana_payment::mana_type_to_demand_index(color).map_or(0, |i| d[i]);
+                mana_payment::eligible_color_count(pool, color, ctx) > reserved as usize
+            });
+            if some_unit_is_free {
+                d
+            } else {
+                *outer
+            }
         }
         None => hand_demand,
     };
