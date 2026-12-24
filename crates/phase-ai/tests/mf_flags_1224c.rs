@@ -3,10 +3,43 @@
 
 use engine::game::scenario::{GameScenario, P0, P1};
 use engine::types::actions::GameAction;
+use engine::types::game_state::GameState;
+use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
 use phase_ai::config::{create_config, AiDifficulty, Platform};
+use phase_ai::saved_state::load_saved_game_state;
 use phase_ai::score_candidates;
+use std::io::Read;
+
+/// The marked position, rewound to before Vanquish the Horde (object 172) was cast.
+fn before_vanquish() -> GameState {
+    let mut raw = String::new();
+    flate2::read::GzDecoder::new(
+        &include_bytes!("fixtures/scenarios/mf-flag-c1b7648a-vanquish.json.gz")[..],
+    )
+    .read_to_string(&mut raw)
+    .expect("fixture inflates");
+    load_saved_game_state(&raw).expect("position restores")
+}
+
+fn casts_vanquish(state: &GameState) -> bool {
+    let config = create_config(AiDifficulty::VeryHard, Platform::Native);
+    score_candidates(state, P1, &config)
+        .into_iter()
+        .any(|(action, score)| {
+            score.is_finite()
+                && matches!(action, GameAction::CastSpell { object_id, .. } if object_id == ObjectId(172))
+        })
+}
+
+#[test]
+fn the_robot_does_not_cast_vanquish_the_horde_over_its_winning_attack() {
+    let mut state = before_vanquish();
+    assert!(!casts_vanquish(&state));
+    state.players[0].life = 200;
+    assert!(casts_vanquish(&state), "reach: the sweep is castable");
+}
 
 struct Board {
     phase: Phase,
