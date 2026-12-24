@@ -397,7 +397,7 @@ fn play_out(
     runner: &mut GameRunner,
     accept: bool,
     arrange: impl Fn(PlayerId, &[ObjectId]) -> (Vec<ObjectId>, Vec<ObjectId>),
-) -> Vec<(PlayerId, PlayerId, Vec<ObjectId>)> {
+) -> OfferedArrangements {
     use engine::types::actions::LibraryTopArrangement;
     let mut offered = Vec::new();
     for _ in 0..80 {
@@ -435,17 +435,15 @@ fn library(runner: &GameRunner, player: PlayerId) -> Vec<ObjectId> {
     runner.state().library_of(player).iter().copied().collect()
 }
 
+/// The arrangement prompts seen while resolving: (chooser, holder, cards).
+type OfferedArrangements = Vec<(PlayerId, PlayerId, Vec<ObjectId>)>;
+
 /// P0 casts Spin into Myth on P1's creature; `arrange` splits the two looked-at
 /// cards. Returns (P1's creature, P1's library before, offered arrangements,
 /// P1's library after).
 fn spin_into_myth(
     arrange: impl Fn(PlayerId, &[ObjectId]) -> (Vec<ObjectId>, Vec<ObjectId>),
-) -> (
-    ObjectId,
-    Vec<ObjectId>,
-    Vec<(PlayerId, PlayerId, Vec<ObjectId>)>,
-    Vec<ObjectId>,
-) {
+) -> (ObjectId, Vec<ObjectId>, OfferedArrangements, Vec<ObjectId>) {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     scenario.with_library_top(P0, &["P0 Top A", "P0 Top B", "P0 Top C"]);
@@ -492,11 +490,7 @@ fn mesmeric_sliver(
     cast_mesmeric: bool,
     subtype: Option<&str>,
     accept: bool,
-) -> (
-    Vec<(PlayerId, PlayerId, Vec<ObjectId>)>,
-    Vec<ObjectId>,
-    Vec<ObjectId>,
-) {
+) -> (OfferedArrangements, Vec<ObjectId>, Vec<ObjectId>) {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     scenario.with_library_top(P0, &["P0 Top A", "P0 Top B", "P0 Top C"]);
