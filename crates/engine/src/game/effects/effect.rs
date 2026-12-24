@@ -342,7 +342,10 @@ fn affected_keeps_live_filter(affected: &TargetFilter) -> bool {
 /// Fork: CR 608.2c + CR 611.2c — a typed description that is still pinned to
 /// the resolution: its controller is the ability's TARGET player ("Tap all
 /// creatures target player controls. They don't untap …" — Sleep; the target
-/// is chosen for this resolution only), or it is relative to the source's
+/// is chosen for this resolution only) or the controller/owner of its target
+/// or event object, it excludes this resolution's target ("Other creatures
+/// that player controls can't block this turn" — Mark for Death), or it is
+/// relative to the source's
 /// attachment ("equipped creature can't be blocked this turn" — Wings of
 /// Hubris, whose Equipment was sacrificed to pay for it). A live re-read after
 /// resolution can answer neither, so it matched nothing; it is bound to the
@@ -353,7 +356,13 @@ fn names_resolution_local_population(affected: &TargetFilter) -> bool {
         match filter {
             TargetFilter::Typed(typed) => matches!(
                 typed.controller,
-                Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)
+                Some(
+                    ControllerRef::TargetPlayer
+                        | ControllerRef::TargetOpponent
+                        | ControllerRef::ParentTargetController
+                        | ControllerRef::ParentTargetOwner
+                        | ControllerRef::EventTargetController
+                )
             ),
             TargetFilter::Or { filters } | TargetFilter::And { filters } => {
                 filters.iter().any(typed_pins)
@@ -363,8 +372,12 @@ fn names_resolution_local_population(affected: &TargetFilter) -> bool {
         }
     }
     typed_pins(affected)
-        || crate::types::ability::filter_contains_filter_prop(affected, &|prop| {
-            matches!(prop, FilterProp::EquippedBy | FilterProp::EnchantedBy)
+        || crate::types::ability::filter_contains_filter_prop(affected, &|prop| match prop {
+            FilterProp::EquippedBy | FilterProp::EnchantedBy => true,
+            // "Other creatures that player controls" (Mark for Death): the
+            // excluded object is this resolution's target.
+            FilterProp::DistinctFrom { reference } => reference.is_context_ref(),
+            _ => false,
         })
 }
 
