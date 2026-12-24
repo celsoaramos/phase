@@ -21272,3 +21272,74 @@ fn radiant_performer_without_a_spell_to_copy_copies_nothing() {
     assert_eq!(field, (true, false, true, true));
     assert!(biggest <= 2, "{biggest}");
 }
+
+const FRONTLINE_HEROISM: &str = "When this enchantment enters, create a 1/1 red Soldier creature \
+token with haste.\nWhenever you cast a spell that targets only a single creature you control, \
+create a 1/1 red Soldier creature token with haste, then copy that spell. The copy targets that \
+token.";
+
+/// P0 controla Frontline Heroism e o Alvo (2/2); P1 controla o Inimigo
+/// (2/2). P0 conjura Crescer ("Target creature gets +3/+3 until end of
+/// turn") no Alvo se `own`, senão no Inimigo. Devolve o poder do Alvo, do
+/// Inimigo e de cada ficha Soldier de P0.
+fn frontline_heroism(own: bool) -> (i32, i32, Vec<i32>) {
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Frontline Heroism", FRONTLINE_HEROISM);
+    let mine = scenario.add_creature(P0, "Alvo", 2, 2).id();
+    let theirs = scenario.add_creature(P1, "Inimigo", 2, 2).id();
+    let growth = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Crescer",
+            true,
+            "Target creature gets +3/+3 until end of turn.",
+        )
+        .id();
+    let mut runner = scenario.build();
+    let pick = if own { mine } else { theirs };
+    assert!(try_cast(&mut runner, growth), "conjura o Crescer");
+    for _ in 0..60 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(pick)),
+            },
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let power = |id: ObjectId| st.objects[&id].power.unwrap_or_default();
+    let soldiers = st
+        .battlefield
+        .iter()
+        .filter(|id| st.objects[id].name == "Soldier" && st.objects[id].controller == P0)
+        .map(|id| power(*id))
+        .collect();
+    (power(mine), power(theirs), soldiers)
+}
+
+/// CR 707.10e: a mágica num criatura sua cria um Soldier e a cópia mira esse
+/// Soldier, que fica 4/4; o Alvo recebe só o +3/+3 da original.
+#[test]
+fn frontline_heroism_copy_targets_the_new_token() {
+    let (mine, theirs, soldiers) = frontline_heroism(true);
+    assert_eq!((mine, theirs), (5, 2));
+    assert_eq!(soldiers, vec![4]);
+}
+
+/// Controle: mirando a criatura do oponente, o gatilho não dispara: nem
+/// ficha nem cópia.
+#[test]
+fn frontline_heroism_ignores_a_spell_on_an_opponents_creature() {
+    let (mine, theirs, soldiers) = frontline_heroism(false);
+    assert_eq!((mine, theirs), (2, 5));
+    assert!(soldiers.is_empty(), "{soldiers:?}");
+}

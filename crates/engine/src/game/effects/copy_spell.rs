@@ -66,6 +66,45 @@ pub fn resolve(
     Ok(())
 }
 
+/// CR 707.10e: the object "the copy targets <object>" names — the ability's
+/// source, or the token the ability just created. When a replacement effect
+/// made that token several tokens, the copy's controller chooses one; the
+/// first is used, the choice is not offered.
+fn copy_retarget_object(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> Option<ObjectId> {
+    match target {
+        TargetFilter::SelfRef => state
+            .objects
+            .contains_key(&ability.source_id)
+            .then_some(ability.source_id),
+        _ => {
+            crate::game::targeting::resolve_event_context_targets(state, target, ability.source_id)
+                .into_iter()
+                .find_map(|target| match target {
+                    TargetRef::Object(id) if state.objects.contains_key(&id) => Some(id),
+                    _ => None,
+                })
+        }
+    }
+}
+
+/// CR 707.10d + CR 707.10e + CR 115.1: whether `candidate` is a legal target
+/// for each of `ability`'s instances of the word "target".
+fn target_legal_for_every_slot(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    candidate: &TargetRef,
+) -> bool {
+    crate::game::ability_utils::build_target_slots(state, ability).is_ok_and(|slots| {
+        slots
+            .iter()
+            .all(|slot| slot.legal_targets.contains(candidate))
+    })
+}
+
 /// CR 707.10d: copy a spell or ability "for each other <population> it could
 /// target" (Radiate, Radiant Performer). The candidates are fixed first: every
 /// player or object that is a legal target for each of the original's
@@ -439,22 +478,28 @@ fn prepare_from_source(
         kind: copy_kind,
     };
 
-    // CR 707.10d: "The copy targets ~" (Ivy, Gleeful Spellthief) — the copy's
-    // object target is the ability's source; no controller choice.
-    if matches!(
-        ability.effect,
-        Effect::CopySpell {
-            retarget: CopyRetargetPermission::RetargetToSource,
-            ..
-        }
-    ) && state.objects.contains_key(&ability.source_id)
+    // CR 707.10e: "The copy targets <object>" (Ivy, Gleeful Spellthief: its
+    // source; Frontline Heroism: the token just created) — every target of the
+    // copy becomes that object, and if it isn't a legal target for each
+    // instance of the word "target", the copy isn't created. No controller
+    // choice.
+    if let Effect::CopySpell {
+        retarget: CopyRetargetPermission::RetargetTo { target },
+        ..
+    } = &ability.effect
     {
-        let source_pin = state
-            .objects
-            .get(&ability.source_id)
-            .map(ObjectIncarnationRef::from_object);
+        let Some(new_target) = copy_retarget_object(state, ability, target) else {
+            return Ok(None);
+        };
         if let Some(copy_ability) = entry.ability_mut() {
-            rewrite_copy_spell_object_targets(copy_ability, ability.source_id, source_pin);
+            if !target_legal_for_every_slot(state, copy_ability, &TargetRef::Object(new_target)) {
+                return Ok(None);
+            }
+            let pin = state
+                .objects
+                .get(&new_target)
+                .map(ObjectIncarnationRef::from_object);
+            rewrite_copy_spell_every_target(copy_ability, &TargetRef::Object(new_target), pin);
         }
     }
 

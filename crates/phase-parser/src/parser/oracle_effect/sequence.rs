@@ -6848,15 +6848,21 @@ pub(super) fn recognize_copy_retarget_clause(lower: &str) -> bool {
         .is_ok()
 }
 
-/// CR 707.10d: "the copy targets ~" — the copy is retargeted to the source.
-pub(super) fn recognize_copy_targets_source_clause(lower: &str) -> bool {
-    all_consuming((
+/// CR 707.10e: "the copy targets <object>" — the object the copy is
+/// retargeted to: the source ("~", "this creature") or the token the ability
+/// just created ("that token").
+pub(super) fn copy_targets_clause_object(lower: &str) -> Option<TargetFilter> {
+    all_consuming(delimited(
         tag::<_, _, OracleError<'_>>("the copy targets "),
-        alt((tag("~"), tag("this creature"))),
+        alt((
+            value(TargetFilter::SelfRef, alt((tag("~"), tag("this creature")))),
+            value(TargetFilter::LastCreated, tag("that token")),
+        )),
         opt(tag(".")),
     ))
     .parse(lower.trim())
-    .is_ok()
+    .ok()
+    .map(|(_, target)| target)
 }
 
 /// CR 707.10c: plurality of a copy-retarget clause — `Some(true)` for the plural
@@ -7354,7 +7360,7 @@ pub(super) fn apply_clause_continuation(
                 );
             }
         }
-        ContinuationAst::CopyTargetsSource => {
+        ContinuationAst::CopyTargets { target } => {
             // CR 707.10d: the nearest copy-bearing def; recognition already
             // confirmed the preceding clause wraps a CopySpell.
             let role = super::assembly::AntecedentRole::CopySpellBearer;
@@ -7366,7 +7372,9 @@ pub(super) fn apply_clause_continuation(
             ) {
                 let patched = set_copy_retarget_in_ability(
                     &mut defs[bound_index],
-                    &CopyRetargetPermission::RetargetToSource,
+                    &CopyRetargetPermission::RetargetTo {
+                        target: target.clone(),
+                    },
                     false,
                 );
                 debug_assert!(
@@ -9946,7 +9954,7 @@ pub(super) fn continuation_absorbs_current(
         // parse_followup_continuation_ast, so absorption is unconditional —
         // identical to the CounterSourceStatic precedent.
         ContinuationAst::CopyMayRetarget { .. } => true,
-        ContinuationAst::CopyTargetsSource => true,
+        ContinuationAst::CopyTargets { .. } => true,
         ContinuationAst::SelfCostKeywordCostClarification => true,
         ContinuationAst::SearchDestination { .. } => false,
         ContinuationAst::SuspectLastCreated => matches!(current_effect, Effect::Suspect { .. }),
@@ -12266,12 +12274,13 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 all_copies: copy_retarget_clause_all_copies(&lower).unwrap_or(false),
             })
         }
-        // CR 707.10d: "The copy targets ~." (Ivy, Gleeful Spellthief).
+        // CR 707.10e: "The copy targets ~." (Ivy, Gleeful Spellthief) / "The
+        // copy targets that token." (Frontline Heroism).
         Effect::CopySpell { .. } | Effect::CreateDelayedTrigger { .. }
             if effect_wraps_copy_spell(previous_effect)
-                && recognize_copy_targets_source_clause(&lower) =>
+                && copy_targets_clause_object(&lower).is_some() =>
         {
-            Some(ContinuationAst::CopyTargetsSource)
+            copy_targets_clause_object(&lower).map(|target| ContinuationAst::CopyTargets { target })
         }
         // CR 702.75a + CR 406.3: "exile <N> of them face down" after a private
         // `Dig` (the "look at the top N cards of <player>'s library" look step)

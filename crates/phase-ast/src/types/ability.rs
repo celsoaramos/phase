@@ -34039,9 +34039,13 @@ pub enum CopyRetargetPermission {
     /// creatures"). No player choice — the member-driven `repeat_for` loop binds
     /// the target before the copy is created.
     RetargetEachCopyToIterationMember,
-    /// CR 707.10d: "The copy targets ~" (Ivy, Gleeful Spellthief) — the copy's
-    /// object target becomes the ability's source. No player choice.
-    RetargetToSource,
+    /// CR 707.10e: "The copy targets <object>" — the copy's every target becomes
+    /// the named object: the ability's source (`SelfRef`, Ivy, Gleeful
+    /// Spellthief: "The copy targets ~") or the token the ability just created
+    /// (`LastCreated`, Frontline Heroism: "The copy targets that token"). If
+    /// that object isn't a legal target for each instance of the word
+    /// "target", the copy isn't created. No player choice.
+    RetargetTo { target: TargetFilter },
     /// CR 707.10d: "copy that spell for each other <population> the spell could
     /// target. Each copy targets a different one of those …" (Radiate, Radiant
     /// Performer) — one copy for each player or object, other than the copied

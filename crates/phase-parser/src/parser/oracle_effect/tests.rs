@@ -125599,3 +125599,41 @@ fn copy_for_each_other_target_it_could_target_names_the_population() {
         copy.effect
     );
 }
+
+/// CR 707.10e: "The copy targets <object>" names the object every target of
+/// the copy becomes — the source ("~") or the token just created ("that
+/// token").
+#[test]
+fn copy_targets_names_the_source_or_the_created_token() {
+    fn copy_retarget(text: &str, name: &str) -> CopyRetargetPermission {
+        let parsed = parse_oracle_text(text, name, &[], &["Enchantment".to_string()], &[]);
+        let mut node = parsed.triggers[0]
+            .execute
+            .as_deref()
+            .expect("the trigger has a body");
+        loop {
+            if let Effect::CopySpell { retarget, .. } = &*node.effect {
+                return retarget.clone();
+            }
+            node = node.sub_ability.as_deref().expect("a copy in the chain");
+        }
+    }
+    assert_eq!(
+        copy_retarget(
+            "Whenever you cast a spell that targets only a single creature you control, create a 1/1 red Soldier creature token with haste, then copy that spell. The copy targets that token.",
+            "Frontline Heroism",
+        ),
+        CopyRetargetPermission::RetargetTo {
+            target: TargetFilter::LastCreated
+        }
+    );
+    assert_eq!(
+        copy_retarget(
+            "Whenever an opponent casts an instant or sorcery spell that targets only a single creature, you may copy that spell. The copy targets ~.",
+            "Probe",
+        ),
+        CopyRetargetPermission::RetargetTo {
+            target: TargetFilter::SelfRef
+        }
+    );
+}
