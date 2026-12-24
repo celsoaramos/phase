@@ -41175,6 +41175,13 @@ fn lower_targeted_opponent_causative(
     clause
 }
 
+/// CR 115.10a: a sentence opening "Each <permanents> …" acts on every one of them.
+fn names_each_of_a_population(clause: &str) -> bool {
+    let lower = clause.trim_start().to_lowercase();
+    let each = tag::<_, _, OracleError<'_>>("each ").parse(lower.as_str());
+    each.is_ok()
+}
+
 /// The body of [`lower_subject_predicate_ast`]. `seeded` is the subject
 /// antecedent the entry wrote into the context (whichever field carries it), or
 /// `None` when the entry seeded nothing.
@@ -42025,6 +42032,23 @@ fn lower_subject_predicate_ast_body(
             // the damage (`DamageSource::BlockedAttacker`).
             if subject_is_unbindable_damage_source(&subject, &clause.effect, ctx) {
                 return blocked_attacker_damage_clause(clause, original_clause, ctx);
+            }
+            // CR 115.10a + CR 701.50a: "Each creature that convoked this spell
+            // connives" (Lethal Scheme) targets nothing: every matching creature
+            // connives, one at a time. Leaving the population in the `target` slot
+            // announces a target no board can supply and the spell is never castable.
+            if subject.target.is_none()
+                && matches!(affected, TargetFilter::Typed(_))
+                && matches!(clause.effect, Effect::Connive { .. })
+                && names_each_of_a_population(original_clause)
+            {
+                if let Effect::Connive { target, .. } = &mut clause.effect {
+                    *target = TargetFilter::ParentTarget;
+                    ctx.pending_repeat_for = Some(QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCount { filter: affected },
+                    });
+                    return clause;
+                }
             }
             // CR 608.2c: Inject the subject's target into targeted effects that were
             // parsed via the imperative path (connive, phase out, force block, suspect).

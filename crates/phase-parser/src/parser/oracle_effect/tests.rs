@@ -32290,6 +32290,43 @@ fn connive_imperative() {
     );
 }
 
+/// CR 115.10a + CR 701.50a: Lethal Scheme's convokers each connive and none is a target;
+/// "target creature you control" and "each of X target creatures" keep their targets.
+#[test]
+fn each_creature_connives_repeats_over_the_population() {
+    let def = parse_effect_chain(
+        "Each creature that convoked this spell connives.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*def.effect,
+            Effect::Connive {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{def:?}"
+    );
+    assert_eq!(
+        def.repeat_for,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(
+                    TypedFilter::creature().properties(vec![FilterProp::ConvokedSource]),
+                ),
+            },
+        })
+    );
+    for text in [
+        "Target creature you control connives.",
+        "Each of X target creatures you control connive.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(def.repeat_for.is_none(), "{text}: {def:?}");
+    }
+}
+
 /// CR 701.50d + CR 700.4 + CR 107.3i: Spymaster's Vault connive count must
 /// bind X to creatures that died this turn, not hardcode 1.
 #[test]
