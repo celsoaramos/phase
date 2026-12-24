@@ -1341,10 +1341,10 @@
   },
   {
    "carta": "Brokkos, Apex of Forever",
-   "estado": "bloqueada",
-   "grupo": 171,
-   "motivo": "o trecho \"You may cast this card from your graveyard using its mutate ability\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec36): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec36",
+   "grupo": 171
   },
   {
    "carta": "Pirated Copy",
@@ -1355,10 +1355,10 @@
   },
   {
    "carta": "Eye of Duskmantle",
-   "estado": "bloqueada",
-   "grupo": 173,
-   "motivo": "o trecho \"You may play lands and cast spells from among cards in your graveyard you've surveilled this turn\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec36): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec36",
+   "grupo": 173
   },
   {
    "carta": "Inquisitor Eisenhorn",
@@ -1958,10 +1958,10 @@
   },
   {
    "carta": "Shackles of Treachery",
-   "estado": "bloqueada",
-   "grupo": 259,
-   "motivo": "na habilidade concedida \"Whenever this creature deals damage, destroy target Equipment attached to it\", o qualificador \"attached to it\" fica sem ligação: o parser recusa de propósito o \"it\" anafórico em qualificadores de anexo (precisa de ligação por cláusula ao objeto que ganhou a habilidade), e o alvo cai em Unimplemented.",
-   "branch": "card/mf-cobertura-20261220-cel13"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec35): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec35",
+   "grupo": 259
   },
   {
    "carta": "Oblivious Bookworm",
@@ -3252,10 +3252,10 @@
   },
   {
    "carta": "Risen Executioner",
-   "estado": "bloqueada",
-   "grupo": 466,
-   "motivo": "A permissão de conjurar do cemitério não comporta custo adicional dinâmico ({1} por outra carta de criatura no cemitério, CR 601.2f).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec36): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec36",
+   "grupo": 466
   },
   {
    "carta": "Predatory Focus",
@@ -3294,10 +3294,10 @@
   },
   {
    "carta": "Kaya, Bane of the Dead",
-   "estado": "bloqueada",
-   "grupo": 472,
-   "motivo": "o trecho \"Your opponents and permanents your opponents control with hexproof can be the targets of spells and abilities you…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec35): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec35",
+   "grupo": 472
   },
   {
    "carta": "Queen's Diamond",
@@ -3889,10 +3889,10 @@
   },
   {
    "carta": "Kaervek's Torch",
-   "estado": "bloqueada",
-   "grupo": 174,
-   "motivo": "aumento de custo de uma estática que funciona na pilha (\"As long as ~ is on the stack, spells that target it cost {2} more\"): os modificadores de custo só são lidos da própria mágica e do campo",
-   "branch": "card/mf-cobertura-20261219-cel3"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec35): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec35",
+   "grupo": 174
   },
   {
    "carta": "Armament of Nyx",
@@ -4371,10 +4371,10 @@
   },
   {
    "carta": "Ninja Teen",
-   "estado": "bloqueada",
-   "grupo": 595,
-   "motivo": "Sneak só é conjurável da mão; a permissão de conjurar do cemitério com Sneak é recusada",
-   "branch": "card/mf-cobertura-20261219-cel2"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec36): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec36",
+   "grupo": 595
   },
   {
    "carta": "Grolnok, the Omnivore",
@@ -4741,9 +4741,10 @@
   },
   {
    "carta": "Oscorp Industries",
-   "estado": "bloqueada",
-   "grupo": 44,
-   "motivo": "\"Mayhem\" em terreno (jogar do cemitério se descartado neste turno): o Mayhem só existe como conjuração com custo de mana; a jogada de terreno não olha o Mayhem e \"you may play this card from your graveyard\" também não é lido"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec35): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec35",
+   "grupo": 44
   },
   {
    "carta": "Jace Reawakened",
@@ -4907,9 +4908,10 @@
   },
   {
    "carta": "Glimpse the Cosmos",
-   "estado": "bloqueada",
-   "grupo": 351,
-   "motivo": "\"As long as you control a Giant, you may cast this card from your graveyard by paying {U} rather than paying its mana cost\": a conjuração do cemitério com custo alternativo próprio só é lida como escape (com exílio/sacrifício); sem rider e com condição não há forma — seria um flashback condicional"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec36): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec36",
+   "grupo": 351
   },
   {
    "carta": "Odric, Blood-Cursed",
@@ -6318,9 +6320,9 @@
   },
   {
    "carta": "Stunning Reversal",
-   "estado": "bloqueada",
-   "motivo": "a derrota já é um evento substituível, mas falta o escudo de uso único criado por mágica \"the next time you would lose the game this turn\" e o corpo \"draw seven cards and your life total becomes 1\" não é lido",
-   "branch": "card/mf-cobertura-20261222-mec25",
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec35): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec35",
    "grupo": 179
   },
   {
@@ -7576,8 +7578,9 @@
   },
   {
    "carta": "Serra Paragon",
-   "estado": "bloqueada",
-   "motivo": "permissão uma vez por turno que cobre 'jogar terreno OU conjurar permanente de valor ≤3' do cemitério com contador único, e a habilidade concedida ao permanente que entrou por ESSA permissão (o motor não sabe qual permissão autorizou a jogada)"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec36): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec36"
   },
   {
    "carta": "Firebender Ascension",
@@ -7704,8 +7707,9 @@
   },
   {
    "carta": "Animal Friend",
-   "estado": "bloqueada",
-   "motivo": "'for each Aura and Equipment attached to this creature other than Animal Friend' no gatilho concedido: 'other than Animal Friend' é o objeto que concede a habilidade (uma 2ª Animal Friend conta), e o motor não tem referência ao concedente dentro da habilidade dada"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec35): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261223-mec35"
   },
   {
    "carta": "Detection Tower",
