@@ -48497,15 +48497,15 @@ fn reselect_production_claims_member_anaphors_and_keeps_self_form_unimplemented(
         "{reselect:?}"
     );
 
-    for (text, name, keywords, subtypes) in [
-        (
+    {
+        let name = "Capricopian";
+        let parsed = defs(
             "This creature enters with X +1/+1 counters on it.\n{2}: Put a +1/+1 counter on this creature, then you may reselect which player this creature is attacking. Only the player this creature is attacking may activate this ability and only during the declare attackers step. (It can't attack its controller.)",
-            "Capricopian",
-            &[][..],
-            &["Goat", "Hydra"][..],
-        ),
-    ] {
-        let parsed = defs(text, name, keywords, &["Creature"], subtypes);
+            name,
+            &[],
+            &["Creature"],
+            &["Goat", "Hydra"],
+        );
         // The one ability or trigger whose printed text carries the clause.
         let carriers: Vec<&AbilityDefinition> = parsed
             .iter()
@@ -48523,11 +48523,14 @@ fn reselect_production_claims_member_anaphors_and_keeps_self_form_unimplemented(
         // same ability (Tuvok's "choose up to two target attacking creatures").
         let gaps = unimplemented_gaps(carrier);
         assert!(
-            gaps.iter().any(|gap| gap.starts_with("reselect which player")),
+            gaps.iter()
+                .any(|gap| gap.starts_with("reselect which player")),
             "{name}: the reselection clause stays unimplemented: {gaps:?}"
         );
         assert!(
-            parsed.iter().all(|(_, def)| !reaches_reselect_attack_target(def)),
+            parsed
+                .iter()
+                .all(|(_, def)| !reaches_reselect_attack_target(def)),
             "{name}: {parsed:?}"
         );
     }
