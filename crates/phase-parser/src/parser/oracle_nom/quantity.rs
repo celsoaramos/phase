@@ -3178,7 +3178,7 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             parse_number_of_cards_in_all_players_hands,
             parse_number_of_cards_in_zone,
         )),
-        parse_number_of_opponents,
+        alt((parse_number_of_opponents, parse_number_of_players_in_game)),
     ))
     .or(alt((
         parse_speed_ref,
@@ -5406,6 +5406,19 @@ fn parse_number_of_opponents(input: &str) -> OracleResult<'_, QuantityRef> {
         rest,
         QuantityRef::PlayerCount {
             filter: PlayerFilter::Opponent,
+        },
+    ))
+}
+
+/// CR 102.1: "players in the game" after "the number of" counts every player
+/// still in the game (Open the Way); the player count excludes players who
+/// have left the game (CR 800.4a).
+fn parse_number_of_players_in_game(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = tag("players in the game").parse(input)?;
+    Ok((
+        rest,
+        QuantityRef::PlayerCount {
+            filter: PlayerFilter::All,
         },
     ))
 }

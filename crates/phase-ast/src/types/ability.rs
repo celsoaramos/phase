@@ -41936,6 +41936,14 @@ pub enum CastingRestriction {
     SpendOnlyOnX {
         colors: Vec<ManaColor>,
     },
+    /// CR 107.3a + CR 601.2b: "X can't be greater than <quantity>." — an
+    /// upper bound on the value of X the caster may announce for this spell's
+    /// {X}. Read when the announcement's legal range is computed, against the
+    /// game state at announcement (Open the Way: "the number of players in the
+    /// game"). Never a timing gate.
+    AnnouncedXAtMost {
+        maximum: QuantityExpr,
+    },
     /// CR 601.3 + CR 113.6f: "You may cast this card from your graveyard, but
     /// not from anywhere else." (Haakon, Stromgald Scourge) — restricts WHERE
     /// the spell may be cast from: a cast whose origin zone is not in `zones`

@@ -14484,6 +14484,28 @@ pub(crate) fn compute_spend_only_on_x_generic_count(
     x_after_reductions.min(final_generic)
 }
 
+/// CR 107.3a + CR 601.2b: the highest X the caster may announce for this
+/// spell under its own "X can't be greater than <quantity>" restriction, read
+/// against the game state at announcement. `None` when the spell prints no
+/// such bound.
+pub(crate) fn announced_x_cap(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> Option<u32> {
+    let obj = state.objects.get(&object_id)?;
+    obj.casting_restrictions
+        .iter()
+        .filter_map(|restriction| match restriction {
+            crate::types::ability::CastingRestriction::AnnouncedXAtMost { maximum } => Some(
+                crate::game::quantity::resolve_quantity(state, maximum, player, object_id).max(0)
+                    as u32,
+            ),
+            _ => None,
+        })
+        .min()
+}
+
 /// CR 601.2b / CR 601.2h: Return any color restrictions on paying {X} and the count of
 /// generic mana pips that must satisfy the restriction for the given spell.
 pub(crate) fn spend_only_on_x_info(

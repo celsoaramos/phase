@@ -20258,3 +20258,66 @@ fn see_the_unwritten_ferocious_puts_two_creatures() {
 fn see_the_unwritten_without_ferocious_puts_one_creature() {
     assert_eq!(see_the_unwritten(3), (1, 1, 8));
 }
+
+const OPEN_THE_WAY: &str = "X can't be greater than the number of players in the game.\nReveal cards from the top of your library until you reveal X land cards. Put those land cards onto the battlefield tapped and the rest on the bottom of your library in a random order.";
+
+/// Conjura uma mágica {X}{G}{G} com sete manas disponíveis num jogo de dois
+/// jogadores e anuncia o maior X que o motor oferece. Devolve (X máximo
+/// oferecido, terrenos que entraram virados).
+fn open_the_way(oracle: &str) -> (u32, usize) {
+    use engine::types::mana::ManaCostShard;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Open the Way", false, oracle)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Green, ManaCostShard::Green],
+            generic: 0,
+        })
+        .id();
+    scenario.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5", "A6"]);
+    scenario.with_library_top(P1, &["B1", "B2"]);
+    for i in 0..6 {
+        scenario.add_land_to_library_top(P0, &format!("Terreno {i}"));
+    }
+    let mut runner = scenario.build();
+    give_mana(&mut runner, 0, &[ManaType::Green; 7]);
+    assert!(try_cast(&mut runner, spell), "casts Open the Way");
+    let mut offered = 0;
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ChooseXValue { max, .. } => {
+                offered = *max;
+                GameAction::ChooseX { value: *max }
+            }
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("a legal action"),
+        };
+        runner.act(action).expect("action accepted");
+    }
+    let st = runner.state();
+    let entered = st
+        .battlefield
+        .iter()
+        .filter(|id| st.objects[*id].name.starts_with("Terreno") && st.objects[*id].tapped)
+        .count();
+    (offered, entered)
+}
+
+/// CR 107.3a + CR 601.2b: com dois jogadores, X não passa de 2 mesmo com mana
+/// para mais; dois terrenos entram virados.
+#[test]
+fn open_the_way_caps_x_at_the_number_of_players() {
+    assert_eq!(open_the_way(OPEN_THE_WAY), (2, 2));
+}
+
+/// Controle: sem a linha do teto, o X segue limitado só pela mana (5).
+#[test]
+fn open_the_way_without_the_cap_line_is_bounded_by_mana() {
+    let uncapped = OPEN_THE_WAY.split_once('\n').expect("two lines").1;
+    assert_eq!(open_the_way(uncapped), (5, 5));
+}
