@@ -22957,6 +22957,68 @@ fn for_each_of_target_unattached_token_is_not_claimed() {
     );
 }
 
+/// CR 614.1a + CR 701.20e: an "instead of one" count override that names no
+/// "from among them" source still selects from the preceding Dig's looked-at
+/// cards; under "you may" its count is an upper bound.
+#[test]
+fn dig_count_override_without_from_among_reuses_the_dig_pool() {
+    use crate::types::ability::{AbilityCondition, Effect};
+    let r = parse(
+        "Reveal the top eight cards of your library. You may put a creature card from among them onto the battlefield. Put the rest into your graveyard.\nFerocious — If you control a creature with power 4 or greater, you may put two creature cards onto the battlefield instead of one.",
+        "See the Unwritten",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_eq!(r.abilities.len(), 1, "{:#?}", r.abilities);
+    let alt = r.abilities[0].sub_ability.as_deref().expect("the override");
+    assert!(matches!(
+        alt.condition,
+        Some(AbilityCondition::ConditionInstead { .. })
+    ));
+    let Effect::Dig {
+        keep_count,
+        up_to,
+        destination,
+        rest_destination,
+        reveal,
+        ..
+    } = &*alt.effect
+    else {
+        panic!("expected Dig, got {:?}", alt.effect);
+    };
+    assert_eq!(*keep_count, Some(2));
+    assert!(*up_to);
+    assert_eq!(*destination, Some(crate::types::zones::Zone::Battlefield));
+    assert_eq!(
+        *rest_destination,
+        Some(crate::types::zones::Zone::Graveyard)
+    );
+    assert!(*reveal);
+}
+
+/// Negative: without "you may" the override's count stays exact.
+#[test]
+fn dig_count_override_without_may_keeps_an_exact_count() {
+    use crate::types::ability::Effect;
+    let r = parse(
+        "Reveal the top eight cards of your library. You may put a creature card from among them onto the battlefield. Put the rest into your graveyard.\nFerocious — If you control a creature with power 4 or greater, put two creature cards onto the battlefield instead of one.",
+        "Probe",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let alt = r.abilities[0].sub_ability.as_deref().expect("the override");
+    let Effect::Dig {
+        keep_count, up_to, ..
+    } = &*alt.effect
+    else {
+        panic!("expected Dig, got {:?}", alt.effect);
+    };
+    assert_eq!(*keep_count, Some(2));
+    assert!(!*up_to);
+}
+
 // ── Mana spend restriction extensions ─────────────────────────────
 
 #[test]

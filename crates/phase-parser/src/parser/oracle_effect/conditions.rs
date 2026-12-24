@@ -34,7 +34,7 @@ use super::parse_effect_chain;
 use super::sequence::parse_dig_from_among;
 use super::subject;
 use super::{parse_effect_clause_inner, scan_contains_phrase, ParseContext};
-use crate::parser::oracle_ir::ast::{parsed_clause, ContinuationAst};
+use crate::parser::oracle_ir::ast::{parsed_clause, ContinuationAst, PutCount};
 use crate::parser::oracle_ir::context::{
     SpellAnaphorBinding, TriggerConditionScope, TriggerZoneChangeProvenance,
 };
@@ -9197,7 +9197,7 @@ pub(crate) fn try_parse_dig_instead_alternative(
         return None;
     };
 
-    let (cond_text, body_rest, has_instead_marker) =
+    let (cond_text, body_rest, has_instead_marker, body_may) =
         if let Some((condition_fragment, raw_body)) = split_leading_conditional(text) {
             let condition_lower = condition_fragment.to_lowercase();
             let cond_text = nom_on_lower(&condition_fragment, &condition_lower, |i| {
@@ -9215,15 +9215,21 @@ pub(crate) fn try_parse_dig_instead_alternative(
             // instead"), so accept a trailing marker as the same alternative grammar.
             let trimmed_body = raw_body.trim_end_matches('.').trim();
             let body_lower = trimmed_body.to_lowercase();
-            let (prefix_had_instead, body_rest) = nom_on_lower(trimmed_body, &body_lower, |i| {
-                alt((
-                    value(true, tag::<_, _, OracleError<'_>>("you may instead ")),
-                    value(true, tag("instead ")),
-                    value(false, tag("you may ")),
-                ))
-                .parse(i)
-            })
-            .unwrap_or((false, trimmed_body));
+            // "you may instead" offers the alternative itself, so its count
+            // stays as printed; a bare "you may" leaves the count to the player.
+            let ((prefix_had_instead, prefix_may), body_rest) =
+                nom_on_lower(trimmed_body, &body_lower, |i| {
+                    alt((
+                        value(
+                            (true, false),
+                            tag::<_, _, OracleError<'_>>("you may instead "),
+                        ),
+                        value((true, false), tag("instead ")),
+                        value((false, true), tag("you may ")),
+                    ))
+                    .parse(i)
+                })
+                .unwrap_or(((false, false), trimmed_body));
 
             let body_rest_lower = body_rest.to_lowercase();
             let body_rest_pair = TextPair::new(body_rest, &body_rest_lower);
@@ -9241,18 +9247,16 @@ pub(crate) fn try_parse_dig_instead_alternative(
                 cond_text,
                 body_rest.to_string(),
                 prefix_had_instead || suffix_had_instead,
+                prefix_may,
             )
         } else if let Some((cond_text, effect_text)) = split_inverted_instead_clause(text) {
             let trimmed_body = effect_text.trim_end_matches('.').trim();
             let body_lower = trimmed_body.to_lowercase();
-            let body_rest = nom_on_lower(trimmed_body, &body_lower, |i| {
-                value((), tag::<_, _, OracleError<'_>>("you may ")).parse(i)
+            let (body_may, body_rest) = nom_on_lower(trimmed_body, &body_lower, |i| {
+                value(true, tag::<_, _, OracleError<'_>>("you may ")).parse(i)
             })
-            .map(|((), rest)| rest)
-            .unwrap_or(trimmed_body)
-            .trim()
-            .to_string();
-            (cond_text, body_rest, true)
+            .unwrap_or((false, trimmed_body));
+            (cond_text, body_rest.trim().to_string(), true, body_may)
         } else {
             return None;
         };
@@ -9261,7 +9265,12 @@ pub(crate) fn try_parse_dig_instead_alternative(
     }
 
     let body_rest_lower = body_rest.to_lowercase();
-    let alt_continuation = parse_dig_from_among(&body_rest_lower, &body_rest, ctx)?;
+    // CR 614.1a + CR 608.2c: a count override replaces the preceding Dig's
+    // selection, so its pool is that Dig's looked-at cards even when the
+    // override names no "from among them" source ("you may put two creature
+    // cards onto the battlefield instead of one" — See the Unwritten).
+    let alt_continuation = parse_dig_from_among(&body_rest_lower, &body_rest, ctx)
+        .or_else(|| super::sequence::parse_dig_override_keep(&body_rest_lower, ctx))?;
     // CR 601.2f + CR 608.2c: a teamwork-gated "put ... from among them ...
     // instead" alternative reuses the preceding Dig's source; the base
     // selection runs from else_ability when Teamwork wasn't paid. Appended
@@ -9299,6 +9308,13 @@ pub(crate) fn try_parse_dig_instead_alternative(
     // CR 701.20e: Map the typed `PutCount` onto the Dig's keep_count/up_to.
     // `u32::MAX` is an unbounded parser sentinel; the Dig resolver clamps it
     // to the number of seen cards.
+    // CR 608.2d: "you may put two ... instead" leaves the number put to the
+    // player, exactly as the base selection's "you may put a ..." does, so an
+    // exact count under "you may" is an upper bound rather than a requirement.
+    let alt_quantity = match alt_quantity {
+        PutCount::Exactly(count) if body_may => PutCount::Up(count),
+        quantity => quantity,
+    };
     let (alt_keep_count, alt_keep_count_expr, alt_up_to) = alt_quantity.to_dig_keep();
     let condition = condition?;
 

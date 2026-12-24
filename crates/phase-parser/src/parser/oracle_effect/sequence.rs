@@ -10654,6 +10654,56 @@ pub(super) fn parse_dig_from_among(
     None
 }
 
+/// CR 614.1a + CR 701.20e + CR 608.2c: the keep clause of an "instead"
+/// alternative that replaces a preceding Dig's selection without restating its
+/// pool — "you may put two creature cards onto the battlefield instead of one"
+/// (See the Unwritten). The replacement substitutes a different selection from
+/// the same looked-at cards, so the pool is implicit: the clause is
+/// "<put|return> <count> <filter> <destination>". Only the Dig instead
+/// alternative calls this, after it has established the preceding Dig, and the
+/// caller has already stripped the "you may" / "instead" markers.
+pub(super) fn parse_dig_override_keep(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ContinuationAst> {
+    let (after_verb, _) = alt((tag::<_, _, OracleError<'_>>("put "), tag("return ")))
+        .parse(lower)
+        .ok()?;
+    let (filter_text, quantity) = alt((
+        map(
+            preceded(tag("up to "), nom_primitives::parse_number),
+            PutCount::up,
+        ),
+        value(PutCount::up(1), nom_primitives::parse_article),
+        map(nom_primitives::parse_number, PutCount::exactly),
+    ))
+    .parse(after_verb)
+    .ok()?;
+    let (filter, rest) = parse_target_with_ctx(filter_text.trim_start(), ctx);
+    if matches!(filter, TargetFilter::Any | TargetFilter::None) {
+        return None;
+    }
+    let (destination, enter_tapped, enters_attacking) = parse_dig_destination_tail(rest)?;
+    destination?;
+    Some(ContinuationAst::DigFromAmong {
+        quantity,
+        filter,
+        destination,
+        rest_destination: None,
+        rest_split_top_count: None,
+        rest_order: DigRestOrder::Preserve,
+        rest_library_position: None,
+        enters_under: None,
+        face_down_profile: None,
+        enter_tapped,
+        enters_attacking,
+        reveal_verb: false,
+        caused_by: None,
+        enter_with_counters: Vec::new(),
+        constraint: None,
+    })
+}
+
 fn parse_dig_kept_destination(lower: &str) -> (Option<Zone>, bool, bool) {
     if let Some(parsed) = parse_dig_from_among_destination(lower) {
         return parsed;

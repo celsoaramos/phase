@@ -2231,10 +2231,10 @@ fn talent_of_the_telepath_spell_mastery_raises_the_cast_window() {
 /// CR 614.6 + CR 614.15: an unbindable partial replacement keeps the original
 /// root's resolution-time selection stamp instead of inferring it from the floor.
 #[test]
-fn see_the_unwritten_unbindable_override_retains_target_choice_timing() {
+fn unbindable_dig_override_retains_target_choice_timing() {
     let (_, lowered) = parse_two_layer(
-        "Reveal the top eight cards of your library. You may put a creature card from among them onto the battlefield. Put the rest into your graveyard.\nFerocious — If you control a creature with power 4 or greater, you may put two creature cards onto the battlefield instead of one.",
-        "See the Unwritten",
+        "Reveal the top eight cards of your library. You may put a creature card from among them onto the battlefield. Put the rest into your graveyard.\nFerocious — If you control a creature with power 4 or greater, you may exile two creature cards instead of one.",
+        "Unbindable Override Fixture",
         &["Sorcery"],
         &[],
     );

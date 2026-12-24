@@ -20193,3 +20193,68 @@ fn smoke_spirits_aid_blesses_only_the_chosen_creatures() {
     assert_eq!(hosts.len(), 1);
     assert_eq!((p0, p1, treasures), (20, 19, 1));
 }
+
+const SEE_THE_UNWRITTEN: &str = "Reveal the top eight cards of your library. You may put a creature card from among them onto the battlefield. Put the rest into your graveyard.\nFerocious — If you control a creature with power 4 or greater, you may put two creature cards onto the battlefield instead of one.";
+
+/// Conjura See the Unwritten com uma criatura de força `power` em campo e
+/// duas criaturas entre as oito cartas reveladas, aceitando o máximo que a
+/// escolha permite. Devolve (quantas a escolha permite, quantas das reveladas
+/// entraram, cartas no cemitério de P0).
+fn see_the_unwritten(power: i32) -> (usize, usize, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "See the Unwritten", false, SEE_THE_UNWRITTEN)
+        .with_mana_cost(free())
+        .id();
+    scenario.add_creature(P0, "Guardião", power, 4);
+    scenario.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"]);
+    scenario.with_library_top(P1, &["B1", "B2"]);
+    let revealed = [
+        scenario.add_creature_to_library_top(P0, "Lobo", 2, 2).id(),
+        scenario.add_creature_to_library_top(P0, "Urso", 2, 2).id(),
+    ];
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, spell), "casts See the Unwritten");
+    let mut allowed = 0;
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DigChoice {
+                keep_count,
+                selectable_cards,
+                ..
+            } => {
+                allowed = *keep_count;
+                GameAction::SelectCards {
+                    cards: selectable_cards.iter().copied().take(*keep_count).collect(),
+                }
+            }
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("a legal action"),
+        };
+        runner.act(action).expect("action accepted");
+    }
+    let entered = revealed
+        .iter()
+        .filter(|id| runner.state().battlefield.contains(id))
+        .count();
+    (allowed, entered, runner.state().players[0].graveyard.len())
+}
+
+/// CR 614.1a + CR 701.20e: com ferocious, a alternativa "instead of one"
+/// escolhe duas criaturas entre as mesmas oito cartas reveladas.
+#[test]
+fn see_the_unwritten_ferocious_puts_two_creatures() {
+    // 8 reveladas, 2 entram; as outras 6 e a própria mágica vão ao cemitério.
+    assert_eq!(see_the_unwritten(4), (2, 2, 7));
+}
+
+/// Controle: sem criatura de força 4, só uma criatura entra.
+#[test]
+fn see_the_unwritten_without_ferocious_puts_one_creature() {
+    assert_eq!(see_the_unwritten(3), (1, 1, 8));
+}
