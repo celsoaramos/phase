@@ -355,3 +355,119 @@ fn guided_passage_refuses_a_set_that_misses_a_description() {
     }
     assert_eq!(zone_of(&board.runner, board.bear), Zone::Library);
 }
+
+/// The third seat of a three-player game.
+const P2: engine::types::player::PlayerId = engine::types::player::PlayerId(2);
+
+/// Curse of Surveillance {4}{U} Enchantment — Aura Curse, verbatim Scryfall
+/// Oracle text.
+const CURSE_OF_SURVEILLANCE: &str = "Enchant player\nAt the beginning of enchanted player's \
+upkeep, any number of target players other than that player each draw cards equal to the \
+number of Curses attached to that player.";
+
+/// Three players; P0 controls Curse of Surveillance and a second, bare Curse,
+/// both enchanting P1, whose upkeep comes next. One more bare Curse on P2
+/// shows the count reads only the enchanted player's Curses.
+fn surveillance() -> GameRunner {
+    use engine::game::effects::attach::attach_to_player;
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::Untap);
+    for player in [P0, P1, P2] {
+        sc.with_library_top(player, &["Library Card"; 10]);
+    }
+    let curse = sc
+        .add_creature_from_oracle(P0, "Curse of Surveillance", 0, 0, CURSE_OF_SURVEILLANCE)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura", "Curse"])
+        .id();
+    let bare = sc
+        .add_creature(P0, "Bare Curse", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura", "Curse"])
+        .id();
+    let elsewhere = sc
+        .add_creature(P0, "Other Curse", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura", "Curse"])
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    attach_to_player(runner.state_mut(), curse, P1);
+    attach_to_player(runner.state_mut(), bare, P1);
+    attach_to_player(runner.state_mut(), elsewhere, P2);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    engine::game::trigger_index::reindex_object_triggers(runner.state_mut(), curse);
+    runner
+}
+
+fn hand_size(runner: &GameRunner, player: engine::types::player::PlayerId) -> usize {
+    runner.state().players[player.0 as usize].hand.len()
+}
+
+/// Drives into P1's upkeep and returns the legal targets of the curse trigger.
+fn surveillance_targets(runner: &mut GameRunner) -> Vec<engine::types::ability::TargetRef> {
+    runner.advance_to_upkeep();
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                return target_slots[0].legal_targets.clone();
+            }
+            WaitingFor::Priority { .. } => act(runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("no target selection: {:?}", runner.state().waiting_for);
+}
+
+/// CR 115.1d + CR 303.4b: at the enchanted player's upkeep, the players other
+/// than that player may be targeted, and each target draws one card per Curse
+/// attached to the enchanted player (two here).
+#[test]
+fn curse_of_surveillance_targets_draw_per_curse_on_the_enchanted_player() {
+    use engine::types::ability::TargetRef;
+    let mut runner = surveillance();
+    let legal = surveillance_targets(&mut runner);
+    assert!(legal.contains(&TargetRef::Player(P0)));
+    assert!(legal.contains(&TargetRef::Player(P2)));
+    assert!(
+        !legal.contains(&TargetRef::Player(P1)),
+        "the enchanted player is not a legal target: {legal:?}"
+    );
+    let before = [P0, P1, P2].map(|p| hand_size(&runner, p));
+    act(
+        &mut runner,
+        GameAction::SelectTargets {
+            targets: vec![TargetRef::Player(P0), TargetRef::Player(P2)],
+        },
+    );
+    runner.advance_until_stack_empty();
+    assert_eq!(hand_size(&runner, P0), before[0] + 2);
+    assert_eq!(hand_size(&runner, P2), before[2] + 2);
+    assert_eq!(
+        hand_size(&runner, P1),
+        before[1],
+        "the enchanted player draws nothing"
+    );
+}
+
+/// Control: the enchanted player can't be chosen as a target, and choosing no
+/// target at all draws nothing.
+#[test]
+fn curse_of_surveillance_refuses_the_enchanted_player() {
+    use engine::types::ability::TargetRef;
+    let mut runner = surveillance();
+    surveillance_targets(&mut runner);
+    let refused = runner.act(GameAction::SelectTargets {
+        targets: vec![TargetRef::Player(P1)],
+    });
+    assert!(
+        refused.is_err(),
+        "targeting the enchanted player must be refused"
+    );
+    let before = [P0, P1, P2].map(|p| hand_size(&runner, p));
+    act(&mut runner, GameAction::SelectTargets { targets: vec![] });
+    runner.advance_until_stack_empty();
+    assert_eq!([P0, P1, P2].map(|p| hand_size(&runner, p)), before);
+}

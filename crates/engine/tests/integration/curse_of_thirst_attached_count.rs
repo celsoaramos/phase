@@ -22,14 +22,11 @@
 //! by a building-block-level unit test on `FilterProp::AttachedTo { to: AttachmentReferent::Player }`
 //! directly in `crates/engine/src/game/filter.rs`.
 //!
-//! `curse_of_surveillance_target_exclusion_fails_closed` below pins a sibling
-//! parser-honesty regression on the same "Curses attached to a player" family:
+//! `curse_of_surveillance_target_excludes_the_enchanted_player` below pins a
+//! sibling regression on the same "Curses attached to a player" family:
 //! Curse of Surveillance's "any number of target players other than that
-//! player" (CR 115.1d) has no player-scoped counterpart to
-//! `FilterProp::Another` yet (issue #8581), and the parser must fail closed to
-//! `Effect::Unimplemented` rather than silently reporting a bare
-//! `target=player` filter — dropping the "other than that player" exclusion
-//! — as fully supported.
+//! player" (CR 115.1d) must keep the exclusion as a player predicate rather
+//! than silently reporting a bare `target=player` filter.
 
 use engine::game::effects::attach::attach_to_player;
 use engine::game::layers::evaluate_layers;
@@ -215,18 +212,14 @@ fn curse_of_thirst_excludes_curses_attached_to_a_different_player() {
 const CURSE_OF_SURVEILLANCE: &str = "Enchant player
 At the beginning of enchanted player's upkeep, any number of target players other than that player each draw cards equal to the number of Curses attached to that player.";
 
-/// CR 115.1d (issue #8581): the "other than that player" exclusion has no
-/// player-scoped counterpart to `FilterProp::Another` yet. Before the
-/// fail-closed guard in `parser::oracle_effect::subject`, the coordinated
-/// player/opponent target arm in `parser::oracle_target` matched the bare
-/// "player" tag against the plural "players", left "other than that player"
-/// as an unconsumed remainder, and the "any number of target X" subject
-/// application silently discarded that remainder — producing a bare
-/// `target=player` filter and reporting the card as fully supported despite
-/// dropping the exclusion entirely. The card must now fail closed to
-/// `Effect::Unimplemented` instead.
+/// CR 115.1d (issue #8581): the "other than that player" exclusion must not be
+/// dropped. The plural "target players" arm leaves "other than that player" as a
+/// remainder; it is now read as a player predicate excluding the triggering
+/// player (the player whose upkeep it is), never as a bare `target=player`
+/// filter that would let the enchanted player be targeted.
 #[test]
-fn curse_of_surveillance_target_exclusion_fails_closed() {
+fn curse_of_surveillance_target_excludes_the_enchanted_player() {
+    use engine::types::ability::{PlayerFilter, TargetFilter};
     let parsed = parse_oracle_text(
         CURSE_OF_SURVEILLANCE,
         "Curse of Surveillance",
@@ -245,9 +238,22 @@ fn curse_of_surveillance_target_exclusion_fails_closed() {
         .as_ref()
         .expect("the upkeep trigger must have an execute ability");
 
+    let Effect::Draw { target, .. } = &*execute.effect else {
+        panic!("expected the draw, got {:?}", execute.effect);
+    };
+    let TargetFilter::PlayerMatching { player } = target else {
+        panic!("the exclusion must survive as a player predicate, got {target:?}");
+    };
     assert!(
-        matches!(&*execute.effect, Effect::Unimplemented { .. }),
-        "the 'other than that player' exclusion must fail closed to          Effect::Unimplemented, not silently succeed as a bare target=player          filter; got {:?}",
-        execute.effect
+        matches!(
+            &**player,
+            PlayerFilter::AllExcept { exclude, .. }
+                if matches!(**exclude, PlayerFilter::TriggeringPlayer)
+        ),
+        "got {player:?}"
+    );
+    assert!(
+        execute.multi_target.is_some(),
+        "any number of target players"
     );
 }

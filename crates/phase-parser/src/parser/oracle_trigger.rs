@@ -2309,6 +2309,11 @@ pub(crate) fn relative_player_scope_for_condition(cond_lower: &str) -> Option<Co
         Some(ControllerRef::SourceChosenPlayer)
     } else if condition_introduces_scoped_phase_player(cond_lower) {
         Some(ControllerRef::ScopedPlayer)
+    } else if condition_introduces_enchanted_player_phase(cond_lower) {
+        // CR 303.4b + CR 503.1a: "At the beginning of enchanted player's
+        // upkeep" fires on that player's own turn, so "that player" is the
+        // player whose step it is — the triggering player.
+        Some(ControllerRef::TriggeringPlayer)
     } else if condition_matches_taps_for_mana_event(cond_lower) {
         // CR 603.2 + CR 605.1a: "that player" in tap-all-lands effects (War's
         // Toll) refers to the player who tapped for mana.
@@ -7518,6 +7523,17 @@ fn condition_introduces_scoped_phase_player(cond_lower: &str) -> bool {
     };
 
     scan_for_phase(phase_text).is_some()
+}
+
+/// CR 303.4b + CR 503.1a: "At the beginning of enchanted player's <step>" —
+/// the curse cycle's phase trigger, whose step belongs to the enchanted player.
+fn condition_introduces_enchanted_player_phase(cond_lower: &str) -> bool {
+    preceded(
+        tag::<_, _, OracleError<'_>>("at the beginning of "),
+        alt((tag("enchanted player's "), tag("enchanted players "))),
+    )
+    .parse(cond_lower)
+    .is_ok_and(|(phase_text, _)| scan_for_phase(phase_text).is_some())
 }
 
 /// CR 613.1 + CR 503.1a: "At the beginning of the chosen player's upkeep"

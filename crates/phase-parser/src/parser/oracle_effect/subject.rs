@@ -4255,34 +4255,33 @@ fn parse_subject_application_for(
         if multi_target.is_some() {
             let (filter, rest) = parse_target_with_ctx(target_text, ctx);
             // CR 115.1d (issue #8581): "any number of target players other
-            // than that player" (Curse of Surveillance) is not silently
-            // dropped here. The plural-noun coordinated-player arm inside
+            // than that player" (Curse of Surveillance) must not drop the
+            // exclusion. The plural-noun coordinated-player arm inside
             // `parse_target_with_ctx` matches the singular "player" tag
             // against "players", so `rest` routinely carries a benign
             // leftover "s" even on the fully-supported "any number of target
             // players"/"target creatures" shapes (see
-            // `parse_subject_any_number_of_target_players`) -- a bare
-            // non-empty-rest guard would fail those too. The actual signal
-            // for an unexpressed exclusion is that leftover, once the "s"
-            // pluralization artifact is stripped, starting with "other than
-            // " -- the one shape this arm cannot express (no player-scoped
-            // counterpart to `FilterProp::Another` exists yet). Failing
-            // closed here (returning None) sends the caller back to
-            // Effect::unimplemented instead of reporting a bare
-            // target=player as fully supported. The general "exclude the
-            // enchanted/reference player from a player-targeted count" shape
-            // is tracked separately (issue #8581); this guard only refuses to
-            // fabricate a wrong AST for it.
-            if (
+            // `parse_subject_any_number_of_target_players`). A leftover that,
+            // once the "s" is stripped, starts with "other than " is the
+            // exclusion: `excluded_target_players` reads it as a player
+            // predicate or declines (returning None sends the caller back to
+            // Effect::unimplemented), never a bare target=player.
+            let filter = if let Ok((excluded, _)) = (
                 opt(nom::character::complete::char::<_, OracleError<'_>>('s')),
                 multispace0,
                 tag("other than "),
             )
                 .parse(rest)
-                .is_ok()
             {
-                return None;
-            }
+                // CR 115.1d + CR 608.2c: "any number of target players other
+                // than that player" (Curse of Surveillance) — the player
+                // targets exclude the player the trigger names. Only that
+                // anaphor, bound to the triggering player, is expressible as a
+                // player predicate; any other exclusion declines.
+                excluded_target_players(filter, excluded, ctx)?
+            } else {
+                filter
+            };
             let mut application = subject_filter_application(filter, true)?;
             application.multi_target = multi_target;
             return Some(application);
@@ -6303,6 +6302,39 @@ fn apply_object_exclusions(
     } else {
         filter
     }
+}
+
+/// CR 115.1d + CR 608.2c: "target players other than that player" — any player
+/// except the one the trigger names. `filter` must be the plain player target;
+/// "that player" must resolve, through the shared anaphor authority, to the
+/// triggering player (the player whose upkeep it is, for a "beginning of
+/// enchanted player's upkeep" curse). Declines every other shape.
+fn excluded_target_players(
+    filter: TargetFilter,
+    excluded: &str,
+    ctx: &ParseContext,
+) -> Option<TargetFilter> {
+    if !matches!(filter, TargetFilter::Player) {
+        return None;
+    }
+    // The subject may still carry the distributive "each" of "… each draw".
+    (
+        tag::<_, _, OracleError<'_>>("that player"),
+        opt(tag(" each")),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(excluded.trim_end())
+        .ok()?;
+    let excluded_player = super::imperative::that_player_library_filter(ctx);
+    matches!(excluded_player, TargetFilter::TriggeringPlayer).then(|| {
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::TriggeringPlayer),
+                relation: PlayerRelation::All,
+            }),
+        }
+    })
 }
 
 fn subject_filter_application(filter: TargetFilter, targeted: bool) -> Option<SubjectApplication> {

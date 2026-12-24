@@ -17639,6 +17639,10 @@ fn mass_player_scope_filter(effect: &Effect) -> Option<&TargetFilter> {
 fn is_multi_target_player_filter(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Player | TargetFilter::Opponent => true,
+        // CR 115.1d: a player predicate names only players ("any
+        // number of target players other than that player" — Curse of
+        // Surveillance), so its chosen targets are player recipients too.
+        TargetFilter::PlayerMatching { .. } => true,
         TargetFilter::Typed(typed) => {
             typed.type_filters.is_empty()
                 && typed.properties.is_empty()
