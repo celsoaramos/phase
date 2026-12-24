@@ -3625,6 +3625,36 @@ fn is_punctuation_only(text: &str) -> bool {
         .is_ok()
 }
 
+/// CR 611.3d: peel a trailing ". If you do, it gains <abilities>" rider off a
+/// play/cast permission's remainder (Serra Paragon: "If you do, it gains
+/// \"When this permanent is put into a graveyard from the battlefield, exile
+/// it and you gain 2 life.\""). The body goes through the shared
+/// cast-this-way gains grammar, so the abilities and any stated duration read
+/// as they do on the other cast-permission riders. `None` when no such rider
+/// is printed or its body is not fully read.
+#[inline(never)]
+fn split_if_you_do_gains_rider(
+    trailing: &str,
+) -> Option<(&str, crate::types::ability::PendingEntersModifications)> {
+    let (body, _) = (
+        opt(tag::<_, _, OracleError<'_>>(".")),
+        space0,
+        tag("if you do, "),
+    )
+        .parse(trailing)
+        .ok()?;
+    let (rest, modifications, duration) =
+        crate::parser::oracle_effect::try_parse_cast_this_way_gains_rider_body(body)?;
+    Some((
+        rest,
+        crate::types::ability::PendingEntersModifications {
+            modifications,
+            cast_filter: None,
+            duration: duration.map(Box::new),
+        },
+    ))
+}
+
 /// CR 601.2a + CR 113.6b: True when `lower` opens with this module's
 /// cast-permission lead — from a graveyard, or the card's own exile tail —
 /// regardless of whether the full permission parses. The document dispatcher
@@ -3768,10 +3798,10 @@ fn inject_owner_you_filter_prop(filter: TargetFilter) -> Option<TargetFilter> {
 /// filter (The Eighth Doctor: both "historic permanent"), the union collapses
 /// to that single filter; otherwise it emits `TargetFilter::Or`.
 ///
-/// A trailing rider ("If you do, it gains \"…\"") is intentionally rejected:
-/// the granted leave-battlefield exile rider is a CR 614.1a Moved replacement
-/// on the resolved permanent. Parsing only the permission would make coverage
-/// report support while dropping rules text.
+/// A trailing "If you do, it gains \"…\"" rider (Serra Paragon) is the
+/// grant's CR 611.3d entering rider: the land played or the permanent spell
+/// cast through the permission gains those abilities
+/// (`enters_modifications`). Any other trailing text declines.
 fn try_parse_disjunctive_graveyard_cast_permission(
     text: &str,
     lower: &str,
@@ -3790,9 +3820,6 @@ fn try_parse_disjunctive_graveyard_cast_permission(
     .or_else(|| {
         nom_tag_lower(lower, lower, "once each turn, you may play ").map(|rest| (rest, false))
     })?;
-    if nom_primitives::scan_contains(rest, "if you do, it gains") {
-        return None;
-    }
 
     // CR 305.1 + CR 601.2a: The disjunction connector " or cast " splits the
     // land-play branch from the spell-cast branch. `split_once_on` is the
@@ -3808,9 +3835,11 @@ fn try_parse_disjunctive_graveyard_cast_permission(
     // this turn" — Kagha, Shadow Archdruid) also yields the provenance
     // properties that narrow the pool.
     let (spell_branch, spell_trailing, spell_props) = split_graveyard_only_anchor(spell_branch)?;
-    // A branch remainder carrying rules-bearing text would be
-    // discarded here (this helper keeps no rider machinery, unlike the direct
-    // caller), so refuse rather than drop it.
+    // CR 611.3d: the "If you do, it gains …" rider is the only rider this form
+    // carries; any other rules-bearing remainder would be discarded here, so
+    // refuse rather than drop it.
+    let (spell_trailing, enters_modifications) =
+        split_if_you_do_gains_rider(spell_trailing).unwrap_or((spell_trailing, Default::default()));
     if !is_punctuation_only(spell_trailing) {
         return None;
     }
@@ -3871,8 +3900,8 @@ fn try_parse_disjunctive_graveyard_cast_permission(
         frequency: CastFrequency::OncePerTurn,
         // CR 305.1: `Play` covers both the land-play and spell-cast branches.
         play_mode: CardPlayMode::Play,
-        // Stack-exit redirect is wrong for the granted leave-battlefield
-        // rider (see doc comment); leave it unset.
+        // The granted leave-battlefield ability is a rider on the permanent,
+        // not a stack-exit redirect; leave this unset.
         graveyard_destination_replacement: None,
         extra_cost: None,
         enters_with_counter: None,
@@ -3881,7 +3910,7 @@ fn try_parse_disjunctive_graveyard_cast_permission(
         pool: GraveyardPermissionPool::OwnGraveyard,
         cast_limit: PermissionCastLimit::Unlimited,
         mana_spend_permission: None,
-        enters_modifications: Default::default(),
+        enters_modifications,
     })
     .affected(affected)
     .description(text.to_string());

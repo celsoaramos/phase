@@ -17995,8 +17995,31 @@ fn neighbouring_cast_permissions_keep_their_parse() {
         "Serra Paragon",
         &["Flying"],
     );
-    assert!(serra.statics.is_empty());
-    assert_eq!(unimplemented_names(&serra), ["static_structure"]);
+    // CR 611.3d: the "If you do, it gains …" rider is the grant's entering
+    // rider, carried on the permission rather than dropped.
+    assert!(unimplemented_names(&serra).is_empty());
+    let [serra_static] = serra.statics.as_slice() else {
+        panic!("Serra Paragon has one static: {:?}", serra.statics);
+    };
+    let StaticMode::GraveyardCastPermission {
+        frequency: CastFrequency::OncePerTurn,
+        enters_modifications,
+        ..
+    } = &serra_static.mode
+    else {
+        panic!(
+            "expected a once-per-turn permission, got {:?}",
+            serra_static.mode
+        );
+    };
+    assert!(
+        matches!(
+            enters_modifications.modifications.as_slice(),
+            [ContinuousModification::GrantTrigger { .. }]
+        ),
+        "{enters_modifications:?}"
+    );
+    assert!(enters_modifications.cast_filter.is_none());
 }
 
 #[test]
@@ -18466,12 +18489,27 @@ fn graveyard_cast_permission_muldrotha_legacy_and() {
     ));
 }
 
+/// CR 611.3d + CR 614.1a: The Eighth Doctor's granted leave-battlefield
+/// replacement is the permission's entering rider: the object played or cast
+/// through it gains the exile-instead replacement.
 #[test]
-fn graveyard_cast_permission_disjunctive_rejects_unmodeled_granted_rider() {
+fn graveyard_cast_permission_disjunctive_carries_granted_replacement_rider() {
     let text = "Once during each of your turns, you may play a historic land or cast a historic permanent spell from your graveyard. If you do, it gains \"If ~ would leave the battlefield, exile it instead of putting it anywhere else.\"";
+    let def = parse_static_line(text).expect("the permission with its rider parses");
+    let StaticMode::GraveyardCastPermission {
+        frequency: CastFrequency::OncePerTurn,
+        enters_modifications,
+        ..
+    } = &def.mode
+    else {
+        panic!("expected a once-per-turn permission, got {:?}", def.mode);
+    };
     assert!(
-        parse_static_line(text).is_none(),
-        "unmodeled granted leave-battlefield replacement must remain an honest coverage gap"
+        matches!(
+            enters_modifications.modifications.as_slice(),
+            [ContinuousModification::GrantReplacement { .. }]
+        ),
+        "{enters_modifications:?}"
     );
 }
 

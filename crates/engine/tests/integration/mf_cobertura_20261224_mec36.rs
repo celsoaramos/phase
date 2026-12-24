@@ -24,6 +24,10 @@
 //!   cemitério que foram vigiadas neste turno (CR 701.25a), e cada mágica
 //!   conjurada assim custa vida igual ao valor de mana em vez da mana
 //!   (CR 118.9 + CR 119.4).
+//! - Serra Paragon: uma vez em cada turno seu, joga um terreno ou conjura um
+//!   permanente de valor até 3 do cemitério, e ele ganha "quando for para o
+//!   cemitério vindo do campo, exile-o e você ganha 2 de vida"
+//!   (CR 601.2a + CR 305.1 + CR 611.3d).
 //!
 //! Cada teste joga a carta pelo caminho de produção (`GameScenario` +
 //! `GameRunner`), com casos de controle.
@@ -664,4 +668,156 @@ fn eye_of_duskmantle_mark_expires_with_the_turn() {
     assert!(offered_cast(&runner, watched).is_some());
     runner.state_mut().turn_number += 1;
     assert!(offered_cast(&runner, watched).is_none());
+}
+
+const SERRA_PARAGON: &str = "Flying\nOnce during each of your turns, you may play a land from your graveyard or cast a permanent spell with mana value 3 or less from your graveyard. If you do, it gains \"When this permanent is put into a graveyard from the battlefield, exile it and you gain 2 life.\"";
+
+/// Serra Paragon em campo; no cemitério de P0 um Plains, Grizzly Bears ({1}{G}),
+/// um Hill Giant de valor 4 ({3}{R}) e um Shock instantâneo ({R}); na mão
+/// "Destroy target permanent." por {0}; {G} e um incolor na reserva.
+/// Devolve (runner, plains, bears, giant, shock, destroy).
+fn paragon_setup() -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        for name in LIBRARY {
+            scenario.add_card_to_library_top(player, name);
+        }
+    }
+    scenario
+        .add_creature(P0, "Serra Paragon", 3, 4)
+        .with_subtypes(vec!["Angel"])
+        .from_oracle_text_with_keywords(&["Flying"], SERRA_PARAGON);
+    let plains = scenario.add_land_to_graveyard(P0, "Plains").id();
+    let bears = scenario
+        .add_creature_to_graveyard(P0, "Grizzly Bears", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let giant = scenario
+        .add_creature_to_graveyard(P0, "Hill Giant", 3, 3)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 3,
+        })
+        .id();
+    let shock = {
+        let mut builder = scenario.add_spell_to_graveyard(P0, "Shock", true);
+        builder.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        });
+        builder.from_oracle_text("Shock deals 2 damage to any target.");
+        builder.id()
+    };
+    let destroy = {
+        let mut builder = scenario.add_spell_to_hand_from_oracle(
+            P0,
+            "Unmake Probe",
+            true,
+            "Destroy target permanent.",
+        );
+        builder.with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        });
+        builder.id()
+    };
+    let mut runner = scenario.build();
+    add_mana(&mut runner, ManaType::Green, 1);
+    add_mana(&mut runner, ManaType::Colorless, 1);
+    (runner, plains, bears, giant, shock, destroy)
+}
+
+/// Destrói `target` com a mágica de {0} da mão e resolve tudo.
+fn destroy_with(runner: &mut GameRunner, destroy: ObjectId, target: ObjectId) {
+    runner.cast(destroy).target_objects(&[target]).commit();
+    runner.advance_until_stack_empty();
+}
+
+#[test]
+fn serra_paragon_parses_without_gaps() {
+    let found = gaps_of_with_keywords(
+        "Serra Paragon",
+        &["Flying"],
+        &["Creature"],
+        &["Angel"],
+        SERRA_PARAGON,
+    );
+    assert!(found.is_empty(), "lacunas: {found:?}");
+}
+
+/// CR 601.2a + CR 611.3d + CR 603.6c: Grizzly Bears é conjurado do cemitério
+/// por {1}{G}; ao morrer, a habilidade que ganhou o exila e P0 ganha 2 de vida.
+/// O uso do turno acaba: o Plains já não pode ser jogado.
+#[test]
+fn serra_paragon_casts_a_permanent_that_is_exiled_when_it_dies() {
+    let (mut runner, plains, bears, _giant, _shock, destroy) = paragon_setup();
+    assert!(offered_cast(&runner, bears).is_some());
+    cast_from_graveyard(&mut runner, bears).expect("the graveyard cast is accepted");
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+    runner.resolve_top();
+    assert_eq!(runner.state().objects[&bears].zone, Zone::Battlefield);
+
+    let card_id = runner.state().objects[&plains].card_id;
+    assert!(
+        runner
+            .act(GameAction::PlayLand {
+                object_id: plains,
+                card_id,
+            })
+            .is_err(),
+        "once during each turn: the slot is spent"
+    );
+
+    let life_before = runner.state().players[0].life;
+    destroy_with(&mut runner, destroy, bears);
+    assert_eq!(runner.state().objects[&bears].zone, Zone::Exile);
+    assert_eq!(runner.state().players[0].life, life_before + 2);
+}
+
+/// CR 305.1 + CR 611.3d: o Plains é jogado do cemitério e também ganha a
+/// habilidade: destruído, vai para o exílio e P0 ganha 2 de vida.
+#[test]
+fn serra_paragon_plays_a_land_that_gains_the_ability() {
+    let (mut runner, plains, bears, _giant, _shock, destroy) = paragon_setup();
+    let card_id = runner.state().objects[&plains].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: plains,
+            card_id,
+        })
+        .expect("the land is played from the graveyard");
+    assert_eq!(runner.state().objects[&plains].zone, Zone::Battlefield);
+    assert!(
+        offered_cast(&runner, bears).is_none(),
+        "once during each turn: the slot is spent"
+    );
+    let life_before = runner.state().players[0].life;
+    destroy_with(&mut runner, destroy, plains);
+    assert_eq!(runner.state().objects[&plains].zone, Zone::Exile);
+    assert_eq!(runner.state().players[0].life, life_before + 2);
+}
+
+/// Controle: valor de mana 4 e mágica que não é permanente não são
+/// oferecidos; um permanente que não veio do Serra Paragon vai para o
+/// cemitério normalmente.
+#[test]
+fn serra_paragon_controls() {
+    let (mut runner, _plains, _bears, giant, shock, destroy) = paragon_setup();
+    assert!(offered_cast(&runner, giant).is_none());
+    assert!(offered_cast(&runner, shock).is_none());
+    let paragon = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].name == "Serra Paragon")
+        .expect("Serra Paragon is on the battlefield");
+    let life_before = runner.state().players[0].life;
+    destroy_with(&mut runner, destroy, paragon);
+    assert_eq!(runner.state().objects[&paragon].zone, Zone::Graveyard);
+    assert_eq!(runner.state().players[0].life, life_before);
 }
