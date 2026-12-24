@@ -44,8 +44,8 @@
    "carta": "Frantic Scapegoat",
    "estado": "bloqueada",
    "grupo": 1,
-   "motivo": "\"suspect one of the other creatures\" vira alvo Any: não há seletor de um objeto do lote de criaturas que entraram, e a condição \"se esta criatura está suspeita\" não é checada no disparo",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "\"Suspect one of the other creatures\" é uma escolha, sem alvo, feita na resolução, entre as outras criaturas que entraram junto (membros do lote do gatilho). O efeito de suspeitar só sabe agir sobre alvos, sobre a ficha recém-criada ou sobre a própria fonte; falta compor uma escolha de objeto entre os membros do lote com o suspeitar sobre o objeto escolhido. Sem isso, a criatura que entra viraria suspeita sem escolha (ou nenhuma), o que joga errado.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Jaya's Phoenix",
@@ -84,10 +84,10 @@
   },
   {
    "carta": "Signal the Clans",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 3,
-   "motivo": "depois da busca o parser põe as três cartas encontradas na mão (ChangeZone do grimório para a mão sobre o conjunto achado, a mesma leitura do Intuition), a escolha ao acaso sai da zona errada (exílio) e a condição \"If you reveal three cards with different names\" cai; o certo é deixar as achadas reveladas, escolher uma ao acaso entre elas só se forem três com nomes diferentes (a contagem por nomes distintos já existe), pô-la na mão e embaralhar o resto.",
-   "branch": "card/mf-cobertura-20261223-jog13"
+   "motivo": "a busca não manda mais as três criaturas achadas para a mão; elas ficam reveladas no grimório. A condição \"If you reveal three cards with different names\" passa a ser lida (conta os nomes diferentes entre as achadas) e, quando vale, uma delas vai ao acaso para a mão; quando falha, nada vai para a mão e o grimório é embaralhado com todas. Testes de motor: com três nomes diferentes uma vai para a mão e duas ficam no grimório; com um nome repetido as três ficam.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "C.A.M.P.",
@@ -294,8 +294,8 @@
    "carta": "Green Sun's Twilight",
    "estado": "bloqueada",
    "grupo": 8,
-   "motivo": "o trecho \"Choose a creature card and/or a land card from among them\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "três peças faltam. O número de cartas reveladas é X mais um (hoje lê só X); \"Choose a creature card and/or a land card\" são duas escolhas filtradas de até uma carta cada; e, com X 5 ou mais, as cartas escolhidas vão para o campo de batalha ou para a mão por escolha do jogador.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Selvala's Stampede",
@@ -966,8 +966,8 @@
    "carta": "Verity Circle",
    "estado": "bloqueada",
    "grupo": 111,
-   "motivo": "a condição \"if it isn't being declared as an attacker\" precisa saber se o virar veio da declaração de ataque (CR 508.1f), e o evento de virar não registra essa causa. Além disso, o casador de \"a creature an opponent controls becomes tapped\" hoje exige que você tenha causado o virar (forma de \"whenever you tap\"), o que recusa os viros por qualquer outro motivo.",
-   "branch": "card/mf-cobertura-20261220-cel14"
+   "motivo": "\"If it isn't being declared as an attacker\" precisa saber se o virar veio da declaração de ataque (CR 508.1f), e o evento de virar não registra a causa (são 73 pontos que constroem esse evento). Além disso, o casador de \"a creature an opponent controls becomes tapped\" trata qualquer filtro de criatura do oponente como \"you tap\" e recusa viros que você não causou. São duas peças de motor; sem elas o gatilho não dispara quando deveria.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Ashnod the Uncaring",
@@ -1222,10 +1222,10 @@
   },
   {
    "carta": "Weftwalking",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 154,
-   "motivo": "o trecho \"The first spell each player casts during each of their turns may be cast without paying…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"The first spell each player casts during each of their turns may be cast without paying its mana cost\" vira permissão de conjurar de graça lida para quem conjura: só no próprio turno e só enquanto o jogador não conjurou nenhuma mágica no turno.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Storyweave",
@@ -1273,22 +1273,22 @@
    "carta": "Saruman of Many Colors",
    "estado": "bloqueada",
    "grupo": 161,
-   "motivo": "o trecho \"When one or more cards are milled this way, exile target enchantment, instant, or…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o reflexo \"When one or more cards are milled this way\" vem depois de um produtor por jogador (\"each opponent mills two cards\") e deve disparar uma vez só; além disso faltam o valor de mana relativo à mágica que disparou (\"equal or lesser mana value than that spell\") e copiar a carta exilada para conjurar a cópia sem pagar.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Naya Soulbeast",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 162,
-   "motivo": "o trecho \"When you cast this spell, each player reveals the top card of their library. ~ enters…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o gatilho \"When you cast this spell\" faz cada jogador revelar o topo e instala no feitiço a entrada com X marcadores +1/+1, onde X é \"the total mana value of all cards revealed this way\" (nova leitura: soma do valor de mana do conjunto revelado, CR 701.20b + CR 608.2c), fixada quando o gatilho resolve (CR 608.2h). Testes de motor: topos de valor 3 e 2 dão 5 marcadores; 4 e 0 dão 4.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Medomai's Prophecy",
    "estado": "bloqueada",
    "grupo": 163,
-   "motivo": "o capítulo III é um gatilho atrasado 'When you cast a spell with the chosen name for the first time this turn'; falta o filtro de mágica com o nome escolhido e a condição de primeira vez no turno.",
-   "branch": "card/mf-cobertura-20261220-cel12"
+   "motivo": "Segue bloqueada: o capítulo III precisa de três peças que faltam: (1) o filtro \"a spell with the chosen name\" (hoje o nome escolhido some do gatilho); (2) a condição \"for the first time this turn\", que é diferente de \"uma vez por turno\" (não dispara se uma mágica com esse nome já foi conjurada antes no turno); (3) a checagem dessa condição no gatilho atrasado \"when you next\", que hoje só lê o evento.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Reyhan, Last of the Abzan",
@@ -1521,8 +1521,8 @@
    "carta": "Helm of Kaldra",
    "estado": "bloqueada",
    "grupo": 195,
-   "motivo": "o trecho \"Sword of Kaldra, and Shield of Kaldra, create Kaldra, a legendary 4/4 colorless Avatar creature token\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a condição \"if you control Equipment named Helm of Kaldra, Sword of Kaldra, and Shield of Kaldra\" corta na primeira vírgula, e \"Attach those Equipment to it\" se refere a um conjunto de objetos nomeado pela condição; o parser recusa esse anafórico plural de propósito, até existir proveniência tipada para conjuntos.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Soldevi Digger",
@@ -2182,10 +2182,10 @@
   },
   {
    "carta": "Smoke Spirits' Aid",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 291,
-   "motivo": "'For each of up to X target creatures, create a red Aura enchantment token ... attached to that creature' — criar uma ficha de Aura anexada a cada alvo, com habilidades concedidas às fichas, não existe.",
-   "branch": "card/mf-cobertura-20261220-cel12"
+   "motivo": "\"For each of up to X target creatures, create … attached to that creature\" agora escolhe os alvos ao conjurar e cria uma Smoke Blessing presa a cada alvo escolhido; a frase \"Those tokens have enchant creature and …\" vira texto da própria ficha. Teste de motor: com X = 2 e dois alvos saem duas fichas, uma em cada criatura, e quando uma delas morre o controlador dela leva 1 de dano e você cria um Tesouro, uma vez; controle: escolhendo só um alvo sai só uma ficha.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Unstable Glyphbridge",
@@ -2274,8 +2274,8 @@
    "carta": "Loot, the Anomaly",
    "estado": "bloqueada",
    "grupo": 304,
-   "motivo": "o trecho \"If ~'s power is negative, he…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"assigns combat damage as though his power were positive\" muda só a quantidade de dano de combate atribuída (o valor absoluto do poder quando ele é negativo; um efeito de atribuir pela resistência tem precedência, pelas regras oficiais da carta). É uma nova base de atribuição de dano, irmã da de atribuir pela resistência; pede parametrizar essa variante antes.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Ashiok, Wicked Manipulator",
@@ -2358,8 +2358,8 @@
    "carta": "Rhoda, Geist Avenger",
    "estado": "bloqueada",
    "grupo": 317,
-   "motivo": "a condição \"if it isn't being declared as an attacker\" precisa saber se o virar veio da declaração de ataque (CR 508.1f), e o evento de virar não registra essa causa. Além disso, o casador de \"a creature an opponent controls becomes tapped\" hoje exige que você tenha causado o virar (forma de \"whenever you tap\"), o que recusa os viros por qualquer outro motivo.",
-   "branch": "card/mf-cobertura-20261220-cel14"
+   "motivo": "\"If it isn't being declared as an attacker\" precisa saber se o virar veio da declaração de ataque (CR 508.1f), e o evento de virar não registra a causa (são 73 pontos que constroem esse evento). Além disso, o casador de \"a creature an opponent controls becomes tapped\" trata qualquer filtro de criatura do oponente como \"you tap\" e recusa viros que você não causou. São duas peças de motor; sem elas o gatilho não dispara quando deveria.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Mighty Servant of Leuk-o",
@@ -2456,8 +2456,8 @@
    "carta": "Silver Surfer, Cosmic Voyager",
    "estado": "bloqueada",
    "grupo": 332,
-   "motivo": "O exílio e a volta no fim do turno já funcionam; falta o \"se um terreno entrar assim, entra virado\". O ChangeZone só tem \"entra virado\" para tudo ou nada, sem filtro por tipo do objeto (só os marcadores têm versão condicionada), então os terrenos voltariam desvirados.",
-   "branch": "card/mf-cobertura-20261220-cel14"
+   "motivo": "O parser já consegue ler \"If a land enters this way, it enters tapped\" como portão por tipo no ChangeZone (patch pronto), mas a volta no fim do turno é promovida a ChangeZoneAll sobre o conjunto rastreado ao criar o gatilho atrasado, e o ChangeZoneAll não tem portão por objeto para \"entra virado\": o portão se perde e TODAS as cartas voltariam viradas. Falta o campo de portão no ChangeZoneAll (mudança em cerca de 170 construções do efeito), peça própria.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "The First Tyrannic War",
@@ -2914,8 +2914,8 @@
    "carta": "Cairn Wanderer",
    "estado": "bloqueada",
    "grupo": 413,
-   "motivo": "o trecho \"the same is true for landwalk, protection\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o motor já lê as habilidades fixas da lista (voar, medo, iniciativa, golpe duplo, toque mortífero, ímpeto, vínculo com a vida, alcance, atropelar, manto, vigilância), mas \"landwalk\" e \"protection\" são famílias: a criatura ganha cada travessia e cada proteção específica que uma carta de criatura no cemitério tenha. Falta uma modificação contínua que copie essas instâncias das cartas no cemitério.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Aradesh, the Founder",
@@ -3070,10 +3070,10 @@
   },
   {
    "carta": "Gluttonous Hellkite",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 436,
-   "motivo": "o número de criaturas sacrificadas pelo gatilho de conjurar precisa chegar à substituição \"entra com marcadores\" quando a criatura entra; o motor não liga o resultado de uma habilidade de gatilho a uma substituição posterior.",
-   "branch": "card/mf-cobertura-20261220-cel12"
+   "motivo": "o gatilho \"When you cast this spell\" faz cada jogador sacrificar X criaturas e depois instala no próprio feitiço a entrada \"enters with two +1/+1 counters on it for each creature sacrificed this way\" (CR 603.1 + CR 614.1c). A contagem fica fixa quando o gatilho resolve (CR 608.2h), então lê as criaturas sacrificadas de todos os jogadores. O motor passou a tratar a contagem dessa entrada como leitora do conjunto \"this way\", e o sacrifício de cada jogador publica o conjunto completo. Testes de motor: com uma criatura de cada lado entra com 4 marcadores; sem criatura do oponente, com 2.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Argentum Masticore",
@@ -3404,8 +3404,8 @@
   {
    "carta": "Dino DNA",
    "estado": "bloqueada",
-   "motivo": "o alvo 'target creature card exiled with this artifact' é tratado como referência de contexto (sem assento de alvo), então a segunda habilidade não escolhe alvo e não cria a ficha",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "motivo": "Segue bloqueada: \"target creature card exiled with this artifact\" não vira alvo porque todo filtro que inclui o vínculo de exílio da fonte é tratado como referência de contexto (resolvido sem declarar alvo). Fazer dele um alvo de verdade pede um tipo de alvo para cards do exílio ligado à fonte (a varredura de alvos legais no exílio restrita à pilha daquela fonte), e isso muda também cerca de dez cartas que hoje escolhem na resolução (The Darkness Crystal, Rasaad, Quintorius, as Viconia).",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Mr. House, President and CEO",
@@ -3524,10 +3524,10 @@
   },
   {
    "carta": "Scriv, the Obligator",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 8,
-   "motivo": "o token \"Contract\" casa com a predefinição do catálogo, que injeta o texto impresso como gatilho próprio, e o \"The token has ...\" concede o mesmo gatilho de novo: o gatilho dispara duas vezes. Também falta a condição \"if it's attacking one of your opponents\"",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "motivo": "o \"The token has enchant creature and \\\"…\\\"\" passa a ser o texto da própria ficha Contract (CR 111.3: as habilidades definidas por quem cria a ficha são os valores copiáveis dela), dobrado na criação; assim a predefinição do catálogo não injeta o gatilho uma segunda vez, e ele dispara uma vez só. A condição \"if it's attacking one of your opponents\" agora é lida: a criatura ataca um jogador que é oponente do controlador do Contract (CR 506.3 + CR 508.1b), e o \"Otherwise\" vira o ramo de senão. Teste de motor com 3 jogadores: atacando o outro oponente, a criatura ganha +2/+0 uma vez e ninguém perde vida; atacando o controlador do Contract, o controlador da criatura perde 2 de vida uma vez e ela não é fortalecida.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Change of Plans",
@@ -4690,9 +4690,10 @@
   },
   {
    "carta": "Twinning Staff",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 19,
-   "motivo": "\"You may choose new targets for the additional copy\": a cópia adicional é criada no mesmo lote das outras e herda a permissão de alvo do efeito original; quando o efeito copia mantendo os alvos (KeepOriginalTargets), a cópia extra não ganha a escolha de novos alvos"
+   "motivo": "a frase \"You may choose new targets for the additional copy\" passa a fazer parte da regra de cópia adicional (antes ficava como cláusula engolida e derrubava a carta). O motor já oferecia novos alvos só para a cópia extra; um teste confirma isso para uma cópia que mantém os alvos do original. A ordem entre a cópia extra e as originais na pilha segue a do motor (a extra vai por último); a regra deixa o jogador escolher essa ordem, o que só muda algo quando as cópias têm alvos diferentes.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Grell Philosopher",
@@ -6603,9 +6604,10 @@
   },
   {
    "carta": "See the Unwritten",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 60,
-   "motivo": "a linha Ferocious é parágrafo à parte; o \"two creature cards … instead of one\" não alcança o Dig do parágrafo anterior (a substituição de quantidade só funciona dentro da mesma cadeia)."
+   "motivo": "a linha Ferocious (\"you may put two creature cards onto the battlefield instead of one\") agora substitui a escolha do Dig do parágrafo anterior, escolhendo entre as mesmas oito cartas reveladas; com o \"you may\", põe até duas.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Bounding Felidar",
@@ -7590,7 +7592,8 @@
   {
    "carta": "Teferi's Reproach",
    "estado": "bloqueada",
-   "motivo": "falta duração 'até o próximo turno DAQUELE jogador' para o jogador alvo; o parser recusa de propósito sem quem a cumpra no motor"
+   "motivo": "Quatro peças faltando ao mesmo tempo: (1) a duração \"until that player's next turn\" não é lida, e efeitos contínuos com fim no próximo turno de OUTRO jogador não são encerrados pelo motor (só os do controlador); (2) em \"they gain protection from everything and their life total can't change\" a proteção se perde e \"their life total\" vira um filtro sem jogador (travaria a vida de todos); (3) \"nonland permanents they control\" passa a apontar para você depois das frases do meio, então suas próprias permanentes sairiam de fase; (4) o card é a amostra do detector de duração engolida no teste do parser, que precisaria de outra carta. Teferi's Protection (a versão 'você') já funciona.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Kefka, Dancing Mad",
@@ -7681,8 +7684,9 @@
   },
   {
    "carta": "Open the Way",
-   "estado": "bloqueada",
-   "motivo": "'X can't be greater than the number of players in the game' é teto de X na conjuração; o motor não tem restrição de X no lançamento (lida como nada, deixaria X acima do número de jogadores)"
+   "estado": "corrigida",
+   "motivo": "\"X can't be greater than the number of players in the game\" agora limita o X anunciado ao conjurar (nova restrição de conjuração com teto de X, lida no momento do anúncio); com dois jogadores, X vai no máximo a 2.",
+   "branch": "card/mf-cobertura-20261224-cel37"
   },
   {
    "carta": "Everlasting Torment",
