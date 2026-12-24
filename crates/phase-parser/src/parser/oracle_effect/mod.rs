@@ -5819,8 +5819,8 @@ fn parse_copy_next_spell_when_cast_body(
     let (rest, event) = preceded(
         tag("copy the next "),
         alt((
-            // CR 606.3: a loyalty ability is an activated ability of a
-            // planeswalker; any one qualifies.
+            // CR 606.2: a loyalty ability is an activated ability with a
+            // loyalty symbol in its cost; any one qualifies.
             value(
                 (TriggerMode::LoyaltyAbilityActivated, None),
                 tag("loyalty ability you activate this turn when you activate it"),
