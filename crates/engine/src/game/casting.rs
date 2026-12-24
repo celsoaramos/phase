@@ -9162,6 +9162,13 @@ fn cast_free_permission_from_source(
         {
             return None;
         }
+        // CR 109.5 + CR 601.2f: a gate read for the CASTER — Weftwalking's
+        // "the first spell each player casts during each of their turns".
+        if let Some(condition) = &s.per_player_condition {
+            if !super::restrictions::evaluate_condition(state, player, source_id, condition) {
+                return None;
+            }
+        }
         if !cast_free_origin_admits_object(state, player, obj, origin) {
             return None;
         }

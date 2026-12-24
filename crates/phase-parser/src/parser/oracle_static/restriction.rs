@@ -5506,6 +5506,59 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
     Some(def)
 }
 
+/// CR 601.2f + CR 118.9a: "The first spell <each player casts during each of
+/// their turns | you cast during each of your turns> may be cast without paying
+/// its mana cost" (Weftwalking). A free-cast permission whose availability is
+/// read for the CASTER: it is that player's turn and they have cast no spell
+/// yet this turn. The spell may be cast for free from the built-in cast zones;
+/// once any spell is cast that turn, the permission no longer applies.
+pub(crate) fn try_parse_first_spell_free_permission(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    use crate::types::ability::ParsedCondition;
+
+    let (_, grantee) = (
+        tag::<_, _, OracleError<'_>>("the first spell "),
+        alt((
+            value(
+                ProhibitionScope::AllPlayers,
+                tag("each player casts during each of their turns"),
+            ),
+            value(
+                ProhibitionScope::Controller,
+                tag("you cast during each of your turns"),
+            ),
+        )),
+        tag(" may be cast without paying its mana cost"),
+        opt(tag(".")),
+        eof,
+    )
+        .map(|(_, grantee, _, _, _)| grantee)
+        .parse(lower.trim())
+        .ok()?;
+
+    // CR 601.2f + CR 109.5: "during each of their turns" and "the first spell"
+    // are both read against the player casting the spell.
+    let first_spell_of_own_turn = ParsedCondition::And {
+        conditions: vec![
+            ParsedCondition::IsYourTurn,
+            ParsedCondition::Not {
+                condition: Box::new(ParsedCondition::YouCastSpellThisTurn { filter: None }),
+            },
+        ],
+    };
+    let mut def = StaticDefinition::new(StaticMode::CastFromHandFree {
+        frequency: CastFrequency::Unlimited,
+        origin: CastFreeOrigin::DefaultCastPermission,
+        grantee,
+    })
+    .affected(TargetFilter::Any)
+    .description(text.to_string());
+    def.per_player_condition = Some(first_spell_of_own_turn);
+    Some(def)
+}
+
 /// CR 601.2b + CR 118.9a: Parse Omniscience-class restricted free-cast static
 /// abilities — "you may cast [filter] [from your hand]? without paying [its|their]
 /// mana cost[s]?" — covering Omniscience and the Tamiyo, Field Researcher emblem
@@ -5622,6 +5675,74 @@ pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<
     }
 
     Some(def.affected(filter))
+}
+
+#[cfg(test)]
+mod first_spell_free_permission_tests {
+    use super::*;
+    use crate::types::ability::ParsedCondition;
+
+    fn parse(text: &str) -> Option<StaticDefinition> {
+        try_parse_first_spell_free_permission(text, &text.to_lowercase())
+    }
+
+    /// CR 601.2f + CR 109.5: the permission's gate is read for the caster —
+    /// their own turn, no spell cast yet this turn.
+    #[test]
+    fn first_spell_of_each_players_turn_is_a_caster_gated_free_cast() {
+        let def = parse(
+            "The first spell each player casts during each of their turns may be cast \
+             without paying its mana cost.",
+        )
+        .expect("Weftwalking's permission parses");
+        assert_eq!(
+            def.mode,
+            StaticMode::CastFromHandFree {
+                frequency: CastFrequency::Unlimited,
+                origin: CastFreeOrigin::DefaultCastPermission,
+                grantee: ProhibitionScope::AllPlayers,
+            }
+        );
+        assert_eq!(def.affected, Some(TargetFilter::Any));
+        assert_eq!(
+            def.per_player_condition,
+            Some(ParsedCondition::And {
+                conditions: vec![
+                    ParsedCondition::IsYourTurn,
+                    ParsedCondition::Not {
+                        condition: Box::new(ParsedCondition::YouCastSpellThisTurn { filter: None }),
+                    },
+                ],
+            })
+        );
+        let own = parse(
+            "The first spell you cast during each of your turns may be cast without paying \
+             its mana cost.",
+        )
+        .expect("controller form parses");
+        assert!(matches!(
+            own.mode,
+            StaticMode::CastFromHandFree {
+                grantee: ProhibitionScope::Controller,
+                ..
+            }
+        ));
+    }
+
+    /// Negative: a different count or a trailing rider is not this permission.
+    #[test]
+    fn first_spell_free_permission_rejects_other_shapes() {
+        assert!(parse(
+            "The second spell each player casts during each of their turns may be cast \
+             without paying its mana cost."
+        )
+        .is_none());
+        assert!(parse(
+            "The first spell each player casts during each of their turns may be cast \
+             without paying its mana cost if it's a creature spell."
+        )
+        .is_none());
+    }
 }
 
 #[cfg(test)]

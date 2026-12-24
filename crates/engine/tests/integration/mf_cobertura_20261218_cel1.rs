@@ -20384,3 +20384,57 @@ fn twinning_staff_adds_a_copy_that_may_choose_new_targets() {
 fn copy_without_twinning_staff_keeps_its_targets_silently() {
     assert_eq!(twinning_staff(false), (1, 0));
 }
+
+const WEFTWALKING: &str = "When this enchantment enters, if you cast it, shuffle your hand and graveyard into your library, then draw seven cards.\nThe first spell each player casts during each of their turns may be cast without paying its mana cost.";
+
+/// No turno de P0, sem mana: P0 tenta duas mágicas de custo {2} e P1 tenta um
+/// instantâneo de custo {2}. Devolve (1ª de P0 conjurada, 2ª de P0 conjurada,
+/// instantâneo de P1 conjurado).
+fn weftwalking(oracle: &str) -> (bool, bool, bool) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Weftwalking", oracle);
+    let first = scenario
+        .add_spell_to_hand_from_oracle(P0, "Primeira", false, "Draw a card.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let second = scenario
+        .add_spell_to_hand_from_oracle(P0, "Segunda", false, "Draw a card.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let response = scenario
+        .add_spell_to_hand_from_oracle(P1, "Resposta", true, "Draw a card.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    scenario.with_library_top(P0, &["A1", "A2", "A3"]);
+    scenario.with_library_top(P1, &["B1", "B2", "B3"]);
+    let mut runner = scenario.build();
+    let first_cast = try_cast(&mut runner, first);
+    // Resolve a primeira antes de tentar a segunda.
+    for _ in 0..4 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass");
+    }
+    let second_cast = try_cast(&mut runner, second);
+    // P1 recebe prioridade no turno de P0 para tentar o instantâneo.
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    let response_cast = try_cast(&mut runner, response);
+    (first_cast, second_cast, response_cast)
+}
+
+/// CR 601.2f + CR 109.5: só a primeira mágica de P0 no próprio turno sai de
+/// graça; a segunda pede mana, e P1 não ganha nada no turno de P0.
+#[test]
+fn weftwalking_frees_only_the_first_spell_of_each_players_own_turn() {
+    assert_eq!(weftwalking(WEFTWALKING), (true, false, false));
+}
+
+/// Controle: sem a linha da permissão, nenhuma mágica sai sem mana.
+#[test]
+fn weftwalking_without_the_free_line_needs_mana() {
+    let etb_only = WEFTWALKING.split_once('\n').expect("two lines").0;
+    assert_eq!(weftwalking(etb_only), (false, false, false));
+}

@@ -1710,6 +1710,9 @@ pub(crate) fn parse_static_line_inner(
     if let Some(result) = try_parse_cast_free_permission(&text, &lower) {
         return Some(result);
     }
+    if let Some(result) = super::restriction::try_parse_first_spell_free_permission(&text, &lower) {
+        return Some(result);
+    }
 
     if let Some(result) = try_parse_unspent_mana_loss_causes_life_loss_static(&text, &lower) {
         return Some(result);
