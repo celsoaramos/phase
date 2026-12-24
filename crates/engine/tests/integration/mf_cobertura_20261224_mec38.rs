@@ -7,16 +7,23 @@
 //! - Cuombajj Witches: "deals 1 damage to any target and 1 damage to any
 //!   target of an opponent's choice" — o segundo alvo é anunciado por um
 //!   oponente (CR 601.2c + CR 115.1).
+//! - Karplusan Minotaur (só os gatilhos): "Whenever you lose a coin flip, …
+//!   deals 1 damage to any target of an opponent's choice" — o alvo do gatilho
+//!   é anunciado por um oponente (CR 603.3d + CR 601.2c). A carta segue
+//!   bloqueada: pagar "Flip a coin" como custo de manutenção cumulativa exige
+//!   retomar um pagamento suspenso pela escolha do Krark's Thumb (CR 614.1a).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, GameRng, GameState, RandomDraw, WaitingFor};
 use engine::types::identifiers::ObjectId;
+use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
+use rand::Rng;
 
 fn life(state: &GameState, player: PlayerId) -> i32 {
     state.players.iter().find(|p| p.id == player).unwrap().life
@@ -197,4 +204,89 @@ fn cuombajj_witches_second_target_is_announced_by_an_opponent() {
         1,
         "the opponent aimed the second damage at the controller's creature"
     );
+}
+
+
+const KARPLUSAN_MINOTAUR: &str = "Cumulative upkeep\u{2014}Flip a coin. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhenever you win a coin flip, this creature deals 1 damage to any target.\nWhenever you lose a coin flip, this creature deals 1 damage to any target of an opponent's choice.";
+
+/// Pin the next coin flips' outcomes by reseeding the game RNG.
+fn pin_coin_flips(runner: &mut GameRunner, outcomes: &[bool]) {
+    let seed = (0..100_000)
+        .find(|&seed| {
+            let mut rng = GameRng::seed_from_u64(seed);
+            outcomes
+                .iter()
+                .all(|&won| rng.draw(RandomDraw::Outcome).random_bool(0.5) == won)
+        })
+        .expect("a seed gives the requested coin flips");
+    let state = runner.state_mut();
+    state.rng_seed = seed;
+    state.rng_word_pos = 0;
+    state.rng = GameRng::seed_from_u64(seed);
+}
+
+/// P0 controls Karplusan Minotaur and a free "Flip a coin." sorcery; P1 has a
+/// creature to aim at. The flip is pinned to `won`.
+fn karplusan_flip(won: bool) -> (GameRunner, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new_n_player(2, 37);
+    sc.at_phase(Phase::PreCombatMain);
+    let minotaur = sc
+        .add_creature_from_oracle(P0, "Karplusan Minotaur", 3, 3, KARPLUSAN_MINOTAUR)
+        .id();
+    let opp_bear = sc.add_creature(P1, "Opp Bear", 2, 2).id();
+    let flip = sc
+        .add_spell_to_hand_from_oracle(P0, "Probe Flip", false, "Flip a coin.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = sc.build();
+    pin_coin_flips(&mut runner, &[won]);
+    let card_id = runner.state().objects[&flip].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: flip,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the free sorcery casts");
+    // Both players pass: the sorcery resolves, the flip triggers Karplusan.
+    for _ in 0..4 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. }
+        ) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass");
+    }
+    assert_eq!(runner.state().objects[&minotaur].zone, Zone::Battlefield);
+    (runner, opp_bear, flip)
+}
+
+/// CR 603.3d: a won flip — Karplusan's controller announces the
+/// damage target.
+#[test]
+fn karplusan_minotaur_won_flip_controller_aims() {
+    let (mut runner, opp_bear, _) = karplusan_flip(true);
+    assert_eq!(announcer(runner.state()), P0);
+    choose(&mut runner, TargetRef::Object(opp_bear));
+    runner.advance_until_stack_empty();
+    assert_eq!(damage_on(runner.state(), opp_bear), 1);
+    assert_eq!(life(runner.state(), P0), 20);
+}
+
+/// CR 603.3d + CR 601.2c: a lost flip — an opponent announces the target of
+/// the damage Karplusan deals.
+#[test]
+fn karplusan_minotaur_lost_flip_opponent_aims() {
+    let (mut runner, opp_bear, _) = karplusan_flip(false);
+    assert_eq!(
+        announcer(runner.state()),
+        P1,
+        "the opponent chooses the target of the lost-flip damage"
+    );
+    choose(&mut runner, TargetRef::Player(P0));
+    runner.advance_until_stack_empty();
+    assert_eq!(life(runner.state(), P0), 19, "the opponent aimed it at P0");
+    assert_eq!(damage_on(runner.state(), opp_bear), 0);
 }
