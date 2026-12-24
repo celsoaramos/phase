@@ -8778,6 +8778,24 @@ pub fn graveyard_lands_playable_by_permission(
             .into_iter()
             .map(|(land, source, _)| (land, source)),
     );
+
+    // CR 702.187a + CR 702.187c: a land with mayhem the player discarded this
+    // turn may be played from their graveyard. The keyword is the land's own
+    // permission, so the land is its own source, with no per-turn slot of its
+    // own (the land play still counts against CR 305.2's allowance).
+    for &gy_obj_id in state.graveyard_of(player_data.id) {
+        let is_land = state.objects.get(&gy_obj_id).is_some_and(|obj| {
+            obj.card_types
+                .core_types
+                .contains(&crate::types::card_type::CoreType::Land)
+        });
+        if is_land
+            && mayhem_castable_from_graveyard(state, player, gy_obj_id)
+            && !results.iter().any(|(land, _)| *land == gy_obj_id)
+        {
+            results.push((gy_obj_id, gy_obj_id));
+        }
+    }
     results
 }
 

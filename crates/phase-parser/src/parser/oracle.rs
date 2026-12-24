@@ -149,9 +149,9 @@ use super::oracle_replacement::{
 use super::oracle_saga::{is_saga_chapter, parse_saga_chapters};
 use super::oracle_spacecraft::parse_spacecraft_threshold_lines;
 use super::oracle_special::{
-    normalize_self_refs_for_static, parse_cumulative_upkeep_keyword, parse_defiler_cost_reduction,
-    parse_die_result_branches_ir, parse_harmonize_keyword, parse_mayhem_keyword,
-    parse_solve_condition, try_parse_die_roll_table,
+    normalize_self_refs_for_static, parse_costless_land_mayhem_keyword,
+    parse_cumulative_upkeep_keyword, parse_defiler_cost_reduction, parse_die_result_branches_ir,
+    parse_harmonize_keyword, parse_mayhem_keyword, parse_solve_condition, try_parse_die_roll_table,
 };
 use super::oracle_static::{
     find_refused_loyalty_grant_sentence, is_graveyard_cast_permission_lead,
@@ -10873,6 +10873,16 @@ fn parse_normalized_oracle_ir(
                 i += 1;
                 continue;
             }
+        }
+        // CR 702.187c: a bare "Mayhem" (no cost) on a land — play it from the
+        // graveyard the turn it was discarded.
+        if let Some(mayhem_kw) = parse_costless_land_mayhem_keyword(
+            &lower,
+            types.iter().any(|card_type| card_type == "Land"),
+        ) {
+            emitter.keyword_at(item_line, mayhem_kw);
+            i += 1;
+            continue;
         }
 
         // Priority 8f: CR 702.33 Kicker / CR 702.33c Multikicker / CR 702.56 Replicate /

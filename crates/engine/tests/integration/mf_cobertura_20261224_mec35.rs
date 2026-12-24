@@ -16,6 +16,9 @@
 //!   control with hexproof can be the targets … as though they didn't have
 //!   hexproof" vale para o hexproof de jogador (CR 702.11c) e de permanente
 //!   (CR 702.11b), pela regra de "as though" (CR 609.4).
+//! - Oscorp Industries: "Mayhem" sem custo num terreno (CR 702.187c) deixa
+//!   jogar o terreno do cemitério no turno em que foi descartado (CR 116.2a);
+//!   ao entrar vindo do cemitério, você perde 2 de vida.
 //!
 //! Cada teste joga a carta pelo caminho de produção (`GameScenario` +
 //! `GameRunner::cast`), com casos de controle.
@@ -727,4 +730,113 @@ fn shock_can_target_again(
             target: Some(target),
         })
         .is_ok()
+}
+
+// ------------------------------------------------------------ Oscorp Industries
+
+/// Oscorp Industries — Land, texto Oracle literal (Scryfall).
+const OSCORP: &str = "This land enters tapped.\nWhen this land enters from a graveyard, you \
+     lose 2 life.\n{T}: Add {U}, {B}, or {R}.\nMayhem (You may play this card from your graveyard \
+     if you discarded it this turn. Timing rules still apply.)";
+
+#[test]
+fn oscorp_industries_parses_without_gaps() {
+    let gaps = gaps_with("Oscorp Industries", &["Mayhem"], &["Land"], &[], OSCORP);
+    assert!(gaps.is_empty(), "lacunas: {gaps:?}");
+}
+
+/// Joga uma mágica "Discard a card." com o Oscorp como única carta na mão.
+fn discard_oscorp(runner: &mut GameRunner, looter: ObjectId) {
+    runner.cast(looter).commit();
+    for _ in 0..30 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            return;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => engine::types::actions::GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .find(|a| {
+                    !matches!(a, engine::types::actions::GameAction::SelectCards { cards } if cards.is_empty())
+                })
+                .expect("ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!("o descarte não terminou");
+}
+
+fn play_land_offered(runner: &GameRunner, land: ObjectId) -> bool {
+    engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .any(|a| matches!(a, engine::types::actions::GameAction::PlayLand { object_id, .. } if object_id == land))
+}
+
+fn play_land(runner: &mut GameRunner, land: ObjectId) -> bool {
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(engine::types::actions::GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .is_ok()
+}
+
+/// CR 702.187c: descartado neste turno, o Oscorp sai do cemitério como a jogada
+/// de terreno do turno, entra virado e o gatilho de "enters from a graveyard"
+/// tira 2 de vida.
+#[test]
+fn oscorp_industries_is_played_from_the_graveyard_after_a_discard() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let oscorp = {
+        let mut b = sc.add_land_to_hand(P0, "Oscorp Industries");
+        b.from_oracle_text_with_keywords(&["Mayhem"], OSCORP);
+        b.id()
+    };
+    let looter = sc
+        .add_spell_to_hand_from_oracle(P0, "Careful Purge", true, "Discard a card.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    sc.with_library_top(P0, &LIBRARY);
+    sc.with_library_top(P1, &LIBRARY);
+    let mut runner = sc.build();
+
+    discard_oscorp(&mut runner, looter);
+    assert_eq!(runner.state().objects[&oscorp].zone, Zone::Graveyard);
+    assert!(
+        play_land_offered(&runner, oscorp),
+        "o Oscorp é jogável do cemitério"
+    );
+    assert!(play_land(&mut runner, oscorp), "a jogada é aceita");
+    assert_eq!(runner.state().objects[&oscorp].zone, Zone::Battlefield);
+    assert!(runner.state().objects[&oscorp].tapped, "entra virado");
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.life(P0),
+        18,
+        "perde 2 de vida ao entrar do cemitério"
+    );
+}
+
+/// Controle: no cemitério sem ter sido descartado neste turno, o Oscorp não
+/// pode ser jogado.
+#[test]
+fn oscorp_industries_not_discarded_this_turn_stays_in_the_graveyard() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let oscorp = {
+        let mut b = sc.add_land_to_graveyard(P0, "Oscorp Industries");
+        b.from_oracle_text_with_keywords(&["Mayhem"], OSCORP);
+        b.id()
+    };
+    sc.with_library_top(P0, &LIBRARY);
+    sc.with_library_top(P1, &LIBRARY);
+    let mut runner = sc.build();
+
+    assert!(!play_land_offered(&runner, oscorp));
+    assert!(!play_land(&mut runner, oscorp));
+    assert_eq!(runner.state().objects[&oscorp].zone, Zone::Graveyard);
+    assert_eq!(runner.life(P0), 20);
 }
