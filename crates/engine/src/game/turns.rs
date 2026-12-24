@@ -2649,14 +2649,20 @@ fn reset_loyalty_activation_counts(state: &mut GameState) {
 /// CR 302.6: At the start of a player's turn, any permanent they have
 /// controlled continuously since before this moment has now been under
 /// their control "since that player's most recent turn began" — clear
-/// summoning sickness.
+/// summoning sickness. CR 805.4 + CR 805.4a: when this sweep runs on a shared
+/// team turn, it covers every living member of the active team.
 /// Objects the sweep does not change are not written, so they stay shared
 /// with clones of the state.
 fn clear_summoning_sickness_controlled_by(state: &mut GameState, active: PlayerId) {
+    let clear_for: Vec<PlayerId> = if super::topology::side_takes_shared_turn(state, active) {
+        super::topology::team_members(state, active)
+    } else {
+        vec![active]
+    };
     state.objects.update_where(
-        |_, obj| obj.controller == active && obj.summoning_sick,
+        |_, obj| clear_for.contains(&obj.controller) && obj.summoning_sick,
         |_, obj| {
-            if obj.controller == active && obj.summoning_sick {
+            if clear_for.contains(&obj.controller) && obj.summoning_sick {
                 obj.summoning_sick = false;
             }
         },
@@ -17187,6 +17193,46 @@ mod object_sweep_sharing_tests {
             &[ids[0], ids[2]],
             |state| clear_summoning_sickness_controlled_by(state, P0),
             |state| reference_clear_summoning_sickness(state, P0),
+        );
+    }
+
+    /// CR 302.6 + CR 805.4a: on a shared team turn the clear covers the whole
+    /// active team. A representative-only sweep leaves the other teammate's
+    /// flag set (the 2HG ally-sickness report).
+    #[test]
+    fn summoning_sickness_clear_covers_the_active_team_on_shared_turns() {
+        use crate::game::zones::create_object;
+        use crate::types::format::FormatConfig;
+        use crate::types::identifiers::CardId;
+
+        const FOE: PlayerId = PlayerId(2);
+        let mut state = GameState::new(FormatConfig::two_headed_giant(), 4, 7);
+        state.active_player = P0;
+        let ally = create_object(
+            &mut state,
+            CardId(1),
+            P1,
+            "Ally Bear".to_string(),
+            Zone::Battlefield,
+        );
+        let foe = create_object(
+            &mut state,
+            CardId(2),
+            FOE,
+            "Foe Bear".to_string(),
+            Zone::Battlefield,
+        );
+        set_sick(&mut state, &[ally, foe], true);
+
+        clear_summoning_sickness_controlled_by(&mut state, P0);
+
+        assert!(
+            !state.objects[&ally].summoning_sick,
+            "the teammate's creature clears on the team's turn"
+        );
+        assert!(
+            state.objects[&foe].summoning_sick,
+            "the opposing team's creature keeps its sickness"
         );
     }
 
