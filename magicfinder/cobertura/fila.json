@@ -259,8 +259,8 @@
    "carta": "Spry and Mighty",
    "estado": "bloqueada",
    "grupo": 5,
-   "motivo": "\"Choose two creatures you control\" hoje vira alvo (TargetOnly com grupo declarado), não escolha, e \"exactly two\" nem isso; faltam a escolha sem alvo de exatamente duas criaturas lida por \"the chosen creatures\", a frase \"You draw X cards and the chosen creatures get …\" com dois sujeitos, e X = maior poder menos menor poder do grupo escolhido.",
-   "branch": "card/mf-cobertura-20261222-jog5"
+   "motivo": "faltam quatro peças ao mesmo tempo: a escolha \"exactly two\" (o leitor de escolha só aceita a/an/another/up to/any number); dividir \"You draw X cards and the chosen creatures get +X/+X and gain trample\" em duas instruções que dividem o mesmo \"where X\" (hoje o leitor de compra recusa a cauda e nada a divide); a quantidade \"diferença entre os poderes das criaturas escolhidas\" (maior menos menor poder do conjunto escolhido); e a regra oficial de que, com menos de duas criaturas, a mágica não faz nada (o resolvedor faz o máximo possível, CR 609.3).",
+   "branch": "card/mf-cobertura-20261223-jog14"
   },
   {
    "carta": "Riders of Gavony",
@@ -389,10 +389,10 @@
   },
   {
    "carta": "Mirkwood Trapper",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 24,
-   "motivo": "2º gatilho: 'that player chooses an attacking creature' (escolha sem alvo por outro jogador) não existe; o 'It' liga ao TriggeringSource e a condição 'if they aren't attacking you' se perde",
-   "branch": "card/mf-cobertura-20261219-11"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261223-jog14"
   },
   {
    "carta": "Riddles in the Dark",
@@ -1535,15 +1535,15 @@
    "carta": "The Beamtown Bullies",
    "estado": "bloqueada",
    "grupo": 197,
-   "motivo": "a cláusula de controle ligada a 'target opponent' é recusada de propósito: o filtro de controlador lê só o primeiro alvo jogador, então a criatura iria para o jogador errado.",
-   "branch": "card/mf-cobertura-20261219-cel8"
+   "motivo": "três peças: \"under their control\" ligado ao oponente-alvo sujeito da frase é recusado de propósito (o controle iria pelo primeiro alvo jogador, sem o grupo declarado do sujeito); \"It gains haste\" cai na própria Beamtown em vez da criatura devolvida; e o alvo \"target opponent whose turn it is\" não restringe ao jogador da vez.",
+   "branch": "card/mf-cobertura-20261223-jog14"
   },
   {
    "carta": "Obeka, Brute Chronologist",
    "estado": "bloqueada",
    "grupo": 198,
-   "motivo": "o motor já tem \"end the turn\" (CR 724.1); falta \"the player whose turn it is\" como jogador opcional que decide o \"may\": não há filtro de jogador para o jogador ativo (ControllerRef::ActivePlayer só existe para objetos).",
-   "branch": "card/mf-cobertura-20261222-jog6"
+   "motivo": "o motor já tem \"end the turn\" (CR 724.1) e o \"you may end the turn\" joga; falta o sujeito \"the player whose turn it is\" decidir o \"may\": o parser não reconhece esse sujeito (nem \"the active player\" como sujeito de efeito, que hoje cai no controlador sem aviso), e o motor não tem como resolver \"o jogador ativo\" como quem decide um efeito opcional (o resolvedor de jogador do efeito não lê o jogador ativo e não há escopo de jogador para ele).",
+   "branch": "card/mf-cobertura-20261223-jog14"
   },
   {
    "carta": "Prairie Dog",
@@ -1798,10 +1798,10 @@
   },
   {
    "carta": "Neyam Shai Murad",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 236,
-   "motivo": "O jogador escolhe uma carta de permanente no seu cemitério para você pôr no campo: escolha cruzada de cemitério não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261223-jog14"
   },
   {
    "carta": "Leori, Sparktouched Hunter",
@@ -1995,8 +1995,8 @@
    "carta": "Biomantic Mastery",
    "estado": "bloqueada",
    "grupo": 264,
-   "motivo": "a segunda contagem (\"for each creature another target player controls\") precisa de um segundo alvo de jogador, distinto do primeiro, ligado à própria contagem. O motor só lê o primeiro alvo de jogador (ControllerRef::TargetPlayer) e o parser deixa a segunda frase como unparsed_quantity.",
-   "branch": "card/mf-cobertura-20261220-cel13"
+   "motivo": "duas peças: a segunda contagem (\"for each creature another target player controls\") precisa declarar um segundo jogador-alvo, diferente do primeiro, ligado à própria contagem, e hoje fica unparsed_quantity; e a primeira frase vira um alvo extra com filtro vazio (TargetOnly sem tipo) antes da compra, o que pediria um alvo que a carta não tem.",
+   "branch": "card/mf-cobertura-20261223-jog14"
   },
   {
    "carta": "Mindstorm Crown",
@@ -3533,8 +3533,8 @@
    "carta": "Change of Plans",
    "estado": "bloqueada",
    "grupo": 9,
-   "motivo": "duas peças: o sujeito \"Each of X target creatures you control\" não passa pelos ramos de alvo múltiplo do parser e vira um alvo vazio sem X alvos (bastaria reler \"<N> target …\" depois de \"each of\"; testado, funciona); e \"You may have any number of them phase out\" precisa escolher, na resolução, um subconjunto dos alvos (a escolha ChooseFromZone com candidatos ParentTargets e o PhaseOut sobre o conjunto escolhido já existem no motor), mas o parser não tem leitura para o sujeito \"any number of them\" e a frase vira Unimplemented.",
-   "branch": "card/mf-cobertura-20261223-jog13"
+   "motivo": "o parser já pode ler as duas frases (testado: \"each of X target\" pelo cortador de contagem exata, e \"any number of them phase out\" como escolha de até todos os alvos com PhaseOut nos escolhidos), mas o Connive com vários alvos só faz o primeiro conspirar: falta o motor fazer cada alvo conspirar um de cada vez, na ordem escolhida pelo controlador, com o descarte de cada um antes do próximo (ruling oficial; CR 701.50). Sem isso a carta jogaria errado com X ≥ 2.",
+   "branch": "card/mf-cobertura-20261223-jog14"
   },
   {
    "carta": "Aluren",
@@ -4974,8 +4974,8 @@
    "carta": "Burning of Xinye",
    "estado": "bloqueada",
    "grupo": 646,
-   "motivo": "\"You destroy four lands you control\" e \"target opponent destroys four lands they control\" precisam de uma escolha de quatro permanentes seguida de destruição (CR 701.8a), feita pelo próprio jogador; a escolha para um conjunto rastreado existe com o controlador como quem escolhe, mas não com um oponente declarado como alvo ao conjurar, e as duas frases viram Unimplemented (só o dano a cada criatura é lido).",
-   "branch": "card/mf-cobertura-20261223-jog13"
+   "motivo": "\"You destroy four lands you control\" e \"target opponent destroys four lands they control\" viram Unimplemented; e a forma imperativa sem sujeito (\"Destroy two lands you control\", e igual \"Exile two creatures you control\") já perde a contagem e vira um Destroy sobre o filtro, sem escolher quatro. Falta ler \"<verbo> <N> <permanentes> you/they control\" como escolha de exatamente N (ou todas, se houver menos) pelo jogador do sujeito, inclusive um oponente declarado como alvo, seguida da destruição do conjunto escolhido (CR 701.8a).",
+   "branch": "card/mf-cobertura-20261223-jog14"
   },
   {
    "carta": "Misleading Signpost",
@@ -5477,10 +5477,10 @@
   },
   {
    "carta": "Officious Interrogation",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 320,
-   "motivo": "o motor já tem o conjunto dos jogadores declarados pelo \"Choose any number of target players\" (PlayerFilter::DeclaredPlayers do grupo 0), mas faltam duas peças: o leitor de frases de tipo não tem anafórico plural \"those players control\" (os antecedentes de \"that player\"/\"they\" são um único controlador), e FilterProp::ControllerMatches avalia o filtro de jogador sem a habilidade em resolução, então DeclaredPlayers responde falso. Por isso \"the total number of creatures those players control\" fica sem leitura (CR 608.2c, CR 115.1).",
-   "branch": "card/mf-cobertura-20261223-jog11"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261223-jog14"
   },
   {
    "carta": "Infernal Offering",
@@ -5639,8 +5639,8 @@
    "carta": "Mana Short",
    "estado": "bloqueada",
    "grupo": 581,
-   "motivo": "\"that player loses all unspent mana\" pede esvaziar a reserva de um jogador por efeito, passando pelas mesmas substituições do esvaziamento no fim de etapa (Kruphix, Horizon Stone; hoje ligadas só à troca de etapa); vale também para Power Sink e Worldpurge.",
-   "branch": "card/mf-cobertura-20261222-jog6"
+   "motivo": "\"that player loses all unspent mana\" precisa esvaziar a reserva por efeito passando pelo mesmo caminho do esvaziamento de fim de etapa (CR 106.4: substituições como a de Kruphix, perda de vida tipo Yurlok, mana burn), e esse caminho hoje só existe preso à troca de fase (pausa e retomada guardadas na transição de fase); o mesmo trecho trava Drain Power e Worldpurge.",
+   "branch": "card/mf-cobertura-20261223-jog14"
   },
   {
    "carta": "Omarthis, Ghostfire Initiate",
@@ -6421,10 +6421,10 @@
   },
   {
    "carta": "Mesmeric Sliver",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 565,
-   "motivo": "\"fateseal 1\" (CR 701.29a) é olhar o topo do grimório de um oponente e pôr quantas quiser no fundo e o resto no topo, em qualquer ordem, escolhido por quem controla a habilidade. O Scry só mexe no grimório de quem vidência e passa pelas substituições de vidência (fateseal não é vidência), e a divisão do Dig no grimório de outro jogador já é do controlador, mas com a quantidade do topo fixa; falta uma divisão livre entre fundo e topo num grimório alheio.",
-   "branch": "card/mf-cobertura-20261223-jog13"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261223-jog14"
   },
   {
    "carta": "Darksteel Garrison",
@@ -7413,8 +7413,8 @@
   {
    "carta": "Trial of a Time Lord",
    "estado": "parcial",
-   "branch": "card/mf-cobertura-20261214-21",
-   "motivo": "capítulos I–III jogam (teste do exílio); na v0.145 o capítulo IV (votação innocent/guilty) marca Swallow:Condition_If"
+   "branch": "card/mf-cobertura-20261223-jog14",
+   "motivo": "capítulos I–III jogam e o capítulo IV já é lido como votação certa (empate vai para \"innocent\", sem efeito, então \"guilty\" só vence com mais votos; o resultado põe cada carta exilada no fundo do grimório do dono); o que resta é o detector Swallow:Condition_If, que de propósito continua reportando votações com uma única frase de limiar sem \"or the vote is tied\" e votações cujo resultado age por jogador (o mesmo freio de Tyrant's Choice, Bite of the Black Rose e Sail into the West). Tirar esse freio pede provar no motor o ramo por dono desta carta e dessas outras."
   },
   {
    "carta": "The War in Heaven",
@@ -7743,9 +7743,9 @@
   },
   {
    "carta": "Call the Coppercoats",
-   "estado": "bloqueada",
-   "motivo": "mesmo bloqueio de Officious Interrogation: \"the number of creatures those opponents control\" precisa do anafórico plural \"those opponents control\" ligado ao grupo de oponentes-alvo declarado (PlayerFilter::DeclaredPlayers) e de ControllerMatches avaliado com a habilidade em resolução; hoje a quantidade fica unparsed_quantity (CR 608.2c, CR 115.1).",
-   "branch": "card/mf-cobertura-20261223-jog11"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261223-jog14"
   },
   {
    "carta": "Dire Fleet Daredevil",
