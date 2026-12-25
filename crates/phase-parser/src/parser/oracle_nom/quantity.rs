@@ -6032,9 +6032,18 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
         // CR 120.1: "the damage dealt to you this turn" (Simulacrum) — every
         // kind of damage dealt to the controller this turn. The word-boundary
         // guard keeps "you" from matching the head of "your …".
-        value(
-            QuantityRef::DamageDealtThisTurn {
-                source: Box::new(TargetFilter::Any),
+        // CR 120.1: "... so far this turn by artifacts" (Reverse
+        // Polarity) narrows the records to the named sources.
+        map(
+            (
+                tag("damage dealt to you"),
+                not(peek(satisfy(|c: char| c.is_alphanumeric()))),
+                opt(tag(" so far")),
+                opt(tag(" this turn")),
+                opt(parse_damage_source_type_qualifier),
+            ),
+            |(_, _, _, _, source)| QuantityRef::DamageDealtThisTurn {
+                source: Box::new(source.unwrap_or(TargetFilter::Any)),
                 target: Box::new(TargetFilter::And {
                     filters: vec![
                         TargetFilter::Player,
@@ -6047,11 +6056,6 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
 
                 channel: DamageChannel::Total,
             },
-            (
-                tag("damage dealt to you"),
-                not(peek(satisfy(|c: char| c.is_alphanumeric()))),
-                opt(tag(" this turn")),
-            ),
         ),
         value(
             QuantityRef::DamageDealtThisTurn {
@@ -6115,6 +6119,27 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
         ),
     ))
     .parse(input)
+}
+
+/// CR 120.1: " by <card type>s" after a damage-history phrase names the
+/// sources whose damage counts ("damage dealt to you so far this turn by
+/// artifacts"). The type is matched against each record's source snapshot.
+fn parse_damage_source_type_qualifier(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, core_type) = preceded(
+        tag(" by "),
+        terminated(
+            super::filter::parse_plural_core_type_noun,
+            not(peek(satisfy(|c: char| c.is_alphanumeric()))),
+        ),
+    )
+    .parse(input)?;
+    let filter = match core_type {
+        Some(core_type) => TargetFilter::Typed(TypedFilter::new(
+            crate::parser::oracle_effect::conditions::core_type_to_type_filter(core_type),
+        )),
+        None => TargetFilter::Typed(TypedFilter::permanent()),
+    };
+    Ok((rest, filter))
 }
 
 /// CR 119.3 + CR 608.2c: "life they|that player <verb> [this turn]" — the
@@ -19190,6 +19215,34 @@ mod tests {
                 ),
             "\"that creature\" must not become a cost-paid demonstrative: {parsed:?}"
         );
+    }
+
+    /// CR 120.1: a " by <card type>s" qualifier after "damage dealt to you"
+    /// narrows the counted records to sources of that type; "so far" is
+    /// filler. Without the qualifier every source counts.
+    #[test]
+    fn damage_dealt_to_you_takes_a_source_type_qualifier() {
+        let source = |text: &str| match parse_quantity_ref(text) {
+            Ok(("", QuantityRef::DamageDealtThisTurn { source, .. })) => *source,
+            other => panic!("{text:?} must be a damage-history count: {other:?}"),
+        };
+        assert_eq!(
+            source("the damage dealt to you so far this turn by artifacts"),
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Artifact))
+        );
+        assert_eq!(
+            source("the damage dealt to you this turn by creatures"),
+            TargetFilter::Typed(TypedFilter::creature())
+        );
+        assert_eq!(
+            source("the damage dealt to you this turn"),
+            TargetFilter::Any
+        );
+        // A noun that is not a card type is not a source qualifier.
+        assert!(!matches!(
+            parse_quantity_ref("the damage dealt to you this turn by wizards"),
+            Ok(("", _))
+        ));
     }
 
     #[test]

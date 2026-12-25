@@ -1383,3 +1383,85 @@ fn unerring_sling_deals_the_tapped_creatures_power() {
     assert_eq!(sling_damage(true), 3);
     assert_eq!(sling_damage(false), 1);
 }
+
+// ---------------------------------------------------------------------------
+// Reverse Polarity {W}{W} Instant, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const REVERSE_POLARITY: &str = "You gain X life, where X is twice the damage dealt to you so far \
+this turn by artifacts.";
+
+/// P0 is dealt 3 damage by an artifact creature and 2 by a plain creature,
+/// then casts Reverse Polarity. Returns P0's life before and after.
+fn polarity_life() -> (i32, i32) {
+    use engine::types::card_type::CoreType;
+    use engine::types::game_state::DamageRecord;
+    // The records carry the source snapshot the engine takes when damage is
+    // dealt; the " by artifacts" filter reads the source's types from it.
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let golem = sc
+        .add_creature(P1, "Golem", 3, 3)
+        .as_artifact_creature()
+        .id();
+    let bear = sc.add_creature(P1, "Bear", 2, 2).id();
+    let polarity = sc
+        .add_spell_to_hand_from_oracle(P0, "Reverse Polarity", true, REVERSE_POLARITY)
+        .id();
+    let mut runner = sc.build();
+    let state = runner.state_mut();
+    state.players[0].life -= 5;
+    state.damage_dealt_this_turn.extend([
+        DamageRecord {
+            source_id: golem,
+            source_controller: P1,
+            target: TargetRef::Player(P0),
+            target_controller: P0,
+            amount: 3,
+            is_combat: true,
+            source_core_types: vec![CoreType::Artifact, CoreType::Creature],
+            ..Default::default()
+        },
+        DamageRecord {
+            source_id: bear,
+            source_controller: P1,
+            target: TargetRef::Player(P0),
+            target_controller: P0,
+            amount: 2,
+            is_combat: true,
+            source_core_types: vec![CoreType::Creature],
+            ..Default::default()
+        },
+    ]);
+    let before = runner.state().players[0].life;
+    let card_id = runner.state().objects[&polarity].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: polarity,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => {
+                return (before, runner.state().players[0].life);
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("Reverse Polarity never resolved");
+}
+
+#[test]
+fn reverse_polarity_gains_twice_the_artifact_damage() {
+    let (before, after) = polarity_life();
+    // CR 120.1: only the Golem's 3 damage came from an artifact; the Bear's 2
+    // does not count. X = 2 * 3.
+    assert_eq!(after - before, 6);
+}
