@@ -3768,14 +3768,14 @@ fn cant_be_attached_static_splits_both_prohibitions() {
     );
 }
 
-/// CR 115.1a + CR 115.1c: Spectral Shield — "Enchanted creature gets +0/+2 and
-/// can't be the target of spells." prohibits only SPELLS. `CantBeTargeted { who }`
-/// cannot name the prohibited sources, so the clause fails closed: the +0/+2 grant
-/// is preserved and the targeting clause surfaces as an inert `StaticMode::Other`
-/// carrying the printed text, never a blanket `CantBeTargeted` (which would stop
-/// Royal Assassin's activated ability from targeting the enchanted creature).
+/// CR 115.1a + CR 601.2c: Spectral Shield — "Enchanted creature gets +0/+2 and
+/// can't be the target of spells." prohibits only SPELLS. It is a kind-only
+/// `CantBeTargetedBy` restriction on the enchanted creature, never a blanket
+/// `CantBeTargeted` (which would stop Royal Assassin's activated ability from
+/// targeting the enchanted creature), and the +0/+2 grant is preserved.
 #[test]
-fn spectral_shield_spells_only_targeting_fails_closed() {
+fn spectral_shield_restricts_spells_only() {
+    use crate::types::statics::{TargetingRestriction, TargetingSourceQuality};
     let defs =
         parse_static_line_multi("Enchanted creature gets +0/+2 and can't be the target of spells.");
     assert!(
@@ -3785,13 +3785,24 @@ fn spectral_shield_spells_only_targeting_fails_closed() {
         "a spells-only restriction must not become a blanket CantBeTargeted, got {:?}",
         defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
     );
-    let gap = defs
+    let restriction = defs
         .iter()
-        .find(|d| matches!(&d.mode, StaticMode::Other(text) if text.contains("can't be the target of spells")))
-        .expect("expected an honest unsupported StaticMode::Other for the qualified clause");
+        .find(|d| matches!(d.mode, StaticMode::CantBeTargetedBy { .. }))
+        .expect("expected a spells-only CantBeTargetedBy restriction");
+    assert_eq!(
+        restriction.mode,
+        StaticMode::CantBeTargetedBy {
+            restriction: TargetingRestriction {
+                spells: true,
+                abilities: false,
+                quality: TargetingSourceQuality::Any,
+                opponents_only: false,
+            },
+        }
+    );
     assert!(
-        gap.affected.is_some(),
-        "the unsupported clause keeps the enchanted-creature affected set"
+        restriction.affected.is_some(),
+        "the restriction keeps the enchanted-creature affected set"
     );
     assert!(
         defs.iter().any(|d| matches!(d.mode, StaticMode::Continuous)
