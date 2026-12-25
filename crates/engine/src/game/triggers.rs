@@ -25330,6 +25330,16 @@ fn evaluate_trigger_condition_with_source(
                 _ => None,
             })
             .is_some_and(|id| state.object_tap_count_this_turn.get(&id).copied() == Some(1)),
+        // CR 508.1f + CR 603.4: the triggering tap is the one that declared the
+        // creature as an attacker. The event carries it, so the resolution-time
+        // re-check reads the same tap.
+        TriggerCondition::ObjectTappedByAttackDeclaration => matches!(
+            trigger_event,
+            Some(GameEvent::PermanentTapped {
+                occasion: crate::types::events::TapOccasion::AttackDeclaration,
+                ..
+            })
+        ),
         // CR 122.1 + CR 603.4: "if it's the first time counters have been put on
         // that creature this turn" — the intervening-if subject is the object
         // carried by the `CounterAdded` event (the creature that just received
@@ -30269,6 +30279,7 @@ pub mod tests {
                 object_id: milled,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             }),
             EventContextSeedTiming::StackPush,
         );
@@ -45225,6 +45236,7 @@ pub mod tests {
                 object_id: tapped,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             }],
         );
         pending.collect(
@@ -45233,6 +45245,7 @@ pub mod tests {
                 object_id: tapped,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             }],
         );
 
@@ -45265,6 +45278,7 @@ pub mod tests {
                 object_id: cancelled_tap,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             }],
         );
         drop(cancelled);
@@ -46154,6 +46168,7 @@ pub mod tests {
             object_id: tapped,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
 
         // No taps recorded yet → false.
@@ -46191,6 +46206,7 @@ pub mod tests {
             object_id: ObjectId(99),
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(!check_trigger_condition(
             &state,
@@ -46236,16 +46252,19 @@ pub mod tests {
                 object_id: a,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::PermanentTapped {
                 object_id: b,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::PermanentTapped {
                 object_id: a,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
         ];
         observe_object_taps(&mut state, &events);
@@ -46267,11 +46286,13 @@ pub mod tests {
                 object_id: tapped,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::PermanentTapped {
                 object_id: tapped,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::CounterAdded {
                 object_id: countered,
@@ -47908,6 +47929,7 @@ pub mod tests {
             object_id: subject,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
 
         assert!(check_trigger_condition_with_source(
@@ -58803,6 +58825,7 @@ pub mod tests {
             object_id: victim,
             caused_by: Some(tapper),
             incarnation: None,
+            occasion: Default::default(),
         }];
 
         state.waiting_for = if settled {

@@ -66547,6 +66547,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         object_id: pyromancer,
                         caused_by: None,
                         incarnation: Some(incarnation),
+                        occasion: Default::default(),
                     }),
                     description: None,
                     source_name: String::new(),
@@ -69749,6 +69750,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     object_id: x,
                     caused_by: None,
                     incarnation: Some(named),
+                    occasion: Default::default(),
                 }),
             );
             state
@@ -70738,6 +70740,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 object_id: pyromancer,
                 caused_by: None,
                 incarnation: Some(incarnation),
+                occasion: Default::default(),
             };
             let context = ResolvingTriggerContext {
                 event: kind.is_multiple_of(2).then(|| tapped.clone()),
@@ -71040,6 +71043,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         object_id: pyromancer,
                         caused_by: None,
                         incarnation: Some(incarnation),
+                        occasion: Default::default(),
                     }),
                     effect_description: None,
                     remaining: Vec::new(),
@@ -71114,6 +71118,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 object_id: ObjectId(50),
                 caused_by: None,
                 incarnation: Some(3),
+                occasion: Default::default(),
             },
             None,
         ));

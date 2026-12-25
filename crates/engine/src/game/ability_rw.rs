@@ -2113,6 +2113,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::ActivatedAbilityIsNonMana
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
+        | TriggerCondition::ObjectTappedByAttackDeclaration
         // Both first-time siblings are terminal here: neither carries a legacy
         // player-filter/quantity ref, so the D5 legacy-batch-prompt flag is
         // identical either way (the read-vs-no-read divergence is only in
@@ -8258,6 +8259,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         // event-consuming intervening-ifs.
         TriggerCondition::ChoseOtherRingBearer => reads_event_live(),
         TriggerCondition::ChoseRingBearer => reads_event_live(),
+        TriggerCondition::ObjectTappedByAttackDeclaration => reads_event_live(),
     }
 }
 

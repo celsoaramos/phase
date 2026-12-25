@@ -1644,3 +1644,26 @@ fn you_tap_names_the_tapper_and_becomes_tapped_does_not() {
     );
     assert_eq!(becomes_trigger.valid_source, None);
 }
+
+/// "If it isn't being declared as an attacker" is the negated attack-declaration
+/// tap condition, and the effect after it parses.
+#[test]
+fn not_being_declared_as_an_attacker_gates_the_tap_trigger() {
+    use crate::types::ability::TriggerCondition;
+    for text in [
+        "Whenever a creature an opponent controls becomes tapped, if it isn't being declared as an attacker, you may draw a card.",
+        "Whenever a creature an opponent controls becomes tapped, if it is not being declared as an attacker, put a +1/+1 counter on Test Geist.",
+    ] {
+        let parsed = parse(text, "Test Geist", &[], &["Creature"], &["Spirit"]);
+        let trigger = &parsed.triggers[0];
+        assert_eq!(
+            trigger.condition,
+            Some(TriggerCondition::Not {
+                condition: Box::new(TriggerCondition::ObjectTappedByAttackDeclaration)
+            }),
+            "{text}"
+        );
+        let json = serde_json::to_string(&trigger.execute).unwrap();
+        assert!(!json.contains("Unimplemented"), "{json}");
+    }
+}

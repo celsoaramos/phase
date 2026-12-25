@@ -14530,6 +14530,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::FirstTimeObjectTappedThisTurn
+        | TriggerCondition::ObjectTappedByAttackDeclaration
         | TriggerCondition::FirstTimeObjectCountersAddedThisTurn
         | TriggerCondition::FirstTimeObjectCountersOfTypeAddedThisTurn { .. }
         | TriggerCondition::WasType { .. }
@@ -46656,6 +46657,7 @@ mod tests {
                     object_id: tapped,
                     caused_by: None,
                     incarnation: None,
+                    occasion: Default::default(),
                 },
                 TapStateChange::Untap => GameEvent::PermanentUntapped { object_id: tapped },
             };
@@ -50545,6 +50547,7 @@ mod tests {
             object_id: creature,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         }];
         let referent = parent_referent_context_from_events(&state, &events, true)
             .expect("a single tapped creature must be captured as the anaphoric referent");
@@ -50589,11 +50592,13 @@ mod tests {
                 object_id: a,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::PermanentTapped {
                 object_id: b,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
         ];
         assert!(
@@ -50730,11 +50735,13 @@ mod tests {
                 object_id: creature,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::PermanentTapped {
                 object_id: creature,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
         ];
         let referent = parent_referent_context_from_events(&state, &events, true)

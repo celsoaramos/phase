@@ -46009,6 +46009,13 @@ pub enum TriggerCondition {
     /// resolution; the count model lets the resolution-time re-check stay correct.
     FirstTimeObjectTappedThisTurn,
 
+    /// CR 508.1f + CR 603.4: True iff the triggering `PermanentTapped` event is
+    /// the tap of declaring that creature as an attacker. Negated, it is "if it
+    /// isn't being declared as an attacker" (Verity Circle, Rhoda, Geist
+    /// Avenger). Read from the event, so the resolution-time re-check sees the
+    /// same tap.
+    ObjectTappedByAttackDeclaration,
+
     /// CR 122.1 + CR 603.4: True iff the triggering object (the permanent that
     /// received one or more counters) has had counters put on it exactly once so
     /// far this turn — i.e. this is the first time. Read from
@@ -46594,6 +46601,7 @@ impl TriggerCondition {
             | TriggerCondition::DealtDamageBySourceThisTurn
             | TriggerCondition::DealtDamageThisTurnBySource { .. }
             | TriggerCondition::FirstTimeObjectTappedThisTurn
+            | TriggerCondition::ObjectTappedByAttackDeclaration
             | TriggerCondition::FirstTimeObjectCountersAddedThisTurn
             | TriggerCondition::WasType { .. }
             | TriggerCondition::LifeTotalGE { .. }
@@ -46751,6 +46759,7 @@ impl TriggerCondition {
             | TriggerCondition::DealtDamageBySourceThisTurn
             | TriggerCondition::DealtDamageThisTurnBySource { .. }
             | TriggerCondition::FirstTimeObjectTappedThisTurn
+            | TriggerCondition::ObjectTappedByAttackDeclaration
             | TriggerCondition::FirstTimeObjectCountersAddedThisTurn
             | TriggerCondition::FirstTimeObjectCountersOfTypeAddedThisTurn { .. }
             | TriggerCondition::WasType { .. }

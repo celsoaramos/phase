@@ -22898,3 +22898,41 @@ fn you_tap_an_opponent_creature_with_your_spell_triggers() {
     assert!(runner.state().objects[&bear].tapped);
     assert_eq!(runner.state().players[0].life - start, 1);
 }
+
+// ---------------------------------------------------------------------------
+// Verity Circle / Rhoda, Geist Avenger: "Whenever a creature an opponent
+// controls becomes tapped, if it isn't being declared as an attacker, ..."
+// ---------------------------------------------------------------------------
+
+const NOT_DECLARED_WATCHER: &str = "Whenever a creature an opponent controls becomes tapped, if it isn't being declared as an attacker, you gain 1 life.";
+
+/// CR 508.1f + CR 603.4: the tap of declaring the attacker does not trigger it.
+#[test]
+fn becomes_tapped_skips_the_attack_declaration_tap() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_artifact_from_oracle(P1, "Vigia", NOT_DECLARED_WATCHER);
+    let attacker = s.add_creature(P0, "Atacante", 2, 2).id();
+    let mut runner = s.build();
+    let start = runner.state().players[1].life;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("declara");
+    for _ in 0..10 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    assert!(runner.state().objects[&attacker].tapped, "atacou virado");
+    assert_eq!(runner.state().players[1].life, start, "não disparou");
+}
+
+/// CR 508.1f + CR 603.4: any other tap still triggers it.
+#[test]
+fn becomes_tapped_not_declared_still_triggers_on_other_taps() {
+    assert_eq!(opponent_taps_own_creature(NOT_DECLARED_WATCHER), 1);
+}

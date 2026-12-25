@@ -27270,6 +27270,7 @@ mod tests {
             object_id: member,
             caused_by: None,
             incarnation: Some(incarnation),
+            occasion: Default::default(),
         });
         state.deferred_triggers.clear();
         state

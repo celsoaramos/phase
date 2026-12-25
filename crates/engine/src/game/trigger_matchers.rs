@@ -18394,6 +18394,7 @@ mod tests {
             object_id: opp_creature,
             caused_by: Some(your_source),
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(match_taps(
             &event,
@@ -18438,6 +18439,7 @@ mod tests {
             object_id: opp_creature,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(!match_taps(
             &event,
@@ -18478,6 +18480,7 @@ mod tests {
             object_id: own_creature,
             caused_by: Some(trigger_src),
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(!match_taps(
             &event,
@@ -18519,6 +18522,7 @@ mod tests {
             object_id: any_creature,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(match_taps(
             &event,
@@ -18539,6 +18543,7 @@ mod tests {
             object_id: any_creature,
             caused_by: Some(opp_source),
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(match_taps(
             &event2,
@@ -18589,6 +18594,7 @@ mod tests {
                 object_id: opp_creature,
                 caused_by,
                 incarnation: None,
+                occasion: Default::default(),
             };
             assert!(match_taps(&event, &trigger, &context, &state));
         }
@@ -18599,6 +18605,7 @@ mod tests {
             object_id: opp_creature,
             caused_by: Some(opp_source),
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(!match_taps(&event, &trigger, &context, &state));
     }
