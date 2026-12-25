@@ -1536,3 +1536,75 @@ fn tyrants_choice_tied_vote_makes_each_opponent_lose_four() {
     assert_eq!(state.players[0].life, 20);
     assert_eq!(state.objects[&bear].zone, Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Quarry Colossus, Creature — Giant 5/6, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const QUARRY_COLOSSUS: &str = "When this creature enters, put target creature into its owner's \
+library just beneath the top X cards of that library, where X is the number of Plains you \
+control.";
+
+/// P0 (controlling `plains` Plains) casts Quarry Colossus targeting P1's bear
+/// over a five-card library. Returns the bear's index in P1's library.
+fn quarry_colossus_depth(plains: usize) -> usize {
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..plains {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    sc.add_basic_land(P0, ManaColor::Green);
+    for i in 0..5 {
+        sc.add_creature_to_library_top(PlayerId(1), &format!("Library Card {i}"), 1, 1);
+    }
+    let bear = sc.add_creature(PlayerId(1), "Target Bear", 2, 2).id();
+    let colossus = sc
+        .add_creature_to_hand_from_oracle(P0, "Quarry Colossus", 5, 6, QUARRY_COLOSSUS)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&colossus].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: colossus,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(bear)],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    runner.state().players[1]
+        .library
+        .iter()
+        .position(|id| *id == bear)
+        .expect("the bear is in its owner's library")
+}
+
+#[test]
+fn quarry_colossus_tucks_beneath_as_many_cards_as_your_plains() {
+    // CR 401.7 + CR 608.2h: two Plains leave exactly two cards above it.
+    assert_eq!(quarry_colossus_depth(2), 2);
+}
+
+#[test]
+fn quarry_colossus_with_no_plains_puts_it_on_top() {
+    // Control: X is 0 (the Forest is not a Plains), so it goes on top.
+    assert_eq!(quarry_colossus_depth(0), 0);
+}

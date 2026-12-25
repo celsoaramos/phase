@@ -12731,8 +12731,10 @@ pub(super) fn parse_put_ast(
     {
         // Fork (MagicFinder) — CR 401.7 + CR 706.2: "just beneath the top X
         // cards of that library, where X is the result" (Underdark Rift): the
-        // bare X of the depth is rebound to the where-X quantity. Only the
-        // die-result phrase is accepted; other rebinding forms stay out.
+        // bare X of the depth is rebound to the where-X quantity. CR 401.7 +
+        // CR 608.2h: a game-state count ("where X is the number of Plains you
+        // control", Quarry Colossus) is rebound the same way, read as the
+        // whole where-X phrase.
         if let (
             Some(QuantityExpr::Ref {
                 qty: QuantityRef::Variable { .. },
@@ -12740,7 +12742,11 @@ pub(super) fn parse_put_ast(
             Ok(("", qty)),
         ) = (
             parse_beneath_top_depth(base),
-            nom_quantity::parse_die_result_ref(where_x.trim().trim_end_matches('.')),
+            alt((
+                nom_quantity::parse_die_result_ref,
+                nom_quantity::parse_quantity_ref,
+            ))
+            .parse(where_x.trim().trim_end_matches('.')),
         ) {
             return Some(PutImperativeAst::BeneathTop {
                 depth: QuantityExpr::Ref { qty },

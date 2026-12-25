@@ -37826,6 +37826,35 @@ fn fused_reveal_hand_and_choose_populates_card_filter() {
 /// mana value X or less from it" (Venarian Glimmer) is the same single choice
 /// from the revealed hand, fused onto the one reveal (no second reveal of the
 /// caster's hand).
+/// CR 401.7 + CR 608.2h: "just beneath the top X cards of that library, where
+/// X is <count>" rebinds the depth to the game-state count (Quarry Colossus).
+#[test]
+fn beneath_top_depth_rebinds_to_a_where_x_count() {
+    let def = parse_effect_chain(
+        "Put target creature into its owner's library just beneath the top X cards of that \
+         library, where X is the number of Plains you control.",
+        AbilityKind::Spell,
+    );
+    let Effect::PutAtLibraryPosition {
+        position:
+            LibraryPosition::BeneathTop {
+                depth:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCount { filter },
+                    },
+            },
+        ..
+    } = def.effect.as_ref()
+    else {
+        panic!("expected a counted BeneathTop placement, got {def:#?}");
+    };
+    assert!(
+        matches!(filter, TargetFilter::Typed(tf)
+            if tf.type_filters.contains(&TypeFilter::Subtype("Plains".to_string()))),
+        "{filter:?}"
+    );
+}
+
 #[test]
 fn reveal_hand_choice_with_restriction_before_the_source() {
     let def = parse_effect_chain(
