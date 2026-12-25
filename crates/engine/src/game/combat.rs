@@ -3226,6 +3226,30 @@ fn blocker_can_block_shadow(state: &GameState, blocker: &GameObject) -> bool {
         )
 }
 
+/// CR 509.1a + CR 609.4: a tapped creature can't block unless a functioning
+/// `CanBlockWhileTapped` static covers it ("Tapped creatures you control can
+/// block as though they were untapped" — Masako the Humorless). The single
+/// authority every blocker seam asks; an untapped creature is never barred.
+pub(crate) fn blocker_barred_by_tapped(state: &GameState, blocker: &GameObject) -> bool {
+    if !blocker.tapped {
+        return false;
+    }
+    if !static_kind_present(state, StaticModeKind::CanBlockWhileTapped) {
+        return true;
+    }
+    let allowed = super::functioning_abilities::active_static_definitions(state, blocker)
+        .any(|sd| sd.mode == StaticMode::CanBlockWhileTapped)
+        || crate::game::static_abilities::check_static_ability(
+            state,
+            StaticMode::CanBlockWhileTapped,
+            &crate::game::static_abilities::StaticCheckContext {
+                target_id: Some(blocker.id),
+                ..Default::default()
+            },
+        );
+    !allowed
+}
+
 // CR 604.1: static abilities are continuously "on"; if NO functioning
 // CanBlockShadow static exists anywhere (the loop-invariant existence gate),
 // both the blocker's intrinsic static scan and the remote check_static_ability
@@ -3405,8 +3429,8 @@ fn creature_has_must_block_requirement(
     if !has_must_block {
         return false;
     }
-    // Tapped creatures can't block (CR 509.1a).
-    if obj.tapped {
+    // Tapped creatures can't block (CR 509.1a), unless a static lets them.
+    if blocker_barred_by_tapped(state, obj) {
         return false;
     }
     // CR 702.147a: Decayed creatures can't block.
@@ -4319,8 +4343,8 @@ fn validate_blockers_core(
             }
         }
 
-        // Must not be tapped
-        if blocker.tapped {
+        // CR 509.1a: must not be tapped, unless a static lets it block anyway.
+        if blocker_barred_by_tapped(state, blocker) {
             return Err(format!("{:?} is tapped", blocker_id));
         }
         // CR 702.147a: Decayed means "This creature can't block."
@@ -10707,7 +10731,7 @@ pub fn get_valid_blocker_ids(state: &GameState) -> Vec<ObjectId> {
             let obj = state.objects.get(id)?;
             if defending_players.contains(&obj.controller)
                 && obj.card_types.core_types.contains(&CoreType::Creature)
-                && !obj.tapped
+                && !blocker_barred_by_tapped(state, obj)
                 && !obj.has_keyword(&Keyword::Decayed)
             {
                 Some(*id)

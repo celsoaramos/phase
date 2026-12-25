@@ -3129,3 +3129,20 @@ fn discard_all_cards_with_that_spells_mana_value_reads_the_event_spell() {
     );
     assert!(json.contains(r#""type":"Discard""#), "{json}");
 }
+
+/// CR 509.1a + CR 609.4: "Tapped creatures you control can block as though
+/// they were untapped." (Masako the Humorless) is a block permission static.
+#[test]
+fn tapped_creatures_can_block_as_though_untapped() {
+    let face = parse(
+        "Flash\nTapped creatures you control can block as though they were untapped.",
+        "Masako the Humorless",
+        &[crate::types::keywords::Keyword::Flash],
+        &["Creature"],
+        &["Human", "Advisor"],
+    );
+    let json = serde_json::to_string(&face.statics).unwrap();
+    assert!(json.contains("CanBlockWhileTapped"), "{json}");
+    assert!(json.contains("Tapped"), "{json}");
+    assert!(!format!("{face:?}").contains("Unimplemented"));
+}

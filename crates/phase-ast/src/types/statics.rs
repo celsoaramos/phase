@@ -2741,6 +2741,12 @@ pub enum StaticMode {
     /// modification `IgnoreLandwalkForBlocking` uses). Enforced inside the shadow
     /// block-legality seam in `combat.rs`, not as a layer-6 keyword grant.
     CanBlockShadow,
+    /// CR 509.1a + CR 609.4: the affected creatures may block although tapped —
+    /// "Tapped creatures you control can block as though they were untapped."
+    /// (Masako the Humorless). Only the CR 509.1a "must be untapped" blocker
+    /// requirement is lifted for them; every other block restriction still
+    /// applies. Enforced in the blocker-legality seams in `combat.rs`.
+    CanBlockWhileTapped,
     /// CR 509.1b + CR 609.4 + CR 702.9b + CR 702.17b: the affected creature may
     /// block a flying attacker matching `attackers` as though it had reach
     /// ("This creature can block Dragons as though it had reach." — Dragon
@@ -3032,6 +3038,7 @@ pub enum StaticModeKind {
     IgnoreLandwalkForBlocking,
     CanActivateAbilitiesAsThoughHaste,
     CanBlockShadow,
+    CanBlockWhileTapped,
     CanBlockAsThoughReach,
     AssignNoCombatDamage,
     UntapsDuringEachOtherPlayersUntapStep,
@@ -3249,6 +3256,7 @@ impl StaticMode {
                 StaticModeKind::CanActivateAbilitiesAsThoughHaste
             }
             StaticMode::CanBlockShadow => StaticModeKind::CanBlockShadow,
+            StaticMode::CanBlockWhileTapped => StaticModeKind::CanBlockWhileTapped,
             StaticMode::CanBlockAsThoughReach { .. } => StaticModeKind::CanBlockAsThoughReach,
             StaticMode::AssignNoCombatDamage => StaticModeKind::AssignNoCombatDamage,
             StaticMode::UntapsDuringEachOtherPlayersUntapStep => {
@@ -3412,6 +3420,7 @@ impl StaticMode {
             | StaticMode::IgnoreLandwalkForBlocking { .. }
             | StaticMode::CanActivateAbilitiesAsThoughHaste
             | StaticMode::CanBlockShadow
+            | StaticMode::CanBlockWhileTapped
             | StaticMode::CanBlockAsThoughReach { .. }
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
@@ -3823,6 +3832,7 @@ impl StaticMode {
             | StaticMode::IgnoreLandwalkForBlocking { .. }
             | StaticMode::CanActivateAbilitiesAsThoughHaste
             | StaticMode::CanBlockShadow
+            | StaticMode::CanBlockWhileTapped
             | StaticMode::CanBlockAsThoughReach { .. }
             | StaticMode::AssignNoCombatDamage
             | StaticMode::UntapsDuringEachOtherPlayersUntapStep
@@ -4366,6 +4376,7 @@ impl fmt::Display for StaticMode {
                 write!(f, "CanActivateAbilitiesAsThoughHaste")
             }
             StaticMode::CanBlockShadow => write!(f, "CanBlockShadow"),
+            StaticMode::CanBlockWhileTapped => write!(f, "CanBlockWhileTapped"),
             StaticMode::CanBlockAsThoughReach { attackers: None } => {
                 write!(f, "CanBlockAsThoughReach")
             }
@@ -4957,6 +4968,7 @@ impl FromStr for StaticMode {
             }
             "CanActivateAbilitiesAsThoughHaste" => StaticMode::CanActivateAbilitiesAsThoughHaste,
             "CanBlockShadow" => StaticMode::CanBlockShadow,
+            "CanBlockWhileTapped" => StaticMode::CanBlockWhileTapped,
             "CanBlockAsThoughReach" => StaticMode::CanBlockAsThoughReach { attackers: None },
             s if s.starts_with("StepEndUnspentMana(") => StaticMode::Other(s.to_string()),
             "UnspentManaLossCausesLifeLoss" => StaticMode::UnspentManaLossCausesLifeLoss,

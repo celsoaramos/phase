@@ -27956,3 +27956,55 @@ fn controlled_instincts_enchants_a_red_creature_but_not_a_white_one() {
     );
     assert_eq!((red, white), (true, false));
 }
+
+// ---------------------------------------------------------------------------
+// Masako the Humorless — "Flash / Tapped creatures you control can block as
+// though they were untapped." (CR 509.1a + CR 609.4)
+// ---------------------------------------------------------------------------
+
+const MASAKO_THE_HUMORLESS: &str =
+    "Flash\nTapped creatures you control can block as though they were untapped.";
+
+/// P1 ataca P0 com um 2/2; P0 tem um 1/3 virado (e Masako, se `masako`).
+/// Devolve se o bloqueio com a criatura virada foi aceito.
+fn masako_tapped_block(masako: bool) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    if masako {
+        s.add_creature(P0, "Masako the Humorless", 2, 1)
+            .from_oracle_text_with_keywords(&["Flash"], MASAKO_THE_HUMORLESS);
+    }
+    let wall = s.add_creature(P0, "Muro", 1, 3).id();
+    let attacker = s.add_creature(P1, "Atacante", 2, 2).id();
+    let mut runner = s.build();
+    runner.state_mut().active_player = P1;
+    runner.state_mut().objects.get_mut(&wall).unwrap().tapped = true;
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&attacker)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P0))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if runner.waiting_for_kind() == "DeclareBlockers" {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner.declare_blockers(&[(wall, attacker)]).is_ok()
+}
+
+#[test]
+fn masako_lets_a_tapped_creature_block() {
+    assert!(masako_tapped_block(true));
+}
+
+#[test]
+fn without_masako_a_tapped_creature_cannot_block() {
+    assert!(!masako_tapped_block(false));
+}

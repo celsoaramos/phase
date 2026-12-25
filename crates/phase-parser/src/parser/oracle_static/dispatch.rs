@@ -1372,8 +1372,9 @@ pub(crate) fn parse_static_line_inner(
     // permission to block shadow attackers (Heartwood Dryad, Wall of Diffusion).
     // CR 702.9b + CR 702.17b: the flying sibling "<subject> can block <attackers>
     // as though it had reach" (Dragon Hunter) shares the arm.
-    if let Some(def) =
-        parse_block_shadow_as_though(&tp, &text).or_else(|| parse_block_as_though_reach(&tp, &text))
+    if let Some(def) = parse_block_shadow_as_though(&tp, &text)
+        .or_else(|| parse_block_as_though_reach(&tp, &text))
+        .or_else(|| parse_block_as_though_untapped(&tp, &text))
     {
         return Some(def);
     }
