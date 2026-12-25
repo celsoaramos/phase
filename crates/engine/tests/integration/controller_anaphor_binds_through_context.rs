@@ -31,8 +31,8 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::parser::parse_oracle_text;
 use engine::types::ability::{
-    AbilityDefinition, ControllerRef, Effect, OpponentMayScope, TargetChoiceTiming, TargetFilter,
-    TargetRef, TypedFilter,
+    AbilityDefinition, ControllerRef, Effect, FilterProp, OpponentMayScope, QuantityExpr,
+    QuantityRef, TargetChoiceTiming, TargetFilter, TargetRef, TypedFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
@@ -1116,15 +1116,14 @@ fn pass_priority_into_end_step_of(runner: &mut GameRunner, player: PlayerId) {
     );
 }
 
-/// Coverage honesty (CR 107.3c): Psychic Allergy's where-X count is the same
-/// per-player anaphor as Citadel of Pain's, but its filter reads the colour
-/// chosen as the enchantment entered — which the engine cannot represent. The
-/// antecedent threading must NOT flip that count to falsely-supported; the
-/// clause stays an honest `where_x_binding` gap.
-///
-/// This is the row that keeps the fix from buying coverage it did not earn.
+/// CR 105.4 + CR 109.4: Psychic Allergy's where-X count is the same
+/// per-player anaphor as Citadel of Pain's, filtered by the colour chosen as
+/// the enchantment entered (`FilterProp::IsChosenColor`). The count binds the
+/// iterated player's nontoken permanents of that colour; the runtime proof is
+/// `mf_cobertura_20261225_jog19::psychic_allergy_*`, which plays the trigger
+/// against permanents of the chosen and of another colour.
 #[test]
-fn psychic_allergy_where_x_chosen_colour_count_stays_an_honest_gap() {
+fn psychic_allergy_where_x_chosen_colour_count_binds_the_scoped_player() {
     let parsed = parse_oracle_text(
         PSYCHIC_ALLERGY,
         "Psychic Allergy",
@@ -1155,20 +1154,27 @@ fn psychic_allergy_where_x_chosen_colour_count_stays_an_honest_gap() {
         .map(|ability| ability.effect.as_ref())
         .collect();
     assert!(
-        effects.iter().any(|effect| matches!(
-            effect,
-            Effect::Unimplemented { name, .. } if name == "where_x_binding"
-        )),
-        "the chosen-colour count has no typed home, so the clause must stay an \
-         honest where_x_binding gap: {effects:?}"
-    );
-    assert!(
         !effects
             .iter()
-            .any(|effect| matches!(effect, Effect::DealDamage { .. })),
-        "a lowered DealDamage here would mean the chosen-colour count was bound \
-         anyway and silently resolves to 0 while reading as supported: {effects:?}"
+            .any(|effect| matches!(effect, Effect::Unimplemented { .. })),
+        "the where-X clause must lower: {effects:?}"
     );
+    let counted = effects.iter().find_map(|effect| match effect {
+        Effect::DealDamage {
+            amount:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCount { filter },
+                },
+            ..
+        } => Some(filter),
+        _ => None,
+    });
+    let Some(TargetFilter::Typed(typed)) = counted else {
+        panic!("the damage counts typed permanents: {effects:?}");
+    };
+    assert_eq!(typed.controller, Some(ControllerRef::ScopedPlayer));
+    assert!(typed.properties.contains(&FilterProp::IsChosenColor));
+    assert!(typed.properties.contains(&FilterProp::NonToken));
 }
 
 /// CR 109.4 + CR 608.2c: Alpha Brawl's "that player" is the controller of the

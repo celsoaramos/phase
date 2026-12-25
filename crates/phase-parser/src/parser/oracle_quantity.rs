@@ -269,8 +269,7 @@ fn chosen_color_controlled_count(
     if typed.type_filters.is_empty() || typed.controller.is_some() {
         return None;
     }
-    let (after, prop) =
-        nom_quantity::parse_pre_controller_chosen_filter_suffix(remainder).ok()?;
+    let (after, prop) = nom_quantity::parse_pre_controller_chosen_filter_suffix(remainder).ok()?;
     let after = after.trim_start();
     let (controller, consumed) = super::oracle_target::parse_controller_suffix(after, ctx)?;
     if !after[consumed..].trim().is_empty() {
