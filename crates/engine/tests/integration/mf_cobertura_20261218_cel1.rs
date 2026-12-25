@@ -23005,3 +23005,68 @@ fn ramses_needs_the_loser_to_have_been_attacked() {
         None
     );
 }
+
+// ---------------------------------------------------------------------------
+// Ib Halfheart, Goblin Tactician: "Whenever another Goblin you control becomes
+// blocked, sacrifice it. If you do, it deals 4 damage to each creature
+// blocking it."
+// ---------------------------------------------------------------------------
+
+/// CR 608.2h + CR 509.1h: the Goblin is sacrificed first; it then deals 4
+/// damage, as it last existed, to each creature that was blocking it.
+#[test]
+fn ib_halfheart_sacrificed_goblin_damages_its_blockers() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(
+        P0,
+        "Ib Halfheart, Goblin Tactician",
+        3,
+        2,
+        "Whenever another Goblin you control becomes blocked, sacrifice it. If you do, it deals 4 damage to each creature blocking it.",
+    )
+    .with_subtypes(vec!["Goblin", "Advisor"]);
+    let goblin = s
+        .add_creature(P0, "Goblin", 1, 1)
+        .with_subtypes(vec!["Goblin"])
+        .id();
+    let wall_a = s.add_creature(P1, "Muro A", 0, 4).id();
+    let wall_b = s.add_creature(P1, "Muro B", 0, 5).id();
+    let bystander = s.add_creature(P1, "Espectador", 0, 4).id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(goblin, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("declara");
+    for _ in 0..10 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareBlockers { .. }
+        ) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner
+        .act(GameAction::DeclareBlockers {
+            assignments: vec![(wall_a, goblin), (wall_b, goblin)],
+        })
+        .expect("bloqueia");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    let zone = |id| runner.state().objects[&id].zone;
+    assert_eq!(zone(goblin), Zone::Graveyard, "o Goblin foi sacrificado");
+    assert_eq!(zone(wall_a), Zone::Graveyard, "Muro A levou 4");
+    assert_eq!(
+        runner.state().objects[&wall_b].damage_marked,
+        4,
+        "Muro B levou 4"
+    );
+    assert_eq!(runner.state().objects[&bystander].damage_marked, 0);
+}

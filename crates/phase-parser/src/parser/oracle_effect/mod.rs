@@ -43759,9 +43759,10 @@ fn blocked_attacker_damage_clause(
     };
     // CR 608.2h: an earlier instruction in the chain may move the attacker
     // first ("sacrifice it. If you do, it deals 4 damage to each creature
-    // blocking it", Ib Halfheart); the blockers it had then are last known
-    // information this binding does not read, so that shape stays a gap.
-    if !fixed_amount || ctx.chain_prior_publishers != ChainPriorPublishers::Absent {
+    // blocking it", Ib Halfheart). The attacker then deals the damage as it
+    // last existed on the battlefield, and "each creature blocking it" reads
+    // the block pairings on its departure row (`current_block_pair_holds`).
+    if !fixed_amount {
         return unbindable_damage_source_clause(original_clause);
     }
     match &mut clause.effect {
