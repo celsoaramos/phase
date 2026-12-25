@@ -701,6 +701,31 @@ fn allies_at_last_lets_the_shield_be_split() {
     );
 }
 
+const COMMON_GOAL: &str = "One or two target creatures you control each deal damage equal to their power to target creature an opponent controls.";
+
+#[test]
+fn common_goal_lets_the_shield_be_split() {
+    assert_shield_split(
+        |sc| {
+            let (ll, pl, wall) = two_sources(sc, 3, 4);
+            SpellTable {
+                spell: spell_card(sc, "Common Goal", false, COMMON_GOAL),
+                targets: vec![
+                    TargetRef::Object(ll),
+                    TargetRef::Object(pl),
+                    TargetRef::Object(wall),
+                ],
+                lifelinker: ll,
+                recipient: wall,
+                modes: Vec::new(),
+                attach: None,
+            }
+        },
+        3,
+        4,
+    );
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -714,6 +739,7 @@ fn shared_shield_card_faces_have_no_gap() {
     );
     let faces: &[Face] = &[
         ("Allies at Last", &["Affinity"], &["Instant"], &[], "Affinity for Allies (This spell costs {1} less to cast for each Ally you control.)\nUp to two target creatures you control each deal damage equal to their power to target creature an opponent controls."),
+        ("Common Goal", &[], &["Sorcery"], &[], "One or two target creatures you control each deal damage equal to their power to target creature an opponent controls."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
