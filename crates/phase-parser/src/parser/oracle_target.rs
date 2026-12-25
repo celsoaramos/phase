@@ -2314,6 +2314,13 @@ fn parse_target_with_referent<'a>(
                 TargetFilter::Neighbor { direction }
             }),
             value(TargetFilter::ParentTarget, tag("the player")),
+            // CR 508.1 + CR 608.2c: "the creature that attacked" in an attack
+            // trigger names the attacking creature the event bound, exactly as
+            // "that creature" does (Aradesh, the Founder). Longer phrase first.
+            value(
+                TargetFilter::ParentTarget,
+                tag("the creature that attacked"),
+            ),
             value(TargetFilter::ParentTarget, tag("the creature")),
             value(TargetFilter::ParentTarget, tag("the spell")),
             value(TargetFilter::ParentTarget, tag("the land")),
@@ -7523,6 +7530,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn

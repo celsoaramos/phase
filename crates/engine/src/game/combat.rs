@@ -413,6 +413,14 @@ pub struct CombatState {
         serialize_with = "crate::types::deterministic_serde::hash_set"
     )]
     pub attacking_incarnations_this_combat: HashSet<ObjectIncarnationRef>,
+    /// CR 702.154c + CR 400.7: Every attacker that enlisted a creature this
+    /// combat (paid its enlist cost by tapping that creature), pinned to the
+    /// attacker's exact incarnation, in enlist order without repeats. Read by
+    /// `FilterProp::EnlistedThisCombat`. Boxed (8 B inline): it is filled only
+    /// in a combat where an enlist cost was paid, and `GameState` is at its
+    /// stack budget (`types/game_state_size.rs`).
+    #[serde(default)]
+    pub enlisted_attackers_this_combat: Option<Box<Vec<ObjectIncarnationRef>>>,
     /// CR 509.1g + CR 400.7: Every blocker/attacker pair created by declaring
     /// blockers this combat, including band members (CR 702.22h), each side
     /// pinned to its exact incarnation. Historical record, not live blocker
@@ -472,6 +480,7 @@ impl PartialEq for CombatState {
             && self.creature_attacked_defenders_this_combat
                 == other.creature_attacked_defenders_this_combat
             && self.attacking_incarnations_this_combat == other.attacking_incarnations_this_combat
+            && self.enlisted_attackers_this_combat == other.enlisted_attackers_this_combat
             && self.creature_blocked_attackers_this_combat
                 == other.creature_blocked_attackers_this_combat
             && self.removed_attackers_this_combat == other.removed_attackers_this_combat
@@ -483,6 +492,25 @@ impl PartialEq for CombatState {
 }
 
 impl Eq for CombatState {}
+
+impl CombatState {
+    /// CR 702.154c: record that `attacker` enlisted a creature this combat.
+    pub fn record_enlisted_attacker(&mut self, attacker: ObjectIncarnationRef) {
+        let enlisted = self
+            .enlisted_attackers_this_combat
+            .get_or_insert_with(Box::default);
+        if !enlisted.contains(&attacker) {
+            enlisted.push(attacker);
+        }
+    }
+
+    /// CR 702.154c: whether this exact incarnation enlisted a creature this combat.
+    pub fn enlisted_this_combat(&self, attacker: &ObjectIncarnationRef) -> bool {
+        self.enlisted_attackers_this_combat
+            .as_deref()
+            .is_some_and(|enlisted| enlisted.contains(attacker))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttackerInfo {

@@ -23392,3 +23392,217 @@ fn azra_oddsmaker_draws_two_when_the_chosen_creature_connects() {
 fn azra_oddsmaker_ignores_damage_from_an_unchosen_creature() {
     assert_eq!(azra_oddsmaker(false), (0, true));
 }
+
+const ARADESH_THE_FOUNDER: &str = "Enlist (As this creature attacks, you may tap a nonattacking creature you control without summoning sickness. When you do, add its power to this creature's until end of turn.)\nWhenever a creature you control attacks, if it enlisted a creature this combat, the creature that attacked gains double strike until end of turn. If that creature's power is 4 or greater, draw a card.";
+const LINEBREAKER_BALOTH: &str = "Enlist (As this creature attacks, you may tap a nonattacking creature you control without summoning sickness. When you do, add its power to this creature's until end of turn.)";
+
+/// P0 controls Aradesh (1/4), Linebreaker Baloth (4/5) and Grizzly Bears (2/2),
+/// each with its card-data keywords. `baloth_attacks` picks the attacker
+/// (Baloth, or Aradesh itself); it enlists the Bears when `enlist`. Returns
+/// (attacker has double strike, cards drawn).
+fn aradesh_the_founder(baloth_attacks: bool, enlist: bool) -> (bool, usize) {
+    use engine::game::combat::AttackTarget;
+    use engine::game::keywords::has_keyword;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["C1", "C2", "C3"]);
+    let aradesh = s
+        .add_creature(P0, "Aradesh, the Founder", 1, 4)
+        .from_oracle_text_with_keywords(&["Enlist"], ARADESH_THE_FOUNDER)
+        .id();
+    let baloth = s
+        .add_creature(P0, "Linebreaker Baloth", 4, 5)
+        .from_oracle_text_with_keywords(&["Enlist"], LINEBREAKER_BALOTH)
+        .id();
+    let bears = s.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let attacker = if baloth_attacks { baloth } else { aradesh };
+    let mut runner = s.build();
+    let library_before = runner.state().players[0].library.len();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("ataque declarado");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::EnlistChoice { attacker: a, .. } if a == attacker),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::ChooseEnlist {
+            target: enlist.then_some(bears),
+        })
+        .expect("escolha de alistamento");
+    assert_eq!(runner.state().objects[&bears].tapped, enlist);
+    resolve_stack(&mut runner);
+    (
+        has_keyword(&runner.state().objects[&attacker], &Keyword::DoubleStrike),
+        library_before - runner.state().players[0].library.len(),
+    )
+}
+
+#[test]
+fn aradesh_the_founder_grants_double_strike_and_draws_for_a_strong_enlister() {
+    // Baloth's power is 4 before (6 after) the enlist bonus: double strike and
+    // a card, whichever of the two attack triggers resolves first.
+    assert_eq!(aradesh_the_founder(true, true), (true, 1));
+}
+
+#[test]
+fn aradesh_the_founder_grants_itself_double_strike_without_drawing_when_weak() {
+    // Aradesh enlists the Bears: 1 + 2 = 3 power, double strike, no card.
+    assert_eq!(aradesh_the_founder(false, true), (true, 0));
+}
+
+#[test]
+fn aradesh_the_founder_ignores_an_attacker_that_did_not_enlist() {
+    assert_eq!(aradesh_the_founder(true, false), (false, 0));
+}
+
+const SIGIL_CAPTAIN: &str = "Whenever a creature you control enters, if that creature is 1/1, put two +1/+1 counters on it.";
+
+/// P0 controls Sigil Captain and casts a {0} creature: Memnite (1/1) when
+/// `one_one`, otherwise Ornithopter (0/2, flying). Returns the +1/+1 counters
+/// on the entered creature.
+fn sigil_captain(one_one: bool) -> u32 {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Sigil Captain", 3, 3, SIGIL_CAPTAIN);
+    let entrant = if one_one {
+        s.add_creature_to_hand(P0, "Memnite", 1, 1)
+            .with_mana_cost(free())
+            .id()
+    } else {
+        s.add_creature_to_hand(P0, "Ornithopter", 0, 2)
+            .with_mana_cost(free())
+            .from_oracle_text_with_keywords(&["Flying"], "Flying")
+            .id()
+    };
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, entrant), "a criatura é conjurada");
+    resolve_stack(&mut runner);
+    let obj = &runner.state().objects[&entrant];
+    assert_eq!(obj.zone, Zone::Battlefield);
+    obj.counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[test]
+fn sigil_captain_grows_an_entering_one_one() {
+    assert_eq!(sigil_captain(true), 2);
+}
+
+#[test]
+fn sigil_captain_ignores_an_entering_creature_that_is_not_one_one() {
+    assert_eq!(sigil_captain(false), 0);
+}
+
+const TAEKO_THE_PATIENT_AVALANCHE: &str = "Taeko enters tapped.\nWhenever another creature you control leaves the battlefield, if it didn't die, scry 1 and put a +1/+1 counter on Taeko.\nWhenever Taeko attacks, you may pay {U/B}. When you do, target attacking creature can't be blocked this turn.";
+
+/// P0 controls Taeko and Grizzly Bears, then removes the Bears with Unsummon
+/// (`bounce`) or Doom Blade. Returns the +1/+1 counters on Taeko and where the
+/// Bears went.
+fn taeko_the_patient_avalanche(bounce: bool) -> (u32, Zone) {
+    use engine::types::counter::CounterType;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["C1", "C2"]);
+    let taeko = s
+        .add_creature(P0, "Taeko, the Patient Avalanche", 4, 5)
+        .from_oracle_text_with_keywords(&["Scry"], TAEKO_THE_PATIENT_AVALANCHE)
+        .id();
+    let bears = s.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let spell = if bounce {
+        s.add_spell_to_hand_from_oracle(
+            P0,
+            "Unsummon",
+            true,
+            "Return target creature to its owner's hand.",
+        )
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 0,
+        })
+        .id()
+    } else {
+        s.add_spell_to_hand_from_oracle(P0, "Doom Blade", true, "Destroy target nonblack creature.")
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Black],
+                generic: 1,
+            })
+            .id()
+    };
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Blue, ManaType::Black, ManaType::Colorless],
+    );
+    let _ = runner.cast(spell).target_object(bears).commit();
+    resolve_stack(&mut runner);
+    (
+        runner.state().objects[&taeko]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        runner.state().objects[&bears].zone,
+    )
+}
+
+#[test]
+fn taeko_grows_when_another_creature_leaves_without_dying() {
+    assert_eq!(taeko_the_patient_avalanche(true), (1, Zone::Hand));
+}
+
+#[test]
+fn taeko_ignores_a_creature_that_died() {
+    assert_eq!(taeko_the_patient_avalanche(false), (0, Zone::Graveyard));
+}
+
+const PSYCHOGENIC_PROBE: &str = "Whenever a spell or ability causes a player to shuffle their library, this artifact deals 2 damage to that player.";
+const CLEAR_THE_MIND: &str =
+    "Target player shuffles their graveyard into their library.\nDraw a card.";
+
+/// Three players. P0 controls Psychogenic Probe and casts Clear the Mind
+/// targeting `target`, who shuffles. Returns each player's life total.
+fn psychogenic_probe(target: PlayerId) -> [i32; 3] {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1, PlayerId(2)] {
+        s.with_library_top(player, &["L1", "L2", "L3"]);
+    }
+    s.add_artifact_from_oracle(P0, "Psychogenic Probe", PSYCHOGENIC_PROBE);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Clear the Mind", false, CLEAR_THE_MIND)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 2,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Blue, ManaType::Colorless, ManaType::Colorless],
+    );
+    let _ = runner.cast(spell).target_player(target).commit();
+    resolve_stack(&mut runner);
+    let players = &runner.state().players;
+    [players[0].life, players[1].life, players[2].life]
+}
+
+#[test]
+fn psychogenic_probe_damages_the_opponent_who_shuffled() {
+    assert_eq!(psychogenic_probe(P1), [20, 18, 20]);
+}
+
+#[test]
+fn psychogenic_probe_damages_its_own_controller_when_they_shuffle() {
+    assert_eq!(psychogenic_probe(P0), [18, 20, 20]);
+}

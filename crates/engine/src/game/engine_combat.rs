@@ -313,6 +313,14 @@ pub(super) fn apply_attack_enlist(
     let tap_event_start = events.len();
     crate::game::restrictions::tap_permanent_for_cost(state, tapped, events)?;
 
+    // CR 702.154c: this attacker enlisted a creature this combat.
+    if let Some(attacker_ref) = state.objects.get(&attacker).map(
+        <crate::types::identifiers::ObjectIncarnationRef as crate::game::game_object::ObjectIncarnationRefExt>::from_object,
+    ) {
+        if let Some(combat) = state.combat.as_mut() {
+            combat.record_enlisted_attacker(attacker_ref);
+        }
+    }
     let enlisted = GameEvent::CreatureEnlisted {
         attacker,
         tapped,

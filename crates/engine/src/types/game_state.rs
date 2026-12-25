@@ -50681,6 +50681,12 @@ impl GameState {
             for reference in combat
                 .attacking_incarnations_this_combat
                 .iter()
+                .chain(
+                    combat
+                        .enlisted_attackers_this_combat
+                        .iter()
+                        .flat_map(|v| v.iter()),
+                )
                 .chain(combat.attacked_permanents.values())
                 .chain(
                     combat
@@ -51070,6 +51076,13 @@ impl GameState {
                 std::mem::take(&mut combat.attacking_incarnations_this_combat),
                 &mut |reference| rank_incarnation(reference),
             );
+            if let Some(enlisted) = combat.enlisted_attackers_this_combat.as_mut() {
+                for reference in enlisted.iter_mut() {
+                    rank_incarnation(reference);
+                }
+                enlisted.sort();
+                enlisted.dedup();
+            }
             for reference in combat.attacked_permanents.values_mut() {
                 rank_incarnation(reference);
             }
@@ -51751,6 +51764,7 @@ impl GameState {
             let crate::game::combat::CombatState {
                 // RANKED:
                 attacking_incarnations_this_combat: _,
+                enlisted_attackers_this_combat: _,
                 attacked_permanents: _,
                 creature_blocked_attackers_this_combat: _,
                 removed_attacker_defenders: _,

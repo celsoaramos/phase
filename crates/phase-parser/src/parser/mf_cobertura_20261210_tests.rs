@@ -1769,3 +1769,98 @@ fn event_trigger_after_an_untargeted_choice_watches_the_chosen_set() {
     );
     assert!(json.contains(r#""uses_tracked_set":true"#), "{json}");
 }
+
+/// CR 603.4 + CR 702.154c: Aradesh, the Founder — "if it enlisted a creature
+/// this combat" is an intervening-if on the triggering attacker, and "the
+/// creature that attacked" names that attacker.
+#[test]
+fn aradesh_the_founder_gates_on_the_attacker_having_enlisted() {
+    let parsed = parse(
+        "Enlist (As this creature attacks, you may tap a nonattacking creature you control without summoning sickness. When you do, add its power to this creature's until end of turn.)\nWhenever a creature you control attacks, if it enlisted a creature this combat, the creature that attacked gains double strike until end of turn. If that creature's power is 4 or greater, draw a card.",
+        "Aradesh, the Founder",
+        &[crate::types::keywords::Keyword::Enlist],
+        &["Creature"],
+        &["Human", "Soldier"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(
+            r#""condition":{"type":"EventObjectMatchesFilter","filter":{"type":"Typed","type_filters":["Creature"],"controller":null,"properties":[{"type":"EnlistedThisCombat"}]}}"#
+        ),
+        "{json}"
+    );
+    assert!(json.contains(r#""keyword":"DoubleStrike""#), "{json}");
+    assert!(
+        json.contains(r#""target":{"type":"TriggeringSource"}"#),
+        "{json}"
+    );
+}
+
+/// CR 603.4 + CR 208.1: Sigil Captain — "if that creature is 1/1" is an exact
+/// power-and-toughness intervening-if on the entering creature.
+#[test]
+fn sigil_captain_gates_on_the_entering_creature_being_one_one() {
+    let parsed = parse(
+        "Whenever a creature you control enters, if that creature is 1/1, put two +1/+1 counters on it.",
+        "Sigil Captain",
+        &[],
+        &["Creature"],
+        &["Rhino", "Soldier"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    for stat in ["Power", "Toughness"] {
+        let prop = format!(
+            r#"{{"type":"PtComparison","stat":"{stat}","scope":"Current","comparator":"EQ","value":{{"type":"Fixed","value":1}}}}"#
+        );
+        assert!(json.contains(&prop), "{stat}: {json}");
+    }
+    assert!(
+        json.contains(r#""type":"ZoneChangeObjectMatchesFilter""#),
+        "{json}"
+    );
+}
+
+/// CR 603.4 + CR 700.4: Taeko, the Patient Avalanche — "if it didn't die" on a
+/// leaves-the-battlefield trigger is the negated battlefield-to-graveyard move.
+#[test]
+fn taeko_gates_on_the_departure_not_being_a_death() {
+    let parsed = parse(
+        "Taeko enters tapped.\nWhenever another creature you control leaves the battlefield, if it didn't die, scry 1 and put a +1/+1 counter on Taeko.\nWhenever Taeko attacks, you may pay {U/B}. When you do, target attacking creature can't be blocked this turn.",
+        "Taeko, the Patient Avalanche",
+        // Card data lists the Scry keyword action.
+        &["Scry".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Creature"],
+        &["Turtle", "Ninja"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(
+            r#""condition":{"type":"Not","condition":{"type":"ZoneChangeObjectMatchesFilter","origin":"Battlefield","destination":"Graveyard""#
+        ),
+        "{json}"
+    );
+}
+
+/// CR 701.24a: Psychogenic Probe — "a spell or ability causes a player to
+/// shuffle their library" is that player's shuffle event; "that player" is the
+/// shuffling player.
+#[test]
+fn psychogenic_probe_triggers_on_a_player_shuffle() {
+    let parsed = parse(
+        "Whenever a spell or ability causes a player to shuffle their library, this artifact deals 2 damage to that player.",
+        "Psychogenic Probe",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains(r#""mode":"Shuffled""#), "{json}");
+    assert!(
+        json.contains(r#""target":{"type":"TriggeringPlayer"}"#),
+        "{json}"
+    );
+}

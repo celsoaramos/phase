@@ -5565,9 +5565,14 @@ fn parse_subject_application_for(
     // "Whenever equipped creature attacks, draw a card and reveal it. The
     // creature gets +X/+X …"). With an earlier target in the chain it keeps
     // the parent-target reading below.
-    let is_definite_creature = all_consuming(tag::<_, _, OracleError<'_>>("the creature"))
-        .parse(lower.as_str())
-        .is_ok();
+    // CR 508.1: "the creature that attacked" (Aradesh, the Founder) is the same
+    // definite anaphor in an attack trigger.
+    let is_definite_creature = all_consuming((
+        tag::<_, _, OracleError<'_>>("the creature"),
+        opt(tag(" that attacked")),
+    ))
+    .parse(lower.as_str())
+    .is_ok();
     let definite_trigger_creature = is_definite_creature
         && ctx.subject.is_some()
         && !ctx.parent_target_available
@@ -5599,8 +5604,13 @@ fn parse_subject_application_for(
         // CR 608.2c: "that creature/permanent/land" — anaphoric back-reference to a
         // previously mentioned object in the same effect sequence. Strip "that " and parse
         // the remainder as a type phrase. Covers all "that [type]" patterns generically.
-        let consumed = lower.len() - rest_subject.len();
-        let original_rest = &subject[consumed..];
+        // The definite trigger anaphor ("the creature", "the creature that
+        // attacked") names its noun "creature", which sits after "the ".
+        let original_rest = if definite_trigger_creature {
+            &subject["the ".len().."the creature".len()]
+        } else {
+            &subject[lower.len() - rest_subject.len()..]
+        };
         let (filter, rem) =
             parse_type_phrase_folding_with_ctx(original_rest, &mut ctx.clone_player_antecedents());
         if rem.trim().is_empty() && !matches!(filter, TargetFilter::Any) {
@@ -11001,6 +11011,9 @@ pub(crate) fn starts_with_subject_prefix(lower: &str) -> bool {
                 (),
                 (
                     tag("the creature "),
+                    // CR 508.1 + CR 608.2c: "the creature that attacked" in an
+                    // attack trigger is the same anaphor (Aradesh, the Founder).
+                    opt(tag("that attacked ")),
                     peek(alt((
                         tag("is "),
                         tag("gets "),

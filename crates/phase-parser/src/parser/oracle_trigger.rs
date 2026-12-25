@@ -2467,6 +2467,8 @@ pub(crate) fn parse_trigger_line_with_index_ir(
         strip_damaged_object_history_gate(&cond_lower, effect_text);
     let (effect_text, attacked_player_alone_gate) =
         strip_attacked_player_alone_gate(&cond_lower, effect_text);
+    let (effect_text, departed_without_dying_gate) =
+        strip_departed_without_dying_gate(&cond_lower, effect_text);
     let (effect_text, damage_share_gate) = strip_damage_share_gate(&cond_lower, effect_text);
     let effect_lower = effect_text.to_lowercase();
     let after_structural_if = effect_lower
@@ -2507,12 +2509,16 @@ pub(crate) fn parse_trigger_line_with_index_ir(
         Some(gate) => Some(append_trigger_condition(if_condition, gate)),
         None => if_condition,
     };
-    let if_condition = [damaged_object_history_gate, attacked_player_alone_gate]
-        .into_iter()
-        .flatten()
-        .fold(if_condition, |existing, gate| {
-            Some(append_trigger_condition(existing, gate))
-        });
+    let if_condition = [
+        damaged_object_history_gate,
+        attacked_player_alone_gate,
+        departed_without_dying_gate,
+    ]
+    .into_iter()
+    .flatten()
+    .fold(if_condition, |existing, gate| {
+        Some(append_trigger_condition(existing, gate))
+    });
     let optional_player = optional_player_from_effect_body(&effect_without_if)
         .or_else(|| after_structural_if.and_then(optional_player_from_effect_body))
         .or_else(|| scoped_phase_that_player_may(&cond_lower, &effect_without_if))
@@ -11576,6 +11582,39 @@ fn extract_if_condition_with_card_name(
         }
     }
 
+    // CR 603.4 + CR 702.154c: "if it enlisted a creature this combat"
+    // (Aradesh, the Founder) — an intervening-if on the triggering attacker,
+    // read from the combat's enlist ledger. Leading position only: a trailing
+    // form would be a resolution conditional, not an intervening-if.
+    if trigger_zone_change.is_none() {
+        fn enlisted_combinator(i: &str) -> nom::IResult<&str, (), OracleError<'_>> {
+            value(
+                (),
+                (
+                    tag("if it enlisted "),
+                    alt((tag("a creature"), tag("another creature"))),
+                    tag(" this combat"),
+                ),
+            )
+            .parse(i)
+        }
+        if let Some((before, (), rest)) = scan_preceded(&lower, enlisted_combinator) {
+            if before.trim().is_empty() && rest.starts_with(',') {
+                let pos = before.len();
+                let clause_len = lower.len() - before.len() - rest.len();
+                return IfExtraction::hoisted(
+                    strip_condition_clause(text, pos, clause_len),
+                    TriggerCondition::EventObjectMatchesFilter {
+                        filter: TargetFilter::Typed(
+                            TypedFilter::creature()
+                                .properties(vec![FilterProp::EnlistedThisCombat]),
+                        ),
+                    },
+                );
+            }
+        }
+    }
+
     // CR 603.4 + CR 700.4 + CR 120.1: dies-trigger "if ... dealt damage to it
     // this turn" intervening-if (Hawkeye, Avenging Archer) — the intervening-if
     // sibling of the event-embedded "a creature dealt damage by ~ this turn
@@ -12461,6 +12500,52 @@ fn parse_entering_pt_vs_source_condition(input: &str) -> OracleResult<'_, Trigge
     ))
 }
 
+/// CR 603.4 + CR 208.1: "if that creature is N/M" / "if it's a N/M" (Sigil
+/// Captain: "Whenever a creature you control enters, if that creature is 1/1,
+/// put two +1/+1 counters on it") — an exact power-and-toughness
+/// intervening-if on the entering object. An enters trigger is not a CR 603.10a
+/// look-back trigger, so `PtValueScope::Current` reads the entrant's post-layer
+/// values, at trigger time and again on resolution. Enters heads only.
+fn parse_entering_exact_pt_condition(
+    input: &str,
+    head_enters_battlefield: bool,
+) -> OracleResult<'_, TriggerCondition> {
+    if !head_enters_battlefield {
+        return fail().parse(input);
+    }
+    let (rest, (_, _, power, _, toughness)) = (
+        alt((
+            tag("if that creature is "),
+            tag("if it is "),
+            tag("if it's "),
+        )),
+        opt(tag("a ")),
+        nom_primitives::parse_number,
+        tag("/"),
+        nom_primitives::parse_number,
+    )
+        .parse(input)?;
+    let exact = |stat, value: u32| FilterProp::PtComparison {
+        stat,
+        scope: PtValueScope::Current,
+        comparator: Comparator::EQ,
+        value: QuantityExpr::Fixed {
+            value: value as i32,
+        },
+    };
+    Ok((
+        rest,
+        TriggerCondition::ZoneChangeObjectMatchesFilter {
+            origin: None,
+            destination: Zone::Battlefield,
+            filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                exact(PtStat::Power, power),
+                exact(PtStat::Toughness, toughness),
+            ])),
+        },
+    ))
+}
+
 /// CR 208.1: Parse a bare power/toughness stat word into `PtStat`. Shared by the
 /// entering-object P/T-vs-source recognizers and the dying-object P/T-vs-fixed
 /// recognizer.
@@ -12848,6 +12933,10 @@ fn parse_zone_change_object_filter_condition<'a>(
         return Ok((rest, condition));
     }
     if let Ok((rest, condition)) = parse_entering_pt_vs_source_condition(input) {
+        return Ok((rest, condition));
+    }
+    if let Ok((rest, condition)) = parse_entering_exact_pt_condition(input, head_enters_battlefield)
+    {
         return Ok((rest, condition));
     }
     if let Ok((rest, condition)) = parse_zone_change_object_token_contraction_intervening_if(input)
@@ -17311,6 +17400,8 @@ fn parse_trigger_condition_inner(
     .parse(lower.as_str())
     .map(|(rest, _)| rest)
     .unwrap_or(&lower);
+    let causative_shuffle = strip_spell_or_ability_shuffle_cause(after_keyword);
+    let after_keyword = causative_shuffle.as_deref().unwrap_or(after_keyword);
 
     // Parse the subject ("~", "another creature you control", "a creature", etc.)
     // CR 603.2c: Detect "one or more" quantifier for batched trigger semantics.
@@ -19724,6 +19815,70 @@ fn strip_attacked_player_alone_gate(
                     minimum: 1,
                     filter: None,
                     scope: CoAttackerScope::SameAttackTarget,
+                }),
+            }),
+        ),
+        None => (effect_text, None),
+    }
+}
+
+/// CR 701.24a + CR 608.2: "a spell or ability causes <player> to shuffle
+/// <library>" (Psychogenic Probe) is the shuffle event of <player>: during a
+/// game, every instruction to shuffle a library comes from a resolving spell or
+/// ability. Rewrites the head to "<player> shuffle <library>" for the shared
+/// shuffle-event arm. A qualified cause ("a spell or ability an opponent
+/// controls") restricts the event and is not admitted.
+fn strip_spell_or_ability_shuffle_cause(after_keyword: &str) -> Option<String> {
+    let (rest, (_, subject, _)) = (
+        tag::<_, _, OracleError<'_>>("a spell or ability causes "),
+        take_until(" to shuffle"),
+        tag(" to "),
+    )
+        .parse(after_keyword)
+        .ok()?;
+    Some(format!("{subject} {rest}"))
+}
+
+/// CR 603.4 + CR 700.4 + CR 603.6c: "Whenever <object> leaves the battlefield,
+/// if it didn't die, …" (Taeko, the Patient Avalanche) — the departing object
+/// went somewhere other than a graveyard ("dies" means put into a graveyard
+/// from the battlefield). Read from the zone-change event itself, so the gate is
+/// the negation of the battlefield→graveyard move. Only a leaves-the-battlefield
+/// head proves the anchor: on any other event the negated move would hold
+/// vacuously. The clause must lead the effect text.
+#[inline(never)]
+fn strip_departed_without_dying_gate(
+    cond_lower: &str,
+    effect_text: String,
+) -> (String, Option<TriggerCondition>) {
+    let leaves_head = nom_primitives::scan_preceded(cond_lower, |i| {
+        (
+            tag::<_, _, OracleError<'_>>("leaves the battlefield"),
+            nom::combinator::eof,
+        )
+            .parse(i)
+    })
+    .is_some();
+    if !leaves_head {
+        return (effect_text, None);
+    }
+    let effect_lower = effect_text.to_lowercase();
+    let consumed = (
+        tag::<_, _, OracleError<'_>>("if it "),
+        alt((tag("didn't"), tag("didn\u{2019}t"), tag("did not"))),
+        tag(" die, "),
+    )
+        .parse(effect_lower.as_str())
+        .ok()
+        .map(|(rest, _)| effect_lower.len() - rest.len());
+    match consumed {
+        Some(consumed) => (
+            effect_text[consumed..].to_string(),
+            Some(TriggerCondition::Not {
+                condition: Box::new(TriggerCondition::ZoneChangeObjectMatchesFilter {
+                    origin: Some(Zone::Battlefield),
+                    destination: Zone::Graveyard,
+                    filter: TargetFilter::Typed(TypedFilter::default()),
                 }),
             }),
         ),
