@@ -9438,6 +9438,8 @@ mod tests {
         active: bool,
     ) -> Option<AttackTarget> {
         let mut state = setup();
+        // As recorded: 40 life against 39. Behind on life the objective is a race.
+        state.players[0].life = 40;
         state.players[1].life = life;
         let raider = add_creature(&mut state, PlayerId(0), "Raider", 4, 2, vec![]);
         let pw = add_planeswalker(&mut state, PlayerId(1), loyalty);

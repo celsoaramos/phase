@@ -2706,8 +2706,9 @@ pub(crate) fn recover_terminal_resolution_rest_on_restore(
     // went on the stack, a "when you do" trigger whose target was just chosen.
     // The next action retires it before doing anything else, so a game saved in
     // that window is sound; retire it here the same way. One that is not
-    // finished, or still owes its spell's final part, is refused below.
-    if state.stack_resolution_session.is_none() {
+    // finished, that still owes its spell's final part, or that no stack pop
+    // installed (`resolving_stack_metadata` records the pop) is refused below.
+    if state.stack_resolution_session.is_none() && state.resolving_stack_metadata.is_some() {
         retire_resolution_finished_before_action(state);
     }
 
