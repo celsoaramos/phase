@@ -733,10 +733,10 @@
   },
   {
    "carta": "Sanwell, Avenger Ace",
-   "estado": "bloqueada",
-   "grupo": 74,
-   "motivo": "Conjurar 'a Vehicle or artifact creature spell from among them' com teto de valor de mana não é representável.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec40): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec40",
+   "grupo": 74
   },
   {
    "carta": "Churning Reservoir",
@@ -1553,10 +1553,10 @@
   },
   {
    "carta": "Wall of Shadows",
-   "estado": "bloqueada",
-   "grupo": 200,
-   "motivo": "a linha estática cai no modo Other sem efeito; a imunidade a mágicas que só podem mirar Muralhas não é modelada",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec40): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec40",
+   "grupo": 200
   },
   {
    "carta": "Lumbering Megasloth",
@@ -2027,17 +2027,17 @@
   },
   {
    "carta": "Ian Malcolm, Chaotician",
-   "estado": "bloqueada",
-   "grupo": 269,
-   "motivo": "Permissão de conjurar cartas que você não possui exiladas com Ian durante o turno de cada jogador não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec40): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec40",
+   "grupo": 269
   },
   {
    "carta": "Share the Spoils",
-   "estado": "bloqueada",
-   "grupo": 270,
-   "motivo": "em cada turno, cada jogador pode jogar um card exilado por esta encantamento (uma vez por turno, mana de qualquer cor): falta a permissão por jogador sobre o exílio ligado",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec40): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec40",
+   "grupo": 270
   },
   {
    "carta": "Elvish Refueler",
@@ -3657,10 +3657,10 @@
   },
   {
    "carta": "Carth the Lion",
-   "estado": "bloqueada",
-   "grupo": 64,
-   "motivo": "\"Planeswalkers' loyalty abilities you activate cost an additional [+1]\" não tem estática que modifique custo de lealdade",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec40): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec40",
+   "grupo": 64
   },
   {
    "carta": "Narset of the Ancient Way",
@@ -5237,9 +5237,9 @@
   },
   {
    "carta": "Old Fat Spider Can't See Me",
-   "estado": "bloqueada",
-   "motivo": "capítulo II: o motor recusa escudo de prevenção com prazo \"enquanto esta Saga estiver no campo\" (CR 611.2a; termina também se a Saga sai de fase, CR 702.26f), e \"up to one target creature\" como fonte ainda não é lido",
-   "branch": "card/mf-cobertura-20261221-mec21",
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec40): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec40",
    "grupo": 52
   },
   {
@@ -5258,9 +5258,10 @@
   },
   {
    "carta": "Burn at the Stake",
-   "estado": "bloqueada",
-   "grupo": 64,
-   "motivo": "o custo adicional \"tap any number of untapped creatures\" de mágica não é pago pelo motor (o EffectCost de virar só existe em habilidade ativada) e a mágica não guarda quais criaturas foram viradas para a resolução contar; a cobertura agora acusa a lacuna (Cost:spell_tap_effect_cost_unpaid), também na Explosive Singularity"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec40): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec40",
+   "grupo": 64
   },
   {
    "carta": "Irencrag Feat",
@@ -5892,9 +5893,10 @@
   },
   {
    "carta": "Nathan Drake, Treasure Hunter",
-   "estado": "bloqueada",
-   "grupo": 5,
-   "motivo": "gastar mana como qualquer cor em mágica que você não é dono + conjurar dentre as exiladas: o limite de conjuração não é representável (unrepresentable_cast_cap)"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec40): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec40",
+   "grupo": 5
   },
   {
    "carta": "Southport Keep",
@@ -7730,8 +7732,9 @@
   },
   {
    "carta": "Detection Tower",
-   "estado": "bloqueada",
-   "motivo": "o upstream falha fechado de propósito (targeting_bypass_unmodeled): o IgnoreHexproof não tem filtro de sujeito e o hexproof de JOGADOR não é consultado; precisa da peça de bypass com sujeito"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec40): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec40"
   },
   {
    "carta": "Elspeth Conquers Death",
@@ -8298,8 +8301,9 @@
   },
   {
    "carta": "Sokrates, Athenian Teacher",
-   "estado": "bloqueada",
-   "motivo": "erro calado: o Diálogo ('{T}: Until end of turn, target creature gains \"If this creature would deal combat damage to a player, prevent that damage. … each draw half that many cards\"') vira AddTargetReplacement de CreateToken — não previne o dano nem compra. O hexproof enquanto desvirado funciona (teste em mf_cobertura_20261213_madrugada.rs)."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec40): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec40"
   },
   {
    "carta": "Tax Collector",
