@@ -5752,8 +5752,24 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // resolves after either branch (for example, Wedding Announcement's
             // three-counter transform also follows its Human-token branch).
             if chain.sub_link == SubAbilityLink::SequentialSibling {
+                // CR 603.12: a "When you do" reflexive is not independent — it
+                // keys off the action the resolution offered. When only the
+                // otherwise branch offers one ("Otherwise, you may pay {X}. When
+                // you do, …" — Rose Room Treasurer), the reflexive follows that
+                // branch alone.
+                let reflexive_follows_only_else =
+                    matches!(chain.condition, Some(AbilityCondition::WhenYouDo))
+                        && !branch_offers_reflexive_action(&prev)
+                        && prev
+                            .else_ability
+                            .as_deref()
+                            .is_some_and(branch_offers_reflexive_action);
                 if let Some(else_chain) = prev.else_ability.as_mut() {
                     append_to_deepest_sub_ability(else_chain, Some(Box::new(chain.clone())));
+                }
+                if reflexive_follows_only_else {
+                    chain = prev;
+                    continue;
                 }
             }
             if prev.sub_ability.is_some() {
@@ -6440,6 +6456,20 @@ pub(super) fn bind_repeat_directives(root: &mut AbilityDefinition) -> bool {
 // would stay green. Naming them means C5's diff has to VISIBLY keep calling them.
 //
 // C4 is pure code motion: bodies are byte-identical, call order is unchanged.
+
+/// CR 603.12: whether a branch's own instruction chain (its `sub_ability`
+/// links, not its otherwise branch) offers an action a "When you do" reflexive
+/// can key off: an optional instruction or a cost payment.
+fn branch_offers_reflexive_action(def: &AbilityDefinition) -> bool {
+    let mut cursor = Some(def);
+    while let Some(node) = cursor {
+        if node.optional || matches!(&*node.effect, Effect::PayCost { .. }) {
+            return true;
+        }
+        cursor = node.sub_ability.as_deref();
+    }
+    false
+}
 
 /// R1 — CR 608.2c + CR 601.2b: the ELSE-SIDE half of `FoldSearchIntoElse`.
 ///

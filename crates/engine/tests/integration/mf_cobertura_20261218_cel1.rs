@@ -23252,3 +23252,96 @@ fn soulgazer_leaves_other_face_down_creatures_hidden() {
     let (_, unlooked) = soulgazer_names_seen_by_looker();
     assert_eq!(unlooked, engine::game::visibility::HIDDEN_CARD_NAME);
 }
+
+// ---------------------------------------------------------------------------
+// Rose Room Treasurer: a Treasure on the first and second resolutions this
+// turn; otherwise an optional {X} payment whose reflexive deals X damage.
+// CR 608.2c: "this is the first or second time" reads how many times this
+// ability resolved this turn. CR 603.12: the reflexive follows the payment.
+// ---------------------------------------------------------------------------
+
+const ROSE_ROOM_TREASURER: &str = "Alliance — Whenever another creature you control enters, create a Treasure token if this is the first or second time this ability has resolved this turn. Otherwise, you may pay {X}. When you do, this creature deals X damage to any target.";
+
+/// Casts `entries` free creatures with Rose Room Treasurer out, paying X = 2
+/// whenever the payment is offered and aiming the damage at P1. Returns
+/// (Treasures created, P1's life lost, damage prompts seen).
+fn rose_room_treasurer_after(entries: usize) -> (usize, i32, usize) {
+    use engine::types::ability::TargetRef;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Rose Room Treasurer", 3, 3, ROSE_ROOM_TREASURER);
+    let creatures: Vec<_> = (0..entries)
+        .map(|i| {
+            scenario
+                .add_creature_to_hand(P0, &format!("Ally {i}"), 1, 1)
+                .with_mana_cost(free())
+                .id()
+        })
+        .collect();
+    let mut runner = scenario.build();
+    let life_before = runner.state().players[1].life;
+    let mut prompts = 0;
+    for creature in creatures {
+        let card_id = runner.state().objects[&creature].card_id;
+        runner
+            .act(GameAction::CastSpell {
+                object_id: creature,
+                card_id,
+                targets: Vec::new(),
+                payment_mode: Default::default(),
+            })
+            .expect("cast the free creature");
+        let mut guard = 0;
+        loop {
+            guard += 1;
+            assert!(guard < 40, "the entry trigger did not finish");
+            match runner.state().waiting_for.clone() {
+                WaitingFor::OptionalEffectChoice { .. } => {
+                    give_mana(&mut runner, 0, &[ManaType::Colorless, ManaType::Colorless]);
+                    runner
+                        .act(GameAction::DecideOptionalEffect { accept: true })
+                        .expect("accept the payment");
+                }
+                WaitingFor::PayAmountChoice { .. } => {
+                    runner
+                        .act(GameAction::SubmitPayAmount { amount: 2 })
+                        .expect("pay X = 2");
+                }
+                WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                    prompts += 1;
+                    runner
+                        .act(GameAction::ChooseTarget {
+                            target: Some(TargetRef::Player(P1)),
+                        })
+                        .expect("aim the damage at P1");
+                }
+                WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                    runner.act(GameAction::PassPriority).expect("pass priority");
+                }
+                _ => break,
+            }
+        }
+    }
+    let treasures = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| runner.state().objects[id].name == "Treasure")
+        .count();
+    (
+        treasures,
+        life_before - runner.state().players[1].life,
+        prompts,
+    )
+}
+
+#[test]
+fn rose_room_treasurer_makes_treasures_on_its_first_two_resolutions() {
+    assert_eq!(rose_room_treasurer_after(2), (2, 0, 0));
+}
+
+#[test]
+fn rose_room_treasurer_third_resolution_pays_x_to_deal_damage() {
+    assert_eq!(rose_room_treasurer_after(3), (2, 2, 1));
+}

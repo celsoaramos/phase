@@ -39205,13 +39205,12 @@ fn rent_is_due_if_you_do_binds_otherwise() {
 /// pay {X}. When you do, this creature deals X damage to any target."
 ///
 /// Same SURFACE as Bogardan Phoenix (trailing `if` + `Otherwise`), so the hoist
-/// suppression applies to it too — but its antecedent condition ("the first or
-/// second time this ability has resolved this turn") is a genuine Mode-A parser
-/// gap, and its else branch contains a CR 603.12 reflexive trigger. Nothing here
-/// is supported, so the card must keep an honest `Effect::Unimplemented` marker
-/// rather than silently reporting as covered.
+/// suppression applies to it too. Its antecedent ("the first or second time
+/// this ability has resolved this turn") reads as at most two resolutions
+/// (CR 608.2c), so the Otherwise binds to it; the CR 603.12 "When you do"
+/// reflexive follows only the otherwise branch, the one offering the payment.
 #[test]
-fn rose_room_treasurer_otherwise_remains_fallback() {
+fn rose_room_treasurer_otherwise_binds_to_its_antecedent() {
     let r = parse(
         "Alliance — Whenever another creature you control enters, create a Treasure token if this is the first or second time this ability has resolved this turn. Otherwise, you may pay {X}. When you do, this creature deals X damage to any target.",
         "Rose Room Treasurer",
@@ -39226,10 +39225,30 @@ fn rose_room_treasurer_otherwise_remains_fallback() {
         .find(|t| t.execute.is_some())
         .unwrap_or_else(|| panic!("no Alliance trigger parsed: {r:#?}"));
     let execute = alliance.execute.as_deref().expect("trigger has a body");
+    assert!(!has_unimplemented(execute), "{execute:#?}");
     assert!(
-        has_unimplemented(execute),
-        "an unparsed antecedent must keep the honest gap marker rather than \
-         binding an Otherwise it cannot evaluate: {execute:#?}"
+        matches!(
+            execute.condition,
+            Some(AbilityCondition::AbilityUseCountThisTurn {
+                comparator: Comparator::LE,
+                n: 2,
+                ..
+            })
+        ),
+        "{execute:#?}"
+    );
+    assert!(execute.sub_ability.is_none(), "{execute:#?}");
+    let otherwise = execute.else_ability.as_deref().expect("otherwise branch");
+    assert!(otherwise.optional, "{otherwise:#?}");
+    assert!(
+        otherwise
+            .sub_ability
+            .as_deref()
+            .is_some_and(|reflexive| matches!(
+                reflexive.condition,
+                Some(AbilityCondition::WhenYouDo)
+            )),
+        "{otherwise:#?}"
     );
 }
 

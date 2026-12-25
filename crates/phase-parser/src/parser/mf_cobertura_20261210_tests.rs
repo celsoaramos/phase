@@ -1722,3 +1722,30 @@ fn look_at_target_face_down_creature_is_a_private_reveal() {
     assert!(json.contains(r#""type":"Reveal""#), "{json}");
     assert!(!json.contains("disclosure"), "{json}");
 }
+
+#[test]
+fn first_or_second_resolution_condition_is_at_most_two() {
+    let parsed = parse(
+        "Alliance — Whenever another creature you control enters, create a Treasure token if this is the first or second time this ability has resolved this turn. Otherwise, you may pay {X}. When you do, this creature deals X damage to any target.",
+        "Rose Room Treasurer",
+        &[],
+        &["Creature"],
+        &["Human", "Citizen"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        json.contains(r#""type":"AbilityUseCountThisTurn","comparator":"LE","n":2"#),
+        "{json}"
+    );
+    assert!(!json.contains("Unimplemented"), "{json}");
+    // CR 603.12: the "When you do" reflexive follows only the otherwise
+    // branch, the one that offers the {X} payment.
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(execute.sub_ability.is_none(), "{execute:#?}");
+    let otherwise = execute.else_ability.as_deref().expect("otherwise branch");
+    let reflexive = otherwise.sub_ability.as_deref().expect("reflexive");
+    assert!(
+        matches!(*reflexive.effect, Effect::DealDamage { .. }),
+        "{otherwise:#?}"
+    );
+}

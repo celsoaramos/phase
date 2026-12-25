@@ -14402,16 +14402,24 @@ fn parse_ordinal_word(i: &str) -> OracleResult<'_, u32> {
 /// Composes three independent axes, one `alt` each — no permutation is
 /// enumerated:
 ///   subject: "this is" | "it's" | "it is"
-///   ordinal: `parse_ordinal_word`
+///   ordinal: `parse_ordinal_word`, optionally "first or <Nth>" (at most N)
 ///   tail:    optional " this ability has resolved this turn"
 fn parse_nth_resolution_clause(
     input: &str,
 ) -> OracleResult<'_, (AbilityUseTally, Comparator, u32)> {
     let (rest, _) = alt((tag("this is the "), tag("it's the "), tag("it is the "))).parse(input)?;
     let (rest, n) = parse_ordinal_word(rest)?;
+    // "the first or second time" (Rose Room Treasurer): a run of ordinals that
+    // starts at the first is "at most the last one".
+    let (rest, upper) = opt(preceded(tag(" or "), parse_ordinal_word)).parse(rest)?;
+    let (comparator, n) = match upper {
+        None => (Comparator::EQ, n),
+        Some(upper) if n == 1 && upper > 1 => (Comparator::LE, upper),
+        Some(_) => return Err(oracle_err(input)),
+    };
     let (rest, _) = tag(" time").parse(rest)?;
     let (rest, _) = opt(tag(" this ability has resolved this turn")).parse(rest)?;
-    Ok((rest, (AbilityUseTally::Resolved, Comparator::EQ, n)))
+    Ok((rest, (AbilityUseTally::Resolved, comparator, n)))
 }
 
 /// CR 602.2a: "this ability has been activated [N] or more times this turn"
