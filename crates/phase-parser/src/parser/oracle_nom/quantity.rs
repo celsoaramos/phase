@@ -2523,6 +2523,23 @@ fn parse_this_way_agent(input: &str) -> OracleResult<'_, ControllerRef> {
 /// interposed. The noun deliberately contributes nothing: the population's
 /// type content is already carried by the publisher and by `caused_by`.
 fn parse_this_way_anaphor(input: &str) -> OracleResult<'_, Option<TargetFilter>> {
+    // CR 608.2c: the bare relative clause "the card you exiled" closing the
+    // clause (Flesh: "where X is the power of the card you exiled") names the
+    // same chain set as "the card exiled this way". The ability's controller is
+    // the only exiler, so no member restriction applies (the exiled card may
+    // be an opponent's). Anything after it ("… exiled with ~") is another
+    // referent, so the clause must end here.
+    if let Ok((rest, _)) = (
+        opt(tag::<_, _, OracleError<'_>>("the ")),
+        parse_tracked_set_noun,
+        tag(" you "),
+        parse_this_way_participle,
+        peek(alt((eof, tag("."), tag(",")))),
+    )
+        .parse(input)
+    {
+        return Ok((rest, None));
+    }
     let (rest, (_, _, _, agent, _, _)) = (
         opt(tag("the ")),
         parse_tracked_set_noun,
@@ -19708,6 +19725,38 @@ mod tests {
                 other => panic!("{phrase:?} must be a ChainSet TrackedSetAggregate, got {other:?}"),
             }
         }
+    }
+
+    /// CR 608.2c: the bare relative clause "the card you exiled" (Flesh:
+    /// "where X is the power of the card you exiled") names the chain tracked
+    /// set with no member restriction, like "the card exiled this way". A
+    /// referent that continues ("… you exiled with ~") is a different set and
+    /// is not claimed by this form.
+    #[test]
+    fn tracked_set_anaphor_bare_you_relative_clause_binds() {
+        let (rest, q) = parse_quantity_ref("the power of the card you exiled")
+            .expect("the bare relative clause must bind");
+        assert_eq!(rest, "");
+        match q {
+            QuantityRef::PropertyAggregate(aggregate) => {
+                assert_eq!(aggregate.function(), AggregateFunction::Sum);
+                assert_eq!(aggregate.property(), ObjectProperty::Power);
+                assert_eq!(
+                    aggregate.source(),
+                    &CardTypeSetSource::TrackedSet {
+                        set: crate::types::ability::TrackedAnaphorSource::ChainSet,
+                        caused_by: None,
+                        filter: None,
+                    }
+                );
+            }
+            other => panic!("expected a ChainSet aggregate, got {other:?}"),
+        }
+        let continued = parse_this_way_anaphor("the card you exiled with ~");
+        assert!(
+            !matches!(continued, Ok((rest, None)) if rest.starts_with(" with")),
+            "a continued referent must not be read as the bare chain set: {continued:?}"
+        );
     }
 
     /// CR 202.3 + CR 608.2c (issue #1718 — Ovika, Enigma Goliath): the

@@ -5,6 +5,7 @@ use engine::types::ability::{AbilityKind, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{ManaChoice, WaitingFor};
+use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaType};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
@@ -1915,4 +1916,55 @@ fn dawn_evangel_does_not_trigger_for_an_unenchanted_creature() {
 fn dawn_evangel_does_not_trigger_for_an_opponents_aura() {
     // Control: the Aura on the dying creature was not one P0 controlled.
     assert!(!dawn_evangel_returns(Some(P1)));
+}
+
+// ---------------------------------------------------------------------------
+// Flesh (Flesh // Blood): "Exile target creature card from a graveyard. Put X
+// +1/+1 counters on target creature, where X is the power of the card you
+// exiled." CR 608.2h: X is the exiled card's power as it last existed.
+// ---------------------------------------------------------------------------
+
+const FLESH: &str = "Exile target creature card from a graveyard. Put X +1/+1 counters on \
+target creature, where X is the power of the card you exiled.";
+
+/// P0 casts Flesh exiling a `power`/`power` creature card from P1's graveyard
+/// onto a 2/2 of P0's. Returns the exiled card's zone and the 2/2's counters.
+fn flesh(power: i32) -> (Zone, u32) {
+    use engine::types::counter::CounterType;
+    use engine::types::mana::ManaUnit;
+
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let corpse = sc
+        .add_creature_to_graveyard(P1, "Corpse", power, power)
+        .id();
+    let bear = sc.add_creature(P0, "Bear", 2, 2).id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Flesh", false, FLESH)
+        .id();
+    sc.with_mana_pool(
+        P0,
+        (0..5)
+            .map(|_| ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    runner.cast(spell).target_objects(&[corpse, bear]).resolve();
+    let state = runner.state();
+    let counters = state.objects[&bear]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (state.objects[&corpse].zone, counters)
+}
+
+#[test]
+fn flesh_puts_counters_equal_to_the_exiled_cards_power() {
+    assert_eq!(flesh(4), (Zone::Exile, 4));
+}
+
+#[test]
+fn flesh_with_a_one_power_card_puts_one_counter() {
+    assert_eq!(flesh(1), (Zone::Exile, 1));
 }
