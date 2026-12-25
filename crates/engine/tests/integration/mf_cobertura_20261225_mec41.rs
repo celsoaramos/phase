@@ -222,3 +222,59 @@ fn thrun_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+const GAEAS_REVENGE: Protected = Protected {
+    name: "Gaea's Revenge",
+    oracle: "This spell can't be countered.\nHaste\nThis creature can't be the target of nongreen spells or abilities from nongreen sources.",
+    power: 8,
+    toughness: 5,
+};
+
+/// CR 601.2c + CR 105.2: no nongreen spell or ability from a nongreen source
+/// can target Gaea's Revenge — its controller's included.
+#[test]
+fn gaeas_revenge_cant_be_targeted_by_any_nongreen_source() {
+    assert!(!targetable(
+        &GAEAS_REVENGE,
+        P0,
+        Kind::Spell,
+        Some(ManaColor::Red)
+    ));
+    assert!(!targetable(
+        &GAEAS_REVENGE,
+        P1,
+        Kind::Spell,
+        Some(ManaColor::Red)
+    ));
+    assert!(!targetable(&GAEAS_REVENGE, P0, Kind::Ability, None));
+}
+
+/// Control: green spells and abilities from green sources can target it.
+#[test]
+fn gaeas_revenge_can_be_targeted_by_green_sources() {
+    assert!(targetable(
+        &GAEAS_REVENGE,
+        P0,
+        Kind::Spell,
+        Some(ManaColor::Green)
+    ));
+    assert!(targetable(
+        &GAEAS_REVENGE,
+        P0,
+        Kind::Ability,
+        Some(ManaColor::Green)
+    ));
+}
+
+#[test]
+fn gaeas_revenge_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            GAEAS_REVENGE.name,
+            &["Haste"],
+            &["Creature"],
+            &["Elemental"],
+            GAEAS_REVENGE.oracle
+        ),
+        Vec::<String>::new()
+    );
+}
