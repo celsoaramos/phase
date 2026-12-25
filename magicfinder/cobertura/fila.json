@@ -209,10 +209,10 @@
   },
   {
    "carta": "Boreas Charger",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 4,
-   "motivo": "o destino dividido já funciona (\"put one of them onto the battlefield tapped and the rest into your hand\"); falta a escolha de oponente \"who controls more lands than you\" e a quantidade \"equal to the difference\", que hoje vira 1 e deixa o filtro de Planícies vazio.",
-   "branch": "card/mf-cobertura-20261222-cel28"
+   "motivo": "lido e jogado: \"choose an opponent who controls more lands than you\" restringe a escolha (CR 608.2d) e o \"equal to the difference\" da busca lê os terrenos do oponente escolhido contra os seus (CR 608.2c); sem oponente com mais terrenos nada é buscado",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Ellywick Tumblestrum",
@@ -336,8 +336,8 @@
    "carta": "Back for Seconds",
    "estado": "bloqueada",
    "grupo": 15,
-   "motivo": "Com barganha, 'one of those cards with mana value 4 or less' e o 'instead of putting it into your hand' se perdem: o ramo opcional moveria todas as cartas alvo para o campo, sem limite de valor de mana.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o \"instead\" troca o destino de só uma das cartas alvo (valor de mana 4 ou menos, à escolha): falta escolher entre os alvos e dividir o destino num único movimento",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Sen Triplets",
@@ -713,10 +713,10 @@
   },
   {
    "carta": "Impact Resonance",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 71,
-   "motivo": "'X is the greatest amount of damage dealt by a source to a permanent or player this turn' não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "lido e jogado: X é o maior total de dano que uma única fonte causou a um único permanente ou jogador no turno, somando os registros de cada par fonte/receptor (CR 120.1 + CR 608.2i), e o dano é dividido entre as criaturas-alvo (CR 601.2d)",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Scheming Fence",
@@ -964,10 +964,10 @@
   },
   {
    "carta": "Verity Circle",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 111,
-   "motivo": "\"If it isn't being declared as an attacker\" precisa saber se o virar veio da declaração de ataque (CR 508.1f), e o evento de virar não registra a causa (são 73 pontos que constroem esse evento). Além disso, o casador de \"a creature an opponent controls becomes tapped\" trata qualquer filtro de criatura do oponente como \"you tap\" e recusa viros que você não causou. São duas peças de motor; sem elas o gatilho não dispara quando deveria.",
-   "branch": "card/mf-cobertura-20261224-cel37"
+   "motivo": "o gatilho \"becomes tapped\" de criatura do oponente agora dispara em qualquer virada (antes exigia que você causasse a virada), e \"if it isn't being declared as an attacker\" exclui só a virada da declaração de ataque (CR 508.1f + CR 603.4), lida do próprio evento.",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Ashnod the Uncaring",
@@ -1292,10 +1292,10 @@
   },
   {
    "carta": "Reyhan, Last of the Abzan",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 164,
-   "motivo": "o gatilho \"é posto na zona de comando\" é reconhecido, mas a mudança de zona feita pela substituição do comandante (CR 903.9b), retomada após a escolha de substituição, não dispara nenhum gatilho de mudança de zona do campo para a zona de comando no motor; a metade de comando ficaria muda, então o card segue falhando fechado",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "motivo": "já jogava no motor atual: um comandante com marcadores devolvido à mão e mandado para a zona de comando (CR 903.9b) dispara o gatilho; o teste novo cobre esse caminho e o caso de controle (fica na mão, não dispara). Sem mudança de código.",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Search the City",
@@ -1786,8 +1786,8 @@
    "carta": "Calamity, Galloping Inferno",
    "estado": "bloqueada",
    "grupo": 234,
-   "motivo": "escolher uma criatura que a selou neste turno, criar cópia atacando e \"repita este processo uma vez\": a repetição de bloco com várias frases não existe no motor",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "'choose a creature that saddled it this turn' não é lido (o choose sem leitor 'the chosen' cai no alvo degradado e a oração relativa falha) e 'repeat this process once' com várias frases não repete o bloco inteiro; duas peças para uma carta",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Last One Standing",
@@ -2007,10 +2007,10 @@
   },
   {
    "carta": "Laboratory Drudge",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 266,
-   "motivo": "o motor não registra habilidades ativadas de cartas no cemitério neste turno, metade da condição",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "lido e jogado: a condição é \"conjurou uma mágica de um cemitério\" OU \"ativou uma habilidade de um card enquanto ele estava num cemitério\" neste turno, lida do diário de ativações do turno, que guarda a zona da fonte no anúncio (CR 602.2 + CR 603.4)",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Goliath Hatchery",
@@ -2356,10 +2356,10 @@
   },
   {
    "carta": "Rhoda, Geist Avenger",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 317,
-   "motivo": "\"If it isn't being declared as an attacker\" precisa saber se o virar veio da declaração de ataque (CR 508.1f), e o evento de virar não registra a causa (são 73 pontos que constroem esse evento). Além disso, o casador de \"a creature an opponent controls becomes tapped\" trata qualquer filtro de criatura do oponente como \"you tap\" e recusa viros que você não causou. São duas peças de motor; sem elas o gatilho não dispara quando deveria.",
-   "branch": "card/mf-cobertura-20261224-cel37"
+   "motivo": "mesmo gatilho de Verity Circle: qualquer virada de criatura do oponente, exceto a da declaração de ataque (CR 508.1f + CR 603.4), põe o marcador +1/+1.",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Mighty Servant of Leuk-o",
@@ -2456,8 +2456,8 @@
    "carta": "Silver Surfer, Cosmic Voyager",
    "estado": "bloqueada",
    "grupo": 332,
-   "motivo": "O parser já consegue ler \"If a land enters this way, it enters tapped\" como portão por tipo no ChangeZone (patch pronto), mas a volta no fim do turno é promovida a ChangeZoneAll sobre o conjunto rastreado ao criar o gatilho atrasado, e o ChangeZoneAll não tem portão por objeto para \"entra virado\": o portão se perde e TODAS as cartas voltariam viradas. Falta o campo de portão no ChangeZoneAll (mudança em cerca de 170 construções do efeito), peça própria.",
-   "branch": "card/mf-cobertura-20261224-cel37"
+   "motivo": "\"entra virado\" por objeto no ChangeZoneAll pede campo novo em 717 construções literais; uma carta",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "The First Tyrannic War",
@@ -3289,8 +3289,8 @@
    "carta": "Apple of Eden, Isu Relic",
    "estado": "bloqueada",
    "grupo": 471,
-   "motivo": "o 'look at target opponent's hand and exile those cards' não publica as cartas vistas e o exílio não acha nada; além disso o gatilho 'whenever you play a land or cast a spell this way, its owner draws a card' tem modo desconhecido.",
-   "branch": "card/mf-cobertura-20261219-cel8"
+   "motivo": "testado: a mão não é exilada (o conjunto de 'those cards' fica vazio), o exílio não fica virado para baixo e o gatilho atrasado 'whenever you play ... this way' segue Unknown; três peças",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Kaya, Bane of the Dead",
@@ -4834,10 +4834,10 @@
   },
   {
    "carta": "Pendant of Prosperity",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 157,
-   "motivo": "\"~'s owner draws a card\" é lido como compra do controlador (o parser não injeta o dono da fonte, embora o resolvedor de jogador já o resolva), e \"then that player may put a land card from their hand onto the battlefield\" precisa de uma referência ao dono da fonte para mão e controle, que não existe entre as referências de jogador.",
-   "branch": "card/mf-cobertura-20261223-cel29"
+   "motivo": "lido e jogado: \"~'s owner draws a card\" é um escopo de jogador do dono da fonte (CR 108.3 + CR 109.5); o \"then that player may put a land card from their hand\" segue com o mesmo jogador, então o dono compra e põe um terreno da própria mão, mesmo com o Pendant sob o controle de outro",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Escape Detection",
@@ -4860,9 +4860,10 @@
   },
   {
    "carta": "Ramses, Assassin Lord",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 192,
-   "motivo": "\"if they were attacked this turn by an Assassin you controlled\": o histórico de ataques do turno não guarda o tipo/controlador do atacante por jogador atacado"
+   "motivo": "\"if they were attacked this turn by an Assassin you controlled\" conta as declarações de ataque do turno cujo retrato na declaração é um Assassino seu e que atacaram diretamente o jogador que perdeu (CR 508.6 + CR 603.4); com isso \"you win the game\" dispara.",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Dune Chanter",
@@ -5429,7 +5430,8 @@
    "carta": "Caravan Vigil",
    "estado": "bloqueada",
    "grupo": 244,
-   "motivo": "\"you may put that card onto the battlefield instead of putting it into your hand if …\" troca o destino de uma cláusula que não é a primeira; o parser recusa de propósito (ligar à primeira cláusula perderia o resto do efeito)"
+   "motivo": "o \"you may put that card onto the battlefield instead ... if\" troca o destino de uma cláusula que não é a primeira, numa linha separada; nem na mesma linha a forma opcional com \"if\" no fim é lida (a busca iria sempre ao campo); pede seleção de cláusula e ramo opcional com cauda nos dois lados",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Hog-Monkey Rampage",
@@ -5943,8 +5945,8 @@
    "carta": "Gandalf, Westward Voyager",
    "estado": "bloqueada",
    "grupo": 17,
-   "motivo": "cada oponente revela o topo, e \"if any of those cards shares a card type with that spell\" precisa de quantificador sobre todas as cartas reveladas; hoje a condição cai inteira e a cópia acontece sempre.",
-   "branch": "card/mf-cobertura-20261223-cel29"
+   "motivo": "o escopo \"each opponent\" cobre a cadeia inteira (a cópia aconteceria por oponente), \"each opponent draws\" e \"choose new targets\" se perdem, além do quantificador sobre as cartas reveladas e do Otherwise; várias peças para uma carta",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Bounty of the Luxa",
@@ -6540,9 +6542,10 @@
   },
   {
    "carta": "Isperia the Inscrutable",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 30,
-   "motivo": "\"if a card with the chosen name is revealed this way\" daria para ler sobre o conjunto revelado, mas a condição repetida no \"then shuffle\" é relida depois da busca, que troca o conjunto rastreado: a carta vem e o grimório não embaralha. Falta travar o resultado da condição na cadeia."
+   "motivo": "lido e jogado: \"if a card with the chosen name is revealed this way\" vira condição existencial sobre a mão revelada (CR 701.20a + CR 608.2c), e o \"then shuffle\" da busca não é reavaliado depois que a busca troca o conjunto revelado (CR 701.23a): nomeando uma carta da mão, busca o voador e embaralha; nomeando outra, não busca",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Nine-Fingers Keene",
@@ -6601,9 +6604,10 @@
   },
   {
    "carta": "Aven Soulgazer",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 52,
-   "motivo": "\"Look at target face-down creature\" não tem efeito de olhar uma permanente virada (só o estático MayLookAtFaceDown)."
+   "motivo": "\"Look at target face-down creature\" vira um olhar privado (CR 701.20e): só quem ativou passa a ver aquela criatura virada para baixo, as outras continuam ocultas e a criatura segue virada (teste: antes de olhar o nome está oculto para o oponente; depois aparece só a olhada).",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Ian the Reckless",
@@ -7494,9 +7498,9 @@
   },
   {
    "carta": "Ib Halfheart, Goblin Tactician",
-   "estado": "bloqueada",
-   "motivo": "o dano do atacante bloqueado já tem fonte própria (DamageSource::BlockedAttacker) e joga em Tormentor's Helm, Trailblazer's Torch e Simian Sling, mas a habilidade do Ib sacrifica o atacante antes do dano: \"each creature blocking it\" precisa dos bloqueadores pela última informação conhecida do atacante que saiu do campo (EventParentTarget não devolve nada para um sujeito que partiu) e a fonte do dano precisa ficar presa à encarnação sacrificada. Sem isso o dano não teria alvo; a frase segue como lacuna honesta.",
-   "branch": "card/mf-cobertura-20261220-mec8"
+   "estado": "corrigida",
+   "motivo": "o Goblin bloqueado é sacrificado e, se for, causa 4 de dano a cada criatura que o bloqueava: o dano sai da última informação conhecida do atacante e os bloqueadores vêm dos pares de bloqueio registrados na saída dele (CR 608.2h + CR 509.1h).",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Trailblazer's Torch",
@@ -13019,8 +13023,9 @@
   },
   {
    "carta": "Smoke Teller",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: {1}{U}: Look at target face-down creature."
+   "estado": "corrigida",
+   "motivo": "\"Look at target face-down creature\" vira um olhar privado (CR 701.20e): só quem ativou passa a ver aquela criatura virada para baixo, as outras continuam ocultas e a criatura segue virada (teste: antes de olhar o nome está oculto para o oponente; depois aparece só a olhada).",
+   "branch": "card/mf-cobertura-20261225-cel48"
   },
   {
    "carta": "Lurking Automaton",
