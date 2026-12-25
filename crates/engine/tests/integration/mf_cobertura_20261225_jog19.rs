@@ -493,6 +493,121 @@ fn jagged_poppet_without_hellbent_discards_nothing() {
 }
 
 // ---------------------------------------------------------------------------
+// Custodi Soulcaller {1}{W}{W} Creature — Human Cleric 1/2, verbatim Scryfall
+// Oracle text.
+// ---------------------------------------------------------------------------
+
+const CUSTODI_SOULCALLER: &str = "Melee (Whenever this creature attacks, it gets +1/+1 until end \
+of turn for each opponent you attacked this combat.)\nWhenever this creature attacks, return \
+target creature card with mana value X or less from your graveyard to the battlefield, where X \
+is the number of players you attacked this combat.";
+
+/// Three players. The Soulcaller attacks P1; a Bear attacks P2 when `both`.
+/// P0's graveyard holds creature cards of mana value 1, 2 and 3. When the
+/// return trigger asks for a target, picks the Two Drop. Returns the cards the
+/// prompt offered (empty when a lone legal card was picked for P0) and the
+/// graveyard cards that reached the battlefield.
+fn soulcaller(both: bool) -> (Vec<String>, Vec<String>) {
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 20);
+    sc.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1, p2] {
+        sc.with_library_top(player, &["Filler A", "Filler B"]);
+    }
+    let soulcaller = sc
+        .add_creature_from_oracle(P0, "Custodi Soulcaller", 1, 2, CUSTODI_SOULCALLER)
+        .id();
+    let bear = sc.add_creature(P0, "Bear", 2, 2).id();
+    let mut dead = Vec::new();
+    for (name, generic) in [("One Drop", 1), ("Two Drop", 2), ("Three Drop", 3)] {
+        dead.push(
+            sc.add_creature_to_graveyard(P0, name, 2, 2)
+                .with_mana_cost(ManaCost::Cost {
+                    generic,
+                    shards: vec![],
+                })
+                .id(),
+        );
+    }
+    let mut runner = sc.build();
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    let mut attacks = vec![(soulcaller, engine::game::combat::AttackTarget::Player(P1))];
+    if both {
+        attacks.push((bear, engine::game::combat::AttackTarget::Player(p2)));
+    }
+    runner
+        .declare_attackers(&attacks)
+        .expect("declare attackers");
+    let mut offered = Vec::new();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection {
+                target_slots,
+                selection,
+                ..
+            }
+            | WaitingFor::TriggerTargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let legal = target_slots[selection.current_slot].legal_targets.clone();
+                let state = runner.state();
+                offered = legal
+                    .iter()
+                    .filter_map(|t| match t {
+                        TargetRef::Object(id) => Some(state.objects[id].name.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                offered.sort();
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(dead[1])],
+                    },
+                );
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => act(
+                &mut runner,
+                GameAction::OrderTriggers {
+                    order: (0..triggers.len()).collect(),
+                },
+            ),
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let state = runner.state();
+    let returned = dead
+        .iter()
+        .filter(|id| state.objects[id].zone == Zone::Battlefield)
+        .map(|id| state.objects[id].name.clone())
+        .collect();
+    (offered, returned)
+}
+
+#[test]
+fn custodi_soulcaller_counts_both_players_attacked_this_combat() {
+    // CR 508.6: attacking P1 and P2 makes X = 2; the mana value 3 card is
+    // never offered.
+    assert_eq!(
+        soulcaller(true),
+        (
+            vec!["One Drop".to_string(), "Two Drop".to_string()],
+            vec!["Two Drop".to_string()]
+        )
+    );
+}
+
+#[test]
+fn custodi_soulcaller_attacking_one_player_returns_mana_value_one() {
+    // X = 1: only the One Drop is legal, so it is the target.
+    assert_eq!(soulcaller(false), (vec![], vec!["One Drop".to_string()]));
+}
+
+// ---------------------------------------------------------------------------
 // Bladecoil Serpent {X}{6} Artifact Creature — Serpent 5/4, verbatim Scryfall
 // Oracle text.
 // ---------------------------------------------------------------------------

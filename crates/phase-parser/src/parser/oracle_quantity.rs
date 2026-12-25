@@ -705,12 +705,13 @@ pub(crate) fn parse_quantity_ref_with_context(
                 },
             });
         }
-        // CR 508.6: "opponents you attacked [this turn]" (Militant Angel).
-        if parse_opponents_attacked_clause(rest).is_ok() {
+        // CR 508.6: "opponents you attacked [this turn]" (Militant Angel);
+        // "players you attacked this combat" (Custodi Soulcaller).
+        if let Ok((_, scope)) = parse_opponents_attacked_clause(rest) {
             return Some(QuantityRef::PlayerCount {
                 filter: PlayerFilter::OpponentAttacked {
                     subject: AttackSubject::You,
-                    scope: CombatHistoryScope::ThisTurn,
+                    scope,
                 },
             });
         }
@@ -1865,14 +1866,28 @@ fn parse_source_chain_phrase(phrase: &str) -> TargetFilter {
 /// optional (durations may be stripped upstream). No collision with "creature
 /// you attacked WITH this turn" (`AttackedThisTurn`) — different subject word,
 /// no " with".
-fn parse_opponents_attacked_clause(input: &str) -> nom::IResult<&str, (), OracleError<'_>> {
-    all_consuming((
-        alt((tag::<_, _, OracleError<'_>>("opponents"), tag("opponent"))),
-        tag(" you attacked"),
-        opt(tag(" this turn")),
+/// CR 508.6 + CR 511.3: "opponents you attacked [this turn | this combat]" —
+/// the window the attacked-opponent count reads. "players you attacked" names
+/// the same population: only an opponent can be attacked (CR 508.1b).
+fn parse_opponents_attacked_clause(
+    input: &str,
+) -> nom::IResult<&str, CombatHistoryScope, OracleError<'_>> {
+    all_consuming(preceded(
+        (
+            alt((
+                tag::<_, _, OracleError<'_>>("opponents"),
+                tag("opponent"),
+                tag("players"),
+                tag("player"),
+            )),
+            tag(" you attacked"),
+        ),
+        alt((
+            value(CombatHistoryScope::ThisCombat, tag(" this combat")),
+            value(CombatHistoryScope::ThisTurn, opt(tag(" this turn"))),
+        )),
     ))
     .parse(input)
-    .map(|(rest, _)| (rest, ()))
 }
 
 /// CR 109.5 + CR 102.1: "opponent who [scalar predicate]" / "player who [scalar
@@ -4784,12 +4799,12 @@ fn parse_for_each_clause_with_they_controller(
         return Some(qty);
     }
 
-    // CR 508.6: "opponent you attacked this turn".
-    if parse_opponents_attacked_clause(clause).is_ok() {
+    // CR 508.6: "opponent you attacked this turn" / "… this combat".
+    if let Ok((_, scope)) = parse_opponents_attacked_clause(clause) {
         return Some(QuantityRef::PlayerCount {
             filter: PlayerFilter::OpponentAttacked {
                 subject: AttackSubject::You,
-                scope: CombatHistoryScope::ThisTurn,
+                scope,
             },
         });
     }
