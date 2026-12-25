@@ -1609,6 +1609,41 @@ fn nearer_token_blocks_bare_cards_rebind_from_older_mill() {
     ));
 }
 
+/// CR 603.2c + CR 111.1: in a batched card-move trigger, "those cards" after a
+/// token creation still names the triggering batch (a token is not a card), in
+/// the counter count as in the life count (Amzu, Swarm's Hunger).
+#[test]
+fn bare_cards_past_a_created_token_name_the_trigger_batch_in_a_counter_count() {
+    let triggers = crate::parser::oracle_trigger::parse_trigger_lines(
+        "Whenever one or more cards leave your graveyard, create a 1/1 black and green \
+         Insect creature token, then put a number of +1/+1 counters on it equal to the \
+         greatest mana value among those cards.",
+        "Gadget",
+    );
+    let [def] = triggers.as_slice() else {
+        panic!("expected one trigger, got {triggers:#?}");
+    };
+    let execute = def.execute.as_deref().expect("trigger body");
+    let put = execute
+        .sub_ability
+        .as_deref()
+        .expect("counter continuation");
+    let Effect::PutCounter {
+        count:
+            QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(aggregate),
+            },
+        ..
+    } = put.effect.as_ref()
+    else {
+        panic!("expected a counted PutCounter, got {put:#?}");
+    };
+    assert!(
+        format!("{aggregate:?}").contains("TriggeringBatch"),
+        "{aggregate:?}"
+    );
+}
+
 #[test]
 fn nontrigger_bare_cards_without_publisher_stays_honest_gap() {
     let def = parse_effect_chain(
@@ -15772,16 +15807,12 @@ fn great_work_chapter_one_damages_the_opponents_creatures() {
     );
 }
 
-/// Verbatim Disorder. Detector P's former corpus witness: "and each player who
-/// controls a white creature" is a qualified player set no splitter consumes,
-/// and the `try_parse_damage` compound-connector guard now declines the
-/// half-parse (2 to the white creatures while silently sparing the players)
-/// instead of representing one audience and reporting the other. Reclaimed by
-/// a future qualified-scope fan-out — the same DamageAll-with-player_filter
-/// shape as the Burns/Great Work target-plus-each work, hung off a scope
-/// anchor rather than an announced target.
+/// Verbatim Disorder. CR 109.4 + CR 109.5: "and each player who controls a
+/// white creature" is the player half of one simultaneous damage event,
+/// restricted by the shared control predicate — one `DamageAll` whose
+/// `player_filter` keeps only the players who control a white creature.
 #[test]
-fn disorder_fails_closed_on_qualified_player_continuation() {
+fn disorder_damages_the_players_who_control_a_white_creature() {
     let parsed = parse_oracle_text(
         "Disorder deals 2 damage to each white creature and each player who controls a white creature.",
         "Disorder",
@@ -15795,11 +15826,32 @@ fn disorder_fails_closed_on_qualified_player_continuation() {
             parsed.abilities
         );
     };
-    assert!(
-        matches!(*ability.effect, Effect::Unimplemented { .. }),
-        "Disorder's dropped continuation must fail closed, got {:?}",
-        ability.effect
-    );
+    let Effect::DamageAll {
+        player_filter:
+            Some(PlayerFilter::ControlsCount {
+                relation,
+                filter,
+                comparator,
+                count,
+            }),
+        ..
+    } = &*ability.effect
+    else {
+        panic!(
+            "Disorder must damage a controller-qualified player set, got {:?}",
+            ability.effect
+        );
+    };
+    assert_eq!(*relation, PlayerRelation::All);
+    assert_eq!(*comparator, Comparator::GE);
+    assert_eq!(**count, QuantityExpr::Fixed { value: 1 });
+    let TargetFilter::Typed(typed) = filter else {
+        panic!("the controlled permanent must be a typed filter, got {filter:?}");
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+    assert!(typed.properties.contains(&FilterProp::HasColor {
+        color: ManaColor::White
+    }));
 }
 
 /// The graveyard cast permission a class-wide grant lowers to, with the grant's
@@ -37843,6 +37895,111 @@ fn fused_reveal_hand_and_choose_populates_card_filter() {
     );
 }
 
+/// CR 608.2d: the restriction may sit before the source — "a nonland card with
+/// mana value X or less from it" (Venarian Glimmer) is the same single choice
+/// from the revealed hand, fused onto the one reveal (no second reveal of the
+/// caster's hand).
+/// CR 205.3m + CR 608.2c: "deals N damage to target creature and each other
+/// creature that shares a creature type with it" (Killer) fans the one damage
+/// instruction out over the target's creature types.
+#[test]
+fn damage_fanout_over_a_shared_creature_type() {
+    let def = parse_effect_chain(
+        "~ deals 3 damage to target creature and each other creature that shares a creature \
+         type with it.",
+        AbilityKind::Spell,
+    );
+    let sub = def
+        .sub_ability
+        .as_deref()
+        .expect("the fan-out follows the target");
+    let Effect::DamageAll {
+        target: TargetFilter::Or { filters },
+        ..
+    } = sub.effect.as_ref()
+    else {
+        panic!("expected a DamageAll fan-out, got {def:#?}");
+    };
+    assert!(
+        filters.iter().any(|f| matches!(f, TargetFilter::Typed(tf)
+        if tf.properties.iter().any(|p| matches!(p, FilterProp::SharesQuality {
+            quality: SharedQuality::CreatureType,
+            ..
+        })))),
+        "{filters:?}"
+    );
+}
+
+/// CR 401.7 + CR 608.2h: "just beneath the top X cards of that library, where
+/// X is <count>" rebinds the depth to the game-state count (Quarry Colossus).
+#[test]
+fn beneath_top_depth_rebinds_to_a_where_x_count() {
+    let def = parse_effect_chain(
+        "Put target creature into its owner's library just beneath the top X cards of that \
+         library, where X is the number of Plains you control.",
+        AbilityKind::Spell,
+    );
+    let Effect::PutAtLibraryPosition {
+        position:
+            LibraryPosition::BeneathTop {
+                depth:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCount { filter },
+                    },
+            },
+        ..
+    } = def.effect.as_ref()
+    else {
+        panic!("expected a counted BeneathTop placement, got {def:#?}");
+    };
+    assert!(
+        matches!(filter, TargetFilter::Typed(tf)
+            if tf.type_filters.contains(&TypeFilter::Subtype("Plains".to_string()))),
+        "{filter:?}"
+    );
+}
+
+#[test]
+fn reveal_hand_choice_with_restriction_before_the_source() {
+    let def = parse_effect_chain(
+        "Target player reveals their hand. You choose a nonland card with mana value X or less \
+         from it. That player discards that card.",
+        AbilityKind::Spell,
+    );
+    let Effect::RevealHand {
+        target,
+        card_filter: TargetFilter::Typed(tf),
+        ..
+    } = def.effect.as_ref()
+    else {
+        panic!("expected one RevealHand with a filter, got {def:#?}");
+    };
+    assert_eq!(*target, TargetFilter::Player);
+    assert!(
+        tf.type_filters
+            .iter()
+            .any(|t| matches!(t, TypeFilter::Non(inner) if **inner == TypeFilter::Land)),
+        "{tf:?}"
+    );
+    assert!(
+        tf.properties.iter().any(|p| matches!(
+            p,
+            FilterProp::Cmc {
+                comparator: Comparator::LE,
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::Variable { .. }
+                }
+            }
+        )),
+        "{tf:?}"
+    );
+    let sub = def.sub_ability.as_deref().expect("discard follows");
+    assert!(
+        matches!(sub.effect.as_ref(), Effect::DiscardCard { .. }),
+        "{sub:#?}"
+    );
+}
+
 #[test]
 fn kamahls_summons_binds_each_reveal_to_the_scoped_hand_owner() {
     let def = parse_effect_chain(
@@ -38093,6 +38250,56 @@ fn parse_look_at_possessive_hands_targets_player_axes() {
         assert!(
             !*reveal,
             "look-at-hand phrases must lower to private RevealHand, got {text}"
+        );
+    }
+}
+
+/// CR 608.2d + CR 701.20e: a choice fused onto a private hand look belongs to
+/// the looking player (Thrull Surgeon, Agonizing Memories); a selection with no
+/// representation (Extortion's "up to two", Mind Warp's "X cards") is an
+/// explicit gap instead of a dropped clause.
+#[test]
+fn parse_look_at_hand_and_choose_keeps_the_lookers_choice() {
+    for (text, count) in [
+        (
+            "Look at target player's hand and choose a card from it. That player discards that card.",
+            1,
+        ),
+        (
+            "Look at target player's hand and choose two cards from it. Put them on top of that player's library in any order.",
+            2,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::RevealHand {
+            card_filter,
+            cardinality,
+            reveal,
+            ..
+        } = &*def.effect
+        else {
+            panic!("Expected RevealHand for {text}, got {:?}", def.effect);
+        };
+        assert!(!*reveal, "{text}");
+        assert_ne!(*card_filter, TargetFilter::None, "{text}");
+        assert_eq!(
+            *cardinality,
+            ObjectSelectionCardinality::Exactly { count },
+            "{text}"
+        );
+    }
+    for text in [
+        "Look at target player's hand and choose up to two cards from it. That player discards those cards.",
+        "Look at target player's hand and choose X cards from it. That player discards those cards.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(
+            matches!(
+                &*def.effect,
+                Effect::Unimplemented { name, .. } if name == "look_at_hand_choice"
+            ),
+            "{text}: {:?}",
+            def.effect
         );
     }
 }
@@ -83351,6 +83558,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo {

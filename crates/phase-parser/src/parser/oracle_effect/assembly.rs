@@ -5342,10 +5342,19 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // producer, and it must not widen the pronoun→target rewrite that
             // the gate above drives. See
             // `publishes_aggregate_set_from_resolution`.
-            if defs
-                .iter()
-                .any(|d| publishes_aggregate_set_from_resolution(&d.effect))
-            {
+            //
+            // Fork (MagicFinder) — CR 111.1: a created token is never one of
+            // "those cards", so a "those cards" aggregate whose only earlier
+            // publishers are token creators keeps its triggering-batch reading
+            // (Amzu, Swarm's Hunger) instead of reducing the created tokens.
+            let prior_aggregate_publishers = || {
+                defs.iter()
+                    .filter(|d| publishes_aggregate_set_from_resolution(&d.effect))
+            };
+            let those_cards_past_tokens_only =
+                scan_contains_phrase(&source_text_lower, "those cards")
+                    && prior_aggregate_publishers().all(|d| d.effect.is_token_creator());
+            if prior_aggregate_publishers().next().is_some() && !those_cards_past_tokens_only {
                 for current in &mut current_defs {
                     rebind_tracked_aggregate_to_chain_set(current);
                 }

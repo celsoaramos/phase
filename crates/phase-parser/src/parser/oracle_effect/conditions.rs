@@ -658,17 +658,24 @@ fn strip_routed_leading_conditional(
 /// never binds. Only a "that player" that ends the noun phrase is rewritten
 /// ("to that player." / "that player's"), never one that qualifies another noun
 /// ("creature that player controls"), whose antecedent rules are separate.
+///
+/// The target phrase may also sit inside the condition as a possessive ("If the
+/// difference between your life total and target player's life total is 5 or
+/// less, exchange life totals with that player" — Psychic Transfer), so it is
+/// found at any word boundary of the condition, as a subject ("… has …") or a
+/// possessive ("…'s …").
 fn hoist_condition_target_player(cond_text: &str, body: &str) -> Option<String> {
     let cond_lower = cond_text.to_lowercase();
-    let (_, target_phrase) = terminated(
-        alt((
-            tag::<_, _, OracleError<'_>>("target player"),
-            tag("target opponent"),
-        )),
-        tag(" has "),
-    )
-    .parse(cond_lower.as_str())
-    .ok()?;
+    let target_phrase = nom_primitives::scan_at_word_boundaries(cond_lower.as_str(), |i| {
+        terminated(
+            alt((
+                tag::<_, _, OracleError<'_>>("target player"),
+                tag("target opponent"),
+            )),
+            peek(alt((tag(" has "), tag("'s ")))),
+        )
+        .parse(i)
+    })?;
     let body_lower = body.to_lowercase();
     // Byte offsets are taken on the lowercase copy; refuse a body whose
     // lowercasing changes its length rather than slicing the original wrong.
@@ -3445,7 +3452,47 @@ fn parse_its_a_card_type_gate_single<'a>(
             after_type,
         ));
     }
-    let card_type = CoreType::from_str(&capitalized).ok()?;
+    // CR 105.2: a bare color word ("If it's a green card" — Tamiyo, Seasoned
+    // Scholar) gates on the card's color, any card type.
+    if let Ok((_, color)) = all_consuming(nom_primitives::parse_color).parse(type_str) {
+        return Some((
+            maybe_negate(
+                AbilityCondition::RevealedHasCardType {
+                    card_types: vec![],
+                    additional_filter: Some(FilterProp::HasColor { color }),
+                    subtype_filter: None,
+                },
+                negated,
+            ),
+            after_type,
+        ));
+    }
+    let Ok(card_type) = CoreType::from_str(&capitalized) else {
+        // CR 608.2c + CR 712.1: a description mixing a card type with a
+        // property leg ("a land or double-faced card" — Invasion of Pyrulea)
+        // reads through the shared type-phrase grammar as one card filter; the
+        // revealed card is tested against all of it. The whole description must
+        // be consumed, so nothing of it is dropped.
+        let description = format!("{type_str} card");
+        let (filter, leftover) = crate::parser::oracle_target::parse_type_phrase_folding_with_ctx(
+            &description,
+            &mut ctx.clone_player_antecedents(),
+        );
+        if matches!(filter, TargetFilter::Any) || !leftover.trim().is_empty() {
+            return None;
+        }
+        return Some((
+            maybe_negate(
+                AbilityCondition::RevealedHasCardType {
+                    card_types: vec![],
+                    additional_filter: None,
+                    subtype_filter: Some(Box::new(filter)),
+                },
+                negated,
+            ),
+            after_type,
+        ));
+    };
     let (after_type, additional_filter) = parse_revealed_card_gate_suffix(after_type, ctx);
     Some((
         maybe_negate(
@@ -5042,8 +5089,7 @@ fn parse_referent_predicate(
             // Fork: CR 208.1 + CR 608.2h — against a counted quantity ("less than
             // or equal to the number of cards in your graveyard": Ghastly Demise,
             // Desperate Plea, Exert Influence, Titan's Presence).
-            if let Some(("", comparator, threshold)) = parse_dynamic_mana_value_threshold(threshold)
-            {
+            if let Some((comparator, threshold)) = parse_counted_stat_threshold(threshold) {
                 return Ok((
                     "",
                     ReferentClause {
@@ -5582,8 +5628,13 @@ pub(super) fn strip_property_conditional(
     text: &str,
     ctx: &ParseContext,
 ) -> (Option<AbilityCondition>, String) {
-    let Some((before, clause)) = parse_trailing_referent(text, |input| {
+    let possessive = parse_trailing_referent(text, |input| {
         parse_referent_predicate(input, ReferentSurface::ItsStat)
+    })
+    .map(|(before, clause)| (before, clause, false));
+    let Some((before, clause, demonstrative)) = possessive.or_else(|| {
+        parse_trailing_referent(text, parse_demonstrative_counted_stat)
+            .map(|(before, clause)| (before, clause, true))
     }) else {
         return (None, text.to_string());
     };
@@ -5596,6 +5647,11 @@ pub(super) fn strip_property_conditional(
         return (None, text.to_string());
     };
     let referent = bind_possessive_it(ctx, before);
+    // CR 608.2c: "that creature" names an object the gated instruction itself
+    // acts on; with no such target it is not claimed here.
+    if demonstrative && !matches!(referent, ItsReferent::Target) {
+        return (None, text.to_string());
+    }
     match lower_referent_stat(referent, stat, comparator, threshold) {
         Some(condition) => (Some(condition), before.to_string()),
         None => (None, text.to_string()),
@@ -6868,7 +6924,21 @@ fn parse_dynamic_mana_value_threshold(text: &str) -> Option<(&str, Comparator, Q
     // position (and corrupt the caller's consumed-length arithmetic). The
     // suffix entry point strips its own period before calling.
     let text = text.trim();
-    let (rest, comparator) = alt((
+    let (rest, comparator) = parse_dynamic_threshold_comparator(text).ok()?;
+    let (rest, qty) = nom_quantity::parse_quantity_ref.parse(rest).ok()?;
+    Some((
+        rest,
+        comparator,
+        QuantityExpr::Ref {
+            qty: canonicalize_quantity_ref(qty),
+        },
+    ))
+}
+
+/// CR 208.1: the comparator words opening a counted threshold ("less than or
+/// equal to …").
+fn parse_dynamic_threshold_comparator(text: &str) -> OracleResult<'_, Comparator> {
+    alt((
         value(
             Comparator::LE,
             tag::<_, _, OracleError<'_>>("less than or equal to "),
@@ -6879,10 +6949,55 @@ fn parse_dynamic_mana_value_threshold(text: &str) -> Option<(&str, Comparator, Q
         value(Comparator::EQ, tag("equal to ")),
     ))
     .parse(text)
-    .ok()?;
-    let (rest, qty) = nom_quantity::parse_quantity_ref.parse(rest).ok()?;
+}
+
+/// CR 208.1 + CR 608.2h: a stat threshold against a counted quantity that is
+/// the whole remaining clause ("less than or equal to the number of cards in
+/// your graveyard"): the prefix quantity grammar first, then the
+/// complete-phrase one.
+fn parse_counted_stat_threshold(threshold: &str) -> Option<(Comparator, QuantityExpr)> {
+    match parse_dynamic_mana_value_threshold(threshold) {
+        Some(("", comparator, threshold)) => Some((comparator, threshold)),
+        _ => parse_whole_dynamic_threshold(threshold),
+    }
+}
+
+/// CR 208.1 + CR 608.2c: "that creature's <stat> is <counted threshold>" as a
+/// trailing rider (Nimbus Champion: "return target creature to its owner's
+/// hand if that creature's power is less than or equal to the number of
+/// Warriors your team controls"). Only the counted form is claimed here; the
+/// caller binds the demonstrative to the gated instruction's own target.
+fn parse_demonstrative_counted_stat(input: &str) -> OracleResult<'_, ReferentClause> {
+    let (rest, _) = parse_target_demonstrative_subject(input)?;
+    let (rest, stat) = delimited(tag("'s "), parse_reflexive_pt_stat, tag("is ")).parse(rest)?;
+    let (comparator, threshold) =
+        parse_counted_stat_threshold(rest).ok_or_else(|| oracle_err(input))?;
+    Ok((
+        "",
+        ReferentClause {
+            polarity: ReferentPolarity::Affirmative,
+            tense: ReferentTense::Present,
+            predicate: ReferentPredicate::Stat {
+                stat,
+                comparator,
+                threshold,
+            },
+            noun: None,
+        },
+    ))
+}
+
+/// CR 208.1 + CR 109.2: a counted threshold that is the WHOLE remaining
+/// clause, read by the complete-phrase quantity grammar — it also knows the
+/// battlefield-wide population "the number of Soldiers on the battlefield"
+/// (Unified Strike), which the prefix grammar leaves a remainder on.
+fn parse_whole_dynamic_threshold(text: &str) -> Option<(Comparator, QuantityExpr)> {
+    let (rest, comparator) = parse_dynamic_threshold_comparator(text.trim()).ok()?;
+    let qty = super::super::oracle_quantity::parse_quantity_ref(rest)?;
+    if matches!(qty, QuantityRef::Variable { .. }) {
+        return None;
+    }
     Some((
-        rest,
         comparator,
         QuantityExpr::Ref {
             qty: canonicalize_quantity_ref(qty),
@@ -14590,6 +14705,37 @@ mod tests {
     use crate::types::counter::{CounterMatch, CounterType};
     use crate::types::player::PlayerCounterKind;
 
+    /// CR 115.1 + CR 608.2c: a possessive "target player's" inside the
+    /// condition announces the player target, so the body's "that player" is
+    /// that target (Psychic Transfer); a subject "target player has" still does.
+    #[test]
+    fn condition_target_player_is_hoisted_from_a_possessive_or_a_subject() {
+        assert_eq!(
+            hoist_condition_target_player(
+                "the difference between your life total and target player's life total is 5 or less",
+                "exchange life totals with that player.",
+            )
+            .as_deref(),
+            Some("exchange life totals with target player.")
+        );
+        assert_eq!(
+            hoist_condition_target_player(
+                "target opponent has exactly 10 life",
+                "~ deals 10 damage to that player.",
+            )
+            .as_deref(),
+            Some("~ deals 10 damage to target opponent.")
+        );
+        // No target phrase in the condition: nothing to hoist.
+        assert_eq!(
+            hoist_condition_target_player(
+                "your life total is 5 or less",
+                "exchange life totals with that player."
+            ),
+            None
+        );
+    }
+
     /// CR 205.4a: a cost-paid supertype predicate consumes the whole property.
     #[test]
     fn additional_cost_instead_supertype_predicate_consumes_the_whole_property() {
@@ -22221,6 +22367,35 @@ mod tests {
         assert_eq!(filters.len(), 4);
     }
 
+    /// CR 608.2c + CR 712.1: "it's a land or double-faced card" (Invasion of
+    /// Pyrulea) mixes a card type with a property leg; the whole description
+    /// is the revealed-card filter. An unreadable description still declines.
+    #[test]
+    fn its_a_type_condition_mixing_a_type_and_a_property_leg() {
+        let cond = parse_its_a_type_condition(
+            "it's a land or double-faced card",
+            &mut ParseContext::default(),
+        );
+        let Some(AbilityCondition::RevealedHasCardType {
+            card_types,
+            subtype_filter: Some(filter),
+            additional_filter: None,
+        }) = cond
+        else {
+            panic!("expected a filtered RevealedHasCardType, got {cond:?}");
+        };
+        assert!(card_types.is_empty());
+        let TargetFilter::Or { filters } = *filter else {
+            panic!("expected an Or filter");
+        };
+        assert_eq!(filters.len(), 2);
+        assert!(parse_its_a_type_condition(
+            "it's a frobnicated card",
+            &mut ParseContext::default()
+        )
+        .is_none());
+    }
+
     /// Issue #1525 — Gathering Stone: "if it's a card of the chosen type".
     #[test]
     fn if_its_a_card_of_the_chosen_type_revealed_condition() {
@@ -24265,6 +24440,45 @@ mod referent_owner_tests {
                 QuantityExpr::Fixed { value: 16 }
             )),
             "Lily Bowen (boundary B1)"
+        );
+    }
+
+    /// CR 208.1 + CR 608.2c: a trailing demonstrative "that creature's power is <counted
+    /// threshold>" names the gated instruction's own target (Nimbus Champion); with no
+    /// declared object target it is left alone.
+    #[test]
+    fn property_conditional_binds_demonstrative_counted_stat_to_the_target() {
+        let ctx = ParseContext::default();
+        let text = "Return target creature to its owner's hand if that creature's power is \
+                    less than or equal to the number of Warriors you control";
+        let (condition, body) = strip_property_conditional(text, &ctx);
+        let Some(AbilityCondition::TargetMatchesFilter { filter, .. }) = condition else {
+            panic!("expected a target filter gate, got {condition:?}");
+        };
+        let TargetFilter::Typed(typed) = filter else {
+            panic!("expected a typed filter, got {filter:?}");
+        };
+        assert!(
+            matches!(
+                typed.properties.as_slice(),
+                [FilterProp::PtComparison {
+                    stat: PtStat::Power,
+                    comparator: Comparator::LE,
+                    value: QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCount { .. }
+                    },
+                    ..
+                }]
+            ),
+            "{typed:?}"
+        );
+        assert_eq!(body, "Return target creature to its owner's hand");
+
+        let untargeted = "Draw a card if that creature's power is less than or equal to \
+                          the number of Warriors you control";
+        assert_eq!(
+            strip_property_conditional(untargeted, &ctx),
+            (None, untargeted.to_string())
         );
     }
 

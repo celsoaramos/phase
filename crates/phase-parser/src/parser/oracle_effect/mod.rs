@@ -2177,8 +2177,18 @@ fn strip_for_each_chosen_target_prefix(
         Effect::ChooseOneOf { chooser, .. } => {
             tail_is_members_shuffle && *chooser == PlayerFilter::ParentObjectTargetController
         }
-        Effect::Token { owner, .. } => {
-            tail_is_members_shuffle && *owner == TargetFilter::ParentTargetController
+        // CR 111.2: a token created by each target's controller; CR 303.4i +
+        // CR 608.2c: or a token the caster creates attached to each target
+        // ("For each of those creatures, create a Monster Role token attached
+        // to it" — Become Brutes), whose host is the iteration's member.
+        Effect::Token {
+            owner, attach_to, ..
+        } => {
+            tail_is_members_shuffle
+                && (*owner == TargetFilter::ParentTargetController
+                    || (*owner == TargetFilter::Controller
+                        && parsed.sub_ability.is_none()
+                        && *attach_to == Some(TargetFilter::ParentTarget)))
         }
         Effect::RevealUntil { player, .. } => {
             tail_is_members_shuffle && *player == TargetFilter::ParentTargetController
@@ -32496,31 +32506,17 @@ fn try_parse_compound_object_player_damage(
     // the player set; those cards belong to a different parser class.
     // Deliberately unannotated: which text shapes this function accepts is a
     // property of this parser, and the CR has no rule that governs it.
-    if let Some(c) = after_player_tag.chars().next() {
-        if !(c.is_ascii_punctuation() || c == ' ') {
-            return None;
+    //
+    // CR 109.4 + CR 109.5: the one qualifier read here is the shared control
+    // predicate ("and each player who controls a white creature" — Disorder),
+    // and only when it closes the sentence.
+    let player_filter = match qualified_damage_player_scope(after_player_tag, ctx) {
+        Some(filter) => filter,
+        None => {
+            reject_qualified_player_scope(after_player_tag)?;
+            PlayerFilter::All
         }
-        // Whitespace alone isn't enough — peek at the next word.
-        if c == ' ' {
-            let next = after_player_tag.trim_start();
-            // A bare trailing space + period/comma is fine (already covered by punctuation
-            // peek above), but " who/equal/that/whose/with..." is a qualifier.
-            // The only acceptable post-space content is another sentence (capitalized,
-            // started by punctuation), or the empty tail. We approximate with a tag
-            // probe over the known qualifier words.
-            let mut qualifier = alt((
-                tag::<_, _, OracleError<'_>>("who "),
-                tag("whose "),
-                tag("that "),
-                tag("equal "),
-                tag("with "),
-                tag("without "),
-            ));
-            if qualifier.parse(next).is_ok() {
-                return None;
-            }
-        }
-    }
+    };
 
     if type_phrase.is_empty() {
         return None;
@@ -32557,7 +32553,7 @@ fn try_parse_compound_object_player_damage(
         effect: Effect::DamageAll {
             amount: qty,
             target: object_filter,
-            player_filter: Some(PlayerFilter::All),
+            player_filter: Some(player_filter),
             damage_source: None,
         },
         duration: None,
@@ -32569,6 +32565,55 @@ fn try_parse_compound_object_player_damage(
         unless_pay: None,
         entry_onset: ContinuousEffectOnset::WhenFollowed,
     })
+}
+
+/// CR 109.4 + CR 109.5: "each player who controls <object>" closing a compound
+/// damage sentence — the player half restricted by the shared control
+/// predicate. `None` when the tail is not exactly that predicate.
+fn qualified_damage_player_scope(tail: &str, ctx: &mut ParseContext) -> Option<PlayerFilter> {
+    let (comparator, count, filter, remainder) =
+        lower::parse_controls_permanent_object(tail.trim_start(), ctx)?;
+    let (_, _) = (multispace0::<_, OracleError<'_>>, opt(tag(".")), eof)
+        .parse(remainder)
+        .ok()?;
+    Some(PlayerFilter::ControlsCount {
+        relation: crate::types::ability::PlayerRelation::All,
+        filter,
+        comparator,
+        count: Box::new(count),
+    })
+}
+
+/// The universal "each player" must end at a clause boundary; a relative
+/// clause other than the control predicate restricts the player set to a shape
+/// this parser does not read.
+fn reject_qualified_player_scope(after_player_tag: &str) -> Option<()> {
+    if let Some(c) = after_player_tag.chars().next() {
+        if !(c.is_ascii_punctuation() || c == ' ') {
+            return None;
+        }
+        // Whitespace alone isn't enough — peek at the next word.
+        if c == ' ' {
+            let next = after_player_tag.trim_start();
+            // A bare trailing space + period/comma is fine (already covered by punctuation
+            // peek above), but " who/equal/that/whose/with..." is a qualifier.
+            // The only acceptable post-space content is another sentence (capitalized,
+            // started by punctuation), or the empty tail. We approximate with a tag
+            // probe over the known qualifier words.
+            let mut qualifier = alt((
+                tag::<_, _, OracleError<'_>>("who "),
+                tag("whose "),
+                tag("that "),
+                tag("equal "),
+                tag("with "),
+                tag("without "),
+            ));
+            if qualifier.parse(next).is_ok() {
+                return None;
+            }
+        }
+    }
+    Some(())
 }
 
 /// CR 120.2b + CR 608.2c: Multi-target damage split (Cone of Flame, Banshee,
@@ -32654,14 +32699,23 @@ fn try_parse_radiance_color_fanout_damage_inner(
         // the primary target's typed filter.
         alt((
             value(
-                false,
+                Some(SharedQuality::Color),
                 (
                     take_until::<_, _, OracleError<'_>>(" that shares a color with it"),
                     tag(" that shares a color with it"),
                 ),
             ),
+            // CR 205.3m: "each other creature that shares a creature type with
+            // it" (Killer) fans out over the target's creature types.
             value(
-                true,
+                Some(SharedQuality::CreatureType),
+                (
+                    take_until(" that shares a creature type with it"),
+                    tag(" that shares a creature type with it"),
+                ),
+            ),
+            value(
+                None,
                 (
                     take_until(" with the same name as that "),
                     tag(" with the same name as that "),
@@ -32678,21 +32732,20 @@ fn try_parse_radiance_color_fanout_damage_inner(
         .parse(i)
     })
     .filter(|(_, rest)| rest.trim().is_empty())
-    .map(|(same_name, _)| same_name);
-    let same_name = matched?;
+    .map(|(shared, _)| shared);
+    let shared = matched?;
 
     // Build the fan-out filter: same object type as the target, restricted to
-    // color-sharers (or same-named objects) of the target, excluding the
-    // target itself.
+    // the objects sharing the named quality with the target (or same-named
+    // objects), excluding the target itself.
     let mut fanout = target_typed.clone();
-    fanout.properties.push(if same_name {
-        FilterProp::SameNameAsParentTarget
-    } else {
-        FilterProp::SharesQuality {
-            quality: SharedQuality::Color,
+    fanout.properties.push(match shared {
+        None => FilterProp::SameNameAsParentTarget,
+        Some(quality) => FilterProp::SharesQuality {
+            quality,
             reference: Some(Box::new(TargetFilter::ParentTarget)),
             relation: SharedQualityRelation::Shares,
-        }
+        },
     });
     fanout.properties.push(FilterProp::DistinctFrom {
         reference: Box::new(TargetFilter::ParentTarget),
@@ -52040,7 +52093,10 @@ fn parse_imperative_effect_inner(tp: TextPair, ctx: &mut ParseContext) -> Parsed
 ///   - "a color" / "a creature type" / "a card type" / "a card name" — different mechanics
 fn is_choose_as_targeting(rest: &str) -> bool {
     // Already handled elsewhere
-    if scan_contains_phrase(rest, "card from it") {
+    if scan_contains_phrase(rest, "card from it")
+        || nom_primitives::scan_at_word_boundaries(rest, parse_inline_restricted_choose_card_object)
+            .is_some()
+    {
         return false;
     }
 
@@ -53221,18 +53277,9 @@ struct ChooseCardObject<'a> {
 /// Source anaphor of a choose-from-revealed-cards object phrase: "card from it",
 /// "card from among them" or "card from among those", ending at a word boundary.
 fn parse_choose_card_source(input: &str) -> OracleResult<'_, ()> {
-    value(
-        (),
-        terminated(
-            preceded(
-                alt((tag("cards from "), tag("card from "))),
-                alt((
-                    tag("it"),
-                    preceded(tag("among "), alt((tag("them"), tag("those")))),
-                )),
-            ),
-            peek(alt((eof, tag(" "), tag("."), tag(",")))),
-        ),
+    preceded(
+        alt((tag("cards "), tag("card "))),
+        parse_choose_card_source_tail,
     )
     .parse(input)
 }
@@ -53247,7 +53294,53 @@ fn parse_choose_card_object(input: &str) -> OracleResult<'_, ChooseCardObject<'_
     alt((
         parse_counted_choose_card_object,
         parse_single_choose_card_object,
+        parse_inline_restricted_choose_card_object,
     ))
+    .parse(input)
+}
+
+/// CR 608.2d: the restriction may sit between the noun and the source —
+/// "<article> [descriptor] card with <restriction> from it" (Venarian
+/// Glimmer: "a nonland card with mana value X or less from it"). It names the
+/// same single-card choice as the trailing-restriction form.
+fn parse_inline_restricted_choose_card_object(
+    input: &str,
+) -> OracleResult<'_, ChooseCardObject<'_>> {
+    let (input, _) = opt(nom_primitives::parse_article).parse(input)?;
+    let (input, descriptor) = alt((
+        value("", peek(tag("card with "))),
+        terminated(take_until(" card with "), tag(" ")),
+    ))
+    .parse(input)?;
+    let (input, _) = tag("card ").parse(input)?;
+    let (input, restriction) = take_until(" from ").parse(input)?;
+    let (input, ()) = preceded(tag(" "), parse_choose_card_source_tail).parse(input)?;
+    Ok((
+        input,
+        ChooseCardObject {
+            descriptor: descriptor.trim(),
+            restriction: restriction.trim(),
+            count: 1,
+        },
+    ))
+}
+
+/// "from {it | among them | among those}" closing a choose-card object whose
+/// noun came earlier.
+fn parse_choose_card_source_tail(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        terminated(
+            preceded(
+                tag("from "),
+                alt((
+                    tag("it"),
+                    preceded(tag("among "), alt((tag("them"), tag("those")))),
+                )),
+            ),
+            peek(alt((eof, tag(" "), tag("."), tag(",")))),
+        ),
+    )
     .parse(input)
 }
 
@@ -56477,18 +56570,35 @@ pub(crate) const DIFFERENCE_ANAPHOR_VARIABLE: &str = "difference";
 /// the sentence into the creation when it is a quoted grant that follows a
 /// single created token in the same chain; anything else ("It has flying.",
 /// "They have …") is left as written.
+///
+/// The plural anaphor "Those creatures have "…"" follows the distributive
+/// "Each player creates a … token" (Elephant Resurgence): one token per player,
+/// and the grant names every one of them — the same token description.
 fn merge_token_quoted_grant_sentence(text: &str) -> Option<String> {
-    const MARKER: &str = " token. it has \"";
     let lower = text.to_ascii_lowercase();
-    let at = lower.find(MARKER)?;
+    let (at, verb, after_quote) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |i| {
+            preceded(
+                tag("token. "),
+                alt((
+                    value("create", tag("it has \"")),
+                    value(
+                        "creates",
+                        alt((tag("those creatures have \""), tag("those tokens have \""))),
+                    ),
+                )),
+            )
+            .parse(i)
+        })?;
+    let at = at.checked_sub(1)?;
     let sentence_start = lower[..at].rfind(". ").map_or(0, |i| i + 2);
     let sentence = &lower[sentence_start..at];
-    let creates = sentence.split_whitespace().any(|word| word == "create");
+    let creates = sentence.split_whitespace().any(|word| word == verb);
     if !creates {
         return None;
     }
     let token_end = at + " token".len();
-    let quote_start = at + MARKER.len() - 1;
+    let quote_start = lower.len() - after_quote.len() - 1;
     // CR 201.5a: a quoted body that names the card itself ("… fade counters on
     // Saproling Burst") reads the GRANTING object, which only the separate
     // "It has" grant carries; folding it into the token would lose that
@@ -66799,8 +66909,22 @@ fn parse_effect_chain_ir_body(
             Some(BareCardAggregatePublisher::TargetSetCompatible) => {
                 Some(BareCardAggregateBinding::AbilityTargets)
             }
-            Some(BareCardAggregatePublisher::EventFallbackBarrier)
-            | Some(BareCardAggregatePublisher::TerminalUnsupported) => None,
+            // Fork (MagicFinder) — CR 603.2c + CR 608.2c + CR 111.1: a created
+            // token is not one of "those cards", so when every earlier
+            // publisher in the chain is a token creator, a batched card-move
+            // trigger's "those cards" still names its triggering batch (Amzu,
+            // Swarm's Hunger: "create a 1/1 … Insect creature token, then put a
+            // number of +1/+1 counters on it equal to the greatest mana value
+            // among those cards"). An older mill/discard behind the token keeps
+            // the honest gap.
+            Some(BareCardAggregatePublisher::EventFallbackBarrier) => builder
+                .clauses()
+                .iter()
+                .filter_map(|clause| classify_latest_bare_card_publisher_in_clause(&clause.parsed))
+                .all(|publisher| publisher == BareCardAggregatePublisher::EventFallbackBarrier)
+                .then_some(ctx.trigger_batch_card_aggregate)
+                .flatten(),
+            Some(BareCardAggregatePublisher::TerminalUnsupported) => None,
             // Fork (MagicFinder) — CR 603.2c + CR 608.2c: with no earlier
             // publisher in the chain, a batched card-move trigger's "those
             // cards" names its triggering batch.

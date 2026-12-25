@@ -4098,12 +4098,19 @@ pub(super) fn match_commit_crime(
 /// CR 719.2: Match CaseSolved events for the trigger's source object.
 pub(super) fn match_case_solved(
     event: &GameEvent,
-    _trigger: &TriggerDefinition,
+    trigger: &TriggerDefinition,
     source_context: &TriggerSourceContext,
-    _state: &GameState,
+    state: &GameState,
 ) -> bool {
-    let source_id = source_event_subject_id(source_context);
-    matches!(event, GameEvent::CaseSolved { object_id } if *object_id == source_id)
+    let GameEvent::CaseSolved { object_id } = event else {
+        return false;
+    };
+    // CR 719.3b: a source-bound trigger watches its own Case; "whenever you
+    // solve a Case" carries a `valid_card` filter naming any Case it admits.
+    match trigger.valid_card {
+        None => *object_id == source_event_subject_id(source_context),
+        Some(_) => valid_card_matches(trigger, state, *object_id, source_context),
+    }
 }
 
 /// CR 716.2a: "When this Class becomes level N" triggers.

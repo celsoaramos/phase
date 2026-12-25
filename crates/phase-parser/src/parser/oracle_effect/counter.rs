@@ -14,6 +14,7 @@ use crate::types::ability::{
 use crate::types::counter::{parse_counter_type, CounterType};
 use crate::types::mana::ManaColor;
 
+use super::super::oracle_ir::context::BareCardAggregateBinding;
 use super::super::oracle_nom::bridge::nom_on_lower;
 use super::super::oracle_nom::filter::parse_plural_core_type_noun;
 use super::super::oracle_nom::primitives as nom_primitives;
@@ -728,7 +729,7 @@ pub(super) fn try_parse_put_counter<'a>(
             //   eager: "a number of counters equal to X ..." (counter type absent
             //          or implicit — rare in practice)
             //   trailing: "a number of {type} counters equal to X ..." (Gruff class)
-            match parse_counter_equal_to(after_phrase) {
+            match parse_counter_equal_to(after_phrase, ctx.bare_card_aggregate_source) {
                 Ok((rest, qty)) => {
                     let rest = rest.strip_prefix(' ').unwrap_or(rest);
                     (qty, rest, false, false)
@@ -782,7 +783,7 @@ pub(super) fn try_parse_put_counter<'a>(
     //   post-target: "a number of +1/+1 counters on ~ equal to that creature's power" (Vincent Valentine)
     // Try consuming "equal to" here; if absent, defer to post-target resolution.
     let (mut count_expr, after_counter_word, dynamic_deferred) = if dynamic_pending {
-        match parse_counter_equal_to(after_counter_word) {
+        match parse_counter_equal_to(after_counter_word, ctx.bare_card_aggregate_source) {
             Ok((after_clause, qty)) => {
                 // allow-noncombinator: whitespace trim after nom combinator result, not dispatch
                 let after_clause = after_clause.strip_prefix(' ').unwrap_or(after_clause);
@@ -809,7 +810,7 @@ pub(super) fn try_parse_put_counter<'a>(
     // the clause wasn't found before "on {target}" and must appear here.
     if dynamic_deferred {
         let trimmed = remainder.trim_start();
-        match parse_counter_equal_to(trimmed) {
+        match parse_counter_equal_to(trimmed, ctx.bare_card_aggregate_source) {
             Ok((after_clause, qty)) => {
                 count_expr = if rebind_deferred_to_placement_object {
                     rebind_post_target_counter_quantity(qty, trimmed, &target)
@@ -949,8 +950,14 @@ fn parse_counter_for_each_suffix(remainder: &str) -> Option<(QuantityExpr, &str)
 /// to " phrase up to the first clause boundary so a trailing clause (", then …")
 /// stays in the returned remainder, mirroring nom's consume-and-remainder
 /// contract.
+///
+/// `bare_cards` is the chunk's proven referent for a bare "those cards"
+/// ("equal to the greatest mana value among those cards" after a batched
+/// "whenever one or more cards leave your graveyard" — Amzu, Swarm's Hunger),
+/// the same binding the life and damage counts read (CR 603.2c + CR 608.2c).
 fn parse_counter_equal_to(
     input: &str,
+    bare_cards: Option<BareCardAggregateBinding>,
 ) -> crate::parser::oracle_nom::error::OracleResult<'_, QuantityExpr> {
     // Typed-quantity grammar first; it owns proper remainder handling.
     if let Ok((rest, qty)) = nom_quantity::parse_equal_to(input) {
@@ -990,6 +997,14 @@ fn parse_counter_equal_to(
     let phrase = phrase_raw.trim_end();
     if let Some(expr) = crate::parser::oracle_quantity::parse_cda_quantity(phrase) {
         return Ok((&after_equal[phrase.len()..], expr));
+    }
+    if let Some(qty) = bare_cards.and_then(|binding| {
+        all_consuming(|i| nom_quantity::parse_contextual_bare_card_aggregate_ref(i, binding))
+            .parse(phrase)
+            .ok()
+            .map(|(_, qty)| qty)
+    }) {
+        return Ok((&after_equal[phrase.len()..], QuantityExpr::Ref { qty }));
     }
 
     // CR 706.2: event-context back-reference fallback ("equal to the result").
@@ -1405,7 +1420,9 @@ fn try_parse_remove_a_number_of_counters(
     )
         .parse(rest)
         .ok()?;
-    let (count, target_text) = if let Ok((after_qty, count)) = parse_counter_equal_to(rest) {
+    let (count, target_text) = if let Ok((after_qty, count)) =
+        parse_counter_equal_to(rest, ctx.bare_card_aggregate_source)
+    {
         let (target_text, _) = preceded(space1::<_, OracleError<'_>>, tag("from "))
             .parse(after_qty)
             .ok()?;
@@ -1414,7 +1431,11 @@ fn try_parse_remove_a_number_of_counters(
         let (after_from, _) = tag::<_, _, OracleError<'_>>("from ").parse(rest).ok()?;
         let (_, (target_text, _)) = nom_primitives::split_once_on(after_from, " equal to ").ok()?;
         // The quantity clause starts after the space that ends the recipient.
-        let (tail, count) = parse_counter_equal_to(&after_from[target_text.len() + 1..]).ok()?;
+        let (tail, count) = parse_counter_equal_to(
+            &after_from[target_text.len() + 1..],
+            ctx.bare_card_aggregate_source,
+        )
+        .ok()?;
         all_consuming(opt(tag::<_, _, OracleError<'_>>(".")))
             .parse(tail.trim())
             .ok()?;
@@ -4983,7 +5004,7 @@ mod tests {
     /// remainder — the event-context fallback must not regress the primary path.
     #[test]
     fn counter_equal_to_typed_quantity_unchanged() {
-        let (rest, qty) = parse_counter_equal_to("equal to its power then draw").unwrap();
+        let (rest, qty) = parse_counter_equal_to("equal to its power then draw", None).unwrap();
         assert!(matches!(qty, QuantityExpr::Ref { .. }));
         // "its power" is consumed; the trailing clause survives in the remainder.
         assert_eq!(rest, " then draw", "trailing clause must survive: {rest:?}");
@@ -4997,7 +5018,7 @@ mod tests {
     /// invariant the where-X binding depends on).
     #[test]
     fn counter_equal_to_the_result_binds_event_context_amount() {
-        let (rest, qty) = parse_counter_equal_to("equal to the result").unwrap();
+        let (rest, qty) = parse_counter_equal_to("equal to the result", None).unwrap();
         assert_eq!(
             qty,
             QuantityExpr::Ref {
@@ -5012,7 +5033,8 @@ mod tests {
     /// for-each / conditional clauses are not silently swallowed).
     #[test]
     fn counter_equal_to_the_result_preserves_trailing_clause() {
-        let (rest, qty) = parse_counter_equal_to("equal to the result, then draw a card").unwrap();
+        let (rest, qty) =
+            parse_counter_equal_to("equal to the result, then draw a card", None).unwrap();
         assert_eq!(
             qty,
             QuantityExpr::Ref {

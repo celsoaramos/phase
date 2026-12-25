@@ -19339,6 +19339,25 @@ fn trigger_you_collect_evidence() {
 }
 
 #[test]
+fn trigger_you_solve_a_case_watches_any_case_you_control() {
+    // CR 719.3b: "whenever you solve a Case" (Case File Auditor) names any Case
+    // you control, not only the source.
+    let def = parse_trigger_line(
+        "Whenever you solve a Case, draw a card.",
+        "Case File Auditor",
+    );
+    assert_eq!(def.mode, TriggerMode::CaseSolved);
+    assert_eq!(
+        def.valid_card,
+        Some(TargetFilter::Typed(
+            crate::types::ability::TypedFilter::new(crate::types::ability::TypeFilter::Enchantment)
+                .subtype("Case".to_string())
+                .controller(crate::types::ability::ControllerRef::You),
+        ))
+    );
+}
+
+#[test]
 fn trigger_you_proliferate() {
     // Scheming Aspirant (ONE): "Whenever you proliferate, each opponent loses 2 life
     // and you gain 2 life."
@@ -53493,9 +53512,10 @@ fn departure_attachment_trigger_gates_only_bodies_reading_the_live_relation() {
 
 /// Fork (MagicFinder) — CR 603.2c + CR 608.2c + CR 205.2a: in a batched
 /// card-move trigger with no earlier set publisher, "card type among those
-/// cards" counts the triggering batch (Polluted Cistern). An earlier token
-/// creation stays a barrier (Amzu, Swarm's Hunger keeps its gap), and the same
-/// surface outside a trigger has no batch to read.
+/// cards" counts the triggering batch (Polluted Cistern). A created token is
+/// not one of "those cards" (CR 111.1), so an earlier token creation alone does
+/// not hide the batch (Amzu, Swarm's Hunger), but an older mill behind it still
+/// does; the same surface outside a trigger has no batch to read.
 #[test]
 fn batched_card_move_trigger_binds_those_cards_to_its_batch() {
     let cistern = parse_trigger_line(
@@ -53524,7 +53544,17 @@ fn batched_card_move_trigger_binds_those_cards_to_its_batch() {
         "Whenever one or more cards leave your graveyard, you may create a 1/1 black and green Insect creature token, then put a number of +1/+1 counters on it equal to the greatest mana value among those cards.",
         "Amzu, Swarm's Hunger",
     );
-    assert!(has_unimplemented(amzu.execute.as_deref().expect("execute")));
+    assert!(!has_unimplemented(
+        amzu.execute.as_deref().expect("execute")
+    ));
+
+    let mill_then_token = parse_trigger_line(
+        "Whenever one or more cards leave your graveyard, mill two cards, then create a 1/1 black and green Insect creature token, then put a number of +1/+1 counters on it equal to the greatest mana value among those cards.",
+        "Test Card",
+    );
+    assert!(has_unimplemented(
+        mill_then_token.execute.as_deref().expect("execute")
+    ));
 
     let spell = parse_oracle_text(
         "Target opponent loses 1 life for each card type among those cards.",

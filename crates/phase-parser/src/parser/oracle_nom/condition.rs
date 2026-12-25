@@ -751,6 +751,7 @@ fn parse_remaining_state_presence_conditions(input: &str) -> OracleResult<'_, St
             alt((
                 parse_that_player_unique_lead_condition,
                 parse_you_control_unique_lead,
+                parse_you_control_versus_each_opponent,
                 parse_you_control_more_than_combat_player,
             ))
             .parse(i)
@@ -1479,6 +1480,7 @@ fn parse_source_was_dealt_damage_this_turn(input: &str) -> OracleResult<'_, Stat
 fn parse_resolution_context_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
     alt((
         parse_source_qualified_mana_spent_condition,
+        parse_snow_mana_spent_condition,
         parse_source_qualified_mana_spent_threshold,
         parse_mana_spent_vs_source_pt,
         parse_colors_of_mana_spent_threshold,
@@ -3205,6 +3207,25 @@ fn parse_source_is_modified(input: &str) -> OracleResult<'_, StaticCondition> {
     .parse(rest)
 }
 
+/// CR 302.6 + CR 602.5b: "you've controlled <explicit self> continuously since
+/// the beginning of your most recent turn" (Rocket Launcher's activation
+/// restriction) → `SourceMatchesFilter` over
+/// `FilterProp::ControlledContinuouslySinceTurnBegan`, the same continuity
+/// test that gates summoning sickness. "You" is the source's controller, the
+/// only player who may activate it.
+fn parse_you_controlled_source_continuously(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = (
+        alt((tag("you've controlled "), tag("you have controlled "))),
+        parse_explicit_self_source_subject,
+        tag("continuously since the beginning of your most recent turn"),
+    )
+        .parse(input)?;
+    let filter = TargetFilter::Typed(
+        TypedFilter::default().properties(vec![FilterProp::ControlledContinuouslySinceTurnBegan]),
+    );
+    Ok((rest, StaticCondition::SourceMatchesFilter { filter }))
+}
+
 /// CR 702.112b: "<subject> is renowned" (Goblin Glory Chaser, Honored
 /// Hierarch) → `SourceMatchesFilter` over `FilterProp::Renowned`, the same
 /// designation the renown trigger sets on the object.
@@ -3483,7 +3504,10 @@ fn parse_source_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
         // before the generic `parse_source_is_type` so the specific predicate wins
         // over "is <type>" dispatch.
         parse_source_is_modified,
-        parse_source_is_renowned,
+        alt((
+            parse_source_is_renowned,
+            parse_you_controlled_source_continuously,
+        )),
         // CR 122.1: "<subject> has <quantity> <counter_type> counter(s) on it"
         // — covers Unleash/Outlast/Renown bodies, Primordial Hydra's trample gate,
         // and every "as long as it has …" counter-comparator static.
@@ -10746,6 +10770,38 @@ fn parse_source_qualified_mana_spent_condition(input: &str) -> OracleResult<'_, 
     Ok((rest, condition))
 }
 
+/// CR 107.4h + CR 106.3 + CR 601.2h: "{S} was|wasn't spent to cast <self>"
+/// (Berg Strider) — the snow mana symbol names mana from a snow source, so the
+/// condition reads the snow-source-qualified spent-mana snapshot; "wasn't" is
+/// its negation.
+fn parse_snow_mana_spent_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = nom_quantity::parse_snow_mana_symbol(input)?;
+    let (rest, comparator) = alt((
+        value(Comparator::GT, tag(" was ")),
+        value(
+            Comparator::EQ,
+            alt((tag(" wasn't "), tag(" wasn\u{2019}t "), tag(" was not "))),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, scope) = nom_quantity::parse_mana_spent_payment_subject(rest)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ManaSpentToCast {
+                    scope,
+                    metric: CastManaSpentMetric::FromSource {
+                        source_filter: nom_quantity::snow_source_filter(),
+                    },
+                },
+            },
+            comparator,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        },
+    ))
+}
+
 /// Parse the shared amount-threshold prefix that opens several mana-spent
 /// conditions: `"at least N"` → `(N, GE)` and `"N or more/fewer/less"` →
 /// `(N, GE/LE)`. Factored from the byte-identical closures that previously
@@ -13603,6 +13659,50 @@ fn parse_you_control_unique_lead(input: &str) -> OracleResult<'_, StaticConditio
     controls_unique_lead_tail(input, rest, ControllerRef::You)
 }
 
+/// CR 102.2 + CR 109.5: "you control fewer|more `<type>` than each opponent"
+/// (Even the Odds) — a strict comparison against EVERY opponent's count. The
+/// universal reading is carried as the dual count: no opponent controls at
+/// least as many (for "more") / at most as many (for "fewer") `<type>` as you.
+fn parse_you_control_versus_each_opponent(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("you control ").parse(input)?;
+    // The opponents that break the strict lead: for "fewer" an opponent with at
+    // most as many as you, for "more" one with at least as many.
+    let (rest, breaker) = alt((
+        value(Comparator::LE, tag("fewer ")),
+        value(Comparator::GE, tag("more ")),
+    ))
+    .parse(rest)?;
+    let (rest, type_text) = take_until(" than each opponent").parse(rest)?;
+    let (rest, _) = tag(" than each opponent").parse(rest)?;
+    let (TargetFilter::Typed(typed), remainder) = parse_type_phrase_folding(type_text.trim())
+    else {
+        return Err(oracle_err(input));
+    };
+    if !remainder.trim().is_empty() || typed.type_filters.is_empty() {
+        return Err(oracle_err(input));
+    }
+    let your_count = QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(typed.clone().controller(ControllerRef::You)),
+        },
+    };
+    Ok((
+        rest,
+        make_quantity_comparison(
+            QuantityRef::PlayerCount {
+                filter: PlayerFilter::ControlsCount {
+                    relation: PlayerRelation::Opponent,
+                    filter: TargetFilter::Typed(typed),
+                    comparator: breaker,
+                    count: Box::new(your_count),
+                },
+            },
+            Comparator::EQ,
+            0,
+        ),
+    ))
+}
+
 fn controls_unique_lead_tail<'a>(
     input: &'a str,
     rest: &'a str,
@@ -16322,6 +16422,48 @@ mod tests {
         assert!(
             parse_inner_condition("a library has twenty or fewer cards").is_err(),
             "a truncated library-size phrase must not parse"
+        );
+    }
+
+    /// CR 102.2 + CR 109.5: "you control fewer|more <type> than each opponent"
+    /// counts the opponents that break the strict lead and requires none.
+    #[test]
+    fn you_control_fewer_or_more_than_each_opponent_requires_no_breaker() {
+        for (text, breaker) in [
+            (
+                "you control fewer creatures than each opponent",
+                Comparator::LE,
+            ),
+            ("you control more lands than each opponent", Comparator::GE),
+        ] {
+            let (rest, cond) = parse_inner_condition(text)
+                .unwrap_or_else(|e| panic!("{text:?} must parse: {e:?}"));
+            assert_eq!(rest, "", "{text:?}");
+            let StaticCondition::QuantityComparison {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty:
+                            QuantityRef::PlayerCount {
+                                filter:
+                                    PlayerFilter::ControlsCount {
+                                        relation,
+                                        comparator,
+                                        ..
+                                    },
+                            },
+                    },
+                comparator: Comparator::EQ,
+                rhs: QuantityExpr::Fixed { value: 0 },
+            } = cond
+            else {
+                panic!("{text:?} must count breaking opponents: {cond:?}");
+            };
+            assert_eq!(relation, PlayerRelation::Opponent, "{text:?}");
+            assert_eq!(comparator, breaker, "{text:?}");
+        }
+        // A missing type phrase is refused.
+        assert!(
+            parse_you_control_versus_each_opponent("you control fewer than each opponent").is_err()
         );
     }
 
@@ -27788,6 +27930,36 @@ mod tests {
                 }
             }
             other => panic!("expected QuantityComparison, got {other:?}"),
+        }
+    }
+
+    /// CR 107.4h + CR 106.3: "{S} was spent to cast this spell" reads the
+    /// snow-source spent mana; "wasn't" is the zero check.
+    #[test]
+    fn snow_mana_spent_condition_reads_the_snow_source_snapshot() {
+        for (text, expected) in [
+            ("{s} was spent to cast this spell", Comparator::GT),
+            ("{s} wasn't spent to cast it", Comparator::EQ),
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "", "{text:?}");
+            let StaticCondition::QuantityComparison {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty:
+                            QuantityRef::ManaSpentToCast {
+                                scope: CastManaObjectScope::SelfObject,
+                                metric: CastManaSpentMetric::FromSource { source_filter },
+                            },
+                    },
+                comparator,
+                rhs: QuantityExpr::Fixed { value: 0 },
+            } = c
+            else {
+                panic!("{text:?} must read the spent-mana snapshot: {c:?}");
+            };
+            assert_eq!(comparator, expected, "{text:?}");
+            assert_eq!(source_filter, nom_quantity::snow_source_filter());
         }
     }
 

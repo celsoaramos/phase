@@ -9423,6 +9423,17 @@ fn draft_matters_sentence_positive_cases() {
     assert!(is_draft_matters_sentence(
         "If you do, put this card into that booster pack."
     ));
+    // CR 905.2: a reveal followed only by draft procedure records nothing the
+    // game reads (Cogwork Spy, Lore Seeker).
+    assert!(is_draft_matters_sentence(
+        "Reveal this card as you draft it. You may look at the next card drafted from this \
+             booster pack."
+    ));
+    assert!(is_draft_matters_sentence(
+        "Reveal this card as you draft it. After you draft this card, you may add a booster \
+             pack to the draft. (Your next pick is from that booster pack. Pass it to the next \
+             player and it's drafted this draft round.)"
+    ));
     assert!(is_draft_matters_sentence(
         "Each player passes the last card from each booster pack to a player who drafted a \
              card named Canal Dredger."
@@ -9448,6 +9459,11 @@ fn draft_matters_sentence_negative_cases() {
     assert!(!is_draft_matters_sentence(
             "Reveal this card as you draft it. The player to your right chooses a color, you choose another color, then the player to your left chooses a third color."
         ));
+    // A reveal whose guess feeds game text (Spire Phantasm) stays represented.
+    assert!(!is_draft_matters_sentence(
+        "Reveal this card as you draft it. The next time a player drafts a card from this \
+             booster pack, guess that card's name. Then that player reveals the drafted card."
+    ));
     // "draft" appearing mid-sentence is not a draft-procedure line.
     assert!(!is_draft_matters_sentence(
         "Creatures you control get +1/+1."
@@ -43700,11 +43716,33 @@ mod x_in_mana_cost_filter {
         )
     }
 
+    /// CR 712.1: Overgrown Pest's printed selection, "a land or double-faced
+    /// card", reads as a dig filter over both legs.
     #[test]
-    fn overgrown_pest_declines_unreadable_look_selection() {
-        // Overgrown Pest's printed enters ability.
+    fn overgrown_pest_reads_its_land_or_double_faced_selection() {
+        let text = "When this creature enters, look at the top five cards of your library. You may reveal a land or double-faced card from among them and put that card into your hand. Put the rest on the bottom of your library in a random order.";
+        let card = parse(text, "Overgrown Pest", &[], &["Creature"], &["Insect"]);
+        let effects = collect_all_effects(&card);
+        assert!(
+            effects.iter().any(|effect| matches!(
+                effect,
+                Effect::Dig {
+                    filter: TargetFilter::Or { filters },
+                    destination: Some(Zone::Hand),
+                    ..
+                } if filters.len() == 2
+                    && matches!(&filters[1], TargetFilter::Typed(t)
+                        if t.properties.contains(&FilterProp::DoubleFaced))
+            )),
+            "{card:#?}"
+        );
+    }
+
+    #[test]
+    fn unreadable_look_selection_declines() {
+        // Overgrown Pest's shape with a description no grammar reads.
         let selection =
-            "You may reveal a land or double-faced card from among them and put that card into your hand";
+            "You may reveal a land or frobnicated card from among them and put that card into your hand";
         let text = format!(
             "When this creature enters, look at the top five cards of your library. {selection}. Put the rest on the bottom of your library in a random order."
         );

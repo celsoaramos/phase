@@ -5440,6 +5440,18 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // and mills a card" (Krydle of Baldur's Gate) is two instructions; mirrors
     // the imperative `mill ` arm above with the subject carried over.
     .or(value((), tag("mills ")))
+    // CR 701.20a + CR 608.2c: third-person "reveals their hand" — "target
+    // player loses 1 life and reveals their hand" (Thoughtcutter Agent) is two
+    // instructions with the subject carried over. Narrow to the whole hand so a
+    // "reveals the top card … and puts" continuation is untouched.
+    .or(value(
+        (),
+        (
+            tag("reveals "),
+            alt((tag("their"), tag("his or her"))),
+            tag(" hand"),
+        ),
+    ))
     // CR 506.2 + CR 119.3: "you gain that much life and attacking player loses
     // that much life" (Souls of the Faultless) — the attacking player's life
     // loss is its own instruction.
@@ -12621,6 +12633,14 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         }
         Effect::RevealHand { .. }
             if nom_primitives::scan_contains(&lower, "card from it")
+                // CR 608.2d: the restriction may precede the source ("a
+                // nonland card with mana value X or less from it" — Venarian
+                // Glimmer).
+                || nom_primitives::scan_at_word_boundaries(
+                    &lower,
+                    super::parse_inline_restricted_choose_card_object,
+                )
+                .is_some()
                 // CR 608.2d: only the counted plural CHOICE ("you choose two
                 // cards from it") picks from the revealed hand; a bare "cards
                 // from it" (Hour of Glory's "exiles all cards from it with the

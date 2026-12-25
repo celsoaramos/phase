@@ -1610,7 +1610,7 @@ fn parse_change_base_pt_value(remainder: &str) -> Option<(BasePtSetValue, &str)>
 /// the reconstructed single-axis phrase back through `parse_base_pt_axis_quantity`
 /// — the same combinator the copula form already uses — so every recognized
 /// referent scope composes automatically.
-fn parse_pt_pair_referent(tail: &str) -> Option<(QuantityExpr, QuantityExpr)> {
+pub(super) fn parse_pt_pair_referent(tail: &str) -> Option<(QuantityExpr, QuantityExpr)> {
     let trimmed = tail.trim().trim_end_matches('.').trim();
     let lower = trimmed.to_lowercase();
 

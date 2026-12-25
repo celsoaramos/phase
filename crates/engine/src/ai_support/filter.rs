@@ -1195,6 +1195,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         // CR 715.2: Adventure identity reads the stored alternate face, which
         // is not part of the candidate fingerprint; memoizing it is unsound.
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource

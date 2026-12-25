@@ -1010,6 +1010,12 @@ pub(crate) fn parse_cda_quantity_with_context(
         return Some(expr);
     }
 
+    // CR 208.1: "the greatest power and/or toughness among …"
+    // (Freelance Muscle) is the greater of two aggregates.
+    if let Ok(("", expr)) = nom_quantity::parse_greatest_power_and_or_toughness(text) {
+        return Some(expr);
+    }
+
     // CR 608.2k: owner-bound possessive pronouns ("its power", "2 plus its
     // power", "half its toughness"). When the context carries a
     // `characteristic_pronoun_owner` (set only by the where-X interpreters:

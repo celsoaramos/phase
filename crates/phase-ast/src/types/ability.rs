@@ -8733,6 +8733,10 @@ pub enum FilterProp {
     /// Adventure card has only the characteristics of its permanent half, so
     /// this must inspect the stored alternate face rather than its card types.
     HasAdventure,
+    /// CR 712.1: Matches a double-faced card — a nonmodal (transforming) or
+    /// modal double-faced card, or a meld card — in any zone, whichever face is
+    /// up (CR 712.18: transforming doesn't change what card it is).
+    DoubleFaced,
     EnchantedBy,
     EquippedBy,
     /// CR 701.3a + CR 303.4b: True when the matched object is attached to the
@@ -9475,6 +9479,7 @@ impl FilterProp {
             | FilterProp::Owned { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
+            | FilterProp::DoubleFaced
             | FilterProp::EnchantedBy
             | FilterProp::EquippedBy
             | FilterProp::AttachedTo { .. }
@@ -10785,6 +10790,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -11062,6 +11068,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo {
@@ -11385,6 +11392,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::Owned { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
+            | FilterProp::DoubleFaced
             | FilterProp::EnchantedBy
             | FilterProp::EquippedBy
             | FilterProp::AttachedTo {
@@ -12099,6 +12107,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo {
@@ -14866,6 +14875,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::Another
@@ -33498,6 +33508,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo {
@@ -33795,6 +33806,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { .. }

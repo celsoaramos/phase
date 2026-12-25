@@ -1383,6 +1383,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { .. }
@@ -17312,6 +17313,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::Owned { .. }
                 | FilterProp::Foretold
                 | FilterProp::HasAdventure
+                | FilterProp::DoubleFaced
                 | FilterProp::EnchantedBy
                 | FilterProp::EquippedBy
                 | FilterProp::AttachedTo { .. }
@@ -40569,6 +40571,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo {
