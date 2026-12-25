@@ -49772,6 +49772,14 @@ pub enum ReplacementPlayerScope {
     /// A host attached to no player, or a replacement with no host, matches no
     /// one.
     EnchantedPlayer,
+    /// CR 608.2h + CR 614.1a: the player a resolving spell's rider names
+    /// ("If that player or that planeswalker's controller would gain life this
+    /// turn …" — Flames of the Blood Hand), bound to [`Self::Specific`] when the
+    /// rider is installed. Unbound, it matches no one.
+    InstallTarget,
+    /// CR 608.2h: one player, latched when a resolving spell installed the
+    /// replacement.
+    Specific(crate::types::player::PlayerId),
 }
 
 /// CR 614.1a: For `AddCounter` replacements, which player `valid_player` refers

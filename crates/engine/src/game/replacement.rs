@@ -238,6 +238,10 @@ fn floating_player_scope_matches(
         Some(crate::types::ability::ReplacementPlayerScope::You) => player == source_controller,
         Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
         Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer) => false,
+        // CR 608.2h: an install-bound scope names its latched player; an
+        // unbound one names no one.
+        Some(crate::types::ability::ReplacementPlayerScope::Specific(scoped)) => player == *scoped,
+        Some(crate::types::ability::ReplacementPlayerScope::InstallTarget) => false,
         None => player == source_controller,
     }
 }
@@ -6400,11 +6404,10 @@ fn gain_life_applier(
     // Branch 1: structured `quantity_modification` (Double / Plus / Minus).
     // Used by Boon Reflection / Rhox Faithmender (Twice) and
     // Hardened Heart-style "+N" replacements.
-    let qmod = state
-        .objects
-        .get(&rid.source)
-        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
-        .and_then(|def| def.quantity_modification.clone());
+    // Sentinel-aware: a floating life-gain replacement created by a resolving
+    // spell (Flames of the Blood Hand) lives in the pending registry.
+    let qmod =
+        stored_replacement_definition(state, rid).and_then(|def| def.quantity_modification.clone());
     if let Some(modification) = qmod {
         if let ProposedEvent::LifeGain {
             player_id,
@@ -10649,6 +10652,10 @@ fn counter_replacement_scope_matches(
                 crate::types::ability::ReplacementPlayerScope::EnchantedPlayer => {
                     enchanted_player == Some(scope_player)
                 }
+                crate::types::ability::ReplacementPlayerScope::Specific(scoped) => {
+                    scope_player == *scoped
+                }
+                crate::types::ability::ReplacementPlayerScope::InstallTarget => false,
             };
             if !player_ok {
                 return false;
@@ -10697,6 +10704,10 @@ fn counter_replacement_scope_matches(
                 crate::types::ability::ReplacementPlayerScope::EnchantedPlayer => {
                     enchanted_player == Some(scope_player)
                 }
+                crate::types::ability::ReplacementPlayerScope::Specific(scoped) => {
+                    scope_player == *scoped
+                }
+                crate::types::ability::ReplacementPlayerScope::InstallTarget => false,
             };
             if !player_ok {
                 return false;
@@ -11300,6 +11311,8 @@ fn object_replacement_candidate_applies_on_entry_board(
             Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer) => {
                 replacement_enchanted_player(obj) == Some(*player_id)
             }
+            Some(crate::types::ability::ReplacementPlayerScope::Specific(scoped)) => *player_id == *scoped,
+            Some(crate::types::ability::ReplacementPlayerScope::InstallTarget) => false,
             None => *player_id == replacement_player,
         };
         if !player_ok {
@@ -11320,6 +11333,10 @@ fn object_replacement_candidate_applies_on_entry_board(
             Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer) => {
                 replacement_enchanted_player(obj) == Some(*searcher)
             }
+            Some(crate::types::ability::ReplacementPlayerScope::Specific(scoped)) => {
+                *searcher == *scoped
+            }
+            Some(crate::types::ability::ReplacementPlayerScope::InstallTarget) => false,
             None => *searcher == replacement_player,
         };
         if !player_ok {
@@ -12883,8 +12900,12 @@ fn find_applicable_replacements_for_batch(
                     // CR 104.3 + CR 614.1a: a floating "the next time you would
                     // lose the game" shield (Stunning Reversal) scopes by the
                     // installing player the same way.
+                    // CR 119.10 + CR 614.1a: a floating life-gain replacement a
+                    // resolving spell created for one player (Flames of the Blood
+                    // Hand) scopes by that latched player.
                     if let ProposedEvent::Draw { player_id, .. }
-                    | ProposedEvent::GameLoss { player_id, .. } = event
+                    | ProposedEvent::GameLoss { player_id, .. }
+                    | ProposedEvent::LifeGain { player_id, .. } = event
                     {
                         if !floating_player_scope_matches(repl_def, *player_id, source_controller) {
                             continue;

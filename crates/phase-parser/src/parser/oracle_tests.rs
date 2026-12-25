@@ -42748,10 +42748,9 @@ fn hallowed_respite_owns_both_entry_controller_branches() {
 /// CR 608.2c + CR 615.12 + CR 611.2a: Flames of the Blood Hand is one spell
 /// ability. The source-scoped "The damage can't be prevented." rider is ordered
 /// ahead of the damage it modifies, and the turn-scoped life-gain replacement
-/// rider stays in the chain as a gap that names exactly its printed clause.
+/// rider follows as a floating replacement for the parent target's player.
 #[test]
 fn flames_of_the_blood_hand_parses_as_spell_ability_with_damage() {
-    use crate::parser::oracle_ir::diagnostic::ClauseGapKind;
     use crate::parser::parse_oracle_text;
     use crate::types::ability::{GameRestriction, RestrictionExpiry, RestrictionScope};
 
@@ -42808,20 +42807,23 @@ fn flames_of_the_blood_hand_parses_as_spell_ability_with_damage() {
     };
     assert_eq!(planeswalker.type_filters, [TypeFilter::Planeswalker]);
 
-    // Then the life-gain rider: recorded as the replacement-clause gap over its
-    // exact printed clause, so the card reports it as unsupported.
+    // Then the life-gain rider: CR 119.10 + CR 614.1a — a this-turn
+    // "gains no life" replacement floating for the parent target's player (the
+    // targeted player, or the targeted planeswalker's controller).
     let rider = damage.sub_ability.as_deref().expect("life-gain rider");
-    let Effect::Unimplemented { name, description } = rider.effect.as_ref() else {
-        panic!("expected the life-gain rider gap, got {:?}", rider.effect);
+    let Effect::AddTargetReplacement {
+        replacement,
+        target,
+    } = rider.effect.as_ref()
+    else {
+        panic!("expected the life-gain rider, got {:?}", rider.effect);
     };
-    assert_eq!(name, ClauseGapKind::Replacement.unimplemented_name());
+    assert_eq!(*target, TargetFilter::ParentTargetController);
     assert_eq!(
-        description.as_deref(),
-        Some(
-            "If that player or that planeswalker's controller would gain life this turn, \
-             that player gains no life instead"
-        )
+        replacement.quantity_modification,
+        Some(crate::types::ability::QuantityModification::Prevent)
     );
+    assert_eq!(replacement.expiry, Some(RestrictionExpiry::EndOfTurn));
     assert!(rider.sub_ability.is_none());
 }
 

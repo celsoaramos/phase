@@ -435,3 +435,89 @@ fn blood_of_the_martyr_moves_damage_from_a_creature_to_you() {
 fn blood_of_the_martyr_declined_leaves_the_damage_on_the_creature() {
     assert_eq!(blood_of_the_martyr_then_scorch(false), (20, 3));
 }
+
+// ---------------------------------------------------------------------------
+// Flames of the Blood Hand
+// ---------------------------------------------------------------------------
+
+const FLAMES_OF_THE_BLOOD_HAND: &str = "Flames of the Blood Hand deals 4 damage to target player or planeswalker. The damage can't be prevented. If that player or that planeswalker's controller would gain life this turn, that player gains no life instead.";
+
+const SOOTHE: &str = "Target player gains 3 life.";
+
+/// P0 casts Flames of the Blood Hand at `flames_target`, then two "Target
+/// player gains 3 life." spells, one at each player. Returns both life totals
+/// and the planeswalker's loyalty.
+fn flames_then_heal_both(at_planeswalker: bool) -> (i32, i32, u32) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let walker = sc
+        .add_planeswalker_from_oracle(P1, "Opposing Walker", "Gideon", 6, "")
+        .id();
+    let flames = sc
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Flames of the Blood Hand",
+            true,
+            FLAMES_OF_THE_BLOOD_HAND,
+        )
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let heals: Vec<ObjectId> = (0..2)
+        .map(|_| {
+            sc.add_spell_to_hand_from_oracle(P0, "Soothe", true, SOOTHE)
+                .with_mana_cost(ManaCost::Cost {
+                    shards: vec![ManaCostShard::White],
+                    generic: 0,
+                })
+                .id()
+        })
+        .collect();
+    sc.with_mana_pool(P0, pool(&[ManaType::Red, ManaType::White, ManaType::White]));
+    let mut runner = sc.build();
+    let flames_target = if at_planeswalker {
+        TargetRef::Object(walker)
+    } else {
+        TargetRef::Player(P1)
+    };
+    let plan = [
+        (flames, flames_target),
+        (heals[0], TargetRef::Player(P1)),
+        (heals[1], TargetRef::Player(P0)),
+    ];
+    for (spell, target) in plan {
+        cast(&mut runner, spell);
+        for _ in 0..40 {
+            let action = match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                    target: Some(target.clone()),
+                },
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                other => panic!("unexpected prompt: {other:?}"),
+            };
+            runner.act(action).expect("the action is accepted");
+        }
+    }
+    (
+        runner.state().players[0].life,
+        runner.state().players[1].life,
+        runner.state().objects[&walker].loyalty.unwrap_or(0),
+    )
+}
+
+/// CR 119.10 + CR 614.1a: the targeted player takes 4 and then gains no life
+/// this turn; the caster's own life gain is untouched.
+#[test]
+fn flames_of_the_blood_hand_stops_the_target_players_life_gain() {
+    assert_eq!(flames_then_heal_both(false), (23, 16, 6));
+}
+
+/// CR 109.4: aimed at a planeswalker, the 4 damage removes loyalty and the
+/// planeswalker's controller is the player who gains no life.
+#[test]
+fn flames_of_the_blood_hand_at_a_planeswalker_stops_its_controllers_life_gain() {
+    assert_eq!(flames_then_heal_both(true), (23, 20, 2));
+}

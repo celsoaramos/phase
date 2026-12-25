@@ -10220,6 +10220,7 @@ pub(crate) fn parse_windowed_graveyard_redirect_install(text: &str) -> Option<Ef
             // damage dealt to you instead") reaches this seam for the same
             // reason: its leading "if" splits it as an event guard.
             .or_else(|| parse_continuous_optional_damage_redirect(&lower))
+            .or_else(|| parse_turn_scoped_target_lifegain_negation(&lower, &stripped))
             .or_else(|| {
                 // CR 611.2a: the one-shot "next time you would lose the game this
                 // turn" shield installs as a floating replacement.
@@ -10235,6 +10236,43 @@ pub(crate) fn parse_windowed_graveyard_redirect_install(text: &str) -> Option<Ef
     Some(Effect::AddTargetReplacement {
         replacement: Box::new(def),
         target: TargetFilter::None,
+    })
+}
+
+/// CR 119.10 + CR 614.1a + CR 611.2a: the this-turn life-gain negation a
+/// resolving spell installs for the player it dealt with — "If that player
+/// [or that planeswalker's controller] would gain life this turn, that player
+/// gains no life instead." (Flames of the Blood Hand). "That player or that
+/// planeswalker's controller" is the parent target's player
+/// (`ParentTargetController`: the targeted player, or the targeted
+/// permanent's controller); the replacement floats scoped to that one player
+/// and ends at cleanup (CR 514.2).
+#[inline(never)]
+fn parse_turn_scoped_target_lifegain_negation(lower: &str, description: &str) -> Option<Effect> {
+    let _ = (
+        tag::<_, _, OracleError<'_>>("if "),
+        alt((
+            tag("that player or that planeswalker's controller"),
+            tag("that player"),
+        )),
+        tag(" would gain life this turn, "),
+        alt((tag("that player "), tag("they "))),
+        alt((tag("gains no life"), tag("gain no life"))),
+        tag(" instead"),
+        opt(preceded(multispace0, char('.'))),
+        multispace0,
+        eof,
+    )
+        .parse(lower)
+        .ok()?;
+    let mut replacement = ReplacementDefinition::new(ReplacementEvent::GainLife)
+        .description(description.to_string())
+        .quantity_modification(QuantityModification::Prevent)
+        .expiry(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    replacement.valid_player = Some(ReplacementPlayerScope::InstallTarget);
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(replacement),
+        target: TargetFilter::ParentTargetController,
     })
 }
 
@@ -32991,6 +33029,62 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
         assert_eq!(*redirect_to, Some(DamageRedirectTarget::ChosenTarget));
         assert_eq!(*redirect_lifetime, RedirectionLifetime::Continuous);
+    }
+
+    #[test]
+    fn target_lifegain_negation_rider_floats_for_the_named_player() {
+        // CR 119.10 + CR 614.1a + CR 611.2a: Flames of the Blood Hand's rider.
+        let parsed = parse_oracle_text(
+            "Flames of the Blood Hand deals 4 damage to target player or planeswalker. The damage can't be prevented. If that player or that planeswalker's controller would gain life this turn, that player gains no life instead.",
+            "Flames of the Blood Hand",
+            &[],
+            &["Instant".to_string()],
+            &[],
+        );
+        assert!(parsed.replacements.is_empty());
+        let mut cursor = parsed.abilities.first();
+        let mut rider = None;
+        while let Some(node) = cursor {
+            if let Effect::AddTargetReplacement {
+                replacement,
+                target,
+            } = &*node.effect
+            {
+                rider = Some((replacement.clone(), target.clone()));
+            }
+            cursor = node.sub_ability.as_deref();
+        }
+        let (replacement, target) = rider.expect("the life-gain rider is installed");
+        assert_eq!(target, TargetFilter::ParentTargetController);
+        assert_eq!(replacement.event, ReplacementEvent::GainLife);
+        assert_eq!(
+            replacement.quantity_modification,
+            Some(QuantityModification::Prevent)
+        );
+        assert_eq!(
+            replacement.valid_player,
+            Some(ReplacementPlayerScope::InstallTarget)
+        );
+        assert_eq!(
+            replacement.expiry,
+            Some(crate::types::ability::RestrictionExpiry::EndOfTurn)
+        );
+    }
+
+    #[test]
+    fn target_lifegain_negation_rider_needs_the_turn_window_and_negation() {
+        for clause in [
+            // No window: the printed static class, not a resolving rider.
+            "if that player would gain life, that player gains no life instead",
+            // A different result: not a negation.
+            "if that player would gain life this turn, that player loses that much life instead",
+            "if that player would gain life this turn, that player gains no life instead. draw a card.",
+        ] {
+            assert!(
+                parse_turn_scoped_target_lifegain_negation(clause, clause).is_none(),
+                "{clause}"
+            );
+        }
     }
 
     #[test]
