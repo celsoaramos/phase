@@ -3930,6 +3930,34 @@ fn classify_cant_be_targeted_separates_qualified_from_unqualified() {
     assert!(!is_source_qualified_cant_be_targeted("flying"));
 }
 
+/// CR 115.1a + CR 115.1c: Wall of Shadows — a restriction on what the
+/// targeting requirement can name ("spells that can target only Walls or of
+/// abilities that can target only Walls") is a `CanTargetOnlySubtype`
+/// restriction on both legs; a leg naming a different subtype declines.
+#[test]
+fn target_only_subtype_restriction_parses_as_a_requirement_quality() {
+    use crate::types::statics::{TargetingRestriction, TargetingSourceQuality};
+    assert_eq!(
+        classify_cant_be_targeted(
+            "can't be the target of spells that can target only walls or of abilities that can target only walls."
+        ),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: true,
+            abilities: true,
+            quality: TargetingSourceQuality::CanTargetOnlySubtype {
+                subtype: "Wall".to_string(),
+            },
+            opponents_only: false,
+        }))
+    );
+    assert!(!matches!(
+        classify_cant_be_targeted(
+            "can't be the target of spells that can target only walls or of abilities that can target only goblins."
+        ),
+        Some(CantBeTargetedScope::Restricted(_))
+    ));
+}
+
 /// CR 602.5: Viper's Kiss — "Enchanted creature gets -1/-1, and its activated
 /// abilities can't be activated." must decompose into BOTH the -1/-1 grant AND a
 /// `CantBeActivated` static. Previously the activation prohibition was dropped,
@@ -14240,6 +14268,39 @@ fn static_urza_planeswalker_loyalty_activation_limit_is_self_scoped() {
     assert_eq!(def.affected, Some(TargetFilter::SelfRef));
 }
 
+/// CR 606.4 + CR 606.5: Carth the Lion's additional loyalty cost lowers to
+/// `ModifyLoyaltyCost`, scoped to planeswalkers you control (only a
+/// permanent's controller activates its loyalty abilities, CR 606.3); the
+/// object-scoped "loyalty abilities of ~" form is self-scoped. A symbol the
+/// shared loyalty combinator declines (`[+X]`) leaves the line unparsed.
+#[test]
+fn static_additional_loyalty_cost_lowers_to_modify_loyalty_cost() {
+    let def = parse_static_line(
+        "Planeswalkers' loyalty abilities you activate cost an additional [+1] to activate.",
+    )
+    .unwrap();
+    assert_eq!(def.mode, StaticMode::ModifyLoyaltyCost { delta: 1 });
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::new(TypeFilter::Planeswalker).controller(ControllerRef::You),
+        ))
+    );
+
+    let own =
+        parse_static_line("Loyalty abilities of ~ cost an additional [+1] to activate.").unwrap();
+    assert_eq!(own.mode, StaticMode::ModifyLoyaltyCost { delta: 1 });
+    assert_eq!(own.affected, Some(TargetFilter::SelfRef));
+
+    assert!(!matches!(
+        parse_static_line(
+            "Planeswalkers' loyalty abilities you activate cost an additional [+X] to activate."
+        )
+        .map(|def| def.mode),
+        Some(StaticMode::ModifyLoyaltyCost { .. })
+    ));
+}
+
 /// CR 606.3: the count axis composes (`twice`/`thrice`/N) — no printed card
 /// carries the thrice/N-time loyalty shape yet, so these are labeled
 /// combinator tests, not card tests.
@@ -18943,6 +19004,70 @@ fn persistent_exile_play_permission_matrix_form() {
         Some(TargetFilter::Any),
         "the persistent pool is the scope; affected must be Any"
     );
+}
+
+/// CR 102.1 + CR 108.3: "During each player's turn, that player may <one play>
+/// from among [the] cards [they don't own] exiled with ~" lowers to a
+/// once-per-turn persistent permission granted to the active player; "they
+/// don't own" narrows the pool against the casting player.
+#[test]
+fn persistent_exile_play_permission_active_player_form() {
+    let def = parse_static_line(
+        "During each player's turn, that player may cast a spell from among the cards they \
+         don't own exiled with ~, and mana of any type can be spent to cast it.",
+    )
+    .expect("active-player permission must parse");
+    let StaticMode::ExileCastPermission {
+        frequency,
+        play_mode,
+        pool,
+        mana_spend_permission,
+        grantee,
+        ..
+    } = def.mode
+    else {
+        panic!("expected ExileCastPermission, got {:?}", def.mode);
+    };
+    assert_eq!(frequency, CastFrequency::OncePerTurn);
+    assert_eq!(play_mode, CardPlayMode::Cast);
+    assert_eq!(pool, ExileCardPool::Persistent);
+    assert_eq!(
+        mana_spend_permission,
+        Some(crate::types::ability::ManaSpendPermission::AnyTypeOrColor)
+    );
+    assert_eq!(
+        grantee,
+        crate::types::statics::ExileCastGrantee::ActivePlayer
+    );
+    let not_owned = FilterProp::Not {
+        prop: Box::new(FilterProp::Owned {
+            controller: ControllerRef::You,
+        }),
+    };
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![not_owned])
+        ))
+    );
+
+    let def = parse_static_line(
+        "During each player's turn, that player may play a land or cast a spell from among \
+         cards exiled with ~.",
+    )
+    .expect("land-or-spell form must parse");
+    let StaticMode::ExileCastPermission {
+        play_mode, grantee, ..
+    } = def.mode
+    else {
+        panic!("expected ExileCastPermission, got {:?}", def.mode);
+    };
+    assert_eq!(play_mode, CardPlayMode::Play);
+    assert_eq!(
+        grantee,
+        crate::types::statics::ExileCastGrantee::ActivePlayer
+    );
+    assert_eq!(def.affected, Some(TargetFilter::Any));
 }
 
 /// Issue #717 — Evendo Brushrazer's condition-gated persistent exile-play
@@ -42152,6 +42277,45 @@ fn classify_quoted_inner_non_rider_is_not_grant_replacement_6566() {
             .any(|m| matches!(m, ContinuousModification::GrantReplacement { .. })),
         "non-rider body must not yield GrantReplacement: {mods:?}"
     );
+}
+
+/// CR 615.1a + CR 615.5: a quoted self-scoped prevention shield is granted as
+/// a replacement whose `~` names the gainer — as the damage source (Sokrates,
+/// Athenian Teacher) or as the recipient — with its prevented-amount rider
+/// bound to the gainer's controller and the player the damage was headed to.
+#[test]
+fn classify_quoted_inner_grants_self_scoped_damage_prevention() {
+    let mods = classify_quoted_inner(
+        "If ~ would deal combat damage to a player, prevent that damage. ~'s controller \
+         and that player each draw half that many cards, rounded down.",
+    );
+    let [ContinuousModification::GrantReplacement { replacement }] = mods.as_slice() else {
+        panic!("expected one GrantReplacement, got {mods:?}");
+    };
+    assert_eq!(
+        replacement.event,
+        crate::types::replacements::ReplacementEvent::DamageDone
+    );
+    assert_eq!(
+        replacement.damage_source_filter,
+        Some(TargetFilter::SelfRef)
+    );
+    let exec = replacement.execute.as_ref().expect("rider present");
+    let Effect::Draw { target, .. } = &*exec.effect else {
+        panic!("expected the controller's Draw, got {:?}", exec.effect);
+    };
+    assert_eq!(*target, TargetFilter::SourceController);
+    let second = exec.sub_ability.as_ref().expect("the player's Draw");
+    let Effect::Draw { target, .. } = &*second.effect else {
+        panic!("expected the player's Draw, got {:?}", second.effect);
+    };
+    assert_eq!(*target, TargetFilter::PostReplacementDamageTarget);
+
+    let mods = classify_quoted_inner("If ~ would be dealt damage, prevent that damage.");
+    let [ContinuousModification::GrantReplacement { replacement }] = mods.as_slice() else {
+        panic!("expected one GrantReplacement, got {mods:?}");
+    };
+    assert_eq!(replacement.valid_card, Some(TargetFilter::SelfRef));
 }
 
 /// #6566 (4): CR 613.1f + CR 614.6 — a granted object-hosted replacement is an

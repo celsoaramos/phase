@@ -36331,9 +36331,9 @@ fn unenforceable_untap_rider_lifetime_stays_honestly_unimplemented() {
         "the CONTROL wording must still lower to AddTargetReplacement"
     );
 
-    // Old Fat Spider Can't See Me chapter II has both an unsupported source
-    // target and a presence lifetime. The earlier target-role refusal must
-    // remain honest instead of reaching the replacement lifetime seam.
+    // Old Fat Spider Can't See Me chapter II pairs an optional declared damage
+    // source with the presence lifetime, which the prevention seam enforces
+    // (CR 611.2b + CR 702.26f), so the net leaves it standing.
     let saga = parse_oracle_text(
         "(As this Saga enters and after your draw step, add a lore counter. \
          Sacrifice after IV.)\nI — Target creature you control gains hexproof for \
@@ -36346,11 +36346,8 @@ fn unenforceable_untap_rider_lifetime_stays_honestly_unimplemented() {
         &["Saga".to_string()],
     );
     assert!(
-        unimplemented_keys(&saga)
-            .iter()
-            .any(|k| k == "prevent_damage_recipient_target_role"),
-        "the printed prevention clause must retain its earlier target-role \
-         refusal; keys={:?}",
+        unimplemented_keys(&saga).is_empty(),
+        "the presence prevention is enforceable; keys={:?}",
         unimplemented_keys(&saga),
     );
 

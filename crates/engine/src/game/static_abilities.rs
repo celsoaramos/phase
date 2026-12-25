@@ -1839,6 +1839,21 @@ pub fn target_ignores_hexproof(
     // static on the board, no object-scoped hexproof-bypass grant is possible — skip the O(battlefield)
     // scan. Precise post-flush; conservatively all-present before the first flush, where it
     // falls through to the exact scan below. Verdict-identical to the un-gated `.any()`.
+    // CR 611.2a + CR 611.2c: a resolving ability's "until end of turn, …
+    // can be the targets of spells and abilities you control as though they
+    // didn't have hexproof" (Detection Tower) is a grant to its controller.
+    if transient_hexproof_bypass_grants(state, source_controller).any(
+        |(source_id, controller, filter)| {
+            matches_target_filter(
+                state,
+                target_id,
+                filter,
+                &FilterContext::from_source_with_controller(source_id, controller),
+            )
+        },
+    ) {
+        return true;
+    }
     if !static_kind_present(state, StaticModeKind::IgnoreHexproof) {
         return false;
     }
@@ -1888,6 +1903,21 @@ pub fn player_target_ignores_hexproof(
     target_player: PlayerId,
     source_controller: PlayerId,
 ) -> bool {
+    // CR 611.2a + CR 611.2c: the resolution-installed grant, as in
+    // `target_ignores_hexproof` ("your opponents … can be the targets …").
+    if transient_hexproof_bypass_grants(state, source_controller).any(
+        |(source_id, controller, filter)| {
+            crate::game::filter::player_matches_target_filter_in_state(
+                state,
+                filter,
+                target_player,
+                Some(controller),
+                Some(source_id),
+            )
+        },
+    ) {
+        return true;
+    }
     // CR 604.1: O(1) presence gate, as in `target_ignores_hexproof`.
     if !static_kind_present(state, StaticModeKind::IgnoreHexproof) {
         return false;
@@ -1921,6 +1951,35 @@ pub fn player_target_ignores_hexproof(
                 },
             )
     })
+}
+
+/// CR 702.11e + CR 611.2a + CR 611.2c: the subject filters of the live
+/// `IgnoreHexproof` grants a resolving ability installed for
+/// `source_controller` (Detection Tower: "Until end of turn, your opponents and
+/// creatures your opponents control with hexproof can be the targets of spells
+/// and abilities you control as though they didn't have hexproof"), each with
+/// the grant's source and controller, against which its "your opponents" is
+/// read (CR 109.5). The grant is bound to the player whose spells and
+/// abilities it serves, and lasts its stated duration whether or not the
+/// source stays on the battlefield; its `bypass_beneficiary` is honored as for
+/// a printed static.
+fn transient_hexproof_bypass_grants(
+    state: &GameState,
+    source_controller: PlayerId,
+) -> impl Iterator<Item = (ObjectId, PlayerId, &TargetFilter)> {
+    player_scoped_transient_grant_definitions(state, Some(source_controller)).filter_map(
+        move |(source_id, controller, definition)| {
+            let filter = definition.affected.as_ref()?;
+            (matches!(definition.mode, StaticMode::IgnoreHexproof)
+                && ignore_hexproof_beneficiary_allows(
+                    state,
+                    definition.bypass_beneficiary.as_ref(),
+                    controller,
+                    source_controller,
+                ))
+            .then_some((source_id, controller, filter))
+        },
+    )
 }
 
 /// CR 609.4 + CR 109.5: Whether an object-scoped `IgnoreHexproof` static with the
@@ -2266,8 +2325,10 @@ pub fn player_has_shroud(state: &GameState, player_id: PlayerId) -> bool {
 /// - Hexproof — blocks only **opponents'** sources (CR 702.11c);
 /// - Protection — quality match against the source (CR 702.16b / CR 702.16j).
 ///
-/// Detection Tower–class `IgnoreHexproof` does **not** bypass player hexproof:
-/// CR 702.11e speaks to choosing a *creature* as though it lacked hexproof.
+/// An `IgnoreHexproof` grant reaches player hexproof only when its subject
+/// filter names players ("your opponents … can be the targets …", Detection
+/// Tower, via `player_target_ignores_hexproof`); the unfiltered player-scoped
+/// form speaks to choosing objects (CR 702.11e).
 pub fn player_cannot_be_targeted_by(
     state: &GameState,
     player_id: PlayerId,

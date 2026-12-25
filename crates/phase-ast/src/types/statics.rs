@@ -624,6 +624,12 @@ pub enum ExileCastGrantee {
     /// player who exiled an opponent's card may use it, and its owner may not.
     /// A pool card with no recorded exiling player is usable by nobody.
     EachPlayerOwnExiles,
+    /// "During each player's turn, *that player* may …" (Ian Malcolm,
+    /// Chaotician; Share the Spoils). CR 102.1: the grantee is the
+    /// active player, whoever controls the source; the whole pool is eligible,
+    /// narrowed only by the static's `affected` filter, which is evaluated with
+    /// the casting player as "you" ("cards they don't own").
+    ActivePlayer,
 }
 
 impl fmt::Display for ExileCastGrantee {
@@ -631,6 +637,7 @@ impl fmt::Display for ExileCastGrantee {
         match self {
             ExileCastGrantee::SourceController => write!(f, "source_controller"),
             ExileCastGrantee::EachPlayerOwnExiles => write!(f, "each_player_own_exiles"),
+            ExileCastGrantee::ActivePlayer => write!(f, "active_player"),
         }
     }
 }
@@ -642,6 +649,7 @@ impl FromStr for ExileCastGrantee {
         match s {
             "source_controller" => Ok(ExileCastGrantee::SourceController),
             "each_player_own_exiles" => Ok(ExileCastGrantee::EachPlayerOwnExiles),
+            "active_player" => Ok(ExileCastGrantee::ActivePlayer),
             other => Err(format!("unknown ExileCastGrantee: {other}")),
         }
     }
@@ -1770,6 +1778,18 @@ pub enum StaticMode {
     SurveilLookAdditional {
         count: u32,
     },
+    /// CR 606.4 + CR 606.5: "Planeswalkers' loyalty abilities you activate cost
+    /// an additional [+1] to activate" (Carth the Lion) — every loyalty ability
+    /// of an affected permanent costs `delta` more loyalty to activate. CR 606.5
+    /// combines the printed and the additional loyalty costs into one cost to
+    /// add or remove counters: under `delta: 1` a [+1] adds two counters, a
+    /// [−4] removes three and a [−1] neither adds nor removes any. The affected
+    /// permanents are the definition's `affected` filter; a loyalty ability is
+    /// activated only by its permanent's controller (CR 606.3), so "you
+    /// activate" is that filter's controller scope.
+    ModifyLoyaltyCost {
+        delta: i32,
+    },
     /// CR 604.2 + CR 305.1: Static ability granting permission to play/cast
     /// matching cards from the graveyards its `pool` names. A self-referential
     /// permission's castable zones are its `active_zones`, which may include
@@ -2836,14 +2856,16 @@ pub struct TargetingRestriction {
     /// Activated and triggered abilities are restricted (their source's
     /// characteristics are what is checked — "abilities from red sources").
     pub abilities: bool,
-    /// The color quality the restricted source must have.
+    /// The quality the restricted spell or ability must have: a color quality
+    /// of its source, or the shape of its targeting requirement.
     pub quality: TargetingSourceQuality,
     /// "your opponents control" — only sources controlled by an opponent of the
     /// affected object's controller are restricted.
     pub opponents_only: bool,
 }
 
-/// CR 105.2: the color quality of a [`TargetingRestriction`].
+/// CR 105.2 + CR 115.1: the quality of a [`TargetingRestriction`] — the color
+/// of the targeting source, or what its targeting requirement can name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum TargetingSourceQuality {
@@ -2853,6 +2875,12 @@ pub enum TargetingSourceQuality {
     NoneOf { colors: Vec<ManaColor> },
     /// CR 105.2c: the source is exactly one color ("monocolored").
     Monocolored,
+    /// CR 115.1a + CR 115.1c: the spell or ability can target only objects of
+    /// this subtype — the "something" of its "target [something]" phrase names
+    /// that subtype and nothing else (Wall of Shadows: "spells that can target
+    /// only Walls or of abilities that can target only Walls"). A spell that
+    /// could also target other objects ("target creature") is not restricted.
+    CanTargetOnlySubtype { subtype: String },
 }
 
 /// Fieldless discriminant mirror of [`StaticMode`], used for O(1) discriminant-only
@@ -2918,6 +2946,7 @@ pub enum StaticModeKind {
     RevealHand,
     RevealFirstDraw,
     SurveilLookAdditional,
+    ModifyLoyaltyCost,
     GraveyardCastPermission,
     TopOfLibraryCastPermission,
     TopOfLibraryHasPlot,
@@ -3118,6 +3147,7 @@ impl StaticMode {
             StaticMode::RevealHand { .. } => StaticModeKind::RevealHand,
             StaticMode::RevealFirstDraw => StaticModeKind::RevealFirstDraw,
             StaticMode::SurveilLookAdditional { .. } => StaticModeKind::SurveilLookAdditional,
+            StaticMode::ModifyLoyaltyCost { .. } => StaticModeKind::ModifyLoyaltyCost,
             StaticMode::GraveyardCastPermission { .. } => StaticModeKind::GraveyardCastPermission,
             StaticMode::TopOfLibraryCastPermission { .. } => {
                 StaticModeKind::TopOfLibraryCastPermission
@@ -3310,6 +3340,7 @@ impl StaticMode {
             | StaticMode::RevealHand { .. }
             | StaticMode::RevealFirstDraw
             | StaticMode::SurveilLookAdditional { .. }
+            | StaticMode::ModifyLoyaltyCost { .. }
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
             | StaticMode::TopOfLibraryHasPlot
@@ -3493,6 +3524,7 @@ impl Hash for StaticMode {
             StaticMode::RevealHand { who } => who.hash(state),
             StaticMode::RevealFirstDraw => {}
             StaticMode::SurveilLookAdditional { count } => count.hash(state),
+            StaticMode::ModifyLoyaltyCost { delta } => delta.hash(state),
             StaticMode::CantBeBlockedExceptBy { kind } => match kind {
                 // TargetFilter does not implement Hash; discriminant only.
                 BlockExceptionKind::Quality(_) => {}
@@ -3718,6 +3750,7 @@ impl StaticMode {
             | StaticMode::RevealHand { .. }
             | StaticMode::RevealFirstDraw
             | StaticMode::SurveilLookAdditional { .. }
+            | StaticMode::ModifyLoyaltyCost { .. }
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
             | StaticMode::TopOfLibraryHasPlot
@@ -4102,7 +4135,7 @@ impl fmt::Display for StaticMode {
                 if *grants_flash {
                     write!(f, ",flash")?;
                 }
-                if matches!(grantee, ExileCastGrantee::EachPlayerOwnExiles) {
+                if !matches!(grantee, ExileCastGrantee::SourceController) {
                     write!(f, ",grantee={grantee}")?;
                 }
                 // CR 118.9 + CR 601.2f: extra_cost payload preserved through
@@ -4161,6 +4194,7 @@ impl fmt::Display for StaticMode {
             StaticMode::SurveilLookAdditional { count } => {
                 write!(f, "SurveilLookAdditional({count})")
             }
+            StaticMode::ModifyLoyaltyCost { delta } => write!(f, "ModifyLoyaltyCost({delta})"),
             // Tier 1
             StaticMode::CantBeBlocked => write!(f, "CantBeBlocked"),
             StaticMode::CantBeBlockedExceptBy { kind } => match kind {
@@ -4499,6 +4533,14 @@ impl FromStr for StaticMode {
                 .map_or_else(
                     || StaticMode::Other(s.to_string()),
                     |count| StaticMode::SurveilLookAdditional { count },
+                ),
+            s if s.starts_with("ModifyLoyaltyCost(") => s
+                .strip_prefix("ModifyLoyaltyCost(")
+                .and_then(|inner| inner.strip_suffix(')'))
+                .and_then(|delta| delta.parse().ok())
+                .map_or_else(
+                    || StaticMode::Other(s.to_string()),
+                    |delta| StaticMode::ModifyLoyaltyCost { delta },
                 ),
             s if s.starts_with("ModifyActivationLimit(") => {
                 let inner = s
@@ -5758,6 +5800,8 @@ mod tests {
             },
             StaticMode::RevealFirstDraw,
             StaticMode::SurveilLookAdditional { count: 2 },
+            StaticMode::ModifyLoyaltyCost { delta: 1 },
+            StaticMode::ModifyLoyaltyCost { delta: -1 },
             // Tier 1: keyword/evasion statics
             StaticMode::CantBeBlocked,
             StaticMode::CantBeBlockedExceptBy {

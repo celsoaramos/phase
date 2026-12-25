@@ -129,6 +129,11 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // sacrifice-effect choice and the sacrifice-cost authority.
             | StaticMode::CantSacrifice { .. }
             | StaticMode::CantBeTargeted { .. }
+            // CR 115.4 + CR 115.1a/c: CantBeTargetedBy carries the restricted
+            // sources' quality (a color, or what their targeting requirement
+            // can name). Runtime enforcement is
+            // targeting.rs::is_restricted_from_source.
+            | StaticMode::CantBeTargetedBy { .. }
             | StaticMode::CantBeCast { .. }
             // CR 601.3 + CR 109.5: CantCastFrom carries `who`; the prohibited-zone
             // list rides `affected`. Runtime enforcement is in
@@ -283,6 +288,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             | StaticMode::RevealHand { .. }
             | StaticMode::RevealFirstDraw
             | StaticMode::SurveilLookAdditional { .. }
+            | StaticMode::ModifyLoyaltyCost { .. }
             // CR 614.1c + CR 122.1: EntersWithAdditionalCounters carries the
             // CounterType + fixed count. Runtime enforcement is in the
             // battlefield-entry counter hook in effects/change_zone.rs, which
@@ -15462,6 +15468,7 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             StaticMode::SurveilLookAdditional { .. } => {
                 effective_lower.contains("each time you surveil")
             }
+            StaticMode::ModifyLoyaltyCost { .. } => effective_lower.contains("loyalty abilities"),
             // CR 601.2f: ReduceCost / RaiseCost / MinimumCost coverage markers,
             // discriminated by the `mode` axis. Trinisphere's "would cost less than"
             // distinguishes Minimum from Reduce ("less to cast") and Raise ("more").

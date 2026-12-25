@@ -67211,16 +67211,17 @@ fn from_among_batch_cast_driver_refuses_a_representable_cap_no_mechanism_can_car
     // singular head noun. Six cards are exiled and exactly one may be cast; the
     // lingering permission granted every matching one of the six. CR 608.2g: it
     // states no duration, so it has no later priority window and must NOT become
-    // a lingering grant of any kind — including the single-use one.
+    // a lingering grant of any kind — including the single-use one. It is the
+    // resolution-time one-card pick instead.
     assert_eq!(
         lowering_without_stated_duration(
             Cast,
             false,
             "a vehicle or artifact creature spell from among them"
         ),
-        FromAmongBatchLowering::Refused,
-        "a paid batch cast printing a cap of one must refuse: the per-object \
-         permission it would select cannot stop the second cast"
+        FromAmongBatchLowering::Driver(CastFromZoneDriver::DuringResolution),
+        "a paid batch cast printing a cap of one is picked while the ability \
+         resolves: the per-object permission cannot stop the second cast"
     );
     // Paid, capped, and carrying a duration the fragment still holds — the
     // mid-clause position no strip seam peels. NOT Chiss-Goria's real path: its
@@ -67334,18 +67335,20 @@ fn a_stated_duration_promotes_a_paid_cap_of_one_to_a_single_use_grant() {
              grant, not a refusal"
         );
         // DISCRIMINATING: the identical fragment without the peeled duration is
-        // Nathan Drake / Sanwell, and CR 608.2g forbids the lingering grant.
+        // Nathan Drake / Sanwell. CR 608.2g forbids the lingering grant, so the
+        // cap of one is cast while the ability resolves.
         assert_eq!(
             lowering_without_stated_duration(Cast, false, rest),
-            FromAmongBatchLowering::Refused,
-            "{label}: the SAME fragment with no stated duration must still refuse \
-             — this is the only thing separating Locke from Nathan Drake"
+            FromAmongBatchLowering::Driver(CastFromZoneDriver::DuringResolution),
+            "{label}: the SAME fragment with no stated duration is the \
+             resolution-time pick — this is the only thing separating Locke from \
+             Nathan Drake"
         );
     }
     assert_eq!(
         lowering_without_stated_duration(Cast, false, sanwell),
-        FromAmongBatchLowering::Refused,
-        "Sanwell states no duration and must keep its CR 608.2g refusal"
+        FromAmongBatchLowering::Driver(CastFromZoneDriver::DuringResolution),
+        "Sanwell states no duration: a resolution-time pick, never a lingering grant"
     );
 
     // CR 118.9: a FREE cap of one must NOT promote. `PlayFromExile` has no
@@ -102395,6 +102398,59 @@ fn prevent_dealt_by_target_source_binds_declared_slot_not_recipient() {
     assert_eq!(lowered[0], lowered[1], "both word orders lower identically");
 }
 
+/// CR 115.6 + CR 609.7a + CR 611.2b: the declared damage source may be announced
+/// as "up to one target <source>" with a stated presence window. It keeps the
+/// source-scoped slot, carries the optional count on the clause, and the
+/// window rides as the stated duration. Any wider count on the source is
+/// refused, because the source binds the single slot 0.
+#[test]
+fn prevent_dealt_by_up_to_one_target_source_is_an_optional_declared_slot() {
+    let def = parse_effect_chain(
+        "Prevent all damage that would be dealt by up to one target creature for as long as ~ remains on the battlefield.",
+        AbilityKind::Spell,
+    );
+    let Effect::PreventDamage {
+        damage_source_filter: Some(TargetFilter::And { filters }),
+        target: TargetFilter::Any,
+        ..
+    } = &*def.effect
+    else {
+        panic!(
+            "expected a source-scoped PreventDamage, got {:#?}",
+            def.effect
+        );
+    };
+    assert!(matches!(
+        filters.as_slice(),
+        [
+            TargetFilter::ParentTargetSlot { index: 0 },
+            TargetFilter::Typed(_)
+        ]
+    ));
+    assert_eq!(
+        def.multi_target,
+        Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 }))
+    );
+    let stated = def.duration.clone().or_else(|| match &*def.effect {
+        Effect::PreventDamage {
+            prevention_duration,
+            ..
+        } => prevention_duration.clone(),
+        _ => None,
+    });
+    assert_eq!(stated, Some(Duration::WhileHostOnBattlefield));
+
+    let wider = parse_effect_chain(
+        "Prevent all damage that would be dealt by up to two target creatures this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*wider.effect, Effect::Unimplemented { .. }),
+        "a multi-slot source cannot bind slot 0: {:#?}",
+        wider.effect
+    );
+}
+
 /// CR 609.7 + CR 615.2: the all-damage scope and a spell source ("instant or
 /// sorcery spell", Hidden Retreat) reach the same source-scoped building block
 /// as the "would deal" wording (Dromoka's Command): a declared source slot whose
@@ -104468,21 +104524,74 @@ fn ignore_hexproof_grant(text: &str) -> Effect {
     *parse_effect_chain(text, AbilityKind::Activated).effect
 }
 
-/// CR 702.11e + CR 609.4: every "[Duration,] <subject> can be the target[s] of
-/// spells and abilities … as though it/they didn't have hexproof/shroud" effect
-/// fails closed under the named `targeting_bypass_unmodeled` gap. The only runtime
-/// hook (`StaticMode::IgnoreHexproof` on the controller) carries no subject filter
-/// and is never consulted by player hexproof, so an opponent-scoped grant (Detection
-/// Tower) would widen to every hexproof permanent while never reaching the opponent
-/// player itself. It must also never fall back to granting the keyword it ignores.
+/// CR 702.11e + CR 611.2a + CR 611.2c: a timed "<subject> can be the targets of
+/// spells and abilities you control as though they didn't have hexproof" effect
+/// grants its controller the static form's `IgnoreHexproof` definitions, one
+/// per subject, read only for the grantee's spells and abilities. Detection
+/// Tower's leading "your opponents" adds a player definition (CR 702.11c).
 #[test]
-fn ignore_hexproof_effect_fails_closed() {
+fn ignore_hexproof_effect_grants_the_static_form_to_its_controller() {
+    let opponents_creatures = TargetFilter::Typed(
+        TypedFilter::creature()
+            .controller(ControllerRef::Opponent)
+            .properties(vec![FilterProp::HasKeywordKind {
+                value: crate::types::keywords::KeywordKind::Hexproof,
+            }]),
+    );
+    for (text, expected) in [
+        (
+            "Until end of turn, your opponents and creatures your opponents control with hexproof can be the targets of spells and abilities you control as though they didn't have hexproof.",
+            vec![opponents_creatures, TargetFilter::Opponent],
+        ),
+        (
+            "Until end of turn, creatures your opponents control can be the targets of spells and abilities you control as though they didn't have hexproof.",
+            vec![TargetFilter::Typed(
+                TypedFilter::creature().controller(ControllerRef::Opponent),
+            )],
+        ),
+    ] {
+        let Effect::GenericEffect {
+            static_abilities,
+            target: None,
+            ..
+        } = ignore_hexproof_grant(text)
+        else {
+            panic!("{text}: expected a controller grant");
+        };
+        assert_eq!(static_abilities.len(), 1, "{text}");
+        assert_eq!(
+            static_abilities[0].affected,
+            Some(TargetFilter::Controller),
+            "{text}"
+        );
+        let granted: Vec<_> = static_abilities[0]
+            .modifications
+            .iter()
+            .map(|modification| {
+                let ContinuousModification::GrantStaticAbility { definition } = modification else {
+                    panic!("{text}: expected GrantStaticAbility, got {modification:?}");
+                };
+                assert_eq!(definition.mode, StaticMode::IgnoreHexproof, "{text}");
+                assert_eq!(
+                    definition.bypass_beneficiary,
+                    Some(ControllerRef::You),
+                    "{text}"
+                );
+                definition.affected.clone().expect("a subject filter")
+            })
+            .collect();
+        assert_eq!(granted, expected, "{text}");
+    }
+}
+
+/// CR 702.11e + CR 702.18a: the shroud form and a bypass that serves every
+/// player still fail closed under the named `targeting_bypass_unmodeled` gap,
+/// and never fall back to granting the keyword they ignore.
+#[test]
+fn ignore_hexproof_effect_fails_closed_outside_the_controller_grant() {
     for text in [
-        "Until end of turn, your opponents and creatures your opponents control with hexproof can be the targets of spells and abilities you control as though they didn't have hexproof.",
-        "Until end of turn, creatures your opponents control can be the targets of spells and abilities you control as though they didn't have hexproof.",
         "Until end of turn, ~ can be the target of spells and abilities controlled by target player as though it didn't have shroud.",
         "Until end of turn, creatures your opponents control can be the targets of spells and abilities as though they didn't have hexproof.",
-        "Until end of turn, creatures you control can be the targets of spells and abilities you control as though they didn't have hexproof.",
     ] {
         let effect = ignore_hexproof_grant(text);
         assert!(

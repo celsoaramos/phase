@@ -118,6 +118,7 @@ pub(crate) use restriction::is_control_players_during_own_library_search;
 pub(crate) use restriction::is_graveyard_cast_permission_lead;
 pub(crate) use restriction::parse_legend_rule_exemption;
 pub(crate) use restriction::try_parse_exclusive_own_cast_permission;
+pub(crate) use restriction::try_parse_exile_play_permission_with_play_trigger;
 
 mod support {
     pub(super) use super::anthem::{
@@ -204,6 +205,7 @@ pub(crate) use shared::parse_cant_attack_defended_scope_nom;
 pub(crate) use shared::parse_conditional_protection_grant_list;
 pub(crate) use shared::parse_continuous_subject_filter;
 pub(crate) use shared::parse_dynamic_x_clause;
+pub(crate) use shared::parse_ignore_hexproof_static;
 pub use shared::parse_static_line_multi;
 pub(crate) use shared::parse_subtype_or_list_insensitive_prefix;
 pub(crate) use shared::parse_targeting_bypass_tail;

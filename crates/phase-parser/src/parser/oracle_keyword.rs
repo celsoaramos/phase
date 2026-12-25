@@ -1747,7 +1747,8 @@ fn parse_targeting_restriction_body(
 }
 
 /// The color-qualified restriction in a "can't be the target of …" predicate,
-/// if the predicate is one (see [`parse_targeting_restriction_body`]).
+/// if the predicate is one (see [`parse_targeting_restriction_body`] and
+/// [`parse_target_only_restriction_body`]).
 fn parse_targeting_restriction(
     predicate_lower: &str,
 ) -> Option<crate::types::statics::TargetingRestriction> {
@@ -1757,10 +1758,71 @@ fn parse_targeting_restriction(
                 tag::<_, _, OracleError<'_>>("can't be the target of "),
                 tag("cannot be the target of "),
             )),
-            parse_targeting_restriction_body,
+            alt((
+                parse_targeting_restriction_body,
+                parse_target_only_restriction_body,
+            )),
         )
         .parse(i)
     })
+}
+
+/// CR 115.1a + CR 115.1c: the body after "can't be the target of " for a
+/// restriction on what the targeting requirement can name:
+///   `spells that can target only <subtypes> [or of abilities that can target only <subtypes>]`
+/// (Wall of Shadows). Both legs must name the same single subtype.
+#[inline(never)]
+fn parse_target_only_restriction_body(
+    input: &str,
+) -> OracleResult<'_, crate::types::statics::TargetingRestriction> {
+    use crate::types::statics::{TargetingRestriction, TargetingSourceQuality};
+    let (rest, _) = tag("spells that can target only ").parse(input)?;
+    let (rest, spell_subtype) = parse_target_only_subtype(rest)?;
+    let (rest, ability_subtype) = opt(preceded(
+        tag(" or of abilities that can target only "),
+        parse_target_only_subtype,
+    ))
+    .parse(rest)?;
+    let (rest, _) = opt(tag(".")).parse(rest)?;
+    let (rest, _) = eof.parse(rest)?;
+    if ability_subtype
+        .as_ref()
+        .is_some_and(|subtype| *subtype != spell_subtype)
+    {
+        return Err(crate::parser::oracle_nom::error::oracle_err(input));
+    }
+    Ok((
+        rest,
+        TargetingRestriction {
+            spells: true,
+            abilities: ability_subtype.is_some(),
+            quality: TargetingSourceQuality::CanTargetOnlySubtype {
+                subtype: spell_subtype,
+            },
+            opponents_only: false,
+        },
+    ))
+}
+
+/// One plural subtype word ("walls") read through the shared type-phrase
+/// grammar; anything but a single subtype is rejected.
+fn parse_target_only_subtype(input: &str) -> OracleResult<'_, String> {
+    let (rest, word) = take_while1(|c: char| c.is_ascii_alphabetic()).parse(input)?;
+    let (filter, remainder) = parse_type_phrase_folding(word);
+    let subtype = match (&filter, remainder.trim().is_empty()) {
+        (TargetFilter::Typed(typed), true) => match typed.type_filters.as_slice() {
+            [crate::types::ability::TypeFilter::Subtype(subtype)]
+                if typed.controller.is_none() && typed.properties.is_empty() =>
+            {
+                Some(subtype.clone())
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    subtype
+        .map(|subtype| (rest, subtype))
+        .ok_or_else(|| crate::parser::oracle_nom::error::oracle_err(input))
 }
 
 /// How a "can't be the target[ed]" prohibition's source qualifier reads.

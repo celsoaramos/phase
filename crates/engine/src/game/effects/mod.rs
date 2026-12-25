@@ -14670,6 +14670,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::DuringUntapStep { step_owner: _ }
         | ReplacementCondition::DuringDrawStep { .. }
         | ReplacementCondition::ControllerControlsSource { .. }
+        | ReplacementCondition::SourceOnBattlefield { .. }
         | ReplacementCondition::Unrecognized { .. } => false,
     }
 }
@@ -14813,6 +14814,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw
         | StaticMode::SurveilLookAdditional { .. }
+        | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
         | StaticMode::CastFromHandFree { .. }

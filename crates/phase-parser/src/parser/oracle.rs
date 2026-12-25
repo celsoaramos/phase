@@ -159,8 +159,9 @@ use super::oracle_static::{
     parse_cast_spells_alternative_cost_multi, parse_collect_evidence_alt_cost,
     parse_flashback_trailing_self_spell_cost_reduction, parse_spells_alternative_cost,
     parse_static_line, parse_static_line_multi, try_parse_exclusive_own_cast_permission,
-    try_parse_graveyard_keyword_grant_clause, try_parse_graveyard_keyword_grant_static,
-    try_parse_top_of_library_cast_permission, GrantedCastKeywordKind,
+    try_parse_exile_play_permission_with_play_trigger, try_parse_graveyard_keyword_grant_clause,
+    try_parse_graveyard_keyword_grant_static, try_parse_top_of_library_cast_permission,
+    GrantedCastKeywordKind,
 };
 use super::oracle_target::LinkedExileReturnHost;
 use super::oracle_trigger::{
@@ -10141,6 +10142,22 @@ fn parse_normalized_oracle_ir(
         {
             emitter.static_ir_at(item_line, StaticIr::from_definition(&line, permission));
             emitter.casting_restriction_at(item_line, restriction);
+            i += 1;
+            continue;
+        }
+
+        // CR 603.2 + CR 607.2a: a third-person exile-play permission followed
+        // by "When they do, <effect>." (Share the Spoils) is a permission plus
+        // a play trigger over the same linked exile; both come from one line.
+        if let Some((permission, trigger)) =
+            try_parse_exile_play_permission_with_play_trigger(&line, &lower)
+        {
+            emitter.static_ir_at(item_line, StaticIr::from_definition(&line, permission));
+            emitter.emit_at(
+                item_line,
+                OracleNodeIr::PreLoweredTrigger(trigger),
+                OuterRoute::Trigger,
+            );
             i += 1;
             continue;
         }

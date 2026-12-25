@@ -1159,6 +1159,30 @@ fn is_meaningful_tap_x_filter(filter: &TargetFilter) -> bool {
     }
 }
 
+/// CR 107.1c + CR 601.2h: a spell's mandatory "tap any number of untapped
+/// <type> you control" additional cost (Burn at the Stake). "Any number" may be
+/// zero, so every subset of the eligible permanents is a complete payment: the
+/// requirement is the aggregate form whose threshold every subset meets (total
+/// positive power 0 or greater, CR 208.1), which the cast payment already
+/// offers as a free selection over `[0, eligible]` and records as the objects
+/// the cost tapped. `None` for any other wording.
+#[inline(never)]
+pub(crate) fn parse_tap_any_number_spell_cost(lower: &str) -> Option<AbilityCost> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("tap any number of "),
+        opt(tag("untapped ")),
+    )
+        .parse(lower.trim())
+        .ok()?;
+    let filter_text = rest.trim().trim_end_matches('.').trim_end();
+    let filter =
+        tap_cost_filter(filter_text, CountWord::Plain).filter(is_meaningful_tap_x_filter)?;
+    Some(AbilityCost::TapCreatures {
+        requirement: TapCreaturesRequirement::total_power_at_least(0),
+        filter,
+    })
+}
+
 pub(super) fn parse_minimum_sacrifice_quantifier(input: &str) -> OracleResult<'_, ()> {
     value(
         (),

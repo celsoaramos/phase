@@ -47371,6 +47371,15 @@ pub enum ReplacementCondition {
         source: ObjectId,
         controller: PlayerId,
     },
+    /// CR 611.2b + CR 702.26f: the PRESENCE reading of the host-duration gate
+    /// ("for as long as this Saga remains on the battlefield" — Old Fat Spider
+    /// Can't See Me chapter II): applies only while the captured `source` is on
+    /// the battlefield and phased in. The control axis is deliberately absent —
+    /// a control change of the source does not end this duration, which is
+    /// what keeps it apart from `ControllerControlsSource`. Captured at install
+    /// time by the resolver that hosts the effect; once the gate lapses the
+    /// effect is pruned so it never begins again (CR 611.2b).
+    SourceOnBattlefield { source: ObjectId },
     /// "unless you revealed a [type] card" / "unless you paid {mana}"
     /// CR 614.1d — Generic condition text that the engine does not yet decompose further.
     /// Using this variant lets the replacement be recognized for coverage while deferring
@@ -47418,7 +47427,8 @@ impl ReplacementCondition {
             | Self::ClassLevelGE { .. }
             | Self::DuringUntapStep { .. }
             | Self::DuringDrawStep { .. }
-            | Self::ControllerControlsSource { .. } => None,
+            | Self::ControllerControlsSource { .. }
+            | Self::SourceOnBattlefield { .. } => None,
         }
     }
 }
@@ -51023,14 +51033,18 @@ pub fn host_gate_enforceable(replacement: &ReplacementDefinition) -> bool {
 /// — a prevention shield has no such gate, so it would install with no lifetime
 /// the engine can end.
 ///
-/// Reachable, measured over the parsed corpus: Old Fat Spider Can't See Me
-/// chapter II states "for as long as this Saga remains on the battlefield" on a
-/// prevention clause, which lands in the refused set. Before this guard it
-/// resolved successfully and installed nothing.
+/// The presence duration ("for as long as this Saga remains on the
+/// battlefield" — Old Fat Spider Can't See Me chapter II) is the one host
+/// reading this seam CAN enforce, through the
+/// `ReplacementCondition::SourceOnBattlefield` gate, so it is answered first by
+/// [`prevention_shield_tracks_source_presence`] and never refused here.
 pub fn prevention_shield_is_refused(
     prevention_duration: Option<&crate::types::ability::Duration>,
     ability_duration: Option<&crate::types::ability::Duration>,
 ) -> bool {
+    if prevention_shield_tracks_source_presence(prevention_duration, ability_duration) {
+        return false;
+    }
     let effective = match expiry_from_duration(prevention_duration) {
         ReplacementDurationExpiry::Unstated => expiry_from_duration(ability_duration),
         stated => stated,
@@ -51038,6 +51052,26 @@ pub fn prevention_shield_is_refused(
     matches!(
         effective,
         ReplacementDurationExpiry::GateControlled | ReplacementDurationExpiry::Unsupported
+    )
+}
+
+/// CR 611.2b + CR 702.26f + CR 615.3: is this prevention shield's stated
+/// lifetime "for as long as [its source] remains on the battlefield"? Same
+/// fallback order as [`prevention_shield_is_refused`] (the clause's own window
+/// first, the resolving ability's only when the clause states none).
+///
+/// The prevention seam enforces this one presence duration with the
+/// `ReplacementCondition::SourceOnBattlefield` gate captured at install, plus
+/// the lapse prunes that keep it from beginning again — so it is answered here,
+/// ahead of the shared `expiry_from_duration` classification, which keeps the
+/// duration `Unsupported` for every other replacement seam.
+pub fn prevention_shield_tracks_source_presence(
+    prevention_duration: Option<&crate::types::ability::Duration>,
+    ability_duration: Option<&crate::types::ability::Duration>,
+) -> bool {
+    matches!(
+        prevention_duration.or(ability_duration),
+        Some(crate::types::ability::Duration::WhileHostOnBattlefield)
     )
 }
 

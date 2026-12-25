@@ -34827,8 +34827,11 @@ pub(super) fn parse_possessive_actor_each_second_subject(
 }
 
 /// CR 109.5: First-subject axis shared by every compound-subject prefix form —
-/// "you" (the printed ability controller, CR 109.5) or "~" (the ability source
-/// itself, the object axis).
+/// "you" (the printed ability controller, CR 109.5), "~" (the ability source
+/// itself, the object axis) or "~'s controller" (CR 110.2: the controller of
+/// the ability's source object — the same `SourceController` the single
+/// "~'s controller <verb>" subject lowers to; distinct from "you" when the
+/// ability was granted to, or hosted by, an object another player controls).
 fn parse_compound_first_subject(lower: &str) -> OracleResult<'_, TargetFilter> {
     alt((
         value(
@@ -34836,6 +34839,7 @@ fn parse_compound_first_subject(lower: &str) -> OracleResult<'_, TargetFilter> {
             tag::<_, _, OracleError<'_>>("you and "),
         ),
         value(TargetFilter::SelfRef, tag("~ and ")),
+        value(TargetFilter::SourceController, tag("~'s controller and ")),
     ))
     .parse(lower)
 }
@@ -47481,7 +47485,8 @@ impl FromAmongBatchLowering {
 /// ASK, not get: whether that mechanism is legal for the bound this clause
 /// printed is `CastFromZoneDriver::for_batch_bounds`' decision, not this
 /// function's — Sanwell prints a cap of ONE over a batch of six, which a
-/// per-object permission cannot enforce, so it is refused.
+/// per-object permission cannot enforce, so it is not a lingering grant: with
+/// no stated duration it is the resolution-time one-card pick.
 ///
 /// `None` is the STRICT REFUSAL. It has two causes and they are now decided in
 /// ONE place, `CastFromZoneDriver::for_batch_bounds`: either the clause prints a
@@ -47560,12 +47565,28 @@ fn from_among_batch_cast_driver(
     //     priority window in which a lingering permission could be exercised.
     //     Granting one would be strictly more permissive than the card. Nathan
     //     Drake, Treasure Hunter and Sanwell, Avenger Ace print this exact
-    //     grammar WITHOUT a duration and must keep refusing — and at this point
-    //     they are byte-identical to Locke, which is why the fact arrives by
-    //     channel rather than from `rest`.
+    //     grammar WITHOUT a duration and take the resolution-time pick below —
+    //     and at this point they are byte-identical to Locke, which is why the
+    //     fact arrives by channel rather than from `rest`.
     let states_peeled_duration = ctx.stated_clause_duration.is_some();
     if !without_paying && bounds.is_exactly_one_cast() && states_peeled_duration {
         return FromAmongBatchLowering::SingleUseGrant;
+    }
+    // CR 608.2g + CR 601.2: the same PAID cap of one with NO stated duration
+    // (Nathan Drake, Treasure Hunter; Sanwell, Avenger Ace) is cast while this
+    // ability resolves: the caster picks at most one card of the batch and pays
+    // its cost. `SingleCardDuringResolution` carries exactly that bound, and the
+    // resolver opens the paid one-card pick over the forwarded exile batch.
+    if mode == CardPlayMode::Cast
+        && !without_paying
+        && !states_peeled_duration
+        && !clause_states_a_duration(rest)
+    {
+        if let Some(driver) =
+            CastFromZoneDriver::for_batch_bounds(CastMechanism::SingleCardDuringResolution, bounds)
+        {
+            return FromAmongBatchLowering::Driver(driver);
+        }
     }
     FromAmongBatchLowering::Refused
 }
