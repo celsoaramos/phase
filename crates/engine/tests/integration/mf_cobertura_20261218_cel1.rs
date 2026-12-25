@@ -22936,3 +22936,72 @@ fn becomes_tapped_skips_the_attack_declaration_tap() {
 fn becomes_tapped_not_declared_still_triggers_on_other_taps() {
     assert_eq!(opponent_taps_own_creature(NOT_DECLARED_WATCHER), 1);
 }
+
+// ---------------------------------------------------------------------------
+// Ramses, Assassin Lord: "Whenever a player loses the game, if they were
+// attacked this turn by an Assassin you controlled, you win the game."
+// ---------------------------------------------------------------------------
+
+const RAMSES: &str = "Whenever a player loses the game, if they were attacked this turn by an Assassin you controlled, you win the game.";
+
+/// Three players. P0 controls Ramses and attacks `attacked` with a creature of
+/// `attacker_subtype`; then P1 concedes (CR 104.3a: it loses the game). Returns
+/// the winner, if the game ended.
+fn ramses_after_attack(
+    attacker_subtype: &str,
+    attacked: engine::types::player::PlayerId,
+) -> Option<engine::types::player::PlayerId> {
+    let mut s = GameScenario::new_n_player(3, 20);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Ramses", 1, 1, RAMSES)
+        .with_subtypes(vec!["Human", "Assassin"]);
+    let attacker = s
+        .add_creature(P0, "Atacante", 1, 1)
+        .with_subtypes(vec![attacker_subtype])
+        .id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(
+            attacker,
+            engine::game::combat::AttackTarget::Player(attacked),
+        )])
+        .expect("declara");
+    runner
+        .act(GameAction::Concede { player_id: P1 })
+        .expect("P1 desiste");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    match &runner.state().waiting_for {
+        WaitingFor::GameOver { winner } => *winner,
+        _ => None,
+    }
+}
+
+/// CR 508.6 + CR 104.2a: P1 was attacked by P0's Assassin this turn and lost,
+/// so P0 wins although P2 is still in the game.
+#[test]
+fn ramses_wins_when_an_assassin_attacked_the_loser() {
+    assert_eq!(ramses_after_attack("Assassin", P1), Some(P0));
+}
+
+/// A non-Assassin attacker does not satisfy the condition.
+#[test]
+fn ramses_needs_an_assassin_attacker() {
+    assert_eq!(ramses_after_attack("Soldier", P1), None);
+}
+
+/// CR 508.6: the Assassin attacked P2, not the player who lost.
+#[test]
+fn ramses_needs_the_loser_to_have_been_attacked() {
+    assert_eq!(
+        ramses_after_attack("Assassin", engine::types::player::PlayerId(2)),
+        None
+    );
+}

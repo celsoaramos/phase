@@ -1667,3 +1667,30 @@ fn not_being_declared_as_an_attacker_gates_the_tap_trigger() {
         assert!(!json.contains("Unimplemented"), "{json}");
     }
 }
+
+/// "If they were attacked this turn by an Assassin you controlled" counts this
+/// turn's declarations of a matching attacker that attacked the event player.
+#[test]
+fn attacked_this_turn_by_a_described_creature_gates_the_trigger() {
+    let parsed = parse(
+        "Whenever a player loses the game, if they were attacked this turn by an Assassin you controlled, you win the game.",
+        "Test Lord",
+        &[],
+        &["Creature"],
+        &["Human", "Assassin"],
+    );
+    let trigger = &parsed.triggers[0];
+    let condition = serde_json::to_string(&trigger.condition).unwrap();
+    for needle in [
+        "\"QuantityComparison\"",
+        "\"AttackedThisTurn\"",
+        "\"scope\":\"All\"",
+        "Assassin",
+        "\"controller\":\"You\"",
+        "\"defender\":\"TriggeringPlayer\"",
+    ] {
+        assert!(condition.contains(needle), "{needle} in {condition}");
+    }
+    let execute = serde_json::to_string(&trigger.execute).unwrap();
+    assert!(!execute.contains("Unimplemented"), "{execute}");
+}
