@@ -1445,3 +1445,64 @@ fn turn_history_act_alone_and_cast_alone() {
     let dbg = format!("{cast:?}");
     assert!(dbg.contains("SpellsCast") && !dbg.contains("Or {"), "{dbg}");
 }
+
+/// CR 108.3 + CR 109.5: Pendant of Prosperity — "~'s owner draws a card, then
+/// that player may put a land card from their hand onto the battlefield" is a
+/// source-owner player scope: the draw and the "that player" continuation both
+/// run for the owner, and the land comes from the scoped player's hand.
+#[test]
+fn pendant_of_prosperity_owner_scope_carries_into_that_player() {
+    let parsed = parse(
+        "{2}, {T}: Draw a card, then you may put a land card from your hand onto the battlefield. This artifact's owner draws a card, then that player may put a land card from their hand onto the battlefield.",
+        "Pendant of Prosperity",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    assert_eq!(
+        dbg.matches(r#""player_scope":{"type":"SourceOwner"}"#)
+            .count(),
+        2,
+        "{dbg}"
+    );
+    assert!(
+        dbg.contains(r#""actor":{"Player":{"player":{"type":"ScopedPlayer"}}}"#),
+        "{dbg}"
+    );
+}
+
+/// The same carry for an "each opponent" scope: "then that player discards"
+/// is the iterated opponent, not the controller of a parent target.
+#[test]
+fn each_opponent_then_that_player_is_the_scoped_player() {
+    let parsed = parse(
+        "{T}: Each opponent draws a card, then that player discards a card.",
+        "Test Relic",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        dbg.contains(r#""type":"Discard","count":{"type":"Fixed","value":1},"target":{"type":"ScopedPlayer"}"#),
+        "{dbg}"
+    );
+}
+
+/// Control: other source-owner forms keep their routes — "~'s owner shuffles it
+/// into their library" is not a card-flow player scope.
+#[test]
+fn source_owner_shuffle_is_not_a_player_scope() {
+    let parsed = parse(
+        "{U}: Test Sphinx's owner shuffles it into their library.",
+        "Test Sphinx",
+        &[],
+        &["Creature"],
+        &["Sphinx"],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    assert!(!dbg.contains("SourceOwner"), "{dbg}");
+}

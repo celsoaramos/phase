@@ -27687,6 +27687,14 @@ fn kinds_census_controller_effect(
     census_recipient_is_controller(&effect).then_some(effect)
 }
 
+/// CR 608.2c: a chunk whose subject is the bare player anaphor "that player".
+fn starts_that_player_subject(text: &str) -> bool {
+    nom_on_lower(text, &text.to_lowercase(), |i| {
+        value((), tag::<_, _, OracleError<'_>>("that player ")).parse(i)
+    })
+    .is_some()
+}
+
 /// CR 121.1 / CR 119.3 / CR 701.22a / CR 701.25a / CR 701.17a: The bare
 /// imperative verb of a player-recipient numeric instruction (draw, gain or
 /// lose life, scry, surveil, mill) at the head of an already-lowercased clause
@@ -64642,9 +64650,20 @@ fn parse_effect_chain_ir_body(
             }
         };
         let pending_player_scope_for_clause = pending_player_scope.take();
+        // CR 608.2c + CR 109.5: a ", then that player …" continuation of a
+        // player-scoped instruction ("~'s owner draws a card, then that player
+        // may put a land card …", Pendant of Prosperity) names the same scoped
+        // player as an elided subject would, so it carries the scope too and
+        // its "that player" reads as the iterated player.
+        let continues_scoped_player_anaphor = chunk_idx
+            .checked_sub(1)
+            .and_then(|prev| chunks.get(prev))
+            .is_some_and(|prev| prev.boundary_after == Some(ClauseBoundary::Then))
+            && starts_that_player_subject(&text);
         let carried_player_scope = if player_scope.is_none()
-            && !sequence::starts_clause_text(&text)
-            && sequence::starts_clause_text_or_conjugated(&text)
+            && ((!sequence::starts_clause_text(&text)
+                && sequence::starts_clause_text_or_conjugated(&text))
+                || continues_scoped_player_anaphor)
         {
             builder
                 .clauses()

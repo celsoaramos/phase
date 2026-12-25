@@ -22532,3 +22532,92 @@ fn laboratory_drudge_draws_after_a_graveyard_activation() {
 fn laboratory_drudge_draws_nothing_on_a_quiet_turn() {
     assert_eq!(laboratory_drudge_draws(false), 0);
 }
+
+const PENDANT_OF_PROSPERITY: &str = "This artifact enters under the control of an opponent of your choice.\n{2}, {T}: Draw a card, then you may put a land card from your hand onto the battlefield. This artifact's owner draws a card, then that player may put a land card from their hand onto the battlefield.";
+
+/// Pendant of Prosperity de dono P1 sob o controle de P0. P0 ativa; cada
+/// jogador tem um terreno na mão e aceita (ou recusa, com `accept` falso)
+/// cada "may put". Devolve, por jogador, (cartas compradas, terrenos que
+/// entraram sob o seu controle).
+fn pendant_of_prosperity(accept: bool) -> [(usize, usize); 2] {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["C0"]);
+    s.with_library_top(P1, &["C1"]);
+    let land0 = s.add_land_to_hand(P0, "Terra0").id();
+    let land1 = s.add_land_to_hand(P1, "Terra1").id();
+    let pendant = s
+        .add_artifact_from_oracle(P1, "Pendant of Prosperity", PENDANT_OF_PROSPERITY)
+        .id();
+    let mut runner = s.build();
+    {
+        let obj = runner
+            .state_mut()
+            .objects
+            .get_mut(&pendant)
+            .expect("pendant");
+        obj.base_controller = Some(P0);
+        obj.controller = P0;
+    }
+    give_mana(&mut runner, 0, &[ManaType::Colorless, ManaType::Colorless]);
+    let hands = [hand_size(&runner, P0), hand_size(&runner, P1)];
+    let _ = runner.activate(pendant, 0).stop_at_optional().try_resolve();
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let legal = engine::ai_support::legal_actions(st);
+                legal
+                    .iter()
+                    .find(|a| match a {
+                        GameAction::SelectCards { cards } => {
+                            cards.contains(&land0) || cards.contains(&land1)
+                        }
+                        GameAction::ChooseTarget {
+                            target: Some(engine::types::ability::TargetRef::Object(id)),
+                        } => *id == land0 || *id == land1,
+                        _ => false,
+                    })
+                    .or_else(|| legal.first())
+                    .cloned()
+                    .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for))
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let lands_of = |p: PlayerId| {
+        [land0, land1]
+            .iter()
+            .filter(|id| st.objects[id].zone == Zone::Battlefield && st.objects[id].controller == p)
+            .count()
+    };
+    [
+        (
+            hand_size(&runner, P0) + lands_of(P0) - hands[0],
+            lands_of(P0),
+        ),
+        (
+            hand_size(&runner, P1) + lands_of(P1) - hands[1],
+            lands_of(P1),
+        ),
+    ]
+}
+
+/// CR 108.3 + CR 109.5: quem ativa (P0) compra e põe o próprio terreno; o
+/// dono do Pendant (P1) compra e põe o terreno da mão DELE, não o de P0.
+#[test]
+fn pendant_of_prosperity_owner_draws_and_puts_their_land() {
+    assert_eq!(pendant_of_prosperity(true), [(1, 1), (1, 1)]);
+}
+
+/// Controle: recusando os dois "may", cada um só compra.
+#[test]
+fn pendant_of_prosperity_declined_puts_only_draw() {
+    assert_eq!(pendant_of_prosperity(false), [(1, 0), (1, 0)]);
+}
