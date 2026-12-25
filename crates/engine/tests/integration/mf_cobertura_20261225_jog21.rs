@@ -808,3 +808,75 @@ fn venarian_glimmer_with_a_larger_x_can_take_the_bigger_card() {
         )
     );
 }
+
+// ---------------------------------------------------------------------------
+// Rocket Launcher {4} Artifact, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const ROCKET_LAUNCHER: &str = "{2}: This artifact deals 1 damage to any target. Destroy this \
+artifact at the beginning of the next end step. Activate only if you've controlled this artifact \
+continuously since the beginning of your most recent turn.";
+
+/// P0 tries to activate Rocket Launcher at P1. `fresh` makes it a permanent
+/// that came under P0's control this turn. Returns whether the activation was
+/// accepted, P1's life after it resolves, and the launcher's zone after the
+/// end step.
+fn rocket_launcher(fresh: bool) -> (bool, i32, Zone) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(engine::game::scenario::P1, &["Theirs A", "Theirs B"]);
+    for _ in 0..2 {
+        sc.add_basic_land(P0, ManaColor::Red);
+    }
+    let launcher = {
+        let mut b = sc.add_artifact_from_oracle(P0, "Rocket Launcher", ROCKET_LAUNCHER);
+        if fresh {
+            b.with_summoning_sickness();
+        }
+        b.id()
+    };
+    let mut runner = sc.build();
+    let accepted = runner
+        .act(GameAction::ActivateAbility {
+            source_id: launcher,
+            ability_index: 0,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        })
+        .is_ok();
+    if accepted {
+        for _ in 0..12 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                    act(
+                        &mut runner,
+                        GameAction::SelectTargets {
+                            targets: vec![TargetRef::Player(engine::game::scenario::P1)],
+                        },
+                    );
+                }
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    act(&mut runner, GameAction::PassPriority);
+                }
+                other => panic!("unexpected prompt: {other:?}"),
+            }
+        }
+    }
+    let life = runner.state().players[1].life;
+    runner.advance_to_phase(Phase::Cleanup);
+    (accepted, life, runner.state().objects[&launcher].zone)
+}
+
+#[test]
+fn rocket_launcher_held_since_the_turn_began_shoots_and_is_destroyed_at_end_step() {
+    // CR 302.6 + CR 602.5b: continuously controlled, so it may activate; the
+    // delayed trigger destroys it at the next end step.
+    assert_eq!(rocket_launcher(false), (true, 19, Zone::Graveyard));
+}
+
+#[test]
+fn rocket_launcher_gained_this_turn_cannot_activate() {
+    // Control: a permanent that came under P0's control this turn is refused.
+    assert_eq!(rocket_launcher(true), (false, 20, Zone::Battlefield));
+}

@@ -3091,6 +3091,25 @@ fn parse_source_is_modified(input: &str) -> OracleResult<'_, StaticCondition> {
     .parse(rest)
 }
 
+/// CR 302.6 + CR 602.5b: "you've controlled <explicit self> continuously since
+/// the beginning of your most recent turn" (Rocket Launcher's activation
+/// restriction) → `SourceMatchesFilter` over
+/// `FilterProp::ControlledContinuouslySinceTurnBegan`, the same continuity
+/// test that gates summoning sickness. "You" is the source's controller, the
+/// only player who may activate it.
+fn parse_you_controlled_source_continuously(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = (
+        alt((tag("you've controlled "), tag("you have controlled "))),
+        parse_explicit_self_source_subject,
+        tag("continuously since the beginning of your most recent turn"),
+    )
+        .parse(input)?;
+    let filter = TargetFilter::Typed(
+        TypedFilter::default().properties(vec![FilterProp::ControlledContinuouslySinceTurnBegan]),
+    );
+    Ok((rest, StaticCondition::SourceMatchesFilter { filter }))
+}
+
 /// CR 702.112b: "<subject> is renowned" (Goblin Glory Chaser, Honored
 /// Hierarch) → `SourceMatchesFilter` over `FilterProp::Renowned`, the same
 /// designation the renown trigger sets on the object.
@@ -3364,7 +3383,10 @@ fn parse_source_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
         // before the generic `parse_source_is_type` so the specific predicate wins
         // over "is <type>" dispatch.
         parse_source_is_modified,
-        parse_source_is_renowned,
+        alt((
+            parse_source_is_renowned,
+            parse_you_controlled_source_continuously,
+        )),
         // CR 122.1: "<subject> has <quantity> <counter_type> counter(s) on it"
         // — covers Unleash/Outlast/Renown bodies, Primordial Hydra's trample gate,
         // and every "as long as it has …" counter-comparator static.

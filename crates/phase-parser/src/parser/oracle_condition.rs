@@ -306,6 +306,19 @@ fn static_condition_to_restriction_condition(
         StaticCondition::SourceMatchesFilter { filter } if filter == TargetFilter::suspended_card(None) => {
             Some(ParsedCondition::SourceMatchesFilter { filter })
         }
+        // CR 302.6 + CR 602.5b: "you've controlled this artifact continuously since
+        // the beginning of your most recent turn" (Rocket Launcher) — the
+        // continuity filter on the source has an exact evaluator.
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(ref typed),
+        } if typed.type_filters.is_empty()
+            && typed.controller.is_none()
+            && typed.properties == [FilterProp::ControlledContinuouslySinceTurnBegan] =>
+        {
+            Some(ParsedCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(typed.clone()),
+            })
+        }
         // CR 602.1b + CR 702.122a: "Activate only if this permanent is a creature"
         // (Flywheel Racer, a Vehicle) reads the source's current card types, so a
         // crewed Vehicle qualifies.
@@ -960,6 +973,31 @@ mod tests {
         assert_ne!(
             parse_restriction_condition("this permanent is a white creature"),
             Some(ParsedCondition::SourceIsCreature)
+        );
+    }
+
+    /// CR 302.6 + CR 602.5b: "you've controlled this artifact continuously since
+    /// the beginning of your most recent turn" (Rocket Launcher) is the source's
+    /// continuity filter; a non-self subject is not this leaf.
+    #[test]
+    fn controlled_source_continuously_restriction_converts_to_the_continuity_filter() {
+        let expected = ParsedCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default()
+                    .properties(vec![FilterProp::ControlledContinuouslySinceTurnBegan]),
+            ),
+        };
+        for text in [
+            "you've controlled this artifact continuously since the beginning of your most recent turn",
+            "you have controlled ~ continuously since the beginning of your most recent turn",
+        ] {
+            assert_eq!(shared(text), expected, "{text}");
+        }
+        assert_eq!(
+            parse_restriction_condition(
+                "you've controlled target artifact continuously since the beginning of your most recent turn"
+            ),
+            None
         );
     }
 
