@@ -943,6 +943,9 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_own_player_counter_kind_prohibition(&lower, &text) {
         return Some(def);
     }
+    if let Some(def) = parse_own_player_counter_cap_with_turn_lockout(&lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_global_object_counter_prohibition(&lower, &text) {
         return Some(def);
     }
@@ -16826,6 +16829,84 @@ fn parse_own_player_counter_kind_prohibition(
     Some(def)
 }
 
+/// CR 614.1a + CR 122.1: "If you would get one or more <kind> counters,
+/// instead you get <n> <kind> counter[s] and you can't get additional <kind>
+/// counters this turn" (Melira, the Living Cure: poison). The placement on the
+/// controller becomes `n` counters, and applying it installs a turn-long
+/// prohibition on that player getting more counters of the kind (CR 614.17).
+/// That prohibition is a one-shot effect of the replacement, so it outlasts the
+/// source leaving the battlefield (CR 611.2a).
+#[inline(never)]
+fn parse_own_player_counter_cap_with_turn_lockout(
+    lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, (kind, value, capped_kind, lockout_kind)) = all_consuming(terminated(
+        (
+            preceded(
+                tag::<_, _, OracleError<'_>>("if you would get one or more "),
+                nom_primitives::parse_counter_type_typed,
+            ),
+            preceded(
+                tag(" counters, instead you get "),
+                nom_primitives::parse_number,
+            ),
+            delimited(
+                tag(" "),
+                nom_primitives::parse_counter_type_typed,
+                alt((tag(" counters"), tag(" counter"))),
+            ),
+            delimited(
+                tag(" and you can't get additional "),
+                nom_primitives::parse_counter_type_typed,
+                tag(" counters this turn"),
+            ),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    if capped_kind != kind || lockout_kind != kind {
+        return None;
+    }
+
+    // CR 614.17 + CR 514.2: "you can't get additional <kind> counters this
+    // turn" — the Solemnity-class prevention, scoped to the controller as the
+    // recipient and ending with the turn.
+    // The lockout is its own effect once installed, so it carries its own
+    // clause as its description (CR 616.1 offers it beside the cap by name).
+    let lockout_text = split_once_on_lower(original_text, lower, " and ")
+        .map(|(_, clause)| clause.trim())
+        .map(|clause| {
+            let mut chars = clause.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect::<String>()
+            })
+        })?;
+    let mut lockout = ReplacementDefinition::new(ReplacementEvent::AddCounter)
+        .quantity_modification(QuantityModification::Prevent)
+        .counter_match(CounterMatch::OfType(kind.clone()))
+        .expiry(crate::types::ability::RestrictionExpiry::EndOfTurn)
+        .description(lockout_text);
+    lockout.valid_player = Some(ReplacementPlayerScope::You);
+    lockout.counter_replacement_subject = CounterReplacementSubject::PlayerRecipient;
+
+    let mut def = ReplacementDefinition::new(ReplacementEvent::AddCounter)
+        .quantity_modification(QuantityModification::SetTo { value })
+        .counter_match(CounterMatch::OfType(kind))
+        .execute(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::AddTargetReplacement {
+                replacement: Box::new(lockout),
+                target: TargetFilter::None,
+            },
+        ))
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    def.counter_replacement_subject = CounterReplacementSubject::PlayerRecipient;
+    Some(def)
+}
+
 /// CR 614.17 + CR 614.6 + CR 122.1: Parse global object-counter prohibitions
 /// such as "Counters can't be put on artifacts, creatures, enchantments, or
 /// lands." into an `AddCounter` prevention scoped to the named type list.
@@ -32171,6 +32252,80 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 ..
             })) if type_filters == vec![TypeFilter::Creature]
         ));
+    }
+
+    /// CR 614.1a + CR 614.17 + CR 122.1: Melira, the Living Cure — the
+    /// controller's poison placement becomes one counter, and applying it
+    /// installs a turn-long prohibition on more poison counters for them.
+    #[test]
+    fn player_counter_cap_installs_a_turn_lockout_of_the_same_kind() {
+        let def = parse_replacement_line(
+            "If you would get one or more poison counters, instead you get one poison counter \
+             and you can't get additional poison counters this turn.",
+            "Melira, the Living Cure",
+        )
+        .expect("the cap with its lockout parses");
+        assert_eq!(def.event, ReplacementEvent::AddCounter);
+        assert_eq!(
+            def.quantity_modification,
+            Some(QuantityModification::SetTo { value: 1 })
+        );
+        assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You));
+        assert_eq!(
+            def.counter_replacement_subject,
+            CounterReplacementSubject::PlayerRecipient
+        );
+        assert_eq!(
+            def.counter_match,
+            Some(CounterMatch::OfType(CounterType::Generic(
+                "poison".to_string()
+            )))
+        );
+        let execute = def.execute.as_deref().expect("the lockout rides the cap");
+        let Effect::AddTargetReplacement {
+            replacement,
+            target: TargetFilter::None,
+        } = execute.effect.as_ref()
+        else {
+            panic!("expected a floating lockout, got {:?}", execute.effect);
+        };
+        assert_eq!(replacement.event, ReplacementEvent::AddCounter);
+        assert_eq!(
+            replacement.quantity_modification,
+            Some(QuantityModification::Prevent)
+        );
+        assert_eq!(replacement.valid_player, Some(ReplacementPlayerScope::You));
+        assert_eq!(
+            replacement.counter_match,
+            Some(CounterMatch::OfType(CounterType::Generic(
+                "poison".to_string()
+            )))
+        );
+        assert_eq!(replacement.expiry, Some(RestrictionExpiry::EndOfTurn));
+        assert_eq!(
+            replacement.description.as_deref(),
+            Some("You can't get additional poison counters this turn.")
+        );
+    }
+
+    /// CR 614.1a: the cap, its kind and the lockout's kind must agree, and the
+    /// lockout's turn window is required.
+    #[test]
+    fn player_counter_cap_needs_one_kind_and_the_turn_window() {
+        for text in [
+            "If you would get one or more poison counters, instead you get one energy counter \
+             and you can't get additional poison counters this turn.",
+            "If you would get one or more poison counters, instead you get one poison counter \
+             and you can't get additional energy counters this turn.",
+            "If you would get one or more poison counters, instead you get one poison counter \
+             and you can't get additional poison counters.",
+        ] {
+            assert!(
+                parse_own_player_counter_cap_with_turn_lockout(&text.to_lowercase(), text)
+                    .is_none(),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]

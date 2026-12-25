@@ -6359,6 +6359,7 @@ fn scale_event_quantity(amount: u32, modification: &QuantityModification) -> Sca
             .checked_mul(factor)
             .map_or(ScaledQuantity::Unrepresentable, ScaledQuantity::Scaled),
         QuantityModification::Half => ScaledQuantity::Scaled(amount / 2),
+        QuantityModification::SetTo { value } => ScaledQuantity::Scaled(value),
         QuantityModification::Plus { value } => amount
             .checked_add(value)
             .map_or(ScaledQuantity::Unrepresentable, ScaledQuantity::Scaled),
@@ -6708,6 +6709,7 @@ fn add_counter_applier(
         QuantityModification::Half => count / 2,
         QuantityModification::Plus { value } => count.saturating_add(value),
         QuantityModification::Minus { value } => count.saturating_sub(value),
+        QuantityModification::SetTo { value } => value,
         QuantityModification::Prevent => unreachable!(),
     };
 
@@ -6971,6 +6973,7 @@ fn apply_create_token_replacement(
                 .unwrap_or(count / 2),
             Some(QuantityModification::Plus { value }) => count.saturating_add(value),
             Some(QuantityModification::Minus { value }) => count.saturating_sub(value),
+            Some(QuantityModification::SetTo { value }) => value,
             // CR 614.6 + CR 614.7 + CR 111.1: No printed token-creation
             // replacement uses Prevent today, but the variant composes here for
             // symmetry — fully suppress the token-creation event so any future
@@ -10674,6 +10677,7 @@ fn counter_replacement_scope_matches(
                         | QuantityModification::Half
                         | QuantityModification::Plus { .. }
                         | QuantityModification::Minus { .. }
+                        | QuantityModification::SetTo { .. }
                 )
             ) {
                 return false;
@@ -17319,6 +17323,8 @@ fn quantity_commute_class(modification: &QuantityModification) -> CommuteClass {
         QuantityModification::Half => CommuteClass::NonCommuting,
         QuantityModification::Plus { .. } => CommuteClass::Additive,
         QuantityModification::Minus { .. } => CommuteClass::Subtractive,
+        // CR 616.1: a fixed result depends on what was applied before it.
+        QuantityModification::SetTo { .. } => CommuteClass::NonCommuting,
         QuantityModification::Prevent => CommuteClass::NonCommuting,
     }
 }

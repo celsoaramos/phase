@@ -615,6 +615,7 @@ fn apply_assemble_replacements(state: &GameState, source_id: ObjectId, count: u3
                     Some(QuantityModification::Half) => adjusted / 2,
                     Some(QuantityModification::Plus { value }) => adjusted.saturating_add(value),
                     Some(QuantityModification::Minus { value }) => adjusted.saturating_sub(value),
+                    Some(QuantityModification::SetTo { value }) => value,
                     Some(QuantityModification::Prevent) => 0,
                     None => adjusted,
                 };

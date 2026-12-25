@@ -49538,6 +49538,9 @@ pub enum QuantityModification {
     Plus { value: u32 },
     /// count.saturating_sub(value) — Vizier of Remedies (-1)
     Minus { value: u32 },
+    /// CR 614.1a: the count is replaced by `value` — Melira, the Living Cure
+    /// ("instead you get one poison counter").
+    SetTo { value: u32 },
     /// CR 113.6i + CR 614.17 + CR 614.6 + CR 614.7 + CR 122.1: Fully replace the
     /// quantity event with nothing — the proposed `AddCounter` / `CreateToken`
     /// event "never happens" (CR 614.6).

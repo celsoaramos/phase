@@ -638,3 +638,156 @@ fn island_sanctuary_declined_draws_and_leaves_attacks_open() {
     assert_eq!(outcome.may_attack_p0, [true, true, true]);
     assert!(outcome.bear_attack_accepted);
 }
+
+// ---------------------------------------------------------------------------
+// Melira, the Living Cure
+// ---------------------------------------------------------------------------
+
+const MELIRA: &str = "If you would get one or more poison counters, instead you get one poison counter and you can't get additional poison counters this turn.\nExile Melira: Choose another target creature or artifact. When it's put into a graveyard this turn, return that card to the battlefield under its owner's control.";
+const SEEPING_TOXIN: &str = "Target player gets two poison counters.";
+
+/// P1 casts two "target player gets two poison counters" spells at `victim`
+/// while P0 controls Melira; when the cap and its lockout both apply, P0
+/// applies the one at `first` (CR 616.1). Returns each player's poison
+/// counters and the order prompts P0 answered.
+fn melira_against_two_poison_spells(victim: PlayerId, first: usize) -> (u32, u32, usize) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature(P0, "Melira, the Living Cure", 3, 3)
+        .from_oracle_text(MELIRA);
+    let toxins: Vec<ObjectId> = (0..2)
+        .map(|_| {
+            sc.add_spell_to_hand_from_oracle(P1, "Seeping Toxin", true, SEEPING_TOXIN)
+                .with_mana_cost(ManaCost::Cost {
+                    shards: vec![ManaCostShard::Black],
+                    generic: 0,
+                })
+                .id()
+        })
+        .collect();
+    sc.with_mana_pool(P1, pool(&[ManaType::Black, ManaType::Black]));
+    let mut runner = sc.build();
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    let mut orders = 0;
+    for toxin in toxins {
+        cast(&mut runner, toxin);
+        for _ in 0..40 {
+            let action = match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(victim)),
+                },
+                WaitingFor::ReplacementChoice {
+                    player, candidates, ..
+                } => {
+                    // CR 616.1: the affected player orders the cap and the
+                    // lockout, each offered by its own text.
+                    assert_eq!(player, P0);
+                    let labels: Vec<&str> =
+                        candidates.iter().map(|c| c.description.as_str()).collect();
+                    assert_eq!(labels.len(), 2);
+                    assert!(labels.contains(&"You can't get additional poison counters this turn."));
+                    orders += 1;
+                    GameAction::ChooseReplacement { index: first }
+                }
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                other => panic!("unexpected prompt: {other:?}"),
+            };
+            runner.act(action).expect("the action is accepted");
+        }
+    }
+    (
+        runner.state().players[0].poison_counters,
+        runner.state().players[1].poison_counters,
+        orders,
+    )
+}
+
+/// CR 614.1a + CR 614.17 + CR 616.1: the first placement on Melira's
+/// controller becomes one counter; the second meets the cap and the lockout,
+/// and in either order it gives no counter this turn.
+#[test]
+fn melira_turns_poison_into_one_counter_and_locks_out_the_rest_of_the_turn() {
+    assert_eq!(melira_against_two_poison_spells(P0, 0), (1, 0, 1));
+    assert_eq!(melira_against_two_poison_spells(P0, 1), (1, 0, 1));
+}
+
+/// CR 614.1a: "you" is Melira's controller — an opponent gets every counter.
+#[test]
+fn melira_leaves_an_opponents_poison_counters_alone() {
+    assert_eq!(melira_against_two_poison_spells(P1, 0), (0, 4, 0));
+}
+
+const MURDER: &str = "Destroy target creature.";
+
+/// Melira's exile ability on P0's bear (`protect`), then a removal spell at
+/// the bear. Returns the bear card's zone and Melira's zone.
+fn melira_protects_then_bear_destroyed(protect: bool) -> (Zone, Zone) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let melira = sc
+        .add_creature(P0, "Melira, the Living Cure", 3, 3)
+        .from_oracle_text(MELIRA)
+        .id();
+    let bear = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let murder = sc
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, MURDER)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black],
+            generic: 0,
+        })
+        .id();
+    sc.with_mana_pool(P0, pool(&[ManaType::Black]));
+    let mut runner = sc.build();
+    let mut drive = |runner: &mut GameRunner| {
+        for _ in 0..40 {
+            let action = match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(bear)),
+                },
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                other => panic!("unexpected prompt: {other:?}"),
+            };
+            runner.act(action).expect("the action is accepted");
+        }
+    };
+    if protect {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: melira,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("Melira's ability is activated");
+        drive(&mut runner);
+    }
+    cast(&mut runner, murder);
+    drive(&mut runner);
+    (
+        runner.state().objects[&bear].zone,
+        runner.state().objects[&melira].zone,
+    )
+}
+
+/// CR 603.7c + CR 700.4: exiling Melira sets a delayed trigger; the chosen
+/// creature put into the graveyard this turn returns to the battlefield.
+#[test]
+fn melira_exiled_returns_the_chosen_creature_when_it_dies() {
+    assert_eq!(
+        melira_protects_then_bear_destroyed(true),
+        (Zone::Battlefield, Zone::Exile)
+    );
+}
+
+/// Control: without the activation the destroyed creature stays in the
+/// graveyard.
+#[test]
+fn melira_unused_leaves_the_destroyed_creature_in_the_graveyard() {
+    assert_eq!(
+        melira_protects_then_bear_destroyed(false),
+        (Zone::Graveyard, Zone::Battlefield)
+    );
+}
