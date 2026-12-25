@@ -2525,7 +2525,8 @@ fn player_protection_from_source(
                 | ProtectionTarget::Filter(_)
                 | ProtectionTarget::FromPlayer(_)
                 | ProtectionTarget::RingBearers
-                | ProtectionTarget::EachColor(_) => protection_quality_matches(
+                | ProtectionTarget::EachColor(_)
+                | ProtectionTarget::EachManaValueAmong(_) => protection_quality_matches(
                     state,
                     target,
                     ProtectionBearer::Player {
@@ -2812,7 +2813,7 @@ fn all_matching_player_protections(
                 // CR 702.16i: no card grants a color-set protection to a player;
                 // inert like the arms above (no quality to resolve). Object-level
                 // sets expand through `keywords::resolve_granted_protection`.
-                ProtectionTarget::EachColor(_) => None,
+                ProtectionTarget::EachColor(_) | ProtectionTarget::EachManaValueAmong(_) => None,
                 // CR 701.54b: the designation reads the same way for a player
                 // bearer as for an object (`keywords::matching_protection_quality`).
                 ProtectionTarget::RingBearers => {

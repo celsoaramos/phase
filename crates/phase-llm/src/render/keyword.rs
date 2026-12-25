@@ -324,7 +324,9 @@ pub fn keyword_text(keyword: &Keyword) -> String {
                 Some(quality) => with_detail(format!("from {quality}")),
                 None => name,
             },
-            ProtectionTarget::FromPlayer(_) | ProtectionTarget::EachColor(_) => name,
+            ProtectionTarget::FromPlayer(_)
+            | ProtectionTarget::EachColor(_)
+            | ProtectionTarget::EachManaValueAmong(_) => name,
             ProtectionTarget::RingBearers => with_detail("from Ring-bearers".to_string()),
         },
         // The name already ends "hexproof from".

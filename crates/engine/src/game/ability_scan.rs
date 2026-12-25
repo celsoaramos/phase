@@ -8695,7 +8695,7 @@ fn scan_pt_value(pt: &PtValue, mode: ScanMode) -> Axes<'_> {
 /// a new payload-bearing keyword fails to compile until classified.
 fn scan_protection_target(target: &ProtectionTarget, mode: ScanMode) -> Axes<'_> {
     match target {
-        ProtectionTarget::Filter(filter) => {
+        ProtectionTarget::Filter(filter) | ProtectionTarget::EachManaValueAmong(filter) => {
             scan_target_filter(filter, FilterReadContext::SnapshotOrEvent, mode)
         }
         ProtectionTarget::FromPlayer(player) => scan_controller_ref(player),

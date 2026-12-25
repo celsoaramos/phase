@@ -3173,6 +3173,17 @@ fn lower_trigger_effect_chain_with_provenance(
     // later "up to one target" in the same trigger body mark a mandatory Attach
     // host optional (Hunter's Bow, Novel Nunchaku), so the resolver's declined-
     // host no-op made an illegal decline look legal.
+    // A copy source keeps this flag as its one authority: the "up to one" spec the
+    // clause lowering writes for spells (Fleeting Reflection) is dropped here (Irma,
+    // Part-Time Mutant).
+    if modifiers.has_up_to
+        && matches!(
+            *ability.effect,
+            crate::types::ability::Effect::BecomeCopy { .. }
+        )
+    {
+        ability.multi_target = None;
+    }
     if modifiers.has_up_to
         && ability.multi_target.is_none()
         && !matches!(

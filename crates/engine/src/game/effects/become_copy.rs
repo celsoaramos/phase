@@ -58,7 +58,7 @@ pub fn resolve(
         copy_source(state, ability, CopySourceReferent::OwnSource)
             .ok_or(EffectError::ObjectNotFound(ability.source_id))?
     } else {
-        let target_id = ability
+        let declared = ability
             .targets
             .iter()
             .filter_map(|t| match t {
@@ -72,8 +72,22 @@ pub fn resolve(
             // derived from the same authority the slot builder uses, so this index
             // cannot drift from the surfaced slot order. Mirrors
             // `fight::resolve_fight_fighters`.
-            .nth(crate::game::ability_utils::become_copy_copy_source_target_index(&ability.effect))
-            .ok_or_else(|| EffectError::MissingParam("BecomeCopy requires a target".to_string()))?;
+            .nth(crate::game::ability_utils::become_copy_copy_source_target_index(&ability.effect));
+        let Some(target_id) = declared else {
+            // CR 115.6 + CR 608.2c: "a copy of up to one other target creature" (Fleeting
+            // Reflection) with no copy source chosen changes nothing.
+            if ability.targeting_is_optional() {
+                events.push(GameEvent::EffectResolved {
+                    kind: EffectKind::from(&ability.effect),
+                    source_id: ability.source_id,
+                    subject: None,
+                });
+                return Ok(());
+            }
+            return Err(EffectError::MissingParam(
+                "BecomeCopy requires a target".to_string(),
+            ));
+        };
         copy_source(state, ability, CopySourceReferent::Object(target_id))
             .ok_or(EffectError::ObjectNotFound(target_id))?
     };
@@ -854,6 +868,24 @@ impl FoldableCopyException<'_> {
     }
 }
 
+/// The targets a `ParentTarget` recipient reads: the chain root's when this instruction
+/// announced a target of its own, else the inherited ones.
+fn parent_recipient_targets(ability: &ResolvedAbility) -> &[TargetRef] {
+    let root = &ability.context.chain_root_targets;
+    let declares_source = matches!(
+        &ability.effect,
+        Effect::BecomeCopy { target, .. } if !target.is_context_ref()
+    );
+    let root_names_an_object = root
+        .iter()
+        .any(|target| matches!(target, TargetRef::Object(_)));
+    if declares_source && root_names_an_object {
+        root
+    } else {
+        &ability.targets
+    }
+}
+
 fn apply_copy_values_to_recipients(
     state: &mut GameState,
     ability: &ResolvedAbility,
@@ -886,14 +918,18 @@ fn apply_copy_values_to_recipients(
         // inherited object target(s); any other filter resolves against the
         // battlefield at resolution and is then locked (Mirrorweave,
         // Mirrorform, Niko's "Shards you control", Assimilation Aegis' host).
-        crate::types::ability::CopyRecipient::Untargeted(TargetFilter::ParentTarget) => ability
-            .targets
-            .iter()
-            .filter_map(|t| match t {
-                TargetRef::Object(id) => Some(*id),
-                TargetRef::Player(_) => None,
-            })
-            .collect(),
+        // CR 608.2c: an instruction that announced its own copy source ("it becomes a copy
+        // of up to one other target creature", Fleeting Reflection) holds that source in
+        // `targets`; "it" is the object the chain's first instruction targeted.
+        crate::types::ability::CopyRecipient::Untargeted(TargetFilter::ParentTarget) => {
+            parent_recipient_targets(ability)
+                .iter()
+                .filter_map(|t| match t {
+                    TargetRef::Object(id) => Some(*id),
+                    TargetRef::Player(_) => None,
+                })
+                .collect()
+        }
         crate::types::ability::CopyRecipient::Untargeted(filter) => {
             let ctx = FilterContext::from_ability(ability);
             state

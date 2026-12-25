@@ -235,7 +235,7 @@ impl DamageOutcome {
     /// SOURCE's characteristics (CR 120.3). The single authority for that
     /// routing, shared by the pending spell, the stack's committed damage and
     /// the queued follow-up triggers so the three can never disagree.
-    fn add_dealt(&mut self, state: &GameState, source_id: ObjectId, dealt: u32, is_creature: bool) {
+    pub(crate) fn add_dealt(&mut self, state: &GameState, source_id: ObjectId, dealt: u32, is_creature: bool) {
         // CR 120.3d + CR 702.80a + CR 702.90c: wither/infect damage to a
         // creature is dealt as -1/-1 counters and is never marked.
         if is_creature

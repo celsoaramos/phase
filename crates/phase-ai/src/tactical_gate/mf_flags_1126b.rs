@@ -17,12 +17,19 @@
 //!
 //! Both gates reject only what they can PROVE and fail open otherwise.
 
+use engine::game::filter::{matches_target_filter, FilterContext};
+use engine::game::functioning_abilities::battlefield_active_triggers;
 use engine::game::players::is_opponent;
 use engine::game::targeting::find_legal_targets;
-use engine::types::ability::{ContinuousModification, Duration, Effect, TargetRef};
+use engine::types::ability::{
+    ContinuousModification, Duration, Effect, QuantityExpr, ResolvedAbility, TargetFilter,
+    TargetRef,
+};
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
+use engine::types::counter::CounterType;
 use engine::types::game_state::{StackEntry, StackEntryKind, WaitingFor};
+use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::phase::Phase;
 use engine::types::triggers::TriggerMode;
@@ -45,21 +52,26 @@ pub(super) fn assess_idle_protection(ctx: &PolicyContext<'_>) -> Option<GateDeci
         return None;
     }
     let effects = ctx.effects();
-    if effects.is_empty() || !effects.iter().all(|effect| is_protection_only(effect)) {
+    // 24/12/2026 ("jogada ruim do robô" 5e5c2c06): Tamiyo's Safekeeping also gains 2 life,
+    // which is no reason to spend it at a healthy life total.
+    let life_is_incidental =
+        ctx.state.players[ctx.ai_player.0 as usize].life > INCIDENTAL_LIFE_FLOOR;
+    if !effects.iter().any(|effect| is_protection_only(effect))
+        || !effects.iter().all(|effect| {
+            is_protection_only(effect)
+                || (life_is_incidental && matches!(effect, Effect::GainLife { .. }))
+        })
+    {
         return None;
     }
     // An opponent's spell or ability on the stack is what the protection answers
     // — unless it provably cannot touch a permanent (27/11, fd448b10: a
     // Meteorite's "2 damage to any target" aimed at the robot itself; the
     // protection only reaches permanents, CR 702.11b + CR 702.12b).
-    let threat_on_stack = ctx.state.stack.iter().any(|entry| {
-        is_opponent(ctx.state, ctx.ai_player, entry.controller)
-            && !entry_only_damages_players(entry)
-    });
-    if threat_on_stack || combat_damage_still_ahead(ctx) {
+    if opposing_threat_on_stack(ctx) || combat_damage_still_ahead(ctx) {
         return None;
     }
-    if super::mf_flags_1124::controls_cast_trigger(ctx.state, ctx.ai_player) {
+    if cast_trigger_is_worth_a_card(ctx, facts.object.id) {
         return None;
     }
     if std::env::var_os("MF_GATE_TRACE").is_some() {
@@ -69,6 +81,131 @@ pub(super) fn assess_idle_protection(ctx: &PolicyContext<'_>) -> Option<GateDeci
         );
     }
     Some(GateDecision::Reject)
+}
+
+/// An opponent's spell or ability on the stack that may touch a permanent.
+fn opposing_threat_on_stack(ctx: &PolicyContext<'_>) -> bool {
+    ctx.state.stack.iter().any(|entry| {
+        is_opponent(ctx.state, ctx.ai_player, entry.controller)
+            && !entry_only_damages_players(entry)
+            && !entry_only_makes_resources(entry)
+    })
+}
+
+/// 25/12/2026 ("jogada ruim do robô" 322d6975): in the opponent's second main phase the
+/// robot sacrificed Earth Kingdom Protectors ("Sacrifice this creature: Another target Ally
+/// you control gains indestructible until end of turn.") in response to a trigger that
+/// searched for a land. `ActivateAbility` that sacrifices a permanent for pure protection
+/// with nothing to protect against; the same activation stays available when a threat
+/// comes. Fails open when anything of the robot's own rewards a departure (CR 603.6c).
+pub(super) fn assess_idle_protection_sacrifice(ctx: &PolicyContext<'_>) -> Option<GateDecision> {
+    let GameAction::ActivateAbility { .. } = &ctx.candidate.action else {
+        return None;
+    };
+    if !matches!(ctx.decision.waiting_for, WaitingFor::Priority { .. }) {
+        return None;
+    }
+    let ability = ctx.effective_activated_ability()?;
+    if ability.sub_ability.is_some()
+        || ability.else_ability.is_some()
+        || ability.modal.is_some()
+        || !ability
+            .cost
+            .as_ref()
+            .is_some_and(super::mf_flags_1222b::sacrifices)
+        || !is_protection_only(ability.effect.as_ref())
+        || opposing_threat_on_stack(ctx)
+        || combat_damage_still_ahead(ctx)
+        || super::mf_flags_1224d::rewards_a_departure(ctx.state, ctx.ai_player)
+    {
+        return None;
+    }
+    Some(GateDecision::Reject)
+}
+
+/// CR 603.2: does a trigger of the AI's own fire on this very spell for more than one
+/// +1/+1 counter? Beast Whisperer (creature spells, flag 5e5c2c06) does not fire on
+/// Tamiyo's Safekeeping, and Managorger Hydra's single counter (flag ed23cf40) is not
+/// worth the card that answers the next removal. Prowess lasts until end of turn, and
+/// this gate only runs with no combat damage ahead. Every other trigger fails open.
+fn cast_trigger_is_worth_a_card(ctx: &PolicyContext<'_>, spell: ObjectId) -> bool {
+    let state = ctx.state;
+    super::mf_flags_1124::controls_cast_trigger(state, ctx.ai_player)
+        && battlefield_active_triggers(state).any(|(source, active)| {
+            let trigger = &active.definition;
+            source.controller == ctx.ai_player
+                && matches!(
+                    trigger.mode,
+                    TriggerMode::SpellCast
+                        | TriggerMode::SpellCopy
+                        | TriggerMode::SpellCastOrCopy
+                        | TriggerMode::SpellAbilityCast
+                        | TriggerMode::SpellAbilityCopy
+                )
+                && trigger.valid_card.as_ref().is_none_or(|filter| {
+                    let context = FilterContext::from_source(state, source.id);
+                    matches_target_filter(state, spell, filter, &context)
+                })
+                && !trigger.execute.as_deref().is_some_and(|ability| {
+                    ability.sub_ability.is_none()
+                        && matches!(
+                            &*ability.effect,
+                            Effect::PutCounter {
+                                counter_type: CounterType::Plus1Plus1,
+                                count: QuantityExpr::Fixed { value: 1 },
+                                ..
+                            }
+                        )
+                })
+        })
+}
+
+/// Above this life total the life a protection spell also gains is no reason to cast it.
+const INCIDENTAL_LIFE_FLOOR: i32 = 10;
+
+/// 24/12/2026 ("jogada ruim do robô" ed23cf40): Heroic Intervention answered Beledros
+/// Witherbloom's "create a 1/1 Pest". An ability whose every step makes tokens, gains
+/// life, looks at cards or searches one into a hand touches no permanent the protection
+/// covers.
+fn entry_only_makes_resources(entry: &StackEntry) -> bool {
+    let (StackEntryKind::ActivatedAbility { ability, .. }
+    | StackEntryKind::TriggeredAbility { ability, .. }) = &entry.kind
+    else {
+        return false;
+    };
+    let mut node = Some(ability.as_ref());
+    while let Some(step) = node {
+        if step.else_ability.is_some()
+            || !matches!(
+                step.effect,
+                Effect::Token { .. }
+                    | Effect::GainLife { .. }
+                    | Effect::Draw { .. }
+                    | Effect::Scry { .. }
+                    | Effect::Surveil { .. }
+                    | Effect::Investigate
+                    | Effect::SearchLibrary { .. }
+                    | Effect::Shuffle { .. }
+            ) && !delivers_the_searched_card(step)
+        {
+            return false;
+        }
+        node = step.sub_ability.as_deref();
+    }
+    true
+}
+
+/// CR 701.23a: the step after a search that puts the card found into a hand.
+fn delivers_the_searched_card(step: &ResolvedAbility) -> bool {
+    step.targets.is_empty()
+        && matches!(
+            step.effect,
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                target: TargetFilter::Any,
+                ..
+            }
+        )
 }
 
 /// CR 115.1 + CR 120.3: a stack entry whose every step is targeted damage aimed
@@ -108,14 +245,15 @@ fn entry_only_damages_players(entry: &StackEntry) -> bool {
 }
 
 /// CR 510.1: combat damage is still to be dealt while a combat exists and the
-/// combat damage step has not finished. Inside the combat damage step only a
+/// combat damage step has not finished. Before attackers are declared (CR 507.1) no
+/// creature is in combat yet, and the same cast is available once one is. Inside the combat damage step only a
 /// first-strike creature (CR 510.4) leaves a second damage step to protect from.
 fn combat_damage_still_ahead(ctx: &PolicyContext<'_>) -> bool {
     let Some(combat) = ctx.state.combat.as_ref() else {
         return false;
     };
     match ctx.state.phase {
-        Phase::BeginCombat | Phase::DeclareAttackers | Phase::DeclareBlockers => true,
+        Phase::DeclareAttackers | Phase::DeclareBlockers => true,
         Phase::CombatDamage => combat
             .attackers
             .iter()

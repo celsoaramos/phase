@@ -6818,6 +6818,15 @@ fn live_characteristic_reads(
                 global =
                     global.union(CharacteristicKinds::COLOR.union(CharacteristicKinds::CONTROLLER));
             }
+            // CR 611.3a + CR 202.3: the population behind "each mana value among".
+            ContinuousModification::AddKeyword {
+                keyword: Keyword::Protection(ProtectionTarget::EachManaValueAmong(population)),
+            } => {
+                global = global.union(
+                    target_filter_characteristic_reads(population)
+                        .union(CharacteristicKinds::MANA_COST),
+                );
+            }
             _ => {}
         }
         affected = affected.union(target_filter_characteristic_reads(&e.affected_filter));
@@ -7336,6 +7345,18 @@ fn active_effects_force_incremental_escalation(
             }) {
                 return true;
             }
+        }
+        // CR 611.3a + CR 202.3: an entrant can bring a mana value the population
+        // did not hold. Any entrant escalates: its own types and controller may
+        // still change in this pass.
+        if matches!(
+            &e.modification,
+            ContinuousModification::AddKeyword {
+                keyword: Keyword::Protection(ProtectionTarget::EachManaValueAmong(_)),
+            }
+        ) && !entered_ids.is_empty()
+        {
+            return true;
         }
         // CR 611.3a: The provider population can change for a pre-existing
         // recipient on entry, even when that recipient's affected set cannot.
@@ -13195,6 +13216,7 @@ fn record_protection_start_grant(
     if matches!(
         granted,
         crate::types::keywords::ProtectionTarget::EachColor(_)
+            | crate::types::keywords::ProtectionTarget::EachManaValueAmong(_)
     ) {
         return;
     }

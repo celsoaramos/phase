@@ -31552,7 +31552,20 @@ fn auto_tap_and_pay_cost_excluding(
             for (slot, &reserved) in d.iter_mut().zip(outer.iter()) {
                 *slot = (*slot).max(reserved);
             }
-            d
+            // The outer cost's reserve is hard, the hand's is a preference: with no
+            // unit free of both, keep only the outer one. A modal spell is still in
+            // hand while its modes are chosen, so its own pips counted here and tied
+            // the {R} Rakdos Signet replaces with the {W} Boros Charm cannot lose.
+            let pool = &state.players[player.0 as usize].mana_pool;
+            let some_unit_is_free = crate::types::mana::ManaType::ALL.into_iter().any(|color| {
+                let reserved = mana_payment::mana_type_to_demand_index(color).map_or(0, |i| d[i]);
+                mana_payment::eligible_color_count(pool, color, ctx) > reserved as usize
+            });
+            if some_unit_is_free {
+                d
+            } else {
+                *outer
+            }
         }
         None => hand_demand,
     };
@@ -35928,7 +35941,15 @@ pub(crate) fn activation_verdict(
                         casting_costs::extract_x_mana_cost(cost).is_some()
                             || find_non_self_sacrifice_cost(cost)
                                 .is_some_and(|c| c.requirement == SacrificeRequirement::Variable)
-                            || casting_costs::activation_cost_needs_x_choice(&resolved, cost)
+                            || (casting_costs::activation_cost_needs_x_choice(&resolved, cost)
+                                && casting_costs::some_discard_x_has_a_target(
+                                    simulated,
+                                    player,
+                                    source_id,
+                                    &resolved,
+                                    cost,
+                                    &ability_def.target_constraints,
+                                ))
                     })
                 }
                 Err(_) => false,

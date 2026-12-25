@@ -4503,7 +4503,12 @@ fn parse_subject_application_for(
         {
             return None;
         }
-        let mut filter = merge_partial_type_phrase_filter(filter, rest);
+        let mut filter = match second_each_population(&filter, rest) {
+            Some(second) => TargetFilter::Or {
+                filters: vec![filter, second],
+            },
+            None => merge_partial_type_phrase_filter(filter, rest),
+        };
         // CR 608.2c: an instant or sorcery is never a member of a population of
         // permanents, so its "each other <X>" excludes the object the chain
         // already targeted, not the spell ("Target creature you control gets
@@ -6600,6 +6605,23 @@ fn copy_recipient_for_application(
 /// recipient would again shift the copy source onto a slot that does not exist.
 fn copy_source_claims_a_declared_slot(copy_source: &TargetFilter) -> bool {
     !matches!(copy_source, TargetFilter::Any) && !copy_source.is_context_ref()
+}
+
+/// Fork: CR 608.2c — "each attacking creature and each blocking creature doesn't untap …"
+/// (Spore Cloud) names two populations. `None` unless the remainder is exactly one more
+/// "and each <type phrase>" next to a typed first population.
+fn second_each_population(first: &TargetFilter, remainder: &str) -> Option<TargetFilter> {
+    if !matches!(first, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let lower = remainder.to_lowercase();
+    let (phrase, _) = tag::<_, _, OracleError<'_>>("and each ")
+        .parse(lower.as_str())
+        .ok()?;
+    let (second, rest) = parse_type_phrase_folding(&remainder[lower.len() - phrase.len()..]);
+    (rest.trim().is_empty()
+        && matches!(&second, TargetFilter::Typed(typed) if !typed.type_filters.is_empty()))
+    .then_some(second)
 }
 
 fn merge_partial_type_phrase_filter(filter: TargetFilter, remainder: &str) -> TargetFilter {

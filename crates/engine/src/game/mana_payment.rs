@@ -4720,7 +4720,7 @@ pub(crate) fn shard_to_mana_type(shard: ManaCostShard) -> ShardRequirement {
 /// Used by both `spend_any_eligible` (real spend) and `spend_generic_non_demanded`
 /// (planner dry-run) so the two rank colors identically (CR 118.10: a unit
 /// reserved for the outer cost's colored shard can't also fund a sub-cost pip).
-fn eligible_color_count(
+pub(super) fn eligible_color_count(
     pool: &ManaPool,
     color: ManaType,
     spell: Option<&PaymentContext<'_>>,
