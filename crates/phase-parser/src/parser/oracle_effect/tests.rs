@@ -104335,21 +104335,74 @@ fn ignore_hexproof_grant(text: &str) -> Effect {
     *parse_effect_chain(text, AbilityKind::Activated).effect
 }
 
-/// CR 702.11e + CR 609.4: every "[Duration,] <subject> can be the target[s] of
-/// spells and abilities … as though it/they didn't have hexproof/shroud" effect
-/// fails closed under the named `targeting_bypass_unmodeled` gap. The only runtime
-/// hook (`StaticMode::IgnoreHexproof` on the controller) carries no subject filter
-/// and is never consulted by player hexproof, so an opponent-scoped grant (Detection
-/// Tower) would widen to every hexproof permanent while never reaching the opponent
-/// player itself. It must also never fall back to granting the keyword it ignores.
+/// CR 702.11e + CR 611.2a + CR 611.2c: a timed "<subject> can be the targets of
+/// spells and abilities you control as though they didn't have hexproof" effect
+/// grants its controller the static form's `IgnoreHexproof` definitions, one
+/// per subject, read only for the grantee's spells and abilities. Detection
+/// Tower's leading "your opponents" adds a player definition (CR 702.11c).
 #[test]
-fn ignore_hexproof_effect_fails_closed() {
+fn ignore_hexproof_effect_grants_the_static_form_to_its_controller() {
+    let opponents_creatures = TargetFilter::Typed(
+        TypedFilter::creature()
+            .controller(ControllerRef::Opponent)
+            .properties(vec![FilterProp::HasKeywordKind {
+                value: crate::types::keywords::KeywordKind::Hexproof,
+            }]),
+    );
+    for (text, expected) in [
+        (
+            "Until end of turn, your opponents and creatures your opponents control with hexproof can be the targets of spells and abilities you control as though they didn't have hexproof.",
+            vec![opponents_creatures, TargetFilter::Opponent],
+        ),
+        (
+            "Until end of turn, creatures your opponents control can be the targets of spells and abilities you control as though they didn't have hexproof.",
+            vec![TargetFilter::Typed(
+                TypedFilter::creature().controller(ControllerRef::Opponent),
+            )],
+        ),
+    ] {
+        let Effect::GenericEffect {
+            static_abilities,
+            target: None,
+            ..
+        } = ignore_hexproof_grant(text)
+        else {
+            panic!("{text}: expected a controller grant");
+        };
+        assert_eq!(static_abilities.len(), 1, "{text}");
+        assert_eq!(
+            static_abilities[0].affected,
+            Some(TargetFilter::Controller),
+            "{text}"
+        );
+        let granted: Vec<_> = static_abilities[0]
+            .modifications
+            .iter()
+            .map(|modification| {
+                let ContinuousModification::GrantStaticAbility { definition } = modification else {
+                    panic!("{text}: expected GrantStaticAbility, got {modification:?}");
+                };
+                assert_eq!(definition.mode, StaticMode::IgnoreHexproof, "{text}");
+                assert_eq!(
+                    definition.bypass_beneficiary,
+                    Some(ControllerRef::You),
+                    "{text}"
+                );
+                definition.affected.clone().expect("a subject filter")
+            })
+            .collect();
+        assert_eq!(granted, expected, "{text}");
+    }
+}
+
+/// CR 702.11e + CR 702.18a: the shroud form and a bypass that serves every
+/// player still fail closed under the named `targeting_bypass_unmodeled` gap,
+/// and never fall back to granting the keyword they ignore.
+#[test]
+fn ignore_hexproof_effect_fails_closed_outside_the_controller_grant() {
     for text in [
-        "Until end of turn, your opponents and creatures your opponents control with hexproof can be the targets of spells and abilities you control as though they didn't have hexproof.",
-        "Until end of turn, creatures your opponents control can be the targets of spells and abilities you control as though they didn't have hexproof.",
         "Until end of turn, ~ can be the target of spells and abilities controlled by target player as though it didn't have shroud.",
         "Until end of turn, creatures your opponents control can be the targets of spells and abilities as though they didn't have hexproof.",
-        "Until end of turn, creatures you control can be the targets of spells and abilities you control as though they didn't have hexproof.",
     ] {
         let effect = ignore_hexproof_grant(text);
         assert!(
