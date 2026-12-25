@@ -1465,3 +1465,75 @@ fn reverse_polarity_gains_twice_the_artifact_damage() {
     // does not count. X = 2 * 3.
     assert_eq!(after - before, 6);
 }
+
+// ---------------------------------------------------------------------------
+// Word of Blasting {1}{R} Instant, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const WORD_OF_BLASTING: &str = "Destroy target Wall. It can't be regenerated. Word of Blasting \
+deals damage equal to that Wall's mana value to the Wall's controller.";
+
+/// Casts Word of Blasting at P1's Wall of the given mana value. Returns
+/// (P0 life lost, P1 life lost, the Wall's zone).
+fn blast_wall(wall_mana_value: u32) -> (i32, i32, Zone) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let wall = sc
+        .add_creature(P1, "Wall of Stone", 0, 8)
+        .with_subtypes(vec!["Wall"])
+        .with_mana_cost(ManaCost::generic(wall_mana_value))
+        .id();
+    // A second Wall (P0's) keeps the target choice open.
+    sc.add_creature(P0, "Wall of Wood", 0, 3)
+        .with_subtypes(vec!["Wall"])
+        .with_mana_cost(ManaCost::generic(1));
+    let word = sc
+        .add_spell_to_hand_from_oracle(P0, "Word of Blasting", true, WORD_OF_BLASTING)
+        .id();
+    let mut runner = sc.build();
+    let (life0, life1) = (
+        runner.state().players[0].life,
+        runner.state().players[1].life,
+    );
+    let card_id = runner.state().objects[&word].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: word,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => act(
+                &mut runner,
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(wall)],
+                },
+            ),
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => {
+                let state = runner.state();
+                return (
+                    life0 - state.players[0].life,
+                    life1 - state.players[1].life,
+                    state.objects[&wall].zone,
+                );
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("Word of Blasting never resolved");
+}
+
+#[test]
+fn word_of_blasting_deals_the_walls_mana_value_to_its_controller() {
+    // CR 608.2h: the destroyed Wall's mana value is read from its last
+    // known information; the damage goes to its controller, not the caster.
+    assert_eq!(blast_wall(3), (0, 3, Zone::Graveyard));
+    assert_eq!(blast_wall(5), (0, 5, Zone::Graveyard));
+}

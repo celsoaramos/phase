@@ -2885,23 +2885,28 @@ fn parse_possessive_object_type(input: &str) -> OracleResult<'_, ()> {
     let (rest, _) = opt(nom_target::parse_supertype_prefix).parse(input)?;
     // Singular object-type words. Order matters where one is a prefix of
     // another: none of these share a prefix, so any order works.
-    value(
-        (),
-        alt((
-            tag("creature"),
-            tag("artifact"),
-            tag("enchantment"),
-            tag("planeswalker"),
-            tag("permanent"),
-            tag("battle"),
-            tag("instant"),
-            tag("sorcery"),
-            tag("land"),
-            tag("spell"),
-            tag("card"),
-            tag("token"),
-        )),
-    )
+    alt((
+        value(
+            (),
+            alt((
+                tag("creature"),
+                tag("artifact"),
+                tag("enchantment"),
+                tag("planeswalker"),
+                tag("permanent"),
+                tag("battle"),
+                tag("instant"),
+                tag("sorcery"),
+                tag("land"),
+                tag("spell"),
+                tag("card"),
+                tag("token"),
+            )),
+        ),
+        // CR 205.3m: a creature type names the earlier object ("that
+        // Wall's mana value" — Word of Blasting).
+        value((), super::oracle_util::parse_singular_creature_subtype),
+    ))
     .parse(rest)
 }
 
@@ -8687,17 +8692,20 @@ mod tests {
     }
 
     /// Negative guard for `classify_possessive_referent`'s `bare_types`
-    /// allowlist — an unknown type word ("wizard") must NOT silently classify
-    /// as anaphoric just because it follows a `"that "` / `"the "` determiner.
+    /// allowlist — a word that names no type ("gadget") must NOT silently
+    /// classify as anaphoric just because it follows a `"that "` / `"the "`
+    /// determiner. A creature type ("that Wall's") does name the earlier
+    /// object (CR 205.3m), see
+    /// `parse_event_context_possessive_creature_subtype_mana_value`.
     /// Pairs with the positive `parse_event_context_possessive_that_card_*`
     /// tests to lock both sides of the classifier.
     #[test]
     fn parse_event_context_possessive_unknown_type_returns_none() {
         assert_eq!(
-            parse_event_context_quantity("that wizard's mana value"),
+            parse_event_context_quantity("that gadget's mana value"),
             None
         );
-        assert_eq!(parse_event_context_quantity("the wizard's power"), None);
+        assert_eq!(parse_event_context_quantity("the gadget's power"), None);
     }
 
     /// Negative guard for the participle word-boundary fix: a prefix like
@@ -8779,6 +8787,23 @@ mod tests {
                     target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 }
             })
+        );
+    }
+
+    /// CR 205.3m + CR 608.2c: a singular creature type in a demonstrative
+    /// possessive names the earlier object ("that Wall's mana value" — Word of
+    /// Blasting), as "that creature's" does; a plural or a non-type word does
+    /// not.
+    #[test]
+    fn parse_event_context_possessive_creature_subtype_mana_value() {
+        assert_eq!(
+            parse_event_context_quantity("that wall's mana value"),
+            parse_event_context_quantity("that creature's mana value"),
+        );
+        assert!(parse_event_context_quantity("that wall's mana value").is_some());
+        assert_ne!(
+            parse_event_context_quantity("that walls's mana value"),
+            parse_event_context_quantity("that creature's mana value"),
         );
     }
 
