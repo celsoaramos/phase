@@ -3319,6 +3319,21 @@ fn parse_its_a_card_type_gate_single<'a>(
             after_type,
         ));
     }
+    // CR 105.2: a bare color word ("If it's a green card" — Tamiyo, Seasoned
+    // Scholar) gates on the card's color, any card type.
+    if let Ok((_, color)) = all_consuming(nom_primitives::parse_color).parse(type_str) {
+        return Some((
+            maybe_negate(
+                AbilityCondition::RevealedHasCardType {
+                    card_types: vec![],
+                    additional_filter: Some(FilterProp::HasColor { color }),
+                    subtype_filter: None,
+                },
+                negated,
+            ),
+            after_type,
+        ));
+    }
     let card_type = CoreType::from_str(&capitalized).ok()?;
     let (after_type, additional_filter) = parse_revealed_card_gate_suffix(after_type, ctx);
     Some((
