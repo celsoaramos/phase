@@ -1395,6 +1395,86 @@ fn sarkhan_the_masterless_lets_the_attacker_split_the_shield() {
     assert_eq!((dealt, gained), (2, 1));
 }
 
+const THE_BEARS_OF_LITTJARA: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Create a 2/2 blue Shapeshifter creature token with changeling.\nII — Any number of target Shapeshifter creatures you control have base power and toughness 4/4.\nIII — Choose up to one target creature or planeswalker. Each creature with power 4 or greater you control deals damage equal to its power to that permanent.";
+
+/// Chapter III of The Bears of Littjara (two lore counters, a third added after P0's draw step)
+/// with P0's 4-power lifelink creature and 5-power creature (and a 3-power one, which deals
+/// none) aimed at P1's 0/20, shielded for `shield` in P0's upkeep. (Damage on the 0/20, P0's
+/// life gained, prompts.)
+fn bears_of_littjara_chapter_three(
+    shield: Option<u32>,
+    shares: Vec<u32>,
+) -> (u32, i32, Vec<SplitPrompt>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::Upkeep);
+    sc.with_library_top(P0, &["Plains", "Plains"]);
+    let saga = sc
+        .add_creature(P0, "The Bears of Littjara", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .with_mana_cost(ManaCost::generic(2))
+        .from_oracle_text(THE_BEARS_OF_LITTJARA)
+        .id();
+    // CR 714.3a: the Saga has the lore counters it has.
+    sc.with_counter(saga, engine::types::counter::CounterType::Lore, 2);
+    let (_, _, wall) = typed_sources(&mut sc, 4, 5, &[]);
+    sc.add_creature(P0, "Small Bystander", 3, 3);
+    let shield_spell = shield.map(|n| shield_spell(&mut sc, n));
+    let mut runner = sc.build();
+    let mut prompts = Vec::new();
+    if let Some(spell) = shield_spell {
+        cast_and_drive(
+            &mut runner,
+            spell,
+            vec![TargetRef::Object(wall)],
+            &[],
+            Vec::new(),
+            &mut prompts,
+        );
+    }
+    let p0 = runner.state().players[0].life;
+    // CR 714.3b: after the draw step, a lore counter is added and chapter III triggers.
+    for _ in 0..20 {
+        let state = runner.state();
+        if state.phase == Phase::PreCombatMain
+            || !matches!(state.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        runner.pass_holding_team().expect("the turn advances");
+    }
+    drive(
+        &mut runner,
+        &mut VecDeque::from([TargetRef::Object(wall)]),
+        &[],
+        &mut shares.into(),
+        &mut prompts,
+    );
+    let state = runner.state();
+    assert_eq!(state.phase, Phase::PreCombatMain);
+    assert!(state.stack.is_empty());
+    (
+        state.objects[&wall].damage_marked,
+        state.players[0].life - p0,
+        prompts,
+    )
+}
+
+/// CR 615.7: the 4 + 5 meet the shield of 4 on the 0/20; P1 splits it.
+#[test]
+fn the_bears_of_littjara_let_the_shield_be_split() {
+    let (dealt, gained, prompts) = bears_of_littjara_chapter_three(Some(4), vec![4]);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    let (player, _, remaining, min, max) = prompts[0];
+    assert_eq!((player, remaining, min, max), (P1, 4, 0, 4));
+    assert_eq!((dealt, gained), (5, 0));
+    let (dealt, gained, _) = bears_of_littjara_chapter_three(Some(4), vec![0]);
+    assert_eq!((dealt, gained), (5, 4));
+    let (dealt, gained, prompts) = bears_of_littjara_chapter_three(None, Vec::new());
+    assert!(prompts.is_empty());
+    assert_eq!((dealt, gained), (9, 4));
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -1424,6 +1504,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Sarkhan the Mad", &[], &["Legendary", "Planeswalker"], &["Sarkhan"], "0: Reveal the top card of your library and put it into your hand. Sarkhan deals damage to himself equal to that card's mana value.\n−2: Target creature's controller sacrifices it, then that player creates a 5/5 red Dragon creature token with flying.\n−4: Each Dragon creature you control deals damage equal to its power to target player or planeswalker."),
         ("Master of the Wild Hunt", &[], &["Creature"], &["Human", "Shaman"], "At the beginning of your upkeep, create a 2/2 green Wolf creature token.\n{T}: Tap all untapped Wolf creatures you control. Each Wolf tapped this way deals damage equal to its power to target creature. That creature deals damage equal to its power divided as its controller chooses among any number of those Wolves."),
         ("Sarkhan the Masterless", &[], &["Legendary", "Planeswalker"], &["Sarkhan"], "Whenever a creature attacks you or a planeswalker you control, each Dragon you control deals 1 damage to that creature.\n+1: Until end of turn, each planeswalker you control becomes a 4/4 red Dragon creature and gains flying.\n−3: Create a 4/4 red Dragon creature token with flying."),
+        ("The Bears of Littjara", &[], &["Enchantment"], &["Saga"], "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Create a 2/2 blue Shapeshifter creature token with changeling.\nII — Any number of target Shapeshifter creatures you control have base power and toughness 4/4.\nIII — Choose up to one target creature or planeswalker. Each creature with power 4 or greater you control deals damage equal to its power to that permanent."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
