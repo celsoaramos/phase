@@ -652,6 +652,43 @@ fn parse_manifest_count_card_words(input: &str) -> OracleResult<'_, QuantityExpr
     .parse(input)
 }
 
+/// CR 701.20a + CR 701.20e: "look at / reveal a number of cards from the top
+/// of <owner>'s library equal to <quantity>" (Eye of Yawgmoth, Over the Top).
+/// The look is private and the reveal public; either way the count is the
+/// trailing quantity, resolved when the instruction is performed. A library
+/// owner or quantity the parsers cannot bind declines the arm.
+#[inline(never)]
+fn parse_dig_a_number_equal_to(
+    lower: &str,
+    ctx: &ParseContext,
+) -> Option<SearchCreationImperativeAst> {
+    let (owner_lower, reveal) = terminated(
+        alt((
+            value(false, tag::<_, _, OracleError<'_>>("look at ")),
+            value(false, tag("looks at ")),
+            value(true, tag("reveal ")),
+            value(true, tag("reveals ")),
+        )),
+        tag("a number of cards from the top of "),
+    )
+    .parse(lower.trim())
+    .ok()?;
+    let (after_owner, player) = parse_library_owner_or_opponent_scope(owner_lower, ctx)?;
+    let (quantity, _) = tag::<_, _, OracleError<'_>>(" equal to ")
+        .parse(after_owner)
+        .ok()?;
+    let mut quantity_ctx = ctx.clone();
+    let qty = crate::parser::oracle_quantity::parse_quantity_ref_with_context(
+        quantity,
+        &mut quantity_ctx,
+    )?;
+    Some(SearchCreationImperativeAst::Dig {
+        count: QuantityExpr::Ref { qty },
+        reveal,
+        player,
+    })
+}
+
 /// Fork (MagicFinder) — CR 701.40a: "manifest a number of cards from the top
 /// of your library equal to <quantity>" → the count, or `None` when the
 /// quantity tail is not a recognized quantity.
@@ -5324,6 +5361,11 @@ pub(super) fn parse_search_and_creation_ast(
                 player,
             });
         }
+    }
+    // CR 701.20a + CR 701.20e: "look at/reveal a number of cards from the top
+    // of <owner>'s library equal to <quantity>" — the count trails the library.
+    if let Some(dig) = parse_dig_a_number_equal_to(lower, ctx) {
+        return Some(dig);
     }
     // CR 701.20a + CR 701.20e: "look at/reveal <count> cards from the top of
     // <owner>'s library" — the count-leading word order as opposed to the
@@ -24328,6 +24370,45 @@ mod tests {
     use crate::types::counter::CounterType;
     use crate::types::keywords::KeywordKind;
     use crate::types::phase::PhaseGroup;
+
+    /// CR 701.20a + CR 701.20e: "reveal/look at a number of cards from the top
+    /// of <owner>'s library equal to <quantity>" digs the trailing quantity.
+    #[test]
+    fn dig_a_number_equal_to_reads_the_trailing_quantity() {
+        let ctx = ParseContext::default();
+        let Some(SearchCreationImperativeAst::Dig {
+            count,
+            reveal,
+            player,
+        }) = parse_dig_a_number_equal_to(
+            "reveal a number of cards from the top of your library equal to the sacrificed creature's power",
+            &ctx,
+        )
+        else {
+            panic!("expected Dig");
+        };
+        assert!(reveal);
+        assert_eq!(player, TargetFilter::Controller);
+        assert!(matches!(
+            count,
+            QuantityExpr::Ref {
+                qty: QuantityRef::Power { .. }
+            }
+        ));
+        let Some(SearchCreationImperativeAst::Dig { reveal, .. }) = parse_dig_a_number_equal_to(
+            "look at a number of cards from the top of your library equal to the number of creatures you control",
+            &ctx,
+        ) else {
+            panic!("expected Dig");
+        };
+        assert!(!reveal);
+        // An unreadable quantity declines rather than defaulting the count.
+        assert!(parse_dig_a_number_equal_to(
+            "reveal a number of cards from the top of your library equal to the flux capacitor",
+            &ctx,
+        )
+        .is_none());
+    }
 
     /// The chooser-domain sites admit "they control", "you control" and "that
     /// player controls"; these controller phrases are declined at each of them.

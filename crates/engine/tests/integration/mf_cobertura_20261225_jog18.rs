@@ -1176,3 +1176,143 @@ fn nantuko_shrine_makes_one_squirrel_per_same_named_card() {
     // Lonely is now in a graveyard too, but its name is not Echo's.
     assert_eq!(squirrels(&s), 2);
 }
+
+// ---------------------------------------------------------------------------
+// Eye of Yawgmoth {3} Artifact, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const EYE_OF_YAWGMOTH: &str = "{3}, {T}, Sacrifice a creature: Reveal a number of cards from \
+the top of your library equal to the sacrificed creature's power. Put one into your hand and \
+exile the rest.";
+
+struct Yawgmoth {
+    runner: GameRunner,
+    eye: ObjectId,
+    /// Power 3: the sacrificed creature.
+    ogre: ObjectId,
+    /// Power 1: a second legal sacrifice, kept.
+    elf: ObjectId,
+    /// P0's library, top first.
+    library: Vec<ObjectId>,
+}
+
+fn yawgmoth() -> Yawgmoth {
+    yawgmoth_with(EYE_OF_YAWGMOTH)
+}
+
+fn yawgmoth_with(text: &str) -> Yawgmoth {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
+    let library: Vec<ObjectId> = ["Fifth", "Fourth", "Third", "Second", "First"]
+        .into_iter()
+        .map(|name| sc.add_card_to_library_top(P0, name))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    for _ in 0..3 {
+        sc.add_basic_land(P0, engine::types::mana::ManaColor::Black);
+    }
+    let eye = sc
+        .add_artifact_from_oracle(P0, "Eye of Yawgmoth", text)
+        .id();
+    let ogre = sc.add_creature(P0, "Ogre", 3, 3).id();
+    let elf = sc.add_creature(P0, "Elf", 1, 1).id();
+    Yawgmoth {
+        runner: sc.build(),
+        eye,
+        ogre,
+        elf,
+        library,
+    }
+}
+
+/// Activates the Eye sacrificing `victim`, and keeps the revealed card at
+/// `keep_index`. Returns the cards the keep choice offered.
+fn activate_eye(y: &mut Yawgmoth, victim: ObjectId, keep_index: usize) -> Vec<ObjectId> {
+    act(
+        &mut y.runner,
+        GameAction::ActivateAbility {
+            source_id: y.eye,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        },
+    );
+    let mut offered = Vec::new();
+    for _ in 0..24 {
+        match y.runner.state().waiting_for.clone() {
+            WaitingFor::PayCost { choices, .. } => {
+                assert!(choices.contains(&victim));
+                act(
+                    &mut y.runner,
+                    GameAction::SelectCards {
+                        cards: vec![victim],
+                    },
+                );
+            }
+            WaitingFor::DigChoice {
+                cards, keep_count, ..
+            } => {
+                // CR 701.20a + CR 608.2c: one revealed card is kept.
+                assert_eq!(keep_count, 1);
+                offered = cards.clone();
+                act(
+                    &mut y.runner,
+                    GameAction::SelectCards {
+                        cards: vec![cards[keep_index]],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if y.runner.state().stack.is_empty() => return offered,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut y.runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("the Eye never resolved: {:?}", y.runner.state().waiting_for);
+}
+
+fn zone(y: &Yawgmoth, id: ObjectId) -> Zone {
+    y.runner.state().objects[&id].zone
+}
+
+#[test]
+fn eye_of_yawgmoth_reveals_as_many_cards_as_the_sacrificed_power() {
+    let mut y = yawgmoth();
+    let (ogre, elf) = (y.ogre, y.elf);
+    let offered = activate_eye(&mut y, ogre, 1);
+    // CR 701.20a: the sacrificed creature's power (3) sets the reveal size.
+    let top_three: Vec<ObjectId> = y.library[..3].to_vec();
+    let mut sorted_offered = offered.clone();
+    sorted_offered.sort();
+    let mut sorted_top = top_three.clone();
+    sorted_top.sort();
+    assert_eq!(sorted_offered, sorted_top);
+    let kept = offered[1];
+    assert_eq!(zone(&y, kept), Zone::Hand);
+    for id in top_three.iter().filter(|id| **id != kept) {
+        assert_eq!(zone(&y, *id), Zone::Exile);
+    }
+    assert_eq!(zone(&y, y.library[3]), Zone::Library);
+    assert_eq!(zone(&y, y.library[4]), Zone::Library);
+    assert_eq!(zone(&y, ogre), Zone::Graveyard);
+    assert_eq!(zone(&y, elf), Zone::Battlefield);
+}
+
+#[test]
+fn eye_of_yawgmoth_sacrificing_a_one_power_creature_reveals_one_card() {
+    let mut y = yawgmoth();
+    let (ogre, elf) = (y.ogre, y.elf);
+    let offered = activate_eye(&mut y, elf, 0);
+    // A single revealed card is the only legal keep, so no choice is offered;
+    // it goes to hand and nothing is exiled.
+    assert!(offered.is_empty() || offered == vec![y.library[0]]);
+    assert_eq!(zone(&y, y.library[0]), Zone::Hand);
+    for id in &y.library[1..] {
+        assert_eq!(zone(&y, *id), Zone::Library);
+    }
+    assert_eq!(zone(&y, elf), Zone::Graveyard);
+    assert_eq!(zone(&y, ogre), Zone::Battlefield);
+}

@@ -10975,12 +10975,15 @@ pub(super) fn parse_dig_from_among(
     // the bottom]" — no filter, count explicit. Requires a put/reveal/return verb
     // prefix so unrelated "of them" anaphors (Gilgamesh's "attach one of them to …")
     // do not match.
-    if let Ok((_, before_of)) = alt((
+    if let Some(before_of) = alt((
         take_until::<_, _, OracleError<'_>>(" of those cards"),
         take_until(" of those"),
         take_until(" of them"),
     ))
     .parse(lower)
+    .ok()
+    .map(|(_, before_of)| before_of)
+    .or_else(|| elided_of_them_keep_head(lower))
     {
         let before_of = before_of.trim();
         if let Ok((after_put, (you_may, verb))) = parse_dig_keep_lead(before_of) {
@@ -11062,6 +11065,24 @@ pub(super) fn parse_dig_from_among(
     }
 
     None
+}
+
+/// CR 701.20e + CR 608.2c: "put one into your hand and exile the rest" after a
+/// look or reveal elides "of them": the bare count directly before the kept
+/// destination still names that many of the looked-at cards. Returns the keep
+/// head ("put one") the "<n> of them" arm reads, or `None` when the count is
+/// followed by anything but a destination.
+fn elided_of_them_keep_head(lower: &str) -> Option<&str> {
+    let (after_put, _) = parse_dig_keep_lead(lower).ok()?;
+    let (_, after_count) = parse_count_expr(after_put).ok()??;
+    peek(alt((
+        tag::<_, _, OracleError<'_>>("into your hand"),
+        tag("into their hand"),
+        tag("onto the battlefield"),
+    )))
+    .parse(after_count.trim_start())
+    .ok()?;
+    Some(lower[..lower.len() - after_count.len()].trim_end())
 }
 
 fn parse_dig_kept_destination(lower: &str) -> (Option<Zone>, bool, bool) {
@@ -13430,6 +13451,11 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         {
             let profile = face_down_profile_spec.clone()?;
             Some(ContinuationAst::FaceDownProfileSpec { profile })
+        }
+        // CR 701.20e + CR 608.2c: "put one into your hand …" after a look or
+        // reveal elides "of them" (Eye of Yawgmoth).
+        Effect::Dig { .. } if elided_of_them_keep_head(lower.trim()).is_some() => {
+            parse_dig_from_among(&lower, text, ctx)
         }
         // "Put/return up to N [filter] from among them/those cards onto the
         // battlefield/into your hand/to your hand"
@@ -19172,6 +19198,37 @@ mod tests {
             }) => (quantity, destination),
             other => panic!("{fragment:?} must route to the bare arm, got {other:?}"),
         }
+    }
+
+    /// CR 701.20e + CR 608.2c: a bare count before the kept destination elides
+    /// "of them" ("put one into your hand and exile the rest" — Eye of
+    /// Yawgmoth).
+    #[test]
+    fn bare_dig_keep_elided_of_them_reads_the_count() {
+        let (one, destination) = bare_keep_quantity("put one into your hand and exile the rest");
+        assert_eq!(one, PutCount::Exactly(QuantityExpr::Fixed { value: 1 }));
+        assert_eq!(destination, Some(Zone::Hand));
+        let (two, _) = bare_keep_quantity("put two onto the battlefield");
+        assert_eq!(two, PutCount::Exactly(QuantityExpr::Fixed { value: 2 }));
+    }
+
+    /// The elided-"of them" head needs the destination right after the count:
+    /// a count followed by anything else names no kept selection.
+    #[test]
+    fn elided_of_them_keep_head_needs_an_adjacent_destination() {
+        assert_eq!(
+            elided_of_them_keep_head("put one into your hand and exile the rest"),
+            Some("put one")
+        );
+        assert_eq!(
+            elided_of_them_keep_head("put one on top of your library"),
+            None
+        );
+        assert_eq!(
+            elided_of_them_keep_head("put a +1/+1 counter on target creature"),
+            None
+        );
+        assert_eq!(elided_of_them_keep_head("draw one into your hand"), None);
     }
 
     /// CR 608.2d + CR 701.20e: Choco's clause shape — the optional bare keep
