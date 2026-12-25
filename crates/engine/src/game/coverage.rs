@@ -5127,8 +5127,15 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             } = restriction
             {
                 match activity {
-                    ProhibitedActivity::Attack { defended, .. } => {
+                    ProhibitedActivity::Attack {
+                        defended,
+                        attackers,
+                        ..
+                    } => {
                         d.push(("attack target".into(), fmt_attack_target_filter(defended)));
+                        if let Some(attackers) = attackers {
+                            d.push(("attackers".into(), format!("{attackers:?}")));
+                        }
                     }
                     ProhibitedActivity::BlockWithMoreThan { max } => {
                         d.push(("maximum blockers".into(), max.to_string()));
@@ -20200,6 +20207,7 @@ mod tests {
                 defended,
                 protected_player: None,
                 protected_scope: None,
+                attackers: None,
             })
         };
 

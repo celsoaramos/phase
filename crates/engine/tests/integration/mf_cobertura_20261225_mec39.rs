@@ -521,3 +521,120 @@ fn flames_of_the_blood_hand_stops_the_target_players_life_gain() {
 fn flames_of_the_blood_hand_at_a_planeswalker_stops_its_controllers_life_gain() {
     assert_eq!(flames_then_heal_both(true), (23, 20, 2));
 }
+
+// ---------------------------------------------------------------------------
+// Island Sanctuary
+// ---------------------------------------------------------------------------
+
+const ISLAND_SANCTUARY: &str = "If you would draw a card during your draw step, instead you may skip that draw. If you do, until your next turn, you can't be attacked except by creatures with flying and/or islandwalk.";
+
+/// What P1's declare-attackers step offers and accepts after P0's draw step
+/// with Island Sanctuary, where P0 skips the draw (`skip`) or takes it.
+struct SanctuaryOutcome {
+    offers: usize,
+    cards_drawn: usize,
+    /// P1's creatures the prompt lets attack P0, in [bear, bird, walker] order.
+    may_attack_p0: [bool; 3],
+    /// Whether a declaration of the ground creature attacking P0 is accepted.
+    bear_attack_accepted: bool,
+}
+
+fn island_sanctuary_through_the_next_attack(skip: bool) -> SanctuaryOutcome {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::Upkeep);
+    sc.add_enchantment_from_oracle(P0, "Island Sanctuary", ISLAND_SANCTUARY);
+    for i in 0..5 {
+        sc.add_card_to_library_top(P0, &format!("P0 Card {i}"));
+        sc.add_card_to_library_top(P1, &format!("P1 Card {i}"));
+    }
+    let bear = sc.add_creature(P1, "Ground Bear", 2, 2).id();
+    let bird = sc.add_creature(P1, "Sky Bird", 1, 1).flying().id();
+    let walker = sc
+        .add_creature(P1, "Island Wader", 1, 1)
+        .with_keyword(Keyword::Landwalk("Island".to_string()))
+        .id();
+    let mut runner = sc.build();
+    let hand_before = runner.state().players[0].hand.len();
+    let mut offers = 0;
+    for _ in 0..300 {
+        let state = runner.state();
+        if state.active_player == P1
+            && matches!(state.waiting_for, WaitingFor::DeclareAttackers { .. })
+        {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::ReplacementChoice {
+                player, candidates, ..
+            } => {
+                // CR 614.1a: "you would draw" — only the controller's own draw.
+                assert_eq!(player, P0, "the skip is offered to the controller");
+                let labels: Vec<&str> = candidates.iter().map(|c| c.description.as_str()).collect();
+                assert_eq!(labels, vec!["Accept", "Decline"]);
+                offers += 1;
+                GameAction::ChooseReplacement {
+                    index: if skip { 0 } else { 1 },
+                }
+            }
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("the action is accepted");
+    }
+    let WaitingFor::DeclareAttackers {
+        valid_attack_targets_by_attacker: Some(targets),
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected P1's declare-attackers prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let cards_drawn = runner.state().players[0].hand.len() - hand_before;
+    let may_attack_p0 = [bear, bird, walker].map(|creature| {
+        targets
+            .get(&creature)
+            .is_some_and(|list| list.contains(&AttackTarget::Player(P0)))
+    });
+    let bear_attack_accepted = runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P0))])
+        .is_ok();
+    SanctuaryOutcome {
+        offers,
+        cards_drawn,
+        may_attack_p0,
+        bear_attack_accepted,
+    }
+}
+
+/// CR 614.1a + CR 614.6 + CR 508.1c: skipping the draw-step draw means only
+/// creatures with flying or islandwalk may attack P0 on the opponent's turn.
+#[test]
+fn island_sanctuary_skip_keeps_ground_creatures_from_attacking_you() {
+    let outcome = island_sanctuary_through_the_next_attack(true);
+    assert_eq!(outcome.offers, 1, "one draw-step draw, one offer");
+    assert_eq!(outcome.cards_drawn, 0, "the draw was skipped");
+    assert_eq!(outcome.may_attack_p0, [false, true, true]);
+    assert!(
+        !outcome.bear_attack_accepted,
+        "a creature without flying or islandwalk can't attack P0"
+    );
+}
+
+/// CR 614.6: declining draws the card, and nothing restricts the attack.
+#[test]
+fn island_sanctuary_declined_draws_and_leaves_attacks_open() {
+    let outcome = island_sanctuary_through_the_next_attack(false);
+    assert_eq!(outcome.offers, 1);
+    assert_eq!(outcome.cards_drawn, 1, "the draw happened");
+    assert_eq!(outcome.may_attack_p0, [true, true, true]);
+    assert!(outcome.bear_attack_accepted);
+}

@@ -45537,6 +45537,7 @@ fn second_doctor_subject_only_who_does_lowers_cross_scope_restriction() {
                     defended: AttackTargetFilter::PlayerOrPermanents,
                     protected_player: None,
                     protected_scope: None,
+                    attackers: None,
                 },
                 "\"you or permanents you control\" defends player + permanents"
             );
@@ -45599,6 +45600,7 @@ fn city_hall_subject_only_who_does_lowers_same_scope_restriction() {
                     defended: AttackTargetFilter::Player,
                     protected_player: None,
                     protected_scope: None,
+                    attackers: None,
                 },
                 "bare \"you\" defends the player only"
             );
@@ -49704,6 +49706,84 @@ fn abeyance_clause_chain_parses_both_restrictions() {
     assert!(matches!(*draw.effect, Effect::Draw { .. }));
 }
 
+/// CR 508.1c + CR 611.2a: "you can't be attacked except by creatures with
+/// <keywords>" binds every creature lacking all of them, for the one stated
+/// duration, in either sentence position.
+#[test]
+fn cant_be_attacked_except_by_binds_creatures_lacking_every_keyword() {
+    let parse = |text: &str| {
+        let lower = text.to_lowercase();
+        try_parse_you_cant_be_attacked_except_by(TextPair::new(text, &lower))
+    };
+    let next_turn = Some(Duration::UntilNextTurnOf {
+        player: PlayerScope::Controller,
+    });
+    for (text, duration, keywords) in [
+        (
+            "Until your next turn, you can't be attacked except by creatures with flying and/or islandwalk.",
+            next_turn.clone(),
+            vec![Keyword::Flying, Keyword::Landwalk("Island".to_string())],
+        ),
+        (
+            "you can't be attacked except by creatures with flying or reach until your next turn",
+            next_turn.clone(),
+            vec![Keyword::Flying, Keyword::Reach],
+        ),
+        (
+            "you can't be attacked except by creatures with flying this turn",
+            None,
+            vec![Keyword::Flying],
+        ),
+    ] {
+        let clause = parse(text).unwrap_or_else(|| panic!("{text:?} parses"));
+        assert_eq!(clause.duration, duration, "{text:?}");
+        let Effect::AddRestriction {
+            restriction:
+                GameRestriction::ProhibitActivity {
+                    affected_players: RestrictionPlayerScope::AllPlayers,
+                    activity:
+                        ProhibitedActivity::Attack {
+                            defended: crate::types::triggers::AttackTargetFilter::Player,
+                            protected_player: None,
+                            protected_scope: None,
+                            attackers: Some(TargetFilter::Typed(attackers)),
+                        },
+                    ..
+                },
+        } = &clause.effect
+        else {
+            panic!("{text:?}: expected an attack restriction, got {:?}", clause.effect);
+        };
+        assert_eq!(
+            attackers.properties,
+            keywords
+                .into_iter()
+                .map(|value| FilterProp::WithoutKeyword { value })
+                .collect::<Vec<_>>(),
+            "{text:?}"
+        );
+    }
+}
+
+/// CR 611.2a + CR 508.1c: without exactly one duration, with "and" (which
+/// demands every keyword), or with an unread tail, the clause is not claimed.
+#[test]
+fn cant_be_attacked_except_by_needs_one_duration_and_an_any_of_list() {
+    for text in [
+        "you can't be attacked except by creatures with flying",
+        "Until your next turn, you can't be attacked except by creatures with flying this turn",
+        "you can't be attacked except by creatures with flying and islandwalk until your next turn",
+        "you can't be attacked except by creatures with flying until your next turn and you draw a card",
+        "you can't be attacked except by artifact creatures until your next turn",
+    ] {
+        let lower = text.to_lowercase();
+        assert!(
+            try_parse_you_cant_be_attacked_except_by(TextPair::new(text, &lower)).is_none(),
+            "{text:?}"
+        );
+    }
+}
+
 #[test]
 fn that_player_cant_attack_branches_on_duration_phrase() {
     use crate::types::triggers::AttackTargetFilter;
@@ -49731,6 +49811,7 @@ fn that_player_cant_attack_branches_on_duration_phrase() {
                         defended: AttackTargetFilter::PlayerOrPlaneswalker,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                     ..
                 }
@@ -49774,6 +49855,7 @@ fn public_attack_prohibition_parser_preserves_legacy_anaphora_and_connector() {
                         defended: crate::types::triggers::AttackTargetFilter::Player,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                     ..
                 }
@@ -49799,6 +49881,7 @@ fn public_attack_prohibition_parser_preserves_legacy_anaphora_and_connector() {
                     defended: crate::types::triggers::AttackTargetFilter::Player,
                     protected_player: None,
                     protected_scope: None,
+                    attackers: None,
                 },
                 ..
             }
@@ -49820,6 +49903,7 @@ fn public_attack_prohibition_parser_preserves_legacy_anaphora_and_connector() {
                     },
                     protected_player: None,
                     protected_scope: None,
+                    attackers: None,
                 },
                 ..
             },
@@ -49862,6 +49946,7 @@ fn scoped_cant_attack_prohibition_supports_both_verbs_and_all_defended_scopes() 
                                 defended,
                                 protected_player: None,
                                 protected_scope: None,
+                                attackers: None,
                             },
                             ..
                         }
@@ -50041,6 +50126,7 @@ fn willie_lumpkin_verbatim_scope_parses() {
                         defended: AttackTargetFilter::PlayerOrPermanents,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                     ..
                 }
@@ -50075,6 +50161,7 @@ fn sandswirl_wanderglyph_verbatim_scope_parses() {
                         defended: AttackTargetFilter::PlayerOrPlaneswalker,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                     ..
                 }
@@ -50116,6 +50203,7 @@ fn you_cant_attack_that_player_emits_targeted_protected_scope() {
                             defended: AttackTargetFilter::Player,
                             protected_player: None,
                             protected_scope: Some(RestrictionPlayerScope::ParentTargetedPlayer),
+                            attackers: None,
                         },
                         ..
                     },
@@ -96386,6 +96474,7 @@ fn sentence_two_broadcast_and_player_subjects_stay_declined_while_anaphoric_clai
                         defended: AttackTargetFilter::Player,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                     "bare \"you\" defends the controller only"
                 );

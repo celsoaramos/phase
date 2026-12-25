@@ -22180,20 +22180,57 @@ mod tests {
         );
     }
 
-    /// CR 614.1a + CR 614.6 + CR 121.6 + issue #5655: Island Sanctuary's full
-    /// Oracle text carries an `"if you do, …"` attack-restriction rider that is
-    /// not yet implemented — fail closed rather than silently discarding it.
+    /// CR 614.1a + CR 614.6 + CR 121.6 + CR 508.1c: Island Sanctuary's
+    /// optional draw skip carries its "if you do, …" rider as the accepted
+    /// branch: a restriction, lasting until the controller's next turn, on every
+    /// creature without flying and without islandwalk attacking that player.
     #[test]
-    fn island_sanctuary_unimplemented_rider_fails_closed() {
-        assert!(
-            parse_replacement_line(
-                "If you would draw a card during your draw step, instead you may skip that draw. \
-                 If you do, until your next turn, you can't be attacked except by creatures with \
-                 flying and/or islandwalk.",
-                "Island Sanctuary",
-            )
-            .is_none(),
-            "unimplemented rider must fail closed, not report partial support"
+    fn island_sanctuary_rider_restricts_attackers_until_your_next_turn() {
+        let def = parse_replacement_line(
+            "If you would draw a card during your draw step, instead you may skip that draw. \
+             If you do, until your next turn, you can't be attacked except by creatures with \
+             flying and/or islandwalk.",
+            "Island Sanctuary",
+        )
+        .expect("the optional skip with its rider parses");
+        assert!(matches!(def.mode, ReplacementMode::Optional { .. }));
+        assert_eq!(
+            def.quantity_modification,
+            Some(QuantityModification::Prevent)
+        );
+        let execute = def.execute.as_deref().expect("the rider rides the accept");
+        assert_eq!(
+            execute.duration,
+            Some(Duration::UntilNextTurnOf {
+                player: PlayerScope::Controller,
+            })
+        );
+        let Effect::AddRestriction {
+            restriction:
+                crate::types::ability::GameRestriction::ProhibitActivity {
+                    affected_players: crate::types::ability::RestrictionPlayerScope::AllPlayers,
+                    activity:
+                        crate::types::ability::ProhibitedActivity::Attack {
+                            defended: crate::types::triggers::AttackTargetFilter::Player,
+                            attackers: Some(TargetFilter::Typed(attackers)),
+                            ..
+                        },
+                    ..
+                },
+        } = execute.effect.as_ref()
+        else {
+            panic!("expected an attack restriction, got {:?}", execute.effect);
+        };
+        assert_eq!(
+            attackers.properties,
+            vec![
+                FilterProp::WithoutKeyword {
+                    value: Keyword::Flying,
+                },
+                FilterProp::WithoutKeyword {
+                    value: Keyword::Landwalk("Island".to_string()),
+                },
+            ]
         );
     }
 

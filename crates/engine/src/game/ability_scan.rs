@@ -750,10 +750,10 @@ fn scan_game_restriction(r: &GameRestriction, mode: ScanMode) -> Axes<'_> {
             let filter = match activity {
                 ProhibitedActivity::CastSpells { spell_filter, .. } => spell_filter.as_ref(),
                 ProhibitedActivity::PlayLands { land_filter, .. } => land_filter.as_ref(),
+                ProhibitedActivity::Attack { attackers, .. } => attackers.as_ref(),
                 ProhibitedActivity::CastOnlyFromZones { .. }
                 | ProhibitedActivity::CastOnlyMoreSpells { .. }
                 | ProhibitedActivity::ActivateAbilities { .. }
-                | ProhibitedActivity::Attack { .. }
                 | ProhibitedActivity::BlockWithMoreThan { .. }
                 | ProhibitedActivity::ProhibitPlayFromZone { .. } => None,
             };

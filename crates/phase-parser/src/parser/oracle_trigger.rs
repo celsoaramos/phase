@@ -7412,6 +7412,7 @@ fn parse_may_pay_decline_restriction(input: &str) -> Option<ParsedEffectClause> 
                 defended,
                 protected_player: None,
                 protected_scope: None,
+                attackers: None,
             },
         },
     });

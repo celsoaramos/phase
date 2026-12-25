@@ -403,6 +403,7 @@ fn jace_trigger_clause_parses_to_subtype_defended_restriction() {
                             defended,
                             protected_player,
                             protected_scope: None,
+                            attackers: None,
                         },
                     ..
                 },
@@ -1128,6 +1129,7 @@ fn jace_unbound_scoped_player_falls_back_to_controller() {
                 },
                 protected_player: None,
                 protected_scope: None,
+                attackers: None,
             },
         },
     };

@@ -46282,6 +46282,7 @@ fn champions_may_pay_decline_routes_to_unless_pay() {
                     defended: AttackTargetFilter::Player,
                     protected_player: None,
                     protected_scope: None,
+                    attackers: None,
                 },
             },
         }

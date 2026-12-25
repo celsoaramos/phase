@@ -10508,6 +10508,109 @@ fn try_parse_during_that_turn_powerup_prohibition(tp: TextPair<'_>) -> Option<Pa
     })
 }
 
+/// CR 508.1c + CR 611.2c: "[until your next turn, ]you can't be attacked
+/// except by creatures with <keyword>[, <keyword>] [and/]or <keyword>[ until
+/// your next turn | this turn]" (Island Sanctuary's rider). Every creature
+/// lacking all the named keywords can't attack the player who generated the
+/// effect. The restriction is a rules modification, so the attackers it binds
+/// are read when attackers are declared, not frozen when it begins. Exactly one
+/// duration is required: without one this is a different, permanent line.
+#[inline(never)]
+fn try_parse_you_cant_be_attacked_except_by(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
+    use std::str::FromStr;
+
+    fn keyword(input: &str) -> OracleResult<'_, Keyword> {
+        let (rest, name) = nom_primitives::parse_keyword_name(input)?;
+        Keyword::from_str(name)
+            .map(|keyword| (rest, keyword))
+            .map_err(|_| oracle_err(input))
+    }
+
+    let ((leading, keywords, trailing), rest) = nom_on_lower(tp.original, tp.lower, |input| {
+        let (input, leading) = opt(tag("until your next turn, ")).parse(input)?;
+        let (input, _) = (
+            tag("you "),
+            alt((tag("can't"), tag("cannot"))),
+            tag(" be attacked except by creatures with "),
+        )
+            .parse(input)?;
+        // CR 508.1c: the exception admits a creature with ANY listed keyword
+        // ("flying and/or islandwalk", "flying or reach"). A bare "and" would
+        // demand all of them, a different set, so it is not admitted.
+        let (input, keywords) = separated_list1(
+            alt((
+                tag(", and/or "),
+                tag(", or "),
+                tag(" and/or "),
+                tag(" or "),
+                tag(", "),
+            )),
+            keyword,
+        )
+        .parse(input)?;
+        let (input, trailing) = opt(alt((
+            value(true, tag(" until your next turn")),
+            value(false, tag(" this turn")),
+        )))
+        .parse(input)?;
+        Ok((input, (leading.is_some(), keywords, trailing)))
+    })?;
+    if !rest
+        .chars()
+        .all(|character| character == '.' || character.is_whitespace())
+    {
+        return None;
+    }
+    // CR 611.2a: the stated duration bounds the effect — "until your next turn"
+    // or "this turn", given once.
+    let duration = match (leading, trailing) {
+        (true, None) | (false, Some(true)) => Some(Duration::UntilNextTurnOf {
+            player: PlayerScope::Controller,
+        }),
+        (false, Some(false)) => None,
+        (false, None) | (true, Some(_)) => return None,
+    };
+    let attackers = TargetFilter::Typed(
+        TypedFilter::creature().properties(
+            keywords
+                .into_iter()
+                .map(|value| FilterProp::WithoutKeyword { value })
+                .collect(),
+        ),
+    );
+    Some(ParsedEffectClause {
+        history: Vec::new(),
+        damage_source_subject: None,
+        head_text: None,
+        optional_targeting: false,
+        unlowered_guard: None,
+        linked_exile_return: None,
+        effect: Effect::AddRestriction {
+            restriction: GameRestriction::ProhibitActivity {
+                source: ObjectId(0),
+                affected_players: RestrictionPlayerScope::AllPlayers,
+                expiry: RestrictionExpiry::EndOfTurn,
+                activity: ProhibitedActivity::Attack {
+                    // CR 506.3: "you can't be attacked" protects the player
+                    // only, not the planeswalkers or battles they protect.
+                    defended: crate::types::triggers::AttackTargetFilter::Player,
+                    protected_player: None,
+                    protected_scope: None,
+                    attackers: Some(attackers),
+                },
+            },
+        },
+        duration,
+        sub_ability: None,
+        distribute: None,
+        multi_target: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
 /// CR 508.1c + CR 514.2 + CR 500.7: player-scoped temporary attack
 /// prohibitions. The scoped Advokist form keeps the accepting player as
 /// `ScopedPlayer` and the controller-relative "you" / "your next turn" data for
@@ -10563,6 +10666,7 @@ fn try_parse_that_player_cant_attack_prohibition(tp: TextPair<'_>) -> Option<Par
                         defended,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                 },
             },
@@ -10658,6 +10762,7 @@ fn try_parse_that_player_cant_attack_prohibition(tp: TextPair<'_>) -> Option<Par
                     defended,
                     protected_player: None,
                     protected_scope: None,
+                    attackers: None,
                 },
             },
         },
@@ -10715,6 +10820,7 @@ fn try_parse_you_cant_attack_targeted_player_prohibition(
                     defended: AttackTargetFilter::Player,
                     protected_player: None,
                     protected_scope: Some(RestrictionPlayerScope::ParentTargetedPlayer),
+                    attackers: None,
                 },
             },
         },
@@ -10850,6 +10956,7 @@ fn try_parse_controlled_creatures_cant_attack_prohibition(
                     defended,
                     protected_player: None,
                     protected_scope: None,
+                    attackers: None,
                 },
             },
         }));
@@ -14027,6 +14134,12 @@ fn parse_effect_clause_with_damage_context_inner(
         return attach_unless_slots(clause, unless_condition, unless_pay_deferred);
     }
     if let Some(clause) = try_parse_that_player_cant_attack_prohibition(TextPair::new(
+        prohibition_probe,
+        &prohibition_probe_lower,
+    )) {
+        return attach_unless_slots(clause, unless_condition, unless_pay_deferred);
+    }
+    if let Some(clause) = try_parse_you_cant_be_attacked_except_by(TextPair::new(
         prohibition_probe,
         &prohibition_probe_lower,
     )) {

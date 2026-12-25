@@ -5424,6 +5424,12 @@ pub enum ProhibitedActivity {
         /// declaring a second one).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         protected_scope: Option<RestrictionPlayerScope>,
+        /// CR 508.1c + CR 611.2c: the creatures the restriction binds, read when
+        /// attackers are declared ("you can't be attacked except by creatures
+        /// with flying" binds each creature without flying). `None`: every
+        /// creature an affected player controls.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attackers: Option<TargetFilter>,
     },
     /// CR 509.1b: Limit how many distinct creatures an affected player can declare as blockers.
     BlockWithMoreThan { max: u32 },
