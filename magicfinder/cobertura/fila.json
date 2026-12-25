@@ -9535,8 +9535,9 @@
   },
   {
    "carta": "Spoils of the Vault",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: lose 1 life for each of the exiled cards"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Sasaya, Orochi Ascendant",
@@ -9550,8 +9551,9 @@
   },
   {
    "carta": "Kyren Toy",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: {T}, Remove X charge counters from ~: Add an amount of {C} equal to X plus one."
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Moonlight Hunt",
@@ -10591,8 +10593,9 @@
   },
   {
    "carta": "Custodi Soulcaller",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:where_x_binding: where X is the number of players you attacked this combat"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Primitive Justice",
@@ -10777,8 +10780,9 @@
   },
   {
    "carta": "Jagged Poppet",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: discard cards equal to the damage"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Breaking Wave",
@@ -10787,8 +10791,9 @@
   },
   {
    "carta": "Clay Champion",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: For each {W}{W} spent to cast ~, put a +1/+1 counter on each of them"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Bone Dancer",
@@ -10982,8 +10987,9 @@
   },
   {
    "carta": "Magus of the Mind",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:where_x_binding: where X is one plus the number of spells cast this turn"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Oracle en-Vec",
@@ -11302,8 +11308,9 @@
   },
   {
    "carta": "Bladecoil Serpent",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: for each {U}{U} spent to cast it, draw a card"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Ashen Ghoul",
@@ -11403,7 +11410,8 @@
   {
    "carta": "Heretic's Punishment",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: deal damage to that permanent or player equal to the greatest mana value among the milled cards"
+   "motivo": "\"Choose any target\" numa habilidade ativada não abre alvo (TargetOnly com filtro Any fica sem slot; \"Choose target creature\" abre), e \"the greatest mana value among the milled cards\" não é lido; ler \"that permanent or player\" como o alvo escolhido quebra a Erratic Explosion, que depende da forma atual",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Kudzu",
@@ -11457,8 +11465,9 @@
   },
   {
    "carta": "Tobias, Doomed Conqueror",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: for each nontoken creature you controlled that died this turn, create a 2/2 black Zombie creature token"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Retriever Phoenix",
@@ -11503,7 +11512,8 @@
   {
    "carta": "Whipkeeper",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: {T}: ~ deals damage to target creature equal to the damage already dealt to it this turn."
+   "motivo": "\"it\" em \"equal to the damage already dealt to it this turn\" precisa ligar ao alvo, mas o parser liga \"it/its\" à fonte; precisa de contexto da oração",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Circling Vultures",
@@ -11717,8 +11727,9 @@
   },
   {
    "carta": "Searing Rays",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: deal damage to each player equal to the number of creatures of that color that player controls"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Three Wishes",
@@ -12012,8 +12023,9 @@
   },
   {
    "carta": "Psychic Allergy",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:where_x_binding: where X is the number of nontoken permanents of the chosen color they control"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "False Dawn",
@@ -12418,8 +12430,9 @@
   },
   {
    "carta": "Reverse Polarity",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: You gain X life, where X is twice the damage dealt to you so far this turn by artifacts."
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Discordant Dirge",
@@ -12448,8 +12461,9 @@
   },
   {
    "carta": "Taste of Paradise",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: You gain 3 life plus an additional 3 life for each additional {1}{G} you paid."
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Heart of Bogardan",
@@ -12674,7 +12688,8 @@
   {
    "carta": "Superior Numbers",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: ~ deals damage to target creature equal to the number of creatures you control in excess of the number of creatures target opponent controls."
+   "motivo": "o \"in excess of\" já sai como soma limitada a zero, mas no motor um DealDamage com alvo criatura perde o oponente-alvo lido só pela quantidade: a validação de alvos da resolução (validate_targets_in_chain) poda o Player que não casa com o filtro de criatura do efeito, e \"the number of creatures target opponent controls\" passa a contar 0 (vale também para a forma simples \"deals damage to target creature equal to the number of creatures target player controls\")",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Mungha Wurm",
@@ -12824,8 +12839,9 @@
   },
   {
    "carta": "Unerring Sling",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: {3}, {T}, Tap an untapped creature you control: ~ deals damage equal to the tapped creature's power to target attacking or blocking creature with flying."
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Disorder",
@@ -12989,8 +13005,9 @@
   },
   {
    "carta": "Word of Blasting",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: deal damage equal to that Wall's mana value to the Wall's controller"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog19"
   },
   {
    "carta": "Spire Phantasm",
