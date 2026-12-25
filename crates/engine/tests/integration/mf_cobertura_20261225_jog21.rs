@@ -475,3 +475,129 @@ fn bag_of_tricks_puts_the_creature_with_the_rolled_mana_value_onto_the_battlefie
         "the seeds produced one result only: {seen:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// March of Burgeoning Life {X}{G} Instant, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const MARCH_OF_BURGEONING_LIFE: &str = "As an additional cost to cast this spell, you may exile \
+any number of green cards from your hand. This spell costs {2} less to cast for each card exiled \
+this way.\nChoose target creature with mana value less than X. Search your library for a creature \
+card with the same name as that creature, put it onto the battlefield tapped, then shuffle.";
+
+/// P0 casts March of Burgeoning Life for `x`, trying to target P1's "Giant"
+/// (mana value 3) and falling back to P1's "Bear" (mana value 1) when the
+/// Giant is not a legal target. Returns the names of the tapped creatures P0
+/// controls afterwards.
+fn march_of_burgeoning_life(x: u32) -> Vec<String> {
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..5 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    let bear = sc
+        .add_creature(engine::game::scenario::P1, "Bear", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::Green],
+        })
+        .id();
+    let giant = sc
+        .add_creature(engine::game::scenario::P1, "Giant", 4, 4)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Green],
+        })
+        .id();
+    sc.add_creature_to_library_top(P0, "Bear", 2, 2);
+    sc.add_creature_to_library_top(P0, "Giant", 4, 4);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "March of Burgeoning Life",
+            true,
+            MARCH_OF_BURGEONING_LIFE,
+        )
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::X, ManaCostShard::Green],
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseXValue { .. } => {
+                act(&mut runner, GameAction::ChooseX { value: x });
+            }
+            // No green card is exiled for the cost reduction.
+            WaitingFor::OptionalCostChoice { .. } => {
+                act(&mut runner, GameAction::DecideOptionalCost { index: 1 });
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                let giant_taken = runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(giant)],
+                    })
+                    .is_ok();
+                if !giant_taken
+                    || matches!(
+                        runner.state().waiting_for,
+                        WaitingFor::TargetSelection { .. }
+                            | WaitingFor::TriggerTargetSelection { .. }
+                    )
+                {
+                    act(
+                        &mut runner,
+                        GameAction::SelectTargets {
+                            targets: vec![TargetRef::Object(bear)],
+                        },
+                    );
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .find(|a| match a {
+                        GameAction::SelectCards { cards } => cards.len() == 1,
+                        _ => false,
+                    })
+                    .unwrap_or_else(|| panic!("unexpected prompt: {other:?}"));
+                act(&mut runner, action);
+            }
+        }
+    }
+    let mut names: Vec<String> = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.controller == P0 && o.tapped)
+        .filter(|o| o.name == "Bear" || o.name == "Giant")
+        .map(|o| o.name.clone())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn march_of_burgeoning_life_targets_only_below_x_and_fetches_the_namesake() {
+    // CR 202.3 + CR 107.3: mana value less than X = 2 refuses the Giant (3),
+    // so the Bear (1) is the target and its namesake enters tapped.
+    assert_eq!(march_of_burgeoning_life(2), vec!["Bear".to_string()]);
+    // Control: with X = 4 the Giant (3) is legal and its namesake is fetched.
+    assert_eq!(march_of_burgeoning_life(4), vec!["Giant".to_string()]);
+}

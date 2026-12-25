@@ -10118,6 +10118,41 @@ fn parse_mana_value_suffix_with_referent(
                 text.len() - after.len(),
             ));
         }
+        // CR 202.3 + CR 107.3: a literal or X threshold — "with mana value
+        // less than X" (Scrap Welder, March of Burgeoning Life), "less than
+        // 3". A strict bound is the inclusive one moved by one, folded into a
+        // literal; the clause must end here or continue with a zone clause.
+        if let Ok((after, base)) = nom_quantity::parse_quantity_expr_number(a) {
+            let tail = after.trim_start();
+            if nom_primitives::peek_clause_terminator(tail).is_ok()
+                || parse_zone_suffix(tail).is_some()
+            {
+                let offset = match (is_le, is_equal) {
+                    (_, true) => 0,
+                    (true, false) => -1,
+                    (false, false) => 1,
+                };
+                let value = match base {
+                    QuantityExpr::Fixed { value } => QuantityExpr::Fixed {
+                        value: value + offset,
+                    },
+                    other if offset == 0 => other,
+                    other => QuantityExpr::Offset {
+                        inner: Box::new(other),
+                        offset,
+                    },
+                };
+                let comparator = if is_le {
+                    Comparator::LE
+                } else {
+                    Comparator::GE
+                };
+                return Some((
+                    FilterProp::Cmc { comparator, value },
+                    text.len() - after.len(),
+                ));
+            }
+        }
         // CR 120.3: Anaphoric "that <noun>" forms — bind to the trigger context.
         // CR 119.3: Non-anaphoric quantity-ref forms — bind to a static or
         // game-state quantity ("the number of lands you control",
@@ -20394,6 +20429,49 @@ mod tests {
                 }
             ]))
         );
+    }
+
+    /// CR 202.3 + CR 107.3: a strict literal or X mana-value bound ("less
+    /// than X" — Scrap Welder; "greater than 2") is the inclusive bound moved
+    /// by one, not a dropped qualifier.
+    #[test]
+    fn card_with_mana_value_strictly_less_or_greater_than_a_number() {
+        let x = QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string(),
+            },
+        };
+        for (phrase, comparator, value) in [
+            (
+                "artifact card with mana value less than X",
+                Comparator::LE,
+                QuantityExpr::Offset {
+                    inner: Box::new(x.clone()),
+                    offset: -1,
+                },
+            ),
+            (
+                "artifact card with mana value less than 3",
+                Comparator::LE,
+                QuantityExpr::Fixed { value: 2 },
+            ),
+            (
+                "artifact card with mana value greater than 2",
+                Comparator::GE,
+                QuantityExpr::Fixed { value: 3 },
+            ),
+        ] {
+            let (f, rest) = parse_type_phrase_folding(phrase);
+            assert!(rest.trim().is_empty(), "{phrase}: remainder '{rest}'");
+            assert_eq!(
+                f,
+                TargetFilter::Typed(
+                    TypedFilter::new(TypeFilter::Artifact)
+                        .properties(vec![FilterProp::Cmc { comparator, value }])
+                ),
+                "{phrase}"
+            );
+        }
     }
 
     /// CR 706.2 + CR 202.3: "equal to the result" reads the die rolled earlier
