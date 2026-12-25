@@ -16573,12 +16573,14 @@ fn filter_is_parent_object_anaphor(filter: &TargetFilter) -> bool {
 }
 
 /// CR 608.2c + CR 608.2d + CR 101.4: "each player chooses a nonland permanent
-/// and puts a doom counter on it" (Eye of Doom). Each seat's one-object choice
-/// publishes that player's pick as the latest tracked set, and the co-scoped
-/// instruction right after it names the pick through that set
-/// (`TrackedSet(0)`). The pick is rebuilt every iteration, so the reader runs in
-/// the same seat's iteration; run as its own later loop, every seat's reader
-/// would read only the last player's pick.
+/// and puts a doom counter on it" (Eye of Doom); "each player reveals their
+/// hand, chooses one card of each color from it, then discards all other
+/// nonland cards" (Noxious Vapors). Each seat's choice publishes that player's
+/// picks as the latest tracked set, and the co-scoped instruction right after it
+/// reads that set (`TrackedSet(0)` as its object, or "other than the chosen
+/// cards" in its discard filter). The picks are rebuilt every iteration, so the
+/// reader runs in the same seat's iteration; run as its own later loop, every
+/// seat's reader would read only the last player's picks.
 fn next_reads_this_seats_object_choice(
     node: &ResolvedAbility,
     next: &ResolvedAbility,
@@ -16592,14 +16594,28 @@ fn next_reads_this_seats_object_choice(
                 min: 1,
                 max: Some(1),
                 ..
-            }
+            } | Effect::ChooseFromZone { .. }
         )
-        && matches!(
-            next.effect.target_filter(),
-            Some(TargetFilter::TrackedSet {
-                id: TrackedSetId(0)
-            })
-        )
+        && effect_reads_latest_tracked_set(&next.effect)
+}
+
+/// CR 608.2c: whether `effect` reads the chain's latest tracked set — as its
+/// object (`TrackedSet(0)`) or through its discard filter (`InTrackedSet(0)`).
+fn effect_reads_latest_tracked_set(effect: &Effect) -> bool {
+    let is_latest = |id: &TrackedSetId| *id == TrackedSetId(0);
+    if matches!(effect.target_filter(), Some(TargetFilter::TrackedSet { id }) if is_latest(id)) {
+        return true;
+    }
+    match effect {
+        Effect::Discard {
+            filter: Some(filter),
+            ..
+        } => crate::types::ability::filter_contains_filter_prop(
+            filter,
+            &|prop| matches!(prop, FilterProp::InTrackedSet { id } if is_latest(id)),
+        ),
+        _ => false,
+    }
 }
 
 /// CR 608.2c + CR 118.12: whether the node `detach_after_player_scope_local_chain`

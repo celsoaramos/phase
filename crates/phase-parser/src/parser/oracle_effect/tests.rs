@@ -99209,7 +99209,9 @@ fn my_wish_is_your_command_revealed_this_way_choice_is_union() {
 }
 
 /// Noxious Vapors — the scoped player's own "chooses … from it" is not
-/// turned into a controller choice (neither follow-up arm claims it).
+/// turned into a choice by the ability's controller: it stays inside the
+/// reveal's per-player loop, reads the iterated player's own hand, and the
+/// following discard keeps every card that player chose.
 #[test]
 fn noxious_vapors_scoped_player_choice_is_not_bound_to_controller() {
     let parsed = parse_named_face(
@@ -99229,11 +99231,37 @@ fn noxious_vapors_scoped_player_choice_is_not_bound_to_controller() {
     ));
     assert_eq!(root.player_scope, Some(PlayerFilter::All));
     assert!(nodes.iter().all(|node| !parks_reveal_choice(node)));
-    assert_eq!(
-        nodes[1].effect.unimplemented_description(),
-        Some("choose one card of each color from it")
-    );
-    assert!(unimplemented_name(nodes[2]).is_some());
+    // CR 101.4 + CR 608.2d: the iterated player chooses from their own hand.
+    assert_eq!(nodes[1].player_scope, Some(PlayerFilter::All));
+    let Effect::ChooseFromZone {
+        zone,
+        zone_owner,
+        constraint:
+            Some(crate::types::ability::ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*nodes[1].effect
+    else {
+        panic!("one card per color: {:#?}", nodes[1]);
+    };
+    assert_eq!(*zone, Zone::Hand);
+    assert_eq!(*zone_owner, crate::types::ability::ZoneOwner::ScopedPlayer);
+    assert_eq!(filters.len(), 5, "one description per color");
+    // CR 608.2c + CR 701.9a: "all other nonland cards" excludes the chosen set.
+    let Effect::Discard {
+        filter: Some(filter),
+        ..
+    } = &*nodes[2].effect
+    else {
+        panic!("the discard: {:#?}", nodes[2]);
+    };
+    let excludes_chosen = |prop: &FilterProp| match prop {
+        FilterProp::Not { prop } => matches!(**prop, FilterProp::InTrackedSet { .. }),
+        _ => false,
+    };
+    assert!(crate::types::ability::filter_contains_filter_prop(
+        filter,
+        &excludes_chosen
+    ));
     assert!(non_controller_gaps(root).is_empty());
 }
 
@@ -115975,12 +116003,9 @@ fn discard_all_unrepresentable_nouns_stay_gaps() {
             &["Creature"],
             "discard all cards with that name revealed this way",
         ),
-        (
-            "Noxious Vapors",
-            "Each player reveals their hand, chooses one card of each color from it, then discards all other nonland cards.",
-            &["Sorcery"],
-            "discard all other nonland cards",
-        ),
+        // Noxious Vapors' "discards all other nonland cards" left this list: the
+        // "other" now names the cards chosen earlier in the resolution
+        // (`noxious_vapors_scoped_player_choice_is_not_bound_to_controller`).
     ];
     for (name, text, types, expected) in reveal_cases {
         let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();

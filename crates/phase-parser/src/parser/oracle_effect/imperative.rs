@@ -1982,6 +1982,25 @@ pub(super) fn parse_discard_noun_filter(noun: &str) -> Option<Option<TargetFilte
 ///   referent ("cards with that spell's mana value"): after a reveal of a
 ///   one-card hand the earlier-instruction referent (CR 608.2c) is the revealed
 ///   card, so the read would not name the spell (CR 202.3).
+/// CR 608.2c: `filter` narrowed to the cards outside the chain's latest
+/// tracked set — the "other" of "discard all other nonland cards", the cards an
+/// earlier instruction of this resolution did not choose.
+fn outside_chosen_set(filter: TargetFilter) -> TargetFilter {
+    TargetFilter::And {
+        filters: vec![
+            filter,
+            TargetFilter::Typed(TypedFilter {
+                properties: vec![FilterProp::Not {
+                    prop: Box::new(FilterProp::InTrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    }),
+                }],
+                ..TypedFilter::default()
+            }),
+        ],
+    }
+}
+
 fn discard_all_filter_is_representable(filter: &TargetFilter) -> bool {
     !crate::types::ability::filter_contains_filter_prop(filter, &|prop| {
         matches!(prop, FilterProp::InZone { .. })
@@ -3070,10 +3089,17 @@ pub(super) fn parse_targeted_action_ast(
         // those cards in that player's hand (`ZoneCardCount`, scoped to the discarding
         // player by the resolver and read once when the discard is applied, CR 608.2h),
         // so the forced branch moves exactly the matching cards
-        // and a hand with none requires zero. "all other …" is relative to cards chosen
-        // earlier in the resolution, not to the source, so it fails closed.
-        if let Ok((rest, _)) =
-            (tag::<_, _, OracleError<'_>>("all "), not(tag("other "))).parse(after_discard)
+        // and a hand with none requires zero. CR 608.2c: "all other …" (Noxious
+        // Vapors: "chooses one card of each color from it, then discards all other
+        // nonland cards") is relative to the cards chosen earlier in this
+        // resolution, never to the source: the chain's latest tracked set holds
+        // them, so the matching cards outside that set are discarded.
+        if let Ok((rest, other)) = (
+            tag::<_, _, OracleError<'_>>("all "),
+            opt(tag("other ")).map(|other| other.is_some()),
+        )
+            .parse(after_discard)
+            .map(|(rest, (_, other))| (rest, other))
         {
             if random || up_to {
                 return None;
@@ -3129,6 +3155,11 @@ pub(super) fn parse_targeted_action_ast(
                     }
                 }
                 _ => filter,
+            };
+            let filter = if other {
+                outside_chosen_set(filter)
+            } else {
+                filter
             };
             return Some(TargetedImperativeAst::Discard {
                 count: QuantityExpr::Ref {

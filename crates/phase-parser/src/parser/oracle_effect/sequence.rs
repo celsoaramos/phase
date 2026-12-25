@@ -730,6 +730,58 @@ fn parse_shuffle_choice_partition_destinations(lower: &str) -> Option<(Zone, Zon
 fn parse_choose_each_description_from_it(
     lower: &str,
 ) -> Option<(Vec<TargetFilter>, crate::types::ability::Chooser)> {
+    parse_choose_one_card_of_each_color_from_it(lower)
+        .or_else(|| parse_choose_each_description_list(lower))
+}
+
+/// CR 105.1 + CR 608.2d: "choose one card of each color from it" (Noxious
+/// Vapors) is the same one-card-per-description choice with the five colors
+/// as the descriptions, in WUBRG order. Each chosen card stands for a different
+/// color, so a multicolored card fills only one of them, and a color no revealed
+/// card has goes unfilled.
+fn parse_choose_one_card_of_each_color_from_it(
+    lower: &str,
+) -> Option<(Vec<TargetFilter>, crate::types::ability::Chooser)> {
+    use crate::types::ability::{Chooser, FilterProp, TypedFilter};
+    // A bare "chooses" continues the sentence's subject: under "each player
+    // reveals their hand, chooses …" it is the iterated player, whom the
+    // per-player loop binds as the instruction's controller.
+    let (_, chooser) = terminated(
+        alt((
+            value(
+                Chooser::Controller,
+                alt((
+                    tag::<_, _, OracleError<'_>>("you choose "),
+                    tag("choose "),
+                    tag("chooses "),
+                )),
+            ),
+            value(Chooser::Opponent, tag("an opponent chooses ")),
+        )),
+        (
+            tag("one card of each color from "),
+            alt((tag("it"), tag("among them"))),
+            opt(tag(".")),
+            eof,
+        ),
+    )
+    .parse(lower.trim())
+    .ok()?;
+    let filters = crate::types::mana::ManaColor::ALL
+        .iter()
+        .map(|color| {
+            TargetFilter::Typed(TypedFilter {
+                properties: vec![FilterProp::HasColor { color: *color }],
+                ..TypedFilter::card()
+            })
+        })
+        .collect();
+    Some((filters, chooser))
+}
+
+fn parse_choose_each_description_list(
+    lower: &str,
+) -> Option<(Vec<TargetFilter>, crate::types::ability::Chooser)> {
     use crate::types::ability::Chooser;
     let (mut input, (chooser, _)) = (
         alt((
@@ -842,7 +894,14 @@ pub(super) fn choose_each_description_effect(
         zone_owner: crate::types::ability::ZoneOwner::Controller,
         filter: None,
         chooser: chooser.into(),
-        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+        // CR 701.20a: a revealed hand stays in the hand, so a choice from the
+        // chooser's own hand reads that hand directly; the legacy source reads
+        // the revealed-card pool, which holds every hand the loop revealed.
+        candidate_source: if zone == Zone::Hand {
+            crate::types::ability::ZoneChoiceCandidateSource::Direct
+        } else {
+            crate::types::ability::ZoneChoiceCandidateSource::Legacy
+        },
         reciprocal_role: None,
         gather_role: None,
         // CR 608.2d: "choose" is mandatory; a description no revealed card
@@ -8798,15 +8857,37 @@ pub(super) fn apply_clause_continuation(
         } => {
             // CR 701.20a: the whole hand is revealed; the chained choice reads
             // the revealed cards (a non-`None` card filter parks that choice).
-            if let Some(previous) = defs.last_mut() {
-                if let Effect::RevealHand { card_filter, .. } = &mut *previous.effect {
-                    *card_filter = TargetFilter::Any;
+            // A choice from the revealer's own hand reads the hand itself, so
+            // its reveal stays a plain whole-hand reveal.
+            if zone == Zone::Exile {
+                if let Some(previous) = defs.last_mut() {
+                    if let Effect::RevealHand { card_filter, .. } = &mut *previous.effect {
+                        *card_filter = TargetFilter::Any;
+                    }
                 }
             }
-            defs.push(AbilityDefinition::new(
+            // CR 101.4 + CR 608.2d: a player choosing from their own revealed
+            // hand chooses inside the reveal's per-player loop ("each player
+            // reveals their hand, chooses …"), so the choice keeps that loop.
+            let reveal_scope = (zone == Zone::Hand)
+                .then(|| {
+                    defs.last()
+                        .and_then(|previous| previous.player_scope.clone())
+                })
+                .flatten();
+            let mut choice = AbilityDefinition::new(
                 kind,
                 choose_each_description_effect(filters, chooser, zone),
-            ));
+            );
+            // CR 608.2c: inside the loop the revealed hand is the iterated
+            // player's, whatever the ability's controller.
+            if reveal_scope.is_some() {
+                if let Effect::ChooseFromZone { zone_owner, .. } = &mut *choice.effect {
+                    *zone_owner = crate::types::ability::ZoneOwner::ScopedPlayer;
+                }
+            }
+            choice.player_scope = reveal_scope;
+            defs.push(choice);
         }
         ContinuationAst::ChooseFromExile { count, chooser } => {
             defs.push(AbilityDefinition::new(
@@ -13140,15 +13221,26 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // CR 608.2d: "You choose from it a <description> and a <description>"
         // after a whole-hand reveal (Distended Mindbender).
         Effect::RevealHand {
+            target,
             card_filter: TargetFilter::None,
             choice_optional: false,
             ..
         } if parse_choose_each_description_from_it(&lower).is_some() => {
+            // CR 701.20a: revealed cards stay in the hand. A player choosing from
+            // their OWN revealed hand (Noxious Vapors' "each player reveals their
+            // hand, chooses …", the iterated player bound as controller) reads
+            // that hand directly; another player's revealed hand is read through
+            // the legacy revealed-card pool.
+            let zone = if *target == TargetFilter::Controller {
+                Zone::Hand
+            } else {
+                Zone::Exile
+            };
             parse_choose_each_description_from_it(&lower).map(|(filters, chooser)| {
                 ContinuationAst::ChooseEachDescriptionFromReveal {
                     filters,
                     chooser,
-                    zone: Zone::Exile,
+                    zone,
                 }
             })
         }

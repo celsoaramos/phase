@@ -388,3 +388,172 @@ fn eye_of_doom_two_players_choosing_one_permanent_put_two_counters() {
     assert_eq!(doom_counters(&d.runner, bear), 0);
     assert_eq!(doom_counters(&d.runner, wolf), 0);
 }
+
+/// Noxious Vapors {1}{B}{B} Sorcery, verbatim Scryfall Oracle text.
+const NOXIOUS_VAPORS: &str = "Each player reveals their hand, chooses one card of each color \
+from it, then discards all other nonland cards.";
+
+struct Vapors {
+    runner: GameRunner,
+    vapors: ObjectId,
+    /// P0's hand: two white cards, a white-blue card, and a land.
+    my_white_a: ObjectId,
+    my_white_b: ObjectId,
+    my_azorius: ObjectId,
+    my_land: ObjectId,
+    /// P1's hand: a red, a green and a colorless card.
+    their_red: ObjectId,
+    their_green: ObjectId,
+    their_colorless: ObjectId,
+}
+
+fn vapors() -> Vapors {
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["My Filler A", "My Filler B"]);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
+    let mut colored = |sc: &mut GameScenario, player, name: &str, colors: Vec<ManaColor>| {
+        sc.add_creature_to_hand(player, name, 1, 1)
+            .with_color(colors)
+            .id()
+    };
+    let my_white_a = colored(&mut sc, P0, "My White A", vec![ManaColor::White]);
+    let my_white_b = colored(&mut sc, P0, "My White B", vec![ManaColor::White]);
+    let my_azorius = colored(
+        &mut sc,
+        P0,
+        "My Azorius",
+        vec![ManaColor::White, ManaColor::Blue],
+    );
+    let my_land = sc.add_land_to_hand(P0, "My Plains").id();
+    let their_red = colored(&mut sc, P1, "Their Red", vec![ManaColor::Red]);
+    let their_green = colored(&mut sc, P1, "Their Green", vec![ManaColor::Green]);
+    let their_colorless = colored(&mut sc, P1, "Their Colorless", vec![]);
+    let vapors = sc
+        .add_spell_to_hand_from_oracle(P0, "Noxious Vapors", true, NOXIOUS_VAPORS)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    Vapors {
+        runner: sc.build(),
+        vapors,
+        my_white_a,
+        my_white_b,
+        my_azorius,
+        my_land,
+        their_red,
+        their_green,
+        their_colorless,
+    }
+}
+
+/// Casts Noxious Vapors; each player keeps the cards `picks` names for them.
+/// Returns, per prompt, the chooser and the cards offered.
+fn cast_vapors(
+    v: &mut Vapors,
+    picks: &[(engine::types::player::PlayerId, Vec<ObjectId>)],
+) -> Vec<(engine::types::player::PlayerId, Vec<ObjectId>)> {
+    let card_id = v.runner.state().objects[&v.vapors].card_id;
+    act(
+        &mut v.runner,
+        GameAction::CastSpell {
+            object_id: v.vapors,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut asked = Vec::new();
+    for _ in 0..24 {
+        match v.runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice { player, cards, .. } => {
+                asked.push((player, cards));
+                let pick = picks
+                    .iter()
+                    .find(|(who, _)| *who == player)
+                    .map(|(_, ids)| ids.clone())
+                    .expect("a pick for this player");
+                act(&mut v.runner, GameAction::SelectCards { cards: pick });
+            }
+            WaitingFor::Priority { .. } if v.runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut v.runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert!(v.runner.state().stack.is_empty(), "the spell resolved");
+    asked
+}
+
+/// CR 608.2d + CR 701.9a: each player keeps one card of each color they choose
+/// (a white-blue card stands for one color) and discards every other nonland
+/// card; lands and the kept cards stay in hand.
+#[test]
+fn noxious_vapors_each_player_keeps_one_card_per_color() {
+    let mut v = vapors();
+    let (wa, wb, az, land) = (v.my_white_a, v.my_white_b, v.my_azorius, v.my_land);
+    let (red, green, colorless) = (v.their_red, v.their_green, v.their_colorless);
+    // P0 keeps White A for white and the Azorius card for blue.
+    let asked = cast_vapors(&mut v, &[(P0, vec![wa, az]), (P1, vec![red, green])]);
+    let choosers: Vec<_> = asked.iter().map(|(who, _)| *who).collect();
+    assert_eq!(
+        choosers,
+        vec![P0, P1],
+        "each player chooses from their own hand"
+    );
+    let zone = |id: ObjectId| v.runner.state().objects[&id].zone;
+    assert_eq!(zone(wa), Zone::Hand);
+    assert_eq!(zone(az), Zone::Hand);
+    assert_eq!(
+        zone(wb),
+        Zone::Graveyard,
+        "a second white card is discarded"
+    );
+    assert_eq!(zone(land), Zone::Hand, "lands are never discarded");
+    assert_eq!(zone(red), Zone::Hand);
+    assert_eq!(zone(green), Zone::Hand);
+    assert_eq!(
+        zone(colorless),
+        Zone::Graveyard,
+        "a colorless card fits no color and is discarded"
+    );
+}
+
+/// Control: two white cards cannot both be kept (each kept card stands for a
+/// different color), and a player is offered only their own hand.
+#[test]
+fn noxious_vapors_refuses_two_cards_for_one_color() {
+    let mut v = vapors();
+    let (wa, wb, red) = (v.my_white_a, v.my_white_b, v.their_red);
+    let card_id = v.runner.state().objects[&v.vapors].card_id;
+    act(
+        &mut v.runner,
+        GameAction::CastSpell {
+            object_id: v.vapors,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..12 {
+        match v.runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice { player, cards, .. } => {
+                assert_eq!(player, P0);
+                assert!(!cards.contains(&red), "P0 is offered only their own hand");
+                break;
+            }
+            WaitingFor::Priority { .. } => act(&mut v.runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let refused = v.runner.act(GameAction::SelectCards {
+        cards: vec![wa, wb],
+    });
+    assert!(refused.is_err(), "two white cards fill only one color");
+    assert!(matches!(
+        v.runner.state().waiting_for,
+        WaitingFor::ChooseFromZoneChoice { player: P0, .. }
+    ));
+}
