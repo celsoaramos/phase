@@ -1413,6 +1413,7 @@ fn parse_source_was_dealt_damage_this_turn(input: &str) -> OracleResult<'_, Stat
 fn parse_resolution_context_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
     alt((
         parse_source_qualified_mana_spent_condition,
+        parse_snow_mana_spent_condition,
         parse_source_qualified_mana_spent_threshold,
         parse_mana_spent_vs_source_pt,
         parse_colors_of_mana_spent_threshold,
@@ -10494,6 +10495,38 @@ fn parse_source_qualified_mana_spent_condition(input: &str) -> OracleResult<'_, 
                 },
             },
             comparator: Comparator::GT,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        },
+    ))
+}
+
+/// CR 107.4h + CR 106.3 + CR 601.2h: "{S} was|wasn't spent to cast <self>"
+/// (Berg Strider) — the snow mana symbol names mana from a snow source, so the
+/// condition reads the snow-source-qualified spent-mana snapshot; "wasn't" is
+/// its negation.
+fn parse_snow_mana_spent_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = nom_quantity::parse_snow_mana_symbol(input)?;
+    let (rest, comparator) = alt((
+        value(Comparator::GT, tag(" was ")),
+        value(
+            Comparator::EQ,
+            alt((tag(" wasn't "), tag(" wasn\u{2019}t "), tag(" was not "))),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, scope) = nom_quantity::parse_mana_spent_payment_subject(rest)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ManaSpentToCast {
+                    scope,
+                    metric: CastManaSpentMetric::FromSource {
+                        source_filter: nom_quantity::snow_source_filter(),
+                    },
+                },
+            },
+            comparator,
             rhs: QuantityExpr::Fixed { value: 0 },
         },
     ))
@@ -27493,6 +27526,36 @@ mod tests {
                 }
             }
             other => panic!("expected QuantityComparison, got {other:?}"),
+        }
+    }
+
+    /// CR 107.4h + CR 106.3: "{S} was spent to cast this spell" reads the
+    /// snow-source spent mana; "wasn't" is the zero check.
+    #[test]
+    fn snow_mana_spent_condition_reads_the_snow_source_snapshot() {
+        for (text, expected) in [
+            ("{s} was spent to cast this spell", Comparator::GT),
+            ("{s} wasn't spent to cast it", Comparator::EQ),
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "", "{text:?}");
+            let StaticCondition::QuantityComparison {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty:
+                            QuantityRef::ManaSpentToCast {
+                                scope: CastManaObjectScope::SelfObject,
+                                metric: CastManaSpentMetric::FromSource { source_filter },
+                            },
+                    },
+                comparator,
+                rhs: QuantityExpr::Fixed { value: 0 },
+            } = c
+            else {
+                panic!("{text:?} must read the spent-mana snapshot: {c:?}");
+            };
+            assert_eq!(comparator, expected, "{text:?}");
+            assert_eq!(source_filter, nom_quantity::snow_source_filter());
         }
     }
 
