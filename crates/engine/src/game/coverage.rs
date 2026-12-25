@@ -2399,6 +2399,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 None => "ungrouped".to_string(),
                 Some(crate::types::ability::DamageGroupKey::SourceId) => "by-source".to_string(),
                 Some(crate::types::ability::DamageGroupKey::Target) => "by-target".to_string(),
+                Some(crate::types::ability::DamageGroupKey::SourceAndTarget) => {
+                    "by-source-and-target".to_string()
+                }
             };
             let kind = match damage_kind {
                 crate::types::ability::DamageKindFilter::Any => "",
@@ -2429,6 +2432,10 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player } => {
             format!("loyalty abilities activated this turn ({player:?})")
         }
+        QuantityRef::AbilitiesActivatedThisTurn {
+            player,
+            source_zone,
+        } => format!("abilities activated this turn ({player:?}, from {source_zone:?})"),
         QuantityRef::CardsCycled {
             scope,
             window,
@@ -13137,6 +13144,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::SpellsCastThisGame { .. }
         | QuantityRef::CounterAddedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
@@ -13798,6 +13806,8 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. } => {
             ("LoyaltyAbilitiesActivatedThisTurn", Handled)
         }
+        // CR 602.2: resolved live over the per-player activation journal.
+        QuantityRef::AbilitiesActivatedThisTurn { .. } => ("AbilitiesActivatedThisTurn", Handled),
         QuantityRef::CardsCycled { .. } => ("CardsCycled", Handled),
         QuantityRef::SpellsCastThisGame { .. } => ("SpellsCastThisGame", Handled),
         QuantityRef::CounterAddedThisTurn { .. } => ("CounterAddedThisTurn", Handled),

@@ -1355,3 +1355,93 @@ fn zero_cost_action_form_is_foretell_only() {
         probe.statics
     );
 }
+
+/// CR 120.1 + CR 608.2i: Impact Resonance — X is the largest total one source
+/// dealt to one permanent or player this turn.
+#[test]
+fn impact_resonance_reads_the_greatest_damage_by_a_source_to_one_recipient() {
+    use crate::types::ability::{
+        AggregateFunction, DamageChannel, DamageGroupKey, DamageKindFilter, QuantityRef,
+        TargetFilter,
+    };
+    let parsed = parse(
+        "Impact Resonance deals X damage divided as you choose among any number of target creatures, where X is the greatest amount of damage dealt by a source to a permanent or player this turn.",
+        "Impact Resonance",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let dbg = format!("{:?}", parsed.abilities);
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    let expected = serde_json::to_string(&QuantityRef::DamageDealtThisTurn {
+        source: Box::new(TargetFilter::Any),
+        target: Box::new(TargetFilter::Any),
+        aggregate: AggregateFunction::Max,
+        group_by: Some(DamageGroupKey::SourceAndTarget),
+        damage_kind: DamageKindFilter::Any,
+        channel: DamageChannel::Total,
+    })
+    .unwrap();
+    assert!(dbg.contains(&expected), "{dbg}");
+}
+
+/// Control: the recipient must be named; "by a source this turn" alone is not
+/// this grouping.
+#[test]
+fn greatest_damage_by_a_source_needs_a_recipient() {
+    use crate::parser::oracle_nom::quantity::parse_quantity_ref;
+    assert!(
+        parse_quantity_ref("the greatest amount of damage dealt by a source this turn")
+            .map(|(rest, _)| !rest.is_empty())
+            .unwrap_or(true)
+    );
+    let (rest, _) =
+        parse_quantity_ref("the greatest amount of damage dealt by a source to a player this turn")
+            .unwrap();
+    assert!(rest.is_empty());
+}
+
+/// CR 601.2 + CR 602.2 + CR 603.4: Laboratory Drudge — "if you've cast a spell
+/// from a graveyard or activated an ability of a card in a graveyard this turn"
+/// is the `Or` of the cast history and the graveyard activation journal.
+#[test]
+fn laboratory_drudge_reads_cast_or_activated_from_a_graveyard() {
+    use crate::types::ability::{PlayerScope, QuantityRef};
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "At the beginning of each end step, draw a card if you've cast a spell from a graveyard or activated an ability of a card in a graveyard this turn.",
+        "Laboratory Drudge",
+        &[],
+        &["Creature"],
+        &["Zombie"],
+    );
+    let dbg = format!("{:?}", parsed.triggers);
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    let expected = serde_json::to_string(&QuantityRef::AbilitiesActivatedThisTurn {
+        player: PlayerScope::Controller,
+        source_zone: Some(Zone::Graveyard),
+    })
+    .unwrap();
+    assert!(dbg.contains(r#""condition":{"type":"Or""#), "{dbg}");
+    assert!(dbg.contains(&expected), "{dbg}");
+    assert!(dbg.contains(r#""type":"SpellsCast""#), "{dbg}");
+}
+
+/// The lone activation act reads alone; a lone cast act stays with the plain
+/// cast-history reading (no `Or`).
+#[test]
+fn turn_history_act_alone_and_cast_alone() {
+    use crate::parser::oracle_nom::condition::parse_inner_condition;
+    let (rest, alone) =
+        parse_inner_condition("you've activated an ability of a card in a graveyard this turn")
+            .unwrap();
+    assert!(rest.is_empty());
+    assert!(
+        format!("{alone:?}").contains("AbilitiesActivatedThisTurn"),
+        "{alone:?}"
+    );
+    let (_, cast) =
+        parse_inner_condition("you've cast a spell from a graveyard this turn").unwrap();
+    let dbg = format!("{cast:?}");
+    assert!(dbg.contains("SpellsCast") && !dbg.contains("Or {"), "{dbg}");
+}

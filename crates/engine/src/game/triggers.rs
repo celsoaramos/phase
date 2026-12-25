@@ -20806,7 +20806,8 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::CardsDiscardedThisTurn { player }
-        | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player } => {
+        | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. } => {
             player_scope_unbound(player, reader)
         }
         QuantityRef::SacrificedThisTurn { player, filter }

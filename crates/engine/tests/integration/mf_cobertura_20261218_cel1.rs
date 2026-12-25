@@ -22424,3 +22424,111 @@ fn foretell_without_ranar_pays_two() {
         .expect("pré-diz a carta");
     assert_eq!(runner.state().players[0].mana_pool.total(), 0);
 }
+
+const IMPACT_RESONANCE: &str = "Impact Resonance deals X damage divided as you choose among any number of target creatures, where X is the greatest amount of damage dealt by a source to a permanent or player this turn.";
+
+/// A primeira fonte causa 2 a P1, à Muralha e ao Alvo (6 no total, 2 por
+/// receptor); a segunda causa 3 a P1 (P1 recebe 5 no total). Impact Resonance
+/// então mira só o Alvo. Devolve o dano que ela marcou no Alvo.
+fn impact_resonance_damage() -> u32 {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature(P1, "Muralha", 0, 10);
+    let goal = s.add_creature(P1, "Alvo", 0, 10).id();
+    let quake = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Tremor",
+            false,
+            "Tremor deals 2 damage to each creature and each opponent.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let jolt = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Choque",
+            false,
+            "Choque deals 3 damage to target player.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let impact = s
+        .add_spell_to_hand_from_oracle(P0, "Impact Resonance", true, IMPACT_RESONANCE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.cast(quake).resolve();
+    runner.cast(jolt).target_player(P1).resolve();
+    assert_eq!(runner.state().players[1].life, 15, "P1 levou 2 + 3");
+    let before = runner.state().objects[&goal].damage_marked;
+    runner
+        .cast(impact)
+        .target_object(goal)
+        .distribute_among(&[(engine::types::ability::TargetRef::Object(goal), 3)])
+        .resolve();
+    runner.state().objects[&goal].damage_marked - before
+}
+
+/// CR 120.1 + CR 608.2i: X é o maior total de uma fonte a um receptor (3), não
+/// o total por fonte (6), nem por receptor (5), nem a soma (9).
+#[test]
+fn impact_resonance_counts_the_largest_single_source_to_single_recipient() {
+    assert_eq!(impact_resonance_damage(), 3);
+}
+
+const LABORATORY_DRUDGE: &str = "At the beginning of each end step, draw a card if you've cast a spell from a graveyard or activated an ability of a card in a graveyard this turn.";
+
+/// Laboratory Drudge em campo; com `activate`, P0 ativa a habilidade de uma
+/// carta no cemitério cujo custo a exila de lá. Devolve quantas cartas P0
+/// comprou na etapa final.
+fn laboratory_drudge_draws(activate: bool) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.add_creature_from_oracle(P0, "Laboratory Drudge", 1, 3, LABORATORY_DRUDGE);
+    let relic = s
+        .add_creature_to_graveyard(P0, "Relíquia", 1, 1)
+        .from_oracle_text("{0}, Exile this card from your graveyard: You gain 1 life.")
+        .id();
+    let mut runner = s.build();
+    if activate {
+        runner.activate(relic, 0).resolve();
+        assert_eq!(runner.state().objects[&relic].zone, Zone::Exile);
+    }
+    let hand_before = runner.state().players[0].hand.len();
+    runner.advance_to_end_step();
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+            && st.phase == Phase::End
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        if runner.act(action).is_err() {
+            break;
+        }
+    }
+    runner.state().players[0].hand.len() - hand_before
+}
+
+/// CR 602.2 + CR 603.4: a ativação anunciada do cemitério conta, mesmo com o
+/// custo tendo exilado a carta.
+#[test]
+fn laboratory_drudge_draws_after_a_graveyard_activation() {
+    assert_eq!(laboratory_drudge_draws(true), 1);
+}
+
+/// Controle: sem conjurar nem ativar do cemitério, não compra.
+#[test]
+fn laboratory_drudge_draws_nothing_on_a_quiet_turn() {
+    assert_eq!(laboratory_drudge_draws(false), 0);
+}

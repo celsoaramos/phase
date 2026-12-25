@@ -11637,6 +11637,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::DungeonsCompleted
@@ -12546,6 +12547,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::DungeonsCompleted
@@ -15100,6 +15102,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::PlayerActionsThisTurn { player, .. }
@@ -17025,6 +17028,19 @@ pub enum QuantityRef {
     /// `GameState::loyalty_abilities_activated_this_turn` and incremented in
     /// `finalize_loyalty_activation`.
     LoyaltyAbilitiesActivatedThisTurn { player: PlayerScope },
+    /// CR 602.2 + CR 603.4: Number of activated abilities (other than mana
+    /// abilities, which are not journaled) the scoped player has activated this
+    /// turn, optionally only those whose source was in `source_zone` when the
+    /// ability was announced — "activated an ability of a card in a graveyard
+    /// this turn" (Laboratory Drudge). Reads the per-player activation journal
+    /// (`GameState::abilities_activated_this_turn_by_player`), whose records
+    /// carry the announcement zone, so a cost that exiles the card from the
+    /// graveyard still counts as a graveyard activation.
+    AbilitiesActivatedThisTurn {
+        player: PlayerScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_zone: Option<crate::types::zones::Zone>,
+    },
     /// CR 117.1 + CR 601.2: Number of spells cast this game by players in
     /// `scope`, optionally filtered by spell characteristics (mirrors
     /// `SpellsCast`).
@@ -17339,6 +17355,7 @@ impl QuantityRef {
             | QuantityRef::LandsPlayedThisTurn { player, .. }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+            | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
             | QuantityRef::CardsDiscardedThisTurn { player }
             | QuantityRef::TokensCreatedThisTurn { player, .. }
             | QuantityRef::PlayerActionsThisTurn { player, .. } => Some(player),
@@ -17595,6 +17612,7 @@ impl QuantityRef {
             | QuantityRef::DescendedThisTurn
             | QuantityRef::CardsCycled { .. }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+            | QuantityRef::AbilitiesActivatedThisTurn { .. }
             | QuantityRef::CardsDrawnLastTurn { .. }
             | QuantityRef::TurnStartSnapshot { .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
@@ -17644,6 +17662,7 @@ impl QuantityRef {
             | QuantityRef::LandsPlayedThisTurn { player, .. }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+            | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
             | QuantityRef::CardsDiscardedThisTurn { player }
             | QuantityRef::TokensCreatedThisTurn { player, .. }
             | QuantityRef::PlayerActionsThisTurn { player, .. } => Some(player),
@@ -17834,6 +17853,13 @@ pub enum DamageGroupKey {
     /// thresholds, where the axis is exact. A future per-object-incarnation axis
     /// belongs to a separate variant.
     Target,
+    /// CR 120.1 + CR 608.2i: Group records by the (source, recipient) PAIR — "the
+    /// greatest amount of damage dealt by a source to a permanent or player this
+    /// turn" (Impact Resonance). Each partition is everything one source dealt
+    /// to one recipient this turn; `Max` picks the largest such pair, so one
+    /// source's hits on different recipients never add up, and neither do
+    /// different sources' hits on one recipient.
+    SourceAndTarget,
 }
 
 /// A measurable property of a game object for aggregate queries.
@@ -18648,7 +18674,8 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. } | QuantityRef::PlayerChosenNumber { .. }
-        | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
+        | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::TokensCreatedThisTurn { .. } | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. } | QuantityRef::BattlefieldEntriesThisTurn { .. }
         // Populations, filters, journals, and aggregates.
@@ -32903,6 +32930,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::LandsPlayedThisTurn { player, .. }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
         | QuantityRef::TokensCreatedThisTurn { player, .. }
         | QuantityRef::PlayerActionsThisTurn { player, .. }

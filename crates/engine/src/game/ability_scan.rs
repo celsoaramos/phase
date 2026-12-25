@@ -4232,7 +4232,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc
         }
         QuantityRef::DescendedThisTurn => Axes::history_of(HistoryMember::PlayerDescendedThisTurn),
-        QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player } => {
+        QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. } => {
             let mut acc = Axes {
                 event: false,
                 sibling: SiblingReads::None,

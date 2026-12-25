@@ -2763,6 +2763,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::SpellsCastThisGame { .. }
         | QuantityRef::CounterAddedThisTurn { .. }
@@ -3163,6 +3164,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::SpellsCastThisGame { .. }
         | QuantityRef::CounterAddedThisTurn { .. }
@@ -3519,6 +3521,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         // CR 122.1: counter-addition journal.
         | QuantityRef::CounterAddedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
@@ -3835,6 +3838,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::SpellsCastThisGame { .. }
         | QuantityRef::CounterAddedThisTurn { .. }
@@ -8150,6 +8154,24 @@ fn resolve_ref(
                     .unwrap_or(0)
             })
         }
+        // CR 602.2 + CR 603.4: the activator's turn journal, filtered by the
+        // zone each source was announced from (bound before costs moved it).
+        QuantityRef::AbilitiesActivatedThisTurn {
+            player: scope,
+            source_zone,
+        } => resolve_per_player_scalar(state, scope, controller, ctx, targets, ability, |p| {
+            state
+                .abilities_activated_this_turn_by_player
+                .get(&p.id)
+                .map(|records| {
+                    records
+                        .iter()
+                        .filter(|record| source_zone.is_none_or(|zone| record.source_zone == zone))
+                        .count()
+                })
+                .map(usize_to_i32_saturating)
+                .unwrap_or(0)
+        }),
         QuantityRef::CardsCycled {
             scope,
             window,
@@ -9031,6 +9053,14 @@ fn resolve_damage_dealt_this_turn(
         Some(DamageGroupKey::Target) => {
             aggregate_per_group(matching, |record| record.target.clone(), counted, aggregate)
         }
+        // CR 120.1 + CR 608.2i: per-(source, recipient) partitioning — "the
+        // greatest amount of damage dealt by a source to a permanent or player".
+        Some(DamageGroupKey::SourceAndTarget) => aggregate_per_group(
+            matching,
+            |record| (record.source_id, record.target.clone()),
+            counted,
+            aggregate,
+        ),
     }
 }
 
