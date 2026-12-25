@@ -63,10 +63,9 @@
   },
   {
    "carta": "Assimilation Assessor",
-   "estado": "corrigida",
+   "estado": "bloqueada",
    "grupo": 2,
-   "motivo": "Já jogava: teste confirma exílio do cemitério e assimilação ao atacar (marcador +1/+1, criatura artefato Borg).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "reaberta: \"exile target opponent's graveyard\" não pede alvo e, com 3 jogadores, exila o cemitério de todos os oponentes (lacuna ChangeZoneAll:untargeted_opponent_pile_assimilate); o teste atual só usa 2 jogadores"
   },
   {
    "carta": "Akroma, Vision of Ixidor",
@@ -4745,9 +4744,8 @@
   },
   {
    "carta": "Oscorp Industries",
-   "estado": "corrigida",
-   "motivo": "Corrigida na faixa C (mec35): teste de motor joga a carta, com caso de controle.",
-   "branch": "card/mf-cobertura-20261223-mec35",
+   "estado": "bloqueada",
+   "motivo": "reaberta: com os dados reais da carta o Mayhem sem custo não vira palavra-chave (keywords vazio), então ela não pode ser jogada do cemitério; o teste atual passa porque injeta \"Mayhem\" à mão",
    "grupo": 44
   },
   {
@@ -5447,10 +5445,9 @@
   },
   {
    "carta": "Tomik, Distinguished Advokist",
-   "estado": "corrigida",
+   "estado": "bloqueada",
    "grupo": 279,
-   "motivo": "\"your opponents can't play land cards from graveyards\" vira uma proibição de jogar terreno a partir do cemitério, que também barra permissões como a do Crucible of Worlds (teste: com Tomik, o oponente não joga a Floresta do cemitério; sem Tomik, joga).",
-   "branch": "card/mf-cobertura-20261221-cel17"
+   "motivo": "reaberta: \"Lands on the battlefield and land cards in graveyards can't be the targets of spells or abilities your opponents control\" não é lido; o oponente dá alvo no terreno com Stone Rain. A proibição de jogar terreno do cemitério já funciona"
   },
   {
    "carta": "Academy Loremaster",
@@ -6644,10 +6641,9 @@
   },
   {
    "carta": "Volcano Hellion",
-   "estado": "corrigida",
+   "estado": "bloqueada",
    "grupo": 497,
-   "motivo": "",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "reaberta: o Oracle atual diz \"This creature has echo {X}, where X is your life total\" e vira concessão de Echo {X} que nunca cobra na manutenção; o teste atual usa o texto antigo \"Echo {X}, where...\". A parte do dano já funciona"
   },
   {
    "carta": "Septic Rats",
@@ -8368,7 +8364,8 @@
   },
   {
    "carta": "Mimeoplasm, Revered One",
-   "estado": "falso_alarme"
+   "estado": "bloqueada",
+   "motivo": "reaberta (não era alarme falso): \"As ~ enters, exile up to X creature cards from your graveyard. It enters with three +1/+1 counters on it for each\" não é lido; com X=2 não exila nada, entra 0/0 e morre"
   },
   {
    "carta": "Needle Drop",
