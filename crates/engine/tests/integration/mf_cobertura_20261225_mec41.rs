@@ -1505,6 +1505,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Master of the Wild Hunt", &[], &["Creature"], &["Human", "Shaman"], "At the beginning of your upkeep, create a 2/2 green Wolf creature token.\n{T}: Tap all untapped Wolf creatures you control. Each Wolf tapped this way deals damage equal to its power to target creature. That creature deals damage equal to its power divided as its controller chooses among any number of those Wolves."),
         ("Sarkhan the Masterless", &[], &["Legendary", "Planeswalker"], &["Sarkhan"], "Whenever a creature attacks you or a planeswalker you control, each Dragon you control deals 1 damage to that creature.\n+1: Until end of turn, each planeswalker you control becomes a 4/4 red Dragon creature and gains flying.\n−3: Create a 4/4 red Dragon creature token with flying."),
         ("The Bears of Littjara", &[], &["Enchantment"], &["Saga"], "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Create a 2/2 blue Shapeshifter creature token with changeling.\nII — Any number of target Shapeshifter creatures you control have base power and toughness 4/4.\nIII — Choose up to one target creature or planeswalker. Each creature with power 4 or greater you control deals damage equal to its power to that permanent."),
+        ("Tandem Takedown", &[], &["Instant"], &[], TANDEM_TAKEDOWN),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
@@ -1522,4 +1523,98 @@ const AUTUMNS_VEIL: &str = "Spells you control can't be countered by blue or bla
 fn autumns_veil_keeps_an_honest_gap() {
     let gaps = gaps_with_subtypes("Autumn's Veil", &[], &["Instant"], &[], AUTUMNS_VEIL);
     assert!(!gaps.is_empty(), "Autumn's Veil must not read as supported");
+}
+
+const TANDEM_TAKEDOWN: &str = "Up to two target creatures you control each get +1/+0 until end of turn. They each deal damage equal to their power to another target creature, planeswalker, or battle.";
+
+#[test]
+fn tandem_takedown_lets_the_shield_be_split() {
+    assert_shield_split(
+        |sc| {
+            let (ll, pl, wall) = two_sources(sc, 3, 4);
+            SpellTable {
+                spell: spell_card(sc, "Tandem Takedown", true, TANDEM_TAKEDOWN),
+                targets: vec![
+                    TargetRef::Object(ll),
+                    TargetRef::Object(pl),
+                    TargetRef::Object(wall),
+                ],
+                lifelinker: ll,
+                recipient: wall,
+                modes: Vec::new(),
+                attach: None,
+            }
+        },
+        4,
+        5,
+    );
+}
+
+/// A Tandem Takedown table: P0's two creatures (power 3 and 4), the spell, and the
+/// recipient `recipient` builds on P1's side.
+fn tandem_table(
+    recipient: impl FnOnce(&mut GameScenario) -> ObjectId,
+) -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let first = sc.add_creature(P0, "First Striker", 3, 3).id();
+    let second = sc.add_creature(P0, "Second Striker", 4, 4).id();
+    let target = recipient(&mut sc);
+    let spell = spell_card(&mut sc, "Tandem Takedown", true, TANDEM_TAKEDOWN);
+    (sc.build(), spell, first, second, target)
+}
+
+/// CR 601.2c + CR 115.1: one recipient slot after the up-to-two sources ("their power" is
+/// no new instance of "target"); a planeswalker recipient takes 4 + 5 after the +1/+0.
+#[test]
+fn tandem_takedown_damages_a_planeswalker_with_both_pumped_creatures() {
+    let (mut runner, spell, first, second, walker) = tandem_table(|sc| {
+        sc.add_planeswalker_from_oracle(P1, "Distant Walker", "Ajani", 12, "")
+            .id()
+    });
+    let mut prompts = Vec::new();
+    cast_and_drive(
+        &mut runner,
+        spell,
+        vec![
+            TargetRef::Object(first),
+            TargetRef::Object(second),
+            TargetRef::Object(walker),
+        ],
+        &[],
+        Vec::new(),
+        &mut prompts,
+    );
+    assert!(prompts.is_empty());
+    assert_eq!(runner.state().objects[&walker].loyalty, Some(3));
+    assert_eq!(runner.state().objects[&first].power, Some(4));
+    assert_eq!(runner.state().objects[&second].power, Some(5));
+}
+
+/// CR 115.1: "another target creature" can't be one of the up-to-two targets: naming a
+/// pumped creature as the recipient is refused (the control names P1's creature instead).
+#[test]
+fn tandem_takedown_recipient_is_another_creature() {
+    let (mut runner, spell, first, second, _) =
+        tandem_table(|sc| sc.add_creature(P1, "Wall", 0, 20).id());
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the spell is cast");
+    for pick in [first, second] {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(pick)),
+            })
+            .expect("a source is chosen");
+    }
+    let refused = runner.act(GameAction::ChooseTarget {
+        target: Some(TargetRef::Object(first)),
+    });
+    assert!(refused.is_err(), "a source can't be the recipient");
 }
