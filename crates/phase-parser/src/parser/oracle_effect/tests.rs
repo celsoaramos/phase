@@ -79419,6 +79419,51 @@ fn instead_override_owned_by_a_later_handler_keeps_its_branch() {
     );
 }
 
+/// CR 608.2c + CR 701.23a: a search whose own sentence states the delivery ("…,
+/// reveal it, and put it into your hand.") delivers there; a later "put that card
+/// onto the battlefield instead" overrides that DELIVERY of the found card — it
+/// never becomes the default destination and never replaces the search itself.
+#[test]
+fn search_delivery_override_replaces_the_delivery_not_the_search() {
+    let def = parse_effect_chain(
+        "Search your library for a Vehicle card, reveal it, and put it into your hand. If this spell was cast from a graveyard, put that card onto the battlefield instead. Then shuffle.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(&*def.effect, Effect::SearchLibrary { .. }));
+    let delivery = def.sub_ability.as_ref().expect("the search delivers");
+    assert!(
+        matches!(
+            &*delivery.effect,
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                ..
+            }
+        ),
+        "the search sentence's own delivery is the hand, got {:?}",
+        delivery.effect
+    );
+    let instead = delivery
+        .sub_ability
+        .as_ref()
+        .expect("the override hangs off the delivery");
+    assert!(matches!(
+        instead.condition,
+        Some(AbilityCondition::ConditionInstead { .. })
+    ));
+    assert!(
+        matches!(
+            &*instead.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "the override moves the delivery's own found card, got {:?}",
+        instead.effect
+    );
+}
+
 /// CR 309.7 + CR 614.1a: "If you've completed a dungeon, copy that spell twice
 /// instead" (Tomb of Horrors Adventurer) must lower to a real conditional BRANCH
 /// carrying the TYPED dungeon predicate — never to an honest-but-inert

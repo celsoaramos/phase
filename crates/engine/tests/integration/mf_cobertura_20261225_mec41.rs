@@ -2130,3 +2130,61 @@ fn niko_defies_destiny_mana_pays_for_foretell_cards() {
 fn niko_defies_destiny_mana_refuses_other_spells() {
     assert_eq!(niko_chapter_two_pays(false), (2, false, false));
 }
+
+const FROM_FATHER_TO_SON: &str = "Search your library for a Vehicle card, reveal it, and put it into your hand. If this spell was cast from a graveyard, put that card onto the battlefield instead. Then shuffle.\nFlashback {4}{W}{W}{W} (You may cast this card from your graveyard for its flashback cost. Then exile it.)";
+
+/// From Father to Son, cast from P0's hand or (by flashback, with seven Plains) from P0's
+/// graveyard, finding a Vehicle whose enters trigger gains P0 3 life.
+/// Returns (the Vehicle's zone, P0's life gained).
+fn from_father_to_son(from_graveyard: bool) -> (Zone, i32) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = if from_graveyard {
+        for _ in 0..7 {
+            sc.add_basic_land(P0, ManaColor::White);
+        }
+        sc.add_spell_to_graveyard(P0, "From Father to Son", false)
+            .with_mana_cost(ManaCost::generic(1))
+            .from_oracle_text_with_keywords(&["Flashback"], FROM_FATHER_TO_SON)
+            .id()
+    } else {
+        sc.add_spell_to_hand_from_oracle(P0, "From Father to Son", false, FROM_FATHER_TO_SON)
+            .with_mana_cost(ManaCost::generic(0))
+            .id()
+    };
+    let vehicle = sc
+        .add_creature_to_library_top(P0, "Welcome Skiff", 3, 3)
+        .as_artifact()
+        .with_subtypes(vec!["Vehicle"])
+        .from_oracle_text("When this Vehicle enters, you gain 3 life.\nCrew 1")
+        .id();
+    sc.with_library_top(P0, &["Plains", "Plains"]);
+    let mut runner = sc.build();
+    let life = runner.life(P0);
+    let mut cast = runner.cast(spell).search_first_legal();
+    if from_graveyard {
+        cast = cast.casting_variant(engine::types::game_state::CastingVariant::Flashback);
+    }
+    let zone = cast.resolve().zone_of(vehicle);
+    drive(
+        &mut runner,
+        &mut VecDeque::new(),
+        &[],
+        &mut VecDeque::new(),
+        &mut Vec::new(),
+    );
+    (zone, runner.life(P0) - life)
+}
+
+/// CR 608.2c + CR 701.23a: cast from hand, the Vehicle goes straight to hand — it never
+/// enters the battlefield, so its enters trigger never fires.
+#[test]
+fn from_father_to_son_from_hand_never_puts_the_vehicle_onto_the_battlefield() {
+    assert_eq!(from_father_to_son(false), (Zone::Hand, 0));
+}
+
+/// Control: cast from the graveyard, the override puts it onto the battlefield.
+#[test]
+fn from_father_to_son_from_graveyard_puts_the_vehicle_onto_the_battlefield() {
+    assert_eq!(from_father_to_son(true), (Zone::Battlefield, 3));
+}

@@ -2971,6 +2971,33 @@ pub(super) fn parse_search_destination(lower: &str) -> Zone {
     parse_stated_search_destination(lower).unwrap_or(Zone::Hand)
 }
 
+/// CR 701.23a + CR 608.2c: the found card's delivery as the search's own sentence
+/// states it ("…, reveal it, and put it into your hand."), else as a later
+/// sentence of the ability states it ("Search your library for a creature card
+/// …. Put that card onto the battlefield" — Eldritch Evolution). Reading the
+/// search sentence first keeps a later conditional override ("If this spell was
+/// kicked, put those cards onto the battlefield instead" — The Five Doctors; From
+/// Father to Son) from becoming the default delivery.
+pub(super) fn parse_search_delivery_destination(full_lower: &str) -> Option<Zone> {
+    parse_stated_search_destination(search_sentence(full_lower))
+        .or_else(|| parse_stated_search_destination(full_lower))
+}
+
+/// The sentence of `full_lower` that holds its first "search" instruction.
+fn search_sentence(full_lower: &str) -> &str {
+    let Some((offset, _, _)) =
+        nom_primitives::scan_at_word_boundaries_with_offset(full_lower, |i| {
+            tag::<_, _, OracleError<'_>>("search ").parse(i)
+        })
+    else {
+        return full_lower;
+    };
+    let from_search = &full_lower[offset..];
+    take_until::<_, _, OracleError<'_>>(". ")
+        .parse(from_search)
+        .map_or(from_search, |(_, sentence)| sentence)
+}
+
 /// CR 701.23a: Searching finds a card; it never moves it. CR 701.23e + CR 701.20b:
 /// a reveal instruction in the same effect shows the found card without moving it.
 /// A destination exists only when the text states one ("put it into your hand",

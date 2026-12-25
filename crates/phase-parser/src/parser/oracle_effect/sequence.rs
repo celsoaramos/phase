@@ -10230,7 +10230,7 @@ pub(super) fn parse_intrinsic_continuation_ast(
             // battlefield, then shuffle"). Use full_lower so we scan across the
             // whole sentence rather than only the chunk containing "search".
             // CR 701.23a: No stated destination means the found card is not moved.
-            let destination = super::search::parse_stated_search_destination(&full_lower)?;
+            let destination = super::search::parse_search_delivery_destination(&full_lower)?;
             Some(ContinuationAst::SearchDestination {
                 destination,
                 enter_tapped,

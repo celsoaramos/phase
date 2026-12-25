@@ -6698,10 +6698,66 @@ fn rebind_condition_instead_damage_anaphor(
 /// CR 111.1 + CR 608.2c: an override body's "those tokens" / counter-target
 /// anaphors name the instruction it replaces.
 fn bind_instead_body_to_antecedent(body: &mut AbilityDefinition, antecedent: &AbilityDefinition) {
+    rewrite_found_card_delivery_from_antecedent(&mut body.effect, &antecedent.effect);
     rewrite_those_tokens_from_antecedent(&mut body.effect, &antecedent.effect);
     if rewrite_counter_instead_target_from_antecedent(&mut body.effect, &antecedent.effect) {
         body.target_choice_timing = antecedent.target_choice_timing;
     }
+}
+
+/// CR 608.2c + CR 701.23a: a zone move whose object is the anaphor of the
+/// preceding instruction ("put that card / those cards onto the battlefield").
+fn redelivers_found_cards(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::ChangeZone {
+            target: TargetFilter::ParentTarget | TargetFilter::TrackedSet { .. },
+            ..
+        } | Effect::ChangeZoneAll {
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        }
+    )
+}
+
+/// CR 608.2c + CR 701.23a: an override of a search's delivery moves the same
+/// found card(s) from the same zone as the delivery it replaces — only the
+/// destination (and how the card enters) is its own. The found card is the
+/// delivery's own object, so the override names it as `ParentTarget`: the swap
+/// keeps the delivery's resolved object for a context reference.
+fn rewrite_found_card_delivery_from_antecedent(cur: &mut Effect, antecedent: &Effect) {
+    if !redelivers_found_cards(cur) {
+        return;
+    }
+    let Effect::ChangeZone { .. } = antecedent else {
+        return;
+    };
+    let (destination, enter_tapped) = match cur {
+        Effect::ChangeZone {
+            destination,
+            enter_tapped,
+            ..
+        }
+        | Effect::ChangeZoneAll {
+            destination,
+            enter_tapped,
+            ..
+        } => (*destination, *enter_tapped),
+        _ => return,
+    };
+    let mut delivery = antecedent.clone();
+    if let Effect::ChangeZone {
+        destination: delivered_to,
+        enter_tapped: delivered_tapped,
+        target,
+        ..
+    } = &mut delivery
+    {
+        *delivered_to = destination;
+        *delivered_tapped = enter_tapped;
+        *target = TargetFilter::ParentTarget;
+    }
+    *cur = delivery;
 }
 
 /// CR 608.2c: identify the structural "you may pay ... If you do, X" form
@@ -6735,6 +6791,19 @@ fn instead_antecedent_index(
                 OnMiss::Ignore,
             )
             .unwrap_or(0);
+    }
+    // CR 608.2c + CR 701.23a: an override that delivers the found card(s)
+    // elsewhere ("put that card onto the battlefield instead" — From Father to
+    // Son) replaces the search's delivery, never the search itself.
+    if redelivers_found_cards(instead_def.effect.as_ref()) {
+        if let Some(index) = env.resolve(
+            defs,
+            AntecedentSelector::ContinuationProduct(ContinuationRole::SearchDestination),
+            None,
+            OnMiss::Ignore,
+        ) {
+            return index;
+        }
     }
     let restates_damage = matches!(
         instead_def.effect.as_ref(),
