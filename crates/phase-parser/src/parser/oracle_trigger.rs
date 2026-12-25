@@ -14720,16 +14720,26 @@ fn try_extract_symbolic_mana_spent_clause(
 /// CR 106.3 + CR 601.2h: "if {C} was spent to cast it" (Drowner of Truth) — a
 /// run of N `{C}` symbols requires at least N colorless mana among the mana
 /// spent to cast the source. Colorless has no `ManaColorSpent` color, so it is
-/// the quantity comparison over `CastManaSpentMetric::Colorless`.
+/// the quantity comparison over `CastManaSpentMetric::Colorless`. The negated
+/// "if {C} wasn't spent to cast it" (Wumpus Aberration) is fewer than N.
 fn try_extract_colorless_mana_spent_clause(
     text: &str,
 ) -> Option<(String, Option<TriggerCondition>)> {
-    let (before, (symbols, _), tail_rest) = nom_primitives::scan_preceded(text, |i| {
+    let (before, (symbols, comparator), tail_rest) = nom_primitives::scan_preceded(text, |i| {
         preceded(
             tag("if "),
             pair(
                 many1(alt((tag("{C}"), tag("{c}")))),
-                parse_spent_to_cast_tail,
+                alt((
+                    value(Comparator::GE, parse_spent_to_cast_tail),
+                    value(
+                        Comparator::LT,
+                        preceded(
+                            alt((tag(" wasn't"), tag(" wasn\u{2019}t"), tag(" was not"))),
+                            parse_spent_to_cast_object,
+                        ),
+                    ),
+                )),
             ),
         )
         .parse(i)
@@ -14750,7 +14760,7 @@ fn try_extract_colorless_mana_spent_clause(
                     metric: crate::types::ability::CastManaSpentMetric::Colorless,
                 },
             },
-            comparator: Comparator::GE,
+            comparator,
             rhs: QuantityExpr::Fixed {
                 value: symbols.len() as i32,
             },
@@ -14781,10 +14791,15 @@ fn parse_pure_color_symbol_ci(i: &str) -> OracleResult<'_, ManaColor> {
 /// `" was spent to cast "` + one of `this spell` / `it` / `them` / `~`.
 /// Shared by both the word-form (Adamant) and symbol-form extractors.
 fn parse_spent_to_cast_tail(i: &str) -> OracleResult<'_, ()> {
+    preceded(tag(" was"), parse_spent_to_cast_object).parse(i)
+}
+
+/// " spent to cast <the source>" — shared by the affirmative and negated tails.
+fn parse_spent_to_cast_object(i: &str) -> OracleResult<'_, ()> {
     value(
         (),
         preceded(
-            tag(" was spent to cast "),
+            tag(" spent to cast "),
             alt((tag("this spell"), tag("it"), tag("them"), tag("~"))),
         ),
     )
