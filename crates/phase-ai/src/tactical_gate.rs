@@ -111,6 +111,7 @@ mod mf_flags_1224c;
 mod mf_flags_1224d;
 mod mf_flags_1225;
 mod mf_flags_1225b;
+mod mf_flags_1225c;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -654,6 +655,14 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         .or_else(|| mf_flags_1225::assess_haste_grant_for_a_blocker(ctx))
         // Flags fd7e9778, 01ceb3ea: Chaos Warp with only its own permanents to aim at.
         .or_else(|| mf_flags_1225::assess_removal_without_an_opposing_target(ctx))
+    {
+        return decision;
+    }
+
+    // 25/12/2026 (flags d9e2c5a6, 1e9bd33a, e74c7277): Spawning Pit fed for a counter
+    // nothing needed yet, and Mind Stone cast with a four-drop's mana. Both fail open.
+    if let Some(decision) = mf_flags_1225c::assess_sacrifice_for_currency(ctx)
+        .or_else(|| mf_flags_1225c::assess_rock_before_the_big_creature(ctx))
     {
         return decision;
     }
@@ -1754,6 +1763,11 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     // 25/12/2026 (flag fd7e9778): Chaos Warp on the robot's own commander while an
     // opposing permanent was a legal target.
     if mf_flags_1225::reject_own_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 25/12/2026 (flag 7871705e): Lava Dart on a one-mana Elf while Priest of Titania,
+    // making five, was a legal target.
+    if mf_flags_1225c::reject_target(ctx, target) {
         return Some(GateDecision::Reject);
     }
     None
