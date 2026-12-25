@@ -1347,7 +1347,9 @@ fn parse_has_source_other_abilities(input: &str) -> Option<(&str, ContinuousModi
 ///
 /// Subject pronouns accepted: `he`, `she`, `it` (and `they` for plural). All
 /// are treated identically — this clause is a self-reference to the ability
-/// containing it.
+/// containing it. A non-leading body may elide the subject it shares with the
+/// body before it (Mimeoplasm, Revered One: "except it's 0/0 and has this
+/// ability"), so a bare `has this ability` is the same clause.
 fn parse_has_this_ability<'a>(
     input: &'a str,
     ctx: &ParseContext,
@@ -1357,6 +1359,7 @@ fn parse_has_this_ability<'a>(
         tag("she has this ability"),
         tag("it has this ability"),
         tag("they have this ability"),
+        tag("has this ability"),
     ))
     .parse(input)
     .ok()?;

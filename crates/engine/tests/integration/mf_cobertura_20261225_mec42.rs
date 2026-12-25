@@ -56,6 +56,102 @@ fn plus_counters(runner: &GameRunner, id: ObjectId) -> u32 {
         .unwrap_or(0)
 }
 
+// --- Mimeoplasm, Revered One ---------------------------------------------------
+
+const MIMEOPLASM: &str = "As Mimeoplasm enters, exile up to X creature cards from your graveyard. It enters with three +1/+1 counters on it for each creature card exiled this way.\n{2}: Mimeoplasm becomes a copy of target creature card exiled with it, except it's 0/0 and has this ability.";
+
+struct MimeoBoard {
+    runner: GameRunner,
+    mimeoplasm: ObjectId,
+    hydra: ObjectId,
+    bear: ObjectId,
+    rat: ObjectId,
+}
+
+/// Mimeoplasm in hand with {X}{B}{G}{U} payable for X up to 4, and three
+/// creature cards in the graveyard. These tests play its enters replacement;
+/// its "{2}: becomes a copy of target creature card exiled with it" ability is
+/// not covered (the card stays blocked on it).
+fn mimeo_board() -> MimeoBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for color in [
+        ManaColor::Black,
+        ManaColor::Green,
+        ManaColor::Blue,
+        ManaColor::White,
+        ManaColor::White,
+        ManaColor::White,
+        ManaColor::White,
+    ] {
+        sc.add_basic_land(P0, color);
+    }
+    let mimeoplasm = sc
+        .add_creature_to_hand_from_oracle(P0, "Mimeoplasm, Revered One", 0, 0, MIMEOPLASM)
+        .with_subtypes(vec!["Ooze"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![
+                ManaCostShard::X,
+                ManaCostShard::Black,
+                ManaCostShard::Green,
+                ManaCostShard::Blue,
+            ],
+            generic: 0,
+        })
+        .id();
+    let hydra = sc
+        .add_creature_to_graveyard(P0, "Old Hydra", 4, 4)
+        .from_oracle_text("Trample")
+        .id();
+    let bear = sc.add_creature_to_graveyard(P0, "Grave Bear", 2, 2).id();
+    let rat = sc.add_creature_to_graveyard(P0, "Grave Rat", 1, 1).id();
+    MimeoBoard {
+        runner: sc.build(),
+        mimeoplasm,
+        hydra,
+        bear,
+        rat,
+    }
+}
+
+/// CR 614.1c + CR 107.3m: cast for X = 2, Mimeoplasm exiles two of the three
+/// creature cards as it enters and enters with three +1/+1 counters for each.
+#[test]
+fn mimeoplasm_exiles_up_to_x_and_enters_with_three_counters_each() {
+    let MimeoBoard {
+        mut runner,
+        mimeoplasm,
+        hydra,
+        bear,
+        rat,
+    } = mimeo_board();
+    let outcome = runner
+        .cast(mimeoplasm)
+        .x(2)
+        .effect_zone(&[hydra, bear])
+        .resolve();
+    assert_eq!(outcome.zone_of(mimeoplasm), Zone::Battlefield);
+    assert_eq!(outcome.zone_of(hydra), Zone::Exile);
+    assert_eq!(outcome.zone_of(bear), Zone::Exile);
+    assert_eq!(outcome.zone_of(rat), Zone::Graveyard);
+    assert_eq!(plus_counters(&runner, mimeoplasm), 6);
+}
+
+/// Control: cast for X = 0 nothing is exiled, it enters with no counters, and
+/// the 0/0 dies (CR 704.5f).
+#[test]
+fn mimeoplasm_for_x_zero_exiles_nothing_and_dies() {
+    let MimeoBoard {
+        mut runner,
+        mimeoplasm,
+        hydra,
+        ..
+    } = mimeo_board();
+    let outcome = runner.cast(mimeoplasm).x(0).resolve();
+    assert_eq!(outcome.zone_of(hydra), Zone::Graveyard);
+    assert_eq!(outcome.zone_of(mimeoplasm), Zone::Graveyard);
+}
+
 // --- Thief of Blood ------------------------------------------------------------
 
 const THIEF_OF_BLOOD: &str = "Flying\nAs this creature enters, remove all counters from all permanents. This creature enters with a +1/+1 counter on it for each counter removed this way.";

@@ -8506,6 +8506,21 @@ pub(super) fn apply_post_replacement_effect(
             }
         }
     }
+    // CR 107.3m: an enters replacement printed on the entering permanent that
+    // refers to X uses the X chosen for the spell that became it ("As ~ enters,
+    // exile up to X creature cards from your graveyard", Mimeoplasm, Revered
+    // One). The spell's X rides on the permanent as `cost_x_paid`; stamp it
+    // across this continuation for a battlefield-entry `Moved` event, never over
+    // an X the chain already carries.
+    if matches!(event, Some(ReplacementEvent::Moved)) && resolved.chosen_x.is_none() {
+        let spell_x = object_id
+            .and_then(|id| state.entering_or_live_object(id))
+            .filter(|obj| obj.zone == Zone::Battlefield)
+            .and_then(|obj| obj.cost_x_paid);
+        if let Some(x) = spell_x {
+            resolved.set_chosen_x_recursive(x);
+        }
+    }
     // CR 121.6b + CR 616.1g: a nested replacement may temporarily become the
     // resident drain while this chain is suspended on its child draw. Capture
     // this continuation's own event target on the chain now so a later sibling

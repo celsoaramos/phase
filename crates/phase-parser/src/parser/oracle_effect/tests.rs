@@ -17021,6 +17021,38 @@ fn effect_for_each_copy_token_preserves_contextual_this_ability_except_clause() 
     )));
 }
 
+/// CR 707.9a + CR 707.9b: an except body after "and" may elide the subject it
+/// shares with the body before it ("except it's 0/0 and has this ability",
+/// Mimeoplasm, Revered One); the elided "has this ability" still retains the
+/// printed ability.
+#[test]
+fn become_copy_except_elided_subject_still_has_this_ability() {
+    let mut ctx = ParseContext {
+        current_ability_index: Some(0),
+        ..Default::default()
+    };
+    let clause = parse_effect_clause(
+        "~ becomes a copy of target creature card, except it's 0/0 and has this ability.",
+        &mut ctx,
+    );
+    let Effect::BecomeCopy {
+        additional_modifications,
+        ..
+    } = clause.effect
+    else {
+        panic!("expected BecomeCopy, got {:?}", clause.effect);
+    };
+    assert!(additional_modifications.iter().any(|modification| matches!(
+        modification,
+        ContinuousModification::RetainPrintedAbilityFromSource {
+            source_ability_index: 0
+        }
+    )));
+    assert!(additional_modifications
+        .iter()
+        .any(|modification| matches!(modification, ContinuousModification::SetPower { .. })));
+}
+
 #[test]
 fn effect_for_each_comma_or_filter_copy_token_uses_later_structural_comma() {
     let def = parse_effect_chain(
