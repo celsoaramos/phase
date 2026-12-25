@@ -1609,6 +1609,41 @@ fn nearer_token_blocks_bare_cards_rebind_from_older_mill() {
     ));
 }
 
+/// CR 603.2c + CR 111.1: in a batched card-move trigger, "those cards" after a
+/// token creation still names the triggering batch (a token is not a card), in
+/// the counter count as in the life count (Amzu, Swarm's Hunger).
+#[test]
+fn bare_cards_past_a_created_token_name_the_trigger_batch_in_a_counter_count() {
+    let triggers = crate::parser::oracle_trigger::parse_trigger_lines(
+        "Whenever one or more cards leave your graveyard, create a 1/1 black and green \
+         Insect creature token, then put a number of +1/+1 counters on it equal to the \
+         greatest mana value among those cards.",
+        "Gadget",
+    );
+    let [def] = triggers.as_slice() else {
+        panic!("expected one trigger, got {triggers:#?}");
+    };
+    let execute = def.execute.as_deref().expect("trigger body");
+    let put = execute
+        .sub_ability
+        .as_deref()
+        .expect("counter continuation");
+    let Effect::PutCounter {
+        count:
+            QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(aggregate),
+            },
+        ..
+    } = put.effect.as_ref()
+    else {
+        panic!("expected a counted PutCounter, got {put:#?}");
+    };
+    assert!(
+        format!("{aggregate:?}").contains("TriggeringBatch"),
+        "{aggregate:?}"
+    );
+}
+
 #[test]
 fn nontrigger_bare_cards_without_publisher_stays_honest_gap() {
     let def = parse_effect_chain(

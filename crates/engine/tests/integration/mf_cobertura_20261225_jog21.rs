@@ -1743,3 +1743,87 @@ fn psychic_transfer_does_nothing_when_the_difference_is_larger() {
     // Control: |20 - 14| = 6, so nothing happens.
     assert_eq!(psychic_transfer_lives(14), (20, 14));
 }
+
+// ---------------------------------------------------------------------------
+// Amzu, Swarm's Hunger, Legendary Creature — Insect 3/3, verbatim Scryfall
+// Oracle text (its flying/menace keyword line is supplied by the card data).
+// ---------------------------------------------------------------------------
+
+const AMZU: &str = "Other Insects you control have menace.\nWhenever one or more cards leave \
+your graveyard, you may create a 1/1 black and green Insect creature token, then put a number \
+of +1/+1 counters on it equal to the greatest mana value among those cards. Do this only once \
+each turn.";
+
+/// P0 controls Amzu with a mana value 3 and a mana value 5 card in the
+/// graveyard, then casts `exiler`. Returns the +1/+1 counters on each Insect
+/// token P0 controls afterwards.
+fn amzu_insect_counters(exiler: &str) -> Vec<u32> {
+    use engine::types::counter::CounterType;
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Amzu, Swarm's Hunger", 3, 3, AMZU)
+        .with_subtypes(vec!["Insect"]);
+    sc.add_creature_to_graveyard(P0, "Three Drop", 2, 2)
+        .with_mana_cost(ManaCost::generic(3));
+    sc.add_creature_to_graveyard(P0, "Five Drop", 4, 4)
+        .with_mana_cost(ManaCost::generic(5));
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Grave Sweep", false, exiler)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::DecideOptionalEffect { accept: true },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|obj| obj.is_token && obj.controller == P0)
+        .map(|obj| {
+            obj.counters
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0)
+        })
+        .collect()
+}
+
+#[test]
+fn amzu_insect_gets_counters_equal_to_the_greatest_mana_value_that_left() {
+    // CR 603.2c + CR 608.2c: both cards leave together; the greatest mana
+    // value among them (5) is the number of counters on the new Insect.
+    assert_eq!(
+        amzu_insect_counters("Exile all cards from your graveyard."),
+        vec![5]
+    );
+}
+
+#[test]
+fn amzu_does_nothing_when_no_card_leaves_the_graveyard() {
+    // Control: no card leaves the graveyard, so no Insect is created.
+    assert_eq!(amzu_insect_counters("You gain 1 life."), Vec::<u32>::new());
+}

@@ -66603,8 +66603,22 @@ fn parse_effect_chain_ir_body(
             Some(BareCardAggregatePublisher::TargetSetCompatible) => {
                 Some(BareCardAggregateBinding::AbilityTargets)
             }
-            Some(BareCardAggregatePublisher::EventFallbackBarrier)
-            | Some(BareCardAggregatePublisher::TerminalUnsupported) => None,
+            // Fork (MagicFinder) — CR 603.2c + CR 608.2c + CR 111.1: a created
+            // token is not one of "those cards", so when every earlier
+            // publisher in the chain is a token creator, a batched card-move
+            // trigger's "those cards" still names its triggering batch (Amzu,
+            // Swarm's Hunger: "create a 1/1 … Insect creature token, then put a
+            // number of +1/+1 counters on it equal to the greatest mana value
+            // among those cards"). An older mill/discard behind the token keeps
+            // the honest gap.
+            Some(BareCardAggregatePublisher::EventFallbackBarrier) => builder
+                .clauses()
+                .iter()
+                .filter_map(|clause| classify_latest_bare_card_publisher_in_clause(&clause.parsed))
+                .all(|publisher| publisher == BareCardAggregatePublisher::EventFallbackBarrier)
+                .then_some(ctx.trigger_batch_card_aggregate)
+                .flatten(),
+            Some(BareCardAggregatePublisher::TerminalUnsupported) => None,
             // Fork (MagicFinder) — CR 603.2c + CR 608.2c: with no earlier
             // publisher in the chain, a batched card-move trigger's "those
             // cards" names its triggering batch.
