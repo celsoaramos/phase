@@ -10,12 +10,13 @@
   "Não mexer neste arquivo, a não ser para corrigir a própria faixa (ex.: carta que caiu na faixa errada vai para a certa num PR à parte).",
   "Ordem de trabalho (25/12): cada faixa segue o campo 'ordem' — fase1 inteira (Commander), depois fase2 (outros formatos), depois fase3 (cartas em geral). Dentro da fase, de cima para baixo.",
   "Ao abrir uma peça, levar junto as outras cartas da própria faixa que dependem dela, mesmo de fase posterior. O bloco já começado termina antes da troca.",
-  "Cartas 'medição 25/12' ainda não foram triadas: se a carta já joga certo, marcar falso_alarme com teste; se precisar da área de outra faixa, passar para ela num PR à parte."
+  "Cartas 'medição 25/12' ainda não foram triadas: se a carta já joga certo, marcar falso_alarme com teste; se precisar da área de outra faixa, passar para ela num PR à parte.",
+  "Teste de carta (25/12): usar o texto Oracle e os dados reais do card-data (palavras-chave incluídas), sem injetar palavra-chave nem reescrever o texto; conferir que a carta sai limpa da medição ou explicar no motivo por que o aviso é falso. Se o texto fala em 'target opponent', 'target player', 'each opponent' ou 'each player', o teste tem ao menos 3 jogadores."
  ],
  "totais": {
-  "A": 447,
+  "A": 448,
   "B": 511,
-  "C": 537
+  "C": 539
  },
  "faixas": [
   {
@@ -47,7 +48,6 @@
       "Razorfield Ripper",
       "Jace, Architect of Thought",
       "Tempt with Mayhem",
-      "Volcano Hellion",
       "Equipoise",
       "Happily Ever After"
      ]
@@ -687,6 +687,15 @@
       "Autumn Willow",
       "Liquid Fire"
      ]
+    },
+    {
+     "peca": "reabertas 25/12 — conferência do medidor",
+     "esforco": "?",
+     "descricao": "Marcadas como resolvidas, mas falham na mesa com a carta real; ver o motivo na fila.json.",
+     "cartas": [
+      "Assimilation Assessor",
+      "Volcano Hellion"
+     ]
     }
    ],
    "ordem": {
@@ -704,6 +713,7 @@
      "Breeches, Brazen Plunderer",
      "Augusta, Order Returned",
      "Leonin Arbiter",
+     "Assimilation Assessor",
      "Lluwen, Imperfect Naturalist",
      "Sigarda's Splendor",
      "Furygale Flocking",
@@ -800,6 +810,7 @@
      "Undercellar Sweep",
      "Wheel of Potential",
      "Whims of the Fates",
+     "Volcano Hellion",
      "Tyrant's Choice",
      "Advice from the Fae",
      "Assemble the Team",
@@ -2302,7 +2313,6 @@
       "Eye of Duskmantle",
       "Serra Paragon",
       "Ninja Teen",
-      "Oscorp Industries",
       "Glimpse the Cosmos",
       "Ian Malcolm, Chaotician",
       "Share the Spoils",
@@ -3161,6 +3171,16 @@
       "North Star",
       "Worldknit"
      ]
+    },
+    {
+     "peca": "reabertas 25/12 — conferência do medidor",
+     "esforco": "?",
+     "descricao": "Marcadas como resolvidas, mas falham na mesa com a carta real; ver o motivo na fila.json.",
+     "cartas": [
+      "Oscorp Industries",
+      "Tomik, Distinguished Advokist",
+      "Mimeoplasm, Revered One"
+     ]
     }
    ],
    "ordem": {
@@ -3181,6 +3201,7 @@
      "Aminatou's Augury",
      "Phyrexian Vindicator",
      "Illusionist's Gambit",
+     "Oscorp Industries",
      "Channel",
      "Old Fat Spider Can't See Me",
      "Toralf's Hammer",
@@ -3225,6 +3246,8 @@
      "Share the Spoils",
      "Sivitri, Dragon Master",
      "Valiant Changeling",
+     "Tomik, Distinguished Advokist",
+     "Mimeoplasm, Revered One",
      "Fiendslayer Paladin",
      "Hama, the Bloodbender",
      "Ballista Wielder",
