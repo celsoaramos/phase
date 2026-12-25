@@ -95,7 +95,19 @@ pub(super) fn parse_search_library_details(
         let filter_text = &tail[..idx];
         let qty_tail = &tail[idx + " equal to ".len()..];
         let qty_end = qty_tail.find([',', '.']).unwrap_or(qty_tail.len());
-        let qty = oracle_quantity::parse_cda_quantity(qty_tail[..qty_end].trim())?;
+        let qty_text = qty_tail[..qty_end].trim();
+        // CR 608.2c: a bare "the difference" back-references the two operands an
+        // earlier comparison of the same chain established (Boreas Charger's
+        // "choose an opponent who controls more lands than you"); emit the
+        // deferred placeholder the chunk loop binds.
+        let qty = if all_consuming(tag::<_, _, OracleError<'_>>("the difference"))
+            .parse(qty_text)
+            .is_ok()
+        {
+            super::difference_anaphor_placeholder()
+        } else {
+            oracle_quantity::parse_cda_quantity(qty_text)?
+        };
         Some((filter_text, qty))
     });
 

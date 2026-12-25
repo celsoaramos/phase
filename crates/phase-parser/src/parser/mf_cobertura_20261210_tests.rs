@@ -1506,3 +1506,57 @@ fn source_owner_shuffle_is_not_a_player_scope() {
     assert!(!dbg.contains("Unimplemented"), "{dbg}");
     assert!(!dbg.contains("SourceOwner"), "{dbg}");
 }
+
+/// Boreas Charger: "choose an opponent who controls more lands than you"
+/// restricts the choice, and the search's "equal to the difference" reads the
+/// chosen player's lands against the controller's, gated on that comparison.
+#[test]
+fn boreas_charger_difference_reads_the_chosen_opponent_comparison() {
+    let parsed = parse(
+        "Flying\nWhen this creature leaves the battlefield, choose an opponent who controls more lands than you. Search your library for a number of Plains cards equal to the difference, reveal those cards, put one of them onto the battlefield tapped and the rest into your hand, then shuffle.",
+        "Boreas Charger",
+        &[],
+        &["Creature"],
+        &["Pegasus"],
+    );
+    let dbg = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    assert!(!dbg.contains(r#""name":"difference""#), "{dbg}");
+    let chosen_lands = r#"{"type":"Ref","qty":{"type":"ObjectCount","filter":{"type":"Typed","type_filters":["Land"],"controller":{"ChosenPlayer":{"index":0}},"properties":[]}}}"#;
+    let your_lands = r#"{"type":"Ref","qty":{"type":"ObjectCount","filter":{"type":"Typed","type_filters":["Land"],"controller":"You","properties":[]}}}"#;
+    assert!(
+        dbg.contains(r#""restriction":{"type":"ControlsCount","relation":{"type":"All"},"filter":{"type":"Typed","type_filters":["Land"],"controller":null,"properties":[]},"comparator":"GT""#),
+        "{dbg}"
+    );
+    assert!(
+        dbg.contains(&format!(
+            r#""count":{{"type":"Difference","left":{chosen_lands},"right":{your_lands}}}"#
+        )),
+        "{dbg}"
+    );
+    assert!(
+        dbg.contains(&format!(
+            r#""condition":{{"type":"QuantityCheck","lhs":{chosen_lands},"comparator":"GT","rhs":{your_lands}}}"#
+        )),
+        "{dbg}"
+    );
+}
+
+/// Control: a search for "a number of … equal to the difference" with no
+/// comparison anywhere to read is an honest gap, not a one-card search.
+#[test]
+fn unbound_difference_search_is_unimplemented() {
+    let parsed = parse(
+        "When this creature enters, search your library for a number of Plains cards equal to the difference, reveal those cards, put them into your hand, then shuffle.",
+        "Test Pegasus",
+        &[],
+        &["Creature"],
+        &["Pegasus"],
+    );
+    let dbg = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        dbg.contains(r#""name":"search","description":"cards equal to the difference""#),
+        "{dbg}"
+    );
+    assert!(!dbg.contains(r#""type":"SearchLibrary""#), "{dbg}");
+}

@@ -22621,3 +22621,103 @@ fn pendant_of_prosperity_owner_draws_and_puts_their_land() {
 fn pendant_of_prosperity_declined_puts_only_draw() {
     assert_eq!(pendant_of_prosperity(false), [(1, 0), (1, 0)]);
 }
+
+// ---------------------------------------------------------------------------
+// Boreas Charger — "When this creature leaves the battlefield, choose an
+// opponent who controls more lands than you. Search your library for a number
+// of Plains cards equal to the difference, reveal those cards, put one of them
+// onto the battlefield tapped and the rest into your hand, then shuffle."
+// ---------------------------------------------------------------------------
+
+const BOREAS_CHARGER: &str = "Flying\nWhen this creature leaves the battlefield, choose an opponent who controls more lands than you. Search your library for a number of Plains cards equal to the difference, reveal those cards, put one of them onto the battlefield tapped and the rest into your hand, then shuffle.";
+
+/// P0 controls two lands and P1 controls `opponent_lands`; the Charger is
+/// destroyed. Returns how many of the five Plains in P0's library end on the
+/// battlefield tapped and in P0's hand.
+fn boreas_charger(opponent_lands: usize) -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let charger = s
+        .add_creature_from_oracle(P0, "Boreas Charger", 2, 1, BOREAS_CHARGER)
+        .id();
+    for i in 0..2 {
+        s.add_land(P0, &format!("Terreno {i}"));
+    }
+    for i in 0..opponent_lands {
+        s.add_land(P1, &format!("Terreno do oponente {i}"));
+    }
+    let kill = s
+        .add_spell_to_hand(P0, "Destruir", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    s.add_card_to_library_top(P0, "Fundo");
+    let plains: Vec<ObjectId> = (0..5)
+        .map(|i| {
+            s.add_land_to_library_top(P0, &format!("Planície {i}"))
+                .with_subtypes(vec!["Plains"])
+                .id()
+        })
+        .collect();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, kill), "conjura o Destruir");
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::NamedChoice { options, .. } => {
+                runner
+                    .act(GameAction::ChooseOption {
+                        choice: options.first().cloned().expect("há um oponente"),
+                    })
+                    .expect("escolhe o oponente");
+            }
+            WaitingFor::SearchChoice { cards, count, .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: cards.into_iter().take(count).collect(),
+                    })
+                    .expect("acha as Planícies");
+            }
+            WaitingFor::SearchPartitionChoice {
+                cards,
+                primary_count,
+                ..
+            } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: cards.into_iter().take(primary_count as usize).collect(),
+                    })
+                    .expect("escolhe a do campo");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    assert_eq!(runner.state().objects[&charger].zone, Zone::Graveyard);
+    let state = runner.state();
+    let on_battlefield = plains
+        .iter()
+        .filter(|id| state.objects[id].zone == Zone::Battlefield && state.objects[id].tapped)
+        .count();
+    let in_hand = plains
+        .iter()
+        .filter(|id| state.objects[id].zone == Zone::Hand)
+        .count();
+    (on_battlefield, in_hand)
+}
+
+/// CR 608.2c + CR 701.23a: with five lands against P0's two, the difference is
+/// three — one Plains enters tapped and two go to hand.
+#[test]
+fn boreas_charger_searches_for_the_land_difference() {
+    assert_eq!(boreas_charger(5), (1, 2));
+}
+
+/// CR 608.2d: with no opponent controlling more lands, no opponent can be
+/// chosen and nothing is searched for.
+#[test]
+fn boreas_charger_without_a_land_rich_opponent_searches_nothing() {
+    assert_eq!(boreas_charger(1), (0, 0));
+}

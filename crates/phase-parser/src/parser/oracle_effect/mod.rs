@@ -15778,9 +15778,14 @@ fn try_parse_choose_player_to_verb(
         Some(ChoiceType::NumberRange { .. })
     );
     let after_player = if let ChoiceType::Opponent { restriction, .. } = &mut choice_type {
+        // CR 109.4 + CR 109.5 + CR 608.2d: "choose an opponent who controls
+        // more lands than you" (Boreas Charger) narrows the pick to opponents
+        // the shared comparative control predicate admits.
         match parse_opponent_most_life_restriction(after_player)
             .or_else(|_| parse_opponent_not_attacked_by_source_last_combat(after_player))
-        {
+            .or_else(|_| {
+                preceded(tag(" "), |i| parse_controls_more_than_anchor(i, ctx)).parse(after_player)
+            }) {
             Ok((rest, filter)) => {
                 *restriction = Some(Box::new(filter));
                 // "at random" precedes the Hellkite's relative clause and was
@@ -55189,6 +55194,59 @@ fn rebind_gendered_source_pronoun(condition: Option<&AbilityCondition>, text: St
     out
 }
 
+/// CR 608.2c + CR 109.4: the comparison "choose an opponent who controls more
+/// ⟨type⟩ than you" (Boreas Charger) establishes, read against the chosen
+/// player: their count of that type versus the restriction's own threshold.
+/// A later "the difference" takes these two operands.
+/// `chosen` is the chain's chosen-player scope the choice bound; the last
+/// player choice in the chain must carry a greater-than control restriction.
+fn chosen_player_comparison(
+    clauses: &[ClauseIr],
+    chosen: Option<&ControllerRef>,
+) -> Option<AbilityCondition> {
+    let chosen @ ControllerRef::ChosenPlayer { .. } = chosen? else {
+        return None;
+    };
+    let restriction =
+        clauses
+            .iter()
+            .rev()
+            .find_map(|clause| match &clause.parsed.effect {
+                Effect::Choose {
+                    choice_type:
+                        ChoiceType::Opponent { restriction, .. }
+                        | ChoiceType::Player { restriction, .. },
+                    ..
+                } => Some(restriction.as_deref()),
+                _ => None,
+            })??;
+    let PlayerFilter::ControlsCount {
+        filter: TargetFilter::Typed(typed),
+        comparator: Comparator::GT,
+        count,
+        ..
+    } = restriction
+    else {
+        return None;
+    };
+    Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(typed.clone().controller(chosen.clone())),
+            },
+        },
+        comparator: Comparator::GT,
+        rhs: (**count).clone(),
+    })
+}
+
+/// Whether `effect`'s own count slot is the deferred "the difference" placeholder.
+fn effect_holds_difference_anaphor(effect: &Effect) -> bool {
+    effect
+        .count_expr()
+        .is_some_and(is_difference_anaphor_placeholder)
+}
+
 /// Construct the deferred "the difference" count placeholder (see
 /// [`DIFFERENCE_ANAPHOR_VARIABLE`]).
 pub(crate) fn difference_anaphor_placeholder() -> QuantityExpr {
@@ -55328,6 +55386,7 @@ fn resolve_difference_anaphor_in_effect(effect: &mut Effect, bound: Option<&Quan
         }
         Effect::Token { .. } => ("create", "tokens equal to the difference"),
         Effect::LoseLife { .. } if bound.is_some() => ("lose", "life equal to the difference"),
+        Effect::SearchLibrary { .. } => ("search", "cards equal to the difference"),
         _ => return,
     };
     let is_placeholder = effect
@@ -66583,6 +66642,7 @@ fn parse_effect_chain_ir_body(
         // is downgraded to an honest `Unimplemented` rather than a silently-zero
         // effect. The condition may live on the chunk (`condition`) or on the
         // clause itself (`clause.condition`) — read whichever is set.
+        let mut chosen_comparison_gate = None;
         {
             let effective_condition = condition.as_ref().or(clause.condition.as_ref());
             // ONLY bind here (never downgrade). A bare "the difference" whose
@@ -66593,10 +66653,30 @@ fn parse_effect_chain_ir_body(
             // before the trigger seam runs, breaking every difference-counter
             // trigger. A spell's difference operands always ride the same clause
             // (Hit the Mother Lode), so `Some(bound)` is the only case to handle.
+            // CR 608.2c + CR 109.4: with no comparison on this clause, "the
+            // difference" may read the restriction of the chain's player choice
+            // ("choose an opponent who controls more lands than you" — Boreas
+            // Charger). That comparison also gates the clause: with no eligible
+            // opponent nobody is chosen, so there is no difference to act on.
+            let mut chosen_comparison = None;
             if let Some(bound) = effective_condition
                 .and_then(conditions::difference_expr)
                 .or(repeat_for_difference)
+                .or_else(|| {
+                    let comparison = chosen_player_comparison(
+                        builder.clauses(),
+                        chain_chosen_player_scope.as_ref(),
+                    )?;
+                    let bound = conditions::difference_expr(&comparison);
+                    chosen_comparison = Some(comparison);
+                    bound
+                })
             {
+                if let Some(comparison) = chosen_comparison.take() {
+                    if effect_holds_difference_anaphor(&clause.effect) {
+                        chosen_comparison_gate = Some(comparison);
+                    }
+                }
                 resolve_difference_anaphor_in_effect(&mut clause.effect, Some(&bound));
                 if let Some(spec) = clause.multi_target.as_mut() {
                     bind_difference_anaphor_in_multi_target(spec, &bound);
@@ -66622,6 +66702,9 @@ fn parse_effect_chain_ir_body(
                     rebind_event_context_amount_counts_in_ability(sub, gate_qty);
                 }
             }
+        }
+        if let Some(comparison) = chosen_comparison_gate {
+            clause.condition.get_or_insert(comparison);
         }
         // CR 508.4 + CR 701.42: the shared leading-condition pass owns the live
         // attacking/ownership predicates, while the bare Meld body parser owns
