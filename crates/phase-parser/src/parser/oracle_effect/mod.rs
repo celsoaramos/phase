@@ -34042,8 +34042,11 @@ pub(super) fn parse_possessive_actor_each_second_subject(
 }
 
 /// CR 109.5: First-subject axis shared by every compound-subject prefix form —
-/// "you" (the printed ability controller, CR 109.5) or "~" (the ability source
-/// itself, the object axis).
+/// "you" (the printed ability controller, CR 109.5), "~" (the ability source
+/// itself, the object axis) or "~'s controller" (CR 110.2: the controller of
+/// the ability's source object — the same `SourceController` the single
+/// "~'s controller <verb>" subject lowers to; distinct from "you" when the
+/// ability was granted to, or hosted by, an object another player controls).
 fn parse_compound_first_subject(lower: &str) -> OracleResult<'_, TargetFilter> {
     alt((
         value(
@@ -34051,6 +34054,7 @@ fn parse_compound_first_subject(lower: &str) -> OracleResult<'_, TargetFilter> {
             tag::<_, _, OracleError<'_>>("you and "),
         ),
         value(TargetFilter::SelfRef, tag("~ and ")),
+        value(TargetFilter::SourceController, tag("~'s controller and ")),
     ))
     .parse(lower)
 }

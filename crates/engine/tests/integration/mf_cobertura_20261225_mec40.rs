@@ -601,3 +601,108 @@ fn old_fat_spider_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------- Sokrates, Athenian Teacher
+
+const SOKRATES: &str = "Defender\nSokrates has hexproof as long as it's untapped.\nSokratic Dialogue \u{2014} {T}: Until end of turn, target creature gains \"If this creature would deal combat damage to a player, prevent that damage. This creature's controller and that player each draw half that many cards, rounded down.\"";
+
+const LIBRARY: [&str; 6] = ["Card A", "Card B", "Card C", "Card D", "Card E", "Card F"];
+
+/// What a 5-power attacker's combat damage did to its defending player.
+#[derive(Debug, PartialEq, Eq)]
+struct DialogueOutcome {
+    defender_life: i32,
+    attacker_controller_drew: usize,
+    defender_drew: usize,
+}
+
+/// P0's 5/5 attacks P1, optionally after Sokrates' dialogue made it gain the
+/// shield. Both players have libraries to draw from.
+fn sokratic_attack(dialogue: bool) -> DialogueOutcome {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let sokrates = sc
+        .add_creature_from_oracle(P0, "Sokrates, Athenian Teacher", 0, 4, SOKRATES)
+        .id();
+    let attacker = sc.add_creature(P0, "Craw Beast", 5, 5).id();
+    sc.with_library_top(P0, &LIBRARY);
+    sc.with_library_top(P1, &LIBRARY);
+    let mut runner = sc.build();
+    let hand = |runner: &GameRunner, player: usize| runner.state().players[player].hand.len();
+    let hands_before = (hand(&runner, 0), hand(&runner, 1));
+
+    if dialogue {
+        runner
+            .activate(sokrates, 0)
+            .target_object(attacker)
+            .resolve();
+        assert!(runner.state().objects[&sokrates].tapped);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("the 5/5 attacks");
+    for _ in 0..40 {
+        if runner.state().phase == Phase::EndCombat || runner.state().phase == Phase::PostCombatMain
+        {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(GameAction::DeclareBlockers {
+                        assignments: vec![],
+                    })
+                    .expect("no blocks");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    DialogueOutcome {
+        defender_life: runner.life(P1),
+        attacker_controller_drew: hand(&runner, 0) - hands_before.0,
+        defender_drew: hand(&runner, 1) - hands_before.1,
+    }
+}
+
+/// CR 615.1a + CR 615.5: the granted shield prevents the 5 combat damage, and
+/// the creature's controller and the player it would have been dealt to each
+/// draw half of it, rounded down (2).
+#[test]
+fn sokrates_dialogue_turns_combat_damage_into_cards_for_both_players() {
+    assert_eq!(
+        sokratic_attack(true),
+        DialogueOutcome {
+            defender_life: 20,
+            attacker_controller_drew: 2,
+            defender_drew: 2,
+        }
+    );
+}
+
+#[test]
+fn creature_without_the_dialogue_deals_its_combat_damage() {
+    assert_eq!(
+        sokratic_attack(false),
+        DialogueOutcome {
+            defender_life: 15,
+            attacker_controller_drew: 0,
+            defender_drew: 0,
+        }
+    );
+}
+
+#[test]
+fn sokrates_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Sokrates, Athenian Teacher",
+        &["Defender"],
+        &["Legendary", "Creature"],
+        &["Human", "Advisor"],
+        SOKRATES,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}

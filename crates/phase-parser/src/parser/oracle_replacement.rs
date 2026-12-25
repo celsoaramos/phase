@@ -18697,6 +18697,14 @@ fn parse_damage_prevention_replacement_with_provenance(
         }
     };
 
+    // CR 615.5 + CR 614.6: a player-recipient shield ("would deal combat damage
+    // to a player, prevent that damage") makes a rider's "that player" the
+    // prevented event's player — read before `damage_target_filter` moves below.
+    let recipient_is_player = matches!(
+        &damage_target_filter,
+        Some(DamageTargetFilter::Player { .. })
+    );
+
     // --- 5. Build the replacement definition ---
     let mut def = ReplacementDefinition::new(ReplacementEvent::DamageDone)
         .description(original_text.to_string());
@@ -18905,6 +18913,16 @@ fn parse_damage_prevention_replacement_with_provenance(
             if recipient_is_object {
                 rewrite_self_ref_to_post_replacement_damage_target(&mut followup_def);
             }
+        }
+        // CR 615.5 + CR 614.6: on a player-recipient shield the rider's "that
+        // player" (lowered to `TriggeringPlayer`, or `ScopedPlayer` by the
+        // compound-subject distributor) names the player the prevented damage
+        // would have been dealt to (Sokrates, Athenian Teacher: "~'s controller
+        // and that player each draw half that many cards"). A `player_scope`
+        // fan-out ("each opponent mills", The Mindskinner) keeps its own
+        // iterated player.
+        if recipient_is_player {
+            rewrite_replacement_event_recipient_to_post_replacement_target(&mut followup_def);
         }
         def = def.execute(followup_def);
     }

@@ -42215,6 +42215,45 @@ fn classify_quoted_inner_non_rider_is_not_grant_replacement_6566() {
     );
 }
 
+/// CR 615.1a + CR 615.5: a quoted self-scoped prevention shield is granted as
+/// a replacement whose `~` names the gainer — as the damage source (Sokrates,
+/// Athenian Teacher) or as the recipient — with its prevented-amount rider
+/// bound to the gainer's controller and the player the damage was headed to.
+#[test]
+fn classify_quoted_inner_grants_self_scoped_damage_prevention() {
+    let mods = classify_quoted_inner(
+        "If ~ would deal combat damage to a player, prevent that damage. ~'s controller \
+         and that player each draw half that many cards, rounded down.",
+    );
+    let [ContinuousModification::GrantReplacement { replacement }] = mods.as_slice() else {
+        panic!("expected one GrantReplacement, got {mods:?}");
+    };
+    assert_eq!(
+        replacement.event,
+        crate::types::replacements::ReplacementEvent::DamageDone
+    );
+    assert_eq!(
+        replacement.damage_source_filter,
+        Some(TargetFilter::SelfRef)
+    );
+    let exec = replacement.execute.as_ref().expect("rider present");
+    let Effect::Draw { target, .. } = &*exec.effect else {
+        panic!("expected the controller's Draw, got {:?}", exec.effect);
+    };
+    assert_eq!(*target, TargetFilter::SourceController);
+    let second = exec.sub_ability.as_ref().expect("the player's Draw");
+    let Effect::Draw { target, .. } = &*second.effect else {
+        panic!("expected the player's Draw, got {:?}", second.effect);
+    };
+    assert_eq!(*target, TargetFilter::PostReplacementDamageTarget);
+
+    let mods = classify_quoted_inner("If ~ would be dealt damage, prevent that damage.");
+    let [ContinuousModification::GrantReplacement { replacement }] = mods.as_slice() else {
+        panic!("expected one GrantReplacement, got {mods:?}");
+    };
+    assert_eq!(replacement.valid_card, Some(TargetFilter::SelfRef));
+}
+
 /// #6566 (4): CR 613.1f + CR 614.6 — a granted object-hosted replacement is an
 /// ability-adding effect, so it must layer at `Layer::Ability` (Layer 6).
 #[test]
