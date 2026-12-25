@@ -914,3 +914,158 @@ fn share_the_spoils_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
+
+// ------------------------------------------------ Nathan Drake, Treasure Hunter
+
+const NATHAN_DRAKE: &str = "First strike\nYou may spend mana as though it were mana of any color to cast spells you don't own or to activate abilities of permanents you control but don't own.\nWhenever Nathan Drake attacks, exile the top card of each player's library. You may cast a spell from among those cards.";
+
+/// Nathan Drake attacks; P1's 2/2 costing {1}{G} and P0's own 1/1 costing {W}
+/// are exiled, and P0 has {U}{B} while the trigger resolves. Returns the
+/// runner at the resolution-time pick, the bear and the squire.
+fn nathan_drake_pick() -> (GameRunner, ObjectId, ObjectId, Vec<ObjectId>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let nathan = sc
+        .add_creature_from_oracle(P0, "Nathan Drake, Treasure Hunter", 3, 2, NATHAN_DRAKE)
+        .with_keyword(Keyword::FirstStrike)
+        .id();
+    let squire = sc
+        .add_creature_to_library_top(P0, "Library Squire", 1, 1)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 0,
+        })
+        .id();
+    let bear = sc
+        .add_creature_to_library_top(P1, "Library Bear", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(nathan, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("Nathan Drake attacks");
+    for unit in pool(&[ManaType::Blue, ManaType::Black]) {
+        let _ = runner.state_mut().add_mana_to_pool(P0, unit);
+    }
+    for _ in 0..10 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                return (runner, bear, squire, cards);
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("the attack trigger never offered its pick");
+}
+
+/// CR 608.2g + CR 609.4b + CR 108.3: as the attack trigger resolves, both
+/// exiled cards are offered; P0 picks P1's bear and pays {1}{G} with {U}{B}:
+/// mana counts as any color for a spell P0 doesn't own.
+#[test]
+fn nathan_drake_casts_an_opponents_exiled_card_with_any_color_mana() {
+    let (mut runner, bear, squire, mut offered) = nathan_drake_pick();
+    offered.sort();
+    let mut expected = vec![bear, squire];
+    expected.sort();
+    assert_eq!(offered, expected);
+    runner
+        .act(GameAction::SelectCards { cards: vec![bear] })
+        .expect("pick the bear");
+    pay_from_pool(&mut runner);
+    assert_eq!(
+        runner.state().objects[&bear].zone,
+        engine::types::zones::Zone::Stack,
+        "the bear is cast during the trigger's resolution, found {:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+}
+
+/// CR 609.4b + CR 108.3 (control): P0's own squire gets no concession, so
+/// {U}{B} cannot pay its {W} and it never reaches the stack.
+#[test]
+fn nathan_drake_gives_no_concession_for_a_card_you_own() {
+    let (mut runner, _, squire, _) = nathan_drake_pick();
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![squire],
+        })
+        .expect("pick the squire");
+    pay_from_pool(&mut runner);
+    assert_ne!(
+        runner.state().objects[&squire].zone,
+        engine::types::zones::Zone::Stack,
+        "{{U}}{{B}} must not pay {{W}} for a spell P0 owns"
+    );
+    assert_eq!(runner.state().players[0].mana_pool.total(), 2);
+}
+
+/// Pay a pending mana cost from the pool; stops when nothing more is payable.
+fn pay_from_pool(runner: &mut GameRunner) {
+    for _ in 0..8 {
+        if !matches!(runner.state().waiting_for, WaitingFor::ManaPayment { .. }) {
+            return;
+        }
+        if runner.act(GameAction::PassPriority).is_err() {
+            return;
+        }
+    }
+}
+
+/// CR 608.2g: declining the pick leaves no later permission over the batch.
+#[test]
+fn nathan_drake_declined_pick_grants_nothing_later() {
+    let (mut runner, bear, _, _) = nathan_drake_pick();
+    runner
+        .act(GameAction::SelectCards { cards: vec![] })
+        .expect("decline");
+    for _ in 0..20 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(GameAction::DeclareBlockers {
+                        assignments: vec![],
+                    })
+                    .expect("no blocks");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    for unit in pool(&[ManaType::Green, ManaType::Green]) {
+        let _ = runner.state_mut().add_mana_to_pool(P0, unit);
+    }
+    let card_id = runner.state().objects[&bear].card_id;
+    assert!(runner
+        .act(GameAction::CastSpell {
+            object_id: bear,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_err());
+}
+
+#[test]
+fn nathan_drake_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Nathan Drake, Treasure Hunter",
+        &["First strike"],
+        &["Legendary", "Creature"],
+        &["Human", "Rogue"],
+        NATHAN_DRAKE,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}

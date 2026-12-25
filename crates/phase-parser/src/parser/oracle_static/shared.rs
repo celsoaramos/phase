@@ -3735,6 +3735,14 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         return defs;
     }
 
+    // CR 609.4b: one any-color concession with a spell scope and an
+    // activation-source scope (Nathan Drake, Treasure Hunter).
+    if let Some(defs) =
+        super::restriction::try_parse_spend_any_color_to_cast_or_activate(&stripped, &lower)
+    {
+        return defs;
+    }
+
     // CR 601.2a + CR 601.2f: "You may cast ~ from your graveyard if you pay
     // {N} more to cast it for each <type phrase>." (Risen Executioner).
     if let Some(defs) = parse_graveyard_cast_with_scaling_cost(&tp) {

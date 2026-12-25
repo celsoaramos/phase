@@ -5282,6 +5282,75 @@ pub(crate) fn try_parse_filtered_spend_any_type_to_cast(
     )
 }
 
+/// CR 609.4b + CR 108.3: "You may spend mana as though it were mana of any
+/// color to cast <spells> or to activate abilities of <permanents>." (Nathan
+/// Drake, Treasure Hunter) — one concession with two independent scopes, so
+/// the line lowers to two `SpendManaAsAnyColor` statics: the spell-scoped one
+/// and the activation-source-scoped one. Each scope is read by the grammar its
+/// single-scope sibling uses.
+#[inline(never)]
+pub(crate) fn try_parse_spend_any_color_to_cast_or_activate(
+    text: &str,
+    lower: &str,
+) -> Option<Vec<StaticDefinition>> {
+    use crate::types::ability::ManaSpendPermission;
+    const PREFIX: &str = "you may spend mana as though it were mana of any color to cast ";
+    const JOIN: &str = " or to activate abilities of ";
+    let (spell_len, subject) = nom_on_lower(text, lower, |input| {
+        let (input, _) = tag(PREFIX).parse(input)?;
+        let (input, spells) = take_until(JOIN).parse(input)?;
+        let (input, _) = tag(JOIN).parse(input)?;
+        Ok((input, spells.len()))
+    })?;
+    let spell_filter = parse_spend_spell_scope(&lower[PREFIX.len()..PREFIX.len() + spell_len])?;
+    let subject = subject.trim_end().trim_end_matches('.').trim_end();
+    let activation_source_filter = parse_continuous_subject_filter(subject)?;
+    let scoped = |spell_filter, activation_source_filter| {
+        StaticDefinition::new(StaticMode::SpendManaAsAnyColor {
+            spell_filter,
+            activation_source_filter,
+            input_type: None,
+            concession: ManaSpendPermission::AnyColor,
+        })
+        .affected(TargetFilter::Controller)
+        .description(text.to_string())
+    };
+    Some(vec![
+        scoped(Some(spell_filter), None),
+        scoped(None, Some(activation_source_filter)),
+    ])
+}
+
+/// CR 108.3: The spell scope of a filtered mana-spend concession: "spells you
+/// don't own" / "a spell you don't own" (an ownership-only class, judged
+/// against the casting player), otherwise the type phrase "<type> spell(s)".
+#[inline(never)]
+fn parse_spend_spell_scope(lower: &str) -> Option<TargetFilter> {
+    type E<'a> = OracleError<'a>;
+    if all_consuming((
+        alt((tag::<_, _, E>("spells"), tag("a spell"))),
+        tag(" you don"),
+        alt((tag("'t own"), tag("\u{2019}t own"))),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        return Some(TargetFilter::Typed(TypedFilter::default().properties(
+            vec![crate::parser::oracle_util::not_owned_by(ControllerRef::You)],
+        )));
+    }
+    let (_, phrase) = all_consuming(terminated(take_until(" spells"), tag::<_, _, E>(" spells")))
+        .parse(lower)
+        .ok()?;
+    let (filter, tail) = parse_type_phrase_folding(phrase);
+    (tail.trim().is_empty()
+        && !matches!(
+            &filter,
+            TargetFilter::Typed(typed) if typed.type_filters.is_empty() && typed.properties.is_empty()
+        ))
+    .then_some(filter)
+}
+
 /// CR 401.5 + CR 118.9 + CR 601.2a: Parse "you may [play|cast] [filter] from
 /// the top of your library [rider]" — top-of-library cast permission class
 /// (Realmwalker, Future Sight, Magus of the Future, Bolas's Citadel, Vivien
@@ -6230,6 +6299,44 @@ mod filtered_spend_to_cast_tests {
         let (types, concession) = spell_filter_types(&def);
         assert_eq!(types, vec![TypeFilter::Creature]);
         assert_eq!(concession, ManaSpendPermission::AnyTypeOrColor);
+    }
+
+    /// CR 609.4b + CR 108.3: Nathan Drake's two scopes lower to two statics:
+    /// spells the caster doesn't own, and permanents they control but don't own.
+    #[test]
+    fn cast_or_activate_scopes_lower_to_two_statics() {
+        let text = "You may spend mana as though it were mana of any color to cast spells \
+                    you don't own or to activate abilities of permanents you control but \
+                    don't own.";
+        let defs = try_parse_spend_any_color_to_cast_or_activate(text, &text.to_lowercase())
+            .expect("two-scope spend line must parse");
+        let [spell, activation] = defs.as_slice() else {
+            panic!("expected two statics, got {defs:?}");
+        };
+        assert!(matches!(
+            &spell.mode,
+            StaticMode::SpendManaAsAnyColor {
+                spell_filter: Some(TargetFilter::Typed(typed)),
+                activation_source_filter: None,
+                concession: ManaSpendPermission::AnyColor,
+                ..
+            } if typed.properties.len() == 1
+        ));
+        assert!(matches!(
+            &activation.mode,
+            StaticMode::SpendManaAsAnyColor {
+                spell_filter: None,
+                activation_source_filter: Some(_),
+                concession: ManaSpendPermission::AnyColor,
+                ..
+            }
+        ));
+        // A single-scope line is left to its own handler.
+        let single = "You may spend mana as though it were mana of any color to cast \
+                      planeswalker spells.";
+        assert!(
+            try_parse_spend_any_color_to_cast_or_activate(single, &single.to_lowercase()).is_none()
+        );
     }
 
     /// The board-wide phrasing has no "to cast <X> spells" scope and must stay

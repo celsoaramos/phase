@@ -3577,6 +3577,8 @@ fn all_gap_names(oracle: &str, name: &str, types: &[&str]) -> Vec<String> {
 /// be cast … during resolution", so a clause with no stated duration has no later
 /// priority window in which a lingering permission could ever be exercised.
 /// Granting one would be strictly more permissive than the card.
+/// Without a stated duration the cap of one is instead cast while the ability
+/// resolves: a paid one-card pick over the batch (`DuringResolution`).
 ///
 /// So the four real cards divide by the ONE axis that distinguishes them — and by
 /// nothing else, because at the mechanism decision Locke and Nathan Drake are
@@ -3587,7 +3589,8 @@ fn all_gap_names(oracle: &str, name: &str, types: &[&str]) -> Vec<String> {
 /// loss cannot satisfy it.
 #[test]
 fn real_cards_whose_printed_cap_no_mechanism_can_carry_are_refused() {
-    // CR 608.2g: no stated duration → no later window → still refused.
+    // CR 608.2g: no stated duration → no later window, so the cap of one is
+    // cast while the ability resolves: a paid one-card pick over the batch.
     for (name, oracle, types, axis) in [
         (
             "Sanwell, Avenger Ace",
@@ -3604,10 +3607,21 @@ fn real_cards_whose_printed_cap_no_mechanism_can_carry_are_refused() {
     ] {
         let gaps = all_gap_names(oracle, name, types);
         assert!(
-            gaps.iter().any(|gap| gap == "unrepresentable_cast_cap"),
-            "{name} ({axis}): the printed cap must refuse the clause outright — \
-             granting an uncapped permission over the whole batch is strictly \
-             more permissive than the printed instruction. gaps = {gaps:?}"
+            !gaps.iter().any(|gap| gap == "unrepresentable_cast_cap"),
+            "{name} ({axis}): the paid cap of one has a resolution-time home. \
+             gaps = {gaps:?}"
+        );
+        let parsed = parse(oracle, name, types);
+        assert!(
+            matches!(
+                parsed_cast_from_zone_def(&parsed).effect.as_ref(),
+                Effect::CastFromZone {
+                    driver: CastFromZoneDriver::DuringResolution,
+                    without_paying_mana_cost: false,
+                    ..
+                }
+            ),
+            "{name} ({axis}): never a lingering grant over the whole batch"
         );
     }
 
@@ -3735,8 +3749,8 @@ fn the_omenkeel_plural_land_play_is_not_refused() {
     );
 }
 
-/// CR 608.2c: the PAID route, end to end through production — the batch is not
-/// castable at all after the refusal.
+/// CR 608.2c: the PAID route, end to end through production — once the
+/// resolution-time pick is declined, the batch is not castable at all.
 ///
 /// Sanwell's printed instruction is one cast out of six exiled cards. The parser
 /// refusal above is only half the claim; this row proves the runtime consequence,
@@ -3794,7 +3808,17 @@ fn a_refused_paid_batch_cast_grants_no_casting_permission_in_production() {
                 reached_empty_stack_priority = true;
                 break;
             }
-            if runner.act(GameAction::PassPriority).is_err() {
+            // CR 608.2g: the capped clause is a resolution-time pick; decline it
+            // so the scan below sees what is left once the ability is done.
+            let step = if matches!(
+                runner.state().waiting_for,
+                WaitingFor::EffectZoneChoice { .. }
+            ) {
+                runner.act(GameAction::SelectCards { cards: vec![] })
+            } else {
+                runner.act(GameAction::PassPriority)
+            };
+            if step.is_err() {
                 break;
             }
         }
@@ -3848,9 +3872,9 @@ fn a_refused_paid_batch_cast_grants_no_casting_permission_in_production() {
         control_castable.len()
     );
 
-    // The refusal: a printed cap of one over a batch of four. The lingering
-    // permission cannot stop the second cast, so the clause is refused and NO
-    // probe is castable.
+    // A printed cap of one over a batch of four. The lingering permission cannot
+    // stop the second cast, so the clause is a resolution-time pick instead;
+    // once it is declined, NO probe is castable.
     let (zones, castable) = probe_zones_and_castability("a spell");
     assert!(
         zones.iter().all(|zone| *zone == Zone::Exile),

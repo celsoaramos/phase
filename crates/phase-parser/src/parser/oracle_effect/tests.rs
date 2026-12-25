@@ -67115,16 +67115,17 @@ fn from_among_batch_cast_driver_refuses_a_representable_cap_no_mechanism_can_car
     // singular head noun. Six cards are exiled and exactly one may be cast; the
     // lingering permission granted every matching one of the six. CR 608.2g: it
     // states no duration, so it has no later priority window and must NOT become
-    // a lingering grant of any kind — including the single-use one.
+    // a lingering grant of any kind — including the single-use one. It is the
+    // resolution-time one-card pick instead.
     assert_eq!(
         lowering_without_stated_duration(
             Cast,
             false,
             "a vehicle or artifact creature spell from among them"
         ),
-        FromAmongBatchLowering::Refused,
-        "a paid batch cast printing a cap of one must refuse: the per-object \
-         permission it would select cannot stop the second cast"
+        FromAmongBatchLowering::Driver(CastFromZoneDriver::DuringResolution),
+        "a paid batch cast printing a cap of one is picked while the ability \
+         resolves: the per-object permission cannot stop the second cast"
     );
     // Paid, capped, and carrying a duration the fragment still holds — the
     // mid-clause position no strip seam peels. NOT Chiss-Goria's real path: its
@@ -67238,18 +67239,20 @@ fn a_stated_duration_promotes_a_paid_cap_of_one_to_a_single_use_grant() {
              grant, not a refusal"
         );
         // DISCRIMINATING: the identical fragment without the peeled duration is
-        // Nathan Drake / Sanwell, and CR 608.2g forbids the lingering grant.
+        // Nathan Drake / Sanwell. CR 608.2g forbids the lingering grant, so the
+        // cap of one is cast while the ability resolves.
         assert_eq!(
             lowering_without_stated_duration(Cast, false, rest),
-            FromAmongBatchLowering::Refused,
-            "{label}: the SAME fragment with no stated duration must still refuse \
-             — this is the only thing separating Locke from Nathan Drake"
+            FromAmongBatchLowering::Driver(CastFromZoneDriver::DuringResolution),
+            "{label}: the SAME fragment with no stated duration is the \
+             resolution-time pick — this is the only thing separating Locke from \
+             Nathan Drake"
         );
     }
     assert_eq!(
         lowering_without_stated_duration(Cast, false, sanwell),
-        FromAmongBatchLowering::Refused,
-        "Sanwell states no duration and must keep its CR 608.2g refusal"
+        FromAmongBatchLowering::Driver(CastFromZoneDriver::DuringResolution),
+        "Sanwell states no duration: a resolution-time pick, never a lingering grant"
     );
 
     // CR 118.9: a FREE cap of one must NOT promote. `PlayFromExile` has no
