@@ -4744,8 +4744,9 @@
   },
   {
    "carta": "Oscorp Industries",
-   "estado": "bloqueada",
-   "motivo": "reaberta: com os dados reais da carta o Mayhem sem custo não vira palavra-chave (keywords vazio), então ela não pode ser jogada do cemitério; o teste atual passa porque injeta \"Mayhem\" à mão",
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41",
    "grupo": 44
   },
   {
@@ -5447,9 +5448,10 @@
   },
   {
    "carta": "Tomik, Distinguished Advokist",
-   "estado": "bloqueada",
-   "grupo": 279,
-   "motivo": "reaberta: \"Lands on the battlefield and land cards in graveyards can't be the targets of spells or abilities your opponents control\" não é lido; o oponente dá alvo no terreno com Stone Rain. A proibição de jogar terreno do cemitério já funciona"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41",
+   "grupo": 279
   },
   {
    "carta": "Academy Loremaster",
@@ -8972,7 +8974,8 @@
   {
    "carta": "Autumn's Veil",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Spells you control can't be countered by blue or black spells this turn, and creatures you control can't be the targets of blue or black spells this turn."
+   "motivo": "\"Spells you control can't be countered by blue or black spells this turn, and creatures you control can't be the targets of blue or black spells this turn\": o motor não tem a proibição de anular só por mágicas de certas cores; a mec41 tirou a leitura errada (a restrição de alvo ia para a primeira oração) e a face fica com a lacuna honesta.",
+   "branch": null
   },
   {
    "carta": "Magister of Worth",
@@ -9069,13 +9072,15 @@
   },
   {
    "carta": "Gaea's Revenge",
-   "estado": "bloqueada",
-   "motivo": "lacuna Static:CantBeTargetedBy: ~ can't be the target of nongreen spells or abilities from nongreen sources."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Bartz and Boko",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Explosive Singularity",
@@ -9120,13 +9125,15 @@
   },
   {
    "carta": "Fiendslayer Paladin",
-   "estado": "bloqueada",
-   "motivo": "lacuna Static:CantBeTargetedBy: ~ can't be the target of black or red spells your opponents control."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Kosei, Penitent Warlord",
-   "estado": "bloqueada",
-   "motivo": "lacuna Static:Unrecognized(~ is enchanted, equipped, and has a counter on it): ~ is enchanted, equipped, and has a counter on it (no engine handler)"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Case of the Gateway Express",
@@ -9135,8 +9142,9 @@
   },
   {
    "carta": "Terrific Team-Up",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Dennick, Pious Apparition",
@@ -9155,8 +9163,9 @@
   },
   {
    "carta": "Display of Dominance",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Permanents you control can't be the targets of blue or black spells your opponents control"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "O-Kagachi Made Manifest",
@@ -9191,8 +9200,9 @@
   },
   {
    "carta": "Shanna, Sisay's Legacy",
-   "estado": "bloqueada",
-   "motivo": "lacuna Static:~ can't be the target of abilities your opponents control.: ~ can't be the target of abilities your opponents control."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Skyship Weatherlight",
@@ -9201,8 +9211,9 @@
   },
   {
    "carta": "Signature Slam",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Corpse Cobble",
@@ -9221,8 +9232,9 @@
   },
   {
    "carta": "Rakdos Charm",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Teferi, Temporal Pilgrim",
@@ -9241,8 +9253,9 @@
   },
   {
    "carta": "Sarkhan the Masterless",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Sigil Captain",
@@ -9262,8 +9275,9 @@
   },
   {
    "carta": "Thrun, Breaker of Silence",
-   "estado": "bloqueada",
-   "motivo": "lacuna Static:CantBeTargetedBy: ~ can't be the target of nongreen spells your opponents control or abilities from nongreen sources your opponents control."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Loot Dispute",
@@ -9278,8 +9292,9 @@
   },
   {
    "carta": "Erg Raiders",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:Unsupported unless clause: it deals 2 damage to you unless it came under your control this turn (unless: it came under your control this turn)"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Desert Were-Worm",
@@ -9348,13 +9363,15 @@
   },
   {
    "carta": "Kamahl's Will",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Band Together",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Dominion Saboteur",
@@ -9363,8 +9380,9 @@
   },
   {
    "carta": "Coordinated Clobbering",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Planar Genesis",
@@ -9373,8 +9391,9 @@
   },
   {
    "carta": "Ballista Wielder",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: A creature dealt damage this way can't block"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Over the Top",
@@ -9414,8 +9433,9 @@
   },
   {
    "carta": "Allies at Last",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Wretched Bonemass",
@@ -9454,8 +9474,9 @@
   },
   {
    "carta": "Common Goal",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Precipitous Drop",
@@ -9479,8 +9500,9 @@
   },
   {
    "carta": "Master of the Wild Hunt",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Dr. McCoy, Surly Surgeon",
@@ -9504,8 +9526,9 @@
   },
   {
    "carta": "Friendly Rivalry",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Living Breakthrough",
@@ -9519,8 +9542,9 @@
   },
   {
    "carta": "Tandem Takedown",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Imperiosaur",
@@ -9566,8 +9590,9 @@
   },
   {
    "carta": "Moonlight Hunt",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Chained Throatseeker",
@@ -9902,8 +9927,9 @@
   },
   {
    "carta": "The Bears of Littjara",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Eriette, the Beguiler",
@@ -9917,8 +9943,9 @@
   },
   {
    "carta": "Epochrasite",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:enters_with_gate: ~ enters with three +1/+1 counters on it if you didn't cast it from your hand."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Bitter Feud",
@@ -10217,8 +10244,9 @@
   },
   {
    "carta": "Sarkhan the Mad",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Harness Infinity",
@@ -10313,8 +10341,9 @@
   },
   {
    "carta": "Grim Contest",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Weaver of Lies",
@@ -10568,8 +10597,9 @@
   },
   {
    "carta": "Niko Defies Destiny",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: Spend this mana only to foretell cards or cast spells that have foretell"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "The Space Family Goblinson",
@@ -10755,8 +10785,9 @@
   },
   {
    "carta": "Nissa's Judgment",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Shape Anew",
@@ -11168,8 +11199,9 @@
   },
   {
    "carta": "Graceful Takedown",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Mercadian Atlas",
@@ -11898,8 +11930,9 @@
   },
   {
    "carta": "Hooded Horror",
-   "estado": "bloqueada",
-   "motivo": "lacuna Static:Unrecognized(as long as defending player controls the most creatures or i: This creature can't be blocked as long as defending player controls the most creatures or is tied for the most."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec41): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec41"
   },
   {
    "carta": "Mirror Golem",
