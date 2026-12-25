@@ -8491,7 +8491,8 @@ pub(crate) fn handle_sacrifice_for_cost(
         } => min_count == 0,
         SacrificeRequirement::ObjectCount { .. }
         | SacrificeRequirement::Aggregate { .. }
-        | SacrificeRequirement::All => false,
+        | SacrificeRequirement::All
+        | SacrificeRequirement::Quantity { .. } => false,
     };
     if tracks_legacy_sacrifice_x
         && !matches!(pending.activation_residual, ActivationResidual::XMana)
@@ -10769,7 +10770,9 @@ fn surface_next_interactive_activation_cost_leg(
                 )
                 .map(Some);
             }
-            SacrificeRequirement::ObjectCount { .. } | SacrificeRequirement::Aggregate { .. } => {
+            SacrificeRequirement::ObjectCount { .. }
+            | SacrificeRequirement::Aggregate { .. }
+            | SacrificeRequirement::Quantity { .. } => {
                 return Err(EngineError::InvalidAction(
                     "Unsupported sacrifice cost requirement for activation payment".into(),
                 ));
@@ -15774,6 +15777,35 @@ fn pay_additional_cost_with_source(
                         "Unsupported sacrifice cost requirement for spell payment".into(),
                     ));
                 }
+                // CR 601.2f + CR 601.2h: "sacrifice half the lands you control,
+                // rounded up" — the number is read as the cost is paid, then the
+                // payer sacrifices exactly that many; zero is already paid.
+                requirement @ SacrificeRequirement::Quantity { .. } => {
+                    let SacrificeRequirement::ObjectCount {
+                        bounds: CostObjectCount::Exactly { count },
+                    } = super::casting::concretize_sacrifice_requirement(
+                        state,
+                        requirement,
+                        &pending.ability,
+                    )
+                    else {
+                        unreachable!("a counted requirement concretizes to an exact count");
+                    };
+                    if count == 0 {
+                        return finish_pending_cost_or_cast(state, player, pending, events);
+                    }
+                    return pay_additional_cost_with_source(
+                        state,
+                        player,
+                        AbilityCost::Sacrifice(SacrificeCost::new(
+                            target.clone(),
+                            SacrificeRequirement::count(count),
+                        )),
+                        cost_source,
+                        pending,
+                        events,
+                    );
+                }
                 SacrificeRequirement::All => {
                     if pending.activation_ability_index.is_some() {
                         return Err(EngineError::ActionNotAllowed(
@@ -16803,7 +16835,8 @@ fn additional_cost_x_max(
             }
             SacrificeRequirement::ObjectCount { .. }
             | SacrificeRequirement::Aggregate { .. }
-            | SacrificeRequirement::All => None,
+            | SacrificeRequirement::All
+            | SacrificeRequirement::Quantity { .. } => None,
         },
         AbilityCost::Exile {
             count: EXILE_COST_X,

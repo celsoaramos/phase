@@ -752,7 +752,8 @@ fn object_leg_demand_and_candidates(
                     bounds: CostObjectCount::AtLeast { .. },
                 }
                 | SacrificeRequirement::Aggregate { .. }
-                | SacrificeRequirement::All => ObjectLegDemand::Unmodeled,
+                | SacrificeRequirement::All
+                | SacrificeRequirement::Quantity { .. } => ObjectLegDemand::Unmodeled,
             };
             (demand, candidates)
         }
@@ -1756,6 +1757,22 @@ impl AbilityCostLegPayability for AbilityCost {
                 }
                 // CR 601.2g + CR 601.2h: membership and each member's permission are read when the cost is paid, after mana abilities may change them.
                 SacrificeRequirement::All => true,
+                // CR 601.2f + CR 601.2h: the number is read now; the payer must
+                // control at least that many eligible permanents.
+                SacrificeRequirement::Quantity { count } => {
+                    let needed = super::quantity::resolve_quantity(state, count, player, source)
+                        .max(0) as usize;
+                    needed == 0
+                        || super::casting::find_eligible_sacrifice_targets(
+                            state,
+                            player,
+                            source,
+                            granting_object,
+                            &cost.target,
+                        )
+                        .len()
+                            >= needed
+                }
             },
             // CR 119.4 + CR 119.8 + CR 903.4: Life cost is payable iff life >= amount
             // and "can't lose life" locks do not apply. `amount` is a QuantityExpr

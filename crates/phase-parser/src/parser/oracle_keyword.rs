@@ -3606,6 +3606,9 @@ fn format_cumulative_upkeep_cost(cost: &AbilityCost) -> String {
                     format!("Sacrifice {subject} with total power {value} or greater")
                 }
                 SacrificeRequirement::All => format!("Sacrifice all {subject}s"),
+                SacrificeRequirement::Quantity { count } => {
+                    format!("Sacrifice {count:?} {subject}s")
+                }
             }
         }
         AbilityCost::OneOf { costs } => costs

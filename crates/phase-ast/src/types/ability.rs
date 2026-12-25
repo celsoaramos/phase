@@ -22153,6 +22153,13 @@ pub enum SacrificeRequirement {
     },
     /// CR 701.21a + CR 601.2h: "sacrifice all <filter>" — every eligible permanent the payer controls; a determined set, no selection.
     All,
+    /// CR 601.2f + CR 601.2h + CR 701.21a: a number of permanents that a game
+    /// quantity names ("sacrifice half the lands you control, rounded up",
+    /// "sacrifice that many permanents"). The number is read when the cost is
+    /// determined and paid; the payer then chooses exactly that many.
+    Quantity {
+        count: QuantityExpr,
+    },
 }
 
 #[derive(Deserialize)]
@@ -22172,6 +22179,9 @@ enum SacrificeRequirementWire {
         value: i32,
     },
     All,
+    Quantity {
+        count: QuantityExpr,
+    },
 }
 
 impl From<SacrificeRequirementWire> for SacrificeRequirement {
@@ -22190,6 +22200,7 @@ impl From<SacrificeRequirementWire> for SacrificeRequirement {
                 value,
             },
             SacrificeRequirementWire::All => Self::All,
+            SacrificeRequirementWire::Quantity { count } => Self::Quantity { count },
         }
     }
 }
@@ -22224,7 +22235,8 @@ impl SacrificeRequirement {
             }
             | Self::Variable
             | Self::Aggregate { .. }
-            | Self::All => None,
+            | Self::All
+            | Self::Quantity { .. } => None,
         }
     }
 
@@ -22445,7 +22457,8 @@ impl serde::Serialize for SacrificeCost {
             } if *count != u32::MAX => st.serialize_field("count", count)?,
             SacrificeRequirement::ObjectCount { .. }
             | SacrificeRequirement::Aggregate { .. }
-            | SacrificeRequirement::All => {
+            | SacrificeRequirement::All
+            | SacrificeRequirement::Quantity { .. } => {
                 st.serialize_field("requirement", &self.requirement)?;
             }
         }
@@ -23158,6 +23171,10 @@ macro_rules! define_ability_cost_quantity_walk {
             | AbilityCost::PayEnergy { amount }
             | AbilityCost::PaySpeed { amount } => f(amount),
             AbilityCost::Discard { count, .. } | AbilityCost::Reveal { count, .. } => f(count),
+            AbilityCost::Sacrifice(SacrificeCost {
+                requirement: SacrificeRequirement::Quantity { count },
+                ..
+            }) => f(count),
             AbilityCost::Blight {
                 count: BlightCount::AnnouncedX { maximum },
             } => f(maximum),

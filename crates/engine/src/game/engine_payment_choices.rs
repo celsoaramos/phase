@@ -4711,7 +4711,8 @@ pub(crate) fn prepare_unless_selection_payment(
                 bounds: crate::types::ability::CostObjectCount::AtLeast { .. },
             }
             | SacrificeRequirement::Variable
-            | SacrificeRequirement::All => Ok(UnlessSelectionPrep::Unpayable),
+            | SacrificeRequirement::All
+            | SacrificeRequirement::Quantity { .. } => Ok(UnlessSelectionPrep::Unpayable),
         },
         // Not a choice of objects: each is paid by its own unless-payment arm.
         // Exhaustive so a new selection cost needs a deliberate decision here.

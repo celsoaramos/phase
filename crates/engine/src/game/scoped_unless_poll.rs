@@ -77,7 +77,8 @@ fn payment_is_deferred_selection(cost: &AbilityCost) -> bool {
             SacrificeRequirement::ObjectCount {
                 bounds: crate::types::ability::CostObjectCount::AtLeast { .. },
             }
-            | SacrificeRequirement::All => false,
+            | SacrificeRequirement::All
+            | SacrificeRequirement::Quantity { .. } => false,
         },
         // CR 701.9a + CR 701.9b: a chosen discard is a choice; a random one is
         // not (the game picks at payment time).

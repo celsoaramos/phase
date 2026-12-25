@@ -843,7 +843,31 @@ pub fn sacrifice_cost_bounds(
             Some(value) => (value as usize, value as usize),
             None => (0, eligible_len),
         }),
-        SacrificeRequirement::Aggregate { .. } | SacrificeRequirement::All => None,
+        // CR 601.2f: a counted requirement has bounds only once its number is
+        // read (`concretize_sacrifice_requirement`).
+        SacrificeRequirement::Aggregate { .. }
+        | SacrificeRequirement::All
+        | SacrificeRequirement::Quantity { .. } => None,
+    }
+}
+
+/// CR 601.2f + CR 601.2h + CR 701.21a: a requirement whose number a game
+/// quantity names ("half the lands you control, rounded up", "that many
+/// permanents") becomes an exact count, read now, for the payer to choose
+/// from; any other requirement is returned unchanged.
+pub(crate) fn concretize_sacrifice_requirement(
+    state: &GameState,
+    requirement: &SacrificeRequirement,
+    ability: &crate::types::ability::ResolvedAbility,
+) -> SacrificeRequirement {
+    match requirement {
+        SacrificeRequirement::Quantity { count } => SacrificeRequirement::count(
+            u32::try_from(
+                super::quantity::resolve_quantity_with_targets(state, count, ability).max(0),
+            )
+            .unwrap_or(0),
+        ),
+        other => other.clone(),
     }
 }
 

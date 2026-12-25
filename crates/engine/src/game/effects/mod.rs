@@ -40801,6 +40801,11 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
                         description: "Ranged sacrifice in a repeated effect cost".into(),
                     };
                 }
+                // CR 702.24a: N copies of "sacrifice <quantity>" sacrifice N
+                // times that quantity.
+                SacrificeRequirement::Quantity { count } => SacrificeRequirement::Quantity {
+                    count: count.scaled_by(n),
+                },
                 req @ (SacrificeRequirement::Variable
                 | SacrificeRequirement::Aggregate { .. }
                 | SacrificeRequirement::All) => req.clone(),

@@ -2038,6 +2038,49 @@ Trample";
         );
     }
 
+    /// CR 601.2f + CR 107.1a: "sacrifice half the lands you control, rounded
+    /// up" sacrifices a counted fraction of the same set it chooses from, with
+    /// the printed rounding kept.
+    #[test]
+    fn parse_additional_cost_sacrifice_half_rounded() {
+        use crate::types::ability::{ControllerRef, RoundingMode, TypedFilter};
+        for (suffix, rounding) in [("up", RoundingMode::Up), ("down", RoundingMode::Down)] {
+            let raw = format!(
+                "As an additional cost to cast this spell, sacrifice half the lands you control, rounded {suffix}."
+            );
+            let lands = TargetFilter::Typed(TypedFilter::land().controller(ControllerRef::You));
+            assert_eq!(
+                parse_additional_cost_line(&raw.to_lowercase(), &raw),
+                Some(AdditionalCost::Required(AbilityCost::Sacrifice(
+                    SacrificeCost::new(
+                        lands.clone(),
+                        SacrificeRequirement::Quantity {
+                            count: QuantityExpr::DivideRounded {
+                                inner: Box::new(QuantityExpr::Ref {
+                                    qty: QuantityRef::ObjectCount { filter: lands },
+                                }),
+                                divisor: 2,
+                                rounding,
+                            },
+                        },
+                    )
+                ))),
+                "{raw}"
+            );
+        }
+        // Without a rounding direction the number is not read.
+        let raw = "As an additional cost to cast this spell, sacrifice half the lands you control.";
+        assert!(!matches!(
+            parse_additional_cost_line(&raw.to_lowercase(), raw),
+            Some(AdditionalCost::Required(AbilityCost::Sacrifice(
+                SacrificeCost {
+                    requirement: SacrificeRequirement::Quantity { .. },
+                    ..
+                }
+            )))
+        ));
+    }
+
     #[test]
     fn parse_additional_cost_discard_or_pay_life() {
         let lower = "as an additional cost to cast this spell, discard a card or pay 3 life.";

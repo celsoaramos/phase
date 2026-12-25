@@ -2109,6 +2109,9 @@ fn replacement_cost_description(cost: &AbilityCost) -> String {
             crate::types::ability::SacrificeRequirement::All => {
                 "Sacrifice all permanents".to_string()
             }
+            crate::types::ability::SacrificeRequirement::Quantity { .. } => {
+                "Sacrifice permanents".to_string()
+            }
         },
         AbilityCost::Discard { .. } => "Discard a card".to_string(),
         AbilityCost::Exile {
