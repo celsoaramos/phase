@@ -837,6 +837,39 @@ fn friendly_rivalry_lets_the_shield_be_split() {
     );
 }
 
+const MOONLIGHT_HUNT: &str = "Choose target creature you don't control. Each creature you control that's a Wolf or a Werewolf deals damage equal to its power to that creature.";
+
+#[test]
+fn moonlight_hunt_lets_the_shield_be_split() {
+    assert_shield_split(
+        |sc| {
+            let ll = {
+                let mut b = sc.add_creature(P0, "Lifelink Wolf", 3, 3);
+                b.lifelink();
+                b.with_subtypes(vec!["Wolf"]);
+                b.id()
+            };
+            {
+                let mut b = sc.add_creature(P0, "Werewolf", 4, 4);
+                b.with_subtypes(vec!["Human", "Werewolf"]);
+            }
+            // Not a Wolf or a Werewolf: it deals no damage.
+            sc.add_creature(P0, "Bystander", 5, 5);
+            let wall = sc.add_creature(P1, "Shielded Wall", 0, 20).id();
+            SpellTable {
+                spell: spell_card(sc, "Moonlight Hunt", true, MOONLIGHT_HUNT),
+                targets: vec![TargetRef::Object(wall)],
+                lifelinker: ll,
+                recipient: wall,
+                modes: Vec::new(),
+                attach: None,
+            }
+        },
+        3,
+        4,
+    );
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -855,6 +888,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Coordinated Clobbering", &[], &["Sorcery"], &[], "Tap one or two target untapped creatures you control. They each deal damage equal to their power to target creature an opponent controls."),
         ("Terrific Team-Up", &[], &["Instant"], &[], "This spell costs {2} less to cast if you control a permanent with mana value 4 or greater.\nOne or two target creatures you control each get +1/+0 until end of turn. They each deal damage equal to their power to target creature an opponent controls."),
         ("Friendly Rivalry", &[], &["Instant"], &[], "Target creature you control and up to one other target legendary creature you control each deal damage equal to their power to target creature you don't control."),
+        ("Moonlight Hunt", &[], &["Instant"], &[], "Choose target creature you don't control. Each creature you control that's a Wolf or a Werewolf deals damage equal to its power to that creature."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
