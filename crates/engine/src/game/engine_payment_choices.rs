@@ -1824,7 +1824,7 @@ pub(super) fn handle_unless_payment(
                         state.waiting_for = *wf;
                         return Ok(action_result(events, state.waiting_for.clone()));
                     }
-                    UnlessSelectionPrep::ZeroDiscard => {}
+                    UnlessSelectionPrep::ZeroCount => {}
                     UnlessSelectionPrep::Unpayable => payment_failed = true,
                     UnlessSelectionPrep::RandomDiscard {
                         count,
@@ -1923,9 +1923,11 @@ pub(super) fn handle_unless_payment(
                         return Ok(action_result(events, state.waiting_for.clone()));
                     }
                     UnlessSelectionPrep::Unpayable => payment_failed = true,
-                    UnlessSelectionPrep::ZeroDiscard
-                    | UnlessSelectionPrep::RandomDiscard { .. } => {
-                        unreachable!("sacrifice preparation never yields a discard outcome")
+                    // CR 118.12a: a counted sacrifice whose count resolved to
+                    // zero is paid by sacrificing nothing.
+                    UnlessSelectionPrep::ZeroCount => {}
+                    UnlessSelectionPrep::RandomDiscard { .. } => {
+                        unreachable!("sacrifice preparation never yields a random discard")
                     }
                 }
             }
@@ -4390,8 +4392,9 @@ pub(super) fn resume_chosen_discard_unless_payment(
 pub(crate) enum UnlessSelectionPrep {
     /// The payer chooses the objects through this prompt.
     Prompt(Box<WaitingFor>),
-    /// The count resolved to zero, so the cost is paid with nothing to discard.
-    ZeroDiscard,
+    /// The count resolved to zero, so the cost is paid with no object chosen
+    /// (nothing discarded or sacrificed).
+    ZeroCount,
     /// CR 701.9b: the game picks the cards; the payer makes no choice.
     RandomDiscard { count: u32, eligible: Vec<ObjectId> },
     /// CR 118.3: the payer can't pay the full cost.
@@ -4570,11 +4573,64 @@ fn finish_unless_blight(
     Ok(action_result(events, waiting_for))
 }
 
+/// CR 118.12a + CR 701.21a: an unless cost of sacrificing exactly `count`
+/// permanents matching `target`. Partial payment isn't allowed (CR 118.3), so
+/// a payer with fewer eligible permanents can't pay.
+fn prepare_exact_unless_sacrifice(
+    state: &GameState,
+    player: PlayerId,
+    target: &crate::types::ability::TargetFilter,
+    count: u32,
+    pending_effect: &crate::types::game_state::PendingUnlessEffect,
+    trigger_event: Option<&GameEvent>,
+) -> UnlessSelectionPrep {
+    let eligible = eligible_unless_sacrifice_permanents(
+        state,
+        player,
+        pending_effect.source_id,
+        Some(&pending_effect.ability),
+        target,
+    );
+    if eligible.len() < count as usize {
+        UnlessSelectionPrep::Unpayable
+    } else {
+        UnlessSelectionPrep::Prompt(Box::new(WaitingFor::WardSacrificeChoice {
+            player,
+            permanents: eligible,
+            pending_effect: Box::new(pending_effect.clone()),
+            remaining: count,
+            min_total_power: None,
+            trigger_event: trigger_event.cloned(),
+        }))
+    }
+}
+
 /// CR 118.12a + CR 701.9 + CR 701.21: Single typed preparation authority for
 /// selection-based unless payments (discard and sacrifice, including fixed
 /// counts and aggregate constraints). Used by both the immediate unless-payment
 /// handler and the APNAP scoped-unless poll.
+///
+/// CR 603.2 + CR 608.2h: a count read from the triggering event ("unless they
+/// sacrifice that many permanents") reads the event that triggered the
+/// ability, so the payment's event is current while the cost is prepared.
 pub(crate) fn prepare_unless_selection_payment(
+    state: &mut GameState,
+    player: PlayerId,
+    cost: &AbilityCost,
+    pending_effect: &crate::types::game_state::PendingUnlessEffect,
+    trigger_event: Option<&GameEvent>,
+) -> Result<UnlessSelectionPrep, EngineError> {
+    let Some(event) = trigger_event else {
+        return prepare_unless_selection_payment_in(state, player, cost, pending_effect, None);
+    };
+    let previous = state.current_trigger_event.replace(event.clone());
+    let prep =
+        prepare_unless_selection_payment_in(state, player, cost, pending_effect, trigger_event);
+    state.current_trigger_event = previous;
+    prep
+}
+
+fn prepare_unless_selection_payment_in(
     state: &GameState,
     player: PlayerId,
     cost: &AbilityCost,
@@ -4621,7 +4677,7 @@ pub(crate) fn prepare_unless_selection_payment(
             if (hand_cards.len() as u32) < count {
                 Ok(UnlessSelectionPrep::Unpayable)
             } else if count == 0 {
-                Ok(UnlessSelectionPrep::ZeroDiscard)
+                Ok(UnlessSelectionPrep::ZeroCount)
             } else if selection.is_random() {
                 Ok(UnlessSelectionPrep::RandomDiscard {
                     count,
@@ -4643,27 +4699,33 @@ pub(crate) fn prepare_unless_selection_payment(
         AbilityCost::Sacrifice(sac_cost) => match &sac_cost.requirement {
             SacrificeRequirement::ObjectCount {
                 bounds: crate::types::ability::CostObjectCount::Exactly { count },
-            } => {
-                let eligible = eligible_unless_sacrifice_permanents(
+            } => Ok(prepare_exact_unless_sacrifice(
+                state,
+                player,
+                &sac_cost.target,
+                *count,
+                pending_effect,
+                trigger_event,
+            )),
+            // CR 118.12a + CR 608.2h: "unless they sacrifice that many
+            // permanents" — the count is read once, as the payment is offered,
+            // then paid as an exact choice of that many permanents.
+            SacrificeRequirement::Quantity { count } => {
+                let resolved = crate::game::quantity::resolve_quantity_with_targets(
                     state,
-                    player,
-                    pending_effect.source_id,
-                    Some(&pending_effect.ability),
-                    &sac_cost.target,
+                    count,
+                    pending_effect,
                 );
-                if eligible.len() < *count as usize {
-                    Ok(UnlessSelectionPrep::Unpayable)
-                } else {
-                    Ok(UnlessSelectionPrep::Prompt(Box::new(
-                        WaitingFor::WardSacrificeChoice {
-                            player,
-                            permanents: eligible,
-                            pending_effect: Box::new(pending_effect.clone()),
-                            remaining: *count,
-                            min_total_power: None,
-                            trigger_event: trigger_event.cloned(),
-                        },
-                    )))
+                match u32::try_from(resolved.max(0)).unwrap_or(0) {
+                    0 => Ok(UnlessSelectionPrep::ZeroCount),
+                    count => Ok(prepare_exact_unless_sacrifice(
+                        state,
+                        player,
+                        &sac_cost.target,
+                        count,
+                        pending_effect,
+                        trigger_event,
+                    )),
                 }
             }
             SacrificeRequirement::Aggregate {
@@ -4711,8 +4773,7 @@ pub(crate) fn prepare_unless_selection_payment(
                 bounds: crate::types::ability::CostObjectCount::AtLeast { .. },
             }
             | SacrificeRequirement::Variable
-            | SacrificeRequirement::All
-            | SacrificeRequirement::Quantity { .. } => Ok(UnlessSelectionPrep::Unpayable),
+            | SacrificeRequirement::All => Ok(UnlessSelectionPrep::Unpayable),
         },
         // Not a choice of objects: each is paid by its own unless-payment arm.
         // Exhaustive so a new selection cost needs a deliberate decision here.

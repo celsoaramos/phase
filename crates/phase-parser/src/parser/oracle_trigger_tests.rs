@@ -14310,6 +14310,86 @@ fn trigger_source_deals_damage_to_self() {
     assert_eq!(def.valid_card, Some(TargetFilter::SelfRef));
 }
 
+/// CR 120.3 + CR 109.4: "a source you control / an opponent controls deals
+/// damage to ~" scopes the damaging source by its controller; the bare form
+/// keeps no source filter.
+#[test]
+fn trigger_controlled_source_deals_damage_to_self() {
+    for (subject, controller) in [
+        (
+            "a source an opponent controls",
+            Some(ControllerRef::Opponent),
+        ),
+        ("a source you control", Some(ControllerRef::You)),
+        ("a source", None),
+    ] {
+        let def = parse_trigger_line(
+            &format!("Whenever {subject} deals damage to this creature, you gain 1 life."),
+            "Some Card",
+        );
+        assert_eq!(def.mode, TriggerMode::DamageReceived, "{subject}");
+        assert_eq!(def.valid_card, Some(TargetFilter::SelfRef), "{subject}");
+        assert_eq!(
+            def.valid_source,
+            controller.map(|c| TargetFilter::Typed(TypedFilter::default().controller(c))),
+            "{subject}"
+        );
+    }
+}
+
+/// CR 603.2 + CR 118.12a + CR 608.2h: Archfiend of Spite — "that source's
+/// controller loses that much life unless they sacrifice that many permanents"
+/// is paid by the damaging source's controller, sacrificing the event's
+/// amount of their own permanents.
+#[test]
+fn trigger_unless_they_sacrifice_that_many_names_the_source_controller() {
+    let def = parse_trigger_line(
+        "Whenever a source an opponent controls deals damage to this creature, that source's controller loses that much life unless they sacrifice that many permanents of their choice.",
+        "Archfiend of Spite",
+    );
+    let unless = def.unless_pay.expect("the sacrifice is an unless cost");
+    assert_eq!(unless.payer, TargetFilter::TriggeringSourceController);
+    assert_eq!(
+        unless.cost,
+        AbilityCost::Sacrifice(SacrificeCost::new(
+            TargetFilter::Typed(TypedFilter::permanent().controller(ControllerRef::You)),
+            SacrificeRequirement::Quantity {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount,
+                },
+            },
+        ))
+    );
+    assert!(!format!("{:?}", def.execute).contains("Unimplemented"));
+}
+
+/// CR 118.12a + CR 701.21a: a numbered unless sacrifice ("two creatures") is a
+/// fixed count; one is still read from the article.
+#[test]
+fn trigger_unless_they_sacrifice_counted_permanents() {
+    for (text, count) in [
+        (
+            "target opponent loses 4 life unless they sacrifice two creatures.",
+            2,
+        ),
+        (
+            "target opponent loses 4 life unless they sacrifice a creature.",
+            1,
+        ),
+    ] {
+        let def = parse_trigger_line(&format!("When this creature enters, {text}"), "Some Card");
+        let unless = def.unless_pay.expect("unless cost");
+        assert_eq!(
+            unless.cost,
+            AbilityCost::Sacrifice(SacrificeCost::count(
+                TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
+                count,
+            )),
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn trigger_you_attack() {
     let def = parse_trigger_line(

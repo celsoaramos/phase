@@ -7631,6 +7631,15 @@ fn infer_pronoun_unless_payer(
     if scan_contains(effect_before_unless, "creature's controller ") {
         return Some(TargetFilter::ParentTargetController);
     }
+    // CR 603.2 + CR 109.4 + CR 118.12a: "that source's controller … unless
+    // they sacrifice …" (Archfiend of Spite) — the controller of the source
+    // that dealt the triggering damage pays, not the damaged permanent's
+    // controller.
+    if scan_contains(effect_before_unless, "that source's controller ")
+        || scan_contains(effect_before_unless, "that source\u{2019}s controller ")
+    {
+        return Some(TargetFilter::TriggeringSourceController);
+    }
     None
 }
 
@@ -8619,12 +8628,17 @@ fn parse_unless_they_sacrifice_filter(input: &str) -> Option<(AbilityCost, &str)
         return None;
     }
 
-    // Strip leading article so `parse_target("target <phrase>")` reaches
-    // the type-phrase arm.
-    let stripped = alt((tag::<_, _, OracleError<'_>>("a "), tag("an ")))
-        .parse(branch_text)
-        .map(|(rest, _)| rest)
-        .unwrap_or(branch_text);
+    // CR 118.12a + CR 701.21a: an optional counted head ("two creatures",
+    // "that many permanents"); without one the payer sacrifices one object,
+    // whose leading article is stripped so `parse_target("target <phrase>")`
+    // reaches the type-phrase arm.
+    let (requirement, stripped) = parse_unless_sacrifice_count(branch_text).unwrap_or_else(|| {
+        let single = alt((tag::<_, _, OracleError<'_>>("a "), tag("an ")))
+            .parse(branch_text)
+            .map(|(rest, _)| rest)
+            .unwrap_or(branch_text);
+        (SacrificeRequirement::count(1), single)
+    });
     let target_phrase = format!("target {stripped}");
     let (filter, remainder) = super::oracle_target::parse_synthetic_target(&target_phrase);
     if matches!(filter, TargetFilter::Any) || !remainder.trim().is_empty() {
@@ -8637,9 +8651,35 @@ fn parse_unless_they_sacrifice_filter(input: &str) -> Option<(AbilityCost, &str)
     // triggering-player, and scoped-player punishers alike.
     let filter = add_controller(filter, ControllerRef::You);
     Some((
-        AbilityCost::Sacrifice(SacrificeCost::count(filter, 1)),
+        AbilityCost::Sacrifice(SacrificeCost::new(filter, requirement)),
         after,
     ))
+}
+
+/// CR 118.12a + CR 608.2h: the counted head of an unless sacrifice — a number
+/// of two or more ("two creatures") or the triggering event's amount ("that
+/// many permanents", read when the payment is offered). Returns the
+/// requirement and the plural type phrase after it.
+#[inline(never)]
+fn parse_unless_sacrifice_count(input: &str) -> Option<(SacrificeRequirement, &str)> {
+    alt((
+        map(
+            terminated(super::oracle_nom::quantity::parse_that_much_or_many, space1),
+            |qty| SacrificeRequirement::Quantity {
+                count: QuantityExpr::Ref { qty },
+            },
+        ),
+        map(
+            verify(
+                terminated(nom_primitives::parse_number, space1),
+                |n: &u32| *n >= 2,
+            ),
+            SacrificeRequirement::count,
+        ),
+    ))
+    .parse(input)
+    .ok()
+    .map(|(rest, requirement)| (requirement, rest))
 }
 
 /// CR 701.9 + CR 118.12: Parse the tail of "they discard ..." preserving
@@ -22833,6 +22873,22 @@ fn try_parse_source_deals_damage_trigger(lower: &str) -> Option<(TriggerMode, Tr
     Some((TriggerMode::DamageDone, def))
 }
 
+/// CR 120.3 + CR 109.4: "whenever a source [you control | an opponent
+/// controls] deals damage to ~" — the damage-received trigger of this object,
+/// with the damaging source's optional controller scope.
+#[inline(never)]
+fn parse_source_deals_damage_to_self(input: &str) -> OracleResult<'_, Option<ControllerRef>> {
+    all_consuming(delimited(
+        (alt((tag("whenever "), tag("when "))), tag("a source")),
+        opt(alt((
+            value(ControllerRef::You, tag(" you control")),
+            value(ControllerRef::Opponent, tag(" an opponent controls")),
+        ))),
+        (tag(" deals damage to "), tag("~")),
+    ))
+    .parse(input)
+}
+
 /// CR 120.1 + CR 120.3: grammatical voice of a damage-source subject.
 ///
 /// The two voices are not independent booleans: each exposes a different set
@@ -23434,20 +23490,17 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
         return Some(result);
     }
 
-    fn parse_source_deals_damage_to_self(input: &str) -> OracleResult<'_, ()> {
-        all_consuming(preceded(
-            alt((tag("whenever "), tag("when "))),
-            value((), (tag("a source "), tag("deals damage to "), tag("~"))),
-        ))
-        .parse(input)
-    }
-
     // CR 120.3: Damage to this card can cause an ability to trigger.
     // "this creature" / card name is normalized to ~ before trigger parsing.
-    if parse_source_deals_damage_to_self(lower).is_ok() {
+    if let Ok((_, controller)) = parse_source_deals_damage_to_self(lower) {
         let mut def = make_base();
         def.mode = TriggerMode::DamageReceived;
         def.valid_card = Some(TargetFilter::SelfRef);
+        // CR 109.4: "a source you control" / "a source an opponent controls"
+        // scopes the damaging source by its controller, as the passive "is
+        // dealt damage by a source an opponent controls" does.
+        def.valid_source =
+            controller.map(|c| TargetFilter::Typed(TypedFilter::default().controller(c)));
         return Some((TriggerMode::DamageReceived, def));
     }
 

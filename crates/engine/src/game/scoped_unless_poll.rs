@@ -262,8 +262,13 @@ pub(crate) fn answer(
             state.waiting_for = *wf;
             Ok(state.waiting_for.clone())
         }
-        UnlessSelectionPrep::ZeroDiscard => {
-            commit_payment(state, PlayerScopeUnlessAction::Discard, Vec::new(), events)
+        // CR 118.12a: a zero count is paid with no object chosen.
+        UnlessSelectionPrep::ZeroCount => {
+            let action = match cost {
+                AbilityCost::Sacrifice(_) => PlayerScopeUnlessAction::Sacrifice,
+                _ => PlayerScopeUnlessAction::Discard,
+            };
+            commit_payment(state, action, Vec::new(), events)
         }
         UnlessSelectionPrep::Unpayable => record_decline(state, events),
         // `payment_is_deferred_selection` keeps random discards out of the poll.

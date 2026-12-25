@@ -1,12 +1,14 @@
 //! Faixa C cobertura (mec39): cards played through the production reducer
 //! with their printed Oracle text, each beside a control case.
 
-use engine::game::scenario::{GameRunner, GameScenario, P0};
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::{AbilityCost, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::game_state::{CastPaymentMode, PayCostKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 fn pool(types: &[ManaType]) -> Vec<ManaUnit> {
@@ -134,4 +136,159 @@ fn tectonic_split_with_one_land_or_none() {
     );
     runner.resolve_top();
     assert_eq!(runner.state().objects[&split].zone, Zone::Battlefield);
+}
+
+// ---------------------------------------------------------------------------
+// Archfiend of Spite
+// ---------------------------------------------------------------------------
+
+const ARCHFIEND_OF_SPITE: &str = "Flying\nWhenever a source an opponent controls deals damage to this creature, that source's controller loses that much life unless they sacrifice that many permanents of their choice.\nMadness {3}{B}{B} (If you discard this card, discard it into exile. When you do, cast it for its madness cost or put it into your graveyard.)";
+const SHOCK: &str = "Shock deals 2 damage to any target.";
+
+/// P0's Archfiend of Spite, `caster`'s Shock in hand with {R} floating and
+/// priority on `caster`'s turn, and three vanilla permanents for P1.
+fn archfiend_board(caster: PlayerId) -> (GameRunner, ObjectId, ObjectId, Vec<ObjectId>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let archfiend = sc
+        .add_creature(P0, "Archfiend of Spite", 5, 6)
+        .from_oracle_text_with_keywords(&["Flying", "Madness"], ARCHFIEND_OF_SPITE)
+        .id();
+    let fodder = (0..3).map(|_| sc.add_vanilla(P1, 1, 1)).collect::<Vec<_>>();
+    let shock = sc
+        .add_spell_to_hand_from_oracle(caster, "Shock", true, SHOCK)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    sc.with_mana_pool(caster, pool(&[ManaType::Red]));
+    let mut runner = sc.build();
+    runner.state_mut().active_player = caster;
+    runner.state_mut().priority_player = caster;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: caster };
+    (runner, archfiend, shock, fodder)
+}
+
+/// Casts Shock at the Archfiend and resolves it, leaving whatever the
+/// resolution raised.
+fn shock_the_archfiend(runner: &mut GameRunner, shock: ObjectId, archfiend: ObjectId) {
+    cast(runner, shock);
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(archfiend)],
+            })
+            .expect("the Archfiend is a legal target");
+    }
+    for _ in 0..4 {
+        if runner.state().objects[&shock].zone != Zone::Stack {
+            break;
+        }
+        runner.pass_holding_team().expect("priority passes");
+    }
+    assert_eq!(runner.state().objects[&shock].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&archfiend].damage_marked, 2);
+}
+
+/// Resolves the Archfiend trigger up to its unless payment, which the source's
+/// controller (P1) decides.
+fn trigger_to_unless_payment(runner: &mut GameRunner) {
+    assert_eq!(runner.state().stack.len(), 1, "the Archfiend trigger waits");
+    runner.resolve_top();
+    let WaitingFor::UnlessPayment { player, cost, .. } = runner.state().waiting_for.clone() else {
+        panic!(
+            "the source's controller decides the unless cost: {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        player, P1,
+        "that source's controller pays, not the Archfiend's"
+    );
+    assert!(matches!(cost, AbilityCost::Sacrifice(_)), "{cost:?}");
+}
+
+/// CR 120.3 + CR 603.2 + CR 118.12a + CR 701.21a: Shock from P1 deals 2 to
+/// the Archfiend; P1 sacrifices that many (two) permanents of their choice and
+/// loses no life.
+#[test]
+fn archfiend_of_spite_opponent_pays_by_sacrificing_that_many() {
+    let (mut runner, archfiend, shock, fodder) = archfiend_board(P1);
+    shock_the_archfiend(&mut runner, shock, archfiend);
+    trigger_to_unless_payment(&mut runner);
+    runner
+        .act(GameAction::PayUnlessCost { pay: true })
+        .expect("P1 chooses to pay");
+    let WaitingFor::WardSacrificeChoice {
+        player,
+        permanents,
+        remaining,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "P1 chooses what to sacrifice: {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        (player, remaining),
+        (P1, 2),
+        "that many: the 2 damage dealt"
+    );
+    assert!(fodder.iter().all(|id| permanents.contains(id)));
+    assert!(!permanents.contains(&archfiend), "only P1's permanents");
+    for (picked, id) in [fodder[0], fodder[2]].into_iter().enumerate() {
+        if picked == 1 {
+            assert!(
+                matches!(
+                    runner.state().waiting_for,
+                    WaitingFor::WardSacrificeChoice { remaining: 1, .. }
+                ),
+                "one paid, one still owed: {:?}",
+                runner.state().waiting_for
+            );
+            assert_eq!(runner.state().players[1].life, 20, "not yet resolved");
+        }
+        runner
+            .act(GameAction::SelectCards { cards: vec![id] })
+            .expect("a permanent pays part of the cost");
+    }
+    assert_eq!(runner.state().objects[&fodder[0]].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&fodder[2]].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&fodder[1]].zone, Zone::Battlefield);
+    assert_eq!(runner.state().players[1].life, 20, "paid: no life lost");
+    assert_eq!(runner.state().players[0].life, 20);
+}
+
+/// CR 118.12a: declining the sacrifice, P1 loses that much (2) life; and
+/// control: P0's own Shock on the Archfiend triggers nothing, since the source
+/// isn't an opponent's.
+#[test]
+fn archfiend_of_spite_declined_costs_life_and_own_source_does_not_trigger() {
+    let (mut runner, archfiend, shock, fodder) = archfiend_board(P1);
+    shock_the_archfiend(&mut runner, shock, archfiend);
+    trigger_to_unless_payment(&mut runner);
+    runner
+        .act(GameAction::PayUnlessCost { pay: false })
+        .expect("P1 declines");
+    assert_eq!(runner.state().players[1].life, 18, "that much life: 2");
+    assert_eq!(runner.state().players[0].life, 20);
+    assert!(fodder
+        .iter()
+        .all(|id| runner.state().objects[id].zone == Zone::Battlefield));
+
+    let (mut runner, archfiend, shock, _) = archfiend_board(P0);
+    shock_the_archfiend(&mut runner, shock, archfiend);
+    assert!(
+        runner.state().stack.is_empty(),
+        "P0's own source doesn't trigger the Archfiend: {:?}",
+        runner.state().stack
+    );
+    assert_eq!(runner.state().players[1].life, 20);
+    assert_eq!(runner.state().players[0].life, 20);
 }

@@ -40612,7 +40612,10 @@ fn resolve_unless_payer(
         // CR 702.21a + CR 603.7c: Ward firing on `BecomesTarget` produces a
         // counter ability whose unless-payer is the controller of the
         // offending spell — resolved via the trigger event's source object.
-        TargetFilter::TriggeringSpellController => {
+        // CR 603.2 + CR 109.4: "that source's controller … unless they …"
+        // (Archfiend of Spite) — the controller of the triggering event's
+        // source object, by the same event-context lookup.
+        TargetFilter::TriggeringSpellController | TargetFilter::TriggeringSourceController => {
             crate::game::targeting::resolve_event_context_target(state, payer, ability.source_id)
                 .and_then(|target| match target {
                     TargetRef::Player(p) => Some(p),
