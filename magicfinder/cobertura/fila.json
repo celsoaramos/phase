@@ -436,10 +436,10 @@
   },
   {
    "carta": "Vaevictis Asmadi, the Dire",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 31,
-   "motivo": "'for each player, choose target permanent that player controls' + sacrifício de todos os escolhidos e revelação por jogador não é representável.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Overclocked Electromancer",
@@ -609,10 +609,10 @@
   },
   {
    "carta": "Hollow Marauder",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 56,
-   "motivo": "'For each of those opponents who didn't discard a card with mana value 4 or greater' (contagem condicional sobre o descarte de cada oponente) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Sentinel Tower",
@@ -771,8 +771,8 @@
    "carta": "Archangel of Strife",
    "estado": "bloqueada",
    "grupo": 80,
-   "motivo": "Escolha guerra/paz por jogador ao entrar e efeitos por escolha não existem.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "as peças por jogador já existem pela Two Streams Facility (escolha de rótulo guardada por jogador e o filtro ControllerChoseLabel), e \"When ~ enters, each player chooses war or peace\" já é lido; faltam (1) a forma \"As ~ enters\" (escolha de cada jogador como substituição de entrada, CR 614.12), e (2) \"players who chose war\" ligado a ESTA Archangel: com duas Archangels cada jogador escolhe uma vez para cada uma, e a escolha guardada por jogador (a \"última\") faria a segunda escolha apagar a primeira; é preciso guardar a escolha de cada jogador no próprio objeto (CR 607.2d)",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Vedalken Squirrel-Whacker",
@@ -1071,8 +1071,8 @@
    "carta": "Karn's Sylex",
    "estado": "bloqueada",
    "grupo": 129,
-   "motivo": "o CantPayCost de PayLife não tem contexto \"para lançar magias ou ativar habilidades que não sejam de mana\"",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "o CantPayCost de PayLife não tem a exceção \"abilities that aren't mana abilities\": ActivationExemption::ManaAbilities já existe (CantActivateDuring), mas a checagem de pagar vida como custo (can_pay_life_cast_or_activation_cost / pay_life_as_cast_or_activation_cost, cerca de dez chamadas em casting, casting_costs e cost_payability) não sabe se o custo é de uma habilidade de mana (CR 605.1a); falta levar esse dado até a checagem.",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Aurelia's Fury",
@@ -1315,8 +1315,8 @@
    "carta": "Alexander, Ship's Fool",
    "estado": "bloqueada",
    "grupo": 167,
-   "motivo": "oponente aleatório mais maior valor de mana entre os cards revelados não são lidos juntos",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "duas peças: (1) \"where X is the greatest mana value among cards revealed this way\" sai fácil como máximo sobre o conjunto rastreado da revelação por jogador (o mesmo do Selvala), testado só no parser; (2) \"deals X damage to a random opponent\" não tem destinatário: a forma \"Choose an opponent at random. ~ deals 3 damage to that player.\" já joga (Choose aleatório + jogador escolhido), mas a frase única precisa ser dividida em escolha + dano dentro da cadeia, e os pedaços da cadeia precisam ser trechos do texto impresso; usar alvo aleatório seria errado (não é alvo: hexproof e Leyline of Sanctity não impedem, CR 115.1).",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Niv-Mizzet, Guildpact",
@@ -1540,10 +1540,10 @@
   },
   {
    "carta": "Obeka, Brute Chronologist",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 198,
-   "motivo": "o 'may' é do jogador ativo; não existe referência de jogador (TargetFilter) que resolva para o jogador ativo em optional_player/resolve_effect_player_ref — ControllerRef::ActivePlayer só existe como eixo de controlador em filtro de objeto.",
-   "branch": "card/mf-cobertura-20261224-cel46"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Prairie Dog",
@@ -1674,8 +1674,8 @@
    "carta": "Turtle Tracks",
    "estado": "bloqueada",
    "grupo": 217,
-   "motivo": "'Any number of target players may each search ... put it onto the battlefield under their control' : o 'under their control' por jogador alvo fica sem antecedente.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"put it onto the battlefield under their control\" sob \"any number of target players may each search their library\" fica sem antecedente: o grupo de jogadores-alvo declarados (DeclaredPlayer) é recusado de propósito como dono do controle na entrada (map_relative_player_scope), porque filter.rs leria o primeiro jogador-alvo e todas as terras entrariam sob um jogador só. A leitura certa é o dono da carta buscada (CR 400.3 + CR 108.3: a carta achada na biblioteca \"their\" é desse jogador), mas o \"it\" da busca não carrega a origem \"their library\", então name_entry_control_antecedent não chega a MovedObjectOwner; a busca e a colocação viram lacuna inteira",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Curse of Surveillance",
@@ -1995,8 +1995,8 @@
    "carta": "Biomantic Mastery",
    "estado": "bloqueada",
    "grupo": 264,
-   "motivo": "a segunda contagem pede um segundo jogador-alvo distinto ligado ao próprio filtro (ControllerRef só lê o primeiro jogador-alvo), e a primeira frase gera um TargetOnly com filtro vazio; precisa de referência por slot de jogador-alvo.",
-   "branch": "card/mf-cobertura-20261224-cel46"
+   "motivo": "a referência por slot de jogador-alvo já existe (ControllerRef::DeclaredPlayer com grupo declarado, como em \"Target player draws a card, then another target player draws a card\"); falta a quantidade \"for each creature another target player controls\" declarar um segundo jogador-alvo distinto do primeiro (CR 115.3) e contar pelos permanentes desse grupo, e a primeira frase gera um TargetOnly de filtro vazio em vez de um alvo jogador com grupo.",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Mindstorm Crown",
@@ -2058,8 +2058,8 @@
    "carta": "Keen-Eared Sentry",
    "estado": "bloqueada",
    "grupo": 273,
-   "motivo": "falta modo estático de limite de venture para oponentes",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "falta modo estático de limite de venture para oponentes; o motor já tem PerTurnCastLimit e PerTurnDrawLimit, e um terceiro irmão PerTurnVentureLimit seria proliferação: o certo é antes parametrizar esses limites por ação (lançar, comprar, venture) num só modo de limite por turno, e então ler \"can't venture into the dungeon more than once each turn\" (CR 101.2 + CR 309.5).",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Prisoner's Dilemma",
@@ -2496,9 +2496,9 @@
   {
    "carta": "Varchild's War-Riders",
    "estado": "bloqueada",
-   "grupo": 338,
-   "motivo": "o custo de manutenção cumulativa \"have an opponent create a 1/1 red Survivor creature token\" é um custo-efeito feito por outro jogador, que o motor não paga",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "motivo": "o custo \"have an opponent create a token\" exige escolher um oponente por marcador de idade (em multijogador, oponentes diferentes por ficha); o pagamento por escolha (mec38) só escolhe objetos, não jogadores, e o Token do custo cria para o controlador quando não há jogador escolhido",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 338
   },
   {
    "carta": "War Historian",
@@ -2744,10 +2744,10 @@
   },
   {
    "carta": "Anurid Scavenger",
-   "estado": "bloqueada",
-   "grupo": 386,
-   "motivo": "o custo do \"unless\" (\"put a card from your graveyard on the bottom of your library\") não existe como custo: o custo de pôr no grimório só cobre o próprio card",
-   "branch": "card/mf-cobertura-20261219-cel5"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec38): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 386
   },
   {
    "carta": "Kotose, the Silent Spider",
@@ -3594,7 +3594,8 @@
    "carta": "Cait, Cage Brawler",
    "estado": "bloqueada",
    "grupo": 26,
-   "motivo": "\"you and defending player each draw a card, then discard a card\": o par só é distribuído sem escolha encadeada (o descarte de cada um precisaria de coordenação APNAP); falta também comparar o valor de mana das cartas descartadas"
+   "motivo": "duas peças: (1) \"you and defending player each draw a card, then discard a card\" é recusado de propósito (seat_order_is_unobservable): a descarte escolhida feita jogador por jogador deixa o segundo ver a carta do primeiro antes de escolher, e CR 101.4 pede as escolhas em ordem APNAP e as descartas juntas; só o sacrifício sozinho tem esse coordenador; (2) \"the card with the greatest mana value among those cards or tied\" pede comparar as cartas descartadas por cada jogador",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Custodi Squire",
@@ -3673,7 +3674,8 @@
    "carta": "Eumidian Wastewaker",
    "estado": "bloqueada",
    "grupo": 76,
-   "motivo": "\"you and defending player each discard a card or sacrifice a permanent\": o par você+jogador defensor só é distribuído para efeitos sem escolha (ou um sacrifício sozinho); descarte com escolha e a escolha entre descartar e sacrificar não têm coordenação APNAP"
+   "motivo": "\"you and defending player each discard a card or sacrifice a permanent\" é recusado de propósito (seat_order_is_unobservable): uma escolha entre descartar e sacrificar feita jogador por jogador é observável, e CR 101.4 pede as escolhas em ordem APNAP antes das ações; o coordenador existe só para o sacrifício sozinho. Depois, \"a card for each land card put into a graveyard this way\" teria de contar as cartas das duas ações",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Reins of Power",
@@ -3690,31 +3692,31 @@
   },
   {
    "carta": "Sheltering Ancient",
-   "estado": "bloqueada",
-   "grupo": 81,
-   "motivo": "o custo de cumulative upkeep \"put a +1/+1 counter on a creature an opponent controls\" (escolha de criatura do oponente como custo) não é suportado",
-   "branch": "card/mf-cobertura-20261219-cel2"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec38): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 81
   },
   {
    "carta": "Herald of Leshrac",
-   "estado": "bloqueada",
-   "grupo": 81,
-   "motivo": "O custo de cumulative upkeep \"Gain control of a land you don't control\" (EffectCost GainControl com escolha de terreno) não é pagável pela autoridade de pagamento de cumulative upkeep, então o gatilho de manutenção não é sintetizado.",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec38): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 81
   },
   {
    "carta": "Jötun Grunt",
    "estado": "bloqueada",
-   "grupo": 81,
-   "motivo": "O custo de cumulative upkeep \"Put two cards from a single graveyard on the bottom of their owner's library\" (EffectCost PutAtLibraryPosition com escolha de cards) não é pagável pela autoridade de pagamento de cumulative upkeep, então o gatilho de manutenção não é sintetizado.",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "motivo": "o pagamento por escolha de objeto (mec38) cobre um card por perna, mas aqui cada marcador de idade pede dois cards de um mesmo cemitério (cemitérios diferentes por marcador são permitidos); a restrição \"from a single graveyard\" só existe para alvos (TargetSelectionConstraint::SameZoneOwner) e o PutAtLibraryPosition do custo não a carrega",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 81
   },
   {
    "carta": "Karplusan Minotaur",
    "estado": "bloqueada",
-   "grupo": 81,
-   "motivo": "O custo de cumulative upkeep \"Flip a coin\" (EffectCost FlipCoins) não é aceito pela autoridade de pagamento (supports_effect_cost_payment só cobre marcadores, mana fixa e compra), então o gatilho de manutenção não é sintetizado e nenhuma moeda é lançada.",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "motivo": "os gatilhos de moeda agora jogam certo (o alvo do dano da moeda perdida é anunciado por um oponente, testado), mas o custo de manutenção cumulativa \"Flip a coin\" segue sem pagamento: a escolha do Krark's Thumb (CR 614.1a) teria de suspender e retomar o pagamento da manutenção, e o pagador determinístico de custo-efeito não carrega isso, então o gatilho de manutenção não é instalado",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 81
   },
   {
    "carta": "Drana, the Last Bloodchief",
@@ -4301,10 +4303,10 @@
   },
   {
    "carta": "Thought Lash",
-   "estado": "bloqueada",
-   "grupo": 551,
-   "motivo": "não existe gatilho \"when a player doesn't pay ~'s cumulative upkeep\": o cumulative upkeep sintetizado não emite evento de recusa",
-   "branch": "card/mf-cobertura-20261218-cel1"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec38): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261224-mec38",
+   "grupo": 551
   },
   {
    "carta": "Graceful Reprieve",
@@ -6532,7 +6534,8 @@
    "carta": "Furygale Flocking",
    "estado": "bloqueada",
    "grupo": 30,
-   "motivo": "voar voltou às fichas; falta a obrigação \"attack that opponent this turn if able\" ligada ao oponente de cada volta (o \"for each opponent\" é só contagem; a iteração por jogador troca o controlador da cadeia)."
+   "motivo": "duas peças: (1) \"that attack that opponent this turn if able\" é cortado da lista de palavras-chave da ficha e nenhuma ficha leva a obrigação de atacar (CR 508.1d) — só o Encore a põe, dentro do seu resolvedor próprio; (2) \"for each opponent, create two …\" fica como repetição sem jogador por volta, então \"that opponent\" não tem referente; o lote por oponente (destino EachPlayer) só aceita uma ficha por oponente e destino de entrada atacando, e aqui as fichas não entram atacando",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Isperia the Inscrutable",
@@ -7619,8 +7622,9 @@
   },
   {
    "carta": "Shredder, Shadow Master",
-   "estado": "bloqueada",
-   "motivo": "'for each other opponent, create a token that's a copy of ~ tapped and attacking that player' pede a contagem de oponentes exceto o jogador atacado (ancorada no evento de ataque) e destino por jogador no CopyTokenOf (TokenAttackDestination::EachPlayer só é resolvido em Effect::Token, não no token_copy); em 1x1 não cria nada, a lacuna pesa só em mesa de 3+. A 2ª habilidade (metade da vida) já é lida"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Dack Fayden, Helping Hand",
@@ -7833,7 +7837,8 @@
   {
    "carta": "Breeches, Brazen Plunderer",
    "estado": "bloqueada",
-   "motivo": "'the top card of each of those opponents' libraries' pede um escopo de jogador = os oponentes que levaram dano NESTE evento do gatilho em lote; não há PlayerFilter de recipiente do evento (EventContextPlayerCount só conta). OpponentDealtDamage é do turno inteiro e repetiria o oponente de um dano anterior"
+   "motivo": "\"exile the top card of each of those opponents' libraries\" pede um escopo de jogador que ainda não existe: os oponentes atingidos no lote de dano do gatilho (\"one or more Pirates … deal damage to your opponents\"). Só existe a contagem desses jogadores (EventContextPlayerCount), não o conjunto como escopo; PlayerFilter::OpponentDealtDamage lê o turno inteiro, o que pegaria oponentes atingidos antes. Hoje o exílio cai num alvo vazio (ChangeZone sobre Any)",
+   "branch": "card/mf-cobertura-20261224-jog17"
   },
   {
    "carta": "Chain Assassination",
