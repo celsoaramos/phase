@@ -32157,9 +32157,11 @@ mod tests {
     /// declaration, so later "that player" / "it" readers keep it as their
     /// antecedent, and the remainder is reported as a `TargetFallback` coverage
     /// gap instead of being dropped silently. One verbatim printed clause per
-    /// recognizer arm that a printed card still reaches: an "or" leg, "other
-    /// than", "who" (triggered and activated), "with", "controlled by", "for
-    /// each", and a coordinated declared target.
+    /// recognizer arm that a printed card still reaches: an "or" leg, "who"
+    /// (triggered and activated), "with", "controlled by", "for each", and a
+    /// coordinated declared target. The "other than" arm has no printed card
+    /// left: "other than a basic land card" (Surgical Extraction, Extirpate) is
+    /// now read as an exclusion of the target population.
     ///
     /// Reach guards: Daretti's −6 reaches the same fallback with an empty
     /// remainder, keeps its cross-zone `TargetOnly` and reports nothing;
@@ -32178,14 +32180,6 @@ mod tests {
             // an exile-zone target (relato de 08/12), so it is not listed here;
             // its "If that permanent or card has a time counter" guard stays a
             // reported Condition_If gap.
-            (
-                "Surgical Extraction",
-                "({B/P} can be paid with either {B} or 2 life.)\nChoose target card in a graveyard other than a basic land card. Search its owner's graveyard, hand, and library for any number of cards with the same name as that card and exile them. Then that player shuffles.",
-                strings(&[]),
-                strings(&["Instant"]),
-                strings(&[]),
-                "other than a basic land card",
-            ),
             (
                 "Oath of Mages",
                 "At the beginning of each player's upkeep, that player chooses target player who has more life than they do and is their opponent. The first player may have this enchantment deal 1 damage to the second player.",

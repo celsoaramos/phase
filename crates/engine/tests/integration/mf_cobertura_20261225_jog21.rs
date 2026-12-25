@@ -1968,3 +1968,63 @@ fn flesh_puts_counters_equal_to_the_exiled_cards_power() {
 fn flesh_with_a_one_power_card_puts_one_counter() {
     assert_eq!(flesh(1), (Zone::Exile, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Extirpate: "Choose target card in a graveyard other than a basic land card.
+// Search its owner's graveyard, hand, and library for all cards with the same
+// name as that card and exile them. Then that player shuffles."
+// CR 205.4a: "basic" is a supertype, so a nonbasic land card stays a legal
+// target and only basic land cards are excluded.
+// ---------------------------------------------------------------------------
+
+const EXTIRPATE: &str = "Choose target card in a graveyard other than a basic land card. Search \
+its owner's graveyard, hand, and library for all cards with the same name as that card and exile \
+them. Then that player shuffles.";
+
+/// P0 casts Extirpate at a land card named `name` in P1's graveyard (basic or
+/// not), with a second copy in P1's hand. Returns `None` when the target is
+/// refused, else the zones of the target and the copy.
+fn extirpate_land(name: &str, basic: bool) -> Option<(Zone, Zone)> {
+    use engine::types::card_type::Supertype;
+    use engine::types::mana::ManaUnit;
+
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let target = sc.add_land_to_graveyard(P1, name).id();
+    let copy = sc.add_land_to_hand(P1, name).id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Extirpate", true, EXTIRPATE)
+        .id();
+    sc.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![])],
+    );
+    let mut runner = sc.build();
+    for id in [target, copy] {
+        let obj = runner.state_mut().objects.get_mut(&id).unwrap();
+        if basic {
+            obj.card_types.supertypes.push(Supertype::Basic);
+            obj.base_card_types = obj.card_types.clone();
+        }
+    }
+    runner
+        .cast(spell)
+        .target_objects(&[target])
+        .try_resolve()
+        .ok()?;
+    let state = runner.state();
+    Some((state.objects[&target].zone, state.objects[&copy].zone))
+}
+
+#[test]
+fn extirpate_exiles_every_copy_of_a_nonbasic_land_card() {
+    assert_eq!(
+        extirpate_land("Strip Mine", false),
+        Some((Zone::Exile, Zone::Exile))
+    );
+}
+
+#[test]
+fn extirpate_cannot_target_a_basic_land_card() {
+    assert_eq!(extirpate_land("Swamp", true), None);
+}

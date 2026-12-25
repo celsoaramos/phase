@@ -5863,6 +5863,34 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     }
 
+    // CR 205.4a + CR 115.1: "<noun> other than a basic land card" (Surgical
+    // Extraction, Extirpate) excludes every object matching the inner type
+    // phrase. "Basic" is a supertype carried as a property, so the exclusion
+    // is the negation of the whole inner filter (a nonbasic land still
+    // qualifies), not one negated card type. The phrase must close the noun
+    // phrase; "other than a basic land card from it" belongs to another shape.
+    let mut excluded_kind: Option<TargetFilter> = None;
+    {
+        let remaining_kind = lower[pos..].trim_start();
+        let kind_offset = lower[pos..].len() - remaining_kind.len();
+        if let Ok((after, (_, _, head, _))) = (
+            tag::<_, _, OracleError<'_>>("other than "),
+            alt((tag("an "), tag("a "))),
+            take_until(" card"),
+            terminated(tag(" card"), peek(alt((eof, tag("."), tag(","))))),
+        )
+            .parse(remaining_kind)
+        {
+            let (inner, inner_rest) = parse_type_phrase_folding(head);
+            if inner_rest.trim().is_empty()
+                && matches!(&inner, TargetFilter::Typed(tf) if !tf.type_filters.is_empty())
+            {
+                excluded_kind = Some(inner);
+                pos += kind_offset + (remaining_kind.len() - after.len());
+            }
+        }
+    }
+
     // CR 205.3m + CR 608.2c: "that aren't / that isn't / not of the chosen
     // type" excludes the creature type chosen for the source, in the plural
     // (Patriarch's Bidding class) and the singular target form (Callous
@@ -6310,6 +6338,17 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     } else {
         filter
+    };
+    let filter = match excluded_kind {
+        Some(excluded) => TargetFilter::And {
+            filters: vec![
+                filter,
+                TargetFilter::Not {
+                    filter: Box::new(excluded),
+                },
+            ],
+        },
+        None => filter,
     };
     let filter = if let Some(controller) = exclude_owned_by_controller {
         TargetFilter::And {
@@ -16189,6 +16228,47 @@ mod tests {
         };
         assert_eq!(typed.controller, Some(ControllerRef::You));
         assert!(typed.properties.contains(&expected));
+    }
+
+    /// CR 205.4a + CR 115.1: "card in a graveyard other than a basic land
+    /// card" (Extirpate, Surgical Extraction) excludes the basic land cards: the
+    /// inner phrase is negated whole, so a nonbasic land card is still in the
+    /// population. A phrase that continues after "card" ("… from it") is
+    /// another shape and is left unconsumed.
+    #[test]
+    fn other_than_a_typed_card_excludes_that_kind() {
+        let (filter, rest) =
+            parse_type_phrase_folding("card in a graveyard other than a basic land card");
+        assert_eq!(rest, "");
+        let TargetFilter::And { filters } = filter else {
+            panic!("expected the population and its exclusion, got {filter:?}");
+        };
+        let [TargetFilter::Typed(population), TargetFilter::Not { filter: excluded }] =
+            filters.as_slice()
+        else {
+            panic!("expected Typed + Not, got {filters:?}");
+        };
+        assert_eq!(population.type_filters, vec![TypeFilter::Card]);
+        assert!(population.properties.contains(&FilterProp::InZone {
+            zone: Zone::Graveyard
+        }));
+        assert_eq!(
+            **excluded,
+            TargetFilter::Typed(TypedFilter {
+                type_filters: vec![TypeFilter::Land],
+                controller: None,
+                properties: vec![FilterProp::HasSupertype {
+                    value: Supertype::Basic
+                }],
+            })
+        );
+
+        let (filter, rest) = parse_type_phrase_folding("card other than a basic land card from it");
+        assert!(
+            !matches!(filter, TargetFilter::And { .. }),
+            "a continued phrase must not claim the exclusion: {filter:?}"
+        );
+        assert!(rest.contains("other than"), "{rest:?}");
     }
 
     #[test]
