@@ -1316,3 +1316,70 @@ fn eye_of_yawgmoth_sacrificing_a_one_power_creature_reveals_one_card() {
     assert_eq!(zone(&y, elf), Zone::Graveyard);
     assert_eq!(zone(&y, ogre), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Unerring Sling {3} Artifact, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const UNERRING_SLING: &str = "{3}, {T}, Tap an untapped creature you control: This artifact \
+deals damage equal to the tapped creature's power to target attacking or blocking creature \
+with flying.";
+
+/// Attacks with a 2/5 flier, then activates the Sling tapping `pick` (the Ogre
+/// or the Elf). Returns the damage marked on the attacking flier.
+fn sling_damage(pick_ogre: bool) -> u32 {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
+    for _ in 0..3 {
+        sc.add_basic_land(P0, engine::types::mana::ManaColor::Red);
+    }
+    let sling = sc
+        .add_artifact_from_oracle(P0, "Unerring Sling", UNERRING_SLING)
+        .id();
+    let roc = sc.add_creature(P0, "Roc", 2, 5).flying().id();
+    let ogre = sc.add_creature(P0, "Ogre", 3, 3).id();
+    let elf = sc.add_creature(P0, "Elf", 1, 1).id();
+    let mut runner = sc.build();
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    runner
+        .declare_attackers(&[(roc, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("declare attackers");
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: sling,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        },
+    );
+    let pick = if pick_ogre { ogre } else { elf };
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::PayCost { choices, .. } => {
+                // CR 701.26a: the attacking Roc is already tapped and can't pay.
+                assert!(choices.contains(&ogre) && choices.contains(&elf));
+                assert!(!choices.contains(&roc));
+                act(&mut runner, GameAction::SelectCards { cards: vec![pick] });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => {
+                assert!(runner.state().objects[&pick].tapped);
+                return runner.state().objects[&roc].damage_marked;
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("the Sling never resolved: {:?}", runner.state().waiting_for);
+}
+
+#[test]
+fn unerring_sling_deals_the_tapped_creatures_power() {
+    // CR 118.1 + CR 701.26a: the creature tapped to pay the cost sets the
+    // damage: the 3-power Ogre deals 3, the 1-power Elf deals 1.
+    assert_eq!(sling_damage(true), 3);
+    assert_eq!(sling_damage(false), 1);
+}

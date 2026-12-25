@@ -2822,7 +2822,7 @@ fn classify_possessive_referent(prefix: &str) -> Option<ObjectScope> {
 /// trigger-condition event in the same ability. The participle binds the
 /// possessive referent to the cost-paid / event-condition object:
 ///
-/// - cost participles: `sacrificed`, `exiled`, `discarded`, `milled`, `targeted`
+/// - cost participles: `sacrificed`, `tapped`, `exiled`, `discarded`, `milled`, `targeted`
 /// - trigger-condition participles: `destroyed`, `countered`, `returned`,
 ///   `revealed`, `drawn`, `copied`, `discovered`
 ///
@@ -2836,6 +2836,7 @@ fn parse_possessive_participle(input: &str) -> OracleResult<'_, ()> {
             // alt() has an arity limit; group cost vs. trigger-condition forms.
             alt((
                 tag("sacrificed"),
+                tag("tapped"),
                 tag("exiled"),
                 tag("discarded"),
                 tag("milled"),
@@ -8757,6 +8758,21 @@ mod tests {
     fn parse_event_context_possessive_sacrificed_creature_power() {
         assert_eq!(
             parse_event_context_quantity("the sacrificed creature's power"),
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::CostPaidObject,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                }
+            })
+        );
+    }
+
+    /// CR 118.1: "the tapped creature's power" names the creature tapped to
+    /// pay a cost (Unerring Sling), like the sacrificed one.
+    #[test]
+    fn parse_event_context_possessive_tapped_creature_power() {
+        assert_eq!(
+            parse_event_context_quantity("the tapped creature's power"),
             Some(QuantityExpr::Ref {
                 qty: QuantityRef::Power {
                     scope: ObjectScope::CostPaidObject,

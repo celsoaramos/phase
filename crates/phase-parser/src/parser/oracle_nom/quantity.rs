@@ -6721,10 +6721,14 @@ fn parse_chosen_revealed_object_phrase(input: &str) -> OracleResult<'_, ()> {
 ///
 /// CR 701.17a: "milled" — card moved library → graveyard by the mill action.
 /// "returned" names an object moved to another zone by a previous instruction.
+/// CR 118.1 + CR 701.26a: "tapped" — the creature tapped to pay a cost ("Tap an
+/// untapped creature you control: … the tapped creature's power", Unerring
+/// Sling).
 fn parse_cost_paid_participle_noun(input: &str) -> OracleResult<'_, ()> {
     let (rest, _) = alt((
         alt((
             tag("sacrificed "),
+            tag("tapped "),
             tag("exiled "),
             tag("discarded "),
             tag("milled "),
