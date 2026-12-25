@@ -10474,7 +10474,7 @@ fn declined_search_property_dependency(
 ) -> bool {
     match property {
         FilterProp::InTrackedSet { id } => *id == TrackedSetId(0),
-        FilterProp::DistinctFrom { reference } => {
+        FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
             declined_search_filter_dependency(state, reference, information, context)
         }
         FilterProp::Cmc { value, .. } | FilterProp::PtComparison { value, .. } => {
@@ -14101,6 +14101,7 @@ fn protection_target_reads_filter_population(
     use crate::types::keywords::{ProtectionColorSet, ProtectionTarget};
     match target {
         ProtectionTarget::Filter(filter)
+        | ProtectionTarget::EachManaValueAmong(filter)
         | ProtectionTarget::EachColor(ProtectionColorSet::ColorsOf(filter)) => {
             filter::filter_operands_contain(filter, leaf)
         }
@@ -16581,6 +16582,52 @@ fn filter_is_parent_object_anaphor(filter: &TargetFilter) -> bool {
     )
 }
 
+/// CR 608.2c + CR 608.2d + CR 101.4: "each player chooses a nonland permanent
+/// and puts a doom counter on it" (Eye of Doom); "each player reveals their
+/// hand, chooses one card of each color from it, then discards all other
+/// nonland cards" (Noxious Vapors). Each seat's choice publishes that player's
+/// picks as the latest tracked set, and the co-scoped instruction right after it
+/// reads that set (`TrackedSet(0)` as its object, or "other than the chosen
+/// cards" in its discard filter). The picks are rebuilt every iteration, so the
+/// reader runs in the same seat's iteration; run as its own later loop, every
+/// seat's reader would read only the last player's picks.
+fn next_reads_this_seats_object_choice(
+    node: &ResolvedAbility,
+    next: &ResolvedAbility,
+    scope: &PlayerFilter,
+) -> bool {
+    next.player_scope.as_ref() == Some(scope)
+        && next.condition.is_none()
+        && matches!(
+            node.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                min: 1,
+                max: Some(1),
+                ..
+            } | Effect::ChooseFromZone { .. }
+        )
+        && effect_reads_latest_tracked_set(&next.effect)
+}
+
+/// CR 608.2c: whether `effect` reads the chain's latest tracked set — as its
+/// object (`TrackedSet(0)`) or through its discard filter (`InTrackedSet(0)`).
+fn effect_reads_latest_tracked_set(effect: &Effect) -> bool {
+    let is_latest = |id: &TrackedSetId| *id == TrackedSetId(0);
+    if matches!(effect.target_filter(), Some(TargetFilter::TrackedSet { id }) if is_latest(id)) {
+        return true;
+    }
+    match effect {
+        Effect::Discard {
+            filter: Some(filter),
+            ..
+        } => crate::types::ability::filter_contains_filter_prop(
+            filter,
+            &|prop| matches!(prop, FilterProp::InTrackedSet { id } if is_latest(id)),
+        ),
+        _ => false,
+    }
+}
+
 /// CR 608.2c + CR 118.12: whether the node `detach_after_player_scope_local_chain`
 /// is judging belongs to an instruction a per-seat performed gate governs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16660,10 +16707,11 @@ fn detach_after_player_scope_local_chain(
         referent_introduced || effect_introduces_per_iteration_referent(&node.effect);
     // CR 608.2c: the owner-shuffle continuation introduces its revealed card
     // inside this iteration without a second explicit scope on "put it".
-    let next_is_co_scoped_anaphoric_consumer = (next.player_scope.as_ref() == Some(scope)
+    let next_is_co_scoped_anaphoric_consumer = ((next.player_scope.as_ref() == Some(scope)
         || (next.player_scope.is_none() && is_owner_library_shuffle_scope(scope)))
         && referent_in_scope
-        && effect_consumes_parent_object_referent(&next.effect);
+        && effect_consumes_parent_object_referent(&next.effect))
+        || next_reads_this_seats_object_choice(node, &next, scope);
     if next_is_co_scoped_anaphoric_consumer {
         next.player_scope = None;
     }
@@ -17648,6 +17696,10 @@ fn mass_player_scope_filter(effect: &Effect) -> Option<&TargetFilter> {
 fn is_multi_target_player_filter(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Player | TargetFilter::Opponent => true,
+        // CR 115.1d: a player predicate names only players ("any
+        // number of target players other than that player" — Curse of
+        // Surveillance), so its chosen targets are player recipients too.
+        TargetFilter::PlayerMatching { .. } => true,
         TargetFilter::Typed(typed) => {
             typed.type_filters.is_empty()
                 && typed.properties.is_empty()
@@ -22883,6 +22935,19 @@ fn effect_iterates_over_parent_target(effect: &Effect) -> bool {
     {
         return true;
     }
+    // CR 705.2 + CR 608.2c: "for each creature, flip a coin. If you lose the flip,
+    // destroy that creature": the member is named by the coin's outcome.
+    if let Effect::FlipCoins {
+        win_effect,
+        lose_effect,
+        ..
+    } = effect
+    {
+        return [win_effect, lose_effect]
+            .into_iter()
+            .flatten()
+            .any(|branch| effect_iterates_over_parent_target(&branch.effect));
+    }
     // CR 701.55a + CR 608.2c: a villainous choice faced by the parent object's
     // controller or owner (Hunted by The Family's "For each of them, that
     // creature's controller faces a villainous choice") is slot-less, but its
@@ -25854,6 +25919,36 @@ fn hydrate_event_context_targets<'a>(
     Cow::Owned(resolved)
 }
 
+/// CR 608.2c: a `TargetOnly { LastCreated }` head hands its continuation the
+/// tokens the same effect just created. Any head that already names an object, or
+/// an effect that created none, is returned unchanged.
+fn bind_created_token_anaphor<'a>(
+    state: &GameState,
+    ability: &'a ResolvedAbility,
+) -> Cow<'a, ResolvedAbility> {
+    let names_created_tokens = matches!(
+        &ability.effect,
+        Effect::TargetOnly {
+            target: TargetFilter::LastCreated
+        }
+    ) && !ability
+        .targets
+        .iter()
+        .any(|target| matches!(target, TargetRef::Object(_)));
+    if !names_created_tokens || state.last_created_token_ids.is_empty() {
+        return Cow::Borrowed(ability);
+    }
+    let mut bound = ability.clone();
+    bound.set_unpinned_targets(
+        state
+            .last_created_token_ids
+            .iter()
+            .map(|id| TargetRef::Object(*id))
+            .collect(),
+    );
+    Cow::Owned(bound)
+}
+
 /// CR 400.7j: "If an effect causes an object to move to a public zone, other
 /// parts of that effect can find that object." When this instruction's own
 /// events moved an event referent, re-pin the later instructions' captured pin
@@ -26586,6 +26681,7 @@ fn settle_discard_result(state: &mut GameState, source: ObjectId, events: &[Game
             }
             GameEvent::Explored { .. }
             | GameEvent::OptionalEffectDeclined { .. }
+            | GameEvent::CumulativeUpkeepUnpaid { .. }
             | GameEvent::GameStarted
             | GameEvent::HiddenSearchViewed { .. }
             | GameEvent::TurnStarted { .. }
@@ -29831,6 +29927,7 @@ pub(crate) fn resolve_unpaid_unless_ability_chain(
     events: &mut Vec<GameEvent>,
     depth: u32,
 ) -> Result<(), EffectError> {
+    note_unpaid_cumulative_upkeep(ability, events);
     resolve_ability_chain_with_payment_choice(
         state,
         ability,
@@ -29839,6 +29936,22 @@ pub(crate) fn resolve_unpaid_unless_ability_chain(
         Some(AutoMayChoice::Decline),
     )
     .map(|_| ())
+}
+
+/// CR 702.24a: "Then you may pay [cost] for each age counter on it. If you
+/// don't, sacrifice it." When the unpaid instruction belongs to a cumulative
+/// upkeep ability (its context carries the keyword's tag), report the non-payment before that sacrifice resolves, so the
+/// departing permanent still observes it (CR 603.10 + CR 608.2c). Every
+/// unpaid path reaches here exactly once: a declined or failed prompt through
+/// [`resolve_unpaid_unless_ability_chain`], an unpayable or unoffered cost
+/// through the unless fallthrough in the chain resolver.
+fn note_unpaid_cumulative_upkeep(ability: &ResolvedAbility, events: &mut Vec<GameEvent>) {
+    if ability.context.ability_tag == Some(crate::types::ability::AbilityTag::CumulativeUpkeep) {
+        events.push(GameEvent::CumulativeUpkeepUnpaid {
+            player: ability.controller,
+            source_id: ability.source_id,
+        });
+    }
 }
 
 /// What a depth-0 chain entry does with the root's `forwarded_result_context`.
@@ -33420,6 +33533,9 @@ fn resolve_chain_body(
                 return Ok(ResolutionProgress::Waiting);
             }
         }
+        // CR 118.12 + CR 702.24a: no payment was offered (unpayable, or no
+        // payer may pay), so the effect happens unpaid.
+        note_unpaid_cumulative_upkeep(ability, events);
     }
 
     // CR 608.2d + CR 115.10a: An untargeted `PutCounter` recipient ("any
@@ -34203,6 +34319,7 @@ fn resolve_chain_body(
                     .as_deref()
                     .is_some_and(tail_reads_created_referent);
             let mut repetition_created: Vec<ObjectIncarnationRef> = Vec::new();
+            let repetition_events_start = events.len();
             while iteration < iterations {
                 // CR 104.1: a prior iteration ended the game; the counted loop
                 // must not resolve its effect again.
@@ -34586,6 +34703,14 @@ fn resolve_chain_body(
                     fold_repetition_created_referent(state, &mut repetition_created);
                 }
                 iteration += 1;
+            }
+            // CR 705.1 + CR 603.10a: "flip a coin for each creature … Destroy each creature
+            // whose coin comes up tails" (Rakdos, the Showstopper) destroys the losers in
+            // one instruction, so they leave together and see each other die.
+            if member_driven && matches!(effective.effect, Effect::FlipCoins { .. }) {
+                if let Some(batch) = events.get_mut(repetition_events_start..) {
+                    crate::game::zones::stamp_simultaneous_from_slice(state, batch);
+                }
             }
             if repeated_full_chain {
                 return Ok(progress);
@@ -35504,6 +35629,12 @@ fn resolve_chain_body(
         } else {
             ability
         };
+        // CR 608.2c: "Create a token. Put your choice of a … counter on it"
+        // (Vivien, Monsters' Advocate) names the created token through a
+        // `TargetOnly { LastCreated }` head; its child reads that object, never
+        // the ability source.
+        let created_parent = bind_created_token_anaphor(state, ability);
+        let ability: &ResolvedAbility = created_parent.as_ref();
         // CR 608.2c: a cast parent's typed metadata riders (enters-with-counter,
         // gains-modifications) are consumed, not resolved. Splice the metadata
         // run out of the walk so the generic tail below resolves the next
@@ -40578,7 +40709,10 @@ fn resolve_unless_payer(
         // CR 702.21a + CR 603.7c: Ward firing on `BecomesTarget` produces a
         // counter ability whose unless-payer is the controller of the
         // offending spell — resolved via the trigger event's source object.
-        TargetFilter::TriggeringSpellController => {
+        // CR 603.2 + CR 109.4: "that source's controller … unless they …"
+        // (Archfiend of Spite) — the controller of the triggering event's
+        // source object, by the same event-context lookup.
+        TargetFilter::TriggeringSpellController | TargetFilter::TriggeringSourceController => {
             crate::game::targeting::resolve_event_context_target(state, payer, ability.source_id)
                 .and_then(|target| match target {
                     TargetRef::Player(p) => Some(p),
@@ -40767,6 +40901,11 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
                         description: "Ranged sacrifice in a repeated effect cost".into(),
                     };
                 }
+                // CR 702.24a: N copies of "sacrifice <quantity>" sacrifice N
+                // times that quantity.
+                SacrificeRequirement::Quantity { count } => SacrificeRequirement::Quantity {
+                    count: count.scaled_by(n),
+                },
                 req @ (SacrificeRequirement::Variable
                 | SacrificeRequirement::Aggregate { .. }
                 | SacrificeRequirement::All) => req.clone(),
@@ -46041,6 +46180,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let reveal_top = |player: TargetFilter| Effect::RevealTop { player, count: 1 };
         let player = |id: u8| TargetRef::Player(PlayerId(id));
@@ -67837,6 +67977,7 @@ mod tests {
                     enter_with_counters: vec![],
                     second_keep: None,
                     constraint: None,
+                    conditional_enter_with_counters: Vec::new(),
                 }),
             ),
             (
@@ -69071,6 +69212,7 @@ mod tests {
                     redirect_object_filter: None,
                     recipient_object_filter: None,
                     redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                    mode: crate::types::ability::ReplacementMode::Mandatory,
                 })),
             ),
             (
@@ -69191,6 +69333,7 @@ mod tests {
                     enter_with_counters: vec![],
                     second_keep: None,
                     constraint: None,
+                    conditional_enter_with_counters: Vec::new(),
                 })),
             ),
             (
@@ -77824,6 +77967,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
         )
         .sub_ability(sub)
@@ -79284,6 +79428,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
         )
         .sub_ability(cast_sub);
@@ -84992,6 +85137,7 @@ mod parser_oracle_effect_tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             Effect::ExileHaunting {
                 target: TargetFilter::Any,

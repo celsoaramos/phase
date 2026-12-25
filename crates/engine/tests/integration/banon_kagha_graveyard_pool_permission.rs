@@ -272,32 +272,48 @@ fn raul_pool_qualifier_lowers_to_milled_this_turn_not_the_whole_graveyard() {
     );
 }
 
-/// CR 118.9: the second silent-drop guard, on a qualifier shape the
-/// first cut did not even recognise as a qualifier.
+/// CR 118.9 + CR 701.25a: the second silent-drop guard, on a qualifier shape
+/// the first cut did not even recognise as a qualifier.
 ///
-/// Eye of Duskmantle must stay unsupported. Two clauses would be dropped if it
-/// parsed: the surveil-this-turn pool restriction AND the "pay life equal to
-/// its mana value rather than paying its mana cost" alternative cost. Either
-/// drop alone is strictly more permissive than the printed card; together they
-/// grant the whole graveyard for free.
+/// Eye of Duskmantle's two clauses that a careless parse would drop are now
+/// both read: the surveil-this-turn pool restriction narrows BOTH halves of the
+/// combined permission, and the "pay life equal to its mana value rather than
+/// paying its mana cost" sentence is the permission's alternative cost. A
+/// permission missing either would be strictly more permissive than the card.
 #[test]
-fn eye_of_duskmantle_unrecognized_qualifier_shape_declines() {
+fn eye_of_duskmantle_qualifier_and_alternative_cost_are_both_read() {
+    use engine::types::ability::{AbilityCost, QuantityExpr, QuantityRef};
+    use engine::types::statics::{CastCostMode, CastExtraCost};
     let parsed = parse(EYE_OF_DUSKMANTLE_ORACLE, "Eye of Duskmantle");
-
-    assert!(
-        !parsed
-            .statics
-            .iter()
-            .any(|def| matches!(def.mode, StaticMode::GraveyardCastPermission { .. })),
-        "a pool qualifier this parser does not model must DECLINE the permission — \
-         emitting one here grants the entire graveyard AND drops the alternative \
-         cost; got {:?}",
-        parsed.statics
+    let permission = graveyard_permission(&parsed);
+    let affected = permission
+        .affected
+        .as_ref()
+        .expect("the permission names the cards it reaches");
+    assert_eq!(
+        properties_of(affected),
+        vec![FilterProp::CardActionThisTurn {
+            action: ThisTurnCardAction::Surveilled,
+        }],
+        "the pool must be exactly the cards surveilled this turn"
     );
-    assert_refused_by_the_static_parser(
-        &parsed,
-        "You may play lands and cast spells from among cards in your graveyard you've \
-         surveilled this turn.",
+    assert!(
+        matches!(
+            &permission.mode,
+            StaticMode::GraveyardCastPermission {
+                extra_cost: Some(CastExtraCost {
+                    cost: AbilityCost::PayLife {
+                        amount: QuantityExpr::Ref {
+                            qty: QuantityRef::SelfManaValue,
+                        },
+                    },
+                    mode: CastCostMode::Alternative,
+                }),
+                ..
+            }
+        ),
+        "the alternative cost must be kept: {:?}",
+        permission.mode
     );
 }
 

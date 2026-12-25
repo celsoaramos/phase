@@ -77,7 +77,8 @@ fn payment_is_deferred_selection(cost: &AbilityCost) -> bool {
             SacrificeRequirement::ObjectCount {
                 bounds: crate::types::ability::CostObjectCount::AtLeast { .. },
             }
-            | SacrificeRequirement::All => false,
+            | SacrificeRequirement::All
+            | SacrificeRequirement::Quantity { .. } => false,
         },
         // CR 701.9a + CR 701.9b: a chosen discard is a choice; a random one is
         // not (the game picks at payment time).
@@ -261,8 +262,13 @@ pub(crate) fn answer(
             state.waiting_for = *wf;
             Ok(state.waiting_for.clone())
         }
-        UnlessSelectionPrep::ZeroDiscard => {
-            commit_payment(state, PlayerScopeUnlessAction::Discard, Vec::new(), events)
+        // CR 118.12a: a zero count is paid with no object chosen.
+        UnlessSelectionPrep::ZeroCount => {
+            let action = match cost {
+                AbilityCost::Sacrifice(_) => PlayerScopeUnlessAction::Sacrifice,
+                _ => PlayerScopeUnlessAction::Discard,
+            };
+            commit_payment(state, action, Vec::new(), events)
         }
         UnlessSelectionPrep::Unpayable => record_decline(state, events),
         // `payment_is_deferred_selection` keeps random discards out of the poll.

@@ -454,6 +454,7 @@ fn damage_redirect_selfref_recipient_hosts_on_source_redirect_reads_the_only_slo
             redirect_object_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
             recipient_object_filter: Some(TargetFilter::SelfRef),
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: engine::types::ability::ReplacementMode::Mandatory,
         },
         vec![TargetRef::Object(chosen)],
         en_kor,
@@ -547,6 +548,7 @@ fn damage_redirect_context_ref_recipient_with_a_dead_source_installs_no_shield()
             redirect_object_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
             recipient_object_filter: Some(TargetFilter::SelfRef),
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: engine::types::ability::ReplacementMode::Mandatory,
         },
         vec![TargetRef::Object(chosen)],
         en_kor,
@@ -636,6 +638,7 @@ fn damage_redirect_declared_recipient_and_redirect_index_in_declaration_order() 
             redirect_object_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
             recipient_object_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: engine::types::ability::ReplacementMode::Mandatory,
         },
         vec![
             TargetRef::Object(recipient_creature),

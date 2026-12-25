@@ -1730,7 +1730,8 @@ pub(crate) fn filter(f: &$($mut_)? TargetFilter, v: &mut impl FnMut(Symbol<'_>))
         TargetFilter::Typed(typed) => {
             for prop in &$($mut_)? typed.properties {
                 match prop {
-                    FilterProp::DistinctFrom { reference } => filter(reference, v),
+                    FilterProp::DistinctFrom { reference }
+                    | FilterProp::PairedWith { reference } => filter(reference, v),
                     FilterProp::Cmc { value, .. } | FilterProp::PtComparison { value, .. } => {
                         quantity(value, v)
                     }

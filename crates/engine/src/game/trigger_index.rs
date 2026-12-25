@@ -308,6 +308,8 @@ pub(crate) fn keys_from_trigger_def(def: &TriggerDefinition) -> (Keys, bool) {
         | TriggerMode::LifeLostAll
         | TriggerMode::LifeChanged => push(TriggerEventKey::LifeChanged),
         TriggerMode::PayLife => return (keys, true),
+        // CR 702.24a: a rare per-source payment outcome; consulted on every event.
+        TriggerMode::CumulativeUpkeepUnpaid => return (keys, true),
         // CR 702.24a (cumulative upkeep) + CR 702.30 (echo): both synthesized
         // with `def.phase = Some(Upkeep)`, both matchers dispatch on
         // `PhaseChanged { phase }`.
@@ -683,7 +685,8 @@ pub(crate) fn keys_from_event(event: &GameEvent, state: &GameState) -> Keys {
         GameEvent::AttackerBecameBlockedByFilteredBlocker { .. } => push(TriggerEventKey::Blocks),
         GameEvent::CombatTaxPaid { .. }
         | GameEvent::CombatTaxDeclined { .. }
-        | GameEvent::OptionalEffectDeclined { .. } => {}
+        | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. } => {}
         GameEvent::BecomesTarget { .. } => push(TriggerEventKey::BecomesTarget),
         GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }

@@ -793,14 +793,18 @@ fn witness_payment_continuations_inner(
             .then_with(|| left.cmp_stable(right))
             .then_with(|| left_index.cmp(right_index))
     });
-    let direct_root_count = order
+    let partial_direct_payment_search = order
         .iter()
-        .take_while(|(_, action)| payment_action_priority(action) == 0)
-        .count();
-    let partial_direct_payment_search = direct_root_count > 0;
+        .any(|(_, action)| payment_action_priority(action) == 0);
     if partial_direct_payment_search {
-        order.truncate(direct_root_count);
+        // CR 601.2h: finishing the payment stays among the certified roots. When the
+        // only taps left are refused by the AI (a Talisman whose colored mana the cost
+        // still needs, next to Inspiring Statuary), it is the one that casts the spell.
+        order.retain(|(_, action)| {
+            payment_action_priority(action) == 0 || matches!(action, GameAction::PassPriority)
+        });
     }
+    let direct_root_count = order.len();
     let attempt_budget = match policy {
         SearchPolicy::EveryRoot => (if partial_direct_payment_search {
             direct_root_count * 4

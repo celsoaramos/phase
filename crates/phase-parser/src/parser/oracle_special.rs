@@ -497,6 +497,23 @@ pub(super) fn parse_mayhem_keyword(line: &str) -> Option<Keyword> {
     Some(Keyword::Mayhem(cost))
 }
 
+/// CR 702.187c: "Mayhem" without a cost means "You may play this card from your
+/// graveyard if you discarded it this turn." On a land the play is the land play
+/// itself (CR 305.1), which pays no cost, so the keyword carries
+/// `ManaCost::NoCost` (CR 202.1b: a land has no mana cost). A nonland card with a
+/// bare "Mayhem" would be cast paying its own costs, not an alternative cost,
+/// which `Keyword::Mayhem` does not model, so this declines for nonlands and the
+/// line stays a gap. `lower` is the reminder-stripped, lowercase line.
+pub(super) fn parse_costless_land_mayhem_keyword(lower: &str, is_land: bool) -> Option<Keyword> {
+    if !is_land {
+        return None;
+    }
+    let parsed: nom::IResult<&str, (), OracleError<'_>> =
+        value((), (tag("mayhem"), opt(char('.')), nom::combinator::eof)).parse(lower.trim());
+    parsed.ok()?;
+    Some(Keyword::Mayhem(ManaCost::NoCost))
+}
+
 /// CR 702.24a: Dispatch a cumulative-upkeep cost text into a typed
 /// `AbilityCost`. Tries disjunctive mana (`"{G} or {W}"`), then pure mana
 /// (`"{1}"`), then falls back to the generic single-cost parser (which handles

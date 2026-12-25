@@ -312,7 +312,8 @@ fn fiery_annihilation_narrows_equipment_slot_and_binds_rider_to_creature_slot() 
 /// lower to the filter-matched host (`AttachedTo { Host { ParentTarget } }`)
 /// and invent NO `DeclaredTarget` — the no-invented-slot guard is the
 /// load-bearing half. Shackles of Treachery's granted-trigger clause names no
-/// slot either and keeps its pre-existing `unparsed_verb_arguments` gap.
+/// slot either: its "attached to it" names the granted creature itself
+/// (CR 603.2 + CR 109.5), with no declared slot.
 #[test]
 fn referents_without_a_declared_slot_lower_to_the_filter_matched_host() {
     for (oracle, name, core) in [
@@ -348,8 +349,8 @@ fn referents_without_a_declared_slot_lower_to_the_filter_matched_host() {
     );
     let json = serde_json::to_string(&parsed).expect("serialize parse");
     assert!(
-        json.contains("unparsed_verb_arguments"),
-        "Shackles keeps its granted-trigger gap: {json}"
+        !json.contains("unparsed_verb_arguments"),
+        "Shackles: the granted trigger's \"attached to it\" parses: {json}"
     );
     assert!(
         !json.contains("DeclaredTarget"),

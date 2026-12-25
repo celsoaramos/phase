@@ -358,6 +358,7 @@ pub fn resolve(
         }),
         prior_kept: vec![],
         constraint,
+        conditional_enter_with_counters: resolve_conditional_keep_counters(state, ability),
     };
 
     events.push(GameEvent::EffectResolved {
@@ -709,6 +710,7 @@ fn resolve_from_prior_look(
         }),
         prior_kept: vec![],
         constraint,
+        conditional_enter_with_counters: resolve_conditional_keep_counters(state, ability),
     };
 
     events.push(GameEvent::EffectResolved {
@@ -747,6 +749,7 @@ fn resolve_mass_put_all(
     enter_with_counters: Vec<(CounterType, u32)>,
     events: &mut Vec<GameEvent>,
 ) {
+    let conditional_enter_with_counters = resolve_conditional_keep_counters(state, ability);
     let rest: Vec<_> = if rest_remainder.is_route() {
         cards
             .iter()
@@ -793,6 +796,7 @@ fn resolve_mass_put_all(
             EtbTapState::from_legacy_bool(enter_tapped),
             enters_attacking,
             enter_with_counters,
+            &conditional_enter_with_counters,
             events,
         ),
         crate::game::zone_pipeline::BatchMoveResult::NeedsChoice => {
@@ -806,6 +810,7 @@ fn resolve_mass_put_all(
                     enter_tapped: EtbTapState::from_legacy_bool(enter_tapped),
                     enters_attacking,
                     enter_with_counters,
+                    conditional_enter_with_counters,
                 },
             );
         }
@@ -826,6 +831,7 @@ pub(crate) fn move_mass_put_all_selected(
     enter_tapped: EtbTapState,
     enters_attacking: bool,
     enter_with_counters: Vec<(CounterType, u32)>,
+    conditional_enter_with_counters: &[(TargetFilter, CounterType, u32)],
     events: &mut Vec<GameEvent>,
 ) {
     let requests = selected
@@ -842,7 +848,14 @@ pub(crate) fn move_mass_put_all_selected(
             // CR 122.6 + CR 614.1c: entry counters ride the battlefield
             // entry only.
             if destination == Zone::Battlefield {
-                request.mods.enter_with_counters = enter_with_counters.clone();
+                request.mods.enter_with_counters = super::change_zone::dig_keep_entry_counters(
+                    state,
+                    source_id,
+                    player,
+                    object_id,
+                    &enter_with_counters,
+                    conditional_enter_with_counters,
+                );
             }
             request
         })
@@ -859,6 +872,29 @@ pub(crate) fn move_mass_put_all_selected(
         Some(completion),
         events,
     );
+}
+
+/// CR 614.1c + CR 614.12 + CR 122.1: the Dig's per-card conditional entry
+/// counters with their counts resolved as the Dig resolves (the filters are
+/// read later, per kept card, as it enters the battlefield).
+fn resolve_conditional_keep_counters(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Vec<(TargetFilter, CounterType, u32)> {
+    let Effect::Dig {
+        conditional_enter_with_counters,
+        ..
+    } = &ability.effect
+    else {
+        return Vec::new();
+    };
+    conditional_enter_with_counters
+        .iter()
+        .map(|(filter, counter_type, count)| {
+            let n = resolve_quantity_with_targets(state, count, ability).max(0) as u32;
+            (filter.clone(), counter_type.clone(), n)
+        })
+        .collect()
 }
 
 /// Shared fixture for the whole-set-constraint (total mana value budget) dig
@@ -1001,6 +1037,7 @@ pub(crate) mod constrained_dig_fixture {
             enter_with_counters: vec![],
             second_keep: None,
             constraint,
+            conditional_enter_with_counters: Vec::new(),
         }
     }
 
@@ -1063,6 +1100,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -1123,6 +1161,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -1243,6 +1282,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![crate::types::ability::TargetRef::Player(PlayerId(1))],
             ObjectId(100),
@@ -1303,6 +1343,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -1363,6 +1404,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -1441,6 +1483,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let action = GameAction::SelectCards {
             cards: kept.clone(),
@@ -1531,6 +1574,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let mut events = Vec::new();
 
@@ -1600,6 +1644,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         state.park_ability_continuation(PendingContinuation::new(
             Box::new(ResolvedAbility::new(
@@ -1680,6 +1725,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         let mut events = Vec::new();
@@ -1752,6 +1798,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         let mut events = Vec::new();
@@ -1821,6 +1868,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         let mut events = Vec::new();
@@ -1899,6 +1947,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let mut gain_life = ResolvedAbility::new(
             Effect::GainLife {
@@ -1981,6 +2030,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let mut gain_life = ResolvedAbility::new(
             Effect::GainLife {
@@ -2056,6 +2106,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let mut gain_life = ResolvedAbility::new(
             Effect::GainLife {
@@ -2141,6 +2192,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -2224,6 +2276,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(100),
@@ -2545,6 +2598,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(200),
@@ -2608,6 +2662,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             vec![],
             ObjectId(201),
@@ -2683,6 +2738,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
         let action = GameAction::SelectCards {
             cards: kept.clone(),

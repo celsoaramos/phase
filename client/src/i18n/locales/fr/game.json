@@ -1800,6 +1800,11 @@
       "subtitle": "Choisissez un permanent duquel retirer un marqueur",
       "label": "Retirer"
     },
+    "effectOnChosen": {
+      "title": "Payer le coût",
+      "subtitle": "Choisissez pour le coût ({{current}} sur {{total}})",
+      "label": "Choisir"
+    },
     "blight": {
       "title": "Flétrissure",
       "subtitle_one": "Mettez un marqueur -1/-1 sur {{count}} créature que vous contrôlez",

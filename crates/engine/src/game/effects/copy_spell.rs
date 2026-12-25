@@ -916,6 +916,7 @@ pub(super) fn copy_count_for_source(
             Some(QuantityModification::Half) => count / 2,
             Some(QuantityModification::Plus { value }) => count.saturating_add(value as usize),
             Some(QuantityModification::Minus { value }) => count.saturating_sub(value as usize),
+            Some(QuantityModification::SetTo { value }) => value as usize,
             // `Prevent` / unspecified is not a copy-count increase — leave as-is.
             Some(QuantityModification::Prevent) | None => count,
         };

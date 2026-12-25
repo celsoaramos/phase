@@ -1956,13 +1956,19 @@ pub fn candidate_actions_broad_with_probe(
             player,
             eligible,
             required_count,
+            keeper_slots,
             ..
         } => {
             // CR 101.4 + CR 701.21a: the first required_count eligible
             // permanents are within min..=max for exact and up-to prompts alike.
             // Enumerate a compact deterministic baseline and leave richer board
             // evaluation to the tactical policy layer.
-            let kept = eligible.iter().copied().take(*required_count).collect();
+            let kept = crate::game::effects::choose_and_sacrifice_rest::keeper_choice_baseline(
+                state,
+                eligible,
+                *required_count,
+                keeper_slots.as_deref(),
+            );
             vec![candidate(
                 GameAction::ChooseKeptPermanents { kept },
                 TacticalClass::Selection,
@@ -5618,8 +5624,10 @@ pub(crate) fn priority_actions_with_probe(
         }
     }
 
-    // CR 702.190a: Offer Sneak-casts from HAND during declare blockers. For
-    // each hand object the player owns with an effective Sneak cost
+    // CR 702.190a: Offer Sneak-casts from HAND (and, CR 118.9b, from the
+    // graveyard under a permission admitting the sneak method, which the
+    // prepared-cost probe below enforces: Ninja Teen) during declare blockers.
+    // For each hand object the player owns with an effective Sneak cost
     // (intrinsic or granted via an off-zone keyword rider), pair it with each
     // of the player's unblocked attackers as the cost-payment creature.
     // Applies to any card type — CR 702.190a does not restrict the printed
@@ -5645,7 +5653,13 @@ pub(crate) fn priority_actions_with_probe(
                 .players
                 .iter()
                 .find(|p| p.id == player)
-                .map(|p| p.hand.iter().copied().collect::<Vec<_>>())
+                .map(|p| {
+                    p.hand
+                        .iter()
+                        .chain(p.graveyard.iter())
+                        .copied()
+                        .collect::<Vec<_>>()
+                })
                 .unwrap_or_default();
             for hand_id in hand_ids {
                 if keywords::effective_sneak_cost(state, hand_id).is_none() {

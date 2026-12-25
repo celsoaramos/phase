@@ -151,6 +151,8 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::Phase | TriggerMode::PayEcho | TriggerMode::PayCumulativeUpkeep => {
             silent(match_phase)
         }
+        // CR 702.24a: not paying is observed before the sacrifice it causes.
+        TriggerMode::CumulativeUpkeepUnpaid => silent(match_cumulative_upkeep_unpaid),
         TriggerMode::BecomesTarget | TriggerMode::BecomesTargetOnce => silent(match_becomes_target),
         TriggerMode::LandPlayed => silent(match_land_played),
         TriggerMode::PlayCard => silent(match_play_card_without_reader),
@@ -398,6 +400,10 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     r.insert(TriggerMode::PayEcho, match_phase);
     // CR 702.24a: Cumulative upkeep — at-upkeep tax trigger; same matcher shape as Echo.
     r.insert(TriggerMode::PayCumulativeUpkeep, match_phase);
+    r.insert(
+        TriggerMode::CumulativeUpkeepUnpaid,
+        match_cumulative_upkeep_unpaid,
+    );
     r.insert(TriggerMode::BecomesTarget, match_becomes_target);
     r.insert(TriggerMode::BecomesTargetOnce, match_becomes_target);
     r.insert(TriggerMode::LandPlayed, match_land_played);
@@ -1493,6 +1499,7 @@ fn count_matching_trigger_event_subjects(
         | GameEvent::CombatTaxPaid { .. }
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
         | GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
         | GameEvent::Saddled { .. }
@@ -6596,6 +6603,27 @@ pub(super) fn match_pay_life(
     } else {
         false
     }
+}
+
+/// CR 702.24a + CR 603.2: "When a player doesn't pay ~'s cumulative upkeep" —
+/// matches the unpaid upkeep of the permanent named by `valid_card` (the
+/// trigger's own source for every printed card). `valid_target` optionally
+/// gates the player who didn't pay.
+pub(super) fn match_cumulative_upkeep_unpaid(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    let GameEvent::CumulativeUpkeepUnpaid { player, source_id } = event else {
+        return false;
+    };
+    if trigger.valid_card.is_some()
+        && !valid_card_matches(trigger, state, *source_id, source_context)
+    {
+        return false;
+    }
+    valid_player_matches(trigger, state, *player, source_context)
 }
 
 /// CR 702.49a: Matches when a player activates a ninjutsu-family ability.

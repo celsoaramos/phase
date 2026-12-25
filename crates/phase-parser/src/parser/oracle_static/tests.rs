@@ -17995,8 +17995,31 @@ fn neighbouring_cast_permissions_keep_their_parse() {
         "Serra Paragon",
         &["Flying"],
     );
-    assert!(serra.statics.is_empty());
-    assert_eq!(unimplemented_names(&serra), ["static_structure"]);
+    // CR 611.3d: the "If you do, it gains …" rider is the grant's entering
+    // rider, carried on the permission rather than dropped.
+    assert!(unimplemented_names(&serra).is_empty());
+    let [serra_static] = serra.statics.as_slice() else {
+        panic!("Serra Paragon has one static: {:?}", serra.statics);
+    };
+    let StaticMode::GraveyardCastPermission {
+        frequency: CastFrequency::OncePerTurn,
+        enters_modifications,
+        ..
+    } = &serra_static.mode
+    else {
+        panic!(
+            "expected a once-per-turn permission, got {:?}",
+            serra_static.mode
+        );
+    };
+    assert!(
+        matches!(
+            enters_modifications.modifications.as_slice(),
+            [ContinuousModification::GrantTrigger { .. }]
+        ),
+        "{enters_modifications:?}"
+    );
+    assert!(enters_modifications.cast_filter.is_none());
 }
 
 #[test]
@@ -18058,15 +18081,26 @@ fn graveyard_cast_permission_scourge_of_nel_toth_self_ref() {
     // graveyard card).
     //
     // The printed alternative-cost rider ("by paying {B}{B} and sacrificing two
-    // creatures rather than paying its mana cost") is unmodelled, so that line
-    // now DECLINES (CR 601.3 + CR 118.9): an unconsumed residual fails closed
-    // rather than granting a cast at the printed cost. The self-reference
-    // lowering this test guards is pinned on the rider-free form.
+    // creatures rather than paying its mana cost") is the permission's CR 118.9
+    // alternative cost: the mana and the sacrifice, both on the self-ref
+    // permission. (The card line itself is read as escape, CR 702.138a.)
     let printed = "You may cast ~ from your graveyard by paying {B}{B} \
                     and sacrificing two creatures rather than paying its mana cost.";
+    let printed_def = parse_static_line(printed).expect("the alternative cost is read");
+    assert_eq!(printed_def.affected, Some(TargetFilter::SelfRef));
     assert!(
-        parse_static_line(printed).is_none(),
-        "an unmodelled alternative-cost rider declines the permission"
+        matches!(
+            &printed_def.mode,
+            StaticMode::GraveyardCastPermission {
+                extra_cost: Some(CastExtraCost {
+                    cost: AbilityCost::Composite { costs },
+                    mode: CastCostMode::Alternative,
+                }),
+                ..
+            } if costs.len() == 2
+        ),
+        "{:?}",
+        printed_def.mode
     );
     let text = "You may cast ~ from your graveyard.";
     let def = parse_static_line(text).expect("should parse the self-ref permission");
@@ -18455,12 +18489,27 @@ fn graveyard_cast_permission_muldrotha_legacy_and() {
     ));
 }
 
+/// CR 611.3d + CR 614.1a: The Eighth Doctor's granted leave-battlefield
+/// replacement is the permission's entering rider: the object played or cast
+/// through it gains the exile-instead replacement.
 #[test]
-fn graveyard_cast_permission_disjunctive_rejects_unmodeled_granted_rider() {
+fn graveyard_cast_permission_disjunctive_carries_granted_replacement_rider() {
     let text = "Once during each of your turns, you may play a historic land or cast a historic permanent spell from your graveyard. If you do, it gains \"If ~ would leave the battlefield, exile it instead of putting it anywhere else.\"";
+    let def = parse_static_line(text).expect("the permission with its rider parses");
+    let StaticMode::GraveyardCastPermission {
+        frequency: CastFrequency::OncePerTurn,
+        enters_modifications,
+        ..
+    } = &def.mode
+    else {
+        panic!("expected a once-per-turn permission, got {:?}", def.mode);
+    };
     assert!(
-        parse_static_line(text).is_none(),
-        "unmodeled granted leave-battlefield replacement must remain an honest coverage gap"
+        matches!(
+            enters_modifications.modifications.as_slice(),
+            [ContinuousModification::GrantReplacement { .. }]
+        ),
+        "{enters_modifications:?}"
     );
 }
 
@@ -18625,31 +18674,35 @@ fn assert_rider_reaches_the_rider_branch(text: &str, rider: &str, expected: Opti
     assert_eq!(read, expected, "{rider:?}");
 }
 
-/// CR 118.9b: Ninja Teen's Level 3 rider requires sneak, which the engine can't
-/// cast from the graveyard, so the permission is declined (an honest gap)
-/// rather than modeled with a method that has no legal cast.
+/// CR 118.9b + CR 702.190a: Ninja Teen's Level 3 rider requires sneak, so the
+/// permission is modeled with `required_cast_keyword == Some(Sneak)` and a
+/// creature-card selection.
 #[test]
-fn graveyard_cast_permission_ninja_teen_sneak_rider_is_declined() {
+fn graveyard_cast_permission_ninja_teen_sneak_rider_is_modeled() {
     let text = "You may cast creature spells from your graveyard using their sneak abilities.";
-    assert_rider_reaches_the_rider_branch(
-        text,
-        " using their sneak abilities",
-        Some(KeywordKind::Sneak),
-    );
+    let def = parse_static_line(text).expect("the sneak-only permission parses");
+    let StaticMode::GraveyardCastPermission {
+        required_cast_keyword,
+        ..
+    } = def.mode
+    else {
+        panic!("expected a graveyard permission, got {:?}", def.mode);
+    };
+    assert_eq!(required_cast_keyword, Some(KeywordKind::Sneak));
     assert!(
-        parse_static_line(text)
-            .is_none_or(|def| !matches!(def.mode, StaticMode::GraveyardCastPermission { .. })),
-        "a sneak-only graveyard permission must not be modeled"
+        format!("{:?}", def.affected).contains("Creature"),
+        "the permission selects creature cards: {:?}",
+        def.affected
     );
 }
 
 /// CR 118.9b: a "using its <keyword> ability" rider is the permission's typed
-/// required casting method, not a card selector. Blitz, Bestow and Warp are
-/// modeled; mutate has no graveyard cast route and declines the permission.
+/// required casting method, not a card selector. Blitz, Bestow, Warp and
+/// Mutate (CR 702.140a: Brokkos, Apex of Forever) are modeled.
 #[test]
 fn graveyard_cast_permission_self_ref_rider_all_keywords() {
     let cases = [
-        ("mutate", None, KeywordKind::Mutate),
+        ("mutate", Some(KeywordKind::Mutate), KeywordKind::Mutate),
         ("bestow", Some(KeywordKind::Bestow), KeywordKind::Bestow),
         ("blitz", Some(KeywordKind::Blitz), KeywordKind::Blitz),
         ("warp", Some(KeywordKind::Warp), KeywordKind::Warp),

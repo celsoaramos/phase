@@ -6667,6 +6667,7 @@ pub(crate) fn is_entry_event_of(event: &GameEvent, source_id: ObjectId) -> bool 
         GameEvent::Attached { attachment_id, .. } => *attachment_id == source_id,
         GameEvent::Explored { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
         | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }
@@ -6840,6 +6841,7 @@ fn parked_event_holds(parked: &GameEvent, event: &GameEvent) -> bool {
         ),
         GameEvent::Explored { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
         | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }
@@ -7292,6 +7294,7 @@ fn parked_entry_is_of_incarnation(event: &GameEvent, entrant: ObjectIncarnationR
             }
             GameEvent::Explored { .. }
             | GameEvent::OptionalEffectDeclined { .. }
+            | GameEvent::CumulativeUpkeepUnpaid { .. }
             | GameEvent::GameStarted
             | GameEvent::HiddenSearchViewed { .. }
             | GameEvent::TurnStarted { .. }
@@ -7780,6 +7783,7 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
             } if *parked_id == object_id => Some((record.owner, record.arrival.controller)),
             GameEvent::Explored { .. }
             | GameEvent::OptionalEffectDeclined { .. }
+            | GameEvent::CumulativeUpkeepUnpaid { .. }
             | GameEvent::GameStarted
             | GameEvent::HiddenSearchViewed { .. }
             | GameEvent::TurnStarted { .. }
@@ -7953,6 +7957,7 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
         }),
         GameEvent::Explored { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
         | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }

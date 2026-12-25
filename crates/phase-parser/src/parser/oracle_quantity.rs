@@ -3721,9 +3721,9 @@ fn parse_tracked_set_possessor_this_way(
     let (input, relation) = parse_player_population(input)?;
     let (input, _) = tag("who ").parse(input)?;
     // CR 108.3 / CR 109.4: one `alt()` on the possession axis. Both tenses are
-    // the same relation ("controls" on Sudden Salvation, "owns" on Kefka); they
-    // cost one `tag` each and are not reachable from this dispatch site today
-    // because neither card carries the "this way" anaphor — noted, not hidden.
+    // the same relation ("controls" on Sudden Salvation, "owns" on Kefka); a
+    // present-tense "controls" reads the live controller of a member still on
+    // the battlefield (`possessed_tracked_set_member`).
     let (input, possession) = alt((
         value(
             PossessionAxis::Controller,
@@ -3732,15 +3732,43 @@ fn parse_tracked_set_possessor_this_way(
         value(PossessionAxis::Owner, alt((tag("owned "), tag("owns ")))),
     ))
     .parse(input)?;
+    // CR 608.2c: "one or more of those <objects>" names the preceding
+    // instruction's affected set by demonstrative anaphor, with no "this way"
+    // tail (Sudden Salvation: "for each opponent who controls one or more of
+    // those permanents"). Every member counts, whatever moved it.
+    if let Ok((input, filter)) = parse_demonstrative_tracked_set_members(input) {
+        return Ok((input, (relation, possession, filter, None)));
+    }
     // Leading article, stripped with a local `alt()` of `tag()`s exactly as
     // `parse_searched_arm` does. ("one of those " is the demonstrative-anaphor
-    // form Guff/Sudden Salvation use.)
+    // form Guff uses.)
     let (input, _) = opt(alt((tag("a "), tag("an "), tag("one of those ")))).parse(input)?;
     // The tail — including its own " this way" terminator — is consumed whole by
     // the delegated verb tables.
     let (input, (filter, caused_by)) =
         map_opt(rest, parse_this_way_filter_and_cause).parse(input)?;
     Ok((input, (relation, possession, filter, caused_by)))
+}
+
+/// "one or more of those <type phrase>" / "one of those <type phrase>" /
+/// "any of those <type phrase>" ending the clause → the filter of the named
+/// members. A type phrase that does not consume the rest is refused.
+fn parse_demonstrative_tracked_set_members(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (input, _) = (
+        alt((tag("one or more"), tag("one"), tag("any"))),
+        tag(" of those "),
+    )
+        .parse(input)?;
+    let (filter, remainder) = parse_type_phrase_folding(input);
+    match &filter {
+        TargetFilter::Typed(typed) if remainder.trim().is_empty() && typed.controller.is_none() => {
+            Ok(("", filter))
+        }
+        _ => Err(nom::Err::Error(OracleError::new(
+            input,
+            nom::error::ErrorKind::Verify,
+        ))),
+    }
 }
 
 /// CR 701.25a + CR 608.2c: "card[s] you put on top of your library [this way]"
@@ -4484,6 +4512,24 @@ fn parse_for_each_clause_with_they_controller(
         return Some(qty);
     }
 
+    // CR 608.2c + CR 109.4: "[population] who controls one or more of those
+    // <objects>" counts the players who possess a member of the preceding
+    // instruction's affected set (Sudden Salvation). The "this way" forms are
+    // read by the same possession parser inside the block below.
+    if !clause.contains("this way") {
+        if let Ok(("", (relation, possession, filter, caused_by))) =
+            parse_tracked_set_possessor_this_way(clause.to_ascii_lowercase().as_str())
+        {
+            return Some(QuantityRef::PlayerCount {
+                filter: PlayerFilter::TrackedSetPossessor {
+                    relation,
+                    possession,
+                    filter,
+                    caused_by,
+                },
+            });
+        }
+    }
     // "card put into a graveyard this way" / "creature card exiled this way" / etc.
     // "this way" references objects from the preceding effect's tracked set.
     if clause.contains("this way") {
@@ -4679,6 +4725,19 @@ fn parse_for_each_clause_with_they_controller(
     if clause == "opponent" || clause == "opponent you have" {
         return Some(QuantityRef::PlayerCount {
             filter: PlayerFilter::Opponent,
+        });
+    }
+
+    // CR 102.3 + CR 608.2c: "other opponent" — every opponent but the one the
+    // trigger names, the same anaphor as the "each other opponent" recipient
+    // scope. An attack head rebinds the antecedent to the attacked player
+    // (`rebind_attack_anaphor_placeholders_to_attacked_player`).
+    if all_consuming(tag::<_, _, OracleError<'_>>("other opponent"))
+        .parse(clause)
+        .is_ok()
+    {
+        return Some(QuantityRef::PlayerCount {
+            filter: PlayerFilter::OpponentOtherThanTriggering,
         });
     }
 
@@ -6227,6 +6286,20 @@ mod tests {
     fn for_each_card_exiled_from_your_hand_this_way_tracks_hand_exiles() {
         let qty = parse_for_each_clause("card exiled from your hand this way").unwrap();
         assert_eq!(qty, QuantityRef::ExiledFromHandThisResolution);
+    }
+
+    /// CR 102.3 + CR 608.2c: "for each other opponent" counts the opponents
+    /// other than the one the trigger names, the same anaphor as the "each
+    /// other opponent" recipient scope.
+    #[test]
+    fn for_each_other_opponent_counts_opponents_but_the_triggering_one() {
+        assert_eq!(
+            parse_for_each_clause("other opponent"),
+            Some(QuantityRef::PlayerCount {
+                filter: PlayerFilter::OpponentOtherThanTriggering,
+            })
+        );
+        assert_eq!(parse_for_each_clause("other opponent you control"), None);
     }
 
     /// CR 608.2c + CR 122.1: "[type] counter[s] removed this way" must dispatch
@@ -10468,6 +10541,36 @@ mod tests {
             },
             "the possession-axis clause must count players, not the returned objects"
         );
+    }
+
+    /// CR 608.2c + CR 109.4: "opponent who controls one or more of those
+    /// permanents" (Sudden Salvation) counts the opponents possessing a member
+    /// of the preceding instruction's affected set, with no "this way" tail.
+    /// A type phrase that leaves words behind is not read.
+    #[test]
+    fn opponent_who_controls_one_or_more_of_those_permanents_counts_players() {
+        let qty = parse_for_each_clause("opponent who controls one or more of those permanents")
+            .expect("must parse");
+        assert_eq!(
+            qty,
+            QuantityRef::PlayerCount {
+                filter: PlayerFilter::TrackedSetPossessor {
+                    relation: PlayerRelation::Opponent,
+                    possession: PossessionAxis::Controller,
+                    filter: TargetFilter::Typed(TypedFilter {
+                        type_filters: vec![TypeFilter::Permanent],
+                        ..Default::default()
+                    }),
+                    caused_by: None,
+                },
+            }
+        );
+        assert!(!matches!(
+            parse_for_each_clause("opponent who controls one or more of those permanents and a land"),
+            Some(QuantityRef::PlayerCount {
+                filter: PlayerFilter::TrackedSetPossessor { .. }
+            })
+        ));
     }
 
     /// T3 (issue #6943) anti-swallow — Paradoxical Outcome: "Draw a card for

@@ -7,8 +7,8 @@ use crate::types::ability::{
     replacement_install_is_refused, AbilityDefinition, CastManaObjectScope, DamageTargetFilter,
     DamageTargetPlayerScope, Effect, EffectError, EffectKind, ObjectScope, PlayerFilter,
     QuantityExpr, QuantityRef, RecipientRead, ReplacementCondition, ReplacementDefinition,
-    ReplacementDurationExpiry, ResolvedAbility, RestrictionExpiry, SourceExclusion, TargetFilter,
-    TargetRef,
+    ReplacementDurationExpiry, ReplacementPlayerScope, ResolvedAbility, RestrictionExpiry,
+    SourceExclusion, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -706,6 +706,16 @@ fn replacement_targets(
         return ability.targets.clone();
     }
 
+    // CR 109.4 + CR 608.2h: "that player or that planeswalker's controller"
+    // (Flames of the Blood Hand) names a PLAYER — the targeted player, or the
+    // targeted permanent's controller — so the rider floats scoped to them.
+    if matches!(target, TargetFilter::ParentTargetController) {
+        return crate::game::ability_utils::parent_target_controller(ability, state)
+            .map(TargetRef::Player)
+            .into_iter()
+            .collect();
+    }
+
     // CR 201.5 + CR 400.7: SelfRef names the ability's source as the object
     // the carried replacement affects (Unearth's "If it would leave the
     // battlefield, exile it instead", `valid_card: SelfRef`), so it installs on
@@ -907,6 +917,11 @@ pub fn resolve(
                 }
                 TargetRef::Player(player) => {
                     let mut replacement = replacement_with_ability_expiry(replacement, ability)?;
+                    // CR 608.2h: latch the named player into an install-bound
+                    // player scope ("that player … would gain life this turn").
+                    if replacement.valid_player == Some(ReplacementPlayerScope::InstallTarget) {
+                        replacement.valid_player = Some(ReplacementPlayerScope::Specific(player));
+                    }
                     if matches!(
                         replacement.event,
                         crate::types::replacements::ReplacementEvent::DamageDone

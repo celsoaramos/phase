@@ -8650,6 +8650,15 @@ fn collect_pending_triggers_with_collection(
     // occurrence-count == 1 for the placement that just fired. Same chokepoint as
     // the tap ledger, so effect, ETB, and ability counter placements all count.
     session.prepare(state, events);
+    // CR 611.3c + CR 608.2i: a permanent whose entering instruction ended its
+    // resolution (a permanent spell, a "return it to the battlefield" trigger) has no
+    // later instruction boundary to settle its entry, so "a land entered this turn"
+    // read the printed types of an artifact Toph makes a land.
+    if session.payment_entrant.is_none()
+        && matches!(collection, LogicalZoneTriggerCollection::Ordinary)
+    {
+        super::zones::settle_battlefield_entry_observations(state, events);
+    }
     let absent = if let LogicalZoneTriggerCollection::Segment(
         group,
         SegmentObservation::CompletedEntries(TriggerObservationTime::ImmediatelyBefore),
@@ -13181,6 +13190,7 @@ fn as_enters_roller(roll: &GameEvent) -> Option<ObjectId> {
         } => *pre_entry_source,
         GameEvent::Explored { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
         | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }
@@ -18989,6 +18999,7 @@ fn latched_property_kind(
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -21490,7 +21501,8 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         } => filter_binding_diverges(filter, reader),
         // CR 608.2c: the Radiance-class reference. `DistinctFrom` takes its ids
         // from `ability.targets` for the `ParentTarget` shape.
-        FilterProp::DistinctFrom { reference } => match reader {
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => match reader {
             // The nested filter is the whole question.
             BindingReader::DelayedTriggerFireTime => filter_binding_diverges(reference, reader),
             // CR 106.7 + CR 603.2: outside the `ParentTarget` / `GrantingObject`
@@ -26403,7 +26415,9 @@ pub(crate) fn damage_record_matches_dying_object(
         .get(&object_id)
         .map(|object| object.incarnation)
     else {
-        return false;
+        // CR 111.7: a token that left the battlefield has ceased to exist, and its id is
+        // never reused, so a record naming that id names the object that died.
+        return true;
     };
 
     let death_index = trigger_event.and_then(|event| match event {
@@ -26451,7 +26465,9 @@ pub(crate) fn exploit_record_matches_dying_object(
         .get(&object_id)
         .map(|object| object.incarnation)
     else {
-        return false;
+        // CR 111.7: a token that left the battlefield has ceased to exist, and its id is
+        // never reused, so a record naming that id names the object that died.
+        return true;
     };
 
     let death_index = trigger_event.and_then(|event| match event {

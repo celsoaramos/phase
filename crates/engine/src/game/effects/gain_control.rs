@@ -410,7 +410,12 @@ pub(crate) fn gain_control_all_population(
     target: &TargetFilter,
 ) -> Vec<ObjectId> {
     let effective_filter = crate::game::effects::resolved_object_filter(state, ability, target);
-    let ctx = crate::game::filter::FilterContext::from_ability(ability);
+    let mut ctx = crate::game::filter::FilterContext::from_ability(ability);
+    // CR 109.5: "you" in the printed filter is the ability's controller even
+    // while a `player_scope` fan-out rebinds `controller` to each seat — Herald
+    // of Leshrac's "each player gains control of each land they own that you
+    // control". The seat is the one who gains control, not the "you".
+    ctx.source_controller = Some(ability.original_controller.unwrap_or(ability.controller));
     state
         .battlefield
         .iter()

@@ -27,8 +27,8 @@ use crate::types::ability::{
     AbilityDefinition, AbilityKind, ChoiceRepetition, ChoiceResultSide, ContinuousModification,
     ControllerRef, CopyChooseScope, Effect, FilterProp, InstructionResultRead,
     ObjectSelectionCardinality, PerPlayerScope, PlayerFilter, RelativeTurnOrderAnchor,
-    TargetFilter, TurnOrderAnchor, TypeFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser,
-    ZoneOwner,
+    TargetFilter, TurnOrderAnchor, TypeFilter, TypedFilter, ZoneChoiceCandidateSource,
+    ZoneChoiceChooser, ZoneOwner,
 };
 use crate::types::identifiers::TrackedSetId;
 use crate::types::zones::Zone;
@@ -170,6 +170,25 @@ fn destroy_chosen_set(lower: &str) -> Option<(ChosenSetQuantity, ChosenSetNoun)>
     .map(|(_, reference)| reference)
 }
 
+/// "destroy all <plural noun> except <whole-set reference>" and nothing after it
+/// but terminal punctuation (Unstable Glyphbridge: "destroy all creatures except
+/// creatures chosen this way"). Returns the destroyed population's noun and the
+/// reference.
+fn destroy_all_except_chosen_set(
+    lower: &str,
+) -> Option<(ChosenSetNoun, (ChosenSetQuantity, ChosenSetNoun))> {
+    all_consuming(terminated(
+        (
+            nom::sequence::preceded(tag::<_, _, E>("destroy all "), plural_noun),
+            nom::sequence::preceded(tag(" except "), chosen_set_reference),
+        ),
+        (space0, opt(tag(".")), space0),
+    ))
+    .parse(lower.trim())
+    .ok()
+    .map(|(_, parts)| parts)
+}
+
 /// "destroy one of them chosen at random" and nothing after it but terminal
 /// punctuation. "them" is the whole chosen set (every permanent chosen for every
 /// opponent).
@@ -224,6 +243,10 @@ enum ChosenSetContinuation {
     /// CR 701.8a: destroy one chosen permanent picked at random ("Destroy one
     /// of them chosen at random", Chaos Defiler).
     DestroyOneAtRandom,
+    /// CR 701.8a + CR 608.2c: destroy every permanent of the named type that
+    /// was not chosen ("Destroy all creatures except creatures chosen this
+    /// way", Unstable Glyphbridge).
+    DestroyAllExcept { population: ChosenSetNoun },
 }
 
 /// Read a final clause's printed text as a supported continuation whose noun
@@ -239,6 +262,12 @@ fn supported_continuation(
     }
     if destroy_one_of_them_at_random(lower) {
         return Some(ChosenSetContinuation::DestroyOneAtRandom);
+    }
+    if let Some((population, (quantity, noun))) = destroy_all_except_chosen_set(lower) {
+        return (quantity == ChosenSetQuantity::Whole
+            && population != ChosenSetNoun::Card
+            && implied(noun))
+        .then_some(ChosenSetContinuation::DestroyAllExcept { population });
     }
     let (noun, copy_modifications) = copy_one_of_chosen_set(lower)?;
     implied(noun).then_some(ChosenSetContinuation::CopyOne { copy_modifications })
@@ -711,7 +740,12 @@ fn is_controller_library_reveal(effect: &Effect) -> bool {
             enter_with_counters,
             second_keep: None,
             constraint: None,
-        } => *value >= 0 && enter_with_counters.is_empty(),
+            conditional_enter_with_counters,
+        } => {
+            *value >= 0
+                && enter_with_counters.is_empty()
+                && conditional_enter_with_counters.is_empty()
+        }
         _ => false,
     }
 }
@@ -869,12 +903,35 @@ fn per_opponent_battlefield_choice_filter(effect: &Effect) -> Option<Option<&Tar
         Effect::ChooseFromZone {
             chooser: crate::types::ability::ZoneChoiceChooser::Controller,
             candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Legacy,
-            zone_owner: ZoneOwner::Each(PerPlayerScope::Opponents),
+            zone_owner:
+                ZoneOwner::Each(
+                    PerPlayerScope::Opponents
+                    | PerPlayerScope::AllPlayers
+                    | PerPlayerScope::OtherPlayers,
+                ),
             zone: Zone::Battlefield,
             filter,
             ..
         } => Some(filter.as_ref()),
         _ => None,
+    }
+}
+
+/// A clause this rule governs: the per-player battlefield choice on its own.
+/// The every-player and other-player choices carry their payload in a
+/// `sub_ability` when the same sentence names it (Kaya's "exile up to one
+/// creature that player controls"); such a clause is complete and is left as
+/// it is.
+fn governed_choice(clause: &crate::parser::oracle_ir::effect_chain::ClauseIr) -> bool {
+    match &clause.parsed.effect {
+        Effect::ChooseFromZone {
+            zone_owner: ZoneOwner::Each(PerPlayerScope::Opponents),
+            ..
+        } => per_opponent_battlefield_choice_filter(&clause.parsed.effect).is_some(),
+        effect => {
+            per_opponent_battlefield_choice_filter(effect).is_some()
+                && clause.parsed.sub_ability.is_none()
+        }
     }
 }
 
@@ -903,11 +960,7 @@ fn per_opponent_battlefield_choice_filter(effect: &Effect) -> Option<Option<&Tar
 /// keeps no optional gate, unless-payment, repeat count or other executable
 /// metadata: it prompts no one and does nothing.
 pub(super) fn enforce_per_opponent_choice_tail(ir: &mut EffectChainIr) {
-    let Some(p) = ir
-        .clauses
-        .iter()
-        .position(|clause| per_opponent_battlefield_choice_filter(&clause.parsed.effect).is_some())
-    else {
+    let Some(p) = ir.clauses.iter().position(governed_choice) else {
         return;
     };
     let choice_filter = per_opponent_battlefield_choice_filter(&ir.clauses[p].parsed.effect)
@@ -973,6 +1026,23 @@ pub(super) fn enforce_per_opponent_choice_tail(ir: &mut EffectChainIr) {
                 choose_scope: CopyChooseScope::Any,
             });
             clause.player_scope = Some(PlayerFilter::Controller);
+        }
+        Some(ChosenSetContinuation::DestroyAllExcept { population }) => {
+            // CR 701.8a + CR 608.2c: destroy, at once, every permanent of the
+            // named type that is not in the chosen set.
+            tail[0].parsed.effect = Effect::DestroyAll {
+                target: TargetFilter::And {
+                    filters: vec![
+                        TargetFilter::Typed(TypedFilter::default().with_type(population.type_filter())),
+                        TargetFilter::Not {
+                            filter: Box::new(TargetFilter::TrackedSet {
+                                id: TrackedSetId(0),
+                            }),
+                        },
+                    ],
+                },
+                cant_regenerate: false,
+            };
         }
         Some(ChosenSetContinuation::DestroyOneAtRandom) => {
             // CR 701.8a: the game picks one permanent of the chosen set at random
@@ -1397,6 +1467,63 @@ mod tests {
         }
     }
 
+    /// CR 101.4 + CR 701.8a + CR 608.2c: an every-player choice followed by
+    /// "destroy all <type> except <the chosen set>" destroys every permanent of
+    /// that type outside the chosen set (Unstable Glyphbridge).
+    #[test]
+    fn every_player_choice_then_destroy_all_except_the_chosen_set() {
+        let ir = chain(
+            "For each player, choose a creature with power 2 or less that player controls. Then destroy all creatures except creatures chosen this way.",
+        );
+        assert!(matches!(
+            &ir.clauses[0].parsed.effect,
+            Effect::ChooseFromZone {
+                zone_owner: ZoneOwner::Each(PerPlayerScope::AllPlayers),
+                zone: Zone::Battlefield,
+                ..
+            }
+        ));
+        let tail = ir.clauses.last().expect("trailing clause");
+        let Effect::DestroyAll {
+            target: TargetFilter::And { filters },
+            cant_regenerate: false,
+        } = &tail.parsed.effect
+        else {
+            panic!("destroy all except the chosen set: {:?}", tail.parsed.effect);
+        };
+        assert!(matches!(&filters[0], TargetFilter::Typed(t) if t.type_filters == vec![TypeFilter::Creature]));
+        assert_eq!(
+            filters[1],
+            TargetFilter::Not {
+                filter: Box::new(TargetFilter::TrackedSet {
+                    id: TrackedSetId(0)
+                })
+            }
+        );
+    }
+
+    /// The exception must name the whole chosen set with a noun the choice
+    /// implies, and nothing may follow; otherwise the clause stays an honest
+    /// gap (this rule's, or the keeper reader's when it claims the choice).
+    /// Synthetic inputs; nearest printed card: Unstable Glyphbridge.
+    #[test]
+    fn an_unsupported_destroy_all_except_stays_a_gap() {
+        for text in [
+            "For each player, choose an artifact that player controls. Then destroy all creatures except creatures chosen this way.",
+            "For each player, choose a creature that player controls. Then destroy all creatures except the creature chosen this way.",
+            "For each player, choose a creature with power 2 or less that player controls. Then destroy all creatures except creatures chosen this way. You gain 1 life.",
+            "For each player, choose a creature with power 2 or less that player controls. Those creatures gain flying until end of turn.",
+        ] {
+            let ir = chain(text);
+            let tail = ir.clauses.last().expect("trailing clause");
+            assert!(
+                matches!(&tail.parsed.effect, Effect::Unimplemented { .. }),
+                "{text}: {:?}",
+                tail.parsed.effect
+            );
+        }
+    }
+
     /// Meteor's cast-from-exile body is one chunk, so its choice is the
     /// conditional chunk's own clause in the enclosing chain (the nested-body
     /// path, which parses a multi-chunk body as its own chain and absorbs it,
@@ -1446,6 +1573,7 @@ mod revealed_choice_tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         assert!(is_controller_library_reveal(&dig(None)));

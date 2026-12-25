@@ -501,7 +501,14 @@ fn parse_cast_spells_alternative_cost(text: &str) -> Option<StaticDefinition> {
         .parse(remainder_lower.as_str())
         .is_ok();
 
-    let base_filter = parse_type_phrase_folding(filter_original).0;
+    // CR 118.9 + CR 601.2a: the subject must read whole as a spell filter. A
+    // zone or self-reference ("this card from your graveyard": Glimpse the
+    // Cosmos) is a cast permission's anchor, which the graveyard permission
+    // grammar owns, not a filter over the spells its controller casts.
+    let (base_filter, filter_rest) = parse_type_phrase_folding(filter_original);
+    if !filter_rest.trim().is_empty() {
+        return None;
+    }
     let affected = apply_spell_keyword_subject_constraints(base_filter, None, None, Vec::new());
 
     let cost = parse_oracle_cost(cost_slice);

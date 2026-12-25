@@ -9105,6 +9105,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             }
         }
         fn change_zone(origin: Option<Zone>, destination: Zone, target: TargetFilter) -> Effect {

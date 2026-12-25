@@ -271,6 +271,12 @@ pub(crate) fn name_entry_control_antecedent(
     if moved_object.is_some_and(filter_names_third_person_owner) {
         return ControlAnaphorAntecedent::MovedObjectOwner;
     }
+    // CR 110.2a: an object a player is instructed to put onto the battlefield
+    // enters under that player's control, so a subject-led "<player> puts … under
+    // their control" names its own subject.
+    if let Some(subject) = ctx.entry_instructing_subject.clone() {
+        return ControlAnaphorAntecedent::ContextPlayer(subject);
+    }
     match ctx
         .relative_player_scope
         .as_ref()
@@ -645,6 +651,32 @@ mod tests {
         assert_eq!(
             name_entry_control_antecedent(None, &ctx),
             ControlAnaphorAntecedent::ContextPlayer(ControllerRef::ScopedPlayer)
+        );
+    }
+
+    /// CR 110.2a: an instructed subject ("that player puts … under their
+    /// control") outranks the relative scope, and an owner the moved object's
+    /// own noun phrase names still outranks the subject.
+    #[test]
+    fn antecedent_names_the_instructed_subject() {
+        let declared = ControllerRef::DeclaredPlayer {
+            group: crate::types::ability::ChosenGroupId(0),
+        };
+        let ctx = ParseContext {
+            entry_instructing_subject: Some(declared.clone()),
+            ..ctx_with_scope(Some(ControllerRef::ScopedPlayer))
+        };
+        assert_eq!(
+            name_entry_control_antecedent(Some(&TargetFilter::SelfRef), &ctx),
+            ControlAnaphorAntecedent::ContextPlayer(declared.clone())
+        );
+        assert_eq!(
+            name_entry_control_antecedent(None, &ctx),
+            ControlAnaphorAntecedent::ContextPlayer(declared)
+        );
+        assert_eq!(
+            name_entry_control_antecedent(Some(&owned_by(ControllerRef::Opponent)), &ctx),
+            ControlAnaphorAntecedent::MovedObjectOwner
         );
     }
 

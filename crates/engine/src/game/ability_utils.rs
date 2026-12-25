@@ -6203,6 +6203,19 @@ fn validate_targets_in_chain_inner(
             {
                 vec![OccurrenceVerdict::PassThrough; occurrence_count]
             }
+            // CR 603.7c + CR 115.1: creating a delayed triggered ability targets
+            // nothing. The entries a `CreateDelayedTrigger` node carries without a
+            // declaration of its own are the referent its payload reads ("When it
+            // dies this turn, return that card … at the beginning of the next end
+            // step": the dead card is a new object in the graveyard, CR 400.7),
+            // not targets it announced, so they cannot make it fail to resolve.
+            // Whether the payload can still affect that object is the payload's
+            // own question when it resolves.
+            None if matches!(validated.effect, Effect::CreateDelayedTrigger { .. })
+                && !node_has_stack_target_declaration(&validated) =>
+            {
+                vec![OccurrenceVerdict::PassThrough; occurrence_count]
+            }
             // CR 303.4a + CR 608.2b: A plain Aura spell has no separate on-cast
             // effect — its resolving `Effect` is the `Effect::Unimplemented`
             // placeholder built in `casting.rs`, so `extract_target_filter_from_effect`
@@ -7915,6 +7928,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -30615,6 +30629,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: crate::types::ability::RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: None,
                 target_filter: None,
@@ -30674,6 +30689,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: crate::types::ability::RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
                 combat_scope: None,
                 target_filter: None,
@@ -30728,6 +30744,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: crate::types::ability::RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: None,
                 target_filter: None,
@@ -30804,6 +30821,7 @@ mod tests {
         };
         let redirect = Effect::CreateDamageReplacement {
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
             source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
             combat_scope: None,
             target_filter: None,
@@ -30875,6 +30893,7 @@ mod tests {
         use crate::types::ability::{DamageRedirectTarget, PreventionAmount, RedirectionLifetime};
         Effect::CreateDamageReplacement {
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
             source_filter: None,
             combat_scope: None,
             target_filter: None,
@@ -31102,6 +31121,7 @@ mod tests {
             original_recipient_any_fixture();
         let effect = Effect::CreateDamageReplacement {
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
             source_filter: Some(TargetFilter::And {
                 filters: vec![
                     TargetFilter::ParentTargetSlot { index: 0 },

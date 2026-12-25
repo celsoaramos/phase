@@ -23,8 +23,8 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::parser::parse_oracle_text;
 use engine::types::ability::{
     AbilityDefinition, ChoiceType, ContinuousModification, Duration, Effect, FilterProp,
-    PlayerChoiceDistinctness, QuantityExpr, QuantityRef, RevealUntilDisposition, TargetFilter,
-    TypedFilter,
+    PlayerChoiceDistinctness, PlayerFilter, QuantityExpr, QuantityRef, RevealUntilDisposition,
+    TargetFilter, TypedFilter,
 };
 use engine::types::card_type::{CoreType, Supertype};
 use engine::types::counter::CounterType;
@@ -790,10 +790,25 @@ fn real_card_for_each_clauses_over_unadmitted_producers_keep_their_parse() {
         &*d.effect,
         Effect::Discard { .. }
     )));
+    // CR 608.2c + CR 115.1: the player population is the announced opponents,
+    // counted per player (less those who discarded a matching card), never as
+    // a published object population.
     assert!(
-        any_node(&hollow, unparsed_for_each),
-        "a player population is not admitted"
+        !any_node(&hollow, unparsed_for_each) && no_tracked_repeat(&hollow),
+        "a player population is not an object population"
     );
+    assert!(any_node(&hollow, |d| matches!(
+        &d.repeat_for,
+        Some(QuantityExpr::ClampMin { inner, .. })
+            if matches!(inner.as_ref(), QuantityExpr::Sum { exprs } if matches!(
+                exprs.first(),
+                Some(QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerCount {
+                        filter: PlayerFilter::DeclaredPlayers { .. }
+                    }
+                })
+            ))
+    )));
 
     let sanar = card_abilities(SANAR, "Sanar, Innovative First-Year", &[], &["Creature"]);
     assert!(any_node(&sanar, |d| matches!(

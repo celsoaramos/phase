@@ -2903,9 +2903,15 @@ pub fn fallback_action(
         WaitingFor::KeepExactPermanentsChoice {
             eligible,
             required_count,
+            keeper_slots,
             ..
         } => {
-            let kept = eligible.iter().copied().take(*required_count).collect();
+            let kept = engine::ai_support::keeper_choice_baseline(
+                state,
+                eligible,
+                *required_count,
+                keeper_slots.as_deref(),
+            );
             Some(GameAction::ChooseKeptPermanents { kept })
         }
 
@@ -19356,6 +19362,7 @@ mod tests {
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         let config = create_config(AiDifficulty::VeryHard, Platform::Native);
@@ -19430,6 +19437,7 @@ mod tests {
             second_keep: None,
             prior_kept: Vec::new(),
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         };
 
         let contract = AiDecisionContract::issue(&state, ai);
@@ -19546,6 +19554,7 @@ mod tests {
                 enter_with_counters: vec![],
                 second_keep: None,
                 constraint,
+                conditional_enter_with_counters: Vec::new(),
             },
             Vec::new(),
             source,
@@ -19748,6 +19757,7 @@ mod tests {
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             }
         });
         push("SurveilChoice", &|state| WaitingFor::SurveilChoice {
@@ -21048,6 +21058,7 @@ mod tests {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         });
         let spell_id = builder.id();
         let mut runner = scenario.build();

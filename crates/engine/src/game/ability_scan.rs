@@ -750,10 +750,10 @@ fn scan_game_restriction(r: &GameRestriction, mode: ScanMode) -> Axes<'_> {
             let filter = match activity {
                 ProhibitedActivity::CastSpells { spell_filter, .. } => spell_filter.as_ref(),
                 ProhibitedActivity::PlayLands { land_filter, .. } => land_filter.as_ref(),
+                ProhibitedActivity::Attack { attackers, .. } => attackers.as_ref(),
                 ProhibitedActivity::CastOnlyFromZones { .. }
                 | ProhibitedActivity::CastOnlyMoreSpells { .. }
                 | ProhibitedActivity::ActivateAbilities { .. }
-                | ProhibitedActivity::Attack { .. }
                 | ProhibitedActivity::BlockWithMoreThan { .. }
                 | ProhibitedActivity::ProhibitPlayFromZone { .. } => None,
             };
@@ -1348,6 +1348,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             enter_with_counters,
             second_keep,
             constraint: _,
+            conditional_enter_with_counters,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(player, target_ctx, mode));
@@ -1366,6 +1367,10 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(filter, target_ctx, mode));
             // Entry counters read what their counts read (mirrors ChangeZone).
             for (_counter_type, qty) in enter_with_counters {
+                acc = acc.or(scan_quantity_expr(qty, mode));
+            }
+            for (gate, _counter_type, qty) in conditional_enter_with_counters {
+                acc = acc.or(scan_target_filter(gate, target_ctx, mode));
                 acc = acc.or(scan_quantity_expr(qty, mode));
             }
             // A second keep reads its filter and its counter counts, as the
@@ -2355,6 +2360,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             redirect_object_filter,
             recipient_object_filter,
             redirect_lifetime: _,
+            mode: _,
         } => [
             source_filter,
             redirect_object_filter,
@@ -2542,6 +2548,16 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_zone_owner(*zone_owner));
             acc = acc.or(scan_zone_choice_candidate_source(*candidate_source, *zone));
             acc = acc.or(scan_reciprocal_zone_choice_role(*reciprocal_role));
+            // CR 608.2d: each description of a match-each choice is a filter
+            // read against the offered cards.
+            if let Some(crate::types::ability::ChooseFromZoneConstraint::MatchEachFilter {
+                filters,
+            }) = constraint
+            {
+                for category in filters {
+                    acc = acc.or(scan_target_filter(category, target_ctx, mode));
+                }
+            }
             if matches!(constraint, Some(crate::types::ability::ChooseFromZoneConstraint::SharesQualities {
                 qualities, relation: _,
             }) if qualities.iter().any(|quality| matches!(
@@ -2616,8 +2632,16 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             if let Some(x) = total_power_cap {
                 acc = acc.or(scan_quantity_expr(x, mode));
             }
-            if let Some(KeeperConstraint::Count { count }) = keeper_constraint {
-                acc = acc.or(scan_quantity_expr(count, mode));
+            match keeper_constraint {
+                Some(KeeperConstraint::Count { count }) => {
+                    acc = acc.or(scan_quantity_expr(count, mode));
+                }
+                Some(KeeperConstraint::OnePerFilter { filters }) => {
+                    for filter in filters {
+                        acc = acc.or(scan_target_filter(filter, target_ctx, mode));
+                    }
+                }
+                None => {}
             }
             // CR 608.2c + CR 122.1: the printed keeper mark's count.
             if let Some(mark) = keeper_counter {
@@ -6940,7 +6964,8 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::CanEnchant { target } => scan_target_filter(target, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::DifferentNameFrom { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
-        FilterProp::DistinctFrom { reference } => scan_target_filter(reference, FilterReadContext::LiveBoardCensus, mode),
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => scan_target_filter(reference, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::SharesQuality { reference, .. } => {
             reference
                 .as_deref()
@@ -8672,7 +8697,7 @@ fn scan_pt_value(pt: &PtValue, mode: ScanMode) -> Axes<'_> {
 /// a new payload-bearing keyword fails to compile until classified.
 fn scan_protection_target(target: &ProtectionTarget, mode: ScanMode) -> Axes<'_> {
     match target {
-        ProtectionTarget::Filter(filter) => {
+        ProtectionTarget::Filter(filter) | ProtectionTarget::EachManaValueAmong(filter) => {
             scan_target_filter(filter, FilterReadContext::SnapshotOrEvent, mode)
         }
         ProtectionTarget::FromPlayer(player) => scan_controller_ref(player),

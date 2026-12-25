@@ -3695,6 +3695,13 @@ fn battlefield_entry_counter_slot(
             conditional_enter_with_counters,
             ..
         } => Some(conditional_enter_with_counters),
+        // CR 614.1c + CR 614.12: the card a Dig keeps onto the battlefield
+        // enters with the counters its gate allows (Turntimber Symbiosis).
+        Effect::Dig {
+            destination: Some(Zone::Battlefield),
+            conditional_enter_with_counters,
+            ..
+        } => Some(conditional_enter_with_counters),
         Effect::CreateDelayedTrigger { effect, .. } => match effect.effect.as_mut() {
             Effect::ChangeZoneAll {
                 destination: Zone::Battlefield,
@@ -3721,6 +3728,57 @@ fn effect_moves_to_battlefield(effect: &Effect) -> bool {
             }
         ),
         _ => false,
+    }
+}
+
+/// CR 614.1c + CR 614.12 + CR 608.2c: the same rider read at parse time, when
+/// the clause before it is still the "put … from among them onto the
+/// battlefield" move over the looked-at cards (later folded into the Dig as
+/// its keep) or already the Dig itself.
+pub(super) fn kept_card_entry_rider_gate<'a>(
+    prior: &Effect,
+    cond: &'a AbilityCondition,
+) -> Option<&'a TargetFilter> {
+    match prior {
+        Effect::ChangeZoneAll {
+            origin: Some(Zone::Library),
+            destination: Zone::Battlefield,
+            target: TargetFilter::TrackedSetFiltered { .. },
+            ..
+        } => object_gate_filter(cond),
+        _ => dig_entry_rider_gate(prior, cond),
+    }
+}
+
+/// The kept card's own characteristic gate ("If that card has mana value 3
+/// or less"): a present-tense filter on the gated node's own object.
+fn object_gate_filter(cond: &AbilityCondition) -> Option<&TargetFilter> {
+    match cond {
+        AbilityCondition::TargetMatchesFilter {
+            filter,
+            use_lki: false,
+            subject_slot: None,
+            subject: ObjectScope::Target,
+        } => Some(filter),
+        _ => None,
+    }
+}
+
+/// CR 614.1c + CR 614.12 + CR 608.2c: a Dig that keeps a card onto the
+/// battlefield, followed by a rider gated on that card's own characteristics
+/// ("If that card has mana value 3 or less, it enters with three additional
+/// +1/+1 counters on it" — Turntimber Symbiosis). The gate reads the kept card
+/// as it enters, so the rider folds into the Dig's conditional entry counters.
+pub(super) fn dig_entry_rider_gate<'a>(
+    prior: &Effect,
+    cond: &'a AbilityCondition,
+) -> Option<&'a TargetFilter> {
+    match prior {
+        Effect::Dig {
+            destination: Some(Zone::Battlefield),
+            ..
+        } => object_gate_filter(cond),
+        _ => None,
     }
 }
 
@@ -3776,9 +3834,18 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
     // remain standalone riders.
     let mut entries = Vec::new();
     loop {
-        let Some(condition @ AbilityCondition::ZoneChangedThisWay { filter, .. }) =
-            rider.condition.as_ref()
-        else {
+        let gate = rider
+            .condition
+            .as_ref()
+            .and_then(|condition| match condition {
+                AbilityCondition::ZoneChangedThisWay { filter, .. }
+                    if entry_rider_folds_into(&def.effect, condition) =>
+                {
+                    Some(filter)
+                }
+                _ => dig_entry_rider_gate(&def.effect, condition),
+            });
+        let Some(filter) = gate else {
             if entries.is_empty() {
                 def.sub_ability = Some(rider);
                 fold_enters_this_way_counter_rider(def.sub_ability.as_mut().unwrap());
@@ -3801,15 +3868,6 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
             def.sub_ability = Some(rider);
             break;
         };
-        if !entry_rider_folds_into(&def.effect, condition) {
-            if entries.is_empty() {
-                def.sub_ability = Some(rider);
-                fold_enters_this_way_counter_rider(def.sub_ability.as_mut().unwrap());
-                return;
-            }
-            def.sub_ability = Some(rider);
-            break;
-        }
         entries.push((filter.clone(), counter_type.clone(), count.clone()));
         let Some(next) = rider.sub_ability.take() else {
             break;
@@ -7569,13 +7627,27 @@ pub(super) fn probe_each_player_target_fanout(
     })?;
     // The verb-level strip also accepts counts on untargeted objects.
     // Require the target article in the original body before peeling it.
-    let (optional_target, target_phrase) =
-        scan_fanout_target_spec(body, is_optional_single_target)?;
-    let (stripped, spec) = strip_any_number_quantifier(body);
-    let spec = spec.unwrap_or(optional_target);
-    if !is_optional_single_target(&spec) {
-        return None;
-    }
+    let (spec, target_phrase, stripped) =
+        match scan_fanout_target_spec(body, is_optional_single_target) {
+            Some((optional_target, target_phrase)) => {
+                let (stripped, spec) = strip_any_number_quantifier(body);
+                let spec = spec.unwrap_or(optional_target);
+                if !is_optional_single_target(&spec) {
+                    return None;
+                }
+                (spec, target_phrase, stripped)
+            }
+            // CR 115.1 + CR 603.3d: an unquantified "target" in a bare
+            // declaration ("choose target permanent that player controls" —
+            // Vaevictis Asmadi, the Dire) names one required target for every
+            // seat; a seat with no legal target leaves the ability without one.
+            // An action verb keeps its own route (Turf War's counter).
+            None => (
+                MultiTargetSpec::fixed(1, 1),
+                scan_required_fanout_target(body)?,
+                body.to_string(),
+            ),
+        };
     let mut scratch = ctx.clone();
     scratch.relative_player_scope = Some(ControllerRef::TargetPlayer);
     scratch.head_window = HeadWindowProbe::Armed;
@@ -7588,8 +7660,10 @@ pub(super) fn probe_each_player_target_fanout(
         &mut scratch,
         super::DamageTargetContext::InheritedTargets,
     );
+    let declaration_only = matches!(clause.effect, Effect::TargetOnly { .. });
     (is_per_player_target_fanout_clause(&clause, &population)
-        && fully_parsed_fanout_target(target_remainder, &clause))
+        && fully_parsed_fanout_target(target_remainder, &clause)
+        && (declaration_only || is_optional_single_target(&spec)))
     .then_some(EachPlayerTargetFanoutAdmission {
         body_offset: text.len() - body.len(),
         population,
@@ -7836,6 +7910,15 @@ pub(crate) fn target_filter_is_single_object_target(filter: &TargetFilter) -> bo
 /// from becoming optional target slots.
 fn per_opponent_target_fanout_min(text: &str) -> usize {
     usize::from(scan_fanout_target_spec(text, MultiTargetSpec::min_is_fixed_zero).is_none())
+}
+
+/// CR 115.1: the bare target phrase ("target permanent that player controls")
+/// of a fanout body that prints no quantifier.
+fn scan_required_fanout_target(text: &str) -> Option<&str> {
+    nom_primitives::scan_at_word_boundaries(text, |input| {
+        let (_, ()) = peek(value((), tag("target "))).parse(input)?;
+        Ok((input, input))
+    })
 }
 
 fn scan_fanout_target_spec(
@@ -11352,8 +11435,8 @@ pub(crate) fn extract_bounded_target_multi_target(text: &str) -> Option<MultiTar
 /// passes the remainder through unchanged — a malformed quoted "up to one
 /// target" is accepted as visible text; no corpus card has one.
 ///
-/// Capacity exclusions: `Counter`, `Attach`, `CopySpell`, `BecomeCopy`,
-/// `MoveCounters` and `Transform` decline. `MoveCounters` gets its recipient
+/// Capacity exclusions: `Counter`, `Attach`, `CopySpell`, `MoveCounters` and
+/// `Transform` decline. `MoveCounters` gets its recipient
 /// quantifier from the counter AST (bullet below). The other effects
 /// have no safe representation for a declined optional target yet (the resolver
 /// errors, acts on the wrong object, or a later stage drops the spec), so keep
@@ -11368,8 +11451,6 @@ pub(crate) fn extract_bounded_target_multi_target(text: &str) -> Option<MultiTar
 ///   Aetherspark; Sting, Bilbo's Sword).
 /// - `CopySpell` copies one object and a zero-target decline would copy the top
 ///   of the stack instead (Display of Power).
-/// - `BecomeCopy` errors `MissingParam` on a declined copy source (Fleeting
-///   Reflection).
 /// - `MoveCounters` gets its recipient quantifier from
 ///   `counter_recipient_quantifier`, which `try_parse_move_counters` applies and
 ///   the counter AST carries onto the clause (Heroic Sacrifice). The engine's
@@ -11384,11 +11465,8 @@ pub(crate) fn extract_bounded_target_multi_target(text: &str) -> Option<MultiTar
 ///   declared optional target instead of falling through to `source_id`, then
 ///   lift the exclusion.
 ///
-/// Follow-ups (the reason each capacity exclusion is temporary): `become_copy.rs`
-/// already honours `multi_target` in its slot path, but its resolver needs an
-/// explicit empty-source no-op instead of `MissingParam` (`become_copy.rs:64-74`);
-/// `copy_spell.rs` needs an explicit zero-target decline; and the
-/// `Transform` follow-up named above.
+/// Follow-ups (the reason each capacity exclusion is temporary): `copy_spell.rs`
+/// needs an explicit zero-target decline; and the `Transform` follow-up named above.
 ///
 /// The write-side guards (no existing authority, announced non-context target)
 /// live in [`apply_optional_target_fixup`], the single clause-level caller. The
@@ -11404,7 +11482,6 @@ pub(crate) fn extract_optional_target_multi_target(
         Effect::Counter { .. }
             | Effect::Attach { .. }
             | Effect::CopySpell { .. }
-            | Effect::BecomeCopy { .. }
             | Effect::MoveCounters { .. }
             | Effect::Transform { .. }
     ) {
@@ -22961,6 +23038,7 @@ mod where_x_tests {
                                 enter_with_counters: vec![],
                                 second_keep: None,
                                 constraint: None,
+                                conditional_enter_with_counters: Vec::new(),
                             },
                         ),
                     )),

@@ -12147,6 +12147,11 @@ pub enum BatchCompletion {
         /// cards enter with, resolved at apply time.
         #[serde(default)]
         enter_with_counters: Vec<(CounterType, u32)>,
+        /// CR 614.1c + CR 614.12: counters a selected card gets on battlefield entry
+        /// only when it matches the filter (read as it would exist on the
+        /// battlefield). Counts are resolved when the Dig resolves.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conditional_enter_with_counters: Vec<(TargetFilter, CounterType, u32)>,
     },
     /// CR 608.2c + CR 616.1: Every selected card of a deterministic mass Dig
     /// has settled. Publish only cards that actually reached `destination`, then
@@ -18770,6 +18775,18 @@ pub enum PayCostKind {
         comparator: crate::types::ability::Comparator,
         value: i32,
         filter: crate::types::ability::TargetFilter,
+    },
+    /// CR 118.3 + CR 702.24a: Choose the object an effect-as-cost acts on
+    /// ("put a +1/+1 counter on a creature an opponent controls"), one choice
+    /// per repetition of the cost. `chosen` holds the objects already picked
+    /// for earlier repetitions and `legs` how many choices the whole payment
+    /// takes; nothing happens until every choice is made, then the entire set
+    /// is paid at once (CR 702.24a: partial payments aren't allowed).
+    EffectOnChosen {
+        effect: Box<crate::types::ability::Effect>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<ObjectId>,
+        legs: u32,
     },
 }
 
@@ -25810,6 +25827,21 @@ fn pay_cost_choice_zones(kind: &PayCostKind) -> &[Zone] {
         | PayCostKind::UnattachFrom { .. }
         | PayCostKind::RemoveCounter { .. }
         | PayCostKind::TapCreatures { .. } => &[Zone::Battlefield],
+        // CR 118.3: the zone the chosen-object cost's description names.
+        PayCostKind::EffectOnChosen { effect, .. } => {
+            let cost = crate::types::ability::AbilityCost::EffectCost {
+                effect: effect.clone(),
+            };
+            match cost.chosen_object_effect_zone() {
+                Some(Zone::Library) => &[Zone::Library],
+                Some(Zone::Hand) => &[Zone::Hand],
+                Some(Zone::Battlefield) | None => &[Zone::Battlefield],
+                Some(Zone::Graveyard) => &[Zone::Graveyard],
+                Some(Zone::Stack) => &[Zone::Stack],
+                Some(Zone::Exile) => &[Zone::Exile],
+                Some(Zone::Command) => &[Zone::Command],
+            }
+        }
         // CR 701.4a: a card in hand or a permanent on the battlefield.
         PayCostKind::Behold { .. } => &[Zone::Hand, Zone::Battlefield],
         // CR 702.167a: craft materials from the battlefield or the graveyard.
@@ -27306,6 +27338,11 @@ pub enum WaitingFor {
         /// every dig whose keep clause names no counters.
         #[serde(default)]
         enter_with_counters: Vec<(CounterType, u32)>,
+        /// CR 614.1c + CR 614.12: counters a kept card gets on battlefield entry
+        /// only when it matches the filter (read as it would exist on the
+        /// battlefield). Counts are resolved when the Dig resolves.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conditional_enter_with_counters: Vec<(TargetFilter, CounterType, u32)>,
         /// CR 701.20e + CR 608.2c: a pending second keep over the remainder
         /// pile (see [`DigSecondKeepPrompt`]). Carried through the kept
         /// delivery into the `RevealRestPile` completion, which raises the
@@ -29405,6 +29442,10 @@ pub enum WaitingFor {
         /// `GameAction::ChooseKeptPermanents` resumes, so the mark rides here.
         #[serde(default)]
         keeper_counter: Option<(CounterType, u32)>,
+        /// CR 700.8d + CR 700.8b: when `Some`, each kept permanent must fill a
+        /// different one of these filters (a party). `None` is a bare count.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keeper_slots: Option<Vec<TargetFilter>>,
         #[serde(default = "default_target_filter_permanent")]
         choose_filter: TargetFilter,
         #[serde(default = "default_target_filter_permanent")]
@@ -49643,6 +49684,7 @@ impl GameState {
                 | GameEvent::CombatTaxPaid { .. }
                 | GameEvent::CombatTaxDeclined { .. }
                 | GameEvent::OptionalEffectDeclined { .. }
+                | GameEvent::CumulativeUpkeepUnpaid { .. }
                 | GameEvent::BecomesTarget { .. }
                 | GameEvent::VehicleCrewed { .. }
                 | GameEvent::Stationed { .. }
@@ -50034,6 +50076,7 @@ impl GameState {
                 | GameEvent::CombatTaxPaid { .. }
                 | GameEvent::CombatTaxDeclined { .. }
                 | GameEvent::OptionalEffectDeclined { .. }
+                | GameEvent::CumulativeUpkeepUnpaid { .. }
                 | GameEvent::BecomesTarget { .. }
                 | GameEvent::VehicleCrewed { .. }
                 | GameEvent::Stationed { .. }
@@ -50222,6 +50265,7 @@ impl GameState {
                 | GameEvent::CombatTaxPaid { .. }
                 | GameEvent::CombatTaxDeclined { .. }
                 | GameEvent::OptionalEffectDeclined { .. }
+                | GameEvent::CumulativeUpkeepUnpaid { .. }
                 | GameEvent::BecomesTarget { .. }
                 | GameEvent::VehicleCrewed { .. }
                 | GameEvent::Stationed { .. }
@@ -75432,6 +75476,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         }));
         variants.push(Box::new(WaitingFor::new_dig_rest_split(
             PlayerId(0),

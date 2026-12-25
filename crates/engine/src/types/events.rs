@@ -1026,6 +1026,7 @@ impl EventObjectSnapshot {
             | FilterProp::IsChosenColor
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::DistinctFrom { .. }
+            | FilterProp::PairedWith { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
@@ -2151,6 +2152,15 @@ pub enum GameEvent {
     /// only: without it, a trigger like Desecration Demon's resolves with no
     /// line in the log and reads as "never triggered".
     OptionalEffectDeclined {
+        player: PlayerId,
+        source_id: ObjectId,
+    },
+    /// CR 702.24a: `player` didn't pay the cumulative upkeep of `source_id`
+    /// (declined, or couldn't pay), so the permanent is about to be
+    /// sacrificed. Emitted before that sacrifice, so the departing permanent
+    /// still observes it (CR 603.10 + CR 608.2c): "When a player doesn't pay
+    /// ~'s cumulative upkeep" (Thought Lash, Heart of Bogardan).
+    CumulativeUpkeepUnpaid {
         player: PlayerId,
         source_id: ObjectId,
     },

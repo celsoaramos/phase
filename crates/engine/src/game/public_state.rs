@@ -567,6 +567,7 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             | GameEvent::CombatTaxPaid { .. }
             | GameEvent::CombatTaxDeclined { .. }
             | GameEvent::OptionalEffectDeclined { .. }
+            | GameEvent::CumulativeUpkeepUnpaid { .. }
             | GameEvent::BecomesTarget { .. }
             | GameEvent::VehicleCrewed { .. }
             | GameEvent::Stationed { .. }

@@ -2724,7 +2724,8 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter } => legacy_target_filter(filter),
-        FilterProp::DistinctFrom { reference } => legacy_target_filter(reference),
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => legacy_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
             reference.as_deref().is_some_and(legacy_target_filter)
         }
@@ -3058,7 +3059,8 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter } => member_bound_target_filter(filter),
-        FilterProp::DistinctFrom { reference } => member_bound_target_filter(reference),
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => member_bound_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
             reference.as_deref().is_some_and(member_bound_target_filter)
         }
@@ -3828,9 +3830,14 @@ fn legacy_effect(x: &Effect) -> bool {
             legacy_target_filter(choose_filter)
                 || legacy_target_filter(sacrifice_filter)
                 || oqe(total_power_cap)
-                || keeper_constraint.as_ref().is_some_and(
-                    |KeeperConstraint::Count { count }| legacy_quantity_expr(count),
-                )
+                || keeper_constraint
+                    .as_ref()
+                    .is_some_and(|constraint| match constraint {
+                        KeeperConstraint::Count { count } => legacy_quantity_expr(count),
+                        KeeperConstraint::OnePerFilter { filters } => {
+                            filters.iter().any(legacy_target_filter)
+                        }
+                    })
                 || keeper_counter
                     .as_ref()
                     .is_some_and(|mark| legacy_quantity_expr(&mark.count))
@@ -4659,6 +4666,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         FilterProp::CanEnchant { .. }
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::AttachedTo {
             to: AttachmentReferent::Host { .. },
         }
@@ -6156,6 +6164,7 @@ fn rw_effect(
             // The whole-set keep constraint is a fixed printed bound over the
             // looked-at cards (like `filter`); it reads no quantity.
             constraint: _,
+            conditional_enter_with_counters,
         } => {
             let mut p = ext_write(StateKind::SetMembership);
             p.writes_external.set(StateKind::HandLibrary);
@@ -6170,6 +6179,10 @@ fn rw_effect(
             }
             // Entry-counter counts resolve against game state like `count`.
             for (_counter_type, qty) in enter_with_counters {
+                p.merge(rw_quantity_expr(qty));
+            }
+            for (gate, _counter_type, qty) in conditional_enter_with_counters {
+                p.merge(rw_target_filter(gate));
                 p.merge(rw_quantity_expr(qty));
             }
             if let Some(second) = second_keep {
@@ -6239,6 +6252,16 @@ fn rw_effect(
             }
             p.merge(zone_choice_candidate_source_read(*candidate_source));
             p.merge(reciprocal_zone_choice_role_read(*reciprocal_role));
+            // CR 608.2d: each description of a match-each choice is a filter
+            // read against the offered cards.
+            if let Some(crate::types::ability::ChooseFromZoneConstraint::MatchEachFilter {
+                filters,
+            }) = constraint
+            {
+                for category in filters {
+                    p.merge(rw_target_filter(category));
+                }
+            }
             if matches!(constraint, Some(crate::types::ability::ChooseFromZoneConstraint::SharesQualities {
                 qualities, relation: _,
             }) if qualities.iter().any(|quality| matches!(

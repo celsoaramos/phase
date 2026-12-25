@@ -1655,6 +1655,9 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             parse_number_of_cards_drawn_this_turn,
             parse_number_of_cards_discarded_this_turn,
             parse_number_of_cards_that_player_discarded,
+            // CR 201.2a: the named-like-spell census must precede the generic
+            // zone count, which would stop short of its name qualifier.
+            parse_cards_in_zone_named_like_triggering_spell,
             parse_cards_in_zone_ref,
         )),
         // CR 208.3 / CR 306.5c: source-scoped power / toughness / loyalty
@@ -3718,6 +3721,7 @@ pub(crate) fn bind_where_x_player_population(
 ) -> Option<BoundPopulation<QuantityRef>> {
     let input = input.trim().trim_end_matches('.');
     alt((
+        |input| parse_declared_players_population(input, antecedents),
         |input| parse_object_property_aggregate(input, Some(antecedents)),
         preceded(
             tag("the number of "),
@@ -3735,6 +3739,38 @@ pub(crate) fn bind_where_x_player_population(
     .parse(input)
     .ok()
     .map(|(_, bound)| bound)
+}
+
+/// CR 608.2c + CR 115.1: "the [total] number of creatures those players control"
+/// after "Choose any number of target players" (Officious Interrogation; "those
+/// opponents", Call the Coppercoats) — every object of the class controlled by
+/// any of the declared player targets, counted once each. With no plural player
+/// declaration in the chain the population is recognized but unbound.
+fn parse_declared_players_population<'a>(
+    input: &'a str,
+    antecedents: &PlayerAntecedents,
+) -> OracleResult<'a, BoundPopulation<QuantityRef>> {
+    let (input, _) = (tag("the "), opt(tag("total ")), tag("number of ")).parse(input)?;
+    let (mut filter, rest) = parse_type_phrase_folding(input);
+    let (rest, _) = all_consuming((
+        tag("those "),
+        alt((tag("players"), tag("opponents"))),
+        tag(" control"),
+    ))
+    .parse(rest.trim_start())?;
+    if !quantity_filter_has_meaningful_content(&filter) {
+        return Err(oracle_err(input));
+    }
+    let Some(group) = antecedents.declared_players else {
+        return Ok((rest, Err(InvalidWhereXPlayerPopulation)));
+    };
+    attach_property_to_quantity_filter(
+        &mut filter,
+        FilterProp::ControllerMatches {
+            player: Box::new(PlayerFilter::DeclaredPlayers { group }),
+        },
+    );
+    Ok((rest, Ok(QuantityRef::ObjectCount { filter })))
 }
 
 /// A recognized where-X population whose player antecedent could not be bound.
@@ -4272,6 +4308,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::Modified
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -7982,27 +8019,51 @@ pub(crate) fn parse_cards_named_like_cost_modified_spell(
     let (rest, _) = alt((tag("cards"), tag("card"))).parse(input)?;
     let (rest, _) = tag(" with the same name as that spell in ").parse(rest)?;
     let (rest, (zone, scope)) = parse_scoped_zone_ref(rest)?;
-    let population = population_count_filter(&QuantityRef::ZoneCardCount {
+    let count = zone_cards_named_like(zone, scope, TargetFilter::CastingSpell)
+        .ok_or_else(|| oracle_err(input))?;
+    Ok((rest, count))
+}
+
+/// CR 201.2a + CR 608.2k: "card[s] in <zone> with the same name as that spell"
+/// in a spell-cast trigger's effect, where "that spell" is the spell whose cast
+/// triggered the ability (Aven Shrine, Cabal Shrine, Nantuko Shrine). The
+/// spell itself is on the stack, so it is not among the counted cards.
+fn parse_cards_in_zone_named_like_triggering_spell(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = alt((tag("cards"), tag("card"))).parse(input)?;
+    let (rest, _) = tag(" in ").parse(rest)?;
+    let (rest, (zone, scope)) = parse_scoped_zone_ref(rest)?;
+    let (rest, reference) = preceded(
+        tag(" with the same name as "),
+        value(TargetFilter::TriggeringSource, tag("that spell")),
+    )
+    .parse(rest)?;
+    let count = zone_cards_named_like(zone, scope, reference).ok_or_else(|| oracle_err(input))?;
+    Ok((rest, count))
+}
+
+/// CR 201.2a: the cards in a scoped zone that share a name with `reference`.
+fn zone_cards_named_like(
+    zone: ZoneRef,
+    scope: CountScope,
+    reference: TargetFilter,
+) -> Option<QuantityRef> {
+    let TargetFilter::Typed(mut typed) = population_count_filter(&QuantityRef::ZoneCardCount {
         zone,
         card_types: Vec::new(),
         filter: None,
         scope,
-    })
-    .ok_or_else(|| oracle_err(input))?;
-    let TargetFilter::Typed(mut typed) = population else {
-        return Err(oracle_err(input));
+    })?
+    else {
+        return None;
     };
     typed.properties.push(FilterProp::SharesQuality {
         quality: SharedQuality::Name,
-        reference: Some(Box::new(TargetFilter::CastingSpell)),
+        reference: Some(Box::new(reference)),
         relation: Default::default(),
     });
-    Ok((
-        rest,
-        QuantityRef::ObjectCount {
-            filter: TargetFilter::Typed(typed),
-        },
-    ))
+    Some(QuantityRef::ObjectCount {
+        filter: TargetFilter::Typed(typed),
+    })
 }
 
 /// CR 108.3 + CR 400.1 + CR 715.2a: "card[s] you own in <zone> [and in
@@ -10283,7 +10344,26 @@ pub(crate) fn attachment_object_count(types: Vec<TypeFilter>, prop: FilterProp) 
 fn parse_for_each_attached_to_source(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, types) = parse_attachment_type_list(input)?;
     let (rest, prop) = parse_attachment_referent_prop(rest)?;
-    Ok((rest, attachment_object_count(types, prop)))
+    let (rest, exclusion) = opt(preceded(
+        tag(" "),
+        crate::parser::oracle_target::parse_other_than_exclusion,
+    ))
+    .parse(rest)?;
+    let mut count = attachment_object_count(types, prop);
+    if let (
+        Some(exclusion),
+        QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(typed),
+        },
+    ) = (exclusion, &mut count)
+    {
+        // CR 109.1 + CR 201.5a: "… attached to this creature other than
+        // <granter>" (Animal Friend) leaves the named object out of the count;
+        // the shared "other than" authority maps a granted body's own card name
+        // to the granting object and "~" to the source.
+        typed.properties.push(exclusion);
+    }
+    Ok((rest, count))
 }
 
 fn parse_for_each_attacking_controller_type(input: &str) -> OracleResult<'_, QuantityRef> {
@@ -14516,6 +14596,40 @@ mod tests {
         .is_err());
     }
 
+    /// CR 608.2c + CR 115.1: "the [total] number of creatures those players
+    /// control" binds to the chain's declared plural player group; with no
+    /// such group the population is recognized but unbound.
+    #[test]
+    fn those_players_control_binds_the_declared_player_group() {
+        let group = crate::types::ability::ChosenGroupId::declared_player(0);
+        let bound = PlayerAntecedents {
+            declared_players: Some(group),
+            ..Default::default()
+        };
+        let expected = QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                FilterProp::ControllerMatches {
+                    player: Box::new(PlayerFilter::DeclaredPlayers { group }),
+                },
+            ])),
+        };
+        for text in [
+            "the total number of creatures those players control",
+            "the number of creatures those opponents control",
+        ] {
+            assert_eq!(
+                bind_where_x_player_population(text, &bound),
+                Some(Ok(expected.clone())),
+                "{text}"
+            );
+            assert_eq!(
+                bind_where_x_player_population(text, &PlayerAntecedents::default()),
+                Some(Err(InvalidWhereXPlayerPopulation)),
+                "{text}"
+            );
+        }
+    }
+
     /// CR 115.1 + CR 119.1: "the difference between those players' life
     /// totals" is the spread of the target players' life totals; "their"
     /// (which can name a scoped player) is not read this way.
@@ -15410,6 +15524,34 @@ mod tests {
                 ])),
             }
         );
+    }
+
+    /// CR 201.2a: the name census reads the triggering spell for "that spell"
+    /// after the zone, and every scoped zone keeps its own population.
+    #[test]
+    fn parse_cards_in_zone_named_like_triggering_spell_reads_the_trigger() {
+        let named_like = |filter: &TargetFilter| {
+            matches!(filter, TargetFilter::Typed(typed) if typed.properties.iter().any(|p| matches!(
+                p,
+                FilterProp::SharesQuality { quality: SharedQuality::Name, reference: Some(r), .. }
+                    if **r == TargetFilter::TriggeringSource
+            )))
+        };
+        for phrase in [
+            "cards in all graveyards with the same name as that spell",
+            "cards in your graveyard with the same name as that spell",
+        ] {
+            let (rest, qty) = parse_quantity_ref(phrase).unwrap();
+            assert_eq!(rest, "", "{phrase}");
+            let QuantityRef::ObjectCount { filter } = qty else {
+                panic!("{phrase}: {qty:?}");
+            };
+            assert!(named_like(&filter), "{phrase}: {filter:?}");
+        }
+        // Without the qualifier the plain zone census stands.
+        let (rest, qty) = parse_quantity_ref("cards in all graveyards").unwrap();
+        assert_eq!(rest, "");
+        assert!(matches!(qty, QuantityRef::ZoneCardCount { .. }), "{qty:?}");
     }
 
     /// CR 202.3 + CR 608.2h: a hand census keeps its dynamic count while

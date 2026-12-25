@@ -6446,6 +6446,7 @@ fn attack_passes_temporary_prohibition(
                     defended,
                     protected_player,
                     protected_scope,
+                    attackers,
                 },
         } = restriction
         else {
@@ -6510,6 +6511,20 @@ fn attack_passes_temporary_prohibition(
         };
         if !attacker_is_affected {
             continue;
+        }
+        // CR 508.1c + CR 611.2c: a restriction naming its attackers ("you can't
+        // be attacked except by creatures with flying") binds only creatures
+        // that match when attackers are declared — a rules modification, so a
+        // creature that gained or lost the quality since it began is read now.
+        if let Some(filter) = attackers {
+            if !matches_target_filter(
+                state,
+                attacker_id,
+                filter,
+                &FilterContext::from_source_with_controller(*source, protected),
+            ) {
+                continue;
+            }
         }
         if crate::game::restrictions::attack_target_matches_defended_scope(
             state,
@@ -9262,6 +9277,16 @@ pub fn build_declare_blockers_waiting_for(
 }
 
 pub fn refresh_combat_declaration_waiting_for(state: &mut GameState) {
+    // CR 613.1f: a restore hands this board over with only the printed abilities
+    // reapplied. Haste granted by an effect (CR 702.10b) decides who may attack, so
+    // the pending layers are applied before the eligible creatures are read.
+    if matches!(
+        state.waiting_for,
+        crate::types::game_state::WaitingFor::DeclareAttackers { .. }
+            | crate::types::game_state::WaitingFor::DeclareBlockers { .. }
+    ) {
+        crate::game::layers::flush_layers(state);
+    }
     match &state.waiting_for {
         crate::types::game_state::WaitingFor::DeclareAttackers { .. } => {
             // CR 508.1a: rebuild the entire payload — including the per-attacker
@@ -13537,6 +13562,7 @@ mod tests {
                             possession: crate::types::ability::PossessionAxis::Owner,
                         },
                     ),
+                    attackers: None,
                 },
             });
         let gates = CombatStaticGates::compute(&state);
@@ -13581,6 +13607,7 @@ mod tests {
                     defended: crate::types::triggers::AttackTargetFilter::Player,
                     protected_player: Some(PlayerId(0)),
                     protected_scope: None,
+                    attackers: None,
                 },
             });
         let gates = CombatStaticGates::compute(&state);

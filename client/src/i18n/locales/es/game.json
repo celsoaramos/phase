@@ -1800,6 +1800,11 @@
       "subtitle": "Elige un permanente del que quitar un contador",
       "label": "Quitar"
     },
+    "effectOnChosen": {
+      "title": "Pagar el coste",
+      "subtitle": "Elige para el coste ({{current}} de {{total}})",
+      "label": "Elegir"
+    },
     "blight": {
       "title": "Plaga",
       "subtitle_one": "Pon un contador -1/-1 en {{count}} criatura que controles",

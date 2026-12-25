@@ -69,11 +69,20 @@ pub(super) fn advance_after_cleanup_settlement(
 /// `sub_ability` is an independent trailing clause), nor for a parked
 /// untargeted `TargetOnly` chooser, whose pick is the whole choice (CR 115.10a).
 /// A `Stack`-timed `TargetOnly` is an ordinary wrapper and keeps the forward.
+/// Nor for a continuation that reveals the pick (CR 701.20a): revealing shows
+/// the chosen card and leaves it where it is, so the next instruction ("If you
+/// reveal a creature card this way, put it onto the battlefield" — Eladamri,
+/// Korvecdal) still acts on the chosen card, never on the cards left unpicked.
 fn continuation_forwards_unchosen_complement(chain: &ResolvedAbility) -> bool {
-    use crate::types::ability::{Effect, TargetChoiceTiming};
+    use crate::types::ability::{Effect, TargetChoiceTiming, TargetFilter};
     !matches!(
         chain.effect,
-        Effect::PutCounter { .. } | Effect::ChooseCounterKind { .. } | Effect::Bolster { .. }
+        Effect::PutCounter { .. }
+            | Effect::ChooseCounterKind { .. }
+            | Effect::Bolster { .. }
+            | Effect::Reveal {
+                target: TargetFilter::ParentTarget,
+            }
     ) && !(matches!(chain.effect, Effect::TargetOnly { .. })
         && chain.target_choice_timing == TargetChoiceTiming::Resolution)
 }
@@ -2913,6 +2922,7 @@ fn raise_second_dig_keep_choice(
         second_keep: None,
         prior_kept: pending.prior_kept,
         constraint: None,
+        conditional_enter_with_counters: Vec::new(),
     };
     crate::game::zone_pipeline::BatchMoveResult::Done
 }
@@ -3425,9 +3435,7 @@ struct VoteRoundState {
 /// same voter's next vote (CR 701.38d), the next voter (CR 101.4), or — once
 /// every voter has voted — fans out the per-choice sub-effects via
 /// `vote::resolve_tally_step`. When an outcome parked a player's choice (the
-/// tally is `Waiting`), the choice still live after dispatch is returned (a
-/// later outcome in the same tally can still replace an earlier outcome's
-/// unanswered prompt, as with Capital Punishment); otherwise priority is granted
+/// tally is `Waiting`), that choice is returned; otherwise priority is granted
 /// and the post-vote continuation drains. On either arm the tally action's
 /// observer triggers are parked once when the action does not end at priority.
 ///
@@ -6622,6 +6630,7 @@ pub(super) fn handle_resolution_choice(
                 enter_tapped,
                 enters_attacking,
                 enter_with_counters,
+                conditional_enter_with_counters,
                 second_keep,
                 prior_kept,
                 source_id: dig_source_id,
@@ -6878,8 +6887,17 @@ pub(super) fn handle_resolution_choice(
                             // CR 122.6 + CR 614.1c: entry counters ride the
                             // battlefield entry only — a keep routed elsewhere
                             // never carries them (the parser only reads the
-                            // tail on battlefield keeps).
-                            request.mods.enter_with_counters = enter_with_counters.clone();
+                            // tail on battlefield keeps). A conditional entry
+                            // (CR 614.12) is read per kept card as it enters.
+                            request.mods.enter_with_counters =
+                                effects::change_zone::dig_keep_entry_counters(
+                                    state,
+                                    dig_source_id.unwrap_or(obj_id),
+                                    player,
+                                    obj_id,
+                                    &enter_with_counters,
+                                    &conditional_enter_with_counters,
+                                );
                         }
                         request
                     })
@@ -11800,6 +11818,7 @@ pub(super) fn handle_resolution_choice(
                 required_count,
                 minimum_count,
                 keeper_counter,
+                keeper_slots,
                 choose_filter,
                 sacrifice_filter,
                 chooser_scope,
@@ -11833,6 +11852,16 @@ pub(super) fn handle_resolution_choice(
                 }
                 chosen.push(*id);
             }
+            // CR 700.8b + CR 700.8d: each kept permanent fills its own slot.
+            if let Some(slots) = keeper_slots.as_deref() {
+                if effects::search_library::max_each_filter_assignment(state, &chosen, slots)
+                    < chosen.len()
+                {
+                    return Err(EngineError::InvalidAction(
+                        "Each kept permanent must fill a different slot".to_string(),
+                    ));
+                }
+            }
             all_kept.extend(chosen);
 
             let events_before_sacrifice = events.len();
@@ -11849,6 +11878,7 @@ pub(super) fn handle_resolution_choice(
                 required_count,
                 minimum_count,
                 keeper_counter.as_ref(),
+                keeper_slots.as_deref(),
                 &scoped_players,
                 events,
             )
@@ -13414,6 +13444,17 @@ pub(crate) fn run_batch_completion(
             // each object's CURRENT zone, so a redirected card (Rest in
             // Peace) correctly fails the gate without any extra bookkeeping
             // here.
+            // CR 701.25a + CR 400.7: mark each card the surveil actually put
+            // into a graveyard, for "cards in your graveyard you've surveilled
+            // this turn". A card a replacement sent elsewhere is not marked.
+            let turn = state.turn_number;
+            for id in &graveyard_bound {
+                if let Some(obj) = state.objects.get_mut(id) {
+                    if obj.zone == Zone::Graveyard {
+                        obj.surveilled_turn = Some(turn);
+                    }
+                }
+            }
             state.last_zone_changed_ids = graveyard_bound;
             // CR 701.25a + CR 608.2c: the cards the player kept are the ones
             // put on top of the library; their number is this instruction's
@@ -13790,6 +13831,7 @@ pub(crate) fn run_batch_completion(
             enter_tapped,
             enters_attacking,
             enter_with_counters,
+            conditional_enter_with_counters,
         } => {
             crate::game::effects::dig::move_mass_put_all_selected(
                 state,
@@ -13800,6 +13842,7 @@ pub(crate) fn run_batch_completion(
                 enter_tapped,
                 enters_attacking,
                 enter_with_counters,
+                &conditional_enter_with_counters,
                 events,
             );
             crate::game::zone_pipeline::BatchMoveResult::Done
@@ -18062,6 +18105,7 @@ mod tests {
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             GameAction::SelectCards { cards: vec![white] },
             &mut events,
@@ -18152,6 +18196,7 @@ mod tests {
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             GameAction::SelectCards { cards: vec![keep] },
             &mut events,
@@ -18199,6 +18244,7 @@ mod tests {
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
+                conditional_enter_with_counters: Vec::new(),
             },
             GameAction::SelectCards { cards: vec![keep] },
             &mut events,
@@ -18975,6 +19021,7 @@ mod tests {
                     second_keep: None,
                     prior_kept: vec![],
                     constraint: None,
+                    conditional_enter_with_counters: Vec::new(),
                 },
                 GameAction::SelectCards {
                     cards: if keep_first { vec![first] } else { Vec::new() },

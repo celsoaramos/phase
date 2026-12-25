@@ -5,8 +5,8 @@ use crate::game::game_object::AttachTarget;
 use crate::game::targeting;
 use crate::types::ability::{
     damage_replacement_target_roles, DamageRedirectTarget, DamageReplacementTargetRole, Effect,
-    EffectError, EffectKind, PreventionAmount, RedirectionLifetime, ReplacementDefinition,
-    ResolvedAbility, RestrictionExpiry, TargetFilter, TargetRef,
+    EffectError, EffectKind, PreventionAmount, RedirectionLifetime, ReplacementChoiceAuthority,
+    ReplacementDefinition, ResolvedAbility, RestrictionExpiry, TargetFilter, TargetRef,
 };
 use crate::types::card_type::CoreType;
 use crate::types::events::GameEvent;
@@ -45,6 +45,7 @@ pub fn resolve(
         redirect_amount,
         recipient_object_filter,
         redirect_lifetime,
+        mode,
     ) = match &ability.effect {
         Effect::CreateDamageReplacement {
             source_filter,
@@ -59,6 +60,7 @@ pub fn resolve(
             redirect_object_filter: _,
             recipient_object_filter,
             redirect_lifetime,
+            mode,
         } => (
             source_filter.clone(),
             combat_scope.clone(),
@@ -68,6 +70,7 @@ pub fn resolve(
             *redirect_amount,
             recipient_object_filter.clone(),
             *redirect_lifetime,
+            mode.clone(),
         ),
         _ => {
             return Err(EffectError::InvalidParam(
@@ -176,6 +179,14 @@ pub fn resolve(
     };
     let mut shield = ReplacementDefinition::new(ReplacementEvent::DamageDone)
         .description(description.to_string());
+    // CR 614.1a + CR 109.5: "you may have that damage dealt to you instead" —
+    // the shield is offered to the controller of the effect that created it
+    // each time it would apply (Blood of the Martyr).
+    if !mode.is_mandatory() {
+        shield = shield
+            .mode(mode)
+            .choice_authority(ReplacementChoiceAuthority::SourceController);
+    }
 
     // CR 614.1a: Match filters — which damage source / recipient / kind this
     // one-shot replaces. SelfRef ("it"/"~"/"this creature") matches the host;
@@ -663,6 +674,7 @@ mod tests {
         ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 // SelfRef source filter: the shield fires on damage dealt *by*
                 // the shield host (Desperate Gambit's chosen source ≡ host here).
                 source_filter: Some(TargetFilter::SelfRef),
@@ -776,6 +788,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: None,
                 target_filter: None,
@@ -828,6 +841,7 @@ mod tests {
         let ability2 = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: None,
                 combat_scope: None,
                 target_filter: None,
@@ -885,6 +899,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: None,
                 target_filter: None,
@@ -952,6 +967,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: None,
                 target_filter: None,
@@ -1024,6 +1040,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: None,
                 combat_scope: None,
                 target_filter: None,
@@ -1148,6 +1165,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::Continuous,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: None,
                 combat_scope: None,
                 target_filter: Some(DamageTargetFilter::PlayerOrPermanentsControlledBy {
@@ -1296,6 +1314,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::Continuous,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: None,
                 combat_scope: None,
                 target_filter: Some(DamageTargetFilter::PlayerOrPermanentsControlledBy {
@@ -1348,6 +1367,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: None,
                 target_filter: None,
@@ -1395,6 +1415,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: None,
                 target_filter: None,
@@ -1456,6 +1477,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: None,
                 combat_scope: None,
                 target_filter: None,
@@ -1544,6 +1566,7 @@ mod tests {
         ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 // "a source of your choice" → ChosenDamageSource.
                 source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
                 combat_scope: None,
@@ -1665,6 +1688,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
                 combat_scope: None,
                 target_filter: None,
@@ -1744,6 +1768,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: Some(crate::types::ability::CombatDamageScope::CombatOnly),
                 target_filter: None,
@@ -1807,6 +1832,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: None,
                 combat_scope: None,
                 target_filter: Some(DamageTargetFilter::Player {
@@ -1941,6 +1967,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
                 combat_scope: None,
                 target_filter: None,
@@ -2056,6 +2083,7 @@ mod tests {
         ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: None,
                 combat_scope: None,
                 target_filter: None,

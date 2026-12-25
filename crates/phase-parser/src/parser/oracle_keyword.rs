@@ -25,7 +25,7 @@ use crate::types::ability::{
 };
 use crate::types::keywords::{
     normalize_bands_with_other_quality, BloodthirstValue, BuybackCost, CyclingCost, DisguiseCost,
-    EmbalmCost, EmergeCost, EntwineCost, EscapeCost, EternalizeCost, FlashbackCost, Keyword,
+    EchoCost, EmbalmCost, EmergeCost, EntwineCost, EscapeCost, EternalizeCost, FlashbackCost, Keyword,
     ProtectionTarget, ReplicateCost, ReplicateEnergy, WardCost,
 };
 use crate::types::mana::{ManaCost, ManaCostShard};
@@ -452,6 +452,12 @@ fn parse_keyword_list_with_policy(
         }
     }
 
+    if mtgjson_keyword_names.iter().any(|n| n == "echo") {
+        if let Some(kw) = parse_echo_where_x_keyword_line(line) {
+            return Some(vec![kw]);
+        }
+    }
+
     if mtgjson_keyword_names.iter().any(|n| n == "bloodthirst") {
         if let Some(kw) = parse_bloodthirst_keyword_line(line) {
             if kw == Keyword::Bloodthirst(BloodthirstValue::Fixed(1)) {
@@ -671,6 +677,26 @@ fn parse_firebending_keyword_line(line: &str) -> Option<Keyword> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("x").parse(rest).ok()?;
     let quantity_text = strip_where_x_is_clause(rest)?;
     parse_cda_quantity(quantity_text).map(Keyword::Firebending)
+}
+
+// CR 702.30a + CR 118.12a: "Echo {X}, where X is <quantity>" (Volcano Hellion)
+// is "sacrifice it unless you pay {X}" with X defined by the keyword's own text,
+// so X is read when the echo cost is paid, never announced (it is no spell or
+// activated ability whose controller picks X). The whole {X} is the generic
+// payment, which `AbilityCost::ManaDynamic { printed: None }` carries until the
+// unless-payment concretizes it. A plain "Echo {X}" with no definition stays on
+// the ordinary mana-cost path.
+fn parse_echo_where_x_keyword_line(line: &str) -> Option<Keyword> {
+    let lower = line.trim().trim_end_matches('.').to_ascii_lowercase();
+    let (rest, _) = (tag::<_, _, OracleError<'_>>("echo "), tag("{x}"))
+        .parse(lower.as_str())
+        .ok()?;
+    let quantity_text = strip_where_x_is_clause(rest)?;
+    let quantity = parse_cda_quantity(quantity_text)?;
+    Some(Keyword::Echo(EchoCost::NonMana(AbilityCost::ManaDynamic {
+        quantity,
+        printed: None,
+    })))
 }
 
 // Enchant combinators moved to `parser/oracle_nom/enchant.rs` so the MTGJSON
@@ -3606,6 +3632,9 @@ fn format_cumulative_upkeep_cost(cost: &AbilityCost) -> String {
                     format!("Sacrifice {subject} with total power {value} or greater")
                 }
                 SacrificeRequirement::All => format!("Sacrifice all {subject}s"),
+                SacrificeRequirement::Quantity { count } => {
+                    format!("Sacrifice {count:?} {subject}s")
+                }
             }
         }
         AbilityCost::OneOf { costs } => costs

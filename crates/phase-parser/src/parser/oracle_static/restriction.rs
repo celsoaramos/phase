@@ -2696,13 +2696,16 @@ pub(crate) fn try_parse_max_hand_size(tp: &TextPair<'_>, text: &str) -> Option<S
 /// CR 118.9b: the casting methods a "using its <keyword> ability" graveyard
 /// permission can be honored with, because the engine casts them from the
 /// graveyard: Blitz (Sabin, Master Monk; Tenacious Underdog), Bestow
-/// (Detective's Phoenix) and Warp (Timeline Culler). Sneak and Mutate have no
-/// graveyard cast route, so a permission requiring them is declined rather than
-/// modeled.
+/// (Detective's Phoenix), Warp (Timeline Culler), Mutate (Brokkos, Apex of
+/// Forever, CR 702.140a) and Sneak (Ninja Teen, CR 702.190a).
 fn graveyard_cast_method_is_modeled(kind: KeywordKind) -> bool {
     matches!(
         kind,
-        KeywordKind::Blitz | KeywordKind::Bestow | KeywordKind::Warp
+        KeywordKind::Blitz
+            | KeywordKind::Bestow
+            | KeywordKind::Warp
+            | KeywordKind::Mutate
+            | KeywordKind::Sneak
     )
 }
 
@@ -2951,8 +2954,8 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     // certain alternative cost to be paid." The rider is the permission's
     // required casting method, carried typed on the permission (not as a card
     // selector in `affected`). A method the engine can't cast from the
-    // graveyard (sneak: Ninja Teen; mutate: Brokkos, Apex of Forever) declines the whole permission, so it stays an honest
-    // gap rather than a permission whose only legal cast doesn't exist. A
+    // graveyard declines the whole permission, so it stays an honest gap
+    // rather than a permission whose only legal cast doesn't exist. A
     // " using ..." rider that isn't recognized declines too, so an unknown
     // method never becomes an unrestricted permission.
     let (trailing, required_cast_keyword) = match parse_alt_cost_rider(trailing) {
@@ -2988,7 +2991,20 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     // that silently skips a required additional cost). The typed outcome carries
     // its own remainder so a successfully modeled rider cannot be mistaken for
     // an absent one by the strict-consumption check below.
-    let (trailing, extra_cost) = parse_optional_additional_cast_cost(trailing)?;
+    // CR 118.9: a "by paying <cost> rather than paying its mana cost" rider
+    // makes the permission's cast pay that alternative cost (Glimpse the
+    // Cosmos); otherwise an additional-cost rider may follow.
+    let (trailing, extra_cost) = match parse_cast_permission_alternative_cost_rider(trailing) {
+        (_, AdditionalCostRider::Unmodeled) => return None,
+        (rest, AdditionalCostRider::Parsed(cost)) => (
+            rest,
+            Some(CastExtraCost {
+                cost,
+                mode: CastCostMode::Alternative,
+            }),
+        ),
+        (_, AdditionalCostRider::Absent) => parse_optional_additional_cast_cost(trailing)?,
+    };
     // `.trim()` (not `.is_empty()`): a two-sentence "if X. If you do, Y."
     // permission leaves a whitespace-only residual (Undead Sprinter) that must
     // still be treated as fully consumed so the gate condition is not re-dropped.
@@ -2997,8 +3013,9 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     // modelled declines the WHOLE permission. Emitting it with no condition
     // would make the card castable from the graveyard unconditionally (strictly
     // more permissive than printed). Declining leaves the line an honest
-    // unsupported gap. Measured over the export: only Risen Executioner's "if
-    // you pay {1} more …" cost-shaped gate moves.
+    // unsupported gap. Risen Executioner's cost-shaped "if you pay {1} more
+    // …" is read upstream as a permission plus a self cost increase
+    // (`parse_graveyard_cast_with_scaling_cost`), never as a gate here.
     let gate_present = alt((
         tag::<_, _, OracleError<'_>>(" as long as "),
         tag::<_, _, OracleError<'_>>(" if "),
@@ -3140,22 +3157,59 @@ const GRAVEYARD_POOL_ANCHOR: &str = " from among cards in your graveyard";
 fn split_graveyard_permission_anchor(
     rest: &str,
 ) -> Option<(&str, Vec<Zone>, &str, Vec<FilterProp>)> {
-    if let Ok((_, (filter_text, after))) =
-        nom_primitives::split_once_on(rest, GRAVEYARD_POOL_ANCHOR)
-    {
-        let (trailing, props) = match read_graveyard_pool_qualifier(after) {
-            GraveyardPoolQualifier::Unmodeled => return None,
-            GraveyardPoolQualifier::Absent => (after, Vec::new()),
-            GraveyardPoolQualifier::Parsed(props, consumed) => (&after[consumed..], props),
-        };
-        if !is_punctuation_only(trailing) {
-            return None;
+    match split_graveyard_pool_anchor(rest) {
+        GraveyardPoolAnchor::Refused => return None,
+        GraveyardPoolAnchor::Split {
+            filter_text,
+            trailing,
+            props,
+        } => {
+            if !is_punctuation_only(trailing) {
+                return None;
+            }
+            return Some((filter_text, vec![Zone::Graveyard], trailing, props));
         }
-        return Some((filter_text, vec![Zone::Graveyard], trailing, props));
+        GraveyardPoolAnchor::Absent => {}
     }
     let (filter_text, zones, trailing) =
         nom_primitives::scan_preceded(rest, parse_cast_permission_zone_tail)?;
     Some((filter_text.trim_end(), zones, trailing, Vec::new()))
+}
+
+/// CR 604.2 + CR 400.7: the pool anchor split, before any check of the text
+/// after its qualifier.
+enum GraveyardPoolAnchor<'a> {
+    /// The pool anchor is not in the text.
+    Absent,
+    /// The anchor is printed with a qualifier that is not modeled.
+    Refused,
+    /// The anchor and its qualifier, with the text after them unchecked.
+    Split {
+        filter_text: &'a str,
+        trailing: &'a str,
+        props: Vec<FilterProp>,
+    },
+}
+
+/// CR 604.2 + CR 400.7: split a permission body at the pool anchor and read
+/// its qualifier, leaving the trailing text to the caller. A caller that does
+/// not consume every rider in that text must refuse a non-punctuation tail
+/// itself (see [`split_graveyard_permission_anchor`]).
+fn split_graveyard_pool_anchor(rest: &str) -> GraveyardPoolAnchor<'_> {
+    let Ok((_, (filter_text, after))) = nom_primitives::split_once_on(rest, GRAVEYARD_POOL_ANCHOR)
+    else {
+        return GraveyardPoolAnchor::Absent;
+    };
+    let (trailing, props) = match read_graveyard_pool_qualifier(after) {
+        GraveyardPoolQualifier::Unmodeled => return GraveyardPoolAnchor::Refused,
+        GraveyardPoolQualifier::Absent => (after, Vec::new()),
+        GraveyardPoolQualifier::Parsed(props, consumed) => (&after[consumed..], props),
+    };
+    GraveyardPoolAnchor::Split {
+        filter_text,
+        trailing,
+        props,
+    }
 }
 
 /// [`split_graveyard_permission_anchor`] restricted to a graveyard-only anchor;
@@ -3181,7 +3235,9 @@ fn split_graveyard_only_anchor(rest: &str) -> Option<(&str, &str, Vec<FilterProp
 ///
 /// So the qualifier slot is closed by default. Widening it is an explicit act:
 /// teach `parse_graveyard_pool_provenance_suffix` the new predicate, and the
-/// card starts parsing. Until then it stays an honest gap.
+/// card starts parsing. Until then it stays an honest gap. (Eye of
+/// Duskmantle's possessive-perfect qualifier is now one of them, and its
+/// alternative cost is read by the combined permission.)
 fn read_graveyard_pool_qualifier(after: &str) -> GraveyardPoolQualifier {
     if let Some((props, consumed)) =
         crate::parser::oracle_target::parse_graveyard_pool_provenance_suffix(
@@ -3414,26 +3470,83 @@ enum GraveyardDestinationRider {
 /// CR 614.1a + CR 607.1: Split the trailing "If a spell cast this way would be
 /// put into your graveyard, exile it instead." sentence off a rider text run,
 /// returning the text before the sentence and the destination outcome. The
-/// sentence is recognized only when the shared all-consuming
-/// [`parse_exile_spell_cast_this_way_rider`] recognizes it as the trailing
-/// suffix; any rider text following the sentence makes the outcome `Unmodeled`
-/// (the clause cannot be dropped silently). The search text is the shared
-/// [`EXILE_SPELL_CAST_THIS_WAY_RIDER`] const, so the splitter and the
-/// recognizer cannot drift.
+/// sentence is found at a word boundary by the shared
+/// [`parse_exile_spell_cast_this_way_sentence`] head, and recognized only when
+/// the all-consuming [`parse_exile_spell_cast_this_way_rider`] reads it as the
+/// trailing suffix; any rider text following the sentence makes the outcome
+/// `Unmodeled` (the clause cannot be dropped silently). One grammar drives
+/// both, so the splitter and the recognizer cannot drift.
 fn split_exile_spell_cast_this_way_rider(trailing: &str) -> (&str, GraveyardDestinationRider) {
-    let Ok((_, (before, _after))) =
-        nom_primitives::split_once_on(trailing, EXILE_SPELL_CAST_THIS_WAY_RIDER)
-    else {
+    let Some((offset, (), _)) = nom_primitives::scan_at_word_boundaries_with_offset(
+        trailing,
+        parse_exile_spell_cast_this_way_sentence,
+    ) else {
         return (trailing, GraveyardDestinationRider::Absent);
     };
     // allow-noncombinator: structural offset back to the rider start so the
-    // all-consuming recognizer sees the full clause (mirrors :2269).
-    let rider = &trailing[before.len()..];
+    // all-consuming recognizer sees the full clause.
+    let (before, rider) = trailing.split_at(offset);
     if parse_exile_spell_cast_this_way_rider(rider.trim_end()).is_ok() {
         (before, GraveyardDestinationRider::Parsed(Zone::Exile))
     } else {
         (before, GraveyardDestinationRider::Unmodeled)
     }
+}
+
+/// CR 118.9 + CR 601.2b: Parse a trailing ALTERNATIVE-cost rider on a
+/// cast-from-zone permission — "by paying <cost> rather than paying its mana
+/// cost" (Glimpse the Cosmos's "by paying {U}"). The cost replaces the spell's
+/// mana cost (CR 118.9), distinct from the CR 601.2f "in addition to … other
+/// costs" rider below. The cost lowers through [`parse_gerund_cost`], the
+/// single cost authority; an unmodeled cost is `Unmodeled`, so the caller
+/// declines the permission. Returns the text after the closer: a gate or the
+/// sentence end follows it, which the caller's gate and strict-consumption
+/// checks consume.
+fn parse_cast_permission_alternative_cost_rider(trailing: &str) -> (&str, AdditionalCostRider) {
+    let closer = || {
+        (
+            tag::<_, _, OracleError<'_>>(" rather than pay"),
+            alt((tag("ing"), tag(""))),
+            alt((tag(" its mana cost"), tag(" this spell's mana cost"))),
+        )
+    };
+    // CR 118.9: the in-sentence form, "… from your graveyard by paying {U}
+    // rather than paying its mana cost" (Glimpse the Cosmos).
+    let res: nom::IResult<&str, &str, OracleError<'_>> = preceded(
+        (space0, tag("by ")),
+        terminated(take_until(" rather than pay"), closer()),
+    )
+    .parse(trailing);
+    if let Ok((rest, cost_phrase)) = res {
+        return match parse_gerund_cost(cost_phrase) {
+            crate::types::ability::AbilityCost::Unimplemented { .. } => {
+                (trailing, AdditionalCostRider::Unmodeled)
+            }
+            cost => (rest, AdditionalCostRider::Parsed(cost)),
+        };
+    }
+    // CR 118.9 + CR 607.1: the linked-sentence form, ". If you cast a spell
+    // this way, (you) pay <cost> rather than paying its mana cost" (Eye of
+    // Duskmantle). The cost is imperative here, so it goes to the cost
+    // authority as printed.
+    let res: nom::IResult<&str, &str, OracleError<'_>> = preceded(
+        (
+            opt(tag(".")),
+            space0,
+            tag("if you cast a spell this way, "),
+            opt(tag("you ")),
+        ),
+        terminated(take_until(" rather than pay"), closer()),
+    )
+    .parse(trailing);
+    let Ok((rest, cost_phrase)) = res else {
+        return (trailing, AdditionalCostRider::Absent);
+    };
+    let cost = crate::parser::oracle_cost::parse_oracle_cost(cost_phrase);
+    if cost.contains_unimplemented() {
+        return (trailing, AdditionalCostRider::Unmodeled);
+    }
+    (rest, AdditionalCostRider::Parsed(cost))
 }
 
 /// CR 601.2f: Parse a trailing ADDITIONAL-cost rider on a cast-from-zone
@@ -3510,6 +3623,36 @@ fn is_punctuation_only(text: &str) -> bool {
     all_consuming(many0(tag::<_, _, OracleError<'_>>(".")))
         .parse(text.trim())
         .is_ok()
+}
+
+/// CR 611.3d: peel a trailing ". If you do, it gains <abilities>" rider off a
+/// play/cast permission's remainder (Serra Paragon: "If you do, it gains
+/// \"When this permanent is put into a graveyard from the battlefield, exile
+/// it and you gain 2 life.\""). The body goes through the shared
+/// cast-this-way gains grammar, so the abilities and any stated duration read
+/// as they do on the other cast-permission riders. `None` when no such rider
+/// is printed or its body is not fully read.
+#[inline(never)]
+fn split_if_you_do_gains_rider(
+    trailing: &str,
+) -> Option<(&str, crate::types::ability::PendingEntersModifications)> {
+    let (body, _) = (
+        opt(tag::<_, _, OracleError<'_>>(".")),
+        space0,
+        tag("if you do, "),
+    )
+        .parse(trailing)
+        .ok()?;
+    let (rest, modifications, duration) =
+        crate::parser::oracle_effect::try_parse_cast_this_way_gains_rider_body(body)?;
+    Some((
+        rest,
+        crate::types::ability::PendingEntersModifications {
+            modifications,
+            cast_filter: None,
+            duration: duration.map(Box::new),
+        },
+    ))
 }
 
 /// CR 601.2a + CR 113.6b: True when `lower` opens with this module's
@@ -3655,10 +3798,10 @@ fn inject_owner_you_filter_prop(filter: TargetFilter) -> Option<TargetFilter> {
 /// filter (The Eighth Doctor: both "historic permanent"), the union collapses
 /// to that single filter; otherwise it emits `TargetFilter::Or`.
 ///
-/// A trailing rider ("If you do, it gains \"…\"") is intentionally rejected:
-/// the granted leave-battlefield exile rider is a CR 614.1a Moved replacement
-/// on the resolved permanent. Parsing only the permission would make coverage
-/// report support while dropping rules text.
+/// A trailing "If you do, it gains \"…\"" rider (Serra Paragon) is the
+/// grant's CR 611.3d entering rider: the land played or the permanent spell
+/// cast through the permission gains those abilities
+/// (`enters_modifications`). Any other trailing text declines.
 fn try_parse_disjunctive_graveyard_cast_permission(
     text: &str,
     lower: &str,
@@ -3677,9 +3820,6 @@ fn try_parse_disjunctive_graveyard_cast_permission(
     .or_else(|| {
         nom_tag_lower(lower, lower, "once each turn, you may play ").map(|rest| (rest, false))
     })?;
-    if nom_primitives::scan_contains(rest, "if you do, it gains") {
-        return None;
-    }
 
     // CR 305.1 + CR 601.2a: The disjunction connector " or cast " splits the
     // land-play branch from the spell-cast branch. `split_once_on` is the
@@ -3695,9 +3835,11 @@ fn try_parse_disjunctive_graveyard_cast_permission(
     // this turn" — Kagha, Shadow Archdruid) also yields the provenance
     // properties that narrow the pool.
     let (spell_branch, spell_trailing, spell_props) = split_graveyard_only_anchor(spell_branch)?;
-    // A branch remainder carrying rules-bearing text would be
-    // discarded here (this helper keeps no rider machinery, unlike the direct
-    // caller), so refuse rather than drop it.
+    // CR 611.3d: the "If you do, it gains …" rider is the only rider this form
+    // carries; any other rules-bearing remainder would be discarded here, so
+    // refuse rather than drop it.
+    let (spell_trailing, enters_modifications) =
+        split_if_you_do_gains_rider(spell_trailing).unwrap_or((spell_trailing, Default::default()));
     if !is_punctuation_only(spell_trailing) {
         return None;
     }
@@ -3758,8 +3900,8 @@ fn try_parse_disjunctive_graveyard_cast_permission(
         frequency: CastFrequency::OncePerTurn,
         // CR 305.1: `Play` covers both the land-play and spell-cast branches.
         play_mode: CardPlayMode::Play,
-        // Stack-exit redirect is wrong for the granted leave-battlefield
-        // rider (see doc comment); leave it unset.
+        // The granted leave-battlefield ability is a rider on the permanent,
+        // not a stack-exit redirect; leave this unset.
         graveyard_destination_replacement: None,
         extra_cost: None,
         enters_with_counter: None,
@@ -3768,7 +3910,7 @@ fn try_parse_disjunctive_graveyard_cast_permission(
         pool: GraveyardPermissionPool::OwnGraveyard,
         cast_limit: PermissionCastLimit::Unlimited,
         mana_spend_permission: None,
-        enters_modifications: Default::default(),
+        enters_modifications,
     })
     .affected(affected)
     .description(text.to_string());
@@ -3791,11 +3933,43 @@ fn try_parse_unlimited_combined_graveyard_permission(
     let (land_branch, spell_branch) = nom_primitives::split_once_on(rest, " and cast ")
         .ok()
         .map(|(_, pair)| pair)?;
-    let (spell_branch, after_graveyard) =
-        nom_primitives::split_once_on(spell_branch, " from your graveyard")
-            .ok()
-            .map(|(_, pair)| pair)?;
-    if !after_graveyard.trim().trim_start_matches('.').is_empty() {
+    // CR 604.2 + CR 400.7: the shared zone anchor — the bare "from your
+    // graveyard", or the pool anchor with its provenance qualifier ("from
+    // among cards in your graveyard you've surveilled this turn", Eye of
+    // Duskmantle), which narrows both halves.
+    let (spell_branch, after_graveyard, pool_props) =
+        match split_graveyard_pool_anchor(spell_branch) {
+            GraveyardPoolAnchor::Refused => return None,
+            GraveyardPoolAnchor::Split {
+                filter_text,
+                trailing,
+                props,
+            } => (filter_text, trailing, props),
+            GraveyardPoolAnchor::Absent => {
+                let (spell_branch, after_graveyard) =
+                    nom_primitives::split_once_on(spell_branch, " from your graveyard")
+                        .ok()
+                        .map(|(_, pair)| pair)?;
+                (spell_branch, after_graveyard, Vec::new())
+            }
+        };
+    // CR 118.9: a linked "If you cast a spell this way, you pay … rather than
+    // paying its mana cost" rider is the alternative cost of the spells cast
+    // through the permission; lands are played, not cast, so it never reaches
+    // them (CR 305.1).
+    let (after_graveyard, extra_cost) =
+        match parse_cast_permission_alternative_cost_rider(after_graveyard) {
+            (_, AdditionalCostRider::Unmodeled) => return None,
+            (rest, AdditionalCostRider::Parsed(cost)) => (
+                rest,
+                Some(CastExtraCost {
+                    cost,
+                    mode: CastCostMode::Alternative,
+                }),
+            ),
+            (rest, AdditionalCostRider::Absent) => (rest, None),
+        };
+    if !is_punctuation_only(after_graveyard) {
         return None;
     }
     let land_filter = parse_graveyard_branch_filter(land_branch.trim())?;
@@ -3807,12 +3981,13 @@ fn try_parse_unlimited_combined_graveyard_permission(
             filters: vec![land_filter, spell_filter],
         }
     };
+    let affected = inject_filter_props(affected, pool_props);
     Some(
         StaticDefinition::new(StaticMode::GraveyardCastPermission {
             frequency: CastFrequency::Unlimited,
             play_mode: CardPlayMode::Play,
             graveyard_destination_replacement: None,
-            extra_cost: None,
+            extra_cost,
             enters_with_counter: None,
             enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             required_cast_keyword: None,
@@ -4558,6 +4733,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName

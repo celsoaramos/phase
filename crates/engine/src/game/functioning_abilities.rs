@@ -593,6 +593,25 @@ pub fn game_functioning_statics(
         .flat_map(move |obj| object_functioning_statics(obj).map(move |def| (obj, def)))
 }
 
+/// CR 113.6 + CR 113.6b: the statics of objects on the stack that function
+/// there — each stack object through the same [`object_functioning_statics`]
+/// zone gate, so only a definition that states the stack as a zone it
+/// functions in ("As long as ~ is on the stack, …" — Kaervek's Torch) or one
+/// CR 113.6 carves out for the stack is yielded. Kept apart from
+/// [`game_functioning_statics`] (battlefield ∪ command zone), whose universe
+/// the static-mode presence index mirrors: a consumer that honors stack
+/// statics chains this channel in explicitly.
+pub(crate) fn stack_functioning_statics(
+    state: &GameState,
+) -> impl Iterator<Item = (&GameObject, &StaticDefinition)> {
+    state
+        .stack
+        .iter()
+        .filter_map(move |entry| state.objects.get(&entry.id))
+        .filter(|obj| obj.zone == Zone::Stack)
+        .flat_map(move |obj| object_functioning_statics(obj).map(move |def| (obj, def)))
+}
+
 /// CR 702.26b + CR 113.6 + CR 113.6b + CR 114.4: the single-object slice of
 /// [`game_functioning_statics`] — the same two gates, no battlefield sweep.
 /// [`game_functioning_statics`] is this function flat-mapped over

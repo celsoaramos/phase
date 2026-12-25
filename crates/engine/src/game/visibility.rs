@@ -3154,6 +3154,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         ref second_keep,
         ref prior_kept,
         ref constraint,
+        ref conditional_enter_with_counters,
     } = state.waiting_for
     {
         if !can_view_private_for_player(player) {
@@ -3205,6 +3206,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                     prior_kept: prior_kept.iter().map(|_| ObjectId(0)).collect(),
                     // The budget is printed on the card (public); it names no card.
                     constraint: constraint.clone(),
+                    conditional_enter_with_counters: conditional_enter_with_counters.clone(),
                 };
             } else {
                 // CR 701.20e + CR 608.2h: private pile — every other viewer
@@ -3243,6 +3245,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                     prior_kept: prior_kept.iter().map(|_| ObjectId(0)).collect(),
                     // The budget is printed on the card (public); it names no card.
                     constraint: constraint.clone(),
+                    conditional_enter_with_counters: conditional_enter_with_counters.clone(),
                 };
             }
         }

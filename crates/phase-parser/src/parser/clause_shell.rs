@@ -62,6 +62,8 @@
 //! - `you may put ... {from among | of them | of those cards}` — Dig
 //!   keep-from-among grammar; generic `put it onto the battlefield` peels
 //!   through.
+//! - `you may choose ..., then do the same for ...` — one up-to choice of a
+//!   card per description (its `up_to` is the "may").
 //! - `you may activate ... any time you could cast an instant` — instant-timing
 //!   activation permission grant (Jace's Machinations / tagged-ability class);
 //!   unrelated `you may activate ...` grants (e.g. Comet's extra loyalty
@@ -535,6 +537,7 @@ fn peel_you_may_prefix(text: &str, blocklist: YouMayBlocklist) -> Option<String>
         YouMayBlocklist::ChunkLoop => {
             is_specialized_you_may_retarget_phrase(&rest_lower)
                 || is_you_may_pay_to_end_effect_phrase(&rest_lower)
+                || is_specialized_choose_each_body(&rest_lower)
         }
     };
     if blocked {
@@ -761,6 +764,21 @@ pub(crate) fn is_specialized_you_may_phrase(rest_lower: &str) -> bool {
     is_specialized_reveal_body(rest_lower)
         || is_specialized_put_body(rest_lower)
         || is_specialized_activate_body(rest_lower)
+        || is_specialized_choose_each_body(rest_lower)
+}
+
+/// CR 608.2d: "you may choose <a card> …, then do the same for <cards> …"
+/// (Queen Kayla bin-Kroog) is one choice of a card per description in which
+/// each pick may be left unmade; the "may" is that choice's own `up_to`
+/// (choosing nothing is the decline), so the surface stays intact and is not
+/// peeled into a separate optional prompt.
+fn is_specialized_choose_each_body(rest_lower: &str) -> bool {
+    let Ok((after_choose, _)) = tag::<_, _, OracleError<'_>>("choose ").parse(rest_lower) else {
+        return false;
+    };
+    take_until::<_, _, OracleError<'_>>(", then do the same for ")
+        .parse(after_choose)
+        .is_ok()
 }
 
 /// CR 606.3 + CR 304.5 + CR 602.5e + CR 608.2d: "you may activate ... any

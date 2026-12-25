@@ -1983,25 +1983,24 @@ fn brokkos_in_graveyard(unconstrained: bool) -> (GameRunner, ObjectId) {
     (runner, brokkos)
 }
 
-/// CR 118.9b: Brokkos's graveyard permission requires its mutate cast, and the
-/// engine has no graveyard mutate route, so the permission is an honest gap:
-/// the clause is not modeled as a graveyard permission, and Brokkos is neither
-/// offered nor cast from the graveyard (before, it was cast for its printed
-/// {2}{B}{G}{U}, measured).
+/// CR 118.9b + CR 702.140a: Brokkos's graveyard permission requires its mutate
+/// cast. It is modeled as a mutate-only permission, and with no non-Human
+/// creature to mutate onto, Brokkos is neither offered nor cast from the
+/// graveyard: the permission never admits the printed {2}{B}{G}{U}.
 #[test]
-fn graveyard_mutate_only_permission_is_an_honest_gap() {
+fn graveyard_mutate_only_permission_without_a_host_admits_no_cast() {
     let (mut runner, brokkos) = brokkos_in_graveyard(false);
     assert!(
-        !runner.state().objects[&brokkos]
+        runner.state().objects[&brokkos]
             .static_definitions
             .as_slice()
             .iter()
-            .any(|s| format!("{s:?}").contains("GraveyardCastPermission")),
-        "the mutate-only permission must not be modeled"
+            .any(|s| format!("{s:?}").contains("required_cast_keyword: Some(Mutate)")),
+        "the permission is modeled as mutate-only"
     );
     assert!(
         offered_cast(&runner, brokkos).is_none(),
-        "no modeled permission, so no graveyard cast is offered"
+        "no mutate host, so no graveyard cast is offered"
     );
     assert!(
         cast_from_graveyard(&mut runner, brokkos).is_err(),
@@ -2108,8 +2107,8 @@ pub(crate) fn add_bears_to_graveyard(scenario: &mut GameScenario, name: &str) ->
 
 /// CR 601.2a + CR 118.9b: a printed-cost graveyard cast commits to a permission
 /// that leaves the method open, even when a method-restricted one is scanned
-/// first. A sneak-only permission (Ninja Teen's shape, built directly because
-/// the parser declines Ninja Teen) sits before Muldrotha; the printed Grizzly
+/// first. A sneak-only permission (Ninja Teen's shape, built directly) sits
+/// before Muldrotha; the printed Grizzly
 /// Bears cast spends Muldrotha's creature slot, so a second creature is refused.
 #[test]
 fn printed_cast_commits_to_an_open_permission_scanned_after_a_restricted_one() {
@@ -2369,13 +2368,12 @@ fn a_printed_option_through_a_blitz_only_permission_is_refused() {
     assert_eq!(runner.state().players[0].mana_pool.total(), 4);
 }
 
-/// CR 118.9b: Ninja Teen ("using their sneak abilities") requires a method the
-/// engine can't cast from the graveyard, so its permission is an honest gap:
-/// not modeled as a graveyard permission, and left unimplemented. Timeline
-/// Culler's "using its warp ability" is modeled (warp casts from the graveyard
-/// under it) and its compound warp cost is read.
+/// CR 118.9b: Ninja Teen ("using their sneak abilities") and Timeline Culler
+/// ("using its warp ability") are both modeled as method-restricted graveyard
+/// permissions (sneak casts from the graveyard under Ninja Teen's: CR
+/// 702.190a), and Timeline Culler's compound warp cost is read.
 #[test]
-fn sneak_graveyard_permission_is_an_honest_gap_and_warp_is_modeled() {
+fn sneak_and_warp_graveyard_permissions_are_modeled() {
     let culler = parse_oracle_text(
         "Haste\nYou may cast this card from your graveyard using its warp ability.\nWarp\u{2014}{B}, Pay 2 life. (You may cast this card from your hand or graveyard for its warp cost. If you do, exile this creature at the beginning of the next end step, then you may cast it from exile on a later turn.)",
         "Timeline Culler",
@@ -2392,12 +2390,12 @@ fn sneak_graveyard_permission_is_an_honest_gap_and_warp_is_modeled() {
     );
     let rendered = format!("{teen:?}");
     assert!(
-        !rendered.contains("GraveyardCastPermission"),
-        "Ninja Teen: the method-restricted permission must not be modeled"
+        rendered.contains("GraveyardCastPermission") && rendered.contains("Some(Sneak)"),
+        "Ninja Teen: the sneak-only permission is modeled: {rendered}"
     );
     assert!(
-        rendered.contains("Unimplemented"),
-        "Ninja Teen: the declined clause must stay an explicit gap"
+        !rendered.contains("Unimplemented"),
+        "Ninja Teen: nothing is left unread: {rendered}"
     );
     let rendered = format!("{culler:?}");
     assert!(

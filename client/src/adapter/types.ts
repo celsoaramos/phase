@@ -1123,7 +1123,11 @@ export type PayCostKind =
   // payment carries (mirrors `crate::types::game_state::PayCostKind::TapCreatures`'s
   // doc comment). See `TapCreaturesSelectionMode` above.
   | { type: "TapCreatures"; mode: TapCreaturesSelectionMode }
-  | { type: "Behold"; action: "ChooseOrReveal" | "ExileChosen" };
+  | { type: "Behold"; action: "ChooseOrReveal" | "ExileChosen" }
+  // CR 118.3 + CR 702.24a: choose the object an effect-as-cost acts on, one
+  // choice per repetition. `chosen` holds the earlier choices and `legs` how
+  // many the whole payment takes; `effect` is opaque pass-through.
+  | { type: "EffectOnChosen"; effect: unknown; chosen?: ObjectId[]; legs: number };
 
 // CR 701.59a: resumption context after a `CollectEvidenceChoice`. The frontend
 // reads only the tag; the inner payload is opaque pass-through.
@@ -1269,7 +1273,8 @@ export type AbilityTag = {
     | "PowerUp"
     | "Equip"
     | "Augment"
-    | "ClassLevel";
+    | "ClassLevel"
+    | "CumulativeUpkeep";
 };
 
 export type ZoneSpendPolarity = "From" | "NotFrom";
@@ -1969,6 +1974,9 @@ export interface SerializedAbility {
 
 export type ChooseFromZoneConstraint =
   | { type: "DistinctCardTypes"; categories: string[] }
+  // Mirrors Rust `MatchEachFilter`: the descriptions are engine filters, so
+  // the engine validates the selected set on submission.
+  | { type: "MatchEachFilter"; filters: TargetFilter[] }
   | { type: "SharesQualities"; qualities: string[]; relation: SharedQualityRelation }
   | { type: "TotalManaValue"; comparator: string; value: number };
 
@@ -3589,6 +3597,8 @@ export type WaitingFor =
       minimum_count?: number | null;
       // CR 608.2c + CR 122.1: the printed keeper mark, already resolved (CR 608.2h).
       keeper_counter?: [CounterType, number] | null;
+      // CR 700.8d: each kept permanent fills a different one of these filters (the engine validates).
+      keeper_slots?: TargetFilter[] | null;
       choose_filter?: TargetFilter;
       sacrifice_filter?: TargetFilter;
       chooser_scope?: "EachPlayerSelf" | "ControllerForAll";

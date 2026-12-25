@@ -1800,6 +1800,11 @@
       "subtitle": "Wybierz trwałego, z którego usunąć znacznik",
       "label": "Usuń"
     },
+    "effectOnChosen": {
+      "title": "Zapłać koszt",
+      "subtitle": "Wybierz do kosztu ({{current}} z {{total}})",
+      "label": "Wybierz"
+    },
     "blight": {
       "title": "Blight",
       "subtitle_one": "Połóż znacznik -1/-1 na {{count}} stwora, którego kontrolujesz",

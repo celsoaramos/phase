@@ -150,6 +150,7 @@ fn dig_to_graveyard_enabler(name: &str, in_trigger: bool) -> CardFace {
         enter_with_counters: vec![],
         second_keep: None,
         constraint: None,
+        conditional_enter_with_counters: Vec::new(),
     };
     let mut face = creature(name);
     if in_trigger {
@@ -667,6 +668,7 @@ fn dig_without_graveyard_rest_is_not_an_enabler() {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         },
     )];
     assert_eq!(detect(&[entry(face, 4)]).enabler_count, 0);

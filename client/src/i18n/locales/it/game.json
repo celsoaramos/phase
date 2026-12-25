@@ -1800,6 +1800,11 @@
       "subtitle": "Scegli un permanente da cui rimuovere un segnalino",
       "label": "Rimuovi"
     },
+    "effectOnChosen": {
+      "title": "Paga il costo",
+      "subtitle": "Scegli per il costo ({{current}} di {{total}})",
+      "label": "Scegli"
+    },
     "blight": {
       "title": "Putrefazione",
       "subtitle_one": "Metti un segnalino -1/-1 su {{count}} creatura che controlli",

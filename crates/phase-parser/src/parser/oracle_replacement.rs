@@ -943,6 +943,9 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_own_player_counter_kind_prohibition(&lower, &text) {
         return Some(def);
     }
+    if let Some(def) = parse_own_player_counter_cap_with_turn_lockout(&lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_global_object_counter_prohibition(&lower, &text) {
         return Some(def);
     }
@@ -10291,12 +10294,65 @@ pub(crate) fn parse_windowed_graveyard_redirect_install(text: &str) -> Option<Ef
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
     let Some(def) = parse_graveyard_redirect_replacement(&lower, &stripped, &stripped) else {
-        return parse_turn_scoped_die_exile_install(&lower);
+        return parse_turn_scoped_die_exile_install(&lower)
+            // CR 611.2a + CR 614.9: a chain-position optional redirection
+            // ("if damage would be dealt to any creature, you may have that
+            // damage dealt to you instead") reaches this seam for the same
+            // reason: its leading "if" splits it as an event guard.
+            .or_else(|| parse_continuous_optional_damage_redirect(&lower))
+            .or_else(|| parse_turn_scoped_target_lifegain_negation(&lower, &stripped))
+            .or_else(|| {
+                // CR 611.2a: the one-shot "next time you would lose the game this
+                // turn" shield installs as a floating replacement.
+                parse_next_game_loss_shield(&lower, &stripped).map(|def| {
+                    Effect::AddTargetReplacement {
+                        replacement: Box::new(def),
+                        target: TargetFilter::None,
+                    }
+                })
+            });
     };
     def.expiry.as_ref()?;
     Some(Effect::AddTargetReplacement {
         replacement: Box::new(def),
         target: TargetFilter::None,
+    })
+}
+
+/// CR 119.10 + CR 614.1a + CR 611.2a: the this-turn life-gain negation a
+/// resolving spell installs for the player it dealt with — "If that player
+/// [or that planeswalker's controller] would gain life this turn, that player
+/// gains no life instead." (Flames of the Blood Hand). "That player or that
+/// planeswalker's controller" is the parent target's player
+/// (`ParentTargetController`: the targeted player, or the targeted
+/// permanent's controller); the replacement floats scoped to that one player
+/// and ends at cleanup (CR 514.2).
+#[inline(never)]
+fn parse_turn_scoped_target_lifegain_negation(lower: &str, description: &str) -> Option<Effect> {
+    let _ = (
+        tag::<_, _, OracleError<'_>>("if "),
+        alt((
+            tag("that player or that planeswalker's controller"),
+            tag("that player"),
+        )),
+        tag(" would gain life this turn, "),
+        alt((tag("that player "), tag("they "))),
+        alt((tag("gains no life"), tag("gain no life"))),
+        tag(" instead"),
+        opt(preceded(multispace0, char('.'))),
+        multispace0,
+        eof,
+    )
+        .parse(lower)
+        .ok()?;
+    let mut replacement = ReplacementDefinition::new(ReplacementEvent::GainLife)
+        .description(description.to_string())
+        .quantity_modification(QuantityModification::Prevent)
+        .expiry(crate::types::ability::RestrictionExpiry::EndOfTurn);
+    replacement.valid_player = Some(ReplacementPlayerScope::InstallTarget);
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(replacement),
+        target: TargetFilter::ParentTargetController,
     })
 }
 
@@ -11012,6 +11068,7 @@ fn parse_continuous_fixed_damage_threshold(norm_lower: &str) -> Option<Effect> {
         redirect_object_filter: None,
         recipient_object_filter: None,
         redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -11543,6 +11600,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
     if let Some(effect) = parse_continuous_source_damage_redirect(norm_lower)
         .or_else(|| parse_continuous_chosen_source_target_redirect(norm_lower))
         .or_else(|| parse_continuous_all_damage_redirect(norm_lower))
+        .or_else(|| parse_continuous_optional_damage_redirect(norm_lower))
         .or_else(|| parse_continuous_fixed_damage_threshold(norm_lower))
     {
         return Some(effect);
@@ -11617,6 +11675,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
             recipient_object_filter,
             // CR 614.5: "the next time …" is spent by its single event.
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
         });
     }
 
@@ -11674,6 +11733,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
             recipient_object_filter,
             // CR 614.5: "the next time …" is spent by its single event.
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
         });
     }
 
@@ -11699,6 +11759,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
                     redirect_object_filter: None,
                     recipient_object_filter,
                     redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                    mode: crate::types::ability::ReplacementMode::Mandatory,
                 },
                 None => Effect::unimplemented("prevent", result_clause),
             },
@@ -12527,6 +12588,7 @@ fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effe
         recipient_object_filter: Some(recipient),
         // CR 615.7: a depleting "next N damage" shield is spent as it depletes.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -12607,6 +12669,7 @@ fn parse_oneshot_next_n_damage_to_target_redirect(norm_lower: &str) -> Option<Ef
         redirect_object_filter,
         recipient_object_filter: Some(recipient_filter),
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -12723,6 +12786,7 @@ fn parse_oneshot_next_n_source_damage_redirect(norm_lower: &str) -> Option<Effec
         recipient_object_filter: None,
         // CR 614.5: a depleting "next N damage" redirection is spent as it depletes.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -12786,6 +12850,7 @@ fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Ef
         redirect_object_filter,
         recipient_object_filter: Some(recipient_filter),
         redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -12939,6 +13004,53 @@ fn parse_continuous_all_damage_redirect(norm_lower: &str) -> Option<Effect> {
         redirect_object_filter,
         recipient_object_filter: None,
         redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
+    })
+}
+
+/// CR 611.2a + CR 614.1a + CR 614.9: the OPTIONAL continuous redirection
+/// created by a resolving spell — "[until end of turn,] if damage would be
+/// dealt to any creature, you may have that damage dealt to you instead"
+/// (Blood of the Martyr). Like [`parse_continuous_all_damage_redirect`] it
+/// applies to every matching damage event in its window; "you may have"
+/// makes each application a choice of the effect's controller
+/// (`ReplacementMode::Optional`). Only the controller destination ("to you")
+/// is claimed; anything else declines the whole line.
+#[inline(never)]
+fn parse_continuous_optional_damage_redirect(norm_lower: &str) -> Option<Effect> {
+    // CR 514.2: the window is either still leading the line or was already
+    // lifted onto the ability's duration by the chunker (Heroic Sacrifice's
+    // spelling of the same window).
+    let (rest, (_, _, combat_scope, _, _, victim, _, _, _)) = (
+        opt(tag::<_, _, OracleError<'_>>("until end of turn, ")),
+        tag("if "),
+        parse_damage_noun_with_scope,
+        tag(" would be dealt "),
+        opt(tag("this turn ")),
+        parse_damage_target_phrase,
+        opt(tag(" this turn")),
+        tag(", you may have that damage dealt to you"),
+        tag(" instead"),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let (rest, _) = opt(preceded(multispace0, char::<_, OracleError<'_>>('.')))
+        .parse(rest)
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    Some(Effect::CreateDamageReplacement {
+        source_filter: None,
+        combat_scope,
+        target_filter: Some(victim),
+        modification: None,
+        redirect_to: Some(DamageRedirectTarget::Controller),
+        redirect_amount: None,
+        redirect_object_filter: None,
+        recipient_object_filter: None,
+        redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: ReplacementMode::Optional { decline: None },
     })
 }
 
@@ -13171,6 +13283,7 @@ fn parse_continuous_source_damage_redirect(norm_lower: &str) -> Option<Effect> {
         redirect_object_filter: None,
         recipient_object_filter: None,
         redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -13953,7 +14066,11 @@ fn parse_damage_target_phrase(
         ),
         value(
             DamageTargetFilter::CreatureOnly,
-            alt((tag("to a creature"), tag("to that creature"))),
+            alt((
+                tag("to a creature"),
+                tag("to any creature"),
+                tag("to that creature"),
+            )),
         ),
         // CR 102.3: "one of your opponents" is an opponent (Jeska, Thrice Reborn).
         value(
@@ -16800,6 +16917,84 @@ fn parse_own_player_counter_kind_prohibition(
     Some(def)
 }
 
+/// CR 614.1a + CR 122.1: "If you would get one or more <kind> counters,
+/// instead you get <n> <kind> counter[s] and you can't get additional <kind>
+/// counters this turn" (Melira, the Living Cure: poison). The placement on the
+/// controller becomes `n` counters, and applying it installs a turn-long
+/// prohibition on that player getting more counters of the kind (CR 614.17).
+/// That prohibition is a one-shot effect of the replacement, so it outlasts the
+/// source leaving the battlefield (CR 611.2a).
+#[inline(never)]
+fn parse_own_player_counter_cap_with_turn_lockout(
+    lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, (kind, value, capped_kind, lockout_kind)) = all_consuming(terminated(
+        (
+            preceded(
+                tag::<_, _, OracleError<'_>>("if you would get one or more "),
+                nom_primitives::parse_counter_type_typed,
+            ),
+            preceded(
+                tag(" counters, instead you get "),
+                nom_primitives::parse_number,
+            ),
+            delimited(
+                tag(" "),
+                nom_primitives::parse_counter_type_typed,
+                alt((tag(" counters"), tag(" counter"))),
+            ),
+            delimited(
+                tag(" and you can't get additional "),
+                nom_primitives::parse_counter_type_typed,
+                tag(" counters this turn"),
+            ),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    if capped_kind != kind || lockout_kind != kind {
+        return None;
+    }
+
+    // CR 614.17 + CR 514.2: "you can't get additional <kind> counters this
+    // turn" — the Solemnity-class prevention, scoped to the controller as the
+    // recipient and ending with the turn.
+    // The lockout is its own effect once installed, so it carries its own
+    // clause as its description (CR 616.1 offers it beside the cap by name).
+    let lockout_text = split_once_on_lower(original_text, lower, " and ")
+        .map(|(_, clause)| clause.trim())
+        .map(|clause| {
+            let mut chars = clause.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect::<String>()
+            })
+        })?;
+    let mut lockout = ReplacementDefinition::new(ReplacementEvent::AddCounter)
+        .quantity_modification(QuantityModification::Prevent)
+        .counter_match(CounterMatch::OfType(kind.clone()))
+        .expiry(crate::types::ability::RestrictionExpiry::EndOfTurn)
+        .description(lockout_text);
+    lockout.valid_player = Some(ReplacementPlayerScope::You);
+    lockout.counter_replacement_subject = CounterReplacementSubject::PlayerRecipient;
+
+    let mut def = ReplacementDefinition::new(ReplacementEvent::AddCounter)
+        .quantity_modification(QuantityModification::SetTo { value })
+        .counter_match(CounterMatch::OfType(kind))
+        .execute(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::AddTargetReplacement {
+                replacement: Box::new(lockout),
+                target: TargetFilter::None,
+            },
+        ))
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    def.counter_replacement_subject = CounterReplacementSubject::PlayerRecipient;
+    Some(def)
+}
+
 /// CR 614.17 + CR 614.6 + CR 122.1: Parse global object-counter prohibitions
 /// such as "Counters can't be put on artifacts, creatures, enchantments, or
 /// lands." into an `AddCounter` prevention scoped to the named type list.
@@ -19444,6 +19639,14 @@ fn parse_event_substitution_replacement(
         return Some(def);
     }
 
+    // CR 611.2a: "The next time you would lose the game this turn, instead …"
+    // states its own window, so it is created by the resolving spell
+    // (Stunning Reversal), not printed on the card: decline it here and let
+    // the windowed-install route read it as a floating shield.
+    if parse_next_game_loss_shield(norm_lower, original_text).is_some() {
+        return None;
+    }
+
     // "would lose the game" — Platinum Angel, Lich's Mastery
     if nom_primitives::scan_contains(norm_lower, "would lose the game") {
         return Some(
@@ -19481,8 +19684,15 @@ fn parse_you_would_lose_the_game_instead(
             tag::<_, _, OracleError<'_>>("if you would lose the game, instead ").parse(i)?;
         Ok((i, ()))
     })?;
-    // Pull the effect from the original line (same normalization, original
-    // case) so card-name casing survives into the effect parser.
+    game_loss_instead_definition(rest, original_text)
+}
+
+/// CR 104.3 + CR 614.1a + CR 614.6: the "you would lose the game … instead
+/// [effect]" definition both the printed form and the spell-created form
+/// share. `rest` is the lowercase tail after "instead "; the body is read from
+/// the same offset of `original_text` (same normalization, original case) so
+/// card-name casing survives into the effect parser.
+fn game_loss_instead_definition(rest: &str, original_text: &str) -> Option<ReplacementDefinition> {
     let body = original_text
         .get(original_text.len().checked_sub(rest.len())?..)?
         .trim()
@@ -19502,6 +19712,29 @@ fn parse_you_would_lose_the_game_instead(
         .execute(execute)
         .description(original_text.to_string());
     def.valid_player = Some(ReplacementPlayerScope::You);
+    Some(def)
+}
+
+/// CR 104.3 + CR 614.1a + CR 614.5 + CR 611.2a: "The next time you would lose
+/// the game this turn, instead [effect]." (Stunning Reversal). A resolving
+/// spell creates a one-shot shield: it gets a single opportunity to replace a
+/// loss of its controller (consumed on use) and ends with the turn
+/// (CR 514.2) if unused.
+#[inline(never)]
+fn parse_next_game_loss_shield(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("the next time you would lose the game"),
+        tag(" this turn"),
+        tag(", instead "),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let mut def = game_loss_instead_definition(rest, original_text)?;
+    def.consume_on_apply = true;
+    def.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
     Some(def)
 }
 
@@ -22117,20 +22350,57 @@ mod tests {
         );
     }
 
-    /// CR 614.1a + CR 614.6 + CR 121.6 + issue #5655: Island Sanctuary's full
-    /// Oracle text carries an `"if you do, …"` attack-restriction rider that is
-    /// not yet implemented — fail closed rather than silently discarding it.
+    /// CR 614.1a + CR 614.6 + CR 121.6 + CR 508.1c: Island Sanctuary's
+    /// optional draw skip carries its "if you do, …" rider as the accepted
+    /// branch: a restriction, lasting until the controller's next turn, on every
+    /// creature without flying and without islandwalk attacking that player.
     #[test]
-    fn island_sanctuary_unimplemented_rider_fails_closed() {
-        assert!(
-            parse_replacement_line(
-                "If you would draw a card during your draw step, instead you may skip that draw. \
-                 If you do, until your next turn, you can't be attacked except by creatures with \
-                 flying and/or islandwalk.",
-                "Island Sanctuary",
-            )
-            .is_none(),
-            "unimplemented rider must fail closed, not report partial support"
+    fn island_sanctuary_rider_restricts_attackers_until_your_next_turn() {
+        let def = parse_replacement_line(
+            "If you would draw a card during your draw step, instead you may skip that draw. \
+             If you do, until your next turn, you can't be attacked except by creatures with \
+             flying and/or islandwalk.",
+            "Island Sanctuary",
+        )
+        .expect("the optional skip with its rider parses");
+        assert!(matches!(def.mode, ReplacementMode::Optional { .. }));
+        assert_eq!(
+            def.quantity_modification,
+            Some(QuantityModification::Prevent)
+        );
+        let execute = def.execute.as_deref().expect("the rider rides the accept");
+        assert_eq!(
+            execute.duration,
+            Some(Duration::UntilNextTurnOf {
+                player: PlayerScope::Controller,
+            })
+        );
+        let Effect::AddRestriction {
+            restriction:
+                crate::types::ability::GameRestriction::ProhibitActivity {
+                    affected_players: crate::types::ability::RestrictionPlayerScope::AllPlayers,
+                    activity:
+                        crate::types::ability::ProhibitedActivity::Attack {
+                            defended: crate::types::triggers::AttackTargetFilter::Player,
+                            attackers: Some(TargetFilter::Typed(attackers)),
+                            ..
+                        },
+                    ..
+                },
+        } = execute.effect.as_ref()
+        else {
+            panic!("expected an attack restriction, got {:?}", execute.effect);
+        };
+        assert_eq!(
+            attackers.properties,
+            vec![
+                FilterProp::WithoutKeyword {
+                    value: Keyword::Flying,
+                },
+                FilterProp::WithoutKeyword {
+                    value: Keyword::Landwalk("Island".to_string()),
+                },
+            ]
         );
     }
 
@@ -32075,6 +32345,80 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         ));
     }
 
+    /// CR 614.1a + CR 614.17 + CR 122.1: Melira, the Living Cure — the
+    /// controller's poison placement becomes one counter, and applying it
+    /// installs a turn-long prohibition on more poison counters for them.
+    #[test]
+    fn player_counter_cap_installs_a_turn_lockout_of_the_same_kind() {
+        let def = parse_replacement_line(
+            "If you would get one or more poison counters, instead you get one poison counter \
+             and you can't get additional poison counters this turn.",
+            "Melira, the Living Cure",
+        )
+        .expect("the cap with its lockout parses");
+        assert_eq!(def.event, ReplacementEvent::AddCounter);
+        assert_eq!(
+            def.quantity_modification,
+            Some(QuantityModification::SetTo { value: 1 })
+        );
+        assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You));
+        assert_eq!(
+            def.counter_replacement_subject,
+            CounterReplacementSubject::PlayerRecipient
+        );
+        assert_eq!(
+            def.counter_match,
+            Some(CounterMatch::OfType(CounterType::Generic(
+                "poison".to_string()
+            )))
+        );
+        let execute = def.execute.as_deref().expect("the lockout rides the cap");
+        let Effect::AddTargetReplacement {
+            replacement,
+            target: TargetFilter::None,
+        } = execute.effect.as_ref()
+        else {
+            panic!("expected a floating lockout, got {:?}", execute.effect);
+        };
+        assert_eq!(replacement.event, ReplacementEvent::AddCounter);
+        assert_eq!(
+            replacement.quantity_modification,
+            Some(QuantityModification::Prevent)
+        );
+        assert_eq!(replacement.valid_player, Some(ReplacementPlayerScope::You));
+        assert_eq!(
+            replacement.counter_match,
+            Some(CounterMatch::OfType(CounterType::Generic(
+                "poison".to_string()
+            )))
+        );
+        assert_eq!(replacement.expiry, Some(RestrictionExpiry::EndOfTurn));
+        assert_eq!(
+            replacement.description.as_deref(),
+            Some("You can't get additional poison counters this turn.")
+        );
+    }
+
+    /// CR 614.1a: the cap, its kind and the lockout's kind must agree, and the
+    /// lockout's turn window is required.
+    #[test]
+    fn player_counter_cap_needs_one_kind_and_the_turn_window() {
+        for text in [
+            "If you would get one or more poison counters, instead you get one energy counter \
+             and you can't get additional poison counters this turn.",
+            "If you would get one or more poison counters, instead you get one poison counter \
+             and you can't get additional energy counters this turn.",
+            "If you would get one or more poison counters, instead you get one poison counter \
+             and you can't get additional poison counters.",
+        ] {
+            assert!(
+                parse_own_player_counter_cap_with_turn_lockout(&text.to_lowercase(), text)
+                    .is_none(),
+                "{text:?}"
+            );
+        }
+    }
+
     #[test]
     fn solemnity_players_cant_get_counters_replacement() {
         let def = parse_replacement_line("Players can't get counters.", "Solemnity")
@@ -32864,10 +33208,13 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             combat_scope,
             source_filter,
             modification,
+            mode,
         } = effect
         else {
             unreachable!("matched above")
         };
+        // CR 614.1a: "all damage … is dealt to … instead" always applies.
+        assert!(mode.is_mandatory());
         // CR 614.1a: BOTH victim legs — the controller AND the creatures they
         // control. Reverting the conjunct arm flips this to `Player{Controller}`.
         assert_eq!(
@@ -32968,6 +33315,107 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
     }
 
     #[test]
+    fn target_lifegain_negation_rider_floats_for_the_named_player() {
+        // CR 119.10 + CR 614.1a + CR 611.2a: Flames of the Blood Hand's rider.
+        let parsed = parse_oracle_text(
+            "Flames of the Blood Hand deals 4 damage to target player or planeswalker. The damage can't be prevented. If that player or that planeswalker's controller would gain life this turn, that player gains no life instead.",
+            "Flames of the Blood Hand",
+            &[],
+            &["Instant".to_string()],
+            &[],
+        );
+        assert!(parsed.replacements.is_empty());
+        let mut cursor = parsed.abilities.first();
+        let mut rider = None;
+        while let Some(node) = cursor {
+            if let Effect::AddTargetReplacement {
+                replacement,
+                target,
+            } = &*node.effect
+            {
+                rider = Some((replacement.clone(), target.clone()));
+            }
+            cursor = node.sub_ability.as_deref();
+        }
+        let (replacement, target) = rider.expect("the life-gain rider is installed");
+        assert_eq!(target, TargetFilter::ParentTargetController);
+        assert_eq!(replacement.event, ReplacementEvent::GainLife);
+        assert_eq!(
+            replacement.quantity_modification,
+            Some(QuantityModification::Prevent)
+        );
+        assert_eq!(
+            replacement.valid_player,
+            Some(ReplacementPlayerScope::InstallTarget)
+        );
+        assert_eq!(
+            replacement.expiry,
+            Some(crate::types::ability::RestrictionExpiry::EndOfTurn)
+        );
+    }
+
+    #[test]
+    fn target_lifegain_negation_rider_needs_the_turn_window_and_negation() {
+        for clause in [
+            // No window: the printed static class, not a resolving rider.
+            "if that player would gain life, that player gains no life instead",
+            // A different result: not a negation.
+            "if that player would gain life this turn, that player loses that much life instead",
+            "if that player would gain life this turn, that player gains no life instead. draw a card.",
+        ] {
+            assert!(
+                parse_turn_scoped_target_lifegain_negation(clause, clause).is_none(),
+                "{clause}"
+            );
+        }
+    }
+
+    #[test]
+    fn optional_continuous_redirect_offers_each_damage_to_the_controller() {
+        // CR 611.2a + CR 614.1a + CR 614.9: Blood of the Martyr — every damage
+        // event to a creature this turn may be moved onto "you".
+        let parsed = parse_oracle_text(
+            "Until end of turn, if damage would be dealt to any creature, you may have that damage dealt to you instead.",
+            "Blood of the Martyr",
+            &[],
+            &["Instant".to_string()],
+            &[],
+        );
+        assert!(parsed.replacements.is_empty());
+        let effect = parsed
+            .abilities
+            .iter()
+            .find_map(|a| find_chain_damage_replacement(a))
+            .unwrap_or_else(|| panic!("expected a damage replacement, got {:?}", parsed.abilities));
+        assert!(matches!(
+            effect,
+            Effect::CreateDamageReplacement {
+                target_filter: Some(DamageTargetFilter::CreatureOnly),
+                redirect_to: Some(DamageRedirectTarget::Controller),
+                redirect_lifetime: RedirectionLifetime::Continuous,
+                mode: ReplacementMode::Optional { decline: None },
+                source_filter: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn optional_continuous_redirect_claims_only_the_you_destination() {
+        // Off-class destinations and residue decline the whole clause.
+        for clause in [
+            "if damage would be dealt to any creature, you may have that damage dealt to target player instead",
+            "if damage would be dealt to any creature, you may have that damage dealt to you instead. draw a card.",
+            "if damage would be dealt to any creature, have that damage dealt to you instead",
+        ] {
+            assert!(
+                parse_continuous_optional_damage_redirect(clause).is_none(),
+                "{clause}"
+            );
+        }
+    }
+
+    #[test]
     fn continuous_all_damage_redirect_fails_closed_off_class() {
         // Hostile fixtures for every anchor of the CR 611.2a production. Each must
         // decline outright — a partially-understood shield here is either a CR 615
@@ -33043,6 +33491,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             Effect::CreateDamageReplacement {
                 redirect_to: Some(DamageRedirectTarget::AttachedToSource),
                 redirect_lifetime: RedirectionLifetime::Continuous,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 redirect_object_filter: None,
                 ..
             }
@@ -40607,6 +41056,7 @@ mod snapshot_tests {
                 recipient_object_filter: None,
                 // CR 614.5: "the next time …" is spent by one event.
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected redirect-to-target-creature, got {other:?}"),
         }
@@ -40637,6 +41087,7 @@ mod snapshot_tests {
                 target_filter: None,
                 // CR 615.7: a depleting "next N damage" shield is one-opportunity.
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected en-Kor redirect-to-target, got {other:?}"),
         }
@@ -41249,6 +41700,7 @@ mod snapshot_tests {
                 combat_scope: None,
                 target_filter: None,
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected redirect-target->source, got {other:?}"),
         }
@@ -41274,6 +41726,7 @@ mod snapshot_tests {
                 combat_scope: None,
                 target_filter: None,
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected redirect-target->controller, got {other:?}"),
         }
@@ -41324,6 +41777,7 @@ mod snapshot_tests {
                 combat_scope: None,
                 target_filter: None,
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected recipient+redirect both chosen targets, got {other:?}"),
         }
@@ -41394,6 +41848,7 @@ mod snapshot_tests {
                     redirect_object_filter: Some(TargetFilter::Any),
                     recipient_object_filter: None,
                     redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                    mode: crate::types::ability::ReplacementMode::Mandatory,
                 }
             ),
             "Harm's Way parsed to the wrong shape: {harms_way:?}"

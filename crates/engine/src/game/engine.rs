@@ -16391,6 +16391,13 @@ fn apply_non_priority_pass_action(
                             "ExileFromManaZone cost cannot resume a spell cast".into(),
                         ));
                     }
+                    // CR 118.12: a chosen-object effect cost is asked only by an
+                    // unless payment.
+                    PayCostKind::EffectOnChosen { .. } => {
+                        return Err(EngineError::InvalidAction(
+                            "EffectOnChosen cost cannot resume a spell cast".into(),
+                        ));
+                    }
                 }
             }
             CostResume::ManaAbility {
@@ -16452,7 +16459,8 @@ fn apply_non_priority_pass_action(
                 // `CostResume::Spell` (targeted activation), never as a mana
                 // ability — unreachable here.
                 | PayCostKind::UnattachFrom { .. }
-                | PayCostKind::Behold { .. } => {
+                | PayCostKind::Behold { .. }
+                | PayCostKind::EffectOnChosen { .. } => {
                     debug_assert!(
                         !matches!(kind, PayCostKind::UnattachFrom { .. }),
                         "UnattachFrom cost cannot resume a mana ability",
@@ -16515,7 +16523,8 @@ fn apply_non_priority_pass_action(
                 | PayCostKind::ExileAggregate { .. }
                 | PayCostKind::RemoveCounter { .. }
                 | PayCostKind::Behold { .. }
-                | PayCostKind::ExileFromManaZone { .. } => {
+                | PayCostKind::ExileFromManaZone { .. }
+                | PayCostKind::EffectOnChosen { .. } => {
                     return Err(EngineError::InvalidAction(
                         "Cost kind cannot resume a resolution PayCost".into(),
                     ));
@@ -16538,6 +16547,23 @@ fn apply_non_priority_pass_action(
                         &mut events,
                     )?
                 }
+                // CR 702.24a + CR 118.3: one leg's object of a chosen-object
+                // effect cost; the whole set is paid once every leg has one.
+                PayCostKind::EffectOnChosen {
+                    effect,
+                    chosen: earlier,
+                    legs,
+                } => engine_payment_choices::continue_unless_effect_on_chosen(
+                    state,
+                    *player,
+                    effect,
+                    earlier,
+                    *legs,
+                    choices,
+                    &chosen,
+                    unless,
+                    &mut events,
+                )?,
                 _ => {
                     return Err(EngineError::InvalidAction(
                         "Cost kind cannot resume an unless payment".into(),
@@ -21929,10 +21955,15 @@ pub(super) fn complete_departed_trigger_target_step(
 /// another graveyard grant on the same source.
 fn record_graveyard_play_permission(
     state: &mut GameState,
-    grant: Option<(ObjectId, Option<CastFrequency>)>,
+    grant: Option<&casting::GraveyardLandPlayGrant>,
     played_object: ObjectId,
 ) {
-    let Some((source_id, frequency)) = grant else {
+    let Some(&casting::GraveyardLandPlayGrant {
+        source: source_id,
+        frequency,
+        ..
+    }) = grant
+    else {
         return;
     };
     match frequency {
@@ -22059,13 +22090,35 @@ fn finalize_committed_land_play(
     player: PlayerId,
     object_id: ObjectId,
     origin_zone: Zone,
-    graveyard_permission_grant: Option<(ObjectId, Option<CastFrequency>)>,
+    graveyard_permission_grant: Option<casting::GraveyardLandPlayGrant>,
     exile_play_authorization: Option<casting::ExileLandPlayAuthorization>,
     library_permission_source: Option<(ObjectId, CastFrequency)>,
 ) {
     state.lands_played_this_turn += 1;
     record_land_played_from_zone(state, player, object_id, origin_zone);
-    record_graveyard_play_permission(state, graveyard_permission_grant, object_id);
+    record_graveyard_play_permission(state, graveyard_permission_grant.as_ref(), object_id);
+    // CR 611.3d: a land played through a graveyard grant whose rider grants it
+    // abilities ("If you do, it gains …", Serra Paragon) has them from now on,
+    // for as long as the rider states (until the end of the game when it
+    // states nothing). The cast route installs the same rider at cast
+    // finalization; a land is played, never cast (CR 305.1).
+    if let Some(rider) = graveyard_permission_grant.map(|grant| grant.enters_modifications) {
+        if casting_costs::enters_rider_applies(state, object_id, &rider) {
+            state.add_transient_continuous_effect(
+                object_id,
+                player,
+                rider
+                    .duration
+                    .as_deref()
+                    .cloned()
+                    .unwrap_or(crate::types::ability::Duration::Permanent),
+                crate::types::ability::TargetFilter::SpecificObject { id: object_id },
+                rider.modifications,
+                None,
+            );
+            super::layers::flush_layers(state);
+        }
+    }
     record_exile_play_permission(state, exile_play_authorization);
     if let Some((source_id, frequency)) = library_permission_source {
         record_top_of_library_land_permission(state, source_id, frequency);
@@ -22442,12 +22495,8 @@ fn handle_play_land(
     // CR 601.2a + CR 110.4: the frequency of the grant that admitted the land,
     // captured before the land leaves the graveyard; it decides the slot prompt
     // and the ledger the play spends.
-    let gy_permission_grant = gy_permission_source.map(|source| {
-        (
-            source,
-            super::casting::graveyard_land_play_frequency(state, player, object_id, source),
-        )
-    });
+    let gy_permission_grant = gy_permission_source
+        .map(|source| super::casting::graveyard_land_play_grant(state, player, object_id, source));
 
     // CR 401.5 + CR 305.1: Check top of library for
     // `TopOfLibraryCastPermission { play_mode: Play }` (Future Sight,
@@ -22509,7 +22558,10 @@ fn handle_play_land(
     // prompt the player to choose which permanent type slot to consume. Skip
     // if a slot was already chosen (pending_permanent_type_slot is set).
     if in_graveyard_with_permission && state.pending_permanent_type_slot.is_none() {
-        if let Some((source, frequency)) = gy_permission_grant {
+        if let Some(casting::GraveyardLandPlayGrant {
+            source, frequency, ..
+        }) = gy_permission_grant.as_ref().cloned()
+        {
             {
                 let is_per_type = frequency
                     == Some(crate::types::statics::CastFrequency::OncePerTurnPerPermanentType);
@@ -22633,7 +22685,7 @@ fn commit_land_play(
     player: PlayerId,
     object_id: ObjectId,
     origin_zone: Zone,
-    gy_permission_grant: Option<(ObjectId, Option<CastFrequency>)>,
+    gy_permission_grant: Option<casting::GraveyardLandPlayGrant>,
     exile_play_authorization: Option<casting::ExileLandPlayAuthorization>,
     library_permission_src: Option<(ObjectId, CastFrequency)>,
     events: &mut Vec<GameEvent>,

@@ -97,6 +97,7 @@ fn hideaway_trigger(n: u32) -> TriggerDefinition {
             enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+            conditional_enter_with_counters: Vec::new(),
         },
     )
     // CR 608.2c: continuation — conceal the just-exiled card (ParentTarget).
