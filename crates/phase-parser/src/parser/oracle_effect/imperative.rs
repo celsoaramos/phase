@@ -2655,6 +2655,16 @@ pub(super) fn parse_counted_discard<'a>(
     } else {
         &input[original_after.len() - remainder.len()..]
     };
+    // CR 120.1 + CR 608.2h: "cards equal to the damage" / "… that damage"
+    // (Jagged Poppet) names the damage of the triggering event itself, not a
+    // preceding instruction's result, so it keeps the event-context reading.
+    let names_trigger_damage = (
+        opt(tag::<_, _, OracleError<'_>>("a number of ")),
+        tag("cards equal to "),
+        alt((tag("that damage"), tag("the damage"))),
+    )
+        .parse(after_discard.trim_start())
+        .is_ok();
     let count = match slot.count {
         // CR 608.2c + CR 608.2h: "If you do, discard that many cards"
         // anaphorizes the count from the preceding draw (Hordewing Skaab).
@@ -2662,7 +2672,7 @@ pub(super) fn parse_counted_discard<'a>(
         // trigger's match count and can discard the entire hand (issue #3296).
         QuantityExpr::Ref {
             qty: QuantityRef::EventContextAmount,
-        } => QuantityExpr::Ref {
+        } if !names_trigger_damage => QuantityExpr::Ref {
             qty: QuantityRef::PreviousEffectAmount {
                 channel: crate::types::ability::DamageChannel::Total,
                 aggregate: crate::types::ability::AggregateFunction::Sum,

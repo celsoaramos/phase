@@ -353,6 +353,88 @@ fn spoils_of_the_vault_naming_the_top_card_exiles_nothing() {
 }
 
 // ---------------------------------------------------------------------------
+// Jagged Poppet {1}{B}{R} Creature — Ogre Warrior 3/2, verbatim Scryfall
+// Oracle text.
+// ---------------------------------------------------------------------------
+
+const JAGGED_POPPET: &str = "Whenever this creature is dealt damage, discard that many cards.\n\
+Hellbent — Whenever this creature deals combat damage to a player, if you have no cards in hand, \
+that player discards cards equal to the damage.";
+
+/// Jagged Poppet attacks P1 unblocked. P1 holds five cards; P0 holds
+/// `p0_hand` cards. Returns how many cards P1 discarded.
+fn jagged_poppet(p0_hand: usize) -> usize {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
+    let poppet = sc
+        .add_creature_from_oracle(P0, "Jagged Poppet", 3, 2, JAGGED_POPPET)
+        .id();
+    let mine: Vec<String> = (0..p0_hand).map(|i| format!("Mine {i}")).collect();
+    let mine: Vec<&str> = mine.iter().map(String::as_str).collect();
+    sc.with_cards_in_hand(P0, &mine);
+    sc.with_cards_in_hand(
+        P1,
+        &["Theirs 1", "Theirs 2", "Theirs 3", "Theirs 4", "Theirs 5"],
+    );
+    let mut runner = sc.build();
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    runner
+        .declare_attackers(&[(poppet, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("declare attackers");
+    let hand = |runner: &GameRunner| {
+        runner
+            .state()
+            .objects
+            .values()
+            .filter(|o| o.owner == P1 && o.zone == Zone::Hand)
+            .count()
+    };
+    for _ in 0..40 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DiscardChoice {
+                player,
+                cards,
+                count,
+                ..
+            } => {
+                assert_eq!(player, P1);
+                act(
+                    &mut runner,
+                    GameAction::SelectCards {
+                        cards: cards.into_iter().take(count).collect(),
+                    },
+                );
+            }
+            WaitingFor::DeclareBlockers { .. } => act(
+                &mut runner,
+                GameAction::DeclareBlockers {
+                    assignments: Vec::new(),
+                },
+            ),
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    5 - hand(&runner)
+}
+
+#[test]
+fn jagged_poppet_hellbent_discards_equal_to_the_damage() {
+    // CR 608.2h: 3 combat damage, so P1 discards 3.
+    assert_eq!(jagged_poppet(0), 3);
+}
+
+#[test]
+fn jagged_poppet_without_hellbent_discards_nothing() {
+    assert_eq!(jagged_poppet(1), 0);
+}
+
+// ---------------------------------------------------------------------------
 // Bladecoil Serpent {X}{6} Artifact Creature — Serpent 5/4, verbatim Scryfall
 // Oracle text.
 // ---------------------------------------------------------------------------

@@ -6914,6 +6914,17 @@ fn parse_event_context_refs(input: &str) -> OracleResult<'_, QuantityRef> {
         // counter-removal, and mana-production count-prefix slots).
         parse_that_much_or_many,
         value(QuantityRef::EventContextAmount, tag("that damage")),
+        // CR 608.2h: a bare "the damage" in a damage trigger's body is the
+        // triggering event's amount ("that player discards cards equal to the
+        // damage" — Jagged Poppet). Only the whole phrase: a qualified tail
+        // ("the damage dealt …", "the damage prevented …") is not this arm's.
+        value(
+            QuantityRef::EventContextAmount,
+            terminated(
+                tag("the damage"),
+                not(peek(satisfy(|c: char| c.is_alphanumeric() || c == ' '))),
+            ),
+        ),
         // CR 608.2h: "the damage dealt" bare form in a triggered ability
         // body — refers to the total from the triggering damage event, an
         // amount determined once when the effect is
@@ -11055,6 +11066,20 @@ mod tests {
             ))
         );
         assert!(parse_of_the_moved_cards("of the exiled cards you own").is_err());
+    }
+
+    /// CR 608.2h: a bare "the damage" is the triggering event's amount; a
+    /// longer qualified phrase is not swallowed.
+    #[test]
+    fn bare_the_damage_is_the_event_amount() {
+        assert_eq!(
+            parse_event_context_refs("the damage"),
+            Ok(("", QuantityRef::EventContextAmount))
+        );
+        assert!(!matches!(
+            parse_event_context_refs("the damagers"),
+            Ok(("", _))
+        ));
     }
 
     #[test]
