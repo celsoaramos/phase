@@ -413,7 +413,7 @@ fn vapors() -> Vapors {
     sc.at_phase(Phase::PreCombatMain);
     sc.with_library_top(P0, &["My Filler A", "My Filler B"]);
     sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
-    let mut colored = |sc: &mut GameScenario, player, name: &str, colors: Vec<ManaColor>| {
+    let colored = |sc: &mut GameScenario, player, name: &str, colors: Vec<ManaColor>| {
         sc.add_creature_to_hand(player, name, 1, 1)
             .with_color(colors)
             .id()
