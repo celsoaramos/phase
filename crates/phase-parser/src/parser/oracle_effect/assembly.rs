@@ -6033,6 +6033,9 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // belongs to a non-object axis (Gideon's Sacrifice), is restored to its
     // pre-phase-2 `TargetOnly` shape. See `reconcile_object_choice_durability`.
     reconcile_object_choice_durability(&mut result, ir);
+    // CR 608.2c + CR 608.2d: "it" after a one-object choice reads the tracked
+    // set the choice published, not an announced parent target.
+    bind_single_object_choice_anaphor(&mut result);
     // CR 608.2c + CR 613.1f: persist a standalone "choose a [type] card exiled
     // with ~" pick as the host's last chosen card (Koh, the Face Stealer).
     append_remember_card_to_standalone_exiled_choice(&mut result);
@@ -6507,6 +6510,40 @@ fn same_revealed_card_type_condition(
     positive_types == negated_types
         && positive_filter == negated_filter
         && positive_subtype == negated_subtype
+}
+
+/// CR 608.2c + CR 608.2d: a resolution-time choice of exactly one battlefield
+/// object ("choose a nonland permanent", "each player chooses a creature") is
+/// not a target: the engine publishes the pick as the chain's tracked set (and
+/// announces nothing). The instruction right after it that names the pick with a
+/// bare "it" ("and puts a doom counter on it", "Destroy it") must therefore read
+/// that set; the parent-target binding it got from the generic anaphor rewrite
+/// names no object. Under a per-player loop each player's pick is published
+/// afresh, so each player's instruction marks the permanent that player chose.
+/// A choice of several objects is named by "them"/"those", which already read
+/// the set.
+fn bind_single_object_choice_anaphor(def: &mut AbilityDefinition) {
+    let mut node = def;
+    loop {
+        let single_choice = matches!(
+            &*node.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                min: 1,
+                max: Some(1),
+                ..
+            }
+        );
+        let Some(sub) = node.sub_ability.as_deref_mut() else {
+            return;
+        };
+        if single_choice
+            && sub.condition.is_none()
+            && matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget))
+        {
+            super::rewrite_parent_targets_to_tracked_set(&mut sub.effect, false);
+        }
+        node = sub;
+    }
 }
 
 /// CR 607.2d + CR 608.2c: The durability transaction for a standalone,

@@ -217,3 +217,174 @@ fn psychotic_episode_refuses_unrevealed_cards() {
         "the unrevealed card did not move"
     );
 }
+
+/// Eye of Doom {4} Artifact, verbatim Scryfall Oracle text.
+const EYE_OF_DOOM: &str = "When this artifact enters, each player chooses a nonland permanent \
+and puts a doom counter on it.\n{2}, {T}, Sacrifice this artifact: Destroy each permanent with \
+a doom counter on it.";
+
+struct Doom {
+    runner: GameRunner,
+    eye: ObjectId,
+    my_wolf: ObjectId,
+    their_bear: ObjectId,
+    their_elf: ObjectId,
+}
+
+fn doom() -> Doom {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["My Filler A", "My Filler B"]);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
+    let my_wolf = sc.add_creature(P0, "My Wolf", 3, 3).id();
+    let their_bear = sc.add_creature(P1, "Their Bear", 2, 2).id();
+    let their_elf = sc.add_creature(P1, "Their Elf", 1, 1).id();
+    sc.add_land(P0, "Forest");
+    let eye = sc
+        .add_artifact_to_hand_from_oracle(P0, "Eye of Doom", EYE_OF_DOOM)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    Doom {
+        runner: sc.build(),
+        eye,
+        my_wolf,
+        their_bear,
+        their_elf,
+    }
+}
+
+fn doom_counters(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id]
+        .counters
+        .get(&engine::types::counter::CounterType::Generic(
+            "doom".to_string(),
+        ))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Casts Eye of Doom and resolves its enter trigger, each player picking the
+/// permanent `picks` names for them. Returns the players in the order they
+/// were asked.
+fn enter_eye(
+    d: &mut Doom,
+    picks: &[(engine::types::player::PlayerId, ObjectId)],
+) -> Vec<engine::types::player::PlayerId> {
+    let card_id = d.runner.state().objects[&d.eye].card_id;
+    act(
+        &mut d.runner,
+        GameAction::CastSpell {
+            object_id: d.eye,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut asked = Vec::new();
+    for _ in 0..24 {
+        match d.runner.state().waiting_for.clone() {
+            WaitingFor::ChooseObjectsSelection {
+                player, eligible, ..
+            } => {
+                asked.push(player);
+                let pick = picks
+                    .iter()
+                    .find(|(who, _)| *who == player)
+                    .map(|(_, id)| *id)
+                    .expect("a pick for this player");
+                assert!(
+                    eligible.contains(&TargetRef::Object(pick)),
+                    "{player:?} may choose any nonland permanent"
+                );
+                act(
+                    &mut d.runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(pick)],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if d.runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut d.runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt: {}", other.variant_name()),
+        }
+    }
+    assert!(d.runner.state().stack.is_empty(), "the trigger resolved");
+    asked
+}
+
+/// CR 122.1 + CR 608.2d: each player chooses a nonland permanent and puts a
+/// doom counter on the permanent THEY chose; then the ability destroys exactly
+/// the permanents with a doom counter.
+#[test]
+fn eye_of_doom_marks_each_players_choice_and_destroys_them() {
+    let mut d = doom();
+    let (wolf, bear, elf, eye) = (d.my_wolf, d.their_bear, d.their_elf, d.eye);
+    let asked = enter_eye(&mut d, &[(P0, bear), (P1, wolf)]);
+    assert_eq!(asked, vec![P0, P1], "each player chooses, in turn order");
+    assert_eq!(doom_counters(&d.runner, bear), 1, "P0's choice is marked");
+    assert_eq!(doom_counters(&d.runner, wolf), 1, "P1's choice is marked");
+    assert_eq!(doom_counters(&d.runner, elf), 0);
+    assert_eq!(
+        doom_counters(&d.runner, eye),
+        0,
+        "the counter is not on Eye"
+    );
+
+    d.runner.state_mut().players[0]
+        .mana_pool
+        .add(engine::types::mana::ManaUnit::new(
+            engine::types::mana::ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    d.runner.state_mut().players[0]
+        .mana_pool
+        .add(engine::types::mana::ManaUnit::new(
+            engine::types::mana::ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    act(
+        &mut d.runner,
+        GameAction::ActivateAbility {
+            source_id: eye,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..12 {
+        match d.runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if d.runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut d.runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {}", other.variant_name()),
+        }
+    }
+    let zone = |id: ObjectId| d.runner.state().objects[&id].zone;
+    assert_eq!(zone(eye), Zone::Graveyard, "Eye was sacrificed");
+    assert_eq!(zone(bear), Zone::Graveyard);
+    assert_eq!(zone(wolf), Zone::Graveyard);
+    assert_eq!(
+        zone(elf),
+        Zone::Battlefield,
+        "an unmarked permanent survives"
+    );
+}
+
+/// Control: when both players choose the same permanent, each puts a counter
+/// on it — two doom counters, and nothing else is marked.
+#[test]
+fn eye_of_doom_two_players_choosing_one_permanent_put_two_counters() {
+    let mut d = doom();
+    let (wolf, bear, elf) = (d.my_wolf, d.their_bear, d.their_elf);
+    enter_eye(&mut d, &[(P0, elf), (P1, elf)]);
+    assert_eq!(doom_counters(&d.runner, elf), 2);
+    assert_eq!(doom_counters(&d.runner, bear), 0);
+    assert_eq!(doom_counters(&d.runner, wolf), 0);
+}

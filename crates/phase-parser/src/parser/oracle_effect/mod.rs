@@ -38183,6 +38183,7 @@ fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: 
         // than borrowing the printed source through legacy SelfRef rebinding.
         if has_typed_target_widened(&prev.parsed.effect)
             || matches!(prev.parsed.effect, Effect::SearchLibrary { .. })
+            || is_single_object_choice(&prev.parsed.effect)
         {
             return true;
         }
@@ -38207,6 +38208,23 @@ fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: 
         return false;
     }
     false
+}
+
+/// CR 608.2c + CR 608.2d: a resolution-time choice of exactly one battlefield
+/// object ("choose a nonland permanent", "each player chooses a creature")
+/// singles that object out, so it is the antecedent of a later bare "it" ("put a
+/// doom counter on it"). The engine hands the pick to the rest of the chain as
+/// its parent target. A choice of several objects is named by "them" / "those",
+/// never "it".
+fn is_single_object_choice(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::ChooseObjectsIntoTrackedSet {
+            min: 1,
+            max: Some(1),
+            ..
+        }
+    )
 }
 
 /// CR 508.4 + CR 614.1c: a clause absorbed as an entry modifier of the

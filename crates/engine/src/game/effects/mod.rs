@@ -16572,6 +16572,36 @@ fn filter_is_parent_object_anaphor(filter: &TargetFilter) -> bool {
     )
 }
 
+/// CR 608.2c + CR 608.2d + CR 101.4: "each player chooses a nonland permanent
+/// and puts a doom counter on it" (Eye of Doom). Each seat's one-object choice
+/// publishes that player's pick as the latest tracked set, and the co-scoped
+/// instruction right after it names the pick through that set
+/// (`TrackedSet(0)`). The pick is rebuilt every iteration, so the reader runs in
+/// the same seat's iteration; run as its own later loop, every seat's reader
+/// would read only the last player's pick.
+fn next_reads_this_seats_object_choice(
+    node: &ResolvedAbility,
+    next: &ResolvedAbility,
+    scope: &PlayerFilter,
+) -> bool {
+    next.player_scope.as_ref() == Some(scope)
+        && next.condition.is_none()
+        && matches!(
+            node.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                min: 1,
+                max: Some(1),
+                ..
+            }
+        )
+        && matches!(
+            next.effect.target_filter(),
+            Some(TargetFilter::TrackedSet {
+                id: TrackedSetId(0)
+            })
+        )
+}
+
 /// CR 608.2c + CR 118.12: whether the node `detach_after_player_scope_local_chain`
 /// is judging belongs to an instruction a per-seat performed gate governs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16651,10 +16681,11 @@ fn detach_after_player_scope_local_chain(
         referent_introduced || effect_introduces_per_iteration_referent(&node.effect);
     // CR 608.2c: the owner-shuffle continuation introduces its revealed card
     // inside this iteration without a second explicit scope on "put it".
-    let next_is_co_scoped_anaphoric_consumer = (next.player_scope.as_ref() == Some(scope)
+    let next_is_co_scoped_anaphoric_consumer = ((next.player_scope.as_ref() == Some(scope)
         || (next.player_scope.is_none() && is_owner_library_shuffle_scope(scope)))
         && referent_in_scope
-        && effect_consumes_parent_object_referent(&next.effect);
+        && effect_consumes_parent_object_referent(&next.effect))
+        || next_reads_this_seats_object_choice(node, &next, scope);
     if next_is_co_scoped_anaphoric_consumer {
         next.player_scope = None;
     }
