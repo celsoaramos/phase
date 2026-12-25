@@ -1018,6 +1018,7 @@ fn try_parse_opening_hand_reveal_delayed_trigger(
         AbilityKind::BeginGame,
         Effect::Reveal {
             target: TargetFilter::SelfRef,
+            disclosure: Default::default(),
         },
     )
     .sub_ability(delayed)

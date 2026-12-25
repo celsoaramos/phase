@@ -3420,7 +3420,7 @@ fn legacy_effect(x: &Effect) -> bool {
         // CR 710.4: same single-target-slot shape as `Transform`.
         | Effect::FlipPermanent { target }
         | Effect::Shuffle { target }
-        | Effect::Reveal { target }
+        | Effect::Reveal { target, .. }
         | Effect::TargetOnly { target }
         | Effect::Suspect { target, .. }
         | Effect::Unsuspect { target, .. }
@@ -7219,7 +7219,7 @@ fn rw_effect(
         // resolution-time choice is classified in ability_scan.rs (MayPrompt,
         // `WaitingFor::BeholdChoice`), not the read/write ordering profiler.
         | Effect::Behold { filter: _ }
-        | Effect::Reveal { target: _ }
+        | Effect::Reveal { target: _, disclosure: _ }
         | Effect::RevealTop {
             player: _,
             count: _,

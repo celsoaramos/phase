@@ -23169,3 +23169,86 @@ fn reyhan_ignores_a_commander_bounced_to_its_owners_hand() {
         "a creature returned to hand neither dies nor goes to the command zone"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Aven Soulgazer / Smoke Teller: "{2}{W}: Look at target face-down creature."
+// CR 701.20e: looking shows the card only to the specified player; CR 708.5
+// otherwise keeps a face-down permanent hidden from everyone but its controller.
+// ---------------------------------------------------------------------------
+
+const AVEN_SOULGAZER: &str = "Flying\n{2}{W}: Look at target face-down creature.";
+
+/// P1 manifests two cards; P0 controls Aven Soulgazer and looks at the first.
+/// Returns the name each face-down creature shows to P0 afterwards.
+fn soulgazer_names_seen_by_looker() -> (String, String) {
+    use engine::game::morph::manifest_card;
+    use engine::game::visibility::filter_state_for_viewer;
+    use engine::types::ability::FaceDownProfile;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let soulgazer = scenario
+        .add_creature_from_oracle(P0, "Aven Soulgazer", 2, 2, AVEN_SOULGAZER)
+        .id();
+    let looked = scenario.add_card_to_library_top(P1, "Hidden Grizzly");
+    let unlooked = scenario.add_card_to_library_top(P1, "Hidden Wolf");
+    let mut runner = scenario.build();
+    let mut events = Vec::new();
+    for card in [looked, unlooked] {
+        manifest_card(
+            runner.state_mut(),
+            P1,
+            card,
+            card,
+            FaceDownProfile::vanilla_2_2(),
+            None,
+            &mut events,
+        )
+        .expect("manifest");
+    }
+    let before = filter_state_for_viewer(runner.state(), P0);
+    assert_eq!(
+        before.objects[&looked].name,
+        engine::game::visibility::HIDDEN_CARD_NAME,
+        "CR 708.5: P0 can't see P1's face-down creature before looking"
+    );
+
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::White, ManaType::White, ManaType::White],
+    );
+    let index = runner.state().objects[&soulgazer]
+        .abilities
+        .iter()
+        .position(|a| a.cost.is_some())
+        .expect("the look ability");
+    runner
+        .activate(soulgazer, index)
+        .target_object(looked)
+        .resolve();
+
+    let after = filter_state_for_viewer(runner.state(), P0);
+    let controller_view = filter_state_for_viewer(runner.state(), P1);
+    assert_eq!(controller_view.objects[&looked].name, "Hidden Grizzly");
+    assert!(
+        runner.state().objects[&looked].face_down,
+        "looking doesn't turn it face up"
+    );
+    (
+        after.objects[&looked].name.clone(),
+        after.objects[&unlooked].name.clone(),
+    )
+}
+
+#[test]
+fn soulgazer_shows_the_looked_at_face_down_creature_to_its_controller() {
+    let (looked, _) = soulgazer_names_seen_by_looker();
+    assert_eq!(looked, "Hidden Grizzly");
+}
+
+#[test]
+fn soulgazer_leaves_other_face_down_creatures_hidden() {
+    let (_, unlooked) = soulgazer_names_seen_by_looker();
+    assert_eq!(unlooked, engine::game::visibility::HIDDEN_CARD_NAME);
+}

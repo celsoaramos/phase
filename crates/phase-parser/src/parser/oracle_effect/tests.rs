@@ -3630,6 +3630,7 @@ fn reveal_the_card_backref_lowers_to_reveal_parent_target() {
             effect,
             Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                disclosure: Default::default(),
             },
             "back-reference reveal `{text}` must lower to Reveal {{ ParentTarget }}, got {effect:?}",
         );
@@ -3653,6 +3654,7 @@ fn reveal_the_card_backref_does_not_hijack_compound_clauses() {
             effect,
             Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                disclosure: Default::default(),
             },
             "compound reveal `{text}` must NOT collapse into the bare back-reference \
              Reveal {{ ParentTarget }}, got {effect:?}",
@@ -125265,7 +125267,8 @@ fn reveal_it_after_a_draw_reveals_the_drawn_card() {
             matches!(
                 &*reveal.effect,
                 Effect::Reveal {
-                    target: TargetFilter::TrackedSet { .. }
+                    target: TargetFilter::TrackedSet { .. },
+                    ..
                 }
             ),
             "{text}: {:?}",

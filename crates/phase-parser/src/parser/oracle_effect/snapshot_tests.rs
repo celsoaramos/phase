@@ -1643,6 +1643,7 @@ fn search_result_guard_source_relation_refuses_intervening_or_guarded_authority(
             "Reveal it",
             parsed_clause(Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                disclosure: Default::default(),
             }),
             Some(ClauseBoundary::Sentence),
             ClauseDisposition::Continue {

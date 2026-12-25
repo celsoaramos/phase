@@ -1850,7 +1850,8 @@ fn rewrite_first_transparent_parent_reveal_to_top(def: &mut AbilityDefinition) -
     if matches!(
         def.effect.as_ref(),
         Effect::Reveal {
-            target: TargetFilter::ParentTarget
+            target: TargetFilter::ParentTarget,
+            ..
         }
     ) {
         *def.effect = Effect::RevealTop {

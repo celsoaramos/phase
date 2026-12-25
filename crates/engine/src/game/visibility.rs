@@ -1172,9 +1172,12 @@ pub(crate) fn identity_projection_for_viewer(
         // affected filter matches this permanent.
         // CR 708.9: at the end of each game, all face-down permanents,
         // components of merged permanents, and spells are revealed to all players.
+        // CR 701.20e: a viewer who was instructed to look at this exact face-down
+        // permanent ("Look at target face-down creature") knows its identity.
         let viewer_may_look = matches!(state.waiting_for, WaitingFor::GameOver { .. })
             || can_view_private_for_player(controller)
-            || viewer_may_look_at_face_down(state, obj_id, &can_view_private_for_player);
+            || viewer_may_look_at_face_down(state, obj_id, &can_view_private_for_player)
+            || state.viewer_knows_card_identity(viewer, obj_id);
         projections.insert(
             obj_id,
             if viewer_may_look {

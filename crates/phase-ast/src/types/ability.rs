@@ -24811,6 +24811,25 @@ fn is_default_library_shuffle_mode(mode: &LibraryShuffleMode) -> bool {
     mode.is_per_object()
 }
 
+/// CR 701.20a + CR 701.20e: who an object disclosure shows the card to.
+/// Revealing shows it to all players; looking at it shows it only to the
+/// specified player — the controller of the instruction. Looking otherwise
+/// follows the same rules as revealing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum CardDisclosure {
+    /// CR 701.20a: show the card to all players.
+    #[default]
+    Reveal,
+    /// CR 701.20e: show the card only to the instruction's controller.
+    Look,
+}
+
+impl CardDisclosure {
+    pub fn is_reveal(&self) -> bool {
+        matches!(self, CardDisclosure::Reveal)
+    }
+}
+
 /// CR 701.20a + CR 608.2c: How the *set* of matching cards found by an
 /// [`Effect::RevealUntil`] is dispensed once the until-loop terminates.
 ///
@@ -28545,12 +28564,16 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on_decline: Option<Box<AbilityDefinition>>,
     },
-    /// CR 701.20: Reveal a specific object (resolved from `target`) to all players.
+    /// CR 701.20: Reveal a specific object (resolved from `target`) to all players,
+    /// or, with `disclosure: Look`, show it only to the ability's controller
+    /// (CR 701.20e — "Look at target face-down creature").
     /// Distinct from `RevealHand` (zone-wide) and `RevealTop` (library depth-N).
     /// Per CR 701.20b, revealing does not move the card.
     Reveal {
         #[serde(default = "default_target_filter_self_ref")]
         target: TargetFilter,
+        #[serde(default, skip_serializing_if = "CardDisclosure::is_reveal")]
+        disclosure: CardDisclosure,
     },
     /// CR 101.4 + CR 608.2c: Publish the numbers `players` secretly chose earlier
     /// in this resolution — "then all players reveal those numbers

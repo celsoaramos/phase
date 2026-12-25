@@ -1381,6 +1381,7 @@ fn parse_opponent_discard_reveal_to_library_top(
         AbilityKind::Spell,
         Effect::Reveal {
             target: TargetFilter::ParentTarget,
+            disclosure: Default::default(),
         },
     );
     execute.sub_ability = Some(Box::new(put));
@@ -10746,6 +10747,7 @@ fn parse_graveyard_redirect_replacement(
                     AbilityKind::Spell,
                     Effect::Reveal {
                         target: TargetFilter::SelfRef,
+                        disclosure: Default::default(),
                     },
                 ))
             } else {
@@ -10768,6 +10770,7 @@ fn parse_graveyard_redirect_replacement(
                     AbilityKind::Spell,
                     Effect::Reveal {
                         target: TargetFilter::SelfRef,
+                        disclosure: Default::default(),
                     },
                 )
                 .sub_ability(shuffle)
@@ -19167,6 +19170,7 @@ fn rewrite_reveal_top_player_to_post_replacement_target(def: &mut AbilityDefinit
         // the anaphor is the would-be-drawn library top, not a parent target slot.
         Effect::Reveal {
             target: TargetFilter::ParentTarget,
+            ..
         } => {
             *def.effect = Effect::RevealTop {
                 player: TargetFilter::PostReplacementDamageTarget,
@@ -24376,7 +24380,8 @@ mod tests {
             assert!(matches!(
                 *reveal.effect,
                 Effect::Reveal {
-                    target: TargetFilter::SelfRef
+                    target: TargetFilter::SelfRef,
+                    ..
                 }
             ));
             // Second sub_ability: Shuffle { target: Owner }
@@ -29596,7 +29601,8 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         assert!(matches!(
             execute.sub_ability.as_deref().map(|sub| &*sub.effect),
             Some(Effect::Reveal {
-                target: TargetFilter::SelfRef
+                target: TargetFilter::SelfRef,
+                ..
             })
         ));
     }

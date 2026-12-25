@@ -9985,7 +9985,8 @@ fn devourer_of_destiny_opening_hand_reveal_creates_first_upkeep_dig() {
     assert!(matches!(
         &*begin_game.effect,
         Effect::Reveal {
-            target: TargetFilter::SelfRef
+            target: TargetFilter::SelfRef,
+            ..
         }
     ));
 

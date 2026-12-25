@@ -2544,6 +2544,7 @@ fn bind_reveal_it_to_prior_draw(
             target: TargetFilter::TrackedSet {
                 id: crate::types::identifiers::TrackedSetId(0),
             },
+            disclosure: Default::default(),
         };
     }
 }

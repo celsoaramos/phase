@@ -1694,3 +1694,31 @@ fn attacked_this_turn_by_a_described_creature_gates_the_trigger() {
     let execute = serde_json::to_string(&trigger.execute).unwrap();
     assert!(!execute.contains("Unimplemented"), "{execute}");
 }
+
+#[test]
+fn look_at_target_face_down_creature_is_a_private_reveal() {
+    let parsed = parse(
+        "{2}{W}: Look at target face-down creature.",
+        "Aven Soulgazer",
+        &[],
+        &["Creature"],
+        &["Bird", "Cleric"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(json.contains(r#""type":"Reveal""#), "{json}");
+    assert!(json.contains(r#""disclosure":"Look""#), "{json}");
+    assert!(json.contains("FaceDown"), "{json}");
+    assert!(!json.contains("Unimplemented"), "{json}");
+
+    // "Reveal target face-down permanent" stays a public reveal.
+    let parsed = parse(
+        "When this creature enters, reveal target face-down permanent.",
+        "Revealer",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(json.contains(r#""type":"Reveal""#), "{json}");
+    assert!(!json.contains("disclosure"), "{json}");
+}
