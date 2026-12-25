@@ -3426,9 +3426,7 @@ struct VoteRoundState {
 /// same voter's next vote (CR 701.38d), the next voter (CR 101.4), or — once
 /// every voter has voted — fans out the per-choice sub-effects via
 /// `vote::resolve_tally_step`. When an outcome parked a player's choice (the
-/// tally is `Waiting`), the choice still live after dispatch is returned (a
-/// later outcome in the same tally can still replace an earlier outcome's
-/// unanswered prompt, as with Capital Punishment); otherwise priority is granted
+/// tally is `Waiting`), that choice is returned; otherwise priority is granted
 /// and the post-vote continuation drains. On either arm the tally action's
 /// observer triggers are parked once when the action does not end at priority.
 ///

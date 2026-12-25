@@ -80,7 +80,7 @@ pub(super) fn assess_cantrip_for_the_only_body(ctx: &PolicyContext<'_>) -> Optio
 }
 
 /// The robot controls something that triggers when a permanent leaves the battlefield.
-fn rewards_a_departure(state: &GameState, player: PlayerId) -> bool {
+pub(super) fn rewards_a_departure(state: &GameState, player: PlayerId) -> bool {
     battlefield_active_triggers(state).any(|(source, active)| {
         source.controller == player
             && match active.definition.mode {

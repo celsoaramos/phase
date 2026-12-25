@@ -109,6 +109,7 @@ mod mf_flags_1223d;
 mod mf_flags_1224;
 mod mf_flags_1224c;
 mod mf_flags_1224d;
+mod mf_flags_1225;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -329,7 +330,11 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         }
         GameAction::CastSpell { .. } | GameAction::ActivateAbility { .. } => assess_pre_cast(ctx),
         GameAction::ChooseX { .. } | GameAction::SelectModes { .. } => {
-            assess_counter_announcement(ctx).unwrap_or(GateDecision::Allow)
+            // 25/12/2026 (flag 01ceb3ea): Curse of the Swine with X past the opposing
+            // creatures exiled the robot's own commander.
+            mf_flags_1225::assess_x_past_the_opposing_targets(ctx)
+                .or_else(|| assess_counter_announcement(ctx))
+                .unwrap_or(GateDecision::Allow)
         }
         GameAction::ChooseTarget {
             target: Some(target),
@@ -632,6 +637,17 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // the only creature, Academic Dispute in the end step. Proof-backed; both fail open.
     if let Some(decision) = mf_flags_1224d::assess_cantrip_for_the_only_body(ctx)
         .or_else(|| mf_flags_1224d::assess_combat_requirement_after_combat(ctx))
+    {
+        return decision;
+    }
+
+    // 25/12/2026 ("jogada ruim do robô" 86613c0d, 7d09a1da): goad in a duel on a creature
+    // the robot cannot block, and a blocker tapped to give haste under a lethal crackback.
+    // Proof-backed; both fail open.
+    if let Some(decision) = mf_flags_1225::assess_goad_in_a_duel(ctx)
+        .or_else(|| mf_flags_1225::assess_haste_grant_for_a_blocker(ctx))
+        // Flags fd7e9778, 01ceb3ea: Chaos Warp with only its own permanents to aim at.
+        .or_else(|| mf_flags_1225::assess_removal_without_an_opposing_target(ctx))
     {
         return decision;
     }
@@ -1721,6 +1737,11 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     // 23/12/2026 (flags 6d73a1eb, 738d5744): destroy/exile aimed at a textless
     // creature while a legal target of the same player is better in every way.
     if mf_flags_1223c::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 25/12/2026 (flag fd7e9778): Chaos Warp on the robot's own commander while an
+    // opposing permanent was a legal target.
+    if mf_flags_1225::reject_own_target(ctx, target) {
         return Some(GateDecision::Reject);
     }
     None
