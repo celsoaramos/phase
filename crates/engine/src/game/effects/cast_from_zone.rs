@@ -494,12 +494,59 @@ pub(crate) fn stash_accepted_cast_if_you_do(
         };
         next = after;
     }
-    if next.condition != Some(AbilityCondition::effect_performed()) {
+    // CR 608.2g: an independent next instruction ("Then put the rest on the
+    // bottom of your library in a random order." — Sanwell, Avenger Ace) also
+    // follows the cast as the ability continues to resolve.
+    let independent = next.condition.is_none();
+    if !independent && next.condition != Some(AbilityCondition::effect_performed()) {
         return false;
     }
     let mut tail = next.as_ref().clone();
     super::apply_parent_chain_context(&mut tail, ability, None, state);
-    tail.set_optional_effect_performed_recursive(false);
+    if !independent {
+        tail.set_optional_effect_performed_recursive(false);
+    }
+    crate::game::effects::append_to_pending_continuation(state, Some(Box::new(tail)));
+    true
+}
+
+/// CR 608.2g + CR 608.2c: declining a resolution-time pick over an exile batch
+/// casts nothing, and the ability still goes on with its next independent
+/// instruction ("Then put the rest on the bottom of your library in a random
+/// order." — Sanwell, Avenger Ace). An "If you do" node is skipped: nothing
+/// was done. Stashes that instruction as the pending continuation and returns
+/// true; false when no independent instruction follows.
+pub(crate) fn stash_declined_pick_independent_followup(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+) -> bool {
+    if !matches!(
+        &ability.effect,
+        Effect::CastFromZone { driver, .. } if driver.is_during_resolution()
+    ) {
+        return false;
+    }
+    let Some(first) = ability.sub_ability.as_ref() else {
+        return false;
+    };
+    let Some(mut next) = cast_metadata_continuation(ability, first) else {
+        return false;
+    };
+    loop {
+        let rider = graveyard_destination_rider(&next.effect, next.condition.as_ref()).is_some();
+        if !rider && next.condition != Some(AbilityCondition::effect_performed()) {
+            break;
+        }
+        let Some(after) = next.sub_ability.as_ref() else {
+            return false;
+        };
+        next = after;
+    }
+    if next.condition.is_some() {
+        return false;
+    }
+    let mut tail = next.as_ref().clone();
+    super::apply_parent_chain_context(&mut tail, ability, None, state);
     crate::game::effects::append_to_pending_continuation(state, Some(Box::new(tail)));
     true
 }

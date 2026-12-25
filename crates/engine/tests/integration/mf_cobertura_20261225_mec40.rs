@@ -1069,3 +1069,127 @@ fn nathan_drake_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
+
+// ------------------------------------------------------- Sanwell, Avenger Ace
+
+const SANWELL: &str = "As long as an artifact creature you control is attacking, prevent all damage that would be dealt to Sanwell.\nWhenever Sanwell becomes tapped, exile the top six cards of your library. You may cast a Vehicle or artifact creature spell from among them. Then put the rest on the bottom of your library in a random order.";
+
+/// Sanwell attacks (and so becomes tapped): the top six of P0's library are an
+/// artifact-creature golem costing {2}, a plain 2/2 costing {2} and four
+/// fillers; a seventh card sits under them. P0 has {C}{C}.
+struct SanwellTable {
+    runner: GameRunner,
+    golem: ObjectId,
+    bear: ObjectId,
+    deep: ObjectId,
+    offered: Vec<ObjectId>,
+}
+
+fn sanwell_table() -> SanwellTable {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let sanwell = sc
+        .add_creature_from_oracle(P0, "Sanwell, Avenger Ace", 3, 1, SANWELL)
+        .id();
+    let deep = sc.add_card_to_library_top(P0, "Deep Card");
+    sc.with_library_top(P0, &["Filler A", "Filler B", "Filler C", "Filler D"]);
+    let bear = sc
+        .add_creature_to_library_top(P0, "Library Bear", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let golem = sc
+        .add_creature_to_library_top(P0, "Library Golem", 2, 2)
+        .as_artifact_creature()
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(sanwell, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("Sanwell attacks");
+    for unit in pool(&[ManaType::Colorless, ManaType::Colorless]) {
+        let _ = runner.state_mut().add_mana_to_pool(P0, unit);
+    }
+    for _ in 0..10 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EffectZoneChoice { cards, .. } => {
+                return SanwellTable {
+                    runner,
+                    golem,
+                    bear,
+                    deep,
+                    offered: cards,
+                };
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("the tapped trigger never offered its pick");
+}
+
+/// CR 608.2g + CR 401.4: only the artifact creature is offered; P0 casts it for
+/// {2} during the resolution and the other five exiled cards go to the bottom
+/// of the library, under the card that was seventh.
+#[test]
+fn sanwell_casts_one_artifact_creature_and_bottoms_the_rest() {
+    let SanwellTable {
+        mut runner,
+        golem,
+        bear,
+        deep,
+        offered,
+    } = sanwell_table();
+    assert_eq!(offered, vec![golem], "the plain creature is not offered");
+    runner
+        .act(GameAction::SelectCards { cards: vec![golem] })
+        .expect("pick the golem");
+    pay_from_pool(&mut runner);
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&golem].zone,
+        engine::types::zones::Zone::Stack,
+        "found {:?}",
+        state.waiting_for
+    );
+    let library = &state.players[0].library;
+    assert_eq!(
+        library.len(),
+        6,
+        "the five uncast cards return under the deep card"
+    );
+    assert_eq!(library[0], deep);
+    assert!(library.contains(&bear));
+}
+
+/// CR 608.2g (control): declining casts nothing and all six go to the bottom.
+#[test]
+fn sanwell_declined_pick_bottoms_all_six() {
+    let SanwellTable {
+        mut runner,
+        golem,
+        deep,
+        ..
+    } = sanwell_table();
+    runner
+        .act(GameAction::SelectCards { cards: vec![] })
+        .expect("decline");
+    let library = &runner.state().players[0].library;
+    assert_eq!(library.len(), 7);
+    assert_eq!(library[0], deep);
+    assert!(library.contains(&golem));
+}
+
+#[test]
+fn sanwell_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Sanwell, Avenger Ace",
+        &[],
+        &["Legendary", "Creature"],
+        &["Human", "Pilot"],
+        SANWELL,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}

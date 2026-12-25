@@ -9253,6 +9253,26 @@ pub(super) fn handle_resolution_choice(
                             state.waiting_for.clone(),
                         ));
                     }
+                    // CR 608.2g: a declined pick over an exile batch still runs
+                    // the ability's next independent instruction (Sanwell's
+                    // "Then put the rest on the bottom").
+                    if zone == Zone::Exile
+                        && effects::cast_from_zone::stash_declined_pick_independent_followup(
+                            state, &ability,
+                        )
+                    {
+                        state.last_effect_count = Some(0);
+                        events.push(GameEvent::EffectResolved {
+                            kind: effect_kind,
+                            source_id,
+                            subject: None,
+                        });
+                        set_priority(state, player);
+                        resume_with_error_propagation(state, events)?;
+                        return Ok(ResolutionChoiceOutcome::WaitingFor(
+                            state.waiting_for.clone(),
+                        ));
+                    }
                     // No decline fallback: the taken continuation is discarded —
                     // the subless decline consumes it without granting a
                     // permission (below).
