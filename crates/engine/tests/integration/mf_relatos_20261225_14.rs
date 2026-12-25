@@ -5,10 +5,11 @@
 //! was refused. Found again by playing the preconstructed decks and restoring at every step:
 //! Seven of Nine, Caesar, Nyssa of Traken, Mind's Desire and Radiant Solar.
 
-use engine::game::scenario::{GameRunner, GameScenario, P0};
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::game_state::{PersistedGameState, PersistedRestoreFinalization, WaitingFor};
+use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
 
 /// Saves and restores the game the way the table does.
@@ -80,4 +81,65 @@ fn a_game_saved_after_targeting_a_reflexive_trigger_restores() {
         .values()
         .sum::<u32>();
     assert_eq!(charge, 2);
+}
+
+/// Velomachus Lorehold: the free spell is cast while the ability resolves, so its target
+/// prompt belongs to an unfinished resolution ("undo: Failed to deserialize GameState:
+/// stack report does not match its suspended operation", nine times in the same telemetry).
+#[test]
+fn a_game_saved_while_targeting_a_spell_cast_during_a_resolution_restores() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let caster = scenario
+        .add_creature_from_oracle(
+            P0,
+            "Caster Probe",
+            2,
+            2,
+            "{T}: You may cast a spell from your hand without paying its mana cost.",
+        )
+        .id();
+    let bolt = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Lightning Bolt",
+            true,
+            "Lightning Bolt deals 3 damage to any target.",
+        )
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: caster,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("activates the caster");
+    let mut targeted = false;
+    for _ in 0..20 {
+        assert_eq!(
+            restores(&runner),
+            Ok(()),
+            "waiting for {:?}",
+            runner.state().waiting_for
+        );
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::EffectZoneChoice { .. } => GameAction::SelectCards { cards: vec![bolt] },
+            WaitingFor::TargetSelection { .. } => {
+                targeted = true;
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(P1)),
+                }
+            }
+            _ => GameAction::PassPriority,
+        };
+        runner.act(action).expect("the answer is accepted");
+    }
+    assert!(targeted, "the free spell asked for its target");
+    assert_eq!(runner.life(P1), 17);
 }
