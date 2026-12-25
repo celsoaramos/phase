@@ -1416,3 +1416,123 @@ fn case_file_auditor_does_not_dig_when_no_case_is_solved() {
     // Control: the Case's condition fails, it stays unsolved, nothing triggers.
     assert_eq!(case_file_auditor_dig(false), None);
 }
+
+// ---------------------------------------------------------------------------
+// Will of the council votes with per-opponent branches: Bite of the Black Rose
+// and Tyrant's Choice, Sorceries, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const BITE_OF_THE_BLACK_ROSE: &str = "Will of the council \u{2014} Starting with you, each \
+player votes for sickness or psychosis. If sickness gets more votes, creatures your opponents \
+control get -2/-2 until end of turn. If psychosis gets more votes or the vote is tied, each \
+opponent discards two cards.";
+
+const TYRANTS_CHOICE: &str = "Will of the council \u{2014} Starting with you, each player votes \
+for death or torture. If death gets more votes, each opponent sacrifices a creature of their \
+choice. If torture gets more votes or the vote is tied, each opponent loses 4 life.";
+
+/// Cast `spell`, answer every vote in turn order with `ballots`, then settle
+/// any remaining prompt with the first legal action until the stack is empty.
+fn cast_and_settle_vote(
+    runner: &mut GameRunner,
+    spell: engine::types::identifiers::ObjectId,
+    ballots: &[&str],
+) {
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let mut ballots = ballots.iter();
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::VoteChoice { .. } => {
+                let choice = ballots.next().expect("a ballot for every voter");
+                act(
+                    runner,
+                    GameAction::ChooseOption {
+                        choice: choice.to_string(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(runner, GameAction::PassPriority);
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("a legal answer");
+                act(runner, action);
+            }
+        }
+    }
+    assert!(ballots.next().is_none(), "every ballot was cast");
+}
+
+#[test]
+fn bite_of_the_black_rose_sickness_shrinks_only_opponents_creatures() {
+    // CR 701.38a: sickness wins 2-1; creatures the opponents control get -2/-2.
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Bite of the Black Rose", false, BITE_OF_THE_BLACK_ROSE)
+        .id();
+    let mine = sc.add_creature(P0, "My Ox", 3, 3).id();
+    let p1_bear = sc.add_creature(PlayerId(1), "Bear One", 2, 2).id();
+    let p2_ox = sc.add_creature(PlayerId(2), "Ox Two", 3, 3).id();
+    let mut runner = sc.build();
+    cast_and_settle_vote(&mut runner, spell, &["sickness", "sickness", "psychosis"]);
+    let state = runner.state();
+    assert_eq!(state.objects[&p1_bear].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&p2_ox].power, Some(1));
+    assert_eq!(state.objects[&mine].power, Some(3));
+}
+
+#[test]
+fn bite_of_the_black_rose_tied_vote_makes_each_opponent_discard_two() {
+    // CR 701.38a: a tie resolves psychosis; only the opponent discards.
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Bite of the Black Rose", false, BITE_OF_THE_BLACK_ROSE)
+        .id();
+    let mine = sc.add_creature(P0, "My Ox", 3, 3).id();
+    for name in ["Card A", "Card B", "Card C"] {
+        sc.add_card_to_hand(PlayerId(1), name);
+    }
+    sc.add_card_to_hand(P0, "My Card");
+    let mut runner = sc.build();
+    cast_and_settle_vote(&mut runner, spell, &["sickness", "psychosis"]);
+    let state = runner.state();
+    assert_eq!(state.players[1].hand.len(), 1);
+    assert_eq!(state.players[0].hand.len(), 1);
+    assert_eq!(state.objects[&mine].power, Some(3));
+}
+
+#[test]
+fn tyrants_choice_tied_vote_makes_each_opponent_lose_four() {
+    // CR 701.38a: a tie resolves torture; the opponent loses 4, nobody
+    // sacrifices.
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Tyrant's Choice", false, TYRANTS_CHOICE)
+        .id();
+    let bear = sc.add_creature(PlayerId(1), "Bear One", 2, 2).id();
+    let mut runner = sc.build();
+    cast_and_settle_vote(&mut runner, spell, &["torture", "death"]);
+    let state = runner.state();
+    assert_eq!(state.players[1].life, 16);
+    assert_eq!(state.players[0].life, 20);
+    assert_eq!(state.objects[&bear].zone, Zone::Battlefield);
+}

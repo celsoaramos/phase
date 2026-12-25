@@ -6961,11 +6961,40 @@ fn target_filter_has_cmc(filter: &TargetFilter, comparator: Comparator, threshol
 /// (`player_scope`) — the root, its `sub_ability` chain, `else_ability` and
 /// `mode_abilities` alike. Uses the node walk, which surfaces every
 /// definition the effect walk descends.
+#[cfg(test)]
 fn def_tree_has_player_scope(def: &AbilityDefinition) -> bool {
     let mut found = false;
     let _ = visit_ability_def_nodes(def, &mut |node| {
         if let DefinitionNode::Ability(node_def) = node {
             found |= node_def.player_scope.is_some();
+        }
+        ControlFlow::Continue(())
+    });
+    found
+}
+
+/// CR 701.38a + CR 608.2c: like [`def_tree_has_player_scope`], but a scope that
+/// heads one of a vote's own per-choice branches ("each opponent discards two
+/// cards", Bite of the Black Rose) is that branch's subject, carried with the
+/// branch, so it does not count; a scope anywhere else in the tree still does.
+fn def_tree_has_player_scope_outside_vote_branches(def: &AbilityDefinition) -> bool {
+    let mut branch_heads: Vec<*const AbilityDefinition> = Vec::new();
+    let _ = visit_ability_def(def, &mut |effect| {
+        if let Effect::Vote {
+            per_choice_effect, ..
+        } = effect
+        {
+            branch_heads.extend(per_choice_effect.iter().map(|branch| &**branch as *const _));
+        }
+        ControlFlow::Continue(())
+    });
+    let mut found = false;
+    let _ = visit_ability_def_nodes(def, &mut |node| {
+        if let DefinitionNode::Ability(node_def) = node {
+            found |= node_def.player_scope.is_some()
+                && !branch_heads
+                    .iter()
+                    .any(|head| std::ptr::eq(*head, node_def));
         }
         ControlFlow::Continue(())
     });
@@ -7001,7 +7030,7 @@ fn lone_scope_free_top_votes(parsed: &ParsedAbilities) -> Option<(Vec<String>, u
     let mut votes = 0usize;
     let mut carrier = None;
     for root in unit_roots(parsed) {
-        let scoped_root = def_tree_has_player_scope(root);
+        let scoped_root = def_tree_has_player_scope_outside_vote_branches(root);
         let _ = visit_ability_def(root, &mut |effect| {
             if let Effect::Vote {
                 choices,
@@ -22453,37 +22482,48 @@ mod name_flip_vote_exemption_tests {
         }
     }
 
+    /// CR 701.38a + CR 608.2c: a player scope heading a vote's own per-choice
+    /// branch ("each opponent discards two cards") is that branch's subject, so
+    /// the threshold sentences are represented. Bite of the Black Rose and
+    /// Tyrant's Choice (mf_cobertura_20261225_jog21) and Sail into the West
+    /// (vote_outcome_prompt_suspension) resolve as printed in the engine tests;
+    /// Magister of Worth's other gaps keep it reported on their own.
     #[test]
-    fn votes_with_player_scoped_branches_keep_warning() {
-        let cards = [
+    fn votes_whose_scopes_head_their_branches_are_represented() {
+        for card in [
             BITE_OF_THE_BLACK_ROSE,
             SAIL_INTO_THE_WEST,
             TYRANTS_CHOICE,
             MAGISTER_OF_WORTH,
-            TRIAL_OF_A_TIME_LORD,
-        ];
-        for card in cards {
+        ] {
             let parsed = parse(&card);
             assert!(audit_ran(&parsed), "{}", card.name);
-            // Reach guard: a named TopVotes vote parsed and a definition in the
-            // unit iterates over players, so the gate declined on the scope.
-            assert!(
-                has_top_votes_vote(&parsed),
-                "{}: no TopVotes vote",
-                card.name
-            );
             assert!(
                 unit_roots(&parsed).any(def_tree_has_player_scope),
                 "{}: fixture lost its scoped branch",
                 card.name
             );
             assert!(
-                lone_scope_free_top_votes(&parsed).is_none(),
+                lone_scope_free_top_votes(&parsed).is_some(),
                 "{}",
                 card.name
             );
-            assert!(warns(&parsed, "Condition_If"), "{}", card.name);
+            assert!(!warns(&parsed, "Condition_If"), "{}", card.name);
         }
+    }
+
+    /// Trial of a Time Lord's only threshold sentence names no tie outcome, so
+    /// the strip finds no breaker clause and the sentence keeps reporting even
+    /// though its branch-headed scope passes the carrier gate.
+    #[test]
+    fn vote_with_only_an_unqualified_threshold_keeps_warning() {
+        let parsed = parse(&TRIAL_OF_A_TIME_LORD);
+        assert!(audit_ran(&parsed));
+        assert!(
+            has_top_votes_vote(&parsed),
+            "Trial of a Time Lord: no TopVotes vote"
+        );
+        assert!(warns(&parsed, "Condition_If"));
     }
 
     /// Plea's vote line as the unit text the audit would hand the strip (lower
