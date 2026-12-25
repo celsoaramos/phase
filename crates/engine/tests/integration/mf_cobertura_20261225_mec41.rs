@@ -951,6 +951,61 @@ fn nissas_judgment_lets_the_shield_be_split() {
     );
 }
 
+const RAKDOS_CHARM: &str = "Choose one —\n• Exile target player's graveyard.\n• Destroy target artifact.\n• Each creature deals 1 damage to its controller.";
+
+/// Rakdos Charm's third mode, with P1's two creatures (one with lifelink) dealing 1 damage each
+/// to P1 and P1 shielded for 1. (P1's life after the charm, prompts.)
+fn rakdos_charm_on_shielded_player(
+    shield: Option<u32>,
+    shares: Vec<u32>,
+) -> (i32, Vec<SplitPrompt>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let lifelinker = {
+        let mut b = sc.add_creature(P1, "Lifelink Bat", 1, 1);
+        b.lifelink();
+        b.id()
+    };
+    sc.add_creature(P1, "Plain Bat", 1, 1);
+    let charm = spell_card(&mut sc, "Rakdos Charm", true, RAKDOS_CHARM);
+    let shield_spell = shield.map(|n| shield_spell(&mut sc, n));
+    let mut runner = sc.build();
+    let mut prompts = Vec::new();
+    if let Some(spell) = shield_spell {
+        cast_and_drive(
+            &mut runner,
+            spell,
+            vec![TargetRef::Player(P1)],
+            &[],
+            Vec::new(),
+            &mut prompts,
+        );
+    }
+    cast_and_drive(&mut runner, charm, Vec::new(), &[2], shares, &mut prompts);
+    assert!(runner.state().stack.is_empty());
+    for (_, source, ..) in &prompts {
+        assert_eq!(*source, lifelinker, "the first creature's share is asked");
+    }
+    (runner.state().players[1].life, prompts)
+}
+
+/// CR 615.7: P1 chooses which creature's 1 damage the shield of 1 prevents. Given to the
+/// lifelink Bat, the plain Bat's 1 goes through (19). Given to the plain Bat, the lifelink Bat
+/// deals 1 and P1 gains 1 (20).
+#[test]
+fn rakdos_charm_lets_the_damaged_player_split_the_shield() {
+    let (life, prompts) = rakdos_charm_on_shielded_player(Some(1), vec![1]);
+    assert_eq!(prompts, vec![(P1, prompts[0].1, 1, 0, 1)]);
+    assert_eq!(life, 19);
+    let (life, prompts) = rakdos_charm_on_shielded_player(Some(1), vec![0]);
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(life, 20);
+    // Control: unshielded, both Bats deal 1 and the lifelink Bat gains 1.
+    let (life, prompts) = rakdos_charm_on_shielded_player(None, Vec::new());
+    assert!(prompts.is_empty());
+    assert_eq!(life, 19);
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -973,6 +1028,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Kamahl's Will", &[], &["Instant"], &[], "Choose one. If you control a commander as you cast this spell, you may choose both instead.\n• Until end of turn, any number of target lands you control become 1/1 Elemental creatures with vigilance, indestructible, and haste. They're still lands.\n• Choose target creature you don't control. Each creature you control deals damage equal to its power to that creature."),
         ("Signature Slam", &[], &["Instant"], &[], "Put a +1/+1 counter on target creature you control, then each modified creature you control deals damage equal to its power to target creature you don't control. (Equipment, Auras you control, and counters are modifications.)"),
         ("Nissa's Judgment", &["Support"], &["Sorcery"], &[], "Support 2. (Put a +1/+1 counter on each of up to two target creatures.)\nChoose up to one target creature an opponent controls. Each creature you control with a +1/+1 counter on it deals damage equal to its power to that creature."),
+        ("Rakdos Charm", &[], &["Instant"], &[], "Choose one —\n• Exile target player's graveyard.\n• Destroy target artifact.\n• Each creature deals 1 damage to its controller."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
