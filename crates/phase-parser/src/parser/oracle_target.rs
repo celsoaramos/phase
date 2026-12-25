@@ -10300,6 +10300,16 @@ fn parse_mana_value_suffix_with_referent(
                     parse_mana_value_reference_expr(phrase)
                         .and_then(|(value, after)| after.trim().is_empty().then_some(value))
                 })
+                .or_else(|| {
+                    // CR 706.2 + CR 202.3: "equal to the result" of the die
+                    // rolled earlier in this resolution (Bag of Tricks: "Roll
+                    // a d8. Reveal cards … until you reveal a creature card with
+                    // mana value equal to the result").
+                    all_consuming(nom_quantity::parse_die_result_ref)
+                        .parse(phrase)
+                        .ok()
+                        .map(|(_, qty)| QuantityExpr::Ref { qty })
+                })
         };
         // CR 119.3 + CR 400.1 + CR 108.3: Resolve the dynamic quantity, preferring
         // the FULL phrase first. A quantity whose own grammar already includes a
@@ -20383,6 +20393,24 @@ mod tests {
                     },
                 }
             ]))
+        );
+    }
+
+    /// CR 706.2 + CR 202.3: "equal to the result" reads the die rolled earlier
+    /// in the resolution (Bag of Tricks).
+    #[test]
+    fn card_with_mana_value_equal_to_the_result() {
+        let (f, rest) =
+            parse_type_phrase_folding("creature card with mana value equal to the result");
+        assert!(rest.trim().is_empty(), "remainder: '{rest}'");
+        assert_eq!(
+            f,
+            TargetFilter::Typed(TypedFilter::creature().properties(vec![FilterProp::Cmc {
+                comparator: Comparator::EQ,
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount,
+                },
+            }]))
         );
     }
 

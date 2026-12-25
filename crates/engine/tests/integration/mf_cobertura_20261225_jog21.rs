@@ -390,3 +390,88 @@ fn thrull_surgeon_discards_the_card_its_controller_chose() {
     assert_eq!(graveyard, vec!["Gamma".to_string()]);
     assert_eq!(runner.state().players[1].hand.len(), 2);
 }
+
+// ---------------------------------------------------------------------------
+// Bag of Tricks {1}{G} Artifact, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const BAG_OF_TRICKS: &str = "{4}{G}, {T}: Roll a d8. Reveal cards from the top of your library \
+until you reveal a creature card with mana value equal to the result. Put that card onto the \
+battlefield and the rest on the bottom of your library in a random order.";
+
+/// P0 activates Bag of Tricks over a library holding one creature of each mana
+/// value 1..=8 (the higher ones nearer the top). Returns the die result and
+/// the mana values of the creatures P0 controls afterwards.
+fn bag_of_tricks(seed: u64) -> (u32, Vec<u32>) {
+    let mut sc = GameScenario::new_n_player(2, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..5 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    let bag = sc
+        .add_artifact_from_oracle(P0, "Bag of Tricks", BAG_OF_TRICKS)
+        .id();
+    for mv in 1..=8u32 {
+        sc.add_creature_to_library_top(P0, &format!("Creature MV {mv}"), 1, 1)
+            .with_mana_cost(engine::types::mana::ManaCost::Cost {
+                generic: mv,
+                shards: vec![],
+            });
+    }
+    let mut runner = sc.build();
+    let mut events = act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: bag,
+            ability_index: 0,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                events.extend(act(&mut runner, GameAction::PassPriority));
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let rolled: Vec<u32> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::DieRolled { result, .. } => result.map(u32::from),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rolled.len(), 1, "{events:?}");
+    let state = runner.state();
+    let mut creatures: Vec<u32> = state
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name.starts_with("Creature MV "))
+        .map(|o| o.mana_cost.mana_value())
+        .collect();
+    creatures.sort();
+    assert_eq!(
+        state.players[0].library.len(),
+        7,
+        "the rest stay in the library"
+    );
+    (rolled[0], creatures)
+}
+
+#[test]
+fn bag_of_tricks_puts_the_creature_with_the_rolled_mana_value_onto_the_battlefield() {
+    // CR 706.2 + CR 701.20a: the reveal stops at the creature whose mana value
+    // equals the result; try several seeds so more than one result is played.
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..12 {
+        let (result, creatures) = bag_of_tricks(seed);
+        assert_eq!(creatures, vec![result], "seed {seed}");
+        seen.insert(result);
+    }
+    assert!(
+        seen.len() > 1,
+        "the seeds produced one result only: {seen:?}"
+    );
+}
