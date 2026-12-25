@@ -1969,6 +1969,13 @@
       "title": "Source de blessures",
       "subtitle": "Choisissez une source"
     },
+    "shieldSplit": {
+      "title": "Répartir le bouclier",
+      "subtitle": "Quelle part de {{shield}} ({{remaining}} restants) prévient les blessures de {{source}} ? Le reste va aux autres sources.",
+      "inputAria": "Blessures à prévenir",
+      "confirm": "Confirmer",
+      "prevent": "Prévenir {{value}} de {{source}}"
+    },
     "manifestDread": {
       "title": "Manifester l'effroi",
       "subtitle": "Choisissez une carte à manifester face cachée. L'autre va dans votre cimetière.",

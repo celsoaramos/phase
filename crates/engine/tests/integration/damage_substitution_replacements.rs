@@ -5504,16 +5504,26 @@ const AWE_STRIKE: &str = "The next time target creature would deal damage this t
 /// CR 615.7 + CR 616.1: the player chooses which damage a shield prevents. Mending Hands ("Prevent
 /// the next 4 damage that would be dealt to any target this turn.") is on P1's Wall of Stone and
 /// Awe Strike on P0's Hill Giant; Allies at Last has the Giant and Rumbling Baloth deal damage
-/// to the Wall, with either selected first. The Giant's 3 meets both shields, P1's choice; the Baloth's 4 meets only
-/// Mending Hands, and waits for that choice instead of spending the shield first. Mending Hands
-/// for the Giant leaves 1 of it for the Baloth: the Wall takes 3 and P0 gains nothing. Awe Strike
-/// for the Giant leaves all 4 for the Baloth: the Wall takes none and P0 gains 3.
-/// STRICT FAILURE (CR 615.7, fenced by the `shared_shield_split_unoffered` coverage gap): P1 may
-/// also split Mending Hands, 2 on each source (the Wall takes 2 and P0 gains 1). That split is not
-/// offered; the shield meets one source's damage in full.
+/// to the Wall, with either selected first. The Giant's 3 and the Baloth's 4 both meet Mending
+/// Hands, which can't take all 7, so P1 first chooses how much of it goes to the Giant's damage
+/// (`WaitingFor::ShieldPreventionSplit`, 0 to 3); the Giant's 3 also meets Awe Strike, so P1 then
+/// chooses which shield applies to it first. Mending Hands taking all 3 of the Giant's leaves 1
+/// for the Baloth: the Wall takes 3 and P0 gains nothing. Awe Strike for the Giant leaves all 4
+/// for the Baloth: the Wall takes none and P0 gains 3. Two of Mending Hands for each source: the
+/// Giant's last 1 meets Awe Strike, so the Wall takes 2 and P0 gains 1.
 #[test]
 fn a_batch_keeps_a_shared_shield_for_the_players_choice() {
-    for (baloth_first, pick_hands) in [(false, true), (false, false), (true, true), (true, false)] {
+    // (Baloth selected first, Giant's share of Mending Hands, Mending Hands applied first to the
+    // Giant's damage, the Wall's damage, P0's life).
+    let cases = [
+        (false, 3, true, 3, 20),
+        (true, 3, true, 3, 20),
+        (false, 0, false, 0, 23),
+        (true, 0, false, 0, 23),
+        (false, 2, true, 2, 21),
+        (true, 2, true, 2, 21),
+    ];
+    for (baloth_first, share, pick_hands, wall_damage, p0_life) in cases {
         let mut scenario = scenario();
         let giant = scenario.add_creature(P0, "Hill Giant", 3, 3).id();
         let baloth = scenario.add_creature(P0, "Rumbling Baloth", 4, 4).id();
@@ -5543,39 +5553,55 @@ fn a_batch_keeps_a_shared_shield_for_the_players_choice() {
             },
         );
 
-        let mut prompts = 0;
-        while let WaitingFor::ReplacementChoice {
-            player, candidates, ..
-        } = runner.state().waiting_for.clone()
-        {
-            assert_eq!(player, P1, "the Wall's controller chooses");
-            assert_eq!(
-                candidates.len(),
-                2,
-                "both shields are still offered: {candidates:?}"
-            );
-            prompts += 1;
-            // Mending Hands was cast first, so it is the first candidate.
-            let index = if pick_hands { 0 } else { 1 };
-            answer(
-                &mut runner,
-                GameAction::ChooseReplacement { index },
-                &mut events,
-            );
+        let label = format!("baloth_first {baloth_first}, share {share}, pick_hands {pick_hands}");
+        let mut splits = 0;
+        loop {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::ShieldPreventionSplit {
+                    player,
+                    damage_source,
+                    recipient,
+                    remaining,
+                    min,
+                    max,
+                    ..
+                } => {
+                    assert_eq!(player, P1, "the Wall's controller chooses: {label}");
+                    assert_eq!(damage_source, giant, "{label}");
+                    assert_eq!(recipient, object_target(wall), "{label}");
+                    assert_eq!((remaining, min, max), (4, 0, 3), "{label}");
+                    splits += 1;
+                    answer(
+                        &mut runner,
+                        GameAction::SubmitPayAmount { amount: share },
+                        &mut events,
+                    );
+                }
+                WaitingFor::ReplacementChoice {
+                    player, candidates, ..
+                } => {
+                    assert_eq!(player, P1, "the Wall's controller chooses: {label}");
+                    assert_eq!(
+                        candidates.len(),
+                        2,
+                        "both shields are offered: {candidates:?}"
+                    );
+                    // Mending Hands was cast first, so it is the first candidate.
+                    let index = if pick_hands { 0 } else { 1 };
+                    answer(
+                        &mut runner,
+                        GameAction::ChooseReplacement { index },
+                        &mut events,
+                    );
+                }
+                _ => break,
+            }
         }
 
-        assert_eq!(
-            prompts, 1,
-            "baloth_first {baloth_first}, pick_hands {pick_hands}"
-        );
+        assert_eq!(splits, 1, "{label}");
         assert_at_rest(&runner);
-        if pick_hands {
-            assert_eq!(damage(&runner, wall), 3);
-            assert_eq!(life(&runner, P0), 20);
-        } else {
-            assert_eq!(damage(&runner, wall), 0);
-            assert_eq!(life(&runner, P0), 23);
-        }
+        assert_eq!(damage(&runner, wall), wall_damage, "{label}");
+        assert_eq!(life(&runner, P0), p0_life, "{label}");
         assert_completes_once_after_its_damage(
             &events,
             EffectKind::EachDealsDamageEqualToPower,

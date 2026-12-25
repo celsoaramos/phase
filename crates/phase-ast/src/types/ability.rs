@@ -32245,7 +32245,7 @@ fn effect_primary_target_supplies_player_target(effect: &Effect) -> bool {
 /// Down asking for an extra target while Rabid Bite (plain creature recipient)
 /// was already correct — so it can only drop a redundant slot, never a real one.
 pub fn one_sided_fight_source_supplies_quantity_creature(effect: &Effect) -> bool {
-    let amount = match effect {
+    let (amount, each_target) = match effect {
         Effect::DealDamage {
             damage_source: Some(DamageSource::Target),
             amount,
@@ -32260,9 +32260,33 @@ pub fn one_sided_fight_source_supplies_quantity_creature(effect: &Effect) -> boo
             damage_source: Some(DamageSource::Target),
             amount,
             ..
-        } => amount,
+        } => (amount, false),
+        // CR 120.1 + CR 601.2c: with `EachTarget`, each leading declared object
+        // target is a source and "their power" reads each one in turn (Tandem
+        // Takedown: "They each deal damage equal to their power to another
+        // target creature, planeswalker, or battle"). The sources are already
+        // declared, so the magnitude is no new instance of "target" — unless
+        // the quantity prints its own target, which keeps its slot.
+        Effect::DealDamage {
+            damage_source: Some(DamageSource::EachTarget),
+            amount,
+            ..
+        } => (amount, true),
         _ => return false,
     };
+    if each_target
+        && matches!(
+            amount,
+            QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    target_slot: PowerTargetSlot::Announces(_),
+                    ..
+                }
+            }
+        )
+    {
+        return false;
+    }
     // CR 208.1: the magnitude reads the Target-scoped source object's P/T — the
     // same object `damage_source: Target` reads. Recipient-scoped or fixed
     // magnitudes keep their own slots.

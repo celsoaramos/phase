@@ -202,6 +202,7 @@ fn resolve_sigil(runner: &mut GameRunner, sigil: ObjectId, expected: [i32; 3]) {
             | WaitingFor::OpponentGuess { .. }
             | WaitingFor::SpellbookDraft { .. }
             | WaitingFor::DamageSourceChoice { .. }
+            | WaitingFor::ShieldPreventionSplit { .. }
             | WaitingFor::ModeChoice { .. }
             | WaitingFor::DiscardToHandSize { .. }
             | WaitingFor::OptionalCostChoice { .. }

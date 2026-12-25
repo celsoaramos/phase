@@ -834,9 +834,11 @@ fn cheap_reject_candidate(state: &GameState, action: &GameAction) -> bool {
             false
         }
         // CR 107.1c + CR 107.14: Submitted amount must fall within [min, max].
-        (WaitingFor::PayAmountChoice { min, max, .. }, GameAction::SubmitPayAmount { amount }) => {
-            *amount < *min || *amount > *max
-        }
+        (
+            WaitingFor::PayAmountChoice { min, max, .. }
+            | WaitingFor::ShieldPreventionSplit { min, max, .. },
+            GameAction::SubmitPayAmount { amount },
+        ) => *amount < *min || *amount > *max,
         // CR 103.5: SelectCards is invalid if (a) no pending entry exists for
         // any player whose hand contains all the selected cards, or (b) the
         // count doesn't match the pending entry's owed bottom count. Because

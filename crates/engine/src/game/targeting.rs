@@ -5252,6 +5252,7 @@ pub(crate) fn targeting_restriction_matches(
         TargetingSourceQuality::CanTargetOnlySubtype { subtype } => {
             target_filter.is_some_and(|filter| filter_targets_only_subtype(filter, subtype))
         }
+        TargetingSourceQuality::Any => true,
     }
 }
 

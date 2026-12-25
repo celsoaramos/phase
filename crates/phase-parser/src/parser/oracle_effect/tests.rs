@@ -33537,6 +33537,42 @@ fn cant_be_regenerated_damage_rider_flamebreak_plural() {
     ));
 }
 
+/// CR 608.2c + CR 615.1a: Ballista Wielder — "This creature deals 1 damage to
+/// any target. A creature dealt damage this way can't block this turn." The
+/// participle subject binds the same published set as the regen rider, so a
+/// player recipient or a prevented hit restricts nothing.
+#[test]
+fn dealt_damage_this_way_subject_restriction_binds_the_published_set() {
+    use crate::types::statics::StaticMode;
+    let def = parse_effect_chain(
+        "~ deals 1 damage to any target. A creature dealt damage this way can't block this turn.",
+        AbilityKind::Activated,
+    );
+    assert!(matches!(&*def.effect, Effect::DealDamage { .. }));
+    let sub = def
+        .sub_ability
+        .as_ref()
+        .expect("the restriction attaches to the damage clause");
+    let Effect::GenericEffect {
+        static_abilities,
+        target,
+        ..
+    } = &*sub.effect
+    else {
+        panic!("expected GenericEffect, got {:?}", sub.effect);
+    };
+    assert_eq!(
+        *target,
+        Some(TargetFilter::TrackedSet {
+            id: TrackedSetId(0)
+        })
+    );
+    let sd = static_abilities.first().expect("a CantBlock static");
+    assert_eq!(sd.mode, StaticMode::CantBlock);
+    assert_eq!(sd.affected, Some(TargetFilter::ParentTarget));
+    assert_eq!(sub.duration, Some(Duration::UntilEndOfTurn));
+}
+
 /// CR 608.2c + CR 701.19c: Jaya Ballard, Task Mage mode 2 — "{1}{R}, {T},
 /// Discard a card: Jaya Ballard deals 3 damage to any target. A creature
 /// dealt damage this way can't be regenerated this turn." The activated
@@ -79485,6 +79521,51 @@ fn instead_override_owned_by_a_later_handler_keeps_its_branch() {
     );
 }
 
+/// CR 608.2c + CR 701.23a: a search whose own sentence states the delivery ("…,
+/// reveal it, and put it into your hand.") delivers there; a later "put that card
+/// onto the battlefield instead" overrides that DELIVERY of the found card — it
+/// never becomes the default destination and never replaces the search itself.
+#[test]
+fn search_delivery_override_replaces_the_delivery_not_the_search() {
+    let def = parse_effect_chain(
+        "Search your library for a Vehicle card, reveal it, and put it into your hand. If this spell was cast from a graveyard, put that card onto the battlefield instead. Then shuffle.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(&*def.effect, Effect::SearchLibrary { .. }));
+    let delivery = def.sub_ability.as_ref().expect("the search delivers");
+    assert!(
+        matches!(
+            &*delivery.effect,
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                ..
+            }
+        ),
+        "the search sentence's own delivery is the hand, got {:?}",
+        delivery.effect
+    );
+    let instead = delivery
+        .sub_ability
+        .as_ref()
+        .expect("the override hangs off the delivery");
+    assert!(matches!(
+        instead.condition,
+        Some(AbilityCondition::ConditionInstead { .. })
+    ));
+    assert!(
+        matches!(
+            &*instead.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "the override moves the delivery's own found card, got {:?}",
+        instead.effect
+    );
+}
+
 /// CR 309.7 + CR 614.1a: "If you've completed a dungeon, copy that spell twice
 /// instead" (Tomb of Horrors Adventurer) must lower to a real conditional BRANCH
 /// carrying the TYPED dungeon predicate — never to an honest-but-inert
@@ -117096,15 +117177,14 @@ fn from_among_them_reads_a_parent_target_players_revealed_hand() {
     assert_eq!(*target, TargetFilter::ExiledBySource);
 }
 
-/// CR 115.1 + CR 611.2c: a duration-scoped targeting prohibition naming a source
-/// kind or quality (Display of Dominance: "blue or black spells your opponents
-/// control") cannot be expressed by `CantBeTargeted { who }`, so the effect pipeline
-/// fails closed with an honest `Unimplemented` rather than a blanket restriction.
+/// CR 115.1 + CR 611.2c: a duration-scoped targeting prohibition whose source
+/// legs no `TargetingRestriction` expresses (every spell, but only abilities from
+/// nongreen sources) fails closed with an honest `Unimplemented` rather than a
+/// blanket restriction.
 #[test]
 fn source_qualified_cant_be_targeted_effect_fails_closed() {
     for text in [
-        "Permanents you control can't be the targets of blue or black spells your opponents control this turn.",
-        "Target creature can't be the target of spells this turn.",
+        "Target creature can't be the target of spells or abilities from nongreen sources this turn.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(
@@ -117117,6 +117197,32 @@ fn source_qualified_cant_be_targeted_effect_fails_closed() {
             "{text}: must not carry a blanket CantBeTargeted, got {rendered}"
         );
     }
+    // CR 601.2c + CR 105.2 + CR 611.2c: a plural subject's "can't be the targets
+    // of <color> spells your opponents control" (Display of Dominance) is the
+    // color-qualified, opponent-scoped restriction for the stated duration.
+    let def = parse_effect_chain(
+        "Permanents you control can't be the targets of blue or black spells your opponents control this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(!ability_chain_has_unimplemented(&def), "{def:?}");
+    let rendered = format!("{def:?}");
+    assert!(
+        rendered.contains(r#""spells":true,"abilities":false,"quality":{"type":"AnyOf","colors":["Blue","Black"]},"opponents_only":true"#),
+        "{rendered}"
+    );
+    // CR 601.2c + CR 611.2c: one source kind with no quality ("spells") is the
+    // spells-only `CantBeTargetedBy` restriction for the stated duration.
+    let def = parse_effect_chain(
+        "Target creature can't be the target of spells this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(!ability_chain_has_unimplemented(&def), "{def:?}");
+    let rendered = format!("{def:?}");
+    assert!(
+        rendered.contains("CantBeTargetedBy")
+            && rendered.contains(r#""spells":true,"abilities":false,"quality":{"type":"Any"}"#),
+        "{rendered}"
+    );
 }
 
 /// CR 601.2c: a printed target whose filter binds a prior target is enumerated

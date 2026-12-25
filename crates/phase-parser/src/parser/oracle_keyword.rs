@@ -1753,18 +1753,57 @@ fn parse_targeting_restriction(
     predicate_lower: &str,
 ) -> Option<crate::types::statics::TargetingRestriction> {
     scan_at_word_boundaries(predicate_lower, |i| {
+        // CR 601.2c: the restriction is this clause's predicate. A match past a
+        // clause boundary belongs to the next clause and its own subject
+        // (Autumn's Veil: "Spells you control can't be countered by blue or
+        // black spells this turn, and creatures you control can't be the
+        // targets of blue or black spells").
+        if predicate_lower[..predicate_lower.len() - i.len()].contains(',') {
+            return Err(crate::parser::oracle_nom::error::oracle_err(i));
+        }
         preceded(
-            alt((
-                tag::<_, _, OracleError<'_>>("can't be the target of "),
-                tag("cannot be the target of "),
-            )),
+            // "the target" / "the targets" (a plural subject: "Permanents you
+            // control can't be the targets of blue or black spells …").
+            (
+                alt((tag::<_, _, OracleError<'_>>("can't"), tag("cannot"))),
+                tag(" be the target"),
+                opt(tag("s")),
+                tag(" of "),
+            ),
             alt((
                 parse_targeting_restriction_body,
                 parse_target_only_restriction_body,
+                parse_kind_only_restriction_body,
             )),
         )
         .parse(i)
     })
+}
+
+/// CR 601.2c + CR 115.1a + CR 115.1c: the body after "can't be the target of "
+/// naming one kind of targeting source and no quality:
+///   `abilities [your opponents control]` / `spells [your opponents control]`
+/// (Shanna, Sisay's Legacy; Spectral Shield). "spells or abilities" names both
+/// kinds — the Shroud / Hexproof keyword — and is left to the shape analysis.
+#[inline(never)]
+fn parse_kind_only_restriction_body(
+    input: &str,
+) -> OracleResult<'_, crate::types::statics::TargetingRestriction> {
+    use crate::types::statics::{TargetingRestriction, TargetingSourceQuality};
+    let (rest, spells) =
+        alt((value(false, tag("abilities")), value(true, tag("spells")))).parse(input)?;
+    let (rest, opponents) = opt(parse_restriction_opponents).parse(rest)?;
+    let (rest, _) = opt(tag(".")).parse(rest)?;
+    let (rest, _) = eof.parse(rest)?;
+    Ok((
+        rest,
+        TargetingRestriction {
+            spells,
+            abilities: !spells,
+            quality: TargetingSourceQuality::Any,
+            opponents_only: opponents.is_some(),
+        },
+    ))
 }
 
 /// CR 115.1a + CR 115.1c: the body after "can't be the target of " for a
@@ -1934,7 +1973,7 @@ fn analyze_cant_be_targeted(predicate_lower: &str) -> Option<CantBeTargetedShape
 /// never collapses a qualified restriction into a blanket one; it consults
 /// [`is_source_qualified_cant_be_targeted`] to fail closed instead.
 pub(crate) fn classify_cant_be_targeted(predicate_lower: &str) -> Option<CantBeTargetedScope> {
-    // CR 115.4: a color qualifier on the spells ("black or red spells your
+    // CR 601.2c + CR 105.2: a color qualifier on the spells ("black or red spells your
     // opponents control") is narrower than either keyword, and the engine models
     // it with its own mode (`StaticMode::CantBeTargetedBy`) — read it before the
     // shape analysis below, which would decline it as source-qualified.

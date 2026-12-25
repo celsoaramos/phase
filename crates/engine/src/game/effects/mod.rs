@@ -7561,6 +7561,21 @@ pub(crate) fn can_inherit_parent_targets(sub: &ResolvedAbility) -> bool {
             .target_filter()
             .is_some_and(TargetFilter::references_exiled_by_source)
             && !effect_refs_parent_target(&sub.effect))
+        && !grant_reads_published_set_only(&sub.effect)
+}
+
+/// CR 608.2c + CR 615.1a: a continuous grant bound to the producer's published
+/// set ("A creature dealt damage this way can't block this turn"; "can't be
+/// regenerated") names only that set. An empty set (the damage was prevented,
+/// or it struck a player) is no license to fall back on the producer's targets.
+fn grant_reads_published_set_only(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::GenericEffect {
+            target: Some(TargetFilter::TrackedSet { .. }),
+            ..
+        }
+    )
 }
 
 /// Whether a resolved sub-ability owns a resolution-time zone choice; see
@@ -7744,6 +7759,7 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             // `NamedChoice` / Scry "If you do, Y").
             | WaitingFor::OpponentGuess { .. }
             | WaitingFor::DamageSourceChoice { .. }
+            | WaitingFor::ShieldPreventionSplit { .. }
             | WaitingFor::MultiTargetSelection { .. }
             | WaitingFor::ReplacementChoice { .. }
             | WaitingFor::OptionalEffectChoice { .. }
@@ -20040,19 +20056,20 @@ fn bind_parent_player_targets_for_tracked_set_grantee(
 }
 
 fn effect_uses_implicit_tracked_set_targets(effect: &Effect) -> bool {
-    matches!(
-        effect,
-        Effect::GrantCastingPermission {
-            target: TargetFilter::TrackedSet { .. },
-            ..
-        } | Effect::CastCopyOfCard {
-            target: TargetFilter::TrackedSet { .. },
-            ..
-        } | Effect::PutAtLibraryPosition {
-            target: TargetFilter::ExiledBySource,
-            ..
-        }
-    )
+    grant_reads_published_set_only(effect)
+        || matches!(
+            effect,
+            Effect::GrantCastingPermission {
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            } | Effect::CastCopyOfCard {
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            } | Effect::PutAtLibraryPosition {
+                target: TargetFilter::ExiledBySource,
+                ..
+            }
+        )
 }
 
 /// CR 608.2c + CR 614.6: Pair each object affected by `effect` with the producer

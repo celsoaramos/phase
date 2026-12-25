@@ -397,10 +397,25 @@ fn answer(
     events: &mut Vec<GameEvent>,
 ) -> Vec<Prompt> {
     let mut prompts = Vec::new();
-    while matches!(
-        runner.state().waiting_for,
-        WaitingFor::ReplacementChoice { .. }
-    ) {
+    loop {
+        // CR 615.7: a limited shield two sources' damage meets is split first; the largest
+        // share for the first source is the order the CR 616.1 picks below then decide.
+        if let WaitingFor::ShieldPreventionSplit { max, .. } = runner.state().waiting_for {
+            events.extend(
+                runner
+                    .act(GameAction::SubmitPayAmount { amount: max })
+                    .expect("answer the shield split")
+                    .events,
+            );
+            drive(runner, &mut Vec::new(), events);
+            continue;
+        }
+        if !matches!(
+            runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { .. }
+        ) {
+            break;
+        }
         assert!(prompts.len() < 8, "too many prompts");
         let pick = picks
             .get(prompts.len())

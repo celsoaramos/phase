@@ -2709,6 +2709,10 @@ pub fn fallback_action(
         WaitingFor::PayAmountChoice { min, .. } => {
             Some(GameAction::SubmitPayAmount { amount: *min })
         }
+        // CR 615.7: a shield split has no safe default; any share in the window is legal.
+        WaitingFor::ShieldPreventionSplit { max, .. } => {
+            Some(GameAction::SubmitPayAmount { amount: *max })
+        }
 
         // CR 115.7a: a retarget must change to ANOTHER legal target; keeping the
         // current targets is rejected by `apply_retarget` whenever the current

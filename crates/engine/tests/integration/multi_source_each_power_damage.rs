@@ -414,27 +414,30 @@ fn each_target_replacement_pause_preserves_other_sources_identity_on_resume() {
     deal_damage::resolve(runner.state_mut(), &ability, &mut events)
         .expect("EachTarget batch resolves into a replacement pause");
 
-    // The batch paused on the recipient's optional prevention shield.
+    // The batch paused on the recipient's optional prevention shield: first (CR 615.7) for
+    // its split between the two sources, whose 3 + 1 the shield of 1 can't all take.
     assert!(
         matches!(
             runner.state().waiting_for,
-            WaitingFor::ReplacementChoice { .. }
+            WaitingFor::ShieldPreventionSplit { .. } | WaitingFor::ReplacementChoice { .. }
         ),
-        "the optional prevention shield must pause the batch with a ReplacementChoice, got {:?}",
+        "the optional prevention shield must pause the batch, got {:?}",
         runner.state().waiting_for
     );
 
     // Decline every prompt (the deathtoucher's pass may re-prompt) so all damage
     // is dealt. Index 1 is the decline slot of an Optional with no decline branch.
-    for _ in 0..4 {
-        if !matches!(
-            runner.state().waiting_for,
-            WaitingFor::ReplacementChoice { .. }
-        ) {
-            break;
-        }
+    // A split prompt takes its largest share; declining makes the share moot.
+    for _ in 0..6 {
+        let action = match runner.state().waiting_for {
+            WaitingFor::ShieldPreventionSplit { max, .. } => {
+                GameAction::SubmitPayAmount { amount: max }
+            }
+            WaitingFor::ReplacementChoice { .. } => GameAction::ChooseReplacement { index: 1 },
+            _ => break,
+        };
         runner
-            .act(GameAction::ChooseReplacement { index: 1 })
+            .act(action)
             .expect("declining the prevention shield resolves the choice");
     }
     engine::game::sba::check_state_based_actions(runner.state_mut(), &mut events);

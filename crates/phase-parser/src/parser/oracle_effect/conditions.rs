@@ -2052,6 +2052,12 @@ fn try_nom_condition_as_unless(
         });
     }
 
+    if let Ok((_, held)) =
+        all_consuming(parse_source_came_under_your_control_this_turn).parse(condition_text.trim())
+    {
+        return Some(held);
+    }
+
     let (rest, inner) = parse_inner_condition(condition_text).ok()?;
     if !rest.trim().is_empty() {
         return None;
@@ -2060,6 +2066,30 @@ fn try_nom_condition_as_unless(
         condition: Box::new(inner),
     };
     static_condition_to_ability_condition(&negated, ctx)
+}
+
+/// CR 302.6: "unless it came under your control this turn" (Erg Raiders, whose
+/// end-step trigger reads it on its controller's own turn). On that turn a
+/// permanent that did not come under your control this turn is exactly one you
+/// have controlled continuously since the turn began, so the unless gate holds
+/// the effect to that source state.
+fn parse_source_came_under_your_control_this_turn(
+    input: &str,
+) -> OracleResult<'_, AbilityCondition> {
+    value(
+        AbilityCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default()
+                    .properties(vec![FilterProp::ControlledContinuouslySinceTurnBegan]),
+            ),
+        },
+        (
+            alt((tag("it "), tag("~ "), tag("this creature "))),
+            tag("came under your control this turn"),
+            opt(char('.')),
+        ),
+    )
+    .parse(input)
 }
 
 /// CR 601.2a: cast origin is latched for this resolving spell when it is cast.

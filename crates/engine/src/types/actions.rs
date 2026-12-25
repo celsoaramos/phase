@@ -883,7 +883,8 @@ pub enum GameAction {
     },
     /// CR 107.1c + CR 107.14: Submit the chosen amount for a
     /// `WaitingFor::PayAmountChoice` prompt ("pay any amount of {E}" and
-    /// similar resource-choice patterns).
+    /// similar resource-choice patterns), or (CR 615.7) the share of a limited
+    /// shield for a `WaitingFor::ShieldPreventionSplit` prompt.
     SubmitPayAmount {
         amount: u32,
     },

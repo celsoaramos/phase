@@ -583,6 +583,13 @@
       "subtitle": "选择来源",
       "title": "伤害来源"
     },
+    "shieldSplit": {
+      "title": "分配防护",
+      "subtitle": "{{shield}}（剩余{{remaining}}）中有多少用于防止{{source}}造成的伤害？其余分配给其他来源。",
+      "inputAria": "要防止的伤害",
+      "confirm": "确认",
+      "prevent": "防止{{source}}的{{value}}点伤害"
+    },
     "dig": {
       "badgeBottom": "牌库底",
       "badgeTop": "牌库顶{{order}}",

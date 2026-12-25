@@ -1969,6 +1969,13 @@
       "title": "Sorgente del danno",
       "subtitle": "Scegli una sorgente"
     },
+    "shieldSplit": {
+      "title": "Dividi lo scudo",
+      "subtitle": "Quanto di {{shield}} ({{remaining}} rimasti) previene il danno di {{source}}? Il resto va alle altre fonti.",
+      "inputAria": "Danno da prevenire",
+      "confirm": "Conferma",
+      "prevent": "Previeni {{value}} da {{source}}"
+    },
     "manifestDread": {
       "title": "Manifesta Terrore",
       "subtitle": "Scegli una carta da manifestare coperta. L'altra va nel tuo cimitero.",
