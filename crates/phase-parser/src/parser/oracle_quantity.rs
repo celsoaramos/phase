@@ -4012,6 +4012,10 @@ fn parse_spell_history_clause(
                     default_controller.clone(),
                     alt((tag("you've cast"), tag("you cast"))),
                 ),
+                // CR 601.2i: a subjectless "spells cast this turn" counts the
+                // spells every player cast ("one plus the number of spells
+                // cast this turn" — Magus of the Mind).
+                value(CountScope::All, tag("cast this turn")),
             ))
             .parse(input)?;
             let (input, _) = opt(tag(" this turn")).parse(input)?;
@@ -8877,6 +8881,18 @@ mod tests {
             ),
             expected(ControllerRef::You)
         );
+    }
+
+    /// CR 601.2i: "spells cast this turn" counts every player's spells.
+    #[test]
+    fn spells_cast_this_turn_counts_every_player() {
+        let Some(QuantityExpr::Ref {
+            qty: QuantityRef::SpellsCast { scope, .. },
+        }) = parse_cda_quantity("the number of spells cast this turn")
+        else {
+            panic!("spells cast this turn must parse");
+        };
+        assert_eq!(scope, CountScope::All);
     }
 
     #[test]

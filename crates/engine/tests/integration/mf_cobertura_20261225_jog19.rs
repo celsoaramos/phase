@@ -166,3 +166,105 @@ fn psychic_allergy_counts_that_players_nontoken_permanents_of_the_color() {
 fn psychic_allergy_reads_the_chosen_color() {
     assert_eq!(psychic_allergy(ManaColor::Red), (1, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Magus of the Mind {4}{U}{U} Creature — Human Wizard, verbatim Scryfall
+// Oracle text.
+// ---------------------------------------------------------------------------
+
+const MAGUS_OF_THE_MIND: &str = "{U}, {T}, Sacrifice this creature: Shuffle your library, then \
+exile the top X cards, where X is one plus the number of spells cast this turn. Until end of \
+turn, you may play lands and cast spells from among cards exiled this way without paying their \
+mana costs.";
+
+/// P0 casts `spells` free instants and, with `opponent_cast`, P1 is credited
+/// with one more cast; then P0 activates Magus of the Mind. Returns how many of P0's library
+/// cards were exiled.
+fn magus_of_the_mind(spells: usize, opponent_cast: bool) -> usize {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(
+        P0,
+        &[
+            "Card 1", "Card 2", "Card 3", "Card 4", "Card 5", "Card 6", "Card 7", "Card 8",
+        ],
+    );
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
+    sc.add_basic_land(P0, ManaColor::Blue);
+    let magus = sc
+        .add_creature_from_oracle(P0, "Magus of the Mind", 4, 3, MAGUS_OF_THE_MIND)
+        .id();
+    let sparks: Vec<_> = (0..spells)
+        .map(|i| {
+            sc.add_spell_to_hand_from_oracle(P0, &format!("Spark {i}"), true, "You gain 1 life.")
+                .with_mana_cost(ManaCost::Cost {
+                    generic: 0,
+                    shards: vec![],
+                })
+                .id()
+        })
+        .collect();
+    let mut runner = sc.build();
+    let resolve = |runner: &mut GameRunner| {
+        for _ in 0..12 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+                WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                    act(runner, GameAction::PassPriority)
+                }
+                other => panic!("unexpected prompt: {other:?}"),
+            }
+        }
+        panic!("the stack never emptied");
+    };
+    for spark in &sparks {
+        let card_id = runner.state().objects[spark].card_id;
+        act(
+            &mut runner,
+            GameAction::CastSpell {
+                object_id: *spark,
+                card_id,
+                targets: vec![],
+                payment_mode: CastPaymentMode::Auto,
+            },
+        );
+        resolve(&mut runner);
+    }
+    if opponent_cast {
+        // CR 601.2i: credit P1 with one cast this turn (a copy of the cast
+        // record of a spell actually cast in this game).
+        let state = runner.state_mut();
+        let record = state.spells_cast_this_turn_by_player[&P0][0].clone();
+        state
+            .spells_cast_this_turn_by_player
+            .entry(P1)
+            .or_default()
+            .push_back(record);
+    }
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: magus,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        },
+    );
+    resolve(&mut runner);
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.owner == P0 && o.zone == Zone::Exile)
+        .count()
+}
+
+#[test]
+fn magus_of_the_mind_exiles_one_plus_every_players_spells() {
+    // CR 601.2i: two spells P0 cast and one P1 cast: X = 1 + 3.
+    assert_eq!(magus_of_the_mind(2, true), 4);
+}
+
+#[test]
+fn magus_of_the_mind_with_no_spells_exiles_one() {
+    assert_eq!(magus_of_the_mind(0, false), 1);
+}
