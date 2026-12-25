@@ -2918,10 +2918,10 @@
   },
   {
    "carta": "Aradesh, the Founder",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 414,
-   "motivo": "Falta rastrear por criatura se ela alistou outra neste combate (CR 702.154); 'the creature that attacked' fica sem sujeito.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o combate registra quem alistou uma criatura (CR 702.154c); 'if it enlisted a creature this combat' vira o intervening-if do gatilho sobre o atacante e 'the creature that attacked' aponta para ele; teste com Linebreaker Baloth, a própria Aradesh e Grizzly Bears, e controle sem alistar",
+   "branch": "card/mf-cobertura-20261225-cel49"
   },
   {
    "carta": "Sudden Substitution",
@@ -5271,9 +5271,10 @@
   },
   {
    "carta": "Azra Oddsmaker",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 72,
-   "motivo": "\"choose a creature\" sem dono só vira escolha sem alvo (ChooseObjectsIntoTrackedSet) quando abre a cadeia e é lido como \"the chosen creature\"; aqui vem depois do descarte e o gatilho atrasado lê \"that creature\""
+   "motivo": "lido e jogado: o gatilho atrasado \"Whenever that creature deals combat damage to a player this turn\" depois de \"choose a creature\" (escolha sem alvo) passa a vigiar a criatura escolhida (CR 603.7c): descartando e escolhendo o atacante, P0 compra dois quando ele causa dano a P1; outra criatura escolhida não dispara",
+   "branch": "card/mf-cobertura-20261225-cel49"
   },
   {
    "carta": "Consuming Blob",
@@ -5962,9 +5963,10 @@
   },
   {
    "carta": "Rose Room Treasurer",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 17,
-   "motivo": "ler 'first or second time' (≤ 2) tirava a lacuna mas a carta jogava errado: o 'When you do' do ramo Otherwise também é anexado ao ramo do Tesouro (pede alvo e conta resolução a mais). Mudança desfeita"
+   "motivo": "lido e jogado: \"the first or second time this ability has resolved this turn\" vira no máximo duas resoluções (CR 608.2c), e o \"When you do\" depois do Otherwise segue só o ramo que oferece o pagamento (CR 603.12): nas duas primeiras entradas cria Tesouro sem pedir alvo; na terceira, pagando X=2, causa 2 de dano",
+   "branch": "card/mf-cobertura-20261225-cel49"
   },
   {
    "carta": "Tunnel Vision",
@@ -9010,7 +9012,8 @@
   {
    "carta": "Nihiloor",
    "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever you attack with a creature an opponent owns: Whenever you attack with a creature an opponent owns, you gain 2 life and that player loses 2 life."
+   "motivo": "\"that player\" é o dono da criatura atacante: falta referência ao dono do objeto que disparou o gatilho, então a perda de vida fica sem jogador",
+   "branch": "card/mf-cobertura-20261225-cel49"
   },
   {
    "carta": "Bargaining Table",
@@ -9039,8 +9042,9 @@
   },
   {
    "carta": "Psychogenic Probe",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever a spell or ability causes a player to shuffle their library: Whenever a spell or ability causes a player to shuffle their library, ~ deals 2 damage to that player."
+   "estado": "corrigida",
+   "motivo": "'a spell or ability causes a player to shuffle their library' vira o evento de embaralhar daquele jogador (CR 701.24a) e o dano vai para quem embaralhou; teste com 3 jogadores e Clear the Mind no oponente e em si mesmo",
+   "branch": "card/mf-cobertura-20261225-cel49"
   },
   {
    "carta": "Fateful Handoff",
@@ -9055,7 +9059,8 @@
   {
    "carta": "Rigo, Streetwise Mentor",
    "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever you attack a player or planeswalker with one or more creatures : Whenever you attack a player or planeswalker with one or more creatures with power 1 or less, draw a card."
+   "motivo": "o gatilho é por jogador ou planeswalker atacado com criaturas de poder 1 ou menos; o desdobramento por objeto atacado não inclui planeswalker",
+   "branch": "card/mf-cobertura-20261225-cel49"
   },
   {
    "carta": "Killer",
@@ -9109,8 +9114,9 @@
   },
   {
    "carta": "Taeko, the Patient Avalanche",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if it didn't die, scry 1 and put a +1/+1 counter on ~"
+   "estado": "corrigida",
+   "motivo": "'if it didn't die' no gatilho de sair do campo de batalha vira a negação de ir do campo para o cemitério (CR 700.4); teste com Unsummon (escria e ganha marcador) e controle com Doom Blade",
+   "branch": "card/mf-cobertura-20261225-cel49"
   },
   {
    "carta": "Fiendslayer Paladin",
@@ -9180,7 +9186,8 @@
   {
    "carta": "Holy Frazzle-Cannon",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: each other creature you control that shares a creature type with it"
+   "motivo": "\"that creature and each other creature you control that shares a creature type with it\": falta o segundo destinatário em massa do mesmo verbo, com o \"other\" relativo à criatura equipada",
+   "branch": "card/mf-cobertura-20261225-cel49"
   },
   {
    "carta": "Shanna, Sisay's Legacy",
@@ -9239,8 +9246,9 @@
   },
   {
    "carta": "Sigil Captain",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if that creature is 1/1, put two +1/+1 counters on it"
+   "estado": "corrigida",
+   "motivo": "'if that creature is 1/1' vira intervening-if de P/R exata na criatura que entrou (checado no disparo e na resolução); teste com Memnite (ganha 2 marcadores) e controle com Ornithopter",
+   "branch": "card/mf-cobertura-20261225-cel49"
   },
   {
    "carta": "Marchesa, Resolute Monarch",
@@ -9260,7 +9268,8 @@
   {
    "carta": "Loot Dispute",
    "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever you attack the player who has the initiative: Whenever you attack the player who has the initiative, create a Treasure token."
+   "motivo": "\"attack the player who has the initiative\" pede um filtro de defensor pela iniciativa, irmão do de monarca, com cerca de 25 pontos de uso; fica para quando outra carta precisar",
+   "branch": "card/mf-cobertura-20261225-cel49"
   },
   {
    "carta": "Getaway Barrel",
@@ -9688,7 +9697,8 @@
   {
    "carta": "Shaile, Dean of Radiance",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:put_counter_tail: {T}: Put a +1/+1 counter on each creature that entered the battlefield under your control this turn."
+   "motivo": "\"entered the battlefield under your control this turn\" precisa do controlador no momento da entrada (o motor só guarda o turno de entrada); ler como \"você controla\" erra depois de troca de controle",
+   "branch": "card/mf-cobertura-20261225-cel49"
   },
   {
    "carta": "Artificial Evolution",
