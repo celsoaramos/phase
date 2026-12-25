@@ -5,7 +5,8 @@ use nom::combinator::opt;
 use nom::sequence::{pair, preceded};
 
 use crate::parser::oracle_condition::parse_restriction_condition;
-use crate::types::ability::TurnWindow;
+use crate::types::ability::{Effect, PlayOriginQualifier, TriggerDefinition, TurnWindow};
+use crate::types::triggers::TriggerMode;
 
 #[allow(unused_imports)]
 use super::prelude::*;
@@ -4546,6 +4547,58 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
     Some(definition)
 }
 
+/// CR 603.2 + CR 607.2a: A third-person exile-play permission followed by a
+/// "When they do, <effect>." sentence (Share the Spoils): the second sentence is
+/// a triggered ability of the same object whose trigger event is a player
+/// playing a card exiled with it. Returns the permission and the trigger; the
+/// trigger reads the same linked exile through `ExiledWithSource`, and "they" /
+/// "their" in its body is the player who played the card.
+#[inline(never)]
+pub(crate) fn try_parse_exile_play_permission_with_play_trigger(
+    text: &str,
+    lower: &str,
+) -> Option<(StaticDefinition, TriggerDefinition)> {
+    let (permission_len, effect_text) = nom_on_lower(text, lower, |input| {
+        let (rest, permission) = recognize(terminated(take_until(". "), tag("."))).parse(input)?;
+        let (rest, _) = (tag(" when they do, ")).parse(rest)?;
+        Ok((rest, permission.len()))
+    })?;
+    let permission_text = &text[..permission_len];
+    let permission =
+        try_parse_persistent_exile_play_permission(permission_text, &lower[..permission_len])?;
+    // "they" names the permission's grantee only when that grantee is
+    // third-person; a "you may …" permission is followed by "when you do".
+    if !matches!(
+        permission.mode,
+        StaticMode::ExileCastPermission {
+            grantee: ExileCastGrantee::ActivePlayer,
+            ..
+        }
+    ) {
+        return None;
+    }
+    let mut ctx = ParseContext {
+        subject: Some(TargetFilter::Player),
+        ..ParseContext::default()
+    };
+    let execute = crate::parser::oracle_effect::parse_effect_chain_with_context_ability_root(
+        effect_text,
+        AbilityKind::Spell,
+        &mut ctx,
+    );
+    if std::iter::successors(Some(&execute), |ability| ability.sub_ability.as_deref())
+        .any(|ability| matches!(ability.effect.as_ref(), Effect::Unimplemented { .. }))
+    {
+        return None;
+    }
+    let mut trigger = TriggerDefinition::new(TriggerMode::PlayCard)
+        .execute(execute)
+        .trigger_zones(vec![Zone::Battlefield])
+        .description(text[permission_len + 1..].trim().to_string());
+    trigger.play_origin_qualifier = Some(PlayOriginQualifier::ExiledWithSource);
+    Some((permission, trigger))
+}
+
 /// CR 305.1 + CR 601.2a: The core permission phrase of a "you may …" / "each
 /// player may …" exile-play permission and the pool reference after it.
 /// "play lands and cast spells" / "play cards" lower to Play mode (lands are
@@ -5989,6 +6042,64 @@ mod first_spell_free_permission_tests {
         assert!(parse(
             "The first spell each player casts during each of their turns may be cast \
              without paying its mana cost if it's a creature spell."
+        )
+        .is_none());
+    }
+}
+
+#[cfg(test)]
+mod exile_play_permission_with_play_trigger_tests {
+    use super::*;
+    use crate::types::statics::ExileCastGrantee;
+
+    fn split(text: &str) -> Option<(StaticDefinition, TriggerDefinition)> {
+        try_parse_exile_play_permission_with_play_trigger(text, &text.to_lowercase())
+    }
+
+    #[test]
+    fn active_player_permission_with_when_they_do_trigger() {
+        let (permission, trigger) = split(
+            "During each player's turn, that player may play a land or cast a spell from \
+             among cards exiled with ~, and they may spend mana as though it were mana of any \
+             color to cast that spell. When they do, exile the top card of their library.",
+        )
+        .expect("permission plus play trigger");
+        assert!(matches!(
+            permission.mode,
+            StaticMode::ExileCastPermission {
+                grantee: ExileCastGrantee::ActivePlayer,
+                frequency: CastFrequency::OncePerTurn,
+                mana_spend_permission: Some(_),
+                ..
+            }
+        ));
+        assert_eq!(trigger.mode, TriggerMode::PlayCard);
+        assert_eq!(
+            trigger.play_origin_qualifier,
+            Some(PlayOriginQualifier::ExiledWithSource)
+        );
+        assert!(matches!(
+            trigger
+                .execute
+                .as_deref()
+                .map(|ability| ability.effect.as_ref()),
+            Some(Effect::ExileTop {
+                player: TargetFilter::TriggeringPlayer,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn first_person_permission_is_not_claimed() {
+        assert!(split(
+            "During your turn, you may play lands and cast spells from among cards exiled \
+             with ~. When they do, exile the top card of their library."
+        )
+        .is_none());
+        assert!(split(
+            "During each player's turn, that player may cast a spell from among cards exiled \
+             with ~."
         )
         .is_none());
     }

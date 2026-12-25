@@ -783,3 +783,134 @@ fn ian_malcolm_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
+
+// ----------------------------------------------------------- Share the Spoils
+
+const SHARE_THE_SPOILS: &str = "When this enchantment enters and whenever an opponent loses the game, exile the top card of each player's library.\nDuring each player's turn, that player may play a land or cast a spell from among cards exiled with this enchantment, and they may spend mana as though it were mana of any color to cast that spell. When they do, exile the top card of their library.";
+
+struct SpoilsTable {
+    runner: GameRunner,
+    /// P1's 2/2 costing {1}{G}, exiled by the enters trigger.
+    bear: ObjectId,
+    /// P0's 1/1 costing {W}, exiled by the enters trigger.
+    squire: ObjectId,
+    /// The card under P0's exiled one.
+    p0_next: ObjectId,
+}
+
+/// P0 casts Share the Spoils; its enters trigger exiles P1's bear and P0's
+/// squire. P0 then has {U}{U}{U} left.
+fn share_the_spoils_table() -> SpoilsTable {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let spoils = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Share the Spoils", SHARE_THE_SPOILS)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 1,
+        })
+        .id();
+    let p0_next = sc.add_card_to_library_top(P0, "P0 Next");
+    let squire = sc
+        .add_creature_to_library_top(P0, "Library Squire", 1, 1)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 0,
+        })
+        .id();
+    sc.add_card_to_library_top(P1, "P1 Next");
+    let bear = sc
+        .add_creature_to_library_top(P1, "Library Bear", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    sc.with_mana_pool(
+        P0,
+        pool(&[
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Blue,
+            ManaType::Blue,
+            ManaType::Blue,
+        ]),
+    );
+    let mut runner = sc.build();
+    cast(&mut runner, spoils);
+    drain_stack(&mut runner);
+    for card in [bear, squire] {
+        assert_eq!(
+            runner.state().objects[&card].zone,
+            engine::types::zones::Zone::Exile,
+            "the enters trigger exiles each player's top card"
+        );
+    }
+    SpoilsTable {
+        runner,
+        bear,
+        squire,
+        p0_next,
+    }
+}
+
+/// CR 102.1 + CR 603.2 + CR 607.2a: during P0's turn P0 casts P1's exiled
+/// bear with blue mana, and "When they do" exiles the top card of P0's
+/// library.
+#[test]
+fn share_the_spoils_cast_exiles_the_casters_next_card() {
+    let SpoilsTable {
+        mut runner,
+        bear,
+        p0_next,
+        ..
+    } = share_the_spoils_table();
+    cast(&mut runner, bear);
+    drain_stack(&mut runner);
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&bear].zone,
+        engine::types::zones::Zone::Battlefield
+    );
+    assert_eq!(state.objects[&bear].controller, P0);
+    assert_eq!(
+        state.objects[&p0_next].zone,
+        engine::types::zones::Zone::Exile,
+        "the play trigger exiles the top card of the caster's library"
+    );
+}
+
+/// Ruling: the permission is one land or one spell per turn, so a second
+/// exiled card is not castable the same turn.
+#[test]
+fn share_the_spoils_allows_one_play_per_turn() {
+    let SpoilsTable {
+        mut runner,
+        bear,
+        squire,
+        ..
+    } = share_the_spoils_table();
+    cast(&mut runner, bear);
+    drain_stack(&mut runner);
+    let card_id = runner.state().objects[&squire].card_id;
+    assert!(runner
+        .act(GameAction::CastSpell {
+            object_id: squire,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_err());
+}
+
+#[test]
+fn share_the_spoils_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Share the Spoils",
+        &[],
+        &["Enchantment"],
+        &[],
+        SHARE_THE_SPOILS,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
