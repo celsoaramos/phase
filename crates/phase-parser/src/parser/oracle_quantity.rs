@@ -252,6 +252,38 @@ pub(crate) fn parse_demonstrative_counter_count<'a>(
     ))
 }
 
+/// CR 105.4 + CR 109.4: "<type> of that color <controller clause>" — the type
+/// phrase stops at the chosen-color qualifier, so the controller clause after
+/// it is bound here, with the caller's player scope: "the number of creatures
+/// of that color that player controls" counts the iterated player's creatures
+/// (Searing Rays). Declines unless the whole remainder is consumed, and when
+/// the type phrase already bound a controller.
+fn chosen_color_controlled_count(
+    filter: &TargetFilter,
+    remainder: &str,
+    ctx: &ParseContext,
+) -> Option<QuantityRef> {
+    let TargetFilter::Typed(typed) = filter else {
+        return None;
+    };
+    if typed.type_filters.is_empty() || typed.controller.is_some() {
+        return None;
+    }
+    let (after, prop) =
+        nom_quantity::parse_pre_controller_chosen_filter_suffix(remainder).ok()?;
+    let after = after.trim_start();
+    let (controller, consumed) = super::oracle_target::parse_controller_suffix(after, ctx)?;
+    if !after[consumed..].trim().is_empty() {
+        return None;
+    }
+    let mut typed = typed.clone();
+    typed.controller = Some(controller);
+    typed.properties.push(prop);
+    Some(QuantityRef::ObjectCount {
+        filter: TargetFilter::Typed(typed),
+    })
+}
+
 pub(crate) fn parse_quantity_ref_with_context(
     text: &str,
     ctx: &mut ParseContext,
@@ -812,6 +844,9 @@ pub(crate) fn parse_quantity_ref_with_context(
             }
         }
         let (filter, remainder) = parse_type_phrase_folding_with_ctx(rest, ctx);
+        if let Some(qty) = chosen_color_controlled_count(&filter, remainder, ctx) {
+            return Some(qty);
+        }
         // CR 109.1: `parse_type_phrase_folding_with_ctx` always returns `TargetFilter::Typed`,
         // including the empty-shaped form (no `type_filters`, no `controller`, no
         // `properties`) when the input has no recognized type word (e.g.
@@ -2822,7 +2857,7 @@ fn classify_possessive_referent(prefix: &str) -> Option<ObjectScope> {
 /// trigger-condition event in the same ability. The participle binds the
 /// possessive referent to the cost-paid / event-condition object:
 ///
-/// - cost participles: `sacrificed`, `exiled`, `discarded`, `milled`, `targeted`
+/// - cost participles: `sacrificed`, `tapped`, `exiled`, `discarded`, `milled`, `targeted`
 /// - trigger-condition participles: `destroyed`, `countered`, `returned`,
 ///   `revealed`, `drawn`, `copied`, `discovered`
 ///
@@ -2836,6 +2871,7 @@ fn parse_possessive_participle(input: &str) -> OracleResult<'_, ()> {
             // alt() has an arity limit; group cost vs. trigger-condition forms.
             alt((
                 tag("sacrificed"),
+                tag("tapped"),
                 tag("exiled"),
                 tag("discarded"),
                 tag("milled"),
@@ -2884,23 +2920,28 @@ fn parse_possessive_object_type(input: &str) -> OracleResult<'_, ()> {
     let (rest, _) = opt(nom_target::parse_supertype_prefix).parse(input)?;
     // Singular object-type words. Order matters where one is a prefix of
     // another: none of these share a prefix, so any order works.
-    value(
-        (),
-        alt((
-            tag("creature"),
-            tag("artifact"),
-            tag("enchantment"),
-            tag("planeswalker"),
-            tag("permanent"),
-            tag("battle"),
-            tag("instant"),
-            tag("sorcery"),
-            tag("land"),
-            tag("spell"),
-            tag("card"),
-            tag("token"),
-        )),
-    )
+    alt((
+        value(
+            (),
+            alt((
+                tag("creature"),
+                tag("artifact"),
+                tag("enchantment"),
+                tag("planeswalker"),
+                tag("permanent"),
+                tag("battle"),
+                tag("instant"),
+                tag("sorcery"),
+                tag("land"),
+                tag("spell"),
+                tag("card"),
+                tag("token"),
+            )),
+        ),
+        // CR 205.3m: a creature type names the earlier object ("that
+        // Wall's mana value" — Word of Blasting).
+        value((), super::oracle_util::parse_singular_creature_subtype),
+    ))
     .parse(rest)
 }
 
@@ -8686,17 +8727,20 @@ mod tests {
     }
 
     /// Negative guard for `classify_possessive_referent`'s `bare_types`
-    /// allowlist — an unknown type word ("wizard") must NOT silently classify
-    /// as anaphoric just because it follows a `"that "` / `"the "` determiner.
+    /// allowlist — a word that names no type ("gadget") must NOT silently
+    /// classify as anaphoric just because it follows a `"that "` / `"the "`
+    /// determiner. A creature type ("that Wall's") does name the earlier
+    /// object (CR 205.3m), see
+    /// `parse_event_context_possessive_creature_subtype_mana_value`.
     /// Pairs with the positive `parse_event_context_possessive_that_card_*`
     /// tests to lock both sides of the classifier.
     #[test]
     fn parse_event_context_possessive_unknown_type_returns_none() {
         assert_eq!(
-            parse_event_context_quantity("that wizard's mana value"),
+            parse_event_context_quantity("that gadget's mana value"),
             None
         );
-        assert_eq!(parse_event_context_quantity("the wizard's power"), None);
+        assert_eq!(parse_event_context_quantity("the gadget's power"), None);
     }
 
     /// Negative guard for the participle word-boundary fix: a prefix like
@@ -8763,6 +8807,72 @@ mod tests {
                     target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 }
             })
+        );
+    }
+
+    /// CR 118.1: "the tapped creature's power" names the creature tapped to
+    /// pay a cost (Unerring Sling), like the sacrificed one.
+    #[test]
+    fn parse_event_context_possessive_tapped_creature_power() {
+        assert_eq!(
+            parse_event_context_quantity("the tapped creature's power"),
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::CostPaidObject,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                }
+            })
+        );
+    }
+
+    /// CR 205.3m + CR 608.2c: a singular creature type in a demonstrative
+    /// possessive names the earlier object ("that Wall's mana value" — Word of
+    /// Blasting), as "that creature's" does; a plural or a non-type word does
+    /// not.
+    #[test]
+    fn parse_event_context_possessive_creature_subtype_mana_value() {
+        assert_eq!(
+            parse_event_context_quantity("that wall's mana value"),
+            parse_event_context_quantity("that creature's mana value"),
+        );
+        assert!(parse_event_context_quantity("that wall's mana value").is_some());
+        assert_ne!(
+            parse_event_context_quantity("that walls's mana value"),
+            parse_event_context_quantity("that creature's mana value"),
+        );
+    }
+
+    /// CR 105.4 + CR 109.4: "<type> of that color <player> controls" binds the
+    /// controller clause after the chosen-color qualifier with the caller's
+    /// player scope (Searing Rays: the iterated player).
+    #[test]
+    fn chosen_color_count_binds_the_scoped_controller() {
+        let mut ctx = ParseContext {
+            relative_player_scope: Some(ControllerRef::ScopedPlayer),
+            ..Default::default()
+        };
+        let expected = |controller| {
+            Some(QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(
+                    TypedFilter::creature()
+                        .controller(controller)
+                        .properties(vec![FilterProp::IsChosenColor]),
+                ),
+            })
+        };
+        assert_eq!(
+            parse_quantity_ref_with_context(
+                "the number of creatures of that color that player controls",
+                &mut ctx
+            ),
+            expected(ControllerRef::ScopedPlayer)
+        );
+        assert_eq!(
+            parse_quantity_ref_with_context(
+                "the number of creatures of the chosen color you control",
+                &mut ctx
+            ),
+            expected(ControllerRef::You)
         );
     }
 

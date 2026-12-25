@@ -1818,6 +1818,17 @@ pub fn parse_creature_subtype(text: &str) -> Option<(String, usize)> {
     None
 }
 
+/// CR 205.3m: nom adapter over [`parse_creature_subtype`] for the SINGULAR
+/// creature-type noun of a demonstrative possessive ("that Wall's mana
+/// value"). A plural surface form does not match. Case-insensitive, with the
+/// word boundary [`parse_creature_subtype`] already enforces.
+pub(crate) fn parse_singular_creature_subtype(input: &str) -> OracleResult<'_, String> {
+    match parse_creature_subtype(input) {
+        Some((subtype, consumed)) if consumed == subtype.len() => Ok((&input[consumed..], subtype)),
+        _ => Err(oracle_err(input)),
+    }
+}
+
 /// Infer the core type for a known subtype name.
 ///
 /// Artifact subtypes (Treasure, Food, Clue, Blood, Gold, Map, Equipment,

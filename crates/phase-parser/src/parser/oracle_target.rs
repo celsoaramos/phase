@@ -8281,7 +8281,10 @@ pub(crate) fn distribute_neg_type_filters_to_or(filter: TargetFilter) -> TargetF
 /// Reads the phrase through `nom_target::parse_controller_phrase`, binds it with
 /// `bind_controller_phrase`, and applies this reader's named anaphor seeds only
 /// when the binder finds no antecedent.
-fn parse_controller_suffix(text: &str, ctx: &ParseContext) -> Option<(ControllerRef, usize)> {
+pub(crate) fn parse_controller_suffix(
+    text: &str,
+    ctx: &ParseContext,
+) -> Option<(ControllerRef, usize)> {
     let (phrase, consumed) = read_controller_suffix(text)?;
     let ctrl = bind_controller_phrase(&phrase, &ctx.player_antecedents())
         .or_else(|| legacy_reader_anaphor_seed(&phrase))?;
