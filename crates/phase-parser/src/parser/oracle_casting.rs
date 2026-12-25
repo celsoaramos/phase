@@ -1366,6 +1366,26 @@ mod tests {
         }
     }
 
+    /// CR 601.2b + CR 601.2f: "you may pay {G} any number of times" is a
+    /// repeatable optional mana cost.
+    #[test]
+    fn parse_additional_cost_repeatable_mana_payment() {
+        let raw = "As an additional cost to cast this spell, you may pay {G} any number of times.";
+        assert_eq!(
+            parse_additional_cost_line(&raw.to_lowercase(), raw),
+            Some(AdditionalCost::Optional {
+                cost: AbilityCost::Mana {
+                    cost: ManaCost::Cost {
+                        generic: 0,
+                        shards: vec![crate::types::mana::ManaCostShard::Green],
+                    },
+                },
+                printed_additional_cost_ordinal: None,
+                repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
+            })
+        );
+    }
+
     #[test]
     fn cant_spend_mana_to_cast_this_spell_parses() {
         // Hogaak, Arisen Necropolis (issue #1095).
@@ -1838,26 +1858,6 @@ Trample";
                 "blight {count}"
             );
         }
-    }
-
-    /// CR 601.2b + CR 601.2f: "you may pay {G} any number of times" is a
-    /// repeatable optional mana cost.
-    #[test]
-    fn parse_additional_cost_repeatable_mana_payment() {
-        let raw = "As an additional cost to cast this spell, you may pay {G} any number of times.";
-        assert_eq!(
-            parse_additional_cost_line(&raw.to_lowercase(), raw),
-            Some(AdditionalCost::Optional {
-                cost: AbilityCost::Mana {
-                    cost: ManaCost::Cost {
-                        generic: 0,
-                        shards: vec![crate::types::mana::ManaCostShard::Green],
-                    },
-                },
-                printed_additional_cost_ordinal: None,
-                repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
-            })
-        );
     }
 
     #[test]
