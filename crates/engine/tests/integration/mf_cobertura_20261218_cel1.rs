@@ -22807,3 +22807,94 @@ fn isperia_naming_a_card_in_hand_searches_for_a_flier() {
 fn isperia_naming_a_missing_card_does_not_search() {
     assert_eq!(isperia("Ausente"), (Zone::Library, false));
 }
+
+// ---------------------------------------------------------------------------
+// "<permanent> an opponent controls becomes tapped" vs "you tap an untapped
+// creature an opponent controls" (Gideon's Avenger, Lifetap, Verity Circle /
+// Hylda of the Icy Crown).
+// ---------------------------------------------------------------------------
+
+/// P0 controls a watcher with `watcher`; P1 taps its own creature with its
+/// `{T}` ability. Returns P0's life afterwards (each trigger gains 1).
+fn opponent_taps_own_creature(watcher: &str) -> i32 {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_artifact_from_oracle(P0, "Vigia", watcher);
+    let tapper = s
+        .add_creature_from_oracle(P1, "Batedor", 1, 1, "{T}: Draw a card.")
+        .id();
+    s.with_library_top(P1, &["B1", "B2"]);
+    let mut runner = s.build();
+    let start = runner.state().players[0].life;
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    runner.activate(tapper, 0).resolve();
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    assert!(runner.state().objects[&tapper].tapped, "o Batedor virou");
+    runner.state().players[0].life - start
+}
+
+/// CR 701.26a: "becomes tapped" names no tapper, so an opponent tapping their
+/// own creature triggers it.
+#[test]
+fn opponent_creature_becoming_tapped_by_its_controller_triggers() {
+    assert_eq!(
+        opponent_taps_own_creature(
+            "Whenever a creature an opponent controls becomes tapped, you gain 1 life."
+        ),
+        1
+    );
+}
+
+/// CR 701.26a + CR 109.5: "you tap" needs a tap you caused; the opponent
+/// tapping their own creature does not trigger it.
+#[test]
+fn you_tap_an_opponent_creature_ignores_the_opponents_own_tap() {
+    assert_eq!(
+        opponent_taps_own_creature(
+            "Whenever you tap an untapped creature an opponent controls, you gain 1 life."
+        ),
+        0
+    );
+}
+
+/// CR 701.26a: "you tap" still triggers when your spell taps it.
+#[test]
+fn you_tap_an_opponent_creature_with_your_spell_triggers() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_artifact_from_oracle(
+        P0,
+        "Vigia",
+        "Whenever you tap an untapped creature an opponent controls, you gain 1 life.",
+    );
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let frost = s
+        .add_spell_to_hand(P0, "Sopro Gelado", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Tap target creature.")
+        .id();
+    let mut runner = s.build();
+    let start = runner.state().players[0].life;
+    assert!(try_cast(&mut runner, frost), "conjura");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    assert!(runner.state().objects[&bear].tapped);
+    assert_eq!(runner.state().players[0].life - start, 1);
+}

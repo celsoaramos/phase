@@ -26072,6 +26072,12 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         def.valid_card = Some(TargetFilter::Typed(
             TypedFilter::creature().controller(ControllerRef::Opponent),
         ));
+        // CR 701.26a + CR 109.5: "you tap" names who taps it — the tap must be
+        // caused by something you control, unlike "<permanent> becomes tapped",
+        // which any tap satisfies.
+        def.valid_source = Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ));
         def.batched = batched;
         return Some((TriggerMode::Taps, def));
     }

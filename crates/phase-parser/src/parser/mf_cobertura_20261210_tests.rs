@@ -1610,3 +1610,37 @@ fn bare_card_revealed_this_way_is_not_the_existential_gate() {
     let dbg = serde_json::to_string(&parsed.abilities).unwrap();
     assert!(!dbg.contains("FilteredTrackedSetSize"), "{dbg}");
 }
+
+/// "You tap an untapped creature an opponent controls" names the tapper
+/// (`valid_source` = something you control); "<permanent> an opponent controls
+/// becomes tapped" names none.
+#[test]
+fn you_tap_names_the_tapper_and_becomes_tapped_does_not() {
+    let you_tap = parse(
+        "Whenever you tap an untapped creature an opponent controls, you gain 1 life.",
+        "Test Warden",
+        &[],
+        &["Creature"],
+        &["Human"],
+    );
+    let becomes = parse(
+        "Whenever a Forest an opponent controls becomes tapped, you gain 1 life.",
+        "Test Leech",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    use crate::types::ability::{ControllerRef, TypedFilter};
+    use crate::types::triggers::TriggerMode;
+    let you_tap_trigger = &you_tap.triggers[0];
+    let becomes_trigger = &becomes.triggers[0];
+    assert_eq!(you_tap_trigger.mode, TriggerMode::Taps);
+    assert_eq!(becomes_trigger.mode, TriggerMode::Taps);
+    assert_eq!(
+        you_tap_trigger.valid_source,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You)
+        ))
+    );
+    assert_eq!(becomes_trigger.valid_source, None);
+}
