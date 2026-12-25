@@ -1274,6 +1274,8 @@ pub(super) fn parse_delayed_player_instruction<'a>(
                         target,
                         count,
                         random,
+                        card_filter: TargetFilter::None,
+                        cardinality: ObjectSelectionCardinality::SINGLE,
                     },
                 )),
             ))
@@ -5889,6 +5891,39 @@ pub(super) fn parse_possessive_hand_look(
     Ok((rest, (target, random_count.clone(), random_count.is_some())))
 }
 
+/// CR 608.2d + CR 701.20e: the choice fused onto a private look at a hand —
+/// "look at target player's hand and choose a card from it" (Thrull Surgeon),
+/// "… and choose two cards from it" (Agonizing Memories). The looking player
+/// chooses, so the choice becomes the look's own `card_filter` and exact
+/// cardinality, and a following "That player discards that card" discards the
+/// chosen card. `None` when no choice follows the look; `Err` when one follows
+/// but its selection has no representation here ("up to two cards", "X
+/// cards"), which must not be dropped: without it the hand's owner would choose.
+fn parse_look_at_hand_choice(
+    after_hand_lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<Result<(TargetFilter, ObjectSelectionCardinality), ()>> {
+    let (_, choose) = preceded(
+        (space0, tag::<_, _, OracleError<'_>>("and "), space0),
+        nom::combinator::rest,
+    )
+    .parse(after_hand_lower)
+    .ok()?;
+    let choose = choose.trim().trim_end_matches('.');
+    let (after_verb, _) = alt((tag::<_, _, OracleError<'_>>("you choose "), tag("choose ")))
+        .parse(choose)
+        .ok()?;
+    match super::parse_choose_card_object(after_verb) {
+        Ok((_, object)) if object.restriction.is_empty() => Some(Ok((
+            super::parse_choose_filter(choose, ctx),
+            ObjectSelectionCardinality::Exactly {
+                count: object.count,
+            },
+        ))),
+        _ => Some(Err(())),
+    }
+}
+
 pub(super) fn parse_hand_reveal_ast(
     text: &str,
     lower: &str,
@@ -5910,6 +5945,8 @@ pub(super) fn parse_hand_reveal_ast(
                 target: TargetFilter::ExiledBySource,
                 count: None,
                 random: false,
+                card_filter: TargetFilter::None,
+                cardinality: ObjectSelectionCardinality::SINGLE,
             });
         }
     }
@@ -5922,13 +5959,26 @@ pub(super) fn parse_hand_reveal_ast(
         // explicitly so combat-trigger forms like "defending player's hand" and
         // random-card forms like "a card at random in target player's hand" do
         // not fall back to parsing "card" as the effect target.
-        if let Some(((target, count, random), _)) =
+        if let Some(((target, count, random), after_hand)) =
             nom_on_lower(text, lower, parse_possessive_hand_look)
         {
+            let after_hand_lower = &lower[lower.len() - after_hand.len()..];
+            let (card_filter, cardinality) = match parse_look_at_hand_choice(after_hand_lower, ctx)
+            {
+                None => (TargetFilter::None, ObjectSelectionCardinality::SINGLE),
+                Some(Ok(choice)) => choice,
+                Some(Err(())) => {
+                    return Some(HandRevealImperativeAst::UnreadableHandChoice {
+                        fragment: after_hand.trim().to_string(),
+                    })
+                }
+            };
             return Some(HandRevealImperativeAst::LookAt {
                 target,
                 count,
                 random,
+                card_filter,
+                cardinality,
             });
         }
 
@@ -5940,6 +5990,8 @@ pub(super) fn parse_hand_reveal_ast(
             target,
             count: None,
             random: false,
+            card_filter: TargetFilter::None,
+            cardinality: ObjectSelectionCardinality::SINGLE,
         });
     }
 
@@ -6271,9 +6323,11 @@ pub(super) fn lower_hand_reveal_ast(ast: HandRevealImperativeAst) -> Effect {
             target,
             count,
             random,
+            card_filter,
+            cardinality,
         } => Effect::RevealHand {
             target,
-            card_filter: TargetFilter::None,
+            card_filter,
             count,
             selection: if random {
                 crate::types::ability::CardSelectionMode::Random
@@ -6282,7 +6336,7 @@ pub(super) fn lower_hand_reveal_ast(ast: HandRevealImperativeAst) -> Effect {
             },
             choice_optional: false,
             reveal: false,
-            cardinality: ObjectSelectionCardinality::SINGLE,
+            cardinality,
         },
         HandRevealImperativeAst::RevealAll {
             target,
@@ -6321,6 +6375,9 @@ pub(super) fn lower_hand_reveal_ast(ast: HandRevealImperativeAst) -> Effect {
         HandRevealImperativeAst::RevealObject { target } => Effect::Reveal { target },
         HandRevealImperativeAst::UnreadableAnyNumberFilter { fragment } => {
             Effect::unimplemented("reveal_any_number_card_filter", fragment)
+        }
+        HandRevealImperativeAst::UnreadableHandChoice { fragment } => {
+            Effect::unimplemented("look_at_hand_choice", fragment)
         }
     }
 }

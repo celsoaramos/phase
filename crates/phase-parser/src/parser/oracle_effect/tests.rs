@@ -38076,6 +38076,56 @@ fn parse_look_at_possessive_hands_targets_player_axes() {
     }
 }
 
+/// CR 608.2d + CR 701.20e: a choice fused onto a private hand look belongs to
+/// the looking player (Thrull Surgeon, Agonizing Memories); a selection with no
+/// representation (Extortion's "up to two", Mind Warp's "X cards") is an
+/// explicit gap instead of a dropped clause.
+#[test]
+fn parse_look_at_hand_and_choose_keeps_the_lookers_choice() {
+    for (text, count) in [
+        (
+            "Look at target player's hand and choose a card from it. That player discards that card.",
+            1,
+        ),
+        (
+            "Look at target player's hand and choose two cards from it. Put them on top of that player's library in any order.",
+            2,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::RevealHand {
+            card_filter,
+            cardinality,
+            reveal,
+            ..
+        } = &*def.effect
+        else {
+            panic!("Expected RevealHand for {text}, got {:?}", def.effect);
+        };
+        assert!(!*reveal, "{text}");
+        assert_ne!(*card_filter, TargetFilter::None, "{text}");
+        assert_eq!(
+            *cardinality,
+            ObjectSelectionCardinality::Exactly { count },
+            "{text}"
+        );
+    }
+    for text in [
+        "Look at target player's hand and choose up to two cards from it. That player discards those cards.",
+        "Look at target player's hand and choose X cards from it. That player discards those cards.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(
+            matches!(
+                &*def.effect,
+                Effect::Unimplemented { name, .. } if name == "look_at_hand_choice"
+            ),
+            "{text}: {:?}",
+            def.effect
+        );
+    }
+}
+
 #[test]
 fn parse_look_at_random_card_in_target_players_hand_targets_player() {
     let def = parse_effect_chain(

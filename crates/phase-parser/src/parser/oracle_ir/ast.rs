@@ -2125,6 +2125,12 @@ pub(crate) enum HandRevealImperativeAst {
         target: TargetFilter,
         count: Option<crate::types::ability::QuantityExpr>,
         random: bool,
+        /// CR 608.2d: the cards the looking player chooses from the hand
+        /// ("look at target player's hand and choose a card from it");
+        /// `TargetFilter::None` when the look makes no choice.
+        card_filter: TargetFilter,
+        /// CR 608.2d: how many `card_filter` cards are chosen.
+        cardinality: crate::types::ability::ObjectSelectionCardinality,
     },
     RevealAll {
         target: TargetFilter,
@@ -2139,6 +2145,11 @@ pub(crate) enum HandRevealImperativeAst {
     /// Without a filter the selection could reveal nothing, so it lowers to an
     /// explicit unimplemented gap rather than a silently empty reveal.
     UnreadableAnyNumberFilter { fragment: String },
+    /// CR 608.2d: "look at <hand> and choose <selection> from it" whose
+    /// selection the parser cannot represent ("up to two cards", "X cards").
+    /// Dropping it would let the hand's owner choose instead of the looking
+    /// player, so it lowers to an explicit unimplemented gap.
+    UnreadableHandChoice { fragment: String },
     /// CR 701.20a: a counted reveal from a hand — "reveals X cards from their
     /// hand, where X is …", "reveals a card at random from their hand". `target`
     /// is the hand's owner; `selection` is `Random` exactly when the text says
