@@ -1890,3 +1890,85 @@ fn epochrasite_counters_only_when_not_cast_from_hand() {
     assert_eq!(epochrasite_counters(false), 3);
     assert_eq!(epochrasite_counters(true), 0);
 }
+
+const ERG_RAIDERS: &str = "At the beginning of your end step, if this creature didn't attack this turn, it deals 2 damage to you unless it came under your control this turn.";
+
+/// P0's life change by the end of P0's end step with Erg Raiders: stolen from P1 this turn
+/// when `stolen`, declared as an attacker against P1 when `attacks`.
+fn erg_raiders_life_change(stolen: bool, attacks: bool) -> i32 {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let owner = if stolen { P1 } else { P0 };
+    let raiders = sc
+        .add_creature_from_oracle(owner, "Erg Raiders", 2, 3, ERG_RAIDERS)
+        .id();
+    let steal = stolen.then(|| {
+        spell_card(
+            &mut sc,
+            "Brief Claim",
+            false,
+            "Gain control of target creature until end of turn.",
+        )
+    });
+    sc.with_library_top(P0, &["Filler 1", "Filler 2"]);
+    sc.with_library_top(P1, &["Filler 1", "Filler 2"]);
+    let mut runner = sc.build();
+    if let Some(spell) = steal {
+        cast_and_drive(
+            &mut runner,
+            spell,
+            vec![TargetRef::Object(raiders)],
+            &[],
+            Vec::new(),
+            &mut Vec::new(),
+        );
+        assert_eq!(runner.state().objects[&raiders].controller, P0);
+    }
+    let before = runner.life(P0);
+    let attackers = if attacks {
+        vec![(raiders, engine::game::combat::AttackTarget::Player(P1))]
+    } else {
+        Vec::new()
+    };
+    for _ in 0..64 {
+        if runner.state().phase == Phase::End {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } => {
+                runner
+                    .declare_attackers(&attackers)
+                    .expect("P0 declares attackers");
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(GameAction::DeclareBlockers {
+                        assignments: Vec::new(),
+                    })
+                    .expect("P1 does not block");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.pass_holding_team().expect("the holding team passes");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    assert_eq!(runner.state().phase, Phase::End);
+    drive(
+        &mut runner,
+        &mut VecDeque::new(),
+        &[],
+        &mut VecDeque::new(),
+        &mut Vec::new(),
+    );
+    runner.life(P0) - before
+}
+
+/// CR 302.6 + CR 603.4: a long-held Erg Raiders that stayed home deals 2 to its controller;
+/// one that came under P0's control this turn, or that attacked, deals nothing.
+#[test]
+fn erg_raiders_punishes_only_a_held_creature_that_stayed_home() {
+    assert_eq!(erg_raiders_life_change(false, false), -2);
+    assert_eq!(erg_raiders_life_change(true, false), 0);
+    assert_eq!(erg_raiders_life_change(false, true), 0);
+}
