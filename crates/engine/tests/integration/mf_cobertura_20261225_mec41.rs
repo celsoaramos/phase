@@ -1111,6 +1111,95 @@ fn bartz_and_boko_lets_the_shield_be_split() {
     );
 }
 
+/// Activate `ability_index` of P0's `source`, then drive it to rest.
+fn activate_and_drive(
+    runner: &mut GameRunner,
+    source: ObjectId,
+    ability_index: usize,
+    targets: Vec<TargetRef>,
+    shares: Vec<u32>,
+    prompts: &mut Vec<SplitPrompt>,
+) {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the ability is activated");
+    drive(
+        runner,
+        &mut targets.into(),
+        &[],
+        &mut shares.into(),
+        prompts,
+    );
+}
+
+const SARKHAN_THE_MAD: &str = "0: Reveal the top card of your library and put it into your hand. Sarkhan deals damage to himself equal to that card's mana value.\n−2: Target creature's controller sacrifices it, then that player creates a 5/5 red Dragon creature token with flying.\n−4: Each Dragon creature you control deals damage equal to its power to target player or planeswalker.";
+
+/// Sarkhan the Mad's −4 with P0's 3-power lifelink Dragon and 4-power Dragon aimed at P1,
+/// shielded for `shield`. (P1's life lost, P0's life gained, prompts.)
+fn sarkhan_the_mad_minus_four(
+    shield: Option<u32>,
+    shares: Vec<u32>,
+) -> (i32, i32, Vec<SplitPrompt>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let sarkhan = sc
+        .add_planeswalker_from_oracle(P0, "Sarkhan the Mad", "Sarkhan", 7, SARKHAN_THE_MAD)
+        .id();
+    typed_sources(&mut sc, 3, 4, &["Dragon"]);
+    let shield_spell = shield.map(|n| shield_spell(&mut sc, n));
+    let mut runner = sc.build();
+    let mut prompts = Vec::new();
+    if let Some(spell) = shield_spell {
+        cast_and_drive(
+            &mut runner,
+            spell,
+            vec![TargetRef::Player(P1)],
+            &[],
+            Vec::new(),
+            &mut prompts,
+        );
+    }
+    let (p0, p1) = (
+        runner.state().players[0].life,
+        runner.state().players[1].life,
+    );
+    activate_and_drive(
+        &mut runner,
+        sarkhan,
+        2,
+        vec![TargetRef::Player(P1)],
+        shares,
+        &mut prompts,
+    );
+    let state = runner.state();
+    assert!(state.stack.is_empty());
+    (
+        p1 - state.players[1].life,
+        state.players[0].life - p0,
+        prompts,
+    )
+}
+
+/// CR 615.7: the shield of 4 on P1 meets 3 + 4 damage. P1 gives the lifelink Dragon 3 of it
+/// (P0 gains nothing) or none (P0 gains 3); P1 loses 3 either way.
+#[test]
+fn sarkhan_the_mad_lets_the_damaged_player_split_the_shield() {
+    let (lost, gained, prompts) = sarkhan_the_mad_minus_four(Some(4), vec![3]);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    let (player, _, remaining, min, max) = prompts[0];
+    assert_eq!((player, remaining, min, max), (P1, 4, 0, 3));
+    assert_eq!((lost, gained), (3, 0));
+    let (lost, gained, _) = sarkhan_the_mad_minus_four(Some(4), vec![0]);
+    assert_eq!((lost, gained), (3, 3));
+    let (lost, gained, prompts) = sarkhan_the_mad_minus_four(None, Vec::new());
+    assert!(prompts.is_empty());
+    assert_eq!((lost, gained), (7, 3));
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -1137,6 +1226,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Grim Contest", &[], &["Instant"], &[], "Choose target creature you control and target creature an opponent controls. Each of those creatures deals damage equal to its toughness to the other."),
         ("Graceful Takedown", &[], &["Sorcery"], &[], "Any number of target enchanted creatures you control and up to one other target creature you control each deal damage equal to their power to target creature you don't control."),
         ("Bartz and Boko", &["Affinity"], &["Legendary", "Creature"], &["Human", "Bird"], "Affinity for Birds (This spell costs {1} less to cast for each Bird you control.)\nWhen Bartz and Boko enters, each other Bird you control deals damage equal to its power to target creature an opponent controls."),
+        ("Sarkhan the Mad", &[], &["Legendary", "Planeswalker"], &["Sarkhan"], "0: Reveal the top card of your library and put it into your hand. Sarkhan deals damage to himself equal to that card's mana value.\n−2: Target creature's controller sacrifices it, then that player creates a 5/5 red Dragon creature token with flying.\n−4: Each Dragon creature you control deals damage equal to its power to target player or planeswalker."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
