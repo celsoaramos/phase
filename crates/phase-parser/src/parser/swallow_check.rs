@@ -1451,6 +1451,10 @@ fn effect_has_internal_optionality(effect: &Effect) -> bool {
         // level; the parser lowers "you may reveal a ... card you own from
         // outside the game" as `count: UpTo(1)` instead of `def.optional`.
         Effect::SearchOutsideGame { count, .. } if count.is_up_to() => true,
+        // CR 608.2d: "you may put a creature or land card from among the milled
+        // cards on top of your library" (Lluwen) lowers to an up-to-one
+        // placement; choosing no card is the decline.
+        Effect::PutAtLibraryPosition { count, .. } if count.is_up_to() => true,
         Effect::Dig { up_to: true, .. }
         | Effect::GrantCastingPermission { .. }
         | Effect::CastFromZone { .. }
@@ -11531,6 +11535,18 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             &["Instant"],
         );
 
+        assert!(!has_swallowed_detector(&parsed, "Optional_YouMay"));
+    }
+
+    /// CR 608.2d: an up-to-one library placement from the milled cards
+    /// (Lluwen) carries its own "you may"; a mandatory placement still does
+    /// not, so the detector keeps firing for a dropped "you may".
+    #[test]
+    fn optional_you_may_accepts_up_to_library_placement_choice() {
+        let parsed = parse(
+            "Mill four cards, then you may put a creature or land card from among the milled cards on top of your library.",
+            &["Instant"],
+        );
         assert!(!has_swallowed_detector(&parsed, "Optional_YouMay"));
     }
 

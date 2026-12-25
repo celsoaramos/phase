@@ -1063,3 +1063,96 @@ fn invasion_of_pyrulea_does_not_draw_off_a_single_faced_creature() {
         0
     );
 }
+
+// ---------------------------------------------------------------------------
+// Lluwen, Imperfect Naturalist {B/G}{B/G} 1/3, verbatim Scryfall Oracle text
+// of its enter ability.
+// ---------------------------------------------------------------------------
+
+const LLUWEN_ETB: &str = "When Lluwen enters, mill four cards, then you may put a creature or \
+land card from among the milled cards on top of your library.";
+
+/// Casts Lluwen over a library whose top four are a sorcery, a creature, a
+/// land and another sorcery, then answers the choice with `pick` (a card name,
+/// or none to decline). Returns the names the choice offered and P0's top
+/// library card afterwards.
+fn lluwen(pick: Option<&str>) -> (Vec<String>, Option<String>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_to_library_top(P0, "Deep Bear", 2, 2);
+    sc.add_spell_to_library_top(P0, "Sorcery Two", false);
+    sc.add_land_to_library_top(P0, "Milled Land");
+    sc.add_creature_to_library_top(P0, "Milled Creature", 3, 3);
+    sc.add_spell_to_library_top(P0, "Sorcery One", false);
+    let lluwen = sc
+        .add_creature_to_hand_from_oracle(P0, "Lluwen", 1, 3, LLUWEN_ETB)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&lluwen].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: lluwen,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let mut offered = Vec::new();
+    for _ in 0..16 {
+        let waiting = runner.state().waiting_for.clone();
+        match waiting {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => {
+                let choices: Vec<engine::types::identifiers::ObjectId> =
+                    engine::ai_support::legal_actions(runner.state())
+                        .into_iter()
+                        .filter_map(|action| match action {
+                            GameAction::SelectCards { cards } if cards.len() == 1 => Some(cards[0]),
+                            _ => None,
+                        })
+                        .collect();
+                assert!(!choices.is_empty(), "unexpected prompt: {other:?}");
+                offered = choices
+                    .iter()
+                    .map(|id| runner.state().objects[id].name.clone())
+                    .collect();
+                offered.sort();
+                let cards = match pick {
+                    Some(name) => choices
+                        .into_iter()
+                        .filter(|id| runner.state().objects[id].name == name)
+                        .collect(),
+                    None => vec![],
+                };
+                act(&mut runner, GameAction::SelectCards { cards });
+            }
+        }
+    }
+    let top = runner.state().players[0]
+        .library
+        .front()
+        .map(|id| runner.state().objects[id].name.clone());
+    (offered, top)
+}
+
+#[test]
+fn lluwen_may_put_a_milled_creature_or_land_back_on_top() {
+    // CR 701.17a + CR 608.2d: only the milled creature and land are offered.
+    let (offered, top) = lluwen(Some("Milled Land"));
+    assert_eq!(
+        offered,
+        vec!["Milled Creature".to_string(), "Milled Land".to_string()]
+    );
+    assert_eq!(top.as_deref(), Some("Milled Land"));
+}
+
+#[test]
+fn lluwen_may_decline_and_leave_the_library_as_milled() {
+    // Control: declining leaves the fifth card on top.
+    let (_, top) = lluwen(None);
+    assert_eq!(top.as_deref(), Some("Deep Bear"));
+}
