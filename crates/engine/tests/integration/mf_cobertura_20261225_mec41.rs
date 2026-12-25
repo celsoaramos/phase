@@ -870,6 +870,27 @@ fn moonlight_hunt_lets_the_shield_be_split() {
     );
 }
 
+const KAMAHLS_WILL: &str = "Choose one. If you control a commander as you cast this spell, you may choose both instead.\n• Until end of turn, any number of target lands you control become 1/1 Elemental creatures with vigilance, indestructible, and haste. They're still lands.\n• Choose target creature you don't control. Each creature you control deals damage equal to its power to that creature.";
+
+#[test]
+fn kamahls_will_lets_the_shield_be_split() {
+    assert_shield_split(
+        |sc| {
+            let (ll, _, wall) = two_sources(sc, 3, 4);
+            SpellTable {
+                spell: spell_card(sc, "Kamahl's Will", true, KAMAHLS_WILL),
+                targets: vec![TargetRef::Object(wall)],
+                lifelinker: ll,
+                recipient: wall,
+                modes: vec![1],
+                attach: None,
+            }
+        },
+        3,
+        4,
+    );
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -889,6 +910,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Terrific Team-Up", &[], &["Instant"], &[], "This spell costs {2} less to cast if you control a permanent with mana value 4 or greater.\nOne or two target creatures you control each get +1/+0 until end of turn. They each deal damage equal to their power to target creature an opponent controls."),
         ("Friendly Rivalry", &[], &["Instant"], &[], "Target creature you control and up to one other target legendary creature you control each deal damage equal to their power to target creature you don't control."),
         ("Moonlight Hunt", &[], &["Instant"], &[], "Choose target creature you don't control. Each creature you control that's a Wolf or a Werewolf deals damage equal to its power to that creature."),
+        ("Kamahl's Will", &[], &["Instant"], &[], "Choose one. If you control a commander as you cast this spell, you may choose both instead.\n• Until end of turn, any number of target lands you control become 1/1 Elemental creatures with vigilance, indestructible, and haste. They're still lands.\n• Choose target creature you don't control. Each creature you control deals damage equal to its power to that creature."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
