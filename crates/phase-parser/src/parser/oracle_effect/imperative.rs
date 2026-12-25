@@ -7405,8 +7405,17 @@ pub(super) fn parse_choose_ast(
     // revealed hand; the counted plural "choose two cards from it" picks that
     // many (the count is the selection's exact size).
     let choose_card_count = super::parse_choose_card_count(lower);
+    // "a nonland card with mana value X or less from it" (Venarian Glimmer):
+    // the restriction sits before the source.
+    let names_inline_restricted_card = nom_primitives::scan_at_word_boundaries(
+        lower,
+        super::parse_inline_restricted_choose_card_object,
+    )
+    .is_some();
     if nom_on_lower(text, lower, |input| value((), tag("choose ")).parse(input)).is_some()
-        && (nom_primitives::scan_contains(lower, "card from it") || choose_card_count >= 2)
+        && (nom_primitives::scan_contains(lower, "card from it")
+            || names_inline_restricted_card
+            || choose_card_count >= 2)
     {
         let choice_optional = nom_on_lower(text, lower, |input| {
             value((), tag("you may choose ")).parse(input)

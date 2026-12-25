@@ -680,3 +680,131 @@ fn lore_seeker_is_a_vanilla_two_two_in_the_game() {
     // Control: without flying the ground creature may block it.
     assert_eq!(draft_only_attacker(false), (true, 0, 18));
 }
+
+// ---------------------------------------------------------------------------
+// Venarian Glimmer {X}{U} Instant, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const VENARIAN_GLIMMER: &str = "Target player reveals their hand. You choose a nonland card with \
+mana value X or less from it. That player discards that card.";
+
+/// P0 casts Venarian Glimmer for `x` at P1, whose hand holds "Small" (mana
+/// value 2), "Big" (mana value 4) and a land. P0 picks "Big" when it is
+/// offered, else "Small". Returns the names offered and P1's graveyard.
+fn venarian_glimmer(x: u32) -> (Vec<String>, Vec<String>) {
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    let p1 = engine::game::scenario::P1;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..5 {
+        sc.add_basic_land(P0, ManaColor::Blue);
+    }
+    sc.add_spell_to_hand(p1, "Small", false)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Blue],
+        });
+    sc.add_spell_to_hand(p1, "Big", false)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 3,
+            shards: vec![ManaCostShard::Blue],
+        });
+    sc.add_land_to_hand(p1, "Island Card");
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Venarian Glimmer", true, VENARIAN_GLIMMER)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::X, ManaCostShard::Blue],
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let name = |runner: &GameRunner, id: &engine::types::identifiers::ObjectId| {
+        runner.state().objects[id].name.clone()
+    };
+    let mut offered = Vec::new();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseXValue { .. } => {
+                act(&mut runner, GameAction::ChooseX { value: x });
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Player(p1)],
+                    },
+                );
+            }
+            WaitingFor::RevealChoice {
+                player,
+                cards,
+                filter,
+                ..
+            } => {
+                assert_eq!(player, P0, "the caster chooses");
+                let legal: Vec<_> = cards
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        engine::ai_support::legal_actions(runner.state())
+                            .contains(&GameAction::SelectCards { cards: vec![*id] })
+                    })
+                    .collect();
+                let _ = filter;
+                offered = legal.iter().map(|id| name(&runner, id)).collect();
+                offered.sort();
+                let pick = legal
+                    .iter()
+                    .copied()
+                    .find(|id| name(&runner, id) == "Big")
+                    .or_else(|| legal.first().copied())
+                    .expect("a legal card");
+                act(&mut runner, GameAction::SelectCards { cards: vec![pick] });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let mut graveyard: Vec<String> = runner.state().players[1]
+        .graveyard
+        .iter()
+        .map(|id| name(&runner, id))
+        .collect();
+    graveyard.sort();
+    (offered, graveyard)
+}
+
+#[test]
+fn venarian_glimmer_offers_only_nonland_cards_up_to_x() {
+    // CR 202.3 + CR 107.3: X = 2 admits "Small" (2) only; the land and "Big"
+    // (4) are not choosable.
+    assert_eq!(
+        venarian_glimmer(2),
+        (vec!["Small".to_string()], vec!["Small".to_string()])
+    );
+}
+
+#[test]
+fn venarian_glimmer_with_a_larger_x_can_take_the_bigger_card() {
+    // Control: X = 4 also admits "Big", which is taken.
+    assert_eq!(
+        venarian_glimmer(4),
+        (
+            vec!["Big".to_string(), "Small".to_string()],
+            vec!["Big".to_string()]
+        )
+    );
+}

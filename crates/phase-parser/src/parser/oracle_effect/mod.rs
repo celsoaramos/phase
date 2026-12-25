@@ -51883,7 +51883,10 @@ fn parse_imperative_effect_inner(tp: TextPair, ctx: &mut ParseContext) -> Parsed
 ///   - "a color" / "a creature type" / "a card type" / "a card name" — different mechanics
 fn is_choose_as_targeting(rest: &str) -> bool {
     // Already handled elsewhere
-    if scan_contains_phrase(rest, "card from it") {
+    if scan_contains_phrase(rest, "card from it")
+        || nom_primitives::scan_at_word_boundaries(rest, parse_inline_restricted_choose_card_object)
+            .is_some()
+    {
         return false;
     }
 
@@ -53064,18 +53067,9 @@ struct ChooseCardObject<'a> {
 /// Source anaphor of a choose-from-revealed-cards object phrase: "card from it",
 /// "card from among them" or "card from among those", ending at a word boundary.
 fn parse_choose_card_source(input: &str) -> OracleResult<'_, ()> {
-    value(
-        (),
-        terminated(
-            preceded(
-                alt((tag("cards from "), tag("card from "))),
-                alt((
-                    tag("it"),
-                    preceded(tag("among "), alt((tag("them"), tag("those")))),
-                )),
-            ),
-            peek(alt((eof, tag(" "), tag("."), tag(",")))),
-        ),
+    preceded(
+        alt((tag("cards "), tag("card "))),
+        parse_choose_card_source_tail,
     )
     .parse(input)
 }
@@ -53090,7 +53084,53 @@ fn parse_choose_card_object(input: &str) -> OracleResult<'_, ChooseCardObject<'_
     alt((
         parse_counted_choose_card_object,
         parse_single_choose_card_object,
+        parse_inline_restricted_choose_card_object,
     ))
+    .parse(input)
+}
+
+/// CR 608.2d: the restriction may sit between the noun and the source —
+/// "<article> [descriptor] card with <restriction> from it" (Venarian
+/// Glimmer: "a nonland card with mana value X or less from it"). It names the
+/// same single-card choice as the trailing-restriction form.
+fn parse_inline_restricted_choose_card_object(
+    input: &str,
+) -> OracleResult<'_, ChooseCardObject<'_>> {
+    let (input, _) = opt(nom_primitives::parse_article).parse(input)?;
+    let (input, descriptor) = alt((
+        value("", peek(tag("card with "))),
+        terminated(take_until(" card with "), tag(" ")),
+    ))
+    .parse(input)?;
+    let (input, _) = tag("card ").parse(input)?;
+    let (input, restriction) = take_until(" from ").parse(input)?;
+    let (input, ()) = preceded(tag(" "), parse_choose_card_source_tail).parse(input)?;
+    Ok((
+        input,
+        ChooseCardObject {
+            descriptor: descriptor.trim(),
+            restriction: restriction.trim(),
+            count: 1,
+        },
+    ))
+}
+
+/// "from {it | among them | among those}" closing a choose-card object whose
+/// noun came earlier.
+fn parse_choose_card_source_tail(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        terminated(
+            preceded(
+                tag("from "),
+                alt((
+                    tag("it"),
+                    preceded(tag("among "), alt((tag("them"), tag("those")))),
+                )),
+            ),
+            peek(alt((eof, tag(" "), tag("."), tag(",")))),
+        ),
+    )
     .parse(input)
 }
 

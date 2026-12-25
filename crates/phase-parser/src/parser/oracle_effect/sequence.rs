@@ -12613,6 +12613,14 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         }
         Effect::RevealHand { .. }
             if nom_primitives::scan_contains(&lower, "card from it")
+                // CR 608.2d: the restriction may precede the source ("a
+                // nonland card with mana value X or less from it" — Venarian
+                // Glimmer).
+                || nom_primitives::scan_at_word_boundaries(
+                    &lower,
+                    super::parse_inline_restricted_choose_card_object,
+                )
+                .is_some()
                 // CR 608.2d: only the counted plural CHOICE ("you choose two
                 // cards from it") picks from the revealed hand; a bare "cards
                 // from it" (Hour of Glory's "exiles all cards from it with the

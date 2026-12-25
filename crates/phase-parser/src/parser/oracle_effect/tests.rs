@@ -37822,6 +37822,51 @@ fn fused_reveal_hand_and_choose_populates_card_filter() {
     );
 }
 
+/// CR 608.2d: the restriction may sit before the source — "a nonland card with
+/// mana value X or less from it" (Venarian Glimmer) is the same single choice
+/// from the revealed hand, fused onto the one reveal (no second reveal of the
+/// caster's hand).
+#[test]
+fn reveal_hand_choice_with_restriction_before_the_source() {
+    let def = parse_effect_chain(
+        "Target player reveals their hand. You choose a nonland card with mana value X or less \
+         from it. That player discards that card.",
+        AbilityKind::Spell,
+    );
+    let Effect::RevealHand {
+        target,
+        card_filter: TargetFilter::Typed(tf),
+        ..
+    } = def.effect.as_ref()
+    else {
+        panic!("expected one RevealHand with a filter, got {def:#?}");
+    };
+    assert_eq!(*target, TargetFilter::Player);
+    assert!(
+        tf.type_filters
+            .iter()
+            .any(|t| matches!(t, TypeFilter::Non(inner) if **inner == TypeFilter::Land)),
+        "{tf:?}"
+    );
+    assert!(
+        tf.properties.iter().any(|p| matches!(
+            p,
+            FilterProp::Cmc {
+                comparator: Comparator::LE,
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::Variable { .. }
+                }
+            }
+        )),
+        "{tf:?}"
+    );
+    let sub = def.sub_ability.as_deref().expect("discard follows");
+    assert!(
+        matches!(sub.effect.as_ref(), Effect::DiscardCard { .. }),
+        "{sub:#?}"
+    );
+}
+
 #[test]
 fn kamahls_summons_binds_each_reveal_to_the_scoped_hand_owner() {
     let def = parse_effect_chain(
