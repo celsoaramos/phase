@@ -802,6 +802,41 @@ fn terrific_team_up_lets_the_shield_be_split() {
     );
 }
 
+const FRIENDLY_RIVALRY: &str = "Target creature you control and up to one other target legendary creature you control each deal damage equal to their power to target creature you don't control.";
+
+#[test]
+fn friendly_rivalry_lets_the_shield_be_split() {
+    assert_shield_split(
+        |sc| {
+            let ll = {
+                let mut b = sc.add_creature(P0, "Lifelink Striker", 3, 3);
+                b.lifelink();
+                b.id()
+            };
+            let pl = {
+                let mut b = sc.add_creature(P0, "Legendary Striker", 4, 4);
+                b.as_legendary();
+                b.id()
+            };
+            let wall = sc.add_creature(P1, "Shielded Wall", 0, 20).id();
+            SpellTable {
+                spell: spell_card(sc, "Friendly Rivalry", true, FRIENDLY_RIVALRY),
+                targets: vec![
+                    TargetRef::Object(ll),
+                    TargetRef::Object(pl),
+                    TargetRef::Object(wall),
+                ],
+                lifelinker: ll,
+                recipient: wall,
+                modes: Vec::new(),
+                attach: None,
+            }
+        },
+        3,
+        4,
+    );
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -819,6 +854,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Band Together", &[], &["Instant"], &[], "Up to two target creatures you control each deal damage equal to their power to another target creature."),
         ("Coordinated Clobbering", &[], &["Sorcery"], &[], "Tap one or two target untapped creatures you control. They each deal damage equal to their power to target creature an opponent controls."),
         ("Terrific Team-Up", &[], &["Instant"], &[], "This spell costs {2} less to cast if you control a permanent with mana value 4 or greater.\nOne or two target creatures you control each get +1/+0 until end of turn. They each deal damage equal to their power to target creature an opponent controls."),
+        ("Friendly Rivalry", &[], &["Instant"], &[], "Target creature you control and up to one other target legendary creature you control each deal damage equal to their power to target creature you don't control."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
