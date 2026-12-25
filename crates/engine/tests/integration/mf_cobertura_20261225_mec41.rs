@@ -1891,6 +1891,39 @@ fn epochrasite_counters_only_when_not_cast_from_hand() {
     assert_eq!(epochrasite_counters(true), 0);
 }
 
+/// Play P0's turn forward to `phase`, declaring `attackers` when asked, no blocks, and
+/// passing priority (which resolves anything on the stack) at every other stop.
+fn play_to_phase(
+    runner: &mut GameRunner,
+    phase: Phase,
+    attackers: &[(ObjectId, engine::game::combat::AttackTarget)],
+) {
+    for _ in 0..64 {
+        if runner.state().phase == phase && runner.state().stack.is_empty() {
+            return;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } => {
+                runner
+                    .declare_attackers(attackers)
+                    .expect("P0 declares attackers");
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(GameAction::DeclareBlockers {
+                        assignments: Vec::new(),
+                    })
+                    .expect("no blocks");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.pass_holding_team().expect("the holding team passes");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("never reached {phase:?}");
+}
+
 const ERG_RAIDERS: &str = "At the beginning of your end step, if this creature didn't attack this turn, it deals 2 damage to you unless it came under your control this turn.";
 
 /// P0's life change by the end of P0's end step with Erg Raiders: stolen from P1 this turn
@@ -1930,29 +1963,7 @@ fn erg_raiders_life_change(stolen: bool, attacks: bool) -> i32 {
     } else {
         Vec::new()
     };
-    for _ in 0..64 {
-        if runner.state().phase == Phase::End {
-            break;
-        }
-        match runner.state().waiting_for.clone() {
-            WaitingFor::DeclareAttackers { .. } => {
-                runner
-                    .declare_attackers(&attackers)
-                    .expect("P0 declares attackers");
-            }
-            WaitingFor::DeclareBlockers { .. } => {
-                runner
-                    .act(GameAction::DeclareBlockers {
-                        assignments: Vec::new(),
-                    })
-                    .expect("P1 does not block");
-            }
-            WaitingFor::Priority { .. } => {
-                runner.pass_holding_team().expect("the holding team passes");
-            }
-            other => panic!("unexpected prompt {other:?}"),
-        }
-    }
+    play_to_phase(&mut runner, Phase::End, &attackers);
     assert_eq!(runner.state().phase, Phase::End);
     drive(
         &mut runner,
@@ -1971,4 +1982,81 @@ fn erg_raiders_punishes_only_a_held_creature_that_stayed_home() {
     assert_eq!(erg_raiders_life_change(false, false), -2);
     assert_eq!(erg_raiders_life_change(true, false), 0);
     assert_eq!(erg_raiders_life_change(false, true), 0);
+}
+
+const KOSEI: &str = "As long as Kosei is enchanted, equipped, and has a counter on it, Kosei has \"Whenever Kosei deals combat damage to an opponent, you draw that many cards and Kosei deals that much damage to each other opponent.\"";
+
+/// Kosei, Penitent Warlord at a three-player table: P0 enchants it with a +1/+0 Aura and
+/// equips a +2/+0 Equipment, with a +1/+1 counter when `countered`, then attacks P1.
+/// Returns (cards P0 drew, P1's life loss, P2's life loss).
+fn kosei_attack(countered: bool) -> (usize, i32, i32) {
+    let p2 = PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 11);
+    sc.at_phase(Phase::PreCombatMain);
+    let kosei = sc
+        .add_creature_from_oracle(P0, "Kosei, Penitent Warlord", 0, 5, KOSEI)
+        .id();
+    if countered {
+        sc.with_counter(kosei, engine::types::counter::CounterType::Plus1Plus1, 1);
+    }
+    const MANTLE: &str = "Enchant creature\nEnchanted creature gets +1/+0.";
+    let aura = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Battle Mantle", MANTLE)
+        .with_subtypes(vec!["Aura"])
+        .with_mana_cost(ManaCost::generic(0))
+        .from_oracle_text_with_keywords(&["Enchant"], MANTLE)
+        .id();
+    let blade = sc
+        .add_artifact_from_oracle(
+            P0,
+            "Sparring Blade",
+            "Equipped creature gets +2/+0.\nEquip {0}",
+        )
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let library: Vec<String> = (1..=8).map(|i| format!("Filler {i}")).collect();
+    let library: Vec<&str> = library.iter().map(String::as_str).collect();
+    sc.with_library_top(P0, &library);
+    let mut runner = sc.build();
+    cast_and_drive(
+        &mut runner,
+        aura,
+        vec![TargetRef::Object(kosei)],
+        &[],
+        Vec::new(),
+        &mut Vec::new(),
+    );
+    activate_and_drive(
+        &mut runner,
+        blade,
+        0,
+        vec![TargetRef::Object(kosei)],
+        Vec::new(),
+        &mut Vec::new(),
+    );
+    let hand = runner.state().players[0].hand.len();
+    let (p1, p2_life) = (runner.life(P1), runner.life(p2));
+    play_to_phase(
+        &mut runner,
+        Phase::EndCombat,
+        &[(kosei, engine::game::combat::AttackTarget::Player(P1))],
+    );
+    (
+        runner.state().players[0].hand.len() - hand,
+        p1 - runner.life(P1),
+        p2_life - runner.life(p2),
+    )
+}
+
+/// CR 301.5a + CR 303.4 + CR 122.1: enchanted, equipped and countered, Kosei's 4 combat
+/// damage to P1 draws P0 four cards and deals 4 to the other opponent.
+#[test]
+fn kosei_with_all_three_states_draws_and_burns_the_other_opponent() {
+    assert_eq!(kosei_attack(true), (4, 4, 4));
+}
+
+/// Control: without a counter the granted trigger is absent; the 3 combat damage is all.
+#[test]
+fn kosei_missing_a_counter_grants_nothing() {
+    assert_eq!(kosei_attack(false), (0, 3, 0));
 }

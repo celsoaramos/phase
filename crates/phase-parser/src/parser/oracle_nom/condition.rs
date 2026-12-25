@@ -3006,6 +3006,25 @@ fn parse_source_attachment_state_list(input: &str) -> OracleResult<'_, StaticCon
     Ok((rest, connective.build(vec![first, second])))
 }
 
+/// CR 301.5a + CR 303.4 + CR 122.1: "<subject> is enchanted, equipped, and has
+/// a counter on it" (Kosei, Penitent Warlord) — a serial list of source states
+/// sharing one subject: attachment states under one copula, closed by a
+/// counter-has state. Every state must hold.
+fn parse_source_state_serial_list(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = parse_source_subject(input)?;
+    let (rest, _) = tag("is ").parse(rest)?;
+    let (rest, mut states) =
+        nom::multi::separated_list1(tag(", "), parse_source_attachment_state).parse(rest)?;
+    let (rest, _) = alt((tag(", and "), tag(" and "))).parse(rest)?;
+    let (rest, (counters, minimum, maximum)) = parse_has_counters_predicate(rest)?;
+    states.push(StaticCondition::HasCounters {
+        counters,
+        minimum,
+        maximum,
+    });
+    Ok((rest, StaticCondition::And { conditions: states }))
+}
+
 /// CR 301.5a: Parse "<subject> is equipped" → SourceIsEquipped.
 fn parse_source_is_equipped(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = parse_source_subject(input)?;
@@ -3278,9 +3297,14 @@ fn parse_source_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
         // "is attacking" / "is blocking" / "is blocked" / "is attacking or blocking"
         // and their negations ("isn't attacking", etc.).
         parse_combat_state_predicate,
+        // CR 301.5a + CR 303.4 + CR 122.1: "~ is enchanted, equipped, and has a
+        // counter on it" — the serial list precedes the two-state list.
         // CR 301.5a + CR 303.4: "~ is enchanted or equipped" — must precede the
         // single-state arms, which would stop after the first predicate.
-        parse_source_attachment_state_list,
+        alt((
+            parse_source_state_serial_list,
+            parse_source_attachment_state_list,
+        )),
         // CR 301.5a: "~ is equipped" / "this creature is equipped" / etc.
         parse_source_is_equipped,
         // CR 701.37: "~ is monstrous" / "this creature is monstrous" / etc.
@@ -3567,6 +3591,13 @@ fn parse_has_counters_axes(
     input: &str,
 ) -> OracleResult<'_, (CounterConditionSubject, CounterMatch, u32, Option<u32>)> {
     let (rest, subject) = parse_counter_condition_subject(input)?;
+    let (rest, (counters, minimum, maximum)) = parse_has_counters_predicate(rest)?;
+    Ok((rest, (subject, counters, minimum, maximum)))
+}
+
+/// CR 122.1: the predicate of a counter-has condition, after its subject:
+/// "has <quantity> [type] counter[s] on it" / "doesn't have a [type] counter on it".
+fn parse_has_counters_predicate(rest: &str) -> OracleResult<'_, (CounterMatch, u32, Option<u32>)> {
     // CR 122.1: "doesn't have a [type] counter on it" (Shatterskull Charger) is
     // the "has no [type] counters" bound spelled as a negated verb.
     let (rest, negated) = alt((
@@ -3599,7 +3630,7 @@ fn parse_has_counters_axes(
     // through the shared recipient-pronoun combinator (single authority).
     let (rest, _) = preceded(tag(" on "), parse_object_recipient_pronoun).parse(rest)?;
 
-    Ok((rest, (subject, counters, minimum, maximum)))
+    Ok((rest, (counters, minimum, maximum)))
 }
 
 /// CR 122.1 + CR 608.2c: identifies only a leading `if it has … counter on it,`
@@ -31046,6 +31077,34 @@ mod tests {
                 comparator: Comparator::GE,
                 rhs: QuantityExpr::Fixed { value: 1 },
             }
+        );
+    }
+
+    /// CR 301.5a + CR 303.4 + CR 122.1: a serial list of source states under one
+    /// subject ("~ is enchanted, equipped, and has a counter on it") needs every
+    /// state; the two-state attachment list still reads as before.
+    #[test]
+    fn source_state_serial_list_requires_every_state() {
+        assert_eq!(
+            parse_inner_condition("~ is enchanted, equipped, and has a counter on it"),
+            Ok((
+                "",
+                StaticCondition::And {
+                    conditions: vec![
+                        StaticCondition::SourceIsEnchanted,
+                        StaticCondition::SourceIsEquipped,
+                        StaticCondition::HasCounters {
+                            counters: CounterMatch::Any,
+                            minimum: 1,
+                            maximum: None,
+                        },
+                    ],
+                }
+            ))
+        );
+        assert_eq!(
+            parse_inner_condition("~ is enchanted or equipped").map(|(rest, _)| rest),
+            Ok("")
         );
     }
 
