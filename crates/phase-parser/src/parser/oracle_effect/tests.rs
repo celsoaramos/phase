@@ -33464,6 +33464,42 @@ fn cant_be_regenerated_damage_rider_flamebreak_plural() {
     ));
 }
 
+/// CR 608.2c + CR 615.1a: Ballista Wielder — "This creature deals 1 damage to
+/// any target. A creature dealt damage this way can't block this turn." The
+/// participle subject binds the same published set as the regen rider, so a
+/// player recipient or a prevented hit restricts nothing.
+#[test]
+fn dealt_damage_this_way_subject_restriction_binds_the_published_set() {
+    use crate::types::statics::StaticMode;
+    let def = parse_effect_chain(
+        "~ deals 1 damage to any target. A creature dealt damage this way can't block this turn.",
+        AbilityKind::Activated,
+    );
+    assert!(matches!(&*def.effect, Effect::DealDamage { .. }));
+    let sub = def
+        .sub_ability
+        .as_ref()
+        .expect("the restriction attaches to the damage clause");
+    let Effect::GenericEffect {
+        static_abilities,
+        target,
+        ..
+    } = &*sub.effect
+    else {
+        panic!("expected GenericEffect, got {:?}", sub.effect);
+    };
+    assert_eq!(
+        *target,
+        Some(TargetFilter::TrackedSet {
+            id: TrackedSetId(0)
+        })
+    );
+    let sd = static_abilities.first().expect("a CantBlock static");
+    assert_eq!(sd.mode, StaticMode::CantBlock);
+    assert_eq!(sd.affected, Some(TargetFilter::ParentTarget));
+    assert_eq!(sub.duration, Some(Duration::UntilEndOfTurn));
+}
+
 /// CR 608.2c + CR 701.19c: Jaya Ballard, Task Mage mode 2 — "{1}{R}, {T},
 /// Discard a card: Jaya Ballard deals 3 damage to any target. A creature
 /// dealt damage this way can't be regenerated this turn." The activated

@@ -1692,3 +1692,100 @@ fn oscorp_industries_not_discarded_this_turn_stays_put() {
     assert_eq!(runner.state().objects[&oscorp].zone, Zone::Graveyard);
     assert_eq!(runner.life(P0), 20);
 }
+
+const BALLISTA_WIELDER: &str = "{2}{R}: This creature deals 1 damage to any target. A creature dealt damage this way can't block this turn.\nNightbound (If a player casts at least two spells during their own turn, it becomes day next turn.)";
+
+/// Ballista Wielder (P0, with three Mountains) and an attacker of P0's; P1 holds two 1/3
+/// creatures, the first shielded for `shield` damage first when `Some`.
+/// Returns (runner, wielder, attacker, struck, bystander).
+fn ballista_table(shield: Option<u32>) -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let wielder = sc
+        .add_creature_from_oracle(P0, "Ballista Wielder", 3, 2, BALLISTA_WIELDER)
+        .id();
+    let attacker = sc.add_creature(P0, "Raider", 2, 2).id();
+    let struck = sc.add_creature(P1, "Struck Guard", 1, 3).id();
+    let bystander = sc.add_creature(P1, "Other Guard", 1, 3).id();
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::Red);
+    }
+    let shield_spell = shield.map(|n| shield_spell(&mut sc, n));
+    let mut runner = sc.build();
+    if let Some(spell) = shield_spell {
+        cast_and_drive(
+            &mut runner,
+            spell,
+            vec![TargetRef::Object(struck)],
+            &[],
+            Vec::new(),
+            &mut Vec::new(),
+        );
+    }
+    (runner, wielder, attacker, struck, bystander)
+}
+
+/// CR 608.2c + CR 615.1a: the creature dealt 1 damage can't block this turn; the other one
+/// still can.
+#[test]
+fn ballista_wielder_stops_the_damaged_creature_from_blocking() {
+    let (mut runner, wielder, attacker, struck, bystander) = ballista_table(None);
+    activate_and_drive(
+        &mut runner,
+        wielder,
+        0,
+        vec![TargetRef::Object(struck)],
+        Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(runner.state().objects[&struck].damage_marked, 1);
+    assert!(!engine::game::combat::can_block_pair(
+        runner.state(),
+        struck,
+        attacker
+    ));
+    assert!(engine::game::combat::can_block_pair(
+        runner.state(),
+        bystander,
+        attacker
+    ));
+}
+
+/// Controls: a player target restricts no creature, and a creature whose damage is
+/// prevented was not dealt damage this way, so it still blocks.
+#[test]
+fn ballista_wielder_leaves_undamaged_creatures_free_to_block() {
+    let (mut runner, wielder, attacker, struck, bystander) = ballista_table(None);
+    activate_and_drive(
+        &mut runner,
+        wielder,
+        0,
+        vec![TargetRef::Player(P1)],
+        Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(runner.life(P1), 19);
+    for guard in [struck, bystander] {
+        assert!(engine::game::combat::can_block_pair(
+            runner.state(),
+            guard,
+            attacker
+        ));
+    }
+
+    let (mut runner, wielder, attacker, struck, _) = ballista_table(Some(1));
+    activate_and_drive(
+        &mut runner,
+        wielder,
+        0,
+        vec![TargetRef::Object(struck)],
+        Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(runner.state().objects[&struck].damage_marked, 0);
+    assert!(engine::game::combat::can_block_pair(
+        runner.state(),
+        struck,
+        attacker
+    ));
+}
