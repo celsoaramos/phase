@@ -4244,6 +4244,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::Modified
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn

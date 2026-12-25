@@ -7512,6 +7512,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn
         | FilterProp::DealtDamageThisTurn { .. }
@@ -10481,6 +10482,7 @@ fn rebind_compound_slot_referent_in_prop(prop: &mut FilterProp) {
         FilterProp::CanEnchant { target }
         | FilterProp::DifferentNameFrom { filter: target }
         | FilterProp::DistinctFrom { reference: target }
+        | FilterProp::PairedWith { reference: target }
         | FilterProp::TargetsOnly { filter: target }
         | FilterProp::Targets { filter: target } => {
             rebind_compound_slot_referent_to_prior_target(target);

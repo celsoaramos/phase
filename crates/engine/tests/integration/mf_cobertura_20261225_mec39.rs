@@ -292,3 +292,67 @@ fn archfiend_of_spite_declined_costs_life_and_own_source_does_not_trigger() {
     assert_eq!(runner.state().players[1].life, 20);
     assert_eq!(runner.state().players[0].life, 20);
 }
+
+// ---------------------------------------------------------------------------
+// Joint Assault
+// ---------------------------------------------------------------------------
+
+const JOINT_ASSAULT: &str = "Target creature gets +2/+2 until end of turn. If it's paired with a creature, that creature also gets +2/+2 until end of turn.";
+
+/// Three 2/2s under P0: `soulbonded` and `partner` paired with each other
+/// (CR 702.95b), `loner` unpaired. Casts Joint Assault on `victim` and returns
+/// each creature's resulting power and toughness.
+fn joint_assault_on(pick: usize) -> [(i32, i32); 3] {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let soulbonded = sc.add_creature(P0, "Soulbonded", 2, 2).id();
+    let partner = sc.add_creature(P0, "Partner", 2, 2).id();
+    let loner = sc.add_creature(P0, "Loner", 2, 2).id();
+    let assault = sc
+        .add_spell_to_hand_from_oracle(P0, "Joint Assault", true, JOINT_ASSAULT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 0,
+        })
+        .id();
+    sc.with_mana_pool(P0, pool(&[ManaType::Green]));
+    let mut runner = sc.build();
+    engine::game::pairing::pair_objects(runner.state_mut(), soulbonded, partner, P0);
+    let creatures = [soulbonded, partner, loner];
+    let victim = creatures[pick];
+    cast(&mut runner, assault);
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(victim)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt while casting Joint Assault: {other:?}"),
+        };
+        runner.act(action).expect("the action is accepted");
+    }
+    assert_eq!(
+        runner.state().objects[&assault].zone,
+        Zone::Graveyard,
+        "Joint Assault resolved"
+    );
+    creatures.map(|id| {
+        let obj = &runner.state().objects[&id];
+        (obj.power.unwrap_or(0), obj.toughness.unwrap_or(0))
+    })
+}
+
+/// CR 702.95b + CR 611.2a: the target is paired, so "that creature" — the
+/// creature it's paired with — also gets +2/+2; the unpaired bystander does
+/// not. The partner is not a target of the spell.
+#[test]
+fn joint_assault_pumps_the_target_and_the_creature_it_is_paired_with() {
+    assert_eq!(joint_assault_on(0), [(4, 4), (4, 4), (2, 2)]);
+}
+
+/// Control: an unpaired target names no partner, so only it gets +2/+2.
+#[test]
+fn joint_assault_on_an_unpaired_creature_pumps_only_the_target() {
+    assert_eq!(joint_assault_on(2), [(2, 2), (2, 2), (4, 4)]);
+}

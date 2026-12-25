@@ -6159,6 +6159,27 @@ fn detect_condition_if(
     if statics_have_subtype_instead_split(parsed) {
         return;
     }
+    // CR 702.95b: "If it's paired with a creature, that creature gets …"
+    // (Joint Assault) — the guard's referent is the partner population itself
+    // (a `PumpAll` over `FilterProp::PairedWith`), empty when the object is
+    // unpaired.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("paired with a creature, that creature ")
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::PumpAll {
+                    target: crate::types::ability::TargetFilter::Typed(typed),
+                    ..
+                } if typed
+                    .properties
+                    .iter()
+                    .any(|prop| matches!(prop, FilterProp::PairedWith { .. }))
+            )
+        })
+    {
+        return;
+    }
     // CR 115.9b + CR 602.2b: "<ability> costs {N} less to activate if it
     // targets <filter>" carries the gate as the cost modifier's `targets`
     // filter (Ghostfire Blade).

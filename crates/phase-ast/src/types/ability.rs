@@ -8773,6 +8773,16 @@ pub enum FilterProp {
     OtherThanEarlierTargets,
     /// CR 702.95b: Matches objects that are not paired with another creature.
     Unpaired,
+    /// CR 702.95b: Matches the creature paired with any object the `reference`
+    /// filter resolves to — "the creature another creature is paired with".
+    /// Joint Assault's "If it's paired with a creature, that creature also gets
+    /// +2/+2" pairs `PairedWith { reference: ParentTarget }` with a mass pump:
+    /// an unpaired target names no partner, so nothing else is pumped. The
+    /// relational dual of [`FilterProp::Unpaired`], resolved like
+    /// [`FilterProp::DistinctFrom`]'s reference.
+    PairedWith {
+        reference: Box<TargetFilter>,
+    },
     /// CR 603.4 + CR 109.3: Matches any object that is NOT the object that caused
     /// the currently-evaluating trigger to fire (the "triggering object"). Distinct
     /// from `Another`, whose live-object matcher excludes a bound recipient, else
@@ -9379,6 +9389,7 @@ impl FilterProp {
             // against, not a membership restriction — see the fn docs.
             FilterProp::DifferentNameFrom { .. }
             | FilterProp::DistinctFrom { .. }
+            | FilterProp::PairedWith { .. }
             | FilterProp::SharesQuality { .. }
             | FilterProp::Targets { .. }
             | FilterProp::TargetsOnly { .. }
@@ -10786,6 +10797,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn
         | FilterProp::DealtDamageThisTurn { .. }
@@ -10952,7 +10964,9 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         FilterProp::CanEnchant { target } => recurse(target),
         FilterProp::DifferentNameFrom { filter } => recurse(filter),
         // CR 109.1 + CR 120.3: the object-identity reference.
-        FilterProp::DistinctFrom { reference } => recurse(reference),
+        FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
+            recurse(reference)
+        }
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`,
         // so a leaf reference inside the host filter is found by the same
         // traversal the siblings above use.
@@ -11275,7 +11289,9 @@ pub fn filter_prop_grammar_any(
         || match prop {
             FilterProp::CanEnchant { target } => filter_grammar_any(target, visit),
             FilterProp::DifferentNameFrom { filter } => filter_grammar_any(filter, visit),
-            FilterProp::DistinctFrom { reference } => filter_grammar_any(reference, visit),
+            FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
+                filter_grammar_any(reference, visit)
+            }
             FilterProp::SharesQuality { reference, .. } => reference
                 .as_deref()
                 .is_some_and(|inner| filter_grammar_any(inner, visit)),
@@ -11909,15 +11925,17 @@ pub fn rewrite_filter_prop<C>(
             object_information_available,
             slot_context,
         ),
-        FilterProp::DistinctFrom { reference } => rewrite_filter_props(
-            reference,
-            rewrite_node,
-            rewrite,
-            post_property,
-            complete,
-            object_information_available,
-            slot_context,
-        ),
+        FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
+            rewrite_filter_props(
+                reference,
+                rewrite_node,
+                rewrite,
+                post_property,
+                complete,
+                object_information_available,
+                slot_context,
+            )
+        }
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`, so
         // every generic rewrite (declared groups, chosen card types, owner
         // authority, …) must descend into it — this is the traversal the
@@ -12958,7 +12976,9 @@ pub fn filter_refs_parent_target(filter: &TargetFilter) -> bool {
 /// property its `Not`/`AnyOf` combinators nest, names the parent's target.
 fn filter_prop_refs_parent_target(prop: &FilterProp) -> bool {
     match prop {
-        FilterProp::DistinctFrom { reference } => filter_refs_parent_target(reference),
+        FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
+            filter_refs_parent_target(reference)
+        }
         // CR 701.3a: a mass object set defined by attachment to the
         // parent referent ("destroy all Auras attached to that
         // creature") names the parent inside the host filter, so
@@ -13567,7 +13587,7 @@ pub fn filter_requires_parent_target_object(filter: &TargetFilter) -> bool {
         TargetFilter::Typed(typed) => typed.properties.iter().any(|property| {
             matches!(
                 property,
-                FilterProp::DistinctFrom { reference }
+                FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference }
                     if filter_requires_parent_target_object(reference)
             )
         }),
@@ -13829,7 +13849,9 @@ pub const EVENT_SUBJECT_ANAPHORS: [TargetFilter; 2] =
 pub fn filter_refs_event_subject(filter: &TargetFilter, anaphor: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Typed(typed) => typed.properties.iter().any(|prop| match prop {
-            FilterProp::DistinctFrom { reference } => filter_refs_event_subject(reference, anaphor),
+            FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
+                filter_refs_event_subject(reference, anaphor)
+            }
             // CR 608.2k + CR 701.3a: a mass object set defined by attachment to
             // the trigger event's subject or its object slot ("destroy all Auras
             // attached to that creature") names the event referent inside the
@@ -14702,7 +14724,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         // Reference positions evaluated without the parked channel: the
         // `DistinctFrom` event route, `CanEnchant` hosts, stack-entry
         // checks, and name scans.
-        FilterProp::DistinctFrom { reference } => {
+        FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
             target_filter_has_unsupported_selected_ref(reference, true)
         }
         FilterProp::CanEnchant { target } => {
@@ -33305,6 +33327,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         // recipient. Do not walk their payloads.
         FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::Targets { .. }
         | FilterProp::TargetsOnly { .. }
         // CR 701.3a: the filter-matched host axis resolves its host set from the
@@ -33686,6 +33709,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -34331,6 +34355,9 @@ fn normalized_filter_prop(prop: FilterProp) -> FilterProp {
             filter: Box::new(filter.normalized()),
         },
         FilterProp::DistinctFrom { reference } => FilterProp::DistinctFrom {
+            reference: Box::new(reference.normalized()),
+        },
+        FilterProp::PairedWith { reference } => FilterProp::PairedWith {
             reference: Box::new(reference.normalized()),
         },
         FilterProp::SharesQuality {

@@ -4733,6 +4733,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::Named { .. }
         | FilterProp::SameName

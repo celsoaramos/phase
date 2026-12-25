@@ -10466,7 +10466,7 @@ fn declined_search_property_dependency(
 ) -> bool {
     match property {
         FilterProp::InTrackedSet { id } => *id == TrackedSetId(0),
-        FilterProp::DistinctFrom { reference } => {
+        FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
             declined_search_filter_dependency(state, reference, information, context)
         }
         FilterProp::Cmc { value, .. } | FilterProp::PtComparison { value, .. } => {

@@ -1008,6 +1008,7 @@ impl EventObjectSnapshot {
             | FilterProp::IsChosenColor
             | FilterProp::MatchesLastChosenCardPredicate
             | FilterProp::DistinctFrom { .. }
+            | FilterProp::PairedWith { .. }
             | FilterProp::CouldBeTargetedByTriggeringSpell
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost

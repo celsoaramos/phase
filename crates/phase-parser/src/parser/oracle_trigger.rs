@@ -5747,6 +5747,7 @@ fn rebind_parent_target_controller_in_prop(prop: &mut FilterProp) {
         FilterProp::CanEnchant { target }
         | FilterProp::DifferentNameFrom { filter: target }
         | FilterProp::DistinctFrom { reference: target }
+        | FilterProp::PairedWith { reference: target }
         | FilterProp::TargetsOnly { filter: target }
         | FilterProp::Targets { filter: target } => {
             rebind_parent_target_controller_in_filter(target);
@@ -5826,6 +5827,7 @@ fn rebind_parent_target_to_event_target_in_prop(prop: &mut FilterProp) {
         FilterProp::CanEnchant { target }
         | FilterProp::DifferentNameFrom { filter: target }
         | FilterProp::DistinctFrom { reference: target }
+        | FilterProp::PairedWith { reference: target }
         | FilterProp::TargetsOnly { filter: target }
         | FilterProp::Targets { filter: target } => {
             rebind_parent_target_to_event_target_in_filter(target);
@@ -5874,6 +5876,7 @@ fn filter_prop_contains_event_target(prop: &FilterProp) -> bool {
         FilterProp::CanEnchant { target }
         | FilterProp::DifferentNameFrom { filter: target }
         | FilterProp::DistinctFrom { reference: target }
+        | FilterProp::PairedWith { reference: target }
         | FilterProp::TargetsOnly { filter: target }
         | FilterProp::Targets { filter: target } => target_filter_contains_event_target(target),
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`, so

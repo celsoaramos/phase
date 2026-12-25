@@ -60732,7 +60732,46 @@ fn strip_chain_leading_conditional(
             body,
         );
     }
+    if let Some(body) = rewrite_paired_partner_guard(text, clauses, ctx) {
+        return (None, body);
+    }
     strip_routed_chain_leading_conditional(text, ctx)
+}
+
+/// CR 702.95b: "If it's paired with a creature, that creature <verb>s …"
+/// (Joint Assault). The guard introduces an indefinite referent — the creature
+/// the earlier instruction's object is paired with — and the body's "that
+/// creature" picks it up. The body is restated with its subject spelled out
+/// ("the creature it's paired with …"), which the subject grammar lowers to a
+/// non-targeting `PairedWith { ParentTarget }` population. No separate gate is
+/// needed: an unpaired object names no partner, so the population is empty.
+/// Requires an earlier clause whose object "it" names (`ParentTarget`).
+#[inline(never)]
+fn rewrite_paired_partner_guard(
+    text: &str,
+    clauses: &[ClauseIr],
+    ctx: &ParseContext,
+) -> Option<String> {
+    if !(ctx.parent_target_available || chain_has_prior_typed_referent(clauses, false)) {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    let (body, ()) = value(
+        (),
+        (
+            alt((
+                tag::<_, _, OracleError<'_>>("then, if "),
+                tag("then if "),
+                tag("if "),
+            )),
+            alt((tag("it's"), tag("it is"))),
+            tag(" paired with a creature, that creature "),
+        ),
+    )
+    .parse(lower.as_str())
+    .ok()?;
+    let body = TextPair::new(text, &lower).original_remainder(body)?;
+    (!body.trim().is_empty()).then(|| format!("the creature it's paired with {body}"))
 }
 
 // Keep the refusal on the written clause for assembly, including when an

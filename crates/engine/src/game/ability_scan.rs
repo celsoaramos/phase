@@ -6943,7 +6943,8 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::CanEnchant { target } => scan_target_filter(target, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::DifferentNameFrom { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
-        FilterProp::DistinctFrom { reference } => scan_target_filter(reference, FilterReadContext::LiveBoardCensus, mode),
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => scan_target_filter(reference, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::SharesQuality { reference, .. } => {
             reference
                 .as_deref()

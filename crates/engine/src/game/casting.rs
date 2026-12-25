@@ -1420,6 +1420,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -17298,6 +17299,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::NotHistoric
                 | FilterProp::DifferentNameFrom { .. }
                 | FilterProp::DistinctFrom { .. }
+                | FilterProp::PairedWith { .. }
                 | FilterProp::InAnyZone { .. }
                 | FilterProp::SharesQuality { .. }
                 | FilterProp::WasDealtDamageThisTurn
@@ -40446,6 +40448,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         FilterProp::CanEnchant { target: filter }
         | FilterProp::DifferentNameFrom { filter }
         | FilterProp::DistinctFrom { reference: filter }
+        | FilterProp::PairedWith { reference: filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter } => target_filter_reads_chosen_target(filter, read),
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`, so

@@ -4059,6 +4059,35 @@ fn parse_spell_subject(input: &str) -> OracleResult<'_, (TargetFilter, Option<Du
     ))
 }
 
+/// CR 702.95b: "the creature it's paired with" / "the creature paired with
+/// it" — the soulbond partner of the object "it" names. "It" is the earlier
+/// instruction's object (`ParentTarget`), so the subject is available only
+/// where a parent target exists. The partner is not targeted: it lowers to a
+/// population with at most one member, empty when the object is unpaired.
+#[inline(never)]
+fn parse_paired_partner_subject(lower: &str, ctx: &ParseContext) -> Option<TargetFilter> {
+    if !ctx.parent_target_available {
+        return None;
+    }
+    all_consuming(value(
+        (),
+        (
+            tag::<_, _, OracleError<'_>>("the creature "),
+            alt((
+                value((), (alt((tag("it's"), tag("it is"))), tag(" paired with"))),
+                value((), tag("paired with it")),
+            )),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(TargetFilter::Typed(TypedFilter::creature().properties(
+        vec![FilterProp::PairedWith {
+            reference: Box::new(TargetFilter::ParentTarget),
+        }],
+    )))
+}
+
 fn parse_subject_application_for(
     subject: &str,
     ctx: &mut ParseContext,
@@ -4091,6 +4120,17 @@ fn parse_subject_application_for(
     if let Ok((_, (filter, _))) = parse_spell_subject(&lower) {
         return Some(SubjectApplication {
             affected: filter,
+            target: None,
+            multi_target: None,
+            inherits_parent: false,
+            is_optional: false,
+            player_anaphor: None,
+        });
+    }
+
+    if let Some(affected) = parse_paired_partner_subject(&lower, ctx) {
+        return Some(SubjectApplication {
+            affected,
             target: None,
             multi_target: None,
             inherits_parent: false,

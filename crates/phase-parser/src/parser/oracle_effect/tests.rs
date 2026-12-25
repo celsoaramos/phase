@@ -82961,7 +82961,9 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         // Nested `TargetFilter`.
         FilterProp::CanEnchant { target } => filter_has_chosen_color(target),
         FilterProp::DifferentNameFrom { filter } => filter_has_chosen_color(filter),
-        FilterProp::DistinctFrom { reference } => filter_has_chosen_color(reference),
+        FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
+            filter_has_chosen_color(reference)
+        }
         FilterProp::SharesQuality { reference, .. } => {
             reference.as_deref().is_some_and(filter_has_chosen_color)
         }
@@ -125608,5 +125610,73 @@ fn simic_manipulator_target_restriction_reads_the_announced_removal_count() {
                 },
             },
         }]
+    );
+}
+
+/// CR 702.95b: the soulbond partner of the earlier instruction's object, as a
+/// non-targeting population.
+fn paired_partner_of_parent() -> TargetFilter {
+    TargetFilter::Typed(
+        TypedFilter::creature().properties(vec![FilterProp::PairedWith {
+            reference: Box::new(TargetFilter::ParentTarget),
+        }]),
+    )
+}
+
+/// CR 702.95b: "If it's paired with a creature, that creature also gets …"
+/// (Joint Assault) — "that creature" is the partner of the earlier target, a
+/// mass pump over `PairedWith { ParentTarget }`, not a second pump of the
+/// target itself and not a new target.
+#[test]
+fn paired_partner_guard_pumps_the_creature_the_target_is_paired_with() {
+    let def = parse_effect_chain(
+        "Target creature gets +2/+2 until end of turn. If it's paired with a creature, that creature also gets +2/+2 until end of turn.",
+        AbilityKind::Spell,
+    );
+    let sub = def
+        .sub_ability
+        .as_deref()
+        .expect("the partner clause chains");
+    assert_eq!(sub.condition, None, "the guard is the empty population");
+    assert_eq!(
+        *sub.effect,
+        Effect::PumpAll {
+            power: PtValue::Fixed(2),
+            toughness: PtValue::Fixed(2),
+            target: paired_partner_of_parent(),
+        }
+    );
+}
+
+/// CR 702.95b: "the creature it's paired with" / "the creature paired with
+/// it" name the same partner population after a targeted instruction.
+#[test]
+fn creature_it_is_paired_with_subject_names_the_partner_population() {
+    for text in [
+        "Target creature gets +1/+1 until end of turn. The creature it's paired with gets +1/+1 until end of turn.",
+        "Target creature gets +1/+1 until end of turn. The creature paired with it gets +1/+1 until end of turn.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let sub = def.sub_ability.as_deref().expect("the partner clause chains");
+        assert!(
+            matches!(&*sub.effect, Effect::PumpAll { target, .. } if *target == paired_partner_of_parent()),
+            "{text}: {:?}",
+            sub.effect
+        );
+    }
+}
+
+/// Control: with no earlier object, "if it's paired with a creature" is not
+/// rewritten into a partner population.
+#[test]
+fn paired_partner_guard_needs_an_earlier_object() {
+    let def = parse_effect_chain(
+        "If it's paired with a creature, that creature gets +2/+2 until end of turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !matches!(&*def.effect, Effect::PumpAll { target, .. } if *target == paired_partner_of_parent()),
+        "{:?}",
+        def.effect
     );
 }

@@ -18999,6 +18999,7 @@ fn latched_property_kind(
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -21498,7 +21499,8 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         } => filter_binding_diverges(filter, reader),
         // CR 608.2c: the Radiance-class reference. `DistinctFrom` takes its ids
         // from `ability.targets` for the `ParentTarget` shape.
-        FilterProp::DistinctFrom { reference } => match reader {
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => match reader {
             // The nested filter is the whole question.
             BindingReader::DelayedTriggerFireTime => filter_binding_diverges(reference, reader),
             // CR 106.7 + CR 603.2: outside the `ParentTarget` / `GrantingObject`
