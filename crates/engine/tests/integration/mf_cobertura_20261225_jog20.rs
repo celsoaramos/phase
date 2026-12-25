@@ -453,9 +453,12 @@ const ELEPHANT_RESURGENCE: &str = "Each player creates a green Elephant creature
 creatures have \"This token's power and toughness are each equal to the number of creature cards \
 in its controller's graveyard.\"";
 
+/// Each Elephant a player controls, as (power, toughness).
+type ElephantSizes = Vec<(i32, i32)>;
+
 /// P0 casts Elephant Resurgence with `mine` creature cards in P0's graveyard
 /// and `theirs` in P1's. Returns each player's Elephants as (power, toughness).
-fn elephant_resurgence(mine: usize, theirs: usize) -> (Vec<(i32, i32)>, Vec<(i32, i32)>) {
+fn elephant_resurgence(mine: usize, theirs: usize) -> (ElephantSizes, ElephantSizes) {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
     sc.with_library_top(P0, &["Card 1"]);
