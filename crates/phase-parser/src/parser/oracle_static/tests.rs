@@ -3813,6 +3813,33 @@ fn spectral_shield_restricts_spells_only() {
     );
 }
 
+/// CR 109.2 + CR 115.1: a targeting prohibition whose subject is two complete
+/// subject phrases ("lands on the battlefield and land cards in graveyards")
+/// covers both sets as one `Or`; neither set is dropped and the source is not
+/// stamped as the protected object.
+#[test]
+fn cant_be_targeted_two_subject_phrases_cover_both_sets() {
+    let def = parse_static_line(
+        "Lands on the battlefield and land cards in graveyards can't be the targets of spells or abilities your opponents control.",
+    )
+    .expect("the targeting prohibition parses");
+    assert_eq!(
+        def.mode,
+        StaticMode::CantBeTargeted {
+            who: crate::types::statics::ProhibitionScope::Opponents,
+        }
+    );
+    let land_in = |zone: Zone| {
+        TargetFilter::Typed(TypedFilter::land().properties(vec![FilterProp::InZone { zone }]))
+    };
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Or {
+            filters: vec![land_in(Zone::Battlefield), land_in(Zone::Graveyard)],
+        })
+    );
+}
+
 /// CR 115.1 + CR 702.18a: the UNQUALIFIED "spells or abilities" form keeps the
 /// blanket `CantBeTargeted { AllPlayers }` companion.
 #[test]
@@ -47204,17 +47231,18 @@ fn enchanted_creature_cant_be_targeted_by_opponents_grants_hexproof_to_host() {
 }
 
 /// CR 109.2a + CR 115.1: a targeting prohibition binds the subject it names,
-/// never the source. Tomik's conjoined two-zone subject is not typed by any
-/// building block, so the line is an explicit inert gap with no `SelfRef`.
+/// never the source. A conjoined subject whose second half no building block
+/// types ("the chosen cards in exile") is an explicit inert gap with no
+/// `SelfRef` — the readable half alone must not stand for the whole subject.
 #[test]
 fn cant_be_targeted_unparsed_subject_is_inert_gap_not_self_ref() {
     let def = parse_static_line(
-        "Lands on the battlefield and land cards in graveyards can't be the targets of spells or abilities your opponents control.",
+        "Lands on the battlefield and the chosen cards in exile can't be the targets of spells or abilities your opponents control.",
     )
     .unwrap();
     assert!(
         matches!(def.mode, StaticMode::Other(_)),
-        "Tomik's subject must stay an unsupported gap, got {:?}",
+        "a half-read subject must stay an unsupported gap, got {:?}",
         def.mode
     );
     assert_ne!(def.affected, Some(TargetFilter::SelfRef));

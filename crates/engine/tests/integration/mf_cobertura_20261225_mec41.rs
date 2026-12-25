@@ -2188,3 +2188,182 @@ fn from_father_to_son_from_hand_never_puts_the_vehicle_onto_the_battlefield() {
 fn from_father_to_son_from_graveyard_puts_the_vehicle_onto_the_battlefield() {
     assert_eq!(from_father_to_son(true), (Zone::Battlefield, 3));
 }
+
+// --- Tomik, Distinguished Advokist ---------------------------------------------
+
+const TOMIK: &str = "Flying\nLands on the battlefield and land cards in graveyards can't be the targets of spells or abilities your opponents control.\nYour opponents can't play land cards from graveyards.";
+
+struct TomikBoard {
+    runner: GameRunner,
+    caster_land: ObjectId,
+    other_land: ObjectId,
+    graveyard_land: ObjectId,
+    graveyard_creature: ObjectId,
+}
+
+/// Three players, each with a land on the battlefield; `caster` has a land card
+/// and a creature card in its graveyard and holds priority in its main phase.
+/// P0 controls Tomik when `tomik`.
+fn tomik_board(
+    tomik: bool,
+    caster: PlayerId,
+    spell_oracle: Option<&str>,
+) -> (TomikBoard, Option<ObjectId>) {
+    let mut sc = GameScenario::new_n_player(3, 11);
+    sc.at_phase(Phase::PreCombatMain);
+    if tomik {
+        sc.add_creature_from_oracle(P0, "Tomik, Distinguished Advokist", 2, 3, TOMIK);
+    }
+    let others: Vec<PlayerId> = [P0, P1, PlayerId(2)]
+        .into_iter()
+        .filter(|p| *p != caster)
+        .collect();
+    let caster_land = sc.add_land(caster, "Caster Plains").id();
+    let other_land = sc.add_land(others[0], "Other Plains").id();
+    sc.add_land(others[1], "Third Plains");
+    let graveyard_land = sc.add_land_to_graveyard(caster, "Buried Plains").id();
+    let graveyard_creature = sc
+        .add_creature_to_graveyard(caster, "Buried Bear", 2, 2)
+        .id();
+    let spell = spell_oracle.map(|oracle| {
+        sc.add_spell_to_hand_from_oracle(caster, "Probe Spell", true, oracle)
+            .with_mana_cost(ManaCost::generic(0))
+            .id()
+    });
+    let mut runner = sc.build();
+    runner.state_mut().active_player = caster;
+    runner.state_mut().priority_player = caster;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: caster };
+    engine::game::layers::flush_layers(runner.state_mut());
+    (
+        TomikBoard {
+            runner,
+            caster_land,
+            other_land,
+            graveyard_land,
+            graveyard_creature,
+        },
+        spell,
+    )
+}
+
+/// The targets `caster`'s spell is offered (a lone legal target is chosen on
+/// announcement); empty when the cast is refused for want of a legal target.
+fn tomik_offered(tomik: bool, caster: PlayerId, oracle: &str) -> (TomikBoard, Vec<TargetRef>) {
+    let (mut board, spell) = tomik_board(tomik, caster, Some(oracle));
+    let spell = spell.expect("the spell is in hand");
+    let card_id = board.runner.state().objects[&spell].card_id;
+    let cast = board.runner.act(GameAction::CastSpell {
+        object_id: spell,
+        card_id,
+        targets: vec![],
+        payment_mode: CastPaymentMode::Auto,
+    });
+    let offered = match (cast, board.runner.state().waiting_for.clone()) {
+        (Ok(_), WaitingFor::TargetSelection { target_slots, .. }) => {
+            target_slots[0].legal_targets.clone()
+        }
+        // A lone legal target is chosen on announcement: the spell is already on
+        // the stack with it.
+        (Ok(_), _) => board
+            .runner
+            .state()
+            .stack
+            .back()
+            .and_then(|entry| entry.ability())
+            .map(|ability| ability.targets.clone())
+            .unwrap_or_default(),
+        (Err(_), _) => Vec::new(),
+    };
+    (board, offered)
+}
+
+const DESTROY_LAND: &str = "Destroy target land.";
+const RECLAIM_CARD: &str = "Put target card from your graveyard on top of your library.";
+
+/// CR 115.1a + CR 109.5: with Tomik out, no opponent's spell can target a land
+/// on the battlefield — its own, Tomik's controller's, or a third player's.
+#[test]
+fn tomik_opponents_spells_cant_target_lands_on_the_battlefield() {
+    let (_, offered) = tomik_offered(true, P1, DESTROY_LAND);
+    assert_eq!(offered, Vec::<TargetRef>::new());
+}
+
+/// Control: without Tomik the same spell targets every land.
+#[test]
+fn without_tomik_lands_are_targetable() {
+    let (board, offered) = tomik_offered(false, P1, DESTROY_LAND);
+    assert!(offered.contains(&TargetRef::Object(board.caster_land)));
+    assert!(offered.contains(&TargetRef::Object(board.other_land)));
+    assert_eq!(offered.len(), 3);
+}
+
+/// Control: Tomik's controller is not an opponent, so their spells still
+/// target lands.
+#[test]
+fn tomiks_controller_still_targets_lands() {
+    let (board, offered) = tomik_offered(true, P0, DESTROY_LAND);
+    assert!(offered.contains(&TargetRef::Object(board.other_land)));
+    assert_eq!(offered.len(), 3);
+}
+
+/// CR 115.1a + CR 109.2: a land card in a graveyard can't be targeted by an
+/// opponent's spell; a creature card in the same graveyard still can.
+#[test]
+fn tomik_protects_land_cards_in_graveyards_only() {
+    let (board, offered) = tomik_offered(true, P1, RECLAIM_CARD);
+    assert_eq!(
+        offered,
+        vec![TargetRef::Object(board.graveyard_creature)],
+        "only the creature card is offered"
+    );
+    let (board, offered) = tomik_offered(true, P0, RECLAIM_CARD);
+    assert!(
+        offered.contains(&TargetRef::Object(board.graveyard_land)),
+        "Tomik's controller targets their own land card: {offered:?}"
+    );
+}
+
+const CRUCIBLE: &str = "You may play lands from your graveyard.";
+
+fn opponent_offered_graveyard_land(tomik: bool) -> bool {
+    let mut sc = GameScenario::new_n_player(3, 11);
+    sc.at_phase(Phase::PreCombatMain);
+    if tomik {
+        sc.add_creature_from_oracle(P0, "Tomik, Distinguished Advokist", 2, 3, TOMIK);
+    }
+    sc.add_artifact_from_oracle(P1, "Crucible of Worlds", CRUCIBLE);
+    let land = sc.add_land_to_graveyard(P1, "Forest").id();
+    let mut runner = sc.build();
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    engine::game::layers::flush_layers(runner.state_mut());
+    engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(
+            |action| matches!(action, GameAction::PlayLand { object_id, .. } if *object_id == land),
+        )
+}
+
+/// CR 101.2: Tomik stops an opponent's Crucible of Worlds land play from the
+/// graveyard; without Tomik the play is offered.
+#[test]
+fn tomik_stops_opponents_playing_lands_from_graveyards() {
+    assert!(!opponent_offered_graveyard_land(true));
+    assert!(opponent_offered_graveyard_land(false));
+}
+
+#[test]
+fn tomik_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Tomik, Distinguished Advokist",
+            &["Flying"],
+            &["Legendary", "Creature"],
+            &["Human", "Advisor"],
+            TOMIK
+        ),
+        Vec::<String>::new()
+    );
+}

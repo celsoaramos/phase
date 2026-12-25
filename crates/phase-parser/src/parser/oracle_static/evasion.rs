@@ -596,6 +596,30 @@ pub(crate) fn parse_compound_subject_keyword_static(
     Some(vec![object_def, player_def])
 }
 
+/// CR 109.2 + CR 115.1: Resolve a two-conjunct object subject whose halves are
+/// each a COMPLETE subject phrase with its own clause — Tomik, Distinguished
+/// Advokist: "Lands on the battlefield and land cards in graveyards can't be the
+/// targets of …" names a battlefield set and a graveyard set, each read by
+/// [`parse_rule_static_subject_filter`], into one `Or`.
+///
+/// Callers try the whole subject first and reach this only when it does not
+/// resolve, so a phrase whose "and" belongs to one conjunct ("white and black
+/// creatures", a trailing suffix distributed over bare nouns) is never split
+/// here. Declines when either half fails to resolve or is a player scope — a
+/// partial resolve would silently drop a disjunct.
+pub(crate) fn parse_two_object_subjects(text: &str) -> Option<TargetFilter> {
+    let (_, (first, second)) = nom_primitives::split_once_on(text, " and ").ok()?;
+    let mut filters = Vec::with_capacity(2);
+    for conjunct in [first, second] {
+        let filter = parse_rule_static_subject_filter(conjunct.trim())?;
+        if rule_static_affected_is_player_scope(&filter) {
+            return None;
+        }
+        filters.push(filter);
+    }
+    Some(TargetFilter::Or { filters })
+}
+
 /// CR 611.3a: Resolve an Oxford-comma object-subject list (`"<A>, <B>, and
 /// <C>"`) into an `Or` of per-conjunct filters for
 /// [`parse_compound_subject_keyword_static`]'s N-item form. Shalai, Voice of
