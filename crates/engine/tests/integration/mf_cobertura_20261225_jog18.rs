@@ -1034,3 +1034,145 @@ fn endless_whispers_gives_their_dead_creature_to_me() {
         "a creature that never died stays put"
     );
 }
+
+// ---------------------------------------------------------------------------
+// The Shrines (Aven, Cabal, Nantuko), verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const AVEN_SHRINE: &str = "Whenever a player casts a spell, that player gains X life, where X \
+is the number of cards in all graveyards with the same name as that spell.";
+const CABAL_SHRINE: &str = "Whenever a player casts a spell, that player discards X cards, where \
+X is the number of cards in all graveyards with the same name as that spell.";
+const NANTUKO_SHRINE: &str = "Whenever a player casts a spell, that player creates X 1/1 green \
+Squirrel creature tokens, where X is the number of cards in all graveyards with the same name \
+as that spell.";
+
+struct Shrine {
+    runner: GameRunner,
+    /// Two cards share this spell's name, one in each graveyard.
+    echo: ObjectId,
+    /// No card in any graveyard shares this spell's name.
+    lonely: ObjectId,
+}
+
+fn shrine(name: &str, oracle: &str) -> Shrine {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["My Filler A", "My Filler B"]);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
+    sc.add_enchantment_from_oracle(P0, name, oracle);
+    let free = || ManaCost::Cost {
+        shards: vec![],
+        generic: 0,
+    };
+    let echo = sc
+        .add_spell_to_hand(P0, "Echo", false)
+        .with_mana_cost(free())
+        .id();
+    let lonely = sc
+        .add_spell_to_hand(P0, "Lonely", false)
+        .with_mana_cost(free())
+        .id();
+    for card in ["Keep A", "Keep B", "Keep C"] {
+        sc.add_card_to_hand(P0, card);
+    }
+    sc.add_spell_to_graveyard(P0, "Echo", false);
+    sc.add_spell_to_graveyard(P1, "Echo", false);
+    sc.add_spell_to_graveyard(P1, "Unrelated", false);
+    Shrine {
+        runner: sc.build(),
+        echo,
+        lonely,
+    }
+}
+
+/// Casts `spell` and resolves the Shrine trigger and the spell, discarding the
+/// first offered cards. Returns how many cards each discard prompt asked for.
+fn cast_at_shrine(s: &mut Shrine, spell: ObjectId) -> Vec<usize> {
+    let card_id = s.runner.state().objects[&spell].card_id;
+    act(
+        &mut s.runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut discards = Vec::new();
+    for _ in 0..24 {
+        match s.runner.state().waiting_for.clone() {
+            WaitingFor::DiscardChoice { cards, count, .. } => {
+                discards.push(count);
+                act(
+                    &mut s.runner,
+                    GameAction::SelectCards {
+                        cards: cards.into_iter().take(count).collect(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if s.runner.state().stack.is_empty() => return discards,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut s.runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!(
+        "the spell never resolved: {:?}",
+        s.runner.state().waiting_for
+    );
+}
+
+fn life(s: &Shrine) -> i32 {
+    s.runner.state().players[0].life
+}
+
+fn squirrels(s: &Shrine) -> usize {
+    s.runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| s.runner.state().objects[*id].name == "Squirrel")
+        .count()
+}
+
+fn hand_size(s: &Shrine) -> usize {
+    s.runner.state().players[0].hand.len()
+}
+
+#[test]
+fn aven_shrine_counts_same_named_cards_in_every_graveyard() {
+    let mut s = shrine("Aven Shrine", AVEN_SHRINE);
+    let before = life(&s);
+    let echo = s.echo;
+    cast_at_shrine(&mut s, echo);
+    assert_eq!(life(&s), before + 2, "one Echo in each graveyard");
+    let lonely = s.lonely;
+    cast_at_shrine(&mut s, lonely);
+    assert_eq!(life(&s), before + 2, "no card shares Lonely's name");
+}
+
+#[test]
+fn cabal_shrine_discards_one_card_per_same_named_card() {
+    let mut s = shrine("Cabal Shrine", CABAL_SHRINE);
+    let lonely = s.lonely;
+    assert!(cast_at_shrine(&mut s, lonely).iter().all(|&n| n == 0));
+    let before = hand_size(&s);
+    let echo = s.echo;
+    cast_at_shrine(&mut s, echo);
+    // Echo left the hand to be cast; then two discards.
+    assert_eq!(hand_size(&s), before - 3);
+}
+
+#[test]
+fn nantuko_shrine_makes_one_squirrel_per_same_named_card() {
+    let mut s = shrine("Nantuko Shrine", NANTUKO_SHRINE);
+    let lonely = s.lonely;
+    cast_at_shrine(&mut s, lonely);
+    assert_eq!(squirrels(&s), 0, "no card shares Lonely's name");
+    let echo = s.echo;
+    cast_at_shrine(&mut s, echo);
+    // Lonely is now in a graveyard too, but its name is not Echo's.
+    assert_eq!(squirrels(&s), 2);
+}

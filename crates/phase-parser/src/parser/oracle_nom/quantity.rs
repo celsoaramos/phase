@@ -1627,6 +1627,9 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             parse_number_of_cards_drawn_this_turn,
             parse_number_of_cards_discarded_this_turn,
             parse_number_of_cards_that_player_discarded,
+            // CR 201.2a: the named-like-spell census must precede the generic
+            // zone count, which would stop short of its name qualifier.
+            parse_cards_in_zone_named_like_triggering_spell,
             parse_cards_in_zone_ref,
         )),
         // CR 208.3 / CR 306.5c: source-scoped power / toughness / loyalty
@@ -7974,27 +7977,51 @@ pub(crate) fn parse_cards_named_like_cost_modified_spell(
     let (rest, _) = alt((tag("cards"), tag("card"))).parse(input)?;
     let (rest, _) = tag(" with the same name as that spell in ").parse(rest)?;
     let (rest, (zone, scope)) = parse_scoped_zone_ref(rest)?;
-    let population = population_count_filter(&QuantityRef::ZoneCardCount {
+    let count = zone_cards_named_like(zone, scope, TargetFilter::CastingSpell)
+        .ok_or_else(|| oracle_err(input))?;
+    Ok((rest, count))
+}
+
+/// CR 201.2a + CR 608.2k: "card[s] in <zone> with the same name as that spell"
+/// in a spell-cast trigger's effect, where "that spell" is the spell whose cast
+/// triggered the ability (Aven Shrine, Cabal Shrine, Nantuko Shrine). The
+/// spell itself is on the stack, so it is not among the counted cards.
+fn parse_cards_in_zone_named_like_triggering_spell(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = alt((tag("cards"), tag("card"))).parse(input)?;
+    let (rest, _) = tag(" in ").parse(rest)?;
+    let (rest, (zone, scope)) = parse_scoped_zone_ref(rest)?;
+    let (rest, reference) = preceded(
+        tag(" with the same name as "),
+        value(TargetFilter::TriggeringSource, tag("that spell")),
+    )
+    .parse(rest)?;
+    let count = zone_cards_named_like(zone, scope, reference).ok_or_else(|| oracle_err(input))?;
+    Ok((rest, count))
+}
+
+/// CR 201.2a: the cards in a scoped zone that share a name with `reference`.
+fn zone_cards_named_like(
+    zone: ZoneRef,
+    scope: CountScope,
+    reference: TargetFilter,
+) -> Option<QuantityRef> {
+    let TargetFilter::Typed(mut typed) = population_count_filter(&QuantityRef::ZoneCardCount {
         zone,
         card_types: Vec::new(),
         filter: None,
         scope,
-    })
-    .ok_or_else(|| oracle_err(input))?;
-    let TargetFilter::Typed(mut typed) = population else {
-        return Err(oracle_err(input));
+    })?
+    else {
+        return None;
     };
     typed.properties.push(FilterProp::SharesQuality {
         quality: SharedQuality::Name,
-        reference: Some(Box::new(TargetFilter::CastingSpell)),
+        reference: Some(Box::new(reference)),
         relation: Default::default(),
     });
-    Ok((
-        rest,
-        QuantityRef::ObjectCount {
-            filter: TargetFilter::Typed(typed),
-        },
-    ))
+    Some(QuantityRef::ObjectCount {
+        filter: TargetFilter::Typed(typed),
+    })
 }
 
 /// CR 108.3 + CR 400.1 + CR 715.2a: "card[s] you own in <zone> [and in
@@ -15436,6 +15463,34 @@ mod tests {
                 ])),
             }
         );
+    }
+
+    /// CR 201.2a: the name census reads the triggering spell for "that spell"
+    /// after the zone, and every scoped zone keeps its own population.
+    #[test]
+    fn parse_cards_in_zone_named_like_triggering_spell_reads_the_trigger() {
+        let named_like = |filter: &TargetFilter| {
+            matches!(filter, TargetFilter::Typed(typed) if typed.properties.iter().any(|p| matches!(
+                p,
+                FilterProp::SharesQuality { quality: SharedQuality::Name, reference: Some(r), .. }
+                    if **r == TargetFilter::TriggeringSource
+            )))
+        };
+        for phrase in [
+            "cards in all graveyards with the same name as that spell",
+            "cards in your graveyard with the same name as that spell",
+        ] {
+            let (rest, qty) = parse_quantity_ref(phrase).unwrap();
+            assert_eq!(rest, "", "{phrase}");
+            let QuantityRef::ObjectCount { filter } = qty else {
+                panic!("{phrase}: {qty:?}");
+            };
+            assert!(named_like(&filter), "{phrase}: {filter:?}");
+        }
+        // Without the qualifier the plain zone census stands.
+        let (rest, qty) = parse_quantity_ref("cards in all graveyards").unwrap();
+        assert_eq!(rest, "");
+        assert!(matches!(qty, QuantityRef::ZoneCardCount { .. }), "{qty:?}");
     }
 
     /// CR 202.3 + CR 608.2h: a hand census keeps its dynamic count while
