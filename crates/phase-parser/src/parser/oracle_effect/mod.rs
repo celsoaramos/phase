@@ -3781,6 +3781,39 @@ pub(super) fn propagate_guess_branch_condition_to_continuations(ability: &mut Ab
     }
 }
 
+/// CR 701.23a + CR 608.2c: a gated search skips its continuation steps when its
+/// condition is false, and the delivery and "then shuffle" that follow a search
+/// complete that one search instruction. Gating them on the SAME condition again
+/// only re-reads it after the search has replaced what it reads (the set a
+/// reveal published: Isperia the Inscrutable's "If a card with the chosen name
+/// is revealed this way, search …, then shuffle"). The gate is decided once, at
+/// the search; drop the repeats down its continuation run, stopping at a
+/// differently gated step or an independent sibling instruction.
+pub(super) fn drop_regated_search_continuation_conditions(ability: &mut AbilityDefinition) {
+    if let (Effect::SearchLibrary { .. }, Some(gate)) =
+        (ability.effect.as_ref(), ability.condition.clone())
+    {
+        let mut node = ability.sub_ability.as_deref_mut();
+        while let Some(step) = node {
+            if step.sub_link != SubAbilityLink::ContinuationStep {
+                break;
+            }
+            match &step.condition {
+                Some(condition) if *condition == gate => step.condition = None,
+                Some(_) => break,
+                None => {}
+            }
+            node = step.sub_ability.as_deref_mut();
+        }
+    }
+    if let Some(sub) = ability.sub_ability.as_mut() {
+        drop_regated_search_continuation_conditions(sub);
+    }
+    if let Some(els) = ability.else_ability.as_mut() {
+        drop_regated_search_continuation_conditions(els);
+    }
+}
+
 pub(super) fn rewrite_cost_paid_object_quantities_in_definition(ability: &mut AbilityDefinition) {
     rewrite_cost_paid_object_quantities(&mut ability.effect);
     if let Some(sub_ability) = ability.sub_ability.as_mut() {

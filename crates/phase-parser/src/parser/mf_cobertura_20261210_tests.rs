@@ -1560,3 +1560,53 @@ fn unbound_difference_search_is_unimplemented() {
     );
     assert!(!dbg.contains(r#""type":"SearchLibrary""#), "{dbg}");
 }
+
+/// "If a card with the chosen name is revealed this way" (Isperia, Denied!) is
+/// an existential gate over the revealed set; the search heads the gated
+/// sentence, so its "then shuffle" is not gated a second time after the search.
+#[test]
+fn chosen_name_revealed_this_way_gates_the_search_once() {
+    let parsed = parse(
+        "Flying\nWhenever Isperia deals combat damage to a player, choose a card name. That player reveals their hand. If a card with the chosen name is revealed this way, search your library for a creature card with flying, reveal it, put it into your hand, then shuffle.",
+        "Isperia the Inscrutable",
+        &[],
+        &["Creature"],
+        &["Sphinx"],
+    );
+    let dbg = serde_json::to_string(&parsed.triggers).unwrap();
+    let gate = r#""condition":{"type":"QuantityCheck","lhs":{"type":"Ref","qty":{"type":"FilteredTrackedSetSize","filter":{"type":"And","filters":[{"type":"Typed","type_filters":["Card"],"controller":null,"properties":[]},{"type":"HasChosenName"}]}}},"comparator":"GE","rhs":{"type":"Fixed","value":1}}"#;
+    assert_eq!(dbg.matches(gate).count(), 1, "{dbg}");
+    assert!(dbg.contains(r#""type":"Shuffle""#), "{dbg}");
+}
+
+/// Denied!: the counter is gated on the named card being in the revealed hand.
+#[test]
+fn denied_counters_only_when_the_named_card_is_revealed() {
+    let parsed = parse(
+        "Choose a card name, then target spell's controller reveals their hand. If a card with the chosen name is revealed this way, counter that spell.",
+        "Denied!",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        dbg.contains(r#""type":"Counter","target":{"type":"ParentTarget"}},"cost":null,"sub_ability":null,"duration":null,"description":null,"target_prompt":null,"condition":{"type":"QuantityCheck","lhs":{"type":"Ref","qty":{"type":"FilteredTrackedSetSize""#),
+        "{dbg}"
+    );
+}
+
+/// Control: a bare "if a card is revealed this way" names no property, so the
+/// existential gate does not claim it (it would always hold after a reveal).
+#[test]
+fn bare_card_revealed_this_way_is_not_the_existential_gate() {
+    let parsed = parse(
+        "Target player reveals their hand. If a card is revealed this way, you draw a card.",
+        "Test Peek",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!dbg.contains("FilteredTrackedSetSize"), "{dbg}");
+}

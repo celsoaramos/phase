@@ -22721,3 +22721,89 @@ fn boreas_charger_searches_for_the_land_difference() {
 fn boreas_charger_without_a_land_rich_opponent_searches_nothing() {
     assert_eq!(boreas_charger(1), (0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Isperia the Inscrutable — "Whenever Isperia deals combat damage to a player,
+// choose a card name. That player reveals their hand. If a card with the chosen
+// name is revealed this way, search your library for a creature card with
+// flying, reveal it, put it into your hand, then shuffle."
+// ---------------------------------------------------------------------------
+
+const ISPERIA: &str = "Flying\nWhenever Isperia deals combat damage to a player, choose a card name. That player reveals their hand. If a card with the chosen name is revealed this way, search your library for a creature card with flying, reveal it, put it into your hand, then shuffle.";
+
+/// Isperia attacks P1 unblocked and P0 names `named`; P1's hand holds "Pedra"
+/// and "Joia". Returns the zone of the flying creature in P0's library and
+/// whether a library was shuffled.
+fn isperia(named: &str) -> (Zone, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for name in ["Pedra", "Joia"] {
+        s.add_card_to_hand(P1, name);
+    }
+    let isperia = s
+        .add_creature_from_oracle(P0, "Isperia the Inscrutable", 3, 6, ISPERIA)
+        .id();
+    s.add_card_to_library_top(P0, "Fundo");
+    let flier = s
+        .add_creature_to_library_top(P0, "Ave", 1, 1)
+        .with_keyword(engine::types::keywords::Keyword::Flying)
+        .id();
+    s.add_card_to_library_top(P0, "Topo");
+    let mut runner = s.build();
+    runner.state_mut().all_card_names = vec![
+        "Pedra".to_string(),
+        "Joia".to_string(),
+        "Ausente".to_string(),
+    ]
+    .into();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(isperia, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("ataca");
+    let mut shuffled = false;
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+                continue;
+            }
+            WaitingFor::NamedChoice { .. } => GameAction::ChooseOption {
+                choice: named.to_string(),
+            },
+            WaitingFor::SearchChoice { cards, count, .. } => GameAction::SelectCards {
+                cards: cards.into_iter().take(count).collect(),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pergunta inesperada: {other:?}"),
+        };
+        let result = runner.act(action).expect("ação aceita");
+        shuffled |= result.events.iter().any(|event| {
+            matches!(
+                event,
+                engine::types::events::GameEvent::EffectResolved {
+                    kind: engine::types::ability::EffectKind::Shuffle,
+                    ..
+                }
+            )
+        });
+    }
+    (runner.state().objects[&flier].zone, shuffled)
+}
+
+/// CR 701.20a + CR 701.23a + CR 608.2c: naming a card in P1's hand lets P0
+/// fetch the flier and shuffle afterwards.
+#[test]
+fn isperia_naming_a_card_in_hand_searches_for_a_flier() {
+    assert_eq!(isperia("Joia"), (Zone::Hand, true));
+}
+
+/// CR 608.2c: naming a card P1 doesn't hold finds nothing to gate on, so P0
+/// doesn't search.
+#[test]
+fn isperia_naming_a_missing_card_does_not_search() {
+    assert_eq!(isperia("Ausente"), (Zone::Library, false));
+}
