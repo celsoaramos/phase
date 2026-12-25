@@ -1728,10 +1728,14 @@ fn parse_targeting_restriction(
 ) -> Option<crate::types::statics::TargetingRestriction> {
     scan_at_word_boundaries(predicate_lower, |i| {
         preceded(
-            alt((
-                tag::<_, _, OracleError<'_>>("can't be the target of "),
-                tag("cannot be the target of "),
-            )),
+            // "the target" / "the targets" (a plural subject: "Permanents you
+            // control can't be the targets of blue or black spells …").
+            (
+                alt((tag::<_, _, OracleError<'_>>("can't"), tag("cannot"))),
+                tag(" be the target"),
+                opt(tag("s")),
+                tag(" of "),
+            ),
             alt((
                 parse_targeting_restriction_body,
                 parse_target_only_restriction_body,
@@ -1935,7 +1939,7 @@ fn analyze_cant_be_targeted(predicate_lower: &str) -> Option<CantBeTargetedShape
 /// never collapses a qualified restriction into a blanket one; it consults
 /// [`is_source_qualified_cant_be_targeted`] to fail closed instead.
 pub(crate) fn classify_cant_be_targeted(predicate_lower: &str) -> Option<CantBeTargetedScope> {
-    // CR 115.4: a color qualifier on the spells ("black or red spells your
+    // CR 601.2c + CR 105.2: a color qualifier on the spells ("black or red spells your
     // opponents control") is narrower than either keyword, and the engine models
     // it with its own mode (`StaticMode::CantBeTargetedBy`) — read it before the
     // shape analysis below, which would decline it as source-qualified.

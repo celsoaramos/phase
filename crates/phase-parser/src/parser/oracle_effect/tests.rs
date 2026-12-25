@@ -116932,14 +116932,14 @@ fn from_among_them_reads_a_parent_target_players_revealed_hand() {
     assert_eq!(*target, TargetFilter::ExiledBySource);
 }
 
-/// CR 115.1 + CR 611.2c: a duration-scoped targeting prohibition naming a source
-/// kind or quality (Display of Dominance: "blue or black spells your opponents
-/// control") cannot be expressed by `CantBeTargeted { who }`, so the effect pipeline
-/// fails closed with an honest `Unimplemented` rather than a blanket restriction.
+/// CR 115.1 + CR 611.2c: a duration-scoped targeting prohibition whose source
+/// legs no `TargetingRestriction` expresses (every spell, but only abilities from
+/// nongreen sources) fails closed with an honest `Unimplemented` rather than a
+/// blanket restriction.
 #[test]
 fn source_qualified_cant_be_targeted_effect_fails_closed() {
     for text in [
-        "Permanents you control can't be the targets of blue or black spells your opponents control this turn.",
+        "Target creature can't be the target of spells or abilities from nongreen sources this turn.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(
@@ -116952,6 +116952,19 @@ fn source_qualified_cant_be_targeted_effect_fails_closed() {
             "{text}: must not carry a blanket CantBeTargeted, got {rendered}"
         );
     }
+    // CR 601.2c + CR 105.2 + CR 611.2c: a plural subject's "can't be the targets
+    // of <color> spells your opponents control" (Display of Dominance) is the
+    // color-qualified, opponent-scoped restriction for the stated duration.
+    let def = parse_effect_chain(
+        "Permanents you control can't be the targets of blue or black spells your opponents control this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(!ability_chain_has_unimplemented(&def), "{def:?}");
+    let rendered = format!("{def:?}");
+    assert!(
+        rendered.contains(r#""spells":true,"abilities":false,"quality":{"type":"AnyOf","colors":["Blue","Black"]},"opponents_only":true"#),
+        "{rendered}"
+    );
     // CR 601.2c + CR 611.2c: one source kind with no quality ("spells") is the
     // spells-only `CantBeTargetedBy` restriction for the stated duration.
     let def = parse_effect_chain(

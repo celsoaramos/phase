@@ -330,3 +330,100 @@ fn fiendslayer_paladin_face_has_no_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+const DISPLAY_OF_DOMINANCE: &str = "Choose one —\n• Destroy target blue or black noncreature permanent.\n• Permanents you control can't be the targets of blue or black spells your opponents control this turn.";
+
+/// P0 resolves Display of Dominance's second mode with a creature on the
+/// battlefield, then `caster` casts "Destroy target creature." of `color`: can it
+/// target P0's creature? Two creatures of P1 keep the target prompt open.
+fn targetable_after_display(caster: PlayerId, color: ManaColor) -> bool {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let guarded = sc.add_creature(P0, "Guarded Bear", 2, 2).id();
+    sc.add_creature(P1, "Other Bear A", 2, 2);
+    sc.add_creature(P1, "Other Bear B", 2, 2);
+    let display = sc
+        .add_spell_to_hand_from_oracle(P0, "Display of Dominance", true, DISPLAY_OF_DOMINANCE)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let doom = sc
+        .add_spell_to_hand_from_oracle(caster, "Doom", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::generic(0))
+        .with_color(vec![color])
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&display].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: display,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Display of Dominance is cast");
+    for _ in 0..10 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::ModeChoice { .. } => GameAction::SelectModes { indices: vec![1] },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                GameAction::PassPriority
+            }
+            _ => break,
+        };
+        runner.act(action).expect("Display of Dominance resolves");
+    }
+    assert!(
+        runner.state().stack.is_empty(),
+        "Display of Dominance resolved"
+    );
+    runner.state_mut().priority_player = caster;
+    runner.state_mut().active_player = caster;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: caster };
+    let card_id = runner.state().objects[&doom].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: doom,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the cast is announced");
+    let WaitingFor::TargetSelection { target_slots, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "a target is asked for, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let legal = &target_slots[0].legal_targets;
+    assert!(legal.len() >= 2, "the other creatures stay targetable");
+    legal.contains(&TargetRef::Object(guarded))
+}
+
+/// CR 601.2c + CR 105.2 + CR 611.2c: for the turn, an opponent's blue or black
+/// spell can't target P0's permanents; an opponent's green spell can.
+#[test]
+fn display_of_dominance_turns_away_blue_or_black_spells_of_opponents() {
+    assert!(!targetable_after_display(P1, ManaColor::Blue));
+    assert!(!targetable_after_display(P1, ManaColor::Black));
+    assert!(targetable_after_display(P1, ManaColor::Green));
+}
+
+/// CR 601.2c: the restriction names the opponents' spells; P0's own blue spell
+/// can still target P0's creature.
+#[test]
+fn display_of_dominance_leaves_its_controllers_spells_alone() {
+    assert!(targetable_after_display(P0, ManaColor::Blue));
+}
+
+#[test]
+fn display_of_dominance_face_has_no_gap() {
+    let gaps = gaps_with_subtypes(
+        "Display of Dominance",
+        &[],
+        &["Instant"],
+        &[],
+        DISPLAY_OF_DOMINANCE,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
