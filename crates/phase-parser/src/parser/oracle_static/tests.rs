@@ -3964,13 +3964,12 @@ fn classify_cant_be_targeted_separates_qualified_from_unqualified() {
             "{kind_only}"
         );
     }
-    for qualified in ["can't be the target of spells or abilities from nongreen sources"] {
-        assert_eq!(classify_cant_be_targeted(qualified), None, "{qualified}");
-        assert!(
-            is_source_qualified_cant_be_targeted(qualified),
-            "{qualified}"
-        );
-    }
+    let qualified = "can't be the target of spells or abilities from nongreen sources";
+    assert_eq!(classify_cant_be_targeted(qualified), None, "{qualified}");
+    assert!(
+        is_source_qualified_cant_be_targeted(qualified),
+        "{qualified}"
+    );
     // Fork: a color-qualified spell restriction (Fiendslayer Paladin) is read
     // as its own `CantBeTargetedBy` restriction (CR 601.2c + CR 105.2), not declined.
     assert!(matches!(
