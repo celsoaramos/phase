@@ -23345,3 +23345,50 @@ fn rose_room_treasurer_makes_treasures_on_its_first_two_resolutions() {
 fn rose_room_treasurer_third_resolution_pays_x_to_deal_damage() {
     assert_eq!(rose_room_treasurer_after(3), (2, 2, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Azra Oddsmaker: discard a card to choose a creature; when that creature
+// deals combat damage to a player this turn, draw two cards. CR 603.7: the
+// delayed trigger watches the chosen creature.
+// ---------------------------------------------------------------------------
+
+const AZRA_ODDSMAKER: &str = "At the beginning of combat on your turn, you may discard a card. If you do, choose a creature. Whenever that creature deals combat damage to a player this turn, you draw two cards.";
+
+/// P0 chooses `chosen` at the beginning of combat, then attacks with the Bear
+/// alone. Returns (cards drawn, whether the discard happened).
+fn azra_oddsmaker(choose_bear: bool) -> (usize, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["C1", "C2", "C3", "C4"]);
+    s.add_creature_from_oracle(P0, "Azra Oddsmaker", 3, 3, AZRA_ODDSMAKER);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let wolf = s.add_creature(P0, "Lobo", 3, 3).id();
+    let fodder = s.add_card_to_hand(P0, "Descarte");
+    let mut runner = s.build();
+    let chosen = if choose_bear { bear } else { wolf };
+    runner.advance_to_phase(Phase::BeginCombat);
+    drive_preferring(&mut runner, chosen);
+    let discarded = runner.state().objects[&fodder].zone == Zone::Graveyard;
+    let library_before = runner.state().players[0].library.len();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("Urso ataca");
+    runner.combat_damage();
+    resolve_stack(&mut runner);
+    (
+        library_before - runner.state().players[0].library.len(),
+        discarded,
+    )
+}
+
+#[test]
+fn azra_oddsmaker_draws_two_when_the_chosen_creature_connects() {
+    assert_eq!(azra_oddsmaker(true), (2, true));
+}
+
+#[test]
+fn azra_oddsmaker_ignores_damage_from_an_unchosen_creature() {
+    assert_eq!(azra_oddsmaker(false), (0, true));
+}

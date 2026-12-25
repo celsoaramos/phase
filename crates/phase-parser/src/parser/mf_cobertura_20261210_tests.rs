@@ -1749,3 +1749,23 @@ fn first_or_second_resolution_condition_is_at_most_two() {
         "{otherwise:#?}"
     );
 }
+
+#[test]
+fn event_trigger_after_an_untargeted_choice_watches_the_chosen_set() {
+    let parsed = parse(
+        "At the beginning of combat on your turn, you may discard a card. If you do, choose a creature. Whenever that creature deals combat damage to a player this turn, you draw two cards.",
+        "Azra Oddsmaker",
+        &[],
+        &["Creature"],
+        &["Azra", "Warrior"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    // CR 603.7c: "that creature" names the chosen creature's set, and the
+    // delayed trigger reads the set its creating resolution published.
+    assert!(
+        json.contains(r#""valid_source":{"type":"TrackedSet","id":0}"#),
+        "{json}"
+    );
+    assert!(json.contains(r#""uses_tracked_set":true"#), "{json}");
+}

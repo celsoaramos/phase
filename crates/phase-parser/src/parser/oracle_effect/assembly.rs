@@ -2195,6 +2195,39 @@ fn chain_nodes(defs: &[AbilityDefinition]) -> impl Iterator<Item = &AbilityDefin
 /// assembled clause. A `TargetOnly` head only announces the targets ("You and
 /// target opponent each gain control of …"); the instruction that acts — and
 /// publishes the affected set — is its sub-ability chain.
+/// CR 603.7c + CR 608.2c: rebind a delayed event trigger's bare `ParentTarget`
+/// object filters ("that creature") to the chain set an untargeted choice
+/// published, and record that the delayed trigger reads that set.
+fn bind_event_trigger_anaphor_to_chosen_set(effect: &mut Effect) {
+    let Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WheneverEvent { trigger, .. },
+        ..
+    } = effect
+    else {
+        return;
+    };
+    let trigger = trigger.as_mut();
+    let mut rebound = false;
+    for filter in [
+        &mut trigger.valid_card,
+        &mut trigger.valid_source,
+        &mut trigger.valid_target,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if matches!(filter, TargetFilter::ParentTarget) {
+            *filter = TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            };
+            rebound = true;
+        }
+    }
+    if rebound {
+        effect.refresh_delayed_creation_demand(Some(crate::types::identifiers::TrackedSetId(0)));
+    }
+}
+
 fn def_publishes_tracked_set_from_resolution(def: &AbilityDefinition) -> bool {
     if !matches!(&*def.effect, Effect::TargetOnly { .. }) {
         return publishes_tracked_set_from_resolution(&def.effect);
@@ -5046,6 +5079,22 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                             }
                         }
                     }
+                }
+            }
+            // CR 603.7c + CR 608.2c: "Choose a creature. Whenever that creature
+            // deals combat damage …" — an untargeted choice names no parent
+            // target, so the event trigger's anaphor names the chosen set.
+            if env
+                .resolve(&defs, AntecedentSelector::LastEmitted, None, OnMiss::Ignore)
+                .is_some_and(|index| {
+                    matches!(
+                        &*defs[index].effect,
+                        Effect::ChooseObjectsIntoTrackedSet { .. }
+                    )
+                })
+            {
+                for current in &mut current_defs {
+                    bind_event_trigger_anaphor_to_chosen_set(&mut current.effect);
                 }
             }
             // CR 603.7: Scan ALL prior clauses for a tracked-set publisher — an

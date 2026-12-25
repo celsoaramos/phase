@@ -36183,8 +36183,25 @@ impl Effect {
                     ..
                 })
             );
+        // CR 603.7c: a future event whose object filter names the creating
+        // resolution's set ("choose a creature. Whenever that creature deals
+        // combat damage …") refers to those objects. Only the explicit set
+        // sentinel counts here: a bare `ParentTarget`/`Any` filter in an event
+        // trigger names the parent's targets or any object, not the set.
+        let event_subject_names_set = match condition {
+            DelayedTriggerCondition::WheneverEvent { trigger, .. } => [
+                &trigger.valid_card,
+                &trigger.valid_source,
+                &trigger.valid_target,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|filter| filter.delayed_set_operand(false)),
+            _ => false,
+        };
         returns_exiled_event_subject
             || counts_creating_mill
+            || event_subject_names_set
             || subject.is_some_and(|filter| filter.delayed_set_operand(contextual))
             || body.delayed_body_reads_creating_set(contextual)
     }
