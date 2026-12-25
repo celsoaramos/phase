@@ -19951,3 +19951,2476 @@ fn orator_of_ojutai_without_a_dragon_draws_nothing() {
     assert_eq!(orator_of_ojutai(false, false, false), 0);
     assert_eq!(orator_of_ojutai(true, false, false), 0);
 }
+
+const SCRIV_THE_OBLIGATOR: &str = "Flying, deathtouch\nWhenever Scriv enters or attacks, create a white Aura enchantment token named Contract attached to target creature an opponent controls. The token has enchant creature and \"Whenever enchanted creature attacks, it gets +2/+0 until end of turn if it's attacking one of your opponents. Otherwise, its controller loses 2 life.\"";
+
+/// Three players. Scriv (P0) enters and puts a Contract on P1's creature, which
+/// then attacks either P2 (one of the Contract controller's opponents) or P0.
+/// Returns (Contract tokens, attacker power after the trigger, P1 life).
+fn scriv_contract(attack_other_opponent: bool) -> (usize, i32, i32) {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let scriv = scenario
+        .add_creature_to_hand_from_oracle(P0, "Scriv, the Obligator", 1, 3, SCRIV_THE_OBLIGATOR)
+        .id();
+    let bear = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(scriv).resolve();
+    resolve_stack(&mut runner);
+    let contracts: Vec<ObjectId> = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| runner.state().objects[id].name == "Contract")
+        .collect();
+    {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    runner.advance_to_combat();
+    let defender = if attack_other_opponent {
+        PlayerId(2)
+    } else {
+        P0
+    };
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(defender))])
+        .expect("Bear attacks");
+    resolve_stack(&mut runner);
+    let power = runner.state().objects[&bear].power.unwrap_or_default();
+    (contracts.len(), power, life(&runner, P1))
+}
+
+/// CR 506.3 + CR 508.1b + CR 608.2c: attacking one of the Contract controller's
+/// opponents gives +2/+0 once, and nobody loses life.
+#[test]
+fn scriv_contract_pumps_a_creature_attacking_another_opponent() {
+    assert_eq!(scriv_contract(true), (1, 4, 20));
+}
+
+/// Control: attacking the Contract's controller is the "Otherwise" branch: the
+/// enchanted creature's controller loses 2 life, once, and the creature is not
+/// pumped.
+#[test]
+fn scriv_contract_drains_a_creature_attacking_its_controller() {
+    assert_eq!(scriv_contract(false), (1, 2, 18));
+}
+
+// ---------------------------------------------------------------------------
+// Dragonbroods' Relic — "Create a 4/4 Dragon creature token named Reliquary
+// Dragon that's all colors. It has flying, lifelink, and "When this token
+// enters, it deals 3 damage to any target."" The catalog also mirrors the
+// Reliquary Dragon's abilities, so the defining sentence must not add a second
+// enters trigger on top of it.
+// ---------------------------------------------------------------------------
+
+const DRAGONBROODS_RELIC: &str = "{T}, Tap an untapped creature you control: Add one mana of any color.\n{3}{W}{U}{B}{R}{G}, Sacrifice this artifact: Create a 4/4 Dragon creature token named Reliquary Dragon that's all colors. It has flying, lifelink, and \"When this token enters, it deals 3 damage to any target.\" Activate only as a sorcery.";
+
+/// CR 111.3: the "It has …" sentence is the Reliquary Dragon's text: it has
+/// flying and lifelink, and exactly one enters trigger, which resolves once.
+#[test]
+fn reliquary_dragon_has_its_defined_abilities_once() {
+    use engine::types::keywords::KeywordKind;
+    use engine::types::triggers::TriggerMode;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let relic = scenario
+        .add_artifact_from_oracle(P0, "Dragonbroods' Relic", DRAGONBROODS_RELIC)
+        .id();
+    let mut runner = scenario.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::White,
+            ManaType::Blue,
+            ManaType::Black,
+            ManaType::Red,
+            ManaType::Green,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    let index = runner.state().objects[&relic]
+        .abilities
+        .iter()
+        .position(|ability| ability.effect.is_token_creator())
+        .expect("the token-creating ability");
+    let _ = runner.activate(relic, index).target_player(P1).resolve();
+    resolve_stack(&mut runner);
+    // CR 120.3a + CR 702.15b: one enters trigger deals 3 to P1 once, and the
+    // Dragon's lifelink gains P0 3 once.
+    assert_eq!((life(&runner, P0), life(&runner, P1)), (23, 17));
+    let state = runner.state();
+    let dragons: Vec<ObjectId> = state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| state.objects[id].name == "Reliquary Dragon")
+        .collect();
+    assert_eq!(dragons.len(), 1, "one Reliquary Dragon");
+    let dragon = dragons[0];
+    let enters_triggers = state.objects[&dragon]
+        .trigger_definitions
+        .as_slice()
+        .iter()
+        .filter(|entry| entry.definition.mode == TriggerMode::ChangesZone)
+        .count();
+    assert_eq!(enters_triggers, 1, "one enters trigger");
+    for kind in [KeywordKind::Flying, KeywordKind::Lifelink] {
+        assert!(
+            engine::game::keywords::object_has_effective_keyword_kind(state, dragon, kind),
+            "{kind:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Smoke Spirits' Aid — "For each of up to X target creatures, create a red
+// Aura enchantment token named Smoke Blessing attached to that creature. Those
+// tokens have enchant creature and "When enchanted creature dies, it deals 1
+// damage to its controller and you create a Treasure token.""
+// ---------------------------------------------------------------------------
+
+const SMOKE_SPIRITS_AID: &str = "For each of up to X target creatures, create a red Aura enchantment token named Smoke Blessing attached to that creature. Those tokens have enchant creature and \"When enchanted creature dies, it deals 1 damage to its controller and you create a Treasure token.\"";
+
+/// Casts Smoke Spirits' Aid for X = 2 choosing `chosen` of P1's two creatures,
+/// then destroys the first chosen creature. Returns (Smoke Blessing hosts in
+/// choice order, P0 life, P1 life, P0 Treasures).
+fn smoke_spirits_aid(chosen: usize) -> (Vec<ObjectId>, i32, i32, usize) {
+    use engine::game::game_object::AttachTarget;
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaCostShard;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let aid = scenario
+        .add_spell_to_hand_from_oracle(P0, "Smoke Spirits' Aid", false, SMOKE_SPIRITS_AID)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let execute = scenario
+        .add_spell_to_hand_from_oracle(P0, "Execute", true, "Destroy target creature.")
+        .id();
+    let foes = [
+        scenario.add_creature(P1, "Bear", 2, 2).id(),
+        scenario.add_creature(P1, "Wolf", 2, 2).id(),
+    ];
+    let mut runner = scenario.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Red, ManaType::Colorless, ManaType::Colorless],
+    );
+    assert!(try_cast(&mut runner, aid), "casts Smoke Spirits' Aid");
+    let mut picked = 0;
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 2 },
+            WaitingFor::TargetSelection { .. } if picked < chosen => {
+                picked += 1;
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(foes[picked - 1])),
+                }
+            }
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget { target: None },
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("a legal action"),
+        };
+        runner.act(action).expect("action accepted");
+    }
+    let hosts: Vec<ObjectId> = foes
+        .iter()
+        .copied()
+        .filter(|foe| {
+            runner.state().battlefield.iter().any(|id| {
+                let obj = &runner.state().objects[id];
+                obj.name == "Smoke Blessing" && obj.attached_to == Some(AttachTarget::Object(*foe))
+            })
+        })
+        .collect();
+    let blessings = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| runner.state().objects[*id].name == "Smoke Blessing")
+        .count();
+    assert_eq!(
+        blessings,
+        hosts.len(),
+        "every Smoke Blessing enchants a target"
+    );
+    let _ = runner.cast(execute).target_object(foes[0]).resolve();
+    resolve_stack(&mut runner);
+    let treasures = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &runner.state().objects[*id];
+            obj.name == "Treasure" && obj.controller == P0
+        })
+        .count();
+    (hosts, life(&runner, P0), life(&runner, P1), treasures)
+}
+
+/// CR 601.2c + CR 608.2c + CR 303.4b: one Smoke Blessing enchants each chosen
+/// target. CR 603.10a + CR 120.3a: when an enchanted creature dies, the Aura
+/// deals 1 damage to that creature's controller and its controller creates a
+/// Treasure, once.
+#[test]
+fn smoke_spirits_aid_blesses_each_chosen_creature() {
+    let (hosts, p0, p1, treasures) = smoke_spirits_aid(2);
+    assert_eq!(hosts.len(), 2);
+    assert_eq!((p0, p1, treasures), (20, 19, 1));
+}
+
+/// Control: choosing fewer targets than X creates a Smoke Blessing only for the
+/// chosen creature.
+#[test]
+fn smoke_spirits_aid_blesses_only_the_chosen_creatures() {
+    let (hosts, p0, p1, treasures) = smoke_spirits_aid(1);
+    assert_eq!(hosts.len(), 1);
+    assert_eq!((p0, p1, treasures), (20, 19, 1));
+}
+
+const SEE_THE_UNWRITTEN: &str = "Reveal the top eight cards of your library. You may put a creature card from among them onto the battlefield. Put the rest into your graveyard.\nFerocious — If you control a creature with power 4 or greater, you may put two creature cards onto the battlefield instead of one.";
+
+/// Conjura See the Unwritten com uma criatura de força `power` em campo e
+/// duas criaturas entre as oito cartas reveladas, aceitando o máximo que a
+/// escolha permite. Devolve (quantas a escolha permite, quantas das reveladas
+/// entraram, cartas no cemitério de P0).
+fn see_the_unwritten(power: i32) -> (usize, usize, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "See the Unwritten", false, SEE_THE_UNWRITTEN)
+        .with_mana_cost(free())
+        .id();
+    scenario.add_creature(P0, "Guardião", power, 4);
+    scenario.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"]);
+    scenario.with_library_top(P1, &["B1", "B2"]);
+    let revealed = [
+        scenario.add_creature_to_library_top(P0, "Lobo", 2, 2).id(),
+        scenario.add_creature_to_library_top(P0, "Urso", 2, 2).id(),
+    ];
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, spell), "casts See the Unwritten");
+    let mut allowed = 0;
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DigChoice {
+                keep_count,
+                selectable_cards,
+                ..
+            } => {
+                allowed = *keep_count;
+                GameAction::SelectCards {
+                    cards: selectable_cards.iter().copied().take(*keep_count).collect(),
+                }
+            }
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("a legal action"),
+        };
+        runner.act(action).expect("action accepted");
+    }
+    let entered = revealed
+        .iter()
+        .filter(|id| runner.state().battlefield.contains(id))
+        .count();
+    (allowed, entered, runner.state().players[0].graveyard.len())
+}
+
+/// CR 614.1a + CR 701.20e: com ferocious, a alternativa "instead of one"
+/// escolhe duas criaturas entre as mesmas oito cartas reveladas.
+#[test]
+fn see_the_unwritten_ferocious_puts_two_creatures() {
+    // 8 reveladas, 2 entram; as outras 6 e a própria mágica vão ao cemitério.
+    assert_eq!(see_the_unwritten(4), (2, 2, 7));
+}
+
+/// Controle: sem criatura de força 4, só uma criatura entra.
+#[test]
+fn see_the_unwritten_without_ferocious_puts_one_creature() {
+    assert_eq!(see_the_unwritten(3), (1, 1, 8));
+}
+
+const OPEN_THE_WAY: &str = "X can't be greater than the number of players in the game.\nReveal cards from the top of your library until you reveal X land cards. Put those land cards onto the battlefield tapped and the rest on the bottom of your library in a random order.";
+
+/// Conjura uma mágica {X}{G}{G} com sete manas disponíveis num jogo de dois
+/// jogadores e anuncia o maior X que o motor oferece. Devolve (X máximo
+/// oferecido, terrenos que entraram virados).
+fn open_the_way(oracle: &str) -> (u32, usize) {
+    use engine::types::mana::ManaCostShard;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Open the Way", false, oracle)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Green, ManaCostShard::Green],
+            generic: 0,
+        })
+        .id();
+    scenario.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5", "A6"]);
+    scenario.with_library_top(P1, &["B1", "B2"]);
+    for i in 0..6 {
+        scenario.add_land_to_library_top(P0, &format!("Terreno {i}"));
+    }
+    let mut runner = scenario.build();
+    give_mana(&mut runner, 0, &[ManaType::Green; 7]);
+    assert!(try_cast(&mut runner, spell), "casts Open the Way");
+    let mut offered = 0;
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ChooseXValue { max, .. } => {
+                offered = *max;
+                GameAction::ChooseX { value: *max }
+            }
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("a legal action"),
+        };
+        runner.act(action).expect("action accepted");
+    }
+    let st = runner.state();
+    let entered = st
+        .battlefield
+        .iter()
+        .filter(|id| st.objects[*id].name.starts_with("Terreno") && st.objects[*id].tapped)
+        .count();
+    (offered, entered)
+}
+
+/// CR 107.3a + CR 601.2b: com dois jogadores, X não passa de 2 mesmo com mana
+/// para mais; dois terrenos entram virados.
+#[test]
+fn open_the_way_caps_x_at_the_number_of_players() {
+    assert_eq!(open_the_way(OPEN_THE_WAY), (2, 2));
+}
+
+/// Controle: sem a linha do teto, o X segue limitado só pela mana (5).
+#[test]
+fn open_the_way_without_the_cap_line_is_bounded_by_mana() {
+    let uncapped = OPEN_THE_WAY.split_once('\n').expect("two lines").1;
+    assert_eq!(open_the_way(uncapped), (5, 5));
+}
+
+const TWINNING_STAFF: &str = "If you would copy a spell one or more times, instead copy it that many times plus an additional time. You may choose new targets for the additional copy.\n{7}, {T}: Copy target instant or sorcery spell you control. You may choose new targets for the copy.";
+
+/// Copia um Shock (alvo: P1) com uma mágica que mantém os alvos do original.
+/// Devolve (cópias criadas, escolhas de novos alvos oferecidas).
+fn twinning_staff(with_staff: bool) -> (usize, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    if with_staff {
+        scenario.add_artifact_from_oracle(P0, "Twinning Staff", TWINNING_STAFF);
+    }
+    let shock = scenario
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, "Shock deals 2 damage to any target.")
+        .with_mana_cost(free())
+        .id();
+    let copier = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Eco Fiel",
+            true,
+            "Copy target instant or sorcery spell.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(shock).target_player(P1).commit();
+    runner.cast(copier).target_object(shock).commit();
+    let mut prompts = 0;
+    for _ in 0..6 {
+        match runner.state().waiting_for {
+            WaitingFor::CopyRetarget { player: P0, .. } => {
+                prompts += 1;
+                runner
+                    .act(GameAction::KeepAllCopyTargets)
+                    .expect("keep the copy's targets");
+            }
+            WaitingFor::Priority { .. } if runner.state().objects[&copier].zone == Zone::Stack => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    let copies = runner
+        .state()
+        .stack
+        .iter()
+        .filter(|entry| entry.id != shock)
+        .count();
+    (copies, prompts)
+}
+
+/// CR 707.10 + CR 707.10c: Twinning Staff soma uma cópia; a cópia original
+/// mantém o alvo sem perguntar e só a cópia adicional oferece novos alvos.
+#[test]
+fn twinning_staff_adds_a_copy_that_may_choose_new_targets() {
+    assert_eq!(twinning_staff(true), (2, 1));
+}
+
+/// Controle: sem o cajado, uma cópia, com os alvos do original e sem pergunta.
+#[test]
+fn copy_without_twinning_staff_keeps_its_targets_silently() {
+    assert_eq!(twinning_staff(false), (1, 0));
+}
+
+const WEFTWALKING: &str = "When this enchantment enters, if you cast it, shuffle your hand and graveyard into your library, then draw seven cards.\nThe first spell each player casts during each of their turns may be cast without paying its mana cost.";
+
+/// No turno de P0, sem mana: P0 tenta duas mágicas de custo {2} e P1 tenta um
+/// instantâneo de custo {2}. Devolve (1ª de P0 conjurada, 2ª de P0 conjurada,
+/// instantâneo de P1 conjurado).
+fn weftwalking(oracle: &str) -> (bool, bool, bool) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Weftwalking", oracle);
+    let first = scenario
+        .add_spell_to_hand_from_oracle(P0, "Primeira", false, "Draw a card.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let second = scenario
+        .add_spell_to_hand_from_oracle(P0, "Segunda", false, "Draw a card.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let response = scenario
+        .add_spell_to_hand_from_oracle(P1, "Resposta", true, "Draw a card.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    scenario.with_library_top(P0, &["A1", "A2", "A3"]);
+    scenario.with_library_top(P1, &["B1", "B2", "B3"]);
+    let mut runner = scenario.build();
+    let first_cast = try_cast(&mut runner, first);
+    // Resolve a primeira antes de tentar a segunda.
+    for _ in 0..4 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass");
+    }
+    let second_cast = try_cast(&mut runner, second);
+    // P1 recebe prioridade no turno de P0 para tentar o instantâneo.
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    let response_cast = try_cast(&mut runner, response);
+    (first_cast, second_cast, response_cast)
+}
+
+/// CR 601.2f + CR 109.5: só a primeira mágica de P0 no próprio turno sai de
+/// graça; a segunda pede mana, e P1 não ganha nada no turno de P0.
+#[test]
+fn weftwalking_frees_only_the_first_spell_of_each_players_own_turn() {
+    assert_eq!(weftwalking(WEFTWALKING), (true, false, false));
+}
+
+/// Controle: sem a linha da permissão, nenhuma mágica sai sem mana.
+#[test]
+fn weftwalking_without_the_free_line_needs_mana() {
+    let etb_only = WEFTWALKING.split_once('\n').expect("two lines").0;
+    assert_eq!(weftwalking(etb_only), (false, false, false));
+}
+
+/// Texto oficial de Signal the Clans.
+const SIGNAL_THE_CLANS: &str = "Search your library for three creature cards and reveal them. \
+If you reveal three cards with different names, choose one of them at random and put that card \
+into your hand. Shuffle the rest into your library.";
+
+/// Conjura Signal the Clans com três criaturas de `names` no topo do grimório
+/// de P0 e escolhe as três na busca. Devolve quantas das achadas foram para a
+/// mão e quantas ficaram no grimório, e se a resolução terminou sem outra
+/// pergunta.
+fn signal_the_clans(names: [&str; 3]) -> (usize, usize, bool) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let found: Vec<ObjectId> = names
+        .iter()
+        .map(|name| scenario.add_creature_to_library_top(P0, name, 2, 2).id())
+        .collect();
+    scenario.with_library_top(P0, &["Topo"]);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Signal the Clans", true, SIGNAL_THE_CLANS)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).resolve();
+    let WaitingFor::SearchChoice { cards, .. } = runner.state().waiting_for.clone() else {
+        panic!("esperava a busca, veio {:?}", runner.state().waiting_for);
+    };
+    for id in &found {
+        assert!(cards.contains(id), "a criatura {id:?} deve ser oferecida");
+    }
+    runner
+        .act(GameAction::SelectCards {
+            cards: found.clone(),
+        })
+        .expect("a escolha da busca retoma a mágica");
+    for _ in 0..4 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    let zone_of = |id: &ObjectId| runner.state().objects[id].zone;
+    let in_hand = found.iter().filter(|id| zone_of(id) == Zone::Hand).count();
+    let in_library = found
+        .iter()
+        .filter(|id| zone_of(id) == Zone::Library)
+        .count();
+    let settled = runner.state().stack.is_empty()
+        && matches!(runner.state().waiting_for, WaitingFor::Priority { .. });
+    (in_hand, in_library, settled)
+}
+
+/// CR 701.23a + CR 201.2a + CR 608.2d: com três nomes diferentes, uma das
+/// três achadas vai ao acaso para a mão e as outras duas voltam embaralhadas
+/// ao grimório.
+#[test]
+fn signal_the_clans_puts_one_random_found_card_into_hand() {
+    assert_eq!(signal_the_clans(["Urso", "Lobo", "Corvo"]), (1, 2, true));
+}
+
+/// Controle: com dois nomes iguais a condição falha e as três ficam no
+/// grimório.
+#[test]
+fn signal_the_clans_with_a_repeated_name_keeps_all_in_library() {
+    assert_eq!(signal_the_clans(["Urso", "Urso", "Corvo"]), (0, 3, true));
+}
+
+/// Primeira linha do texto oficial de Gluttonous Hellkite (a segunda é
+/// "Flying, trample").
+const GLUTTONOUS_HELLKITE: &str = "When you cast this spell, each player sacrifices X creatures. \
+This creature enters with two +1/+1 counters on it for each creature sacrificed this way.";
+
+/// Conjura Gluttonous Hellkite com X = 1. P0 controla uma criatura; P1
+/// controla uma se `opponent_creature`. Devolve os marcadores +1/+1 do
+/// Hellkite no campo e quantas criaturas foram sacrificadas.
+fn gluttonous_hellkite(opponent_creature: bool) -> (u32, usize) {
+    use engine::types::mana::ManaCostShard;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mine = scenario.add_creature(P0, "Lobo", 2, 2).id();
+    let theirs = opponent_creature.then(|| scenario.add_creature(P1, "Corvo", 1, 1).id());
+    let spell = scenario
+        .add_creature_to_hand_from_oracle(P0, "Gluttonous Hellkite", 3, 3, GLUTTONOUS_HELLKITE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::X],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 2]);
+    assert!(try_cast(&mut runner, spell), "conjura o Hellkite");
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ChooseXValue { max, .. } => GameAction::ChooseX { value: *max },
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let hellkite = st
+        .battlefield
+        .iter()
+        .find(|id| st.objects[*id].name == "Gluttonous Hellkite")
+        .expect("o Hellkite entra");
+    let counters = st.objects[hellkite]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    let sacrificed = std::iter::once(mine)
+        .chain(theirs)
+        .filter(|id| st.objects[id].zone == Zone::Graveyard)
+        .count();
+    (counters, sacrificed)
+}
+
+/// CR 603.1 + CR 614.1c + CR 608.2h: o gatilho de conjurar sacrifica uma
+/// criatura de cada jogador e a contagem fica fixa nesse momento: o Hellkite
+/// entra com dois marcadores por criatura sacrificada (4).
+#[test]
+fn gluttonous_hellkite_enters_with_two_counters_per_creature_sacrificed() {
+    assert_eq!(gluttonous_hellkite(true), (4, 2));
+}
+
+/// Controle: sem criatura do oponente só uma é sacrificada, e o Hellkite
+/// entra com dois marcadores.
+#[test]
+fn gluttonous_hellkite_counts_only_the_creatures_actually_sacrificed() {
+    assert_eq!(gluttonous_hellkite(false), (2, 1));
+}
+
+/// Primeira linha do texto oficial de Naya Soulbeast (a segunda é "Trample").
+const NAYA_SOULBEAST: &str = "When you cast this spell, each player reveals the top card of their library. \
+This creature enters with X +1/+1 counters on it, where X is the total mana value of all cards revealed this way.";
+
+/// Conjura Naya Soulbeast com o topo do grimório de P0 custando `mine` e o
+/// de P1 custando `theirs` (mana genérica). Devolve os marcadores +1/+1 da
+/// criatura no campo.
+fn naya_soulbeast(mine: u32, theirs: u32) -> u32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for (player, generic, name) in [(P0, mine, "Topo A"), (P1, theirs, "Topo B")] {
+        scenario
+            .add_creature_to_library_top(player, name, 1, 1)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic,
+            });
+    }
+    let spell = scenario
+        .add_creature_to_hand_from_oracle(P0, "Naya Soulbeast", 0, 0, NAYA_SOULBEAST)
+        .id();
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, spell), "conjura o Soulbeast");
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let beast = st
+        .battlefield
+        .iter()
+        .find(|id| st.objects[*id].name == "Naya Soulbeast")
+        .expect("o Soulbeast entra");
+    st.objects[beast]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 603.1 + CR 701.20b + CR 614.1c: cada jogador revela o topo; o
+/// Soulbeast entra com marcadores iguais à soma dos valores de mana (3 + 2).
+#[test]
+fn naya_soulbeast_enters_with_the_total_mana_value_revealed() {
+    assert_eq!(naya_soulbeast(3, 2), 5);
+}
+
+/// Controle: o topo de P1 sem custo não soma nada; só os 4 de P0 contam.
+#[test]
+fn naya_soulbeast_counts_each_players_revealed_card() {
+    assert_eq!(naya_soulbeast(4, 0), 4);
+}
+
+/// Primeira linha do texto oficial de Chronomantic Escape (a segunda é o
+/// Suspend 3—{2}{W}).
+const CHRONOMANTIC_ESCAPE: &str = "Until your next turn, creatures can't attack you. \
+Exile Chronomantic Escape with three time counters on it.";
+
+/// P0 resolve (ou não) Chronomantic Escape no próprio turno. Depois, no
+/// turno de P1, diz se a criatura de P1 que já estava no campo e uma que
+/// entrou depois podem atacar P0, e quantos marcadores de tempo a carta
+/// exilada tem.
+fn chronomantic_escape(cast: bool) -> (bool, bool, Option<u32>) {
+    chronomantic_escape_with(cast).0
+}
+
+fn chronomantic_escape_with(
+    cast: bool,
+) -> (
+    (bool, bool, Option<u32>),
+    Vec<engine::types::ability::GameRestriction>,
+) {
+    use engine::game::combat::{declare_attackers, AttackTarget};
+    use engine::types::card_type::CoreType;
+    use engine::types::identifiers::CardId;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let early = scenario.add_creature(P1, "Urso", 2, 2).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Chronomantic Escape", false, CHRONOMANTIC_ESCAPE)
+        .id();
+    let mut runner = scenario.build();
+    if cast {
+        assert!(try_cast(&mut runner, spell), "conjura Chronomantic Escape");
+        for _ in 0..20 {
+            let action = match &runner.state().waiting_for {
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                _ => engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("uma ação legal"),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    let state = runner.state_mut();
+    // CR 611.2c: uma criatura que entra depois da resolução também é atingida.
+    let late = engine::game::zones::create_object(
+        state,
+        CardId(90_000),
+        P1,
+        "Lobo".to_string(),
+        Zone::Battlefield,
+    );
+    let obj = state.objects.get_mut(&late).expect("Lobo");
+    obj.card_types.core_types.push(CoreType::Creature);
+    obj.base_card_types = obj.card_types.clone();
+    obj.power = Some(2);
+    obj.toughness = Some(2);
+    obj.base_power = Some(2);
+    obj.base_toughness = Some(2);
+    for id in [early, late] {
+        state.objects.get_mut(&id).expect("criatura").summoning_sick = false;
+    }
+    state.active_player = P1;
+    state.priority_player = P1;
+    state.phase = Phase::DeclareAttackers;
+    let can_attack = |id: ObjectId| {
+        let mut probe = state.clone();
+        let mut events = Vec::new();
+        declare_attackers(&mut probe, &[(id, AttackTarget::Player(P0))], &mut events).is_ok()
+    };
+    let time_counters = state
+        .objects
+        .values()
+        .find(|o| o.name == "Chronomantic Escape" && o.zone == Zone::Exile)
+        .map(|o| {
+            o.counters
+                .get(&engine::types::counter::CounterType::Time)
+                .copied()
+                .unwrap_or(0)
+        });
+    (
+        (can_attack(early), can_attack(late), time_counters),
+        state.restrictions.clone(),
+    )
+}
+
+/// CR 508.1c + CR 611.2c: até o próximo turno de P0, nenhuma criatura de P1
+/// pode atacá-lo, inclusive a que entrou depois; a carta vai para o exílio com
+/// três marcadores de tempo.
+#[test]
+fn chronomantic_escape_stops_every_creature_attacking_you_even_later_ones() {
+    let (outcome, restrictions) = chronomantic_escape_with(true);
+    assert_eq!(outcome, (false, false, Some(3)));
+    // CR 611.2a: "until your next turn" acaba quando o próximo turno de P0 começa.
+    use engine::types::ability::{GameRestriction, RestrictionExpiry};
+    assert!(
+        restrictions.iter().any(|r| matches!(
+            r,
+            GameRestriction::ProhibitActivity {
+                expiry: RestrictionExpiry::UntilPlayerNextTurn { player },
+                ..
+            } if *player == P0
+        )),
+        "{restrictions:?}"
+    );
+}
+
+/// Controle: sem a mágica, as duas criaturas de P1 podem atacar P0.
+#[test]
+fn chronomantic_escape_absent_leaves_attacks_legal() {
+    assert_eq!(chronomantic_escape(false), (true, true, None));
+}
+
+// ---------------------------------------------------------------------------
+// Remover marcadores "do meio de" uma população (CR 608.2d + CR 107.1c): o
+// controlador escolhe permanente por permanente, com um limite total
+// compartilhado, e "removed this way" conta a soma.
+// ---------------------------------------------------------------------------
+
+const GALLOPING_LIZROG: &str = "Trample\nWhen this creature enters, you may remove any number of \
++1/+1 counters from among creatures you control. If you do, put twice that many +1/+1 counters \
+on this creature.";
+
+/// Responde às perguntas de remoção de marcadores com a quantidade que
+/// `take` dá ao nome da permanente oferecida (0 quando não está na lista) e
+/// devolve os nomes oferecidos, na ordem.
+fn answer_counter_removals(
+    runner: &mut GameRunner,
+    accept: bool,
+    take: &[(&str, u32)],
+    target: Option<ObjectId>,
+    mut finished: impl FnMut(&GameRunner) -> bool,
+) -> Vec<String> {
+    use engine::types::game_state::CounterRemoveChoice;
+    let mut offered = Vec::new();
+    for _ in 0..60 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::RemoveCountersChoice {
+                source_id,
+                available,
+                max_total,
+                ..
+            } => {
+                let name = st.objects[source_id].name.clone();
+                let wanted = take
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map_or(0, |(_, count)| *count);
+                let (kind, there) = available[0].clone();
+                let count = wanted.min(there).min(max_total.unwrap_or(u32::MAX));
+                offered.push(name);
+                GameAction::ChooseCountersToRemove {
+                    selections: if count == 0 {
+                        vec![]
+                    } else {
+                        vec![CounterRemoveChoice {
+                            counter_type: kind,
+                            count,
+                        }]
+                    },
+                }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::TargetSelection { .. } if target.is_some() => GameAction::ChooseTarget {
+                target: target.map(engine::types::ability::TargetRef::Object),
+            },
+            WaitingFor::Priority { .. } if finished(runner) => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    offered
+}
+
+/// P0 controla Urso (2 marcadores +1/+1) e Lobo (1) e conjura Galloping
+/// Lizrog. Devolve os marcadores do Lizrog, do Urso e do Lobo depois do
+/// gatilho, e quais criaturas foram oferecidas.
+fn galloping_lizrog(accept: bool, take: &[(&str, u32)]) -> ((u32, u32, u32), Vec<String>) {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_creature(P0, "Urso", 2, 2).id();
+    let wolf = scenario.add_creature(P0, "Lobo", 2, 2).id();
+    let lizrog = scenario
+        .add_creature_to_hand_from_oracle(P0, "Galloping Lizrog", 3, 3, GALLOPING_LIZROG)
+        .id();
+    let mut runner = scenario.build();
+    for (id, n) in [(bear, 2), (wolf, 1)] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .expect("criatura")
+            .counters
+            .insert(CounterType::Plus1Plus1, n);
+    }
+    assert!(try_cast(&mut runner, lizrog), "conjura o Lizrog");
+    let offered = answer_counter_removals(&mut runner, accept, take, None, |r| {
+        r.state().stack.is_empty() && r.state().objects[&lizrog].zone == Zone::Battlefield
+    });
+    (
+        (
+            plus_counters(&runner, lizrog),
+            plus_counters(&runner, bear),
+            plus_counters(&runner, wolf),
+        ),
+        offered,
+    )
+}
+
+/// CR 608.2d + CR 608.2h: tirando 2 do Urso e 1 do Lobo, foram removidos 3,
+/// e o Lizrog recebe o dobro, 6.
+#[test]
+fn galloping_lizrog_removes_from_among_creatures_and_doubles_the_total() {
+    let (counters, offered) = galloping_lizrog(true, &[("Urso", 2), ("Lobo", 1)]);
+    assert_eq!(counters, (6, 0, 0));
+    assert_eq!(offered, vec!["Urso".to_string(), "Lobo".to_string()]);
+}
+
+/// Controle: tirando só 1 do Lobo, o Lizrog recebe 2 e o Urso fica com os
+/// dele; recusando, ninguém é oferecido e nada muda.
+#[test]
+fn galloping_lizrog_counts_only_what_was_removed() {
+    assert_eq!(galloping_lizrog(true, &[("Lobo", 1)]).0, (2, 2, 0));
+    let (counters, offered) = galloping_lizrog(false, &[("Urso", 2)]);
+    assert_eq!(counters, (0, 2, 1));
+    assert!(offered.is_empty(), "{offered:?}");
+}
+
+const SENSATIONAL_SPIDER_MAN: &str =
+    "Whenever Sensational Spider-Man attacks, tap target creature \
+defending player controls and put a stun counter on it. Then you may remove up to three stun \
+counters from among all permanents. Draw cards equal to the number of stun counters removed this \
+way.";
+
+/// Sensational Spider-Man ataca; o alvo é o Alvo de P1. A Muralha de P1 já
+/// tem 3 marcadores de atordoamento e a Sentinela de P0 tem 1. Devolve
+/// quantas cartas P0 comprou, os marcadores que sobraram no Alvo, na
+/// Muralha e na Sentinela, e quem foi oferecido.
+fn sensational_spider_man(
+    accept: bool,
+    take: &[(&str, u32)],
+) -> (u32, (u32, u32, u32), Vec<String>) {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spidey = scenario
+        .add_creature_from_oracle(P0, "Sensational Spider-Man", 3, 3, SENSATIONAL_SPIDER_MAN)
+        .id();
+    let sentinel = scenario.add_creature(P0, "Sentinela", 1, 1).id();
+    let target = scenario.add_creature(P1, "Alvo", 2, 2).id();
+    let wall = scenario.add_creature(P1, "Muralha", 0, 4).id();
+    for _ in 0..5 {
+        scenario.add_card_to_library_top(P0, "Carta");
+    }
+    let mut runner = scenario.build();
+    for (id, n) in [(wall, 3), (sentinel, 1)] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .expect("permanente")
+            .counters
+            .insert(CounterType::Stun, n);
+    }
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&spidey)
+        .expect("Spider-Man")
+        .summoning_sick = false;
+    let hand_before = runner.state().players[0].hand.len() as u32;
+    runner.advance_to_combat();
+    let mut declared = false;
+    let mut offered = Vec::new();
+    for _ in 0..20 {
+        if let WaitingFor::DeclareAttackers { .. } = runner.state().waiting_for {
+            declared = true;
+            runner
+                .act(GameAction::DeclareAttackers {
+                    attacks: vec![(spidey, engine::game::combat::AttackTarget::Player(P1))],
+                    bands: vec![],
+                })
+                .expect("ataca");
+            offered = answer_counter_removals(&mut runner, accept, take, Some(target), |r| {
+                r.state().stack.is_empty()
+            });
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    assert!(declared, "chegou à declaração de atacantes");
+    let stun = |id: ObjectId| {
+        runner.state().objects[&id]
+            .counters
+            .get(&CounterType::Stun)
+            .copied()
+            .unwrap_or(0)
+    };
+    (
+        runner.state().players[0].hand.len() as u32 - hand_before,
+        (stun(target), stun(wall), stun(sentinel)),
+        offered,
+    )
+}
+
+/// CR 608.2d: o limite de três vale para a soma. As permanentes são
+/// oferecidas uma a uma (Sentinela, Alvo, Muralha); depois de 1 da Sentinela
+/// e 1 do Alvo, a Muralha só pode perder mais 1. P0 compra 3.
+#[test]
+fn sensational_spider_man_caps_the_shared_total_at_three() {
+    let (drawn, left, offered) =
+        sensational_spider_man(true, &[("Sentinela", 1), ("Alvo", 1), ("Muralha", 3)]);
+    assert_eq!(drawn, 3);
+    assert_eq!(left, (0, 2, 0));
+    assert_eq!(offered, vec!["Sentinela", "Alvo", "Muralha"]);
+}
+
+/// Controle: pedindo 4 da Muralha, só saem 3 (o limite); recusando, P0 não
+/// compra e o Alvo fica atordoado.
+#[test]
+fn sensational_spider_man_never_exceeds_three_and_may_decline() {
+    let (drawn, left, _) = sensational_spider_man(true, &[("Muralha", 4)]);
+    assert_eq!(drawn, 3);
+    assert_eq!(left, (1, 0, 1));
+    let (drawn, left, offered) = sensational_spider_man(false, &[("Muralha", 3)]);
+    assert_eq!(drawn, 0);
+    assert_eq!(left, (1, 3, 1));
+    assert!(offered.is_empty(), "{offered:?}");
+}
+
+const SLIPPERY_BOGBONDER: &str = "Flash\nHexproof\nWhen this creature enters, put a hexproof \
+counter on target creature. Then move any number of counters from among creatures you control \
+onto that creature.";
+
+/// P0 controla Urso (2 marcadores +1/+1), Lobo (1 +1/+1) e o Alvo, e
+/// conjura Slippery Bogbonder mirando o Alvo. `take` diz quantos marcadores
+/// cada criatura oferecida passa ao Alvo. Devolve os +1/+1 do Alvo, do Urso e
+/// do Lobo, os marcadores de hexproof do Alvo e quem foi oferecido.
+fn slippery_bogbonder(take: &[(&str, u32)]) -> ((u32, u32, u32, u32), Vec<String>) {
+    use engine::types::counter::CounterType;
+    use engine::types::game_state::CounterMoveChoice;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_creature(P0, "Urso", 2, 2).id();
+    let wolf = scenario.add_creature(P0, "Lobo", 2, 2).id();
+    let target = scenario.add_creature(P0, "Alvo", 1, 1).id();
+    let frog = scenario
+        .add_creature_to_hand_from_oracle(P0, "Slippery Bogbonder", 1, 1, SLIPPERY_BOGBONDER)
+        .id();
+    let mut runner = scenario.build();
+    for (id, n) in [(bear, 2), (wolf, 1)] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .expect("criatura")
+            .counters
+            .insert(CounterType::Plus1Plus1, n);
+    }
+    assert!(try_cast(&mut runner, frog), "conjura o Bogbonder");
+    let mut offered = Vec::new();
+    for _ in 0..60 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::MoveCountersDistribution {
+                source_id,
+                available,
+                destinations,
+                ..
+            } => {
+                let name = st.objects[source_id].name.clone();
+                let wanted = take
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map_or(0, |(_, count)| *count);
+                let (kind, there) = available[0].clone();
+                offered.push(name);
+                GameAction::ChooseCounterMoveDistribution {
+                    selections: if wanted == 0 {
+                        vec![]
+                    } else {
+                        vec![CounterMoveChoice {
+                            destination_id: destinations[0],
+                            counter_type: kind,
+                            count: wanted.min(there),
+                        }]
+                    },
+                }
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Object(target)),
+                }
+            }
+            WaitingFor::Priority { .. }
+                if st.stack.is_empty() && st.objects[&frog].zone == Zone::Battlefield =>
+            {
+                break
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let hexproof = runner.state().objects[&target]
+        .counters
+        .iter()
+        .filter(|(kind, _)| kind.as_str() == "hexproof")
+        .map(|(_, n)| *n)
+        .sum();
+    (
+        (
+            plus_counters(&runner, target),
+            plus_counters(&runner, bear),
+            plus_counters(&runner, wolf),
+            hexproof,
+        ),
+        offered,
+    )
+}
+
+/// CR 122.5 + CR 608.2d: o Urso e o Lobo são oferecidos um a um e passam os
+/// marcadores ao Alvo, que também recebe o de hexproof.
+#[test]
+fn slippery_bogbonder_gathers_counters_from_among_your_creatures() {
+    let (counters, offered) = slippery_bogbonder(&[("Urso", 2), ("Lobo", 1)]);
+    assert_eq!(counters, (3, 0, 0, 1));
+    assert_eq!(offered, vec!["Urso".to_string(), "Lobo".to_string()]);
+}
+
+/// Controle: sem mover nada, o Alvo só tem o marcador de hexproof e as outras
+/// criaturas ficam com os delas; o próprio Alvo nunca é oferecido como origem.
+#[test]
+fn slippery_bogbonder_moves_only_what_is_chosen() {
+    let (counters, offered) = slippery_bogbonder(&[("Lobo", 1)]);
+    assert_eq!(counters, (1, 2, 0, 1));
+    assert!(!offered.iter().any(|name| name == "Alvo"), "{offered:?}");
+}
+
+const RADIATE: &str = "Choose target instant or sorcery spell that targets only a single \
+permanent or player. Copy that spell for each other permanent or player the spell could target. \
+Each copy targets a different one of those permanents and players.";
+
+/// P0 conjura Choque ("deals 2 damage to any target") no Alvo de P1 e, se
+/// `radiate`, responde com Radiate mirando o Choque. Em campo: Mio (P0), Alvo
+/// e Outro (P1), todos 2/2, e um terreno de P1. Devolve as vidas de P0 e P1,
+/// quem continua em campo (Mio, Alvo, Outro, terreno) e o maior tamanho da
+/// pilha.
+fn radiate(cast_radiate: bool) -> ((i32, i32), (bool, bool, bool, bool), usize) {
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mine = scenario.add_creature(P0, "Mio", 2, 2).id();
+    let target = scenario.add_creature(P1, "Alvo", 2, 2).id();
+    let other = scenario.add_creature(P1, "Outro", 2, 2).id();
+    let land = scenario
+        .add_land_from_oracle(P1, "Terreno", "{T}: Add {R}.")
+        .id();
+    let shock = scenario
+        .add_spell_to_hand_from_oracle(P0, "Choque", true, "Choque deals 2 damage to any target.")
+        .id();
+    let copier = scenario
+        .add_spell_to_hand_from_oracle(P0, "Radiate", true, RADIATE)
+        .id();
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, shock), "conjura o Choque");
+    let mut biggest = 0;
+    let mut radiate_cast = !cast_radiate;
+    for _ in 0..80 {
+        let st = runner.state();
+        biggest = biggest.max(st.stack.len());
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                let pick = if radiate_cast && st.objects[&copier].zone != Zone::Hand {
+                    shock
+                } else {
+                    target
+                };
+                Some(GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(pick)),
+                })
+            }
+            WaitingFor::Priority { .. } if !radiate_cast => None,
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => Some(GameAction::PassPriority),
+            _ => Some(
+                engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal"),
+            ),
+        };
+        match action {
+            Some(action) => runner.act(action).map(|_| ()).expect("ação aceita"),
+            None => {
+                radiate_cast = true;
+                assert!(try_cast(&mut runner, copier), "conjura o Radiate");
+            }
+        }
+    }
+    let on_field = |id: ObjectId| runner.state().objects[&id].zone == Zone::Battlefield;
+    (
+        (life(&runner, P0), life(&runner, P1)),
+        (
+            on_field(mine),
+            on_field(target),
+            on_field(other),
+            on_field(land),
+        ),
+        biggest,
+    )
+}
+
+/// CR 707.10d: o Radiate copia o Choque para Mio, Outro, P0 e P1 (cada
+/// outro alvo possível); o terreno não pode ser alvo e não recebe cópia.
+#[test]
+fn radiate_copies_the_spell_for_each_other_permanent_or_player_it_could_target() {
+    let (lives, field, biggest) = radiate(true);
+    assert_eq!(lives, (18, 18));
+    assert_eq!(field, (false, false, false, true));
+    assert_eq!(biggest, 5, "Choque e quatro cópias na pilha");
+}
+
+/// Controle: sem o Radiate, só o Alvo leva o Choque.
+#[test]
+fn radiate_absent_hits_only_the_original_target() {
+    let (lives, field, biggest) = radiate(false);
+    assert_eq!(lives, (20, 20));
+    assert_eq!(field, (true, false, true, true));
+    assert_eq!(biggest, 1);
+}
+
+const RADIANT_PERFORMER: &str = "Flash\nWhen this creature enters, if you cast it from your hand, \
+choose target spell or ability that targets only a single permanent or player. Copy that spell \
+or ability for each other permanent or player the spell or ability could target. Each copy \
+targets a different one of those permanents and players.";
+
+/// P0 tem Mio; P1 tem Alvo e Outro (todos 2/2). Se `respond`, P0 conjura
+/// Choque no Alvo e responde com Radiant Performer (2/2, lampejo), cuja
+/// habilidade de entrada mira o Choque; senão conjura o Performer primeiro,
+/// sem mágica para mirar, e depois o Choque. Devolve as vidas de P0 e P1, quem
+/// continua em campo (Mio, Alvo, Outro, Performer) e o maior tamanho da pilha.
+fn radiant_performer(respond: bool) -> ((i32, i32), (bool, bool, bool, bool), usize) {
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mine = scenario.add_creature(P0, "Mio", 2, 2).id();
+    let target = scenario.add_creature(P1, "Alvo", 2, 2).id();
+    let other = scenario.add_creature(P1, "Outro", 2, 2).id();
+    let shock = scenario
+        .add_spell_to_hand_from_oracle(P0, "Choque", true, "Choque deals 2 damage to any target.")
+        .id();
+    let performer = scenario
+        .add_creature_to_hand_from_oracle(P0, "Radiant Performer", 2, 2, RADIANT_PERFORMER)
+        .id();
+    let mut runner = scenario.build();
+    let mut queue = if respond {
+        vec![shock, performer]
+    } else {
+        vec![performer, shock]
+    };
+    queue.reverse();
+    let mut biggest = 0;
+    for _ in 0..120 {
+        let st = runner.state();
+        biggest = biggest.max(st.stack.len());
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } => Some(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(target)),
+            }),
+            WaitingFor::TriggerTargetSelection { .. } => Some(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(shock)),
+            }),
+            // Responde ao Choque com o Performer ainda com o Choque na pilha;
+            // na ordem inversa, espera a pilha esvaziar antes do Choque.
+            WaitingFor::Priority { .. }
+                if !queue.is_empty() && (respond || st.stack.is_empty()) =>
+            {
+                None
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => Some(GameAction::PassPriority),
+            _ => Some(
+                engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal"),
+            ),
+        };
+        match action {
+            Some(action) => runner.act(action).map(|_| ()).expect("ação aceita"),
+            None => {
+                let next = queue.pop().expect("há o que conjurar");
+                assert!(try_cast(&mut runner, next), "conjura");
+            }
+        }
+    }
+    let on_field = |id: ObjectId| runner.state().objects[&id].zone == Zone::Battlefield;
+    (
+        (life(&runner, P0), life(&runner, P1)),
+        (
+            on_field(mine),
+            on_field(target),
+            on_field(other),
+            on_field(performer),
+        ),
+        biggest,
+    )
+}
+
+/// CR 707.10d: a habilidade do Radiant Performer copia o Choque para Mio,
+/// Outro, o próprio Performer, P0 e P1.
+#[test]
+fn radiant_performer_copies_the_chosen_spell_for_each_other_target() {
+    let (lives, field, biggest) = radiant_performer(true);
+    assert_eq!(lives, (18, 18));
+    assert_eq!(field, (false, false, false, false));
+    assert_eq!(biggest, 6, "Choque e cinco cópias na pilha");
+}
+
+/// Controle: sem mágica para mirar quando o Performer entra, nada é copiado
+/// e o Choque só atinge o Alvo.
+#[test]
+fn radiant_performer_without_a_spell_to_copy_copies_nothing() {
+    let (lives, field, biggest) = radiant_performer(false);
+    assert_eq!(lives, (20, 20));
+    assert_eq!(field, (true, false, true, true));
+    assert!(biggest <= 2, "{biggest}");
+}
+
+const FRONTLINE_HEROISM: &str = "When this enchantment enters, create a 1/1 red Soldier creature \
+token with haste.\nWhenever you cast a spell that targets only a single creature you control, \
+create a 1/1 red Soldier creature token with haste, then copy that spell. The copy targets that \
+token.";
+
+/// P0 controla Frontline Heroism e o Alvo (2/2); P1 controla o Inimigo
+/// (2/2). P0 conjura Crescer ("Target creature gets +3/+3 until end of
+/// turn") no Alvo se `own`, senão no Inimigo. Devolve o poder do Alvo, do
+/// Inimigo e de cada ficha Soldier de P0.
+fn frontline_heroism(own: bool) -> (i32, i32, Vec<i32>) {
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Frontline Heroism", FRONTLINE_HEROISM);
+    let mine = scenario.add_creature(P0, "Alvo", 2, 2).id();
+    let theirs = scenario.add_creature(P1, "Inimigo", 2, 2).id();
+    let growth = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Crescer",
+            true,
+            "Target creature gets +3/+3 until end of turn.",
+        )
+        .id();
+    let mut runner = scenario.build();
+    let pick = if own { mine } else { theirs };
+    assert!(try_cast(&mut runner, growth), "conjura o Crescer");
+    for _ in 0..60 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(pick)),
+            },
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let power = |id: ObjectId| st.objects[&id].power.unwrap_or_default();
+    let soldiers = st
+        .battlefield
+        .iter()
+        .filter(|id| st.objects[id].name == "Soldier" && st.objects[id].controller == P0)
+        .map(|id| power(*id))
+        .collect();
+    (power(mine), power(theirs), soldiers)
+}
+
+/// CR 707.10e: a mágica num criatura sua cria um Soldier e a cópia mira esse
+/// Soldier, que fica 4/4; o Alvo recebe só o +3/+3 da original.
+#[test]
+fn frontline_heroism_copy_targets_the_new_token() {
+    let (mine, theirs, soldiers) = frontline_heroism(true);
+    assert_eq!((mine, theirs), (5, 2));
+    assert_eq!(soldiers, vec![4]);
+}
+
+/// Controle: mirando a criatura do oponente, o gatilho não dispara: nem
+/// ficha nem cópia.
+#[test]
+fn frontline_heroism_ignores_a_spell_on_an_opponents_creature() {
+    let (mine, theirs, soldiers) = frontline_heroism(false);
+    assert_eq!((mine, theirs), (2, 5));
+    assert!(soldiers.is_empty(), "{soldiers:?}");
+}
+
+const CAPTURED_BY_THE_CONSULATE: &str = "Enchant creature you don't control\nEnchanted creature \
+can't attack.\nWhenever an opponent casts a spell, if it has a single target, change the target \
+to enchanted creature if able.";
+
+/// P0 controla Captured by the Consulate presa ao Refém (2/2) de P1 e tem a
+/// Guarda (2/2). Na vez de P1, P1 conjura `text` mirando a Guarda (e P0,
+/// quando a mágica pede um jogador). Devolve as zonas da Guarda e do Refém e
+/// a vida de P0.
+fn captured_by_the_consulate(text: &str) -> (Zone, Zone, i32) {
+    use engine::game::game_object::AttachTarget;
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let guard = scenario.add_creature(P0, "Guarda", 2, 2).id();
+    let hostage = scenario.add_creature(P1, "Refém", 2, 2).id();
+    let aura = scenario
+        .add_enchantment_from_oracle(P0, "Captured by the Consulate", CAPTURED_BY_THE_CONSULATE)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P1, "Feitiço", true, text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&aura).unwrap().attached_to = Some(AttachTarget::Object(hostage));
+        st.objects.get_mut(&hostage).unwrap().attachments.push(aura);
+        st.active_player = P1;
+        st.priority_player = P1;
+        st.waiting_for = WaitingFor::Priority { player: P1 };
+        st.layers_dirty.mark_full();
+    }
+    assert!(try_cast(&mut runner, spell), "P1 conjura o feitiço");
+    for _ in 0..60 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { selection, .. } => {
+                let legal = &selection.current_legal_targets;
+                let pick = [TargetRef::Object(guard), TargetRef::Player(P0)]
+                    .into_iter()
+                    .find(|t| legal.contains(t))
+                    .expect("a Guarda ou P0 é alvo legal");
+                GameAction::ChooseTarget { target: Some(pick) }
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (
+        st.objects[&guard].zone,
+        st.objects[&hostage].zone,
+        st.players[0].life,
+    )
+}
+
+/// CR 115.7a: o raio do oponente com um único alvo troca de alvo para a
+/// criatura encantada: o Refém morre e a Guarda fica.
+#[test]
+fn captured_by_the_consulate_redirects_a_single_target_spell() {
+    assert_eq!(
+        captured_by_the_consulate("Feitiço deals 2 damage to target creature."),
+        (Zone::Battlefield, Zone::Graveyard, 20)
+    );
+}
+
+/// Controle: com dois alvos a condição falha e nada muda de alvo.
+#[test]
+fn captured_by_the_consulate_leaves_a_two_target_spell_alone() {
+    assert_eq!(
+        captured_by_the_consulate(
+            "Target creature gets -2/-2 until end of turn. Target player loses 2 life."
+        ),
+        (Zone::Graveyard, Zone::Battlefield, 18)
+    );
+}
+
+/// Passa a prioridade (resolvendo o que estiver na pilha) até o segundo
+/// principal de P0 com a pilha vazia; numa escolha, prefere a opção que cita
+/// "Teste" (o tipo de planeswalker dos testes).
+fn pass_to_postcombat_main(runner: &mut GameRunner) {
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { player } if player == P0)
+        {
+            return;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains("Teste"))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!(
+        "não chegou ao segundo principal: {:?}",
+        runner.state().waiting_for
+    );
+}
+
+const JAYAS_PHOENIX: &str = "Flying, haste\nWhenever this creature deals combat damage to a \
+player or planeswalker, copy the next loyalty ability you activate this turn when you activate \
+it. You may choose new targets for the copy.\nWhenever you cast a planeswalker spell, you may \
+return this card from your graveyard to the battlefield.";
+
+const DRAINING_WALKER: &str = "[−1]: Target player loses 2 life.";
+
+/// P0 tem Jaya's Phoenix (2/2) e um planeswalker com "−1: Target player
+/// loses 2 life". Se `attack`, a Fênix ataca P1 sem bloqueio; no segundo
+/// principal P0 ativa o −1 mirando P1. Devolve a vida de P1.
+fn jayas_phoenix(attack: bool) -> i32 {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let phoenix = scenario
+        .add_creature_from_oracle(P0, "Jaya's Phoenix", 2, 2, JAYAS_PHOENIX)
+        .id();
+    let walker = scenario
+        .add_planeswalker_from_oracle(P0, "Andarilho", "Teste", 3, DRAINING_WALKER)
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    let attacks = if attack {
+        vec![(phoenix, AttackTarget::Player(P1))]
+    } else {
+        Vec::new()
+    };
+    runner.declare_attackers(&attacks).expect("declara ataque");
+    pass_to_postcombat_main(&mut runner);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: walker,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −1");
+    for _ in 0..60 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(P1)),
+                }
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    life(&runner, P1)
+}
+
+/// CR 603.7: depois do dano de combate, o −1 ativado no mesmo turno é
+/// copiado: 2 do ataque + 2 do −1 + 2 da cópia.
+#[test]
+fn jayas_phoenix_copies_the_next_loyalty_ability() {
+    assert_eq!(jayas_phoenix(true), 14);
+}
+
+/// Controle: sem dano de combate não há cópia: só os 2 do −1.
+#[test]
+fn jayas_phoenix_without_combat_damage_copies_nothing() {
+    assert_eq!(jayas_phoenix(false), 18);
+}
+
+const DAUNTLESS_BODYGUARD: &str = "As this creature enters, choose another creature you \
+control.\nSacrifice this creature: The chosen creature gains indestructible until end of turn.";
+
+const TYRANNICAL_PITLORD_TEXT: &str = "Flying, trample\nAs this creature enters, choose another \
+creature you control.\nThe chosen creature gets +3/+3 and has flying.\nWhen this creature leaves \
+the battlefield, sacrifice the chosen creature.";
+
+/// P0 conjura `name` (texto `text`) com Alvo e Outro (2/2) no campo e, na
+/// escolha de quando entra, escolhe o Alvo (`pick_first`) ou o Outro. P0 tem
+/// ainda na mão a instantânea Matar ("Destroy target creature."), devolvida
+/// por último.
+fn cast_with_entry_choice(
+    name: &str,
+    text: &str,
+    pick_first: bool,
+) -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let first = scenario.add_creature(P0, "Alvo", 2, 2).id();
+    let second = scenario.add_creature(P0, "Outro", 2, 2).id();
+    let host = scenario
+        .add_creature_to_hand_from_oracle(P0, name, 2, 1, text)
+        .id();
+    let kill = scenario
+        .add_spell_to_hand_from_oracle(P0, "Matar", true, "Destroy target creature.")
+        .id();
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, host), "conjura {name}");
+    let pick = if pick_first { first } else { second };
+    let mut prompted = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::ChooseObjectsSelection { .. } => {
+                prompted = true;
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(pick)],
+                }
+            }
+            WaitingFor::Priority { .. }
+                if st.stack.is_empty() && st.objects[&host].zone == Zone::Battlefield =>
+            {
+                break;
+            }
+            _ => GameAction::PassPriority,
+        };
+        runner.act(action).expect("a conjuração segue");
+    }
+    assert!(prompted, "a escolha de quando entra é pedida");
+    (runner, host, first, second, kill)
+}
+
+/// Passa a prioridade até a pilha esvaziar, respondendo um alvo com `target`.
+fn resolve_stack_choosing(runner: &mut GameRunner, target: Option<ObjectId>) {
+    use engine::types::ability::TargetRef;
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => return,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: target.map(TargetRef::Object),
+            },
+            _ => GameAction::PassPriority,
+        };
+        runner.act(action).expect("a pilha resolve");
+    }
+}
+
+/// Sacrifica o Dauntless Bodyguard e devolve se o Alvo e o Outro ficaram
+/// indestrutíveis, e a zona do Bodyguard.
+fn dauntless_bodyguard(pick_first: bool) -> (bool, bool, Zone) {
+    use engine::types::keywords::Keyword;
+    let (mut runner, bodyguard, first, second, _) =
+        cast_with_entry_choice("Dauntless Bodyguard", DAUNTLESS_BODYGUARD, pick_first);
+    assert!(activate(&mut runner, bodyguard, 0), "sacrifica o Bodyguard");
+    resolve_stack_choosing(&mut runner, None);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let st = runner.state();
+    let indestructible = |id: ObjectId| st.objects[&id].has_keyword(&Keyword::Indestructible);
+    (
+        indestructible(first),
+        indestructible(second),
+        st.objects[&bodyguard].zone,
+    )
+}
+
+/// CR 607.2d + CR 400.7: a habilidade lê a escolha feita quando o Bodyguard
+/// entrou, mesmo depois de ele ter sido sacrificado como custo: só a criatura
+/// escolhida fica indestrutível.
+#[test]
+fn dauntless_bodyguard_protects_the_creature_chosen_as_it_entered() {
+    assert_eq!(dauntless_bodyguard(true), (true, false, Zone::Graveyard));
+}
+
+/// Controle: escolhendo a outra criatura, é ela que fica indestrutível.
+#[test]
+fn dauntless_bodyguard_follows_a_different_choice() {
+    assert_eq!(dauntless_bodyguard(false), (false, true, Zone::Graveyard));
+}
+
+/// P0 destrói o próprio Pitlord com Matar; o gatilho de deixar o campo
+/// sacrifica a criatura escolhida. Devolve as zonas do Alvo e do Outro.
+fn tyrannical_pitlord_leaves(pick_first: bool) -> (Zone, Zone) {
+    let (mut runner, pitlord, first, second, kill) =
+        cast_with_entry_choice("Tyrannical Pitlord", TYRANNICAL_PITLORD_TEXT, pick_first);
+    assert!(try_cast(&mut runner, kill), "conjura Matar");
+    resolve_stack_choosing(&mut runner, Some(pitlord));
+    let st = runner.state();
+    assert_eq!(
+        st.objects[&pitlord].zone,
+        Zone::Graveyard,
+        "o Pitlord morreu"
+    );
+    (st.objects[&first].zone, st.objects[&second].zone)
+}
+
+/// CR 607.2d + CR 603.10a: ao deixar o campo, o Pitlord sacrifica a criatura
+/// que escolheu quando entrou, e só ela.
+#[test]
+fn tyrannical_pitlord_sacrifices_the_chosen_creature_when_it_leaves() {
+    assert_eq!(
+        tyrannical_pitlord_leaves(true),
+        (Zone::Graveyard, Zone::Battlefield)
+    );
+}
+
+/// Controle: com a outra escolha, a outra criatura é a sacrificada.
+#[test]
+fn tyrannical_pitlord_sacrifice_follows_a_different_choice() {
+    assert_eq!(
+        tyrannical_pitlord_leaves(false),
+        (Zone::Battlefield, Zone::Graveyard)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// cel43 — alvo jogador filtrado por oração relativa numa proibição de conjurar
+// ---------------------------------------------------------------------------
+
+const HOPE_OF_GHIRAPUR: &str = "Flying\nSacrifice this creature: Until your next turn, target player who was dealt combat damage by this creature this turn can't cast noncreature spells.";
+
+/// Hope of Ghirapur ataca P1 (ou não), e P0 tenta sacrificá-la mirando P1.
+/// Devolve (ativação aceita, P1 conseguiu conjurar a mágica não criatura).
+fn hope_of_ghirapur(attacks: bool) -> (bool, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let hope = scenario
+        .add_creature_from_oracle(P0, "Hope of Ghirapur", 1, 1, HOPE_OF_GHIRAPUR)
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P1, "Pensar", true, "Draw a card.")
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    let declared: Vec<_> = if attacks {
+        vec![(hope, AttackTarget::Player(P1))]
+    } else {
+        Vec::new()
+    };
+    runner.declare_attackers(&declared).expect("declara ataque");
+    for _ in 0..40 {
+        if runner.state().phase == Phase::PostCombatMain
+            && matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P0)
+        {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    assert_eq!(life(&runner, P1), if attacks { 19 } else { 20 });
+    // CR 115.1: sem jogador legal para o alvo, a ativação é recusada.
+    let activated = if attacks {
+        runner.activate(hope, 0).target_player(P1).resolve();
+        true
+    } else {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: hope,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .is_ok()
+    };
+    resolve_stack(&mut runner);
+    // P0 passa com a pilha vazia: P1 recebe a prioridade no mesmo passo.
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player } if player == P1
+    ));
+    (activated, try_cast(&mut runner, spell))
+}
+
+/// CR 115.1 + CR 608.2c: o jogador que levou dano de combate de Hope of
+/// Ghirapur é um alvo legal e fica sem conjurar mágicas não criatura.
+#[test]
+fn hope_of_ghirapur_stops_the_damaged_player_casting_noncreature_spells() {
+    assert_eq!(hope_of_ghirapur(true), (true, false));
+}
+
+/// CR 115.1: sem dano de combate dela, ninguém é alvo legal; a ativação é
+/// recusada e P1 conjura normalmente.
+#[test]
+fn hope_of_ghirapur_without_combat_damage_has_no_legal_target() {
+    assert_eq!(hope_of_ghirapur(false), (false, true));
+}
+
+// ---------------------------------------------------------------------------
+// cel44 — reselecionar o alvo de ataque de cada criatura atacante
+// ---------------------------------------------------------------------------
+
+const WINDSHAPER_PLANETAR: &str = "Flash\nFlying\nWhen this creature enters during the declare attackers step, for each attacking creature, you may reselect which player or permanent that creature is attacking. (It can't attack its controller or their permanents.)";
+
+/// Duas criaturas de P0 atacam P1 numa mesa de três; P0 conjura Windshaper
+/// Planetar no passo de declarar atacantes. `accept` responde ao "you may" de
+/// cada atacante; quem aceita manda a primeira criatura para P2 e mantém a
+/// segunda em P1. Devolve (alvo da primeira, alvo da segunda, criaturas que
+/// receberam a pergunta de destino).
+fn windshaper_planetar(
+    accept: bool,
+) -> (
+    engine::game::combat::AttackTarget,
+    engine::game::combat::AttackTarget,
+    Vec<ObjectId>,
+) {
+    use engine::game::combat::AttackTarget;
+    const P2: PlayerId = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let first = scenario.add_creature(P0, "Primeira", 2, 2).id();
+    let second = scenario.add_creature(P0, "Segunda", 2, 2).id();
+    let planetar = scenario
+        .add_creature_to_hand_from_oracle(P0, "Windshaper Planetar", 2, 2, WINDSHAPER_PLANETAR)
+        .from_oracle_text_with_keywords(&["Flash", "Flying"], WINDSHAPER_PLANETAR)
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (first, AttackTarget::Player(P1)),
+            (second, AttackTarget::Player(P1)),
+        ])
+        .expect("declara os ataques");
+    assert_eq!(runner.state().phase, Phase::DeclareAttackers);
+    runner.cast(planetar).commit();
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. }
+                if st.stack.is_empty() && st.objects[&planetar].zone == Zone::Battlefield =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::EntryAttackTargetChoice { object_id, .. } => {
+                asked.push(*object_id);
+                let target = if *object_id == first {
+                    AttackTarget::Player(P2)
+                } else {
+                    AttackTarget::Player(P1)
+                };
+                GameAction::ChooseEntryAttackTarget { target }
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        };
+        runner.act(action).expect("ação legal");
+    }
+    assert_eq!(runner.state().phase, Phase::DeclareAttackers);
+    let combat = runner.state().combat.as_ref().expect("combate");
+    let target_of = |id: ObjectId| {
+        combat
+            .attackers
+            .iter()
+            .find(|info| info.object_id == id)
+            .map(|info| info.attack_target)
+            .expect("segue atacando")
+    };
+    (target_of(first), target_of(second), asked)
+}
+
+/// CR 508.7 + CR 608.2c: cada criatura atacante recebe a sua pergunta, e a
+/// reescolha vale só para a criatura daquela volta.
+#[test]
+fn windshaper_planetar_reselects_each_attacking_creature_separately() {
+    use engine::game::combat::AttackTarget;
+    let (first, second, mut asked) = windshaper_planetar(true);
+    assert_eq!(first, AttackTarget::Player(PlayerId(2)));
+    assert_eq!(second, AttackTarget::Player(P1));
+    asked.sort();
+    asked.dedup();
+    assert_eq!(asked.len(), 2, "uma pergunta por atacante: {asked:?}");
+}
+
+/// Controle: recusando o "you may", nenhum ataque muda.
+#[test]
+fn windshaper_planetar_declined_keeps_every_attack() {
+    use engine::game::combat::AttackTarget;
+    let (first, second, asked) = windshaper_planetar(false);
+    assert_eq!(first, AttackTarget::Player(P1));
+    assert_eq!(second, AttackTarget::Player(P1));
+    assert!(asked.is_empty(), "{asked:?}");
+}
+
+const TUVOK: &str = "Flash\nWhen Tuvok enters during the declare attackers step, choose up to two target attacking creatures. For each of them, you may reselect which player or permanent that creature is attacking. (A creature can't attack its controller.)";
+
+/// Tuvok, Chief Tactical Officer: três atacantes contra P1, os dois primeiros
+/// escolhidos como alvo. Aceitando, o primeiro passa a atacar P2 e o segundo
+/// fica em P1. Devolve o alvo de ataque de cada atacante e quem foi perguntado.
+fn tuvok(accept: bool) -> ([engine::game::combat::AttackTarget; 3], Vec<ObjectId>) {
+    use engine::game::combat::AttackTarget;
+    const P2: PlayerId = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let first = scenario.add_creature(P0, "Primeira", 2, 2).id();
+    let second = scenario.add_creature(P0, "Segunda", 2, 2).id();
+    let third = scenario.add_creature(P0, "Terceira", 2, 2).id();
+    let tuvok = scenario
+        .add_creature_to_hand_from_oracle(P0, "Tuvok, Chief Tactical Officer", 3, 3, TUVOK)
+        .from_oracle_text_with_keywords(&["Flash"], TUVOK)
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (first, AttackTarget::Player(P1)),
+            (second, AttackTarget::Player(P1)),
+            (third, AttackTarget::Player(P1)),
+        ])
+        .expect("declara os ataques");
+    assert_eq!(runner.state().phase, Phase::DeclareAttackers);
+    runner.cast(tuvok).commit();
+    let mut asked = Vec::new();
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. }
+                if st.stack.is_empty() && st.objects[&tuvok].zone == Zone::Battlefield =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::SelectTargets {
+                    targets: vec![
+                        engine::types::ability::TargetRef::Object(first),
+                        engine::types::ability::TargetRef::Object(second),
+                    ],
+                }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::EntryAttackTargetChoice { object_id, .. } => {
+                asked.push(*object_id);
+                let target = if *object_id == first {
+                    AttackTarget::Player(P2)
+                } else {
+                    AttackTarget::Player(P1)
+                };
+                GameAction::ChooseEntryAttackTarget { target }
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        };
+        runner.act(action).expect("ação legal");
+    }
+    assert_eq!(runner.state().phase, Phase::DeclareAttackers);
+    let combat = runner.state().combat.as_ref().expect("combate");
+    let target_of = |id: ObjectId| {
+        combat
+            .attackers
+            .iter()
+            .find(|info| info.object_id == id)
+            .map(|info| info.attack_target)
+            .expect("segue atacando")
+    };
+    (
+        [target_of(first), target_of(second), target_of(third)],
+        asked,
+    )
+}
+
+/// CR 508.7 + CR 608.2c: cada criatura escolhida como alvo recebe a sua
+/// pergunta; a que não foi escolhida não é perguntada nem muda.
+#[test]
+fn tuvok_reselects_each_chosen_attacker_separately() {
+    use engine::game::combat::AttackTarget;
+    let (targets, mut asked) = tuvok(true);
+    assert_eq!(
+        targets,
+        [
+            AttackTarget::Player(PlayerId(2)),
+            AttackTarget::Player(P1),
+            AttackTarget::Player(P1)
+        ]
+    );
+    asked.sort();
+    asked.dedup();
+    assert_eq!(asked.len(), 2, "uma pergunta por alvo: {asked:?}");
+}
+
+/// Controle: recusando o "you may", nenhum ataque muda.
+#[test]
+fn tuvok_declined_keeps_every_attack() {
+    use engine::game::combat::AttackTarget;
+    let (targets, asked) = tuvok(false);
+    assert_eq!(targets, [AttackTarget::Player(P1); 3]);
+    assert!(asked.is_empty(), "{asked:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Rumbling Ruin — "When this creature enters, count the number of +1/+1
+// counters on creatures you control. Creatures your opponents control with
+// power less than or equal to that number can't block this turn."
+// Seismic Stomp (classe) — "Creatures without flying can't block this turn."
+// ---------------------------------------------------------------------------
+
+const RUMBLING_RUIN: &str = "When this creature enters, count the number of +1/+1 counters on creatures you control. Creatures your opponents control with power less than or equal to that number can't block this turn.";
+
+/// O que muda no tabuleiro depois que o efeito resolveu.
+#[derive(Clone, Copy, PartialEq)]
+enum AfterResolution {
+    Nothing,
+    /// Mais três marcadores +1/+1 no Lobo de P0 (o número contado não muda).
+    MoreCounters,
+    /// Uma criatura 1/1 "Novo" de P1 entra no campo.
+    NewCreature,
+    /// A criatura de P1 com esse nome ganha esse bônus de poder até o fim do
+    /// turno (camada 7c).
+    PowerBonus(&'static str, i32),
+    /// A criatura de P1 com esse nome recebe um marcador +1/+1 (camada 7c).
+    CounterOn(&'static str),
+}
+
+/// Põe no campo, depois da resolução, uma criatura `name` de P1 (1/1, sem
+/// voar) e devolve a sua id.
+fn new_p1_creature(runner: &mut GameRunner, name: &str) -> ObjectId {
+    use engine::types::card_type::CoreType;
+    let state = runner.state_mut();
+    let card_id = engine::types::identifiers::CardId(state.next_object_id);
+    let id =
+        engine::game::zones::create_object(state, card_id, P1, name.to_string(), Zone::Battlefield);
+    let obj = state.objects.get_mut(&id).unwrap();
+    obj.card_types.core_types.push(CoreType::Creature);
+    obj.base_card_types = obj.card_types.clone();
+    obj.power = Some(1);
+    obj.toughness = Some(1);
+    obj.base_power = Some(1);
+    obj.base_toughness = Some(1);
+    state.layers_dirty.mark_full();
+    engine::game::layers::evaluate_layers(state);
+    id
+}
+
+/// Passa a prioridade até a pilha esvaziar.
+fn settle_stack(runner: &mut GameRunner) {
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    panic!("a pilha não esvaziou");
+}
+
+/// O Lobo de P0 ataca P1; devolve se o bloqueio de `blocker` foi aceito.
+fn lobo_blocked_by(runner: &mut GameRunner, lobo: ObjectId, blocker: ObjectId) -> bool {
+    use engine::game::combat::AttackTarget;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(lobo, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    runner.declare_blockers(&[(blocker, lobo)]).is_ok()
+}
+
+/// Rumbling Ruin entra (com `cast`) com dois marcadores +1/+1 entre as
+/// criaturas de P0; `after` muda o tabuleiro; devolve, para cada criatura de
+/// P1 nomeada em `blocker`, se ela pôde bloquear o Lobo.
+fn rumbling_ruin(cast: bool, after: AfterResolution, blocker: &str) -> bool {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let lobo = s.add_creature(P0, "Lobo", 1, 1).id();
+    s.with_counter(lobo, CounterType::Plus1Plus1, 2);
+    let mut p1 = std::collections::HashMap::new();
+    p1.insert("Dois", s.add_creature(P1, "Dois", 2, 2).id());
+    p1.insert("Tres", s.add_creature(P1, "Tres", 3, 3).id());
+    let ruin = s
+        .add_creature_to_hand_from_oracle(P0, "Rumbling Ruin", 6, 6, RUMBLING_RUIN)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if cast {
+        assert!(try_cast(&mut runner, ruin), "conjura");
+        settle_stack(&mut runner);
+    }
+    match after {
+        AfterResolution::Nothing => {}
+        AfterResolution::MoreCounters => {
+            let state = runner.state_mut();
+            *state
+                .objects
+                .get_mut(&lobo)
+                .unwrap()
+                .counters
+                .entry(CounterType::Plus1Plus1)
+                .or_insert(0) += 3;
+            state.layers_dirty.mark_full();
+            engine::game::layers::evaluate_layers(state);
+        }
+        AfterResolution::NewCreature => {
+            let novo = new_p1_creature(&mut runner, "Novo");
+            p1.insert("Novo", novo);
+        }
+        AfterResolution::PowerBonus(name, value) => {
+            use engine::types::ability::{ContinuousModification, Duration, TargetFilter};
+            let id = p1[name];
+            let state = runner.state_mut();
+            state.add_transient_continuous_effect(
+                lobo,
+                P0,
+                Duration::UntilEndOfTurn,
+                TargetFilter::SpecificObject { id },
+                vec![ContinuousModification::AddPower { value }],
+                None,
+            );
+            state.layers_dirty.mark_full();
+            engine::game::layers::evaluate_layers(state);
+        }
+        AfterResolution::CounterOn(name) => {
+            let id = p1[name];
+            let state = runner.state_mut();
+            *state
+                .objects
+                .get_mut(&id)
+                .unwrap()
+                .counters
+                .entry(CounterType::Plus1Plus1)
+                .or_insert(0) += 1;
+            state.layers_dirty.mark_full();
+            engine::game::layers::evaluate_layers(state);
+        }
+    }
+    let blocker = p1[blocker];
+    lobo_blocked_by(&mut runner, lobo, blocker)
+}
+
+/// CR 608.2h: o número (2) é contado na resolução; a criatura de poder 2 não
+/// bloqueia e a de poder 3 bloqueia.
+#[test]
+fn rumbling_ruin_compares_power_with_the_counted_number() {
+    assert!(!rumbling_ruin(true, AfterResolution::Nothing, "Dois"));
+    assert!(rumbling_ruin(true, AfterResolution::Nothing, "Tres"));
+}
+
+/// CR 608.2h: marcadores que chegam depois não mudam o número contado — a
+/// criatura de poder 3 continua podendo bloquear.
+#[test]
+fn rumbling_ruin_number_stays_fixed_after_resolution() {
+    assert!(rumbling_ruin(true, AfterResolution::MoreCounters, "Tres"));
+}
+
+/// CR 611.2c: "can't block" não muda características, então o conjunto é
+/// relido: a criatura que entra depois, com poder 1, não bloqueia.
+#[test]
+fn rumbling_ruin_population_stays_live() {
+    assert!(!rumbling_ruin(true, AfterResolution::NewCreature, "Novo"));
+}
+
+/// CR 613.11 + CR 611.2c: a restrição é um efeito de regra de jogo, aplicado
+/// depois das camadas de P/T, então compara o poder final. A criatura de poder
+/// 3 que encolhe para 2 depois da resolução não bloqueia; a de poder 2 que
+/// cresce para 3, por bônus ou por marcador, bloqueia.
+#[test]
+fn rumbling_ruin_reads_power_after_layer_seven() {
+    assert!(!rumbling_ruin(
+        true,
+        AfterResolution::PowerBonus("Tres", -1),
+        "Tres"
+    ));
+    assert!(rumbling_ruin(
+        true,
+        AfterResolution::PowerBonus("Dois", 1),
+        "Dois"
+    ));
+    assert!(rumbling_ruin(
+        true,
+        AfterResolution::CounterOn("Dois"),
+        "Dois"
+    ));
+}
+
+/// Controle: sem o Rumbling Ruin, a criatura de poder 2 bloqueia.
+#[test]
+fn rumbling_ruin_control_without_the_trigger_blocks() {
+    assert!(rumbling_ruin(false, AfterResolution::Nothing, "Dois"));
+}
+
+/// CR 611.2c + CR 509.1b: "Creatures without flying can't block this turn"
+/// (Seismic Stomp) alcança a criatura sem voar que entra depois da resolução;
+/// o controle sem a mágica bloqueia.
+#[test]
+fn broadcast_cant_block_reaches_a_creature_that_enters_later() {
+    let stomp = |cast: bool| {
+        let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
+        let lobo = s.add_creature(P0, "Lobo", 2, 2).id();
+        let spell = s
+            .add_spell_to_hand_from_oracle(
+                P0,
+                "Seismic Stomp",
+                false,
+                "Creatures without flying can't block this turn.",
+            )
+            .with_mana_cost(free())
+            .id();
+        let mut runner = s.build();
+        if cast {
+            assert!(try_cast(&mut runner, spell), "conjura");
+            settle_stack(&mut runner);
+        }
+        let novo = new_p1_creature(&mut runner, "Novo");
+        lobo_blocked_by(&mut runner, lobo, novo)
+    };
+    assert!(!stomp(true));
+    assert!(stomp(false));
+}
+
+// ---------------------------------------------------------------------------
+// Auratouched Mage — When this creature enters, search your library for an
+// Aura card that could enchant it. If this creature is still on the
+// battlefield, put that Aura card onto the battlefield attached to it.
+// Otherwise, reveal the Aura card and put it into your hand. Then shuffle.
+// ---------------------------------------------------------------------------
+
+const AURATOUCHED_MAGE: &str = "When this creature enters, search your library for an Aura card that could enchant it. If this creature is still on the battlefield, put that Aura card onto the battlefield attached to it. Otherwise, reveal the Aura card and put it into your hand. Then shuffle.";
+
+/// Conjura o Auratouched Mage; com o gatilho de entrada na pilha, o Mage vai
+/// (ou não) para o cemitério. Devolve a zona da Aura buscada, se ela ficou
+/// presa ao Mage, e a zona do Mage.
+fn auratouched_mage(leaves: bool) -> (Zone, bool, Zone) {
+    use engine::game::game_object::AttachTarget;
+    use engine::types::ability::{TargetFilter, TypedFilter};
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let mage = s
+        .add_creature_to_hand_from_oracle(P0, "Auratouched Mage", 3, 3, AURATOUCHED_MAGE)
+        .with_mana_cost(free())
+        .id();
+    let aura = s
+        .add_spell_to_library_top(P0, "Asa", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .with_keyword(Keyword::Enchant(TargetFilter::Typed(
+            TypedFilter::creature(),
+        )))
+        .id();
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, mage), "conjura o Mage");
+    for _ in 0..10 {
+        if runner.state().stack.len() == 1
+            && runner.state().objects[&mage].zone == Zone::Battlefield
+        {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    assert_eq!(
+        runner.state().stack.len(),
+        1,
+        "o gatilho de entrada está na pilha"
+    );
+    if leaves {
+        let st = runner.state_mut();
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(st, mage, Zone::Graveyard, &mut events);
+    }
+    for _ in 0..4 {
+        if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    // CR 701.23a: the search offers the Aura; pick it.
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::SearchChoice { ref cards, .. } if cards == &vec![aura]),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::SelectCards { cards: vec![aura] })
+        .expect("escolhe a Aura");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (
+        st.objects[&aura].zone,
+        st.objects[&aura].attached_to == Some(AttachTarget::Object(mage)),
+        st.objects[&mage].zone,
+    )
+}
+
+/// CR 303.4f + CR 608.2c: com o Mage no campo, a Aura buscada entra presa a
+/// ele.
+#[test]
+fn auratouched_mage_attaches_the_found_aura_while_it_stays() {
+    assert_eq!(
+        auratouched_mage(false),
+        (Zone::Battlefield, true, Zone::Battlefield)
+    );
+}
+
+/// CR 400.7 + CR 608.2c: o Mage saiu do campo antes da resolução, então ele
+/// não está "ainda" no campo; a Aura vai para a mão.
+#[test]
+fn auratouched_mage_sends_the_aura_to_hand_once_it_left() {
+    assert_eq!(auratouched_mage(true), (Zone::Hand, false, Zone::Graveyard));
+}
+
+const FEATHER: &str = "Flying, lifelink\nWhenever you cast a noncreature spell that targets only Feather, you may choose any number of other creatures that spell could target and pay {2} for each of those creatures. If you do, for each of those creatures, copy that spell. The copy targets that creature. (Copies of permanent spells become tokens.)";
+
+/// Feather, a creature of each player, and a free Giant Growth that targets
+/// Feather, with five mana in the pool for the trigger's payment. `choose_both` picks both (elf, ogre) rather than the elf alone;
+/// `accept` answers the "you may". Returns the powers of (Feather, elf, ogre,
+/// bystander) and the mana left.
+fn feather(accept: bool, choose_both: bool) -> ([i32; 4], u32) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let feather = s
+        .add_creature_from_oracle(P0, "Feather, Radiant Arbiter", 3, 4, FEATHER)
+        .id();
+    let elf = s.add_creature(P0, "Elfo", 1, 1).id();
+    let bystander = s.add_creature(P0, "Passante", 1, 1).id();
+    let ogre = s.add_creature(P1, "Ogro", 2, 2).id();
+    let growth = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Giant Growth",
+            true,
+            "Target creature gets +3/+3 until end of turn.",
+        )
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Green; 5]);
+    runner.cast(growth).target_object(feather).commit();
+    let mut chose = false;
+    for _ in 0..60 {
+        let wf = runner.state().waiting_for.clone();
+        match wf {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept })
+                    .expect("decide o \"may\"");
+            }
+            WaitingFor::ChooseObjectsSelection { eligible, .. } => {
+                // CR 115.1 + CR 707.10d: only creatures the spell could target,
+                // other than Feather, are offered.
+                assert!(
+                    !eligible.contains(&TargetRef::Object(feather)),
+                    "{eligible:?}"
+                );
+                let picked = if choose_both {
+                    vec![elf, ogre]
+                } else {
+                    vec![elf]
+                };
+                chose = true;
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: picked.into_iter().map(TargetRef::Object).collect(),
+                    })
+                    .expect("escolhe as criaturas");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    assert_eq!(chose, accept, "the choice is offered exactly when accepted");
+    let st = runner.state();
+    let power = |id: ObjectId| st.objects[&id].power.expect("power");
+    (
+        [power(feather), power(elf), power(ogre), power(bystander)],
+        st.players[0].mana_pool.total() as u32,
+    )
+}
+
+/// CR 707.10d + CR 608.2c: Feather copia a mágica uma vez para cada criatura
+/// escolhida, e cada cópia mira a sua criatura; paga {2} por criatura.
+#[test]
+fn feather_copies_the_spell_onto_each_chosen_creature() {
+    assert_eq!(feather(true, true), ([6, 4, 5, 1], 1));
+    assert_eq!(feather(true, false), ([6, 4, 2, 1], 3));
+}
+
+/// Controle: recusando o "may", nada é escolhido, pago ou copiado.
+#[test]
+fn feather_declined_copies_nothing() {
+    assert_eq!(feather(false, true), ([6, 1, 2, 1], 5));
+}
+
+const RANAR: &str = "Flying, vigilance\nThe first card you foretell each turn costs {0} to foretell.\nWhenever one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents from the battlefield, create a 1/1 white Spirit creature token with flying.";
+
+/// Foretells two cards in a row with {2} in the pool and Ranar on the
+/// battlefield. Returns the mana left after each foretell.
+fn ranar_foretells() -> (u32, u32) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Ranar the Ever-Watchful", 2, 3, RANAR);
+    let cards: Vec<ObjectId> = (0..2)
+        .map(|i| {
+            s.add_spell_to_hand_from_oracle(P0, &format!("Presságio {i}"), false, "Draw a card.")
+                .with_keyword(Keyword::Foretell(ManaCost::generic(1)))
+                .id()
+        })
+        .collect();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 2]);
+    let mut left = Vec::new();
+    for &card in &cards {
+        let card_id = runner.state().objects[&card].card_id;
+        runner
+            .act(GameAction::Foretell {
+                object_id: card,
+                card_id,
+            })
+            .expect("pré-diz a carta");
+        assert_eq!(runner.state().objects[&card].zone, Zone::Exile);
+        left.push(runner.state().players[0].mana_pool.total() as u32);
+    }
+    (left[0], left[1])
+}
+
+/// CR 116.2h + CR 702.143a: com Ranar, a primeira carta pré-dita no turno não
+/// custa nada; a segunda paga os {2} normais.
+#[test]
+fn ranar_makes_only_the_first_foretell_each_turn_free() {
+    assert_eq!(ranar_foretells(), (2, 0));
+}
+
+/// Controle: sem Ranar, a primeira pré-dição já paga {2}.
+#[test]
+fn foretell_without_ranar_pays_two() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let card = s
+        .add_spell_to_hand_from_oracle(P0, "Presságio", false, "Draw a card.")
+        .with_keyword(engine::types::keywords::Keyword::Foretell(
+            ManaCost::generic(1),
+        ))
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 2]);
+    let card_id = runner.state().objects[&card].card_id;
+    runner
+        .act(GameAction::Foretell {
+            object_id: card,
+            card_id,
+        })
+        .expect("pré-diz a carta");
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+}

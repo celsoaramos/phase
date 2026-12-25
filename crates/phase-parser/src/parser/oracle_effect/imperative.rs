@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till, take_until, take_while1};
-use nom::character::complete::{anychar, one_of, satisfy, space0, space1, u8 as parse_u8};
+use nom::character::complete::{alpha1, anychar, one_of, satisfy, space0, space1, u8 as parse_u8};
 use nom::combinator::{
     all_consuming, eof, map, map_opt, map_res, not, opt, peek, recognize, rest, success, value,
     verify,
@@ -5894,11 +5894,24 @@ pub(super) fn parse_hand_reveal_ast(
     // recognizers.
     // CR 701.20a + CR 608.2c: "reveal the chosen card" (Vendilion Clique) names
     // the card the preceding "you may choose a … card from it" picked.
+    // CR 701.20a + CR 205.3: "reveal the <type> card" (Auratouched Mage: "reveal
+    // the Aura card") names the found card by its card type or subtype; any
+    // other word ("the top card") is not a back-reference.
+    fn type_word(word: &str) -> bool {
+        let mut chars = word.chars();
+        let capitalized: String = chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect())
+            .unwrap_or_default();
+        crate::parser::oracle_util::parse_subtype(word).is_some_and(|(_, len)| len == word.len())
+            || capitalized.parse::<CoreType>().is_ok()
+    }
     if all_consuming((
         alt((
             tag::<_, _, OracleError<'_>>("the cards"),
             tag("the card"),
             tag("the chosen card"),
+            recognize((tag("the "), verify(alpha1, type_word), tag(" card"))),
         )),
         opt(tag(".")),
     ))
@@ -17782,8 +17795,18 @@ fn parse_reselect_attack_target(lower: &str, ctx: &mut ParseContext) -> Option<T
     )
         .parse(rest)
         .ok()?;
-    // Only an announced target is claimed; "that creature" (Windshaper Planetar,
-    // Tuvok) and "~" (Capricopian) stay red.
+    // CR 608.2c: "that creature" names the member of the enclosing "for each
+    // attacking creature" / "for each of them" loop (Windshaper Planetar,
+    // Tuvok), which the loop driver binds as the parent target each iteration.
+    // "~" (Capricopian) stays red: its reselection is activated by the attacked
+    // player, which the engine does not model.
+    if all_consuming(tag::<_, _, OracleError<'_>>("that creature"))
+        .parse(subject)
+        .is_ok()
+    {
+        return Some(TargetFilter::ParentTarget);
+    }
+    // Otherwise only an announced target is claimed.
     peek(tag::<_, _, OracleError<'_>>("target "))
         .parse(subject)
         .ok()?;

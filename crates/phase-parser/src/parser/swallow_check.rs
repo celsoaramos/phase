@@ -2956,6 +2956,12 @@ fn any_ability_is_optional(parsed: &ParsedAbilities) -> bool {
                 r.mode,
                 ReplacementMode::Optional { .. } | ReplacementMode::MayCost { .. }
             ) || r.execute.as_deref().is_some_and(def_tree_has_optional)
+                // CR 707.10c: a copy-count replacement (Twinning Staff) is built
+                // only with its "you may choose new targets for the additional
+                // copy" rider; the copy loop opens that retarget choice for each
+                // copy the replacement adds.
+                || (r.event == crate::types::replacements::ReplacementEvent::CopySpell
+                    && r.quantity_modification.is_some())
         })
         // Static modes that ARE the "you may" permission — their entire
         // semantic content is granting an optional player action:
@@ -4472,6 +4478,30 @@ fn detect_dynamic_qty(
     // stays a reported gap until the reward uses the aggregate win count; the
     // fence test is `per_win_coin_flip_quantifiers_stay_reported`.
 
+    // CR 707.10d: "Copy that spell for each other permanent or player the
+    // spell could target" (Radiate, Radiant Performer) makes one copy per
+    // candidate target; its carrier is the copy's
+    // `EachOtherTargetItCouldTarget` population, not a `QuantityExpr`.
+    if markers == ["for each "]
+        && cleaned
+            .match_indices("for each ") // allow-noncombinator: swallow detector marker scan on classified text
+            .all(|(idx, marker)| {
+                crate::parser::oracle_effect::is_copy_for_each_other_could_target_tail(
+                    &cleaned[idx + marker.len()..].to_lowercase(),
+                )
+            })
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::CopySpell {
+                    retarget: crate::types::ability::CopyRetargetPermission::EachOtherTargetItCouldTarget { .. },
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
     // CR 406.3a + CR 611.2a: "For each card exiled this way, the player who
     // exiled it may play it" (Vulcan Mind-Meld) distributes one grant per
     // exiled card; its carrier is the per-object `PermissionGrantee::ObjectExiler`

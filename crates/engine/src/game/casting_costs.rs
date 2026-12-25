@@ -15421,6 +15421,10 @@ fn pay_additional_cost_with_source(
             } else {
                 cost_max
             };
+            // CR 107.3a + CR 601.2b: one X is announced for the whole spell, so
+            // its own "X can't be greater than …" bounds this announcement too.
+            let max =
+                spell_announced_x_cap(state, player, &pending).map_or(max, |cap| max.min(cap));
             let min = pending.ability.min_x_value;
             if min > max {
                 super::casting::handle_cancel_cast(state, &pending, events);
@@ -16739,6 +16743,19 @@ pub(super) fn activation_tap_x_max(
 pub(super) struct TapCountEligibility<'a> {
     pub(super) excluded: &'a [ObjectId],
     pub(super) mana_can_change_taps: bool,
+}
+
+/// CR 107.3a + CR 601.2b: the bound a spell's own "X can't be greater than …"
+/// puts on its announced X. Activations announce no spell's X, so they have none.
+fn spell_announced_x_cap(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+) -> Option<u32> {
+    if pending.activation_ability_index.is_some() {
+        return None;
+    }
+    super::casting::announced_x_cap(state, player, pending.object_id)
 }
 
 fn additional_cost_x_max(
@@ -24332,6 +24349,9 @@ pub fn enter_payment_step(
             let max = tap_x_max.map_or(max, |tap_max| max.min(tap_max));
             let max =
                 tighten_activation_tap_x_max(state, player, pending, &excluded_sources, min, max);
+            // CR 107.3a + CR 601.2b: a spell's own "X can't be greater than …"
+            // bounds the value its caster may announce.
+            let max = spell_announced_x_cap(state, player, pending).map_or(max, |cap| max.min(cap));
             if min > max {
                 let pending_for_cancel = pending.clone();
                 state.pending_cast = None;

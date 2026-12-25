@@ -17345,19 +17345,31 @@ mod entry_onset_tests {
         }
     }
 
-    /// CR 111.3: Dragonbroods' Relic's "It has …" sentence survives as a sibling node after the
-    /// token creation and is stamped `WithEntry`.
+    /// CR 111.3: Dragonbroods' Relic's "It has …" sentence defines the token it follows, so its
+    /// abilities, the quoted enters trigger included, fold into the token clause itself (the
+    /// token's copiable values) and no separate grant instruction remains.
     #[test]
-    fn token_defining_has_sibling_is_with_entry() {
+    fn token_defining_has_sentence_folds_into_the_token() {
         let def = parse_effect_chain(
             "Create a 4/4 Dragon creature token named Reliquary Dragon that's all colors. It has flying, lifelink, and \"When this token enters, it deals 3 damage to any target.\"",
             AbilityKind::Activated,
         );
-        assert!(matches!(*def.effect, Effect::Token { .. }), "{def:#?}");
-        let sibling = def.sub_ability.as_deref().expect("the It has sibling");
-        assert!(matches!(*sibling.effect, Effect::GenericEffect { .. }));
-        assert_eq!(sibling.sub_link, SubAbilityLink::SequentialSibling);
-        assert_eq!(sibling.entry_onset, WithEntry);
+        let Effect::Token {
+            static_abilities, ..
+        } = &*def.effect
+        else {
+            panic!("the token clause: {def:#?}");
+        };
+        assert!(
+            static_abilities.iter().any(|definition| definition.affected
+                == Some(TargetFilter::SelfRef)
+                && definition
+                    .modifications
+                    .iter()
+                    .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))),
+            "{static_abilities:#?}"
+        );
+        assert!(def.sub_ability.is_none(), "{def:#?}");
     }
 
     /// The token-anaphor rewrite's node in a token-creating chain (`lower.rs`
@@ -17412,11 +17424,45 @@ mod entry_onset_tests {
         )
     }
 
-    /// CR 111.3 + CR 611.2e: a "the token(s) has/have …" sentence after the token creation
-    /// defines the token, so the rewrite stamps `WithEntry` — Return of the Mole Man (an
-    /// activated ability) and Scriv, the Obligator (a triggered ability), verbatim.
+    /// CR 111.3: a "the token(s) has/have …" sentence after the token creation defines the
+    /// token, so the rewrite's `WithEntry` rider folds into the token clause: the quoted
+    /// triggered ability is the token's own text and no token-anaphor rider remains — Return of
+    /// the Mole Man (an activated ability) and Scriv, the Obligator (a triggered ability),
+    /// verbatim.
     #[test]
-    fn token_anaphor_has_rider_is_with_entry() {
+    fn token_anaphor_has_rider_defines_the_token() {
+        fn assert_defines_token(chain: &AbilityDefinition) {
+            let token = nodes(chain)
+                .into_iter()
+                .find(|node| node.effect.is_token_creator())
+                .expect("the token clause");
+            let Effect::Token {
+                static_abilities, ..
+            } = &*token.effect
+            else {
+                panic!("the token clause: {token:#?}");
+            };
+            assert!(
+                static_abilities.iter().any(|definition| definition.affected
+                    == Some(TargetFilter::SelfRef)
+                    && definition
+                        .modifications
+                        .iter()
+                        .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))),
+                "{static_abilities:#?}"
+            );
+            assert!(
+                !nodes(chain).into_iter().any(|node| matches!(
+                    &*node.effect,
+                    Effect::GenericEffect {
+                        target: Some(TargetFilter::LastCreated),
+                        ..
+                    }
+                )),
+                "no token-anaphor rider remains: {chain:#?}"
+            );
+        }
+
         let mole_man = card(
             "Landfall — Whenever a land you control enters, you may mill two cards.\n{5}{G}, Sacrifice this enchantment: Create X 1/1 green Minion creature tokens named Moloid, where X is the number of permanent cards in your graveyard. The tokens have \"Whenever this token attacks, you may mill a card.\" Activate only as a sorcery.",
             "Return of the Mole Man",
@@ -17429,7 +17475,7 @@ mod entry_onset_tests {
             .iter()
             .find(|ability| ability.effect.is_token_creator())
             .expect("the token-creating activated ability");
-        assert_eq!(token_anaphor_rider(ability).entry_onset, WithEntry);
+        assert_defines_token(ability);
 
         let scriv = card(
             "Flying, deathtouch\nWhenever Scriv enters or attacks, create a white Aura enchantment token named Contract attached to target creature an opponent controls. The token has enchant creature and \"Whenever enchanted creature attacks, it gets +2/+0 until end of turn if it's attacking one of your opponents. Otherwise, its controller loses 2 life.\"",
@@ -17443,7 +17489,7 @@ mod entry_onset_tests {
             .iter()
             .find_map(|trigger| trigger.execute.as_deref())
             .expect("the enters-or-attacks trigger's execute chain");
-        assert_eq!(token_anaphor_rider(execute).entry_onset, WithEntry);
+        assert_defines_token(execute);
     }
 
     /// CR 611.2e: "the token gains haste" applies after the token is on the battlefield; the
@@ -17690,10 +17736,6 @@ mod entry_onset_tests {
             .iter()
             .map(|text| (text.to_string(), AbilityKind::Spell)),
         );
-        chains.push((
-            "Create a 4/4 Dragon creature token named Reliquary Dragon that's all colors. It has flying, lifelink, and \"When this token enters, it deals 3 damage to any target.\"".to_string(),
-            AbilityKind::Activated,
-        ));
         for (text, kind) in &chains {
             let def = parse_effect_chain(text, *kind);
             assert_stamps_admit(text, &[&def]);
@@ -17726,26 +17768,6 @@ mod entry_onset_tests {
                     &[],
                     &["Sorcery"],
                     &[],
-                ),
-            ),
-            (
-                "Return of the Mole Man",
-                card(
-                    "Landfall — Whenever a land you control enters, you may mill two cards.\n{5}{G}, Sacrifice this enchantment: Create X 1/1 green Minion creature tokens named Moloid, where X is the number of permanent cards in your graveyard. The tokens have \"Whenever this token attacks, you may mill a card.\" Activate only as a sorcery.",
-                    "Return of the Mole Man",
-                    &["Landfall", "Mill"],
-                    &["Enchantment"],
-                    &[],
-                ),
-            ),
-            (
-                "Scriv, the Obligator",
-                card(
-                    "Flying, deathtouch\nWhenever Scriv enters or attacks, create a white Aura enchantment token named Contract attached to target creature an opponent controls. The token has enchant creature and \"Whenever enchanted creature attacks, it gets +2/+0 until end of turn if it's attacking one of your opponents. Otherwise, its controller loses 2 life.\"",
-                    "Scriv, the Obligator",
-                    &["Deathtouch", "Flying"],
-                    &["Legendary", "Creature"],
-                    &["Inkling", "Bird"],
                 ),
             ),
         ] {

@@ -3920,6 +3920,12 @@ pub enum CounterMoveSelection {
     StackTarget,
     StackTargetAnyNumber,
     ResolutionDistributionAnyNumber,
+    /// CR 122.5 + CR 608.2d: "move any number of counters from among
+    /// <population> onto <one recipient>" (Slippery Bogbonder) — `source` is an
+    /// untargeted population whose members each give up any number of their
+    /// counters to the single recipient `target`, chosen member by member as
+    /// the effect resolves.
+    ResolutionGatherAnyNumber,
 }
 
 /// CR 122.1 + CR 603.2c: The per-kind magnitude axis for
@@ -31649,6 +31655,8 @@ pub fn move_counter_stack_target_filters<'a>(
             vec![source, target]
         }
         CounterMoveSelection::ResolutionDistributionAnyNumber => vec![source],
+        // The gathered-from population names no target; only the recipient can.
+        CounterMoveSelection::ResolutionGatherAnyNumber => vec![target],
     }
 }
 
@@ -34147,9 +34155,20 @@ pub enum CopyRetargetPermission {
     /// creatures"). No player choice — the member-driven `repeat_for` loop binds
     /// the target before the copy is created.
     RetargetEachCopyToIterationMember,
-    /// CR 707.10d: "The copy targets ~" (Ivy, Gleeful Spellthief) — the copy's
-    /// object target becomes the ability's source. No player choice.
-    RetargetToSource,
+    /// CR 707.10e: "The copy targets <object>" — the copy's every target becomes
+    /// the named object: the ability's source (`SelfRef`, Ivy, Gleeful
+    /// Spellthief: "The copy targets ~") or the token the ability just created
+    /// (`LastCreated`, Frontline Heroism: "The copy targets that token"). If
+    /// that object isn't a legal target for each instance of the word
+    /// "target", the copy isn't created. No player choice.
+    RetargetTo { target: TargetFilter },
+    /// CR 707.10d: "copy that spell for each other <population> the spell could
+    /// target. Each copy targets a different one of those …" (Radiate, Radiant
+    /// Performer) — one copy for each player or object, other than the copied
+    /// spell or ability's own targets, that `among` admits and that is a legal
+    /// target for each of its instances of the word "target"; every target of
+    /// that copy is that player or object.
+    EachOtherTargetItCouldTarget { among: TargetFilter },
 }
 
 /// CR 611.2c: Which of a donor object's abilities a resolution-time
@@ -42062,6 +42081,14 @@ pub enum CastingRestriction {
     /// Parameterized over the allowed mana colors for paying {X}.
     SpendOnlyOnX {
         colors: Vec<ManaColor>,
+    },
+    /// CR 107.3a + CR 601.2b: "X can't be greater than <quantity>." — an
+    /// upper bound on the value of X the caster may announce for this spell's
+    /// {X}. Read when the announcement's legal range is computed, against the
+    /// game state at announcement (Open the Way: "the number of players in the
+    /// game"). Never a timing gate.
+    AnnouncedXAtMost {
+        maximum: QuantityExpr,
     },
     /// CR 601.3 + CR 113.6f: "You may cast this card from your graveyard, but
     /// not from anywhere else." (Haakon, Stromgald Scourge) — restricts WHERE

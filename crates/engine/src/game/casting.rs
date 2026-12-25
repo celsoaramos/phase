@@ -2946,6 +2946,13 @@ pub(crate) fn complete_foretell_cost_move(
             player_id: player,
             object_id,
         });
+        // CR 116.2h + CR 702.143a: the special action delivered the card to
+        // exile face down, so the player foretold a card this turn.
+        super::effects::record_player_action_this_turn(
+            state,
+            player,
+            crate::types::events::PlayerActionKind::Foretell,
+        );
     }
 
     player
@@ -9301,6 +9308,13 @@ fn cast_free_permission_from_source(
         {
             return None;
         }
+        // CR 109.5 + CR 601.2f: a gate read for the CASTER — Weftwalking's
+        // "the first spell each player casts during each of their turns".
+        if let Some(condition) = &s.per_player_condition {
+            if !super::restrictions::evaluate_condition(state, player, source_id, condition) {
+                return None;
+            }
+        }
         if !cast_free_origin_admits_object(state, player, obj, origin) {
             return None;
         }
@@ -14650,6 +14664,28 @@ pub(crate) fn compute_spend_only_on_x_generic_count(
     let total_generic_reductions = generic_after_increases.saturating_sub(generic_after_reductions);
     let x_after_reductions = chosen_x.saturating_sub(total_generic_reductions);
     x_after_reductions.min(final_generic)
+}
+
+/// CR 107.3a + CR 601.2b: the highest X the caster may announce for this
+/// spell under its own "X can't be greater than <quantity>" restriction, read
+/// against the game state at announcement. `None` when the spell prints no
+/// such bound.
+pub(crate) fn announced_x_cap(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> Option<u32> {
+    let obj = state.objects.get(&object_id)?;
+    obj.casting_restrictions
+        .iter()
+        .filter_map(|restriction| match restriction {
+            crate::types::ability::CastingRestriction::AnnouncedXAtMost { maximum } => Some(
+                crate::game::quantity::resolve_quantity(state, maximum, player, object_id).max(0)
+                    as u32,
+            ),
+            _ => None,
+        })
+        .min()
 }
 
 /// CR 601.2b / CR 601.2h: Return any color restrictions on paying {X} and the count of

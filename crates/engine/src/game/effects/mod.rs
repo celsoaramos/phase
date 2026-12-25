@@ -10106,6 +10106,14 @@ fn resolve_optional_effect_decision_step(
                     }
                 }
             }
+            // CR 107.1c + CR 608.2h: a declined "you may remove any number of
+            // / up to N counters" removed none, so "the number of counters
+            // removed this way" reads 0, not an earlier instruction's amount.
+            if let Effect::RemoveCounter { count, .. } = &ability.effect {
+                if count.is_up_to() {
+                    counters::publish_counter_removal_total(state, 0);
+                }
+            }
             let decline_branch = optional_decline_branch(state, &ability);
             // CR 608.2c: Declining the optional return skips its action, but
             // an independent following instruction can still read its named
@@ -19582,8 +19590,22 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
     // this way would die this turn, exile it instead"; Anger of the Gods, and the
     // plural "those Auras would leave the battlefield, exile them instead") still
     // consumes the producer's published set, so the producer must publish it.
-    if let Effect::AddTargetReplacement { target, .. } = effect {
+    if let Effect::AddTargetReplacement {
+        target,
+        replacement,
+    } = effect
+    {
         if filter_references_tracked_set(target) {
+            return true;
+        }
+        // CR 608.2c + CR 608.2h: an entry rider whose counter count reads the
+        // set ("enters with two +1/+1 counters on it for each creature
+        // sacrificed this way", Gluttonous Hellkite) fixes that count as it
+        // installs, so it consumes the producer's set like any sibling count.
+        if add_target_replacement::installed_entry_counter_counts_read(
+            replacement,
+            &mut quantity_expr_references_tracked_set,
+        ) {
             return true;
         }
     }

@@ -617,6 +617,34 @@ fn freeze_entry_counter_expression(
     }
 }
 
+/// CR 608.2h + CR 614.1c: does an entry-counter count that this rider fixes on
+/// installation (see [`freeze_entry_counter_quantities`]) satisfy `reads`? The
+/// instruction before the rider must then publish what that count reads, since
+/// the count is determined while the rider's installing ability resolves.
+pub(super) fn installed_entry_counter_counts_read(
+    replacement: &ReplacementDefinition,
+    reads: &mut dyn FnMut(&QuantityExpr) -> bool,
+) -> bool {
+    if replacement.event != ReplacementEvent::ChangeZone
+        || replacement.destination_zone != Some(Zone::Battlefield)
+    {
+        return false;
+    }
+    let mut current = replacement.execute.as_deref();
+    while let Some(execute) = current {
+        if !EventModifiers::is_event_modifier_effect(&execute.effect) {
+            break;
+        }
+        if let Effect::PutCounter { count, .. } = execute.effect.as_ref() {
+            if reads(count) {
+                return true;
+            }
+        }
+        current = execute.sub_ability.as_deref();
+    }
+    false
+}
+
 /// CR 611.2d + CR 608.2h: a resolving ability determines the variable in its
 /// continuous effect once, on resolution, rather than when the creature enters.
 /// CR 109.5 + CR 113.7a: use the resolving ability's controller and source context,

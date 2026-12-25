@@ -221,14 +221,20 @@ pub(crate) enum LinkedChoiceKind {
     /// with a relation-synthesis payload that injects
     /// `ChooseObjectsIntoTrackedSet` → `RememberCard`, so the choice is recorded
     /// on the entering permanent as `ChosenAttribute::Card` — the durable form
-    /// the reader resolves against. Emitted only when such a reader exists, so a
-    /// chooser whose consumer reads the pick some other way (Dauntless
-    /// Bodyguard's activated ability) keeps its honest unsupported shape.
+    /// the reader resolves against. Emitted only when such a reader exists: a
+    /// static reading `ChosenCard`, or an ability listed in `linked_abilities`.
     RememberChosenObjectHost {
         chooser: OracleItemId,
         reader: OracleItemId,
         filter: TargetFilter,
         description: String,
+        /// CR 607.2d: activated and triggered abilities whose first instruction
+        /// names "the chosen <object>" with no antecedent in their own chain
+        /// (Dauntless Bodyguard's "Sacrifice ~: The chosen creature gains
+        /// indestructible"; Tyrannical Pitlord's leaves-the-battlefield
+        /// "sacrifice the chosen creature"). Their chain-local `ParentTarget`
+        /// reading is rebound to the remembered object (`ChosenCard`).
+        linked_abilities: Vec<OracleItemId>,
     },
     /// CR 607.2d: A colour choice made on ONE ability of an object, read back by
     /// a `Protection(ChosenColor)` / `HexproofFrom(ChosenColor)` grant on ANOTHER

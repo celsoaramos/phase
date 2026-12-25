@@ -21483,7 +21483,8 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         //
         // CR 303.4: `CanEnchant` resolves its referent through
         // `filter::referenced_targets_for_filter`, which answers the EMPTY list
-        // for every filter except `ParentTarget` / `ParentTargetSlot` — so it
+        // for every filter except `ParentTarget` / `ParentTargetSlot` /
+        // `TriggeringSource` / `SelfRef` — so it
         // diverges exactly when the nested filter does, and this recursion is
         // precise rather than merely conservative.
         FilterProp::CanEnchant { target } => filter_binding_diverges(target, reader),
@@ -26282,6 +26283,9 @@ fn evaluate_trigger_condition_with_source(
                     FilterContext::from_trigger_source,
                 );
                 matches_target_filter(state, *object_id, filter, &context)
+                    && super::targeting::spell_meets_single_target_requirement(
+                        state, *object_id, filter,
+                    )
             }
             // CR 602.2 + CR 115.9c: an activation trigger reads the activated
             // ability's own stack entry ("Whenever you activate an ability that

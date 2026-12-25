@@ -25,6 +25,13 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
+    if let Effect::CopySpell {
+        retarget: CopyRetargetPermission::EachOtherTargetItCouldTarget { among },
+        ..
+    } = &ability.effect
+    {
+        return resolve_copy_for_each_other_target(state, ability, among, events);
+    }
     let Some(copy) = prepare(state, ability)? else {
         emit_copy_resolved(ability.source_id, events);
         return Ok(());
@@ -57,6 +64,130 @@ pub fn resolve(
     emit_copy_resolved(ability.source_id, events);
     drain_spell_copied_observer_triggers(state, events, copied_spell.is_some());
     Ok(())
+}
+
+/// CR 707.10e: the object "the copy targets <object>" names — the ability's
+/// source, or the token the ability just created. When a replacement effect
+/// made that token several tokens, the copy's controller chooses one; the
+/// first is used, the choice is not offered.
+fn copy_retarget_object(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> Option<ObjectId> {
+    match target {
+        TargetFilter::SelfRef => state
+            .objects
+            .contains_key(&ability.source_id)
+            .then_some(ability.source_id),
+        _ => {
+            crate::game::targeting::resolve_event_context_targets(state, target, ability.source_id)
+                .into_iter()
+                .find_map(|target| match target {
+                    TargetRef::Object(id) if state.objects.contains_key(&id) => Some(id),
+                    _ => None,
+                })
+        }
+    }
+}
+
+/// CR 707.10d + CR 707.10e + CR 115.1: whether `candidate` is a legal target
+/// for each of `ability`'s instances of the word "target".
+fn target_legal_for_every_slot(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    candidate: &TargetRef,
+) -> bool {
+    crate::game::ability_utils::build_target_slots(state, ability).is_ok_and(|slots| {
+        slots
+            .iter()
+            .all(|slot| slot.legal_targets.contains(candidate))
+    })
+}
+
+/// CR 707.10d: copy a spell or ability "for each other <population> it could
+/// target" (Radiate, Radiant Performer). The candidates are fixed first: every
+/// player or object that is a legal target for each of the original's
+/// instances of the word "target", is not already one of its targets, and is
+/// admitted by `among`. Each copy then has every one of its targets changed to
+/// its own candidate, and the copies are put on the stack together. The copies
+/// go on in candidate order: the controller's choice of that order (CR
+/// 707.10d) is not offered.
+fn resolve_copy_for_each_other_target(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    among: &TargetFilter,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let candidates = copy_candidates_it_could_target(state, ability, among);
+    let mut copies = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let Some(mut copy) = prepare(state, ability)? else {
+            break;
+        };
+        let pin = match &candidate {
+            TargetRef::Object(id) => state.objects.get(id).map(ObjectIncarnationRef::from_object),
+            TargetRef::Player(_) => None,
+        };
+        if let Some(copy_ability) = copy.entry.ability_mut() {
+            rewrite_copy_spell_every_target(copy_ability, &candidate, pin);
+        }
+        copies.push(copy);
+    }
+    if copies.is_empty() {
+        emit_copy_resolved(ability.source_id, events);
+        return Ok(());
+    }
+    publish_batch(state, copies, ability.source_id, events);
+    Ok(())
+}
+
+/// CR 707.10d + CR 115.1: the players and objects a copy "for each other …
+/// it could target" is made for, in the order the target slots list them.
+fn copy_candidates_it_could_target(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    among: &TargetFilter,
+) -> Vec<TargetRef> {
+    let CopySourceLookup::Source(source) = copy_source_entry(state, ability) else {
+        return Vec::new();
+    };
+    let Some(original) = source.entry.ability() else {
+        return Vec::new();
+    };
+    let Ok(slots) = crate::game::ability_utils::build_target_slots(state, original) else {
+        return Vec::new();
+    };
+    let Some((first, rest)) = slots.split_first() else {
+        return Vec::new();
+    };
+    let mut current = Vec::new();
+    collect_chain_targets(original, &mut current);
+    let ctx = FilterContext::from_ability(ability);
+    first
+        .legal_targets
+        .iter()
+        .filter(|candidate| !current.contains(candidate))
+        // CR 707.10d: a copy is made only for a player or object that is a
+        // legal target for each instance of the word "target".
+        .filter(|candidate| {
+            rest.iter()
+                .all(|slot| slot.legal_targets.contains(candidate))
+        })
+        .filter(|candidate| match candidate {
+            TargetRef::Object(id) => matches_target_filter(state, *id, among, &ctx),
+            TargetRef::Player(player) => {
+                crate::game::filter::player_matches_target_filter_in_state(
+                    state,
+                    among,
+                    *player,
+                    Some(ability.controller),
+                    Some(ability.source_id),
+                )
+            }
+        })
+        .cloned()
+        .collect()
 }
 
 fn prepare(
@@ -347,22 +478,28 @@ fn prepare_from_source(
         kind: copy_kind,
     };
 
-    // CR 707.10d: "The copy targets ~" (Ivy, Gleeful Spellthief) — the copy's
-    // object target is the ability's source; no controller choice.
-    if matches!(
-        ability.effect,
-        Effect::CopySpell {
-            retarget: CopyRetargetPermission::RetargetToSource,
-            ..
-        }
-    ) && state.objects.contains_key(&ability.source_id)
+    // CR 707.10e: "The copy targets <object>" (Ivy, Gleeful Spellthief: its
+    // source; Frontline Heroism: the token just created) — every target of the
+    // copy becomes that object, and if it isn't a legal target for each
+    // instance of the word "target", the copy isn't created. No controller
+    // choice.
+    if let Effect::CopySpell {
+        retarget: CopyRetargetPermission::RetargetTo { target },
+        ..
+    } = &ability.effect
     {
-        let source_pin = state
-            .objects
-            .get(&ability.source_id)
-            .map(ObjectIncarnationRef::from_object);
+        let Some(new_target) = copy_retarget_object(state, ability, target) else {
+            return Ok(None);
+        };
         if let Some(copy_ability) = entry.ability_mut() {
-            rewrite_copy_spell_object_targets(copy_ability, ability.source_id, source_pin);
+            if !target_legal_for_every_slot(state, copy_ability, &TargetRef::Object(new_target)) {
+                return Ok(None);
+            }
+            let pin = state
+                .objects
+                .get(&new_target)
+                .map(ObjectIncarnationRef::from_object);
+            rewrite_copy_spell_every_target(copy_ability, &TargetRef::Object(new_target), pin);
         }
     }
 
@@ -1340,6 +1477,31 @@ fn rewrite_copy_spell_object_targets(
     ability.replace_target_occurrences(occurrences);
     for (_, child) in ability.child_links_mut() {
         rewrite_copy_spell_object_targets(child, new_target, new_target_pin);
+    }
+}
+
+/// Every target declared anywhere in an ability chain.
+fn collect_chain_targets(ability: &ResolvedAbility, into: &mut Vec<TargetRef>) {
+    into.extend(ability.targets.iter().cloned());
+    for (_, child) in ability.child_links() {
+        collect_chain_targets(child, into);
+    }
+}
+
+/// CR 707.10d: every target of the copy, player or object, becomes `target`.
+fn rewrite_copy_spell_every_target(
+    ability: &mut ResolvedAbility,
+    target: &TargetRef,
+    target_pin: Option<ObjectIncarnationRef>,
+) {
+    let occurrences = ability
+        .target_occurrences()
+        .into_iter()
+        .map(|_| (target.clone(), target_pin))
+        .collect();
+    ability.replace_target_occurrences(occurrences);
+    for (_, child) in ability.child_links_mut() {
+        rewrite_copy_spell_every_target(child, target, target_pin);
     }
 }
 

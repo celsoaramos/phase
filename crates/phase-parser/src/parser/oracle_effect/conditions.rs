@@ -34,7 +34,7 @@ use super::parse_effect_chain;
 use super::sequence::parse_dig_from_among;
 use super::subject;
 use super::{parse_effect_clause_inner, scan_contains_phrase, ParseContext};
-use crate::parser::oracle_ir::ast::{parsed_clause, ContinuationAst};
+use crate::parser::oracle_ir::ast::{parsed_clause, ContinuationAst, PutCount};
 use crate::parser::oracle_ir::context::{
     SpellAnaphorBinding, TriggerConditionScope, TriggerZoneChangeProvenance,
 };
@@ -1003,6 +1003,24 @@ pub(super) fn strip_activated_head_source_zone_gate(
     let (_, condition) = all_consuming(preceded(tag("if "), nom_condition::parse_inner_condition))
         .parse(condition_lower.trim())
         .ok()?;
+    Some((source_zone_ability_condition(&condition)?, body))
+}
+
+/// CR 400.7 + CR 608.2c: a resolving instruction's opening "If <this object> is
+/// still <zone>, …" (Auratouched Mage: "If this creature is still on the
+/// battlefield, put that Aura card onto the battlefield attached to it").
+/// "Still" names the ability's own source object, so the gate reads that exact
+/// incarnation wherever the instruction stands in the chain: once the source has
+/// changed zones it is a new object and the gate is false.
+pub(super) fn strip_source_still_in_zone_gate(text: &str) -> Option<(AbilityCondition, String)> {
+    let (condition_fragment, body) = split_leading_conditional(text)?;
+    let condition_lower = condition_fragment.to_lowercase();
+    let (_, condition) = all_consuming(preceded(
+        tag("if "),
+        nom_condition::parse_source_still_in_zone_condition,
+    ))
+    .parse(condition_lower.trim())
+    .ok()?;
     Some((source_zone_ability_condition(&condition)?, body))
 }
 
@@ -2921,6 +2939,48 @@ fn parse_if_revealed_distinct_mana_values_conditional(
     ))
 }
 
+/// CR 701.20a + CR 701.23a + CR 201.2a: "If you reveal N cards with different
+/// <quality>, …" (Signal the Clans) — the cards a preceding search found and
+/// revealed stay in the library, published as the chain's tracked set. The gate
+/// holds only when that set holds at least N cards whose `<quality>` values all
+/// differ, so a short find (CR 701.23b) or a repeated name fails it.
+fn parse_if_you_reveal_distinct_quality_conditional(
+    text: &str,
+) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let ((n, quality), remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("if you reveal ").parse(input)?;
+        let (rest, n) = nom_primitives::parse_number(rest)?;
+        let (rest, _) = tag::<_, _, OracleError<'_>>(" cards with different ").parse(rest)?;
+        let (rest, quality) = crate::parser::oracle_target::parse_shared_quality(rest)?;
+        let (rest, _) = opt(tag::<_, _, OracleError<'_>>(" this way")).parse(rest)?;
+        Ok((rest, (n, quality)))
+    })?;
+    let found_in_library = TargetFilter::And {
+        filters: vec![
+            TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
+            TargetFilter::Typed(TypedFilter::card().properties(vec![FilterProp::InZone {
+                zone: Zone::Library,
+            }])),
+        ],
+    };
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCountDistinct {
+                    filter: found_in_library,
+                    qualities: vec![quality],
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: n as i32 },
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
 /// CR 608.2c + CR 406.6: "If the exiled card is a [type] card, ..." — gates a
 /// sub_ability / repeat-process loop on the type of the card just moved by the
 /// preceding step. `RevealedHasCardType` falls back to `last_zone_changed_ids`
@@ -3517,6 +3577,9 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_revealed_distinct_mana_values_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) = parse_if_you_reveal_distinct_quality_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_exiled_card_type_conditional(text) {
@@ -9197,7 +9260,7 @@ pub(crate) fn try_parse_dig_instead_alternative(
         return None;
     };
 
-    let (cond_text, body_rest, has_instead_marker) =
+    let (cond_text, body_rest, has_instead_marker, body_may) =
         if let Some((condition_fragment, raw_body)) = split_leading_conditional(text) {
             let condition_lower = condition_fragment.to_lowercase();
             let cond_text = nom_on_lower(&condition_fragment, &condition_lower, |i| {
@@ -9215,15 +9278,21 @@ pub(crate) fn try_parse_dig_instead_alternative(
             // instead"), so accept a trailing marker as the same alternative grammar.
             let trimmed_body = raw_body.trim_end_matches('.').trim();
             let body_lower = trimmed_body.to_lowercase();
-            let (prefix_had_instead, body_rest) = nom_on_lower(trimmed_body, &body_lower, |i| {
-                alt((
-                    value(true, tag::<_, _, OracleError<'_>>("you may instead ")),
-                    value(true, tag("instead ")),
-                    value(false, tag("you may ")),
-                ))
-                .parse(i)
-            })
-            .unwrap_or((false, trimmed_body));
+            // "you may instead" offers the alternative itself, so its count
+            // stays as printed; a bare "you may" leaves the count to the player.
+            let ((prefix_had_instead, prefix_may), body_rest) =
+                nom_on_lower(trimmed_body, &body_lower, |i| {
+                    alt((
+                        value(
+                            (true, false),
+                            tag::<_, _, OracleError<'_>>("you may instead "),
+                        ),
+                        value((true, false), tag("instead ")),
+                        value((false, true), tag("you may ")),
+                    ))
+                    .parse(i)
+                })
+                .unwrap_or(((false, false), trimmed_body));
 
             let body_rest_lower = body_rest.to_lowercase();
             let body_rest_pair = TextPair::new(body_rest, &body_rest_lower);
@@ -9241,18 +9310,16 @@ pub(crate) fn try_parse_dig_instead_alternative(
                 cond_text,
                 body_rest.to_string(),
                 prefix_had_instead || suffix_had_instead,
+                prefix_may,
             )
         } else if let Some((cond_text, effect_text)) = split_inverted_instead_clause(text) {
             let trimmed_body = effect_text.trim_end_matches('.').trim();
             let body_lower = trimmed_body.to_lowercase();
-            let body_rest = nom_on_lower(trimmed_body, &body_lower, |i| {
-                value((), tag::<_, _, OracleError<'_>>("you may ")).parse(i)
+            let (body_may, body_rest) = nom_on_lower(trimmed_body, &body_lower, |i| {
+                value(true, tag::<_, _, OracleError<'_>>("you may ")).parse(i)
             })
-            .map(|((), rest)| rest)
-            .unwrap_or(trimmed_body)
-            .trim()
-            .to_string();
-            (cond_text, body_rest, true)
+            .unwrap_or((false, trimmed_body));
+            (cond_text, body_rest.trim().to_string(), true, body_may)
         } else {
             return None;
         };
@@ -9261,7 +9328,12 @@ pub(crate) fn try_parse_dig_instead_alternative(
     }
 
     let body_rest_lower = body_rest.to_lowercase();
-    let alt_continuation = parse_dig_from_among(&body_rest_lower, &body_rest, ctx)?;
+    // CR 614.1a + CR 608.2c: a count override replaces the preceding Dig's
+    // selection, so its pool is that Dig's looked-at cards even when the
+    // override names no "from among them" source ("you may put two creature
+    // cards onto the battlefield instead of one" — See the Unwritten).
+    let alt_continuation = parse_dig_from_among(&body_rest_lower, &body_rest, ctx)
+        .or_else(|| super::sequence::parse_dig_override_keep(&body_rest_lower, ctx))?;
     // CR 601.2f + CR 608.2c: a teamwork-gated "put ... from among them ...
     // instead" alternative reuses the preceding Dig's source; the base
     // selection runs from else_ability when Teamwork wasn't paid. Appended
@@ -9299,6 +9371,13 @@ pub(crate) fn try_parse_dig_instead_alternative(
     // CR 701.20e: Map the typed `PutCount` onto the Dig's keep_count/up_to.
     // `u32::MAX` is an unbounded parser sentinel; the Dig resolver clamps it
     // to the number of seen cards.
+    // CR 608.2d: "you may put two ... instead" leaves the number put to the
+    // player, exactly as the base selection's "you may put a ..." does, so an
+    // exact count under "you may" is an upper bound rather than a requirement.
+    let alt_quantity = match alt_quantity {
+        PutCount::Exactly(count) if body_may => PutCount::Up(count),
+        quantity => quantity,
+    };
     let (alt_keep_count, alt_keep_count_expr, alt_up_to) = alt_quantity.to_dig_keep();
     let condition = condition?;
 
@@ -10983,6 +11062,17 @@ fn parse_anaphoric_status_predicate(
                 defender: None,
             },
             tag("attacking a battle"),
+        ),
+        // CR 506.3 + CR 508.1b: "attacking one of your opponents" (Scriv's
+        // Contract) — the creature's attack target is a player, and that
+        // player is an opponent of the ability's controller. A creature
+        // attacking a planeswalker or battle is not attacking a player.
+        value(
+            FilterProp::Attacking {
+                scope: AttackDefenderMatch::DirectPlayer,
+                defender: Some(ControllerRef::Opponent),
+            },
+            tag("attacking one of your opponents"),
         ),
     ))
     .parse(rest)?;
@@ -20119,6 +20209,51 @@ mod tests {
         );
     }
 
+    /// CR 701.23a + CR 201.2a: "if you reveal N cards with different <quality>"
+    /// counts the distinct values among the found cards still in the library,
+    /// for any shared quality the vocabulary names.
+    #[test]
+    fn you_reveal_cards_with_different_quality_gates_on_the_found_set() {
+        for (text, quality, n) in [
+            (
+                "If you reveal three cards with different names, choose one of them at random.",
+                SharedQuality::Name,
+                3,
+            ),
+            (
+                "If you reveal two cards with different powers, draw a card.",
+                SharedQuality::Power,
+                2,
+            ),
+        ] {
+            let (cond, body) = strip_card_type_conditional(text);
+            assert!(!body.starts_with("If"), "{text}: {body}");
+            let Some(AbilityCondition::QuantityCheck {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCountDistinct { filter, qualities },
+                    },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value },
+            }) = cond
+            else {
+                panic!("{text}: expected a distinct-count gate, got {cond:?}");
+            };
+            assert_eq!(qualities, vec![quality], "{text}");
+            assert_eq!(value, n, "{text}");
+            let TargetFilter::And { filters } = filter else {
+                panic!("{text}: expected the found-set filter");
+            };
+            assert!(filters.contains(&TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            }));
+        }
+        // Without the count the phrase is not this gate.
+        let (cond, _) =
+            strip_card_type_conditional("If you reveal cards with different names, draw a card.");
+        assert!(cond.is_none(), "{cond:?}");
+    }
+
     /// CR 205.3m: class evidence on a SECOND suffix branch — the chosen-type
     /// literal, which lives in `parse_revealed_card_gate_suffix` itself rather
     /// than in `parse_mana_value_suffix`. Together with the two mana-value rows
@@ -22567,6 +22702,32 @@ mod tests {
                     properties: vec![FilterProp::Attacking {
                         scope: AttackDefenderMatch::Battle,
                         defender: None,
+                    }],
+                    ..Default::default()
+                })
+            ),
+            other => panic!("expected TargetMatchesFilter, got {other:?}"),
+        }
+    }
+
+    /// CR 506.3 + CR 508.1b: "it's attacking one of your opponents" (Scriv, the
+    /// Obligator's Contract) — the attack target is a player (`DirectPlayer`), and
+    /// that player is an opponent of the ability's controller. A creature attacking
+    /// a planeswalker or a battle, or attacking the controller, does not match.
+    #[test]
+    fn anaphoric_status_its_attacking_one_of_your_opponents() {
+        let cond = try_nom_condition_as_ability_condition(
+            "it's attacking one of your opponents",
+            &mut ParseContext::default(),
+        )
+        .expect("'it's attacking one of your opponents' should parse");
+        match cond {
+            AbilityCondition::TargetMatchesFilter { filter, .. } => assert_eq!(
+                filter,
+                TargetFilter::Typed(TypedFilter {
+                    properties: vec![FilterProp::Attacking {
+                        scope: AttackDefenderMatch::DirectPlayer,
+                        defender: Some(ControllerRef::Opponent),
                     }],
                     ..Default::default()
                 })

@@ -15345,7 +15345,12 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     .casting_restrictions
                     .iter()
                     .any(|r| matches!(r, crate::types::ability::CastingRestriction::SpendOnlyOnX { .. }))
-                    && crate::parser::oracle_casting::extract_spend_only_on_x_prefix(line).is_some()));
+                    && crate::parser::oracle_casting::extract_spend_only_on_x_prefix(line).is_some())
+                // CR 107.3a + CR 601.2b: "X can't be greater than …" is parsed to
+                // CastingRestriction::AnnouncedXAtMost { maximum }.
+                || (face.casting_restrictions.iter().any(|r| {
+                    matches!(r, crate::types::ability::CastingRestriction::AnnouncedXAtMost { .. })
+                }) && crate::parser::oracle_casting::parse_announced_x_cap_line(&lower).is_some()));
         // Casting option lines ("You may pay X rather than pay...", "If you control a
         // commander, you may cast this spell without paying its mana cost", etc.)
         let covered_by_casting_option = !face.casting_options.is_empty()

@@ -8625,6 +8625,82 @@ pub(crate) enum CastEntersWithOutcome {
 
 /// Tri-state form of [`parse_whenever_you_cast_enters_with_trigger`] — see
 /// [`CastEntersWithOutcome`] for why the caller needs more than `Option`.
+/// CR 603.1 + CR 614.1c + CR 608.2h: "When you cast this spell, <instructions>.
+/// ~ enters with <counters> on it[ …]" (Gluttonous Hellkite). The cast trigger
+/// resolves while this spell is on the stack: its instructions run first, then
+/// it installs the one-shot entry rider on the spell. The rider's counter count
+/// is fixed as the trigger resolves, so a "this way" count reads the result of
+/// the instructions before it.
+///
+/// `None` unless the line is exactly that shape: a self cast-trigger head and a
+/// last sentence that is an ungated enters-with naming only this permanent whose
+/// execute is self entry modifiers only.
+pub(crate) fn parse_self_cast_trigger_with_entry_rider(
+    text: &str,
+    card_name: &str,
+) -> Option<TriggerDefinition> {
+    let stripped = strip_reminder_text(text);
+    let normalized = replace_self_refs(&stripped, card_name);
+    let norm_lower = normalized.to_lowercase();
+    // The head is sliced from the normalized text by the lowercase offsets.
+    if normalized.len() != norm_lower.len() {
+        return None;
+    }
+    alt((
+        tag::<_, _, OracleError<'_>>("when you cast this spell, "),
+        tag("when you cast ~, "),
+    ))
+    .parse(norm_lower.as_str())
+    .ok()?;
+    let units = alphanumeric_sentence_units(&norm_lower);
+    let (sentence, head_units) = units.split_last()?;
+    if head_units.is_empty() {
+        return None;
+    }
+    let mut entry = enters_with_counters_outcome(sentence, sentence).ok()?;
+    // CR 614.12: the sentence names only this permanent, with no gate of its own.
+    if !matches!(entry.event, ReplacementEvent::Moved)
+        || entry.valid_card != Some(TargetFilter::SelfRef)
+        || entry.condition.is_some()
+    {
+        return None;
+    }
+    let execute = entry.execute.take()?;
+    if !chain_is_self_entry_modifiers(&execute) {
+        return None;
+    }
+    let head_end = norm_lower.offset(sentence);
+    let head = normalized.get(..head_end)?.trim_end();
+    let mut trigger = super::oracle_trigger::parse_trigger_line(head, card_name);
+    if trigger.mode != TriggerMode::SpellCast {
+        return None;
+    }
+    let mut install = triggering_spell_entry_rider(*execute, sentence.to_string());
+    install.sub_link = SubAbilityLink::SequentialSibling;
+    let mut node = trigger.execute.as_deref_mut()?;
+    if has_unimplemented_node(node) {
+        return None;
+    }
+    while node.sub_ability.is_some() {
+        node = node.sub_ability.as_deref_mut()?;
+    }
+    node.sub_ability = Some(Box::new(install));
+    trigger.description = Some(text.to_string());
+    Some(trigger)
+}
+
+/// Whether any node of `def` (through `sub_ability`) is a parser gap.
+fn has_unimplemented_node(def: &AbilityDefinition) -> bool {
+    let mut node = Some(def);
+    while let Some(current) = node {
+        if matches!(*current.effect, Effect::Unimplemented { .. }) {
+            return true;
+        }
+        node = current.sub_ability.as_deref();
+    }
+    false
+}
+
 pub(crate) fn parse_whenever_you_cast_enters_with_outcome(
     text: &str,
     card_name: &str,
@@ -15649,8 +15725,10 @@ fn parse_during_draw_step_antecedent(lower: &str) -> Option<ControllerRef> {
 /// count change is consumed by `copy_spell::copy_count_with_replacements` at the
 /// copy-count site — copies are produced by the `repeat_for` loop, not the
 /// `ProposedEvent` pipeline, so this replacement is queried directly rather than
-/// proposed. The additional copies always permit new targets (standard wording
-/// for this class), satisfied by each copy's existing retarget step.
+/// proposed. The additional copies permit new targets — CR 707.10c, granted by
+/// the printed "You may choose new targets for the additional copy" — which the
+/// copy loop gives every replacement-added copy. That rider is part of this
+/// grammar: a line without it, or with anything after it, is not this class.
 fn parse_copy_count_replacement(lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
     use crate::types::ability::QuantityModification;
 
@@ -15668,9 +15746,16 @@ fn parse_copy_count_replacement(lower: &str, original_text: &str) -> Option<Repl
         let (i, n) = alt((value(1u32, tag("an")), nom_primitives::parse_number)).parse(i)?;
         let (i, _) = tag(" additional ").parse(i)?;
         let (i, _) = alt((tag("times"), tag("time"))).parse(i)?;
+        // CR 707.10c: the retarget rider for the added copies.
+        let (i, _) = (
+            tag(". you may choose new targets for the additional "),
+            alt((tag("copies"), tag("copy"))),
+            opt(tag(".")),
+        )
+            .parse(i)?;
         Ok((i, n))
     })
-    .map(|(n, _)| n)?;
+    .and_then(|(n, rest)| rest.trim().is_empty().then_some(n))?;
 
     Some(
         ReplacementDefinition::new(ReplacementEvent::CopySpell)
@@ -34979,6 +35064,53 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
     }
 
+    /// CR 603.1 + CR 614.1c + CR 608.2h: a self cast trigger whose last sentence
+    /// is this permanent's enters-with runs its instructions, then installs the
+    /// entry rider on the cast spell. A gated or foreign enters-with is refused.
+    #[test]
+    fn self_cast_trigger_installs_its_entry_rider_after_its_instructions() {
+        let text = "When you cast this spell, each player sacrifices X creatures. This creature enters with two +1/+1 counters on it for each creature sacrificed this way.";
+        let trigger = parse_self_cast_trigger_with_entry_rider(text, "Filler").expect("parses");
+        assert_eq!(trigger.mode, TriggerMode::SpellCast);
+        let head = trigger.execute.as_ref().expect("execute");
+        assert!(matches!(&*head.effect, Effect::Sacrifice { .. }));
+        let rider = head.sub_ability.as_ref().expect("rider");
+        let Effect::AddTargetReplacement {
+            replacement,
+            target,
+        } = &*rider.effect
+        else {
+            panic!("expected AddTargetReplacement, got {:?}", rider.effect);
+        };
+        assert_eq!(target, &TargetFilter::None);
+        assert!(replacement.consume_on_apply);
+        assert_eq!(
+            replacement.valid_card,
+            Some(TargetFilter::SpecificObject {
+                id: crate::types::identifiers::TRIGGERING_SPELL_PLACEHOLDER,
+            })
+        );
+        let put = replacement.execute.as_ref().expect("counters");
+        assert!(matches!(
+            &*put.effect,
+            Effect::PutCounter {
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        ));
+
+        for refused in [
+            "When you cast this spell, each player sacrifices a creature. If you control a Dragon, this creature enters with a +1/+1 counter on it.",
+            "When you cast this spell, each player sacrifices a creature. Target creature enters with a +1/+1 counter on it.",
+            "When you cast this spell, this creature enters with a +1/+1 counter on it.",
+        ] {
+            assert!(
+                parse_self_cast_trigger_with_entry_rider(refused, "Filler").is_none(),
+                "{refused}"
+            );
+        }
+    }
+
     /// Regression: "Whenever you cast" with a fixed additional counter amount
     /// (no "where X is …" tail) also parses cleanly. Covers the cousin shape
     /// where the count is a literal number.
@@ -41975,7 +42107,7 @@ mod snapshot_tests {
 
         let def = super::parse_replacement_line(
             "If you would copy a spell one or more times, instead copy it that many times \
-             plus 2 additional times.",
+             plus 2 additional times. You may choose new targets for the additional copies.",
             "Hypothetical Double Staff",
         )
         .expect("plural numbered copy-count replacement must parse");
@@ -41985,6 +42117,16 @@ mod snapshot_tests {
             def.quantity_modification,
             Some(QuantityModification::Plus { value: 2 })
         );
+    }
+
+    /// CR 707.10c: the added copies' retarget permission is printed, so a line
+    /// without that rider is not this class.
+    #[test]
+    fn copy_count_replacement_requires_the_additional_copy_retarget_rider() {
+        let text = "If you would copy a spell one or more times, instead copy it that many \
+                    times plus an additional time.";
+        let lower = text.to_lowercase();
+        assert!(super::parse_copy_count_replacement(&lower, text).is_none());
     }
 
     #[test]

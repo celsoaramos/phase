@@ -20212,24 +20212,44 @@ fn apply_non_priority_pass_action(
                 available,
                 destinations,
                 pending_effect,
+                gather,
                 ..
             },
             GameAction::ChooseCounterMoveDistribution { selections },
         ) => {
             let p = *player;
-            effects::counters::validate_and_queue_counter_move_distribution(
-                state,
-                &selections,
-                *source_id,
-                available,
-                destinations,
-                pending_effect,
-            )
-            .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
-            state.waiting_for = WaitingFor::Priority { player: p };
-            state.priority_player = p;
-            effects::counters::drain_pending_counter_moves(state, &mut events);
-            resume_pending_continuation_if_priority(state, &mut events)?;
+            let finished = if let Some(gather) = gather {
+                // CR 122.5 + CR 608.2d: one member of a gather "from among" a
+                // population; the next member is offered before anything moves.
+                let step = effects::counters::continue_counter_gather(
+                    state,
+                    &selections,
+                    *source_id,
+                    available,
+                    destinations,
+                    gather.clone(),
+                    pending_effect.clone(),
+                )
+                .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
+                matches!(step, effects::counters::CounterChoiceStep::Finished)
+            } else {
+                effects::counters::validate_and_queue_counter_move_distribution(
+                    state,
+                    &selections,
+                    *source_id,
+                    available,
+                    destinations,
+                    pending_effect,
+                )
+                .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
+                true
+            };
+            if finished {
+                state.waiting_for = WaitingFor::Priority { player: p };
+                state.priority_player = p;
+                effects::counters::drain_pending_counter_moves(state, &mut events);
+                resume_pending_continuation_if_priority(state, &mut events)?;
+            }
             state.waiting_for.clone()
         }
         // CR 107.1c + CR 608.2d: Submit the "remove any number of counters"
@@ -20243,24 +20263,45 @@ fn apply_non_priority_pass_action(
                 available,
                 max_total,
                 pending_effect,
+                among,
                 ..
             },
             GameAction::ChooseCountersToRemove { selections },
         ) => {
             let p = *player;
-            effects::counters::validate_and_queue_counter_removal(
-                state,
-                &selections,
-                *source_id,
-                available,
-                *max_total,
-                pending_effect,
-            )
-            .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
-            state.waiting_for = WaitingFor::Priority { player: p };
-            state.priority_player = p;
-            effects::counters::drain_pending_counter_removals(state, &mut events);
-            resume_pending_continuation_if_priority(state, &mut events)?;
+            let finished = if let Some(among) = among {
+                // CR 608.2d: one member of a removal chosen "from among" a
+                // population; the next member is offered before anything is
+                // removed.
+                let step = effects::counters::continue_counter_removal_among(
+                    state,
+                    &selections,
+                    *source_id,
+                    available,
+                    *max_total,
+                    among.clone(),
+                    pending_effect.clone(),
+                )
+                .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
+                matches!(step, effects::counters::CounterChoiceStep::Finished)
+            } else {
+                effects::counters::validate_and_queue_counter_removal(
+                    state,
+                    &selections,
+                    *source_id,
+                    available,
+                    *max_total,
+                    pending_effect,
+                )
+                .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
+                true
+            };
+            if finished {
+                state.waiting_for = WaitingFor::Priority { player: p };
+                state.priority_player = p;
+                effects::counters::drain_pending_counter_removals(state, &mut events);
+                resume_pending_continuation_if_priority(state, &mut events)?;
+            }
             state.waiting_for.clone()
         }
         // CR 115.7: Retarget a spell or ability on the stack via the dialog

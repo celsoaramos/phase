@@ -6,7 +6,7 @@ use nom::character::complete::{multispace0, multispace1, satisfy};
 use nom::combinator::{
     all_consuming, eof, map, map_opt, map_parser, not, opt, peek, recognize, rest, value, verify,
 };
-use nom::multi::many0;
+use nom::multi::{many0, separated_list1};
 use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::Parser;
 
@@ -5317,13 +5317,29 @@ pub(super) fn resolve_populated_token_anaphors(defs: &mut [AbilityDefinition]) {
             if is_token_creating_effect(&d.effect) {
                 return Some(d.effect.as_ref());
             }
-            chosen_card_copy(&d.effect, d.sub_ability.as_deref())
+            announced_head_token_creation(d)
+                .or_else(|| chosen_card_copy(&d.effect, d.sub_ability.as_deref()))
         }) else {
             continue;
         };
         let token_is_attachable = token_creator_is_attachable(nearest_creator);
         rewrite_populated_anaphor_in_def(&mut defs[i], token_is_attachable);
     }
+}
+
+/// CR 608.2c: a head that only announces targets ("For each of up to X target
+/// creatures, create … attached to that creature") carries its token creation
+/// as its own sibling chain; those tokens are the referent of the next
+/// instruction.
+fn announced_head_token_creation(def: &AbilityDefinition) -> Option<&Effect> {
+    if !matches!(&*def.effect, Effect::TargetOnly { .. }) {
+        return None;
+    }
+    std::iter::successors(def.sub_ability.as_deref(), |node| {
+        node.sub_ability.as_deref()
+    })
+    .map(|node| node.effect.as_ref())
+    .find(|effect| is_token_creating_effect(effect))
 }
 
 /// A resolution choice immediately consumed by a token copy leaves the token
@@ -6302,27 +6318,22 @@ fn rewrite_populated_anaphor_in_def(def: &mut AbilityDefinition, token_is_attach
 
 /// CR 111.3 + CR 702.6a: Intrinsic token statics (Equipment tokens with Equip,
 /// Urza's Saga Construct-style explicit permanent grants) belong on the token's
-/// own `static_abilities`. Transient resolution-time grants — keyword pumps and
-/// `GrantTrigger` installs such as Rite of the Raging Storm (#3297) — must
-/// remain sibling `GenericEffect`s targeting `LastCreated`.
+/// own `static_abilities`.
 /// CR 111.3 + CR 608.2c: the caller offers only a grant stamped
 /// `ContinuousEffectOnset::WithEntry` (a clause with an "is"/"has" conjunct,
 /// which defines the token). A grant classified `WhenFollowed` remains a
 /// separate instruction.
+/// CR 111.3: the abilities a "has" clause defines are the token's text, quoted
+/// triggered abilities included ("The token has enchant creature and
+/// "Whenever enchanted creature attacks, …"" — Scriv, the Obligator; "It has
+/// trample, haste, and "At the beginning of the end step, sacrifice this
+/// token."" — Rite of the Raging Storm). They are copiable values of the token,
+/// so they live on the token itself, where they also stand in for the catalog
+/// preset's mirror of the same abilities instead of adding to it.
 fn token_it_has_grant_should_fold_into_statics(
     token_effect: &Effect,
-    static_abilities: &[StaticDefinition],
     duration: &Option<Duration>,
 ) -> bool {
-    if static_abilities.iter().any(|static_def| {
-        static_def
-            .modifications
-            .iter()
-            .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))
-    }) {
-        return false;
-    }
-
     if matches!(duration, Some(Duration::Permanent)) {
         return true;
     }
@@ -6376,12 +6387,7 @@ pub(super) fn fold_token_it_has_grants_into_token_statics(def: &mut AbilityDefin
             TargetFilter::LastCreated | TargetFilter::ParentTarget | TargetFilter::SelfRef
         )
     });
-    if !token_scoped
-        || !token_it_has_grant_should_fold_into_statics(
-            def.effect.as_ref(),
-            static_abilities,
-            duration,
-        )
+    if !token_scoped || !token_it_has_grant_should_fold_into_statics(def.effect.as_ref(), duration)
     {
         def.sub_ability = Some(Box::new(grant));
         return;
@@ -8001,6 +8007,68 @@ fn split_for_each_suffix(text: &str) -> Option<(usize, String)> {
         .parse(rest)
         .ok()?;
     Some((base.len(), tail.to_string()))
+}
+
+/// CR 707.10d: one noun of the population a copy "for each other <noun>[ or
+/// <noun>] the spell could target" ranges over — a player, or a permanent
+/// type word (Radiate: "permanent or player").
+fn parse_copy_could_target_population_noun(i: &str) -> OracleResult<'_, TargetFilter> {
+    alt((
+        value(TargetFilter::Player, tag("player")),
+        map(
+            super::super::oracle_nom::target::parse_type_filter_word,
+            |type_filter| TargetFilter::Typed(TypedFilter::new(type_filter)),
+        ),
+    ))
+    .parse(i)
+}
+
+/// CR 707.10d: "other <noun>[ or <noun>] [that ]the spell[ or ability] could
+/// target" — the tail of "copy that spell for each …" (Radiate, Radiant
+/// Performer). Returns the population the copies range over.
+fn parse_copy_for_each_other_could_target_tail(i: &str) -> OracleResult<'_, TargetFilter> {
+    let (i, _) = tag("other ").parse(i)?;
+    let (i, mut nouns) =
+        separated_list1(tag(" or "), parse_copy_could_target_population_noun).parse(i)?;
+    let (i, _) = (
+        tag(" "),
+        alt((tag("that the "), tag("the "), tag("that "))),
+        alt((tag("spell or ability"), tag("spell"), tag("ability"))),
+        tag(" could target"),
+        opt(tag(".")),
+        multispace0,
+    )
+        .parse(i)?;
+    let among = if nouns.len() == 1 {
+        nouns.remove(0)
+    } else {
+        TargetFilter::Or { filters: nouns }
+    };
+    Ok((i, among))
+}
+
+/// CR 707.10d: whether lowercase `text` (what follows a "for each ") opens
+/// with a copy population "other <noun>[ or <noun>] the spell could target".
+pub(super) fn opens_copy_for_each_other_could_target_tail(text: &str) -> bool {
+    parse_copy_for_each_other_could_target_tail(text).is_ok()
+}
+
+/// CR 707.10d: split "copy <that spell> for each other <population> the spell
+/// could target" into the population and the bare copy clause. Only a
+/// "copy …" clause qualifies. The "Each copy targets a different one of those
+/// …" rider is its own sentence and never reaches this clause.
+pub(super) fn strip_copy_for_each_other_could_target_suffix(
+    text: &str,
+) -> Option<(TargetFilter, String)> {
+    let lower = text.to_lowercase();
+    tag::<_, _, OracleError<'_>>("copy ")
+        .parse(lower.as_str())
+        .ok()?;
+    let (base_len, tail) = split_for_each_suffix(text)?;
+    let (_, among) = all_consuming(parse_copy_for_each_other_could_target_tail)
+        .parse(tail.as_str())
+        .ok()?;
+    Some((among, text[..base_len].trim_end().to_string()))
 }
 
 pub(super) fn strip_for_each_repeat_suffix(text: &str) -> (Option<QuantityExpr>, String) {
@@ -24255,5 +24323,49 @@ fn where_x_entries_reject_unbound_player_populations() {
             .is_none(),
             "{expression}"
         );
+    }
+}
+
+#[cfg(test)]
+mod copy_could_target_suffix_tests {
+    use super::strip_copy_for_each_other_could_target_suffix;
+    use crate::types::ability::TargetFilter;
+
+    /// CR 707.10d: "copy … for each other <population> the spell could target"
+    /// keeps the population (players included) and the bare copy clause; the
+    /// trigger-scoped Zada form, a non-copy clause and an unknown noun decline.
+    #[test]
+    fn copy_for_each_other_could_target_suffix_names_its_population() {
+        let (among, base) = strip_copy_for_each_other_could_target_suffix(
+            "Copy that spell for each other permanent or player the spell could target.",
+        )
+        .expect("Radiate");
+        assert_eq!(base, "Copy that spell");
+        let TargetFilter::Or { filters } = among else {
+            panic!("expected Or, got {among:?}");
+        };
+        assert!(matches!(filters[0], TargetFilter::Typed(_)), "{filters:?}");
+        assert_eq!(filters[1], TargetFilter::Player);
+        let (_, base) = strip_copy_for_each_other_could_target_suffix(
+            "copy that spell or ability for each other permanent or player the spell or ability could target",
+        )
+        .expect("Radiant Performer");
+        assert_eq!(base, "copy that spell or ability");
+        let (among, _) = strip_copy_for_each_other_could_target_suffix(
+            "copy that spell for each other creature that spell could target",
+        )
+        .expect("single noun");
+        assert!(matches!(among, TargetFilter::Typed(_)), "{among:?}");
+        for declined in [
+            "copy that spell for each other creature you control that the spell could target",
+            "draw a card for each other permanent or player the spell could target",
+            "copy that spell for each other wizzle the spell could target",
+        ] {
+            assert_eq!(
+                strip_copy_for_each_other_could_target_suffix(declined),
+                None,
+                "{declined}"
+            );
+        }
     }
 }

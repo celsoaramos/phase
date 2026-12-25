@@ -463,6 +463,23 @@ pub(crate) fn parse_quantity_ref_with_context(
                 .expect("statically valid property aggregate"),
             ));
         }
+        // CR 608.2c + CR 701.20b: "the total mana value of [all ]cards revealed
+        // this way" (Naya Soulbeast) aggregates over the set the preceding reveal
+        // published; revealing leaves the cards where they are.
+        if let Some(filter) = parse_revealed_this_way_aggregate_filter(rest) {
+            return Some(QuantityRef::PropertyAggregate(
+                crate::types::ability::PropertyAggregate::new(
+                    func,
+                    prop,
+                    crate::types::ability::CardTypeSetSource::TrackedSet {
+                        set: TrackedAnaphorSource::ChainSet,
+                        caused_by: None,
+                        filter,
+                    },
+                )
+                .expect("statically valid property aggregate"),
+            ));
+        }
         // CR 608.2c + CR 603.2c + CR 603.10a: batched-dies-trigger anaphor. In a
         // batched "whenever one or more creatures … die" trigger, "those
         // creatures" references the triggering event batch (its dying subjects),
@@ -3148,6 +3165,31 @@ fn parse_control_gained_this_way(input: &str) -> OracleResult<'_, QuantityRef> {
         ),
     )
     .parse(input)
+}
+
+/// CR 608.2c + CR 701.20b: the "[all ]<cards> revealed this way" population of an
+/// aggregate. `Some(None)` when the noun names every revealed card, `Some(Some(f))`
+/// when it narrows them, `None` when the phrase is not this shape.
+fn parse_revealed_this_way_aggregate_filter(lower: &str) -> Option<Option<TargetFilter>> {
+    let (_, (_, phrase)) = all_consuming((
+        opt(tag::<_, _, OracleError<'_>>("all ")),
+        terminated(take_until(" revealed this way"), tag(" revealed this way")),
+    ))
+    .parse(lower)
+    .ok()?;
+    let (filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(phrase);
+    if !remainder.trim().is_empty() {
+        return None;
+    }
+    let narrows = match &filter {
+        TargetFilter::Typed(typed) => {
+            typed.type_filters != [TypeFilter::Card]
+                || !typed.properties.is_empty()
+                || typed.controller.is_some()
+        }
+        other => filter_is_nontrivial_for_tracked_set(other),
+    };
+    Some(narrows.then_some(filter))
 }
 
 fn parse_filtered_revealed_this_way(lower: &str) -> Option<QuantityRef> {
@@ -7910,6 +7952,39 @@ mod tests {
             "unexpected source: {:?}",
             aggregate.source()
         );
+    }
+
+    #[test]
+    fn total_mana_value_of_cards_revealed_this_way_reads_the_revealed_set() {
+        // CR 608.2c + CR 701.20b: "all cards revealed this way" names every card
+        // the preceding reveal published; a typed noun narrows that set.
+        for (text, narrowed) in [
+            ("the total mana value of all cards revealed this way", false),
+            ("the total mana value of cards revealed this way", false),
+            (
+                "the total mana value of creature cards revealed this way",
+                true,
+            ),
+        ] {
+            let qty = parse_cda_quantity(text).unwrap();
+            let QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(aggregate),
+            } = &qty
+            else {
+                panic!("{text}: unexpected quantity: {qty:?}");
+            };
+            assert_eq!(aggregate.property(), ObjectProperty::ManaValue);
+            let CardTypeSetSource::TrackedSet {
+                set: TrackedAnaphorSource::ChainSet,
+                caused_by: None,
+                filter,
+            } = aggregate.source()
+            else {
+                panic!("{text}: unexpected source: {:?}", aggregate.source());
+            };
+            assert_eq!(filter.is_some(), narrowed, "{text}");
+        }
+        assert!(parse_cda_quantity("the total mana value of all cards revealed").is_none());
     }
 
     #[test]

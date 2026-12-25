@@ -96333,12 +96333,12 @@ fn keeper_dispose_sentence_two_requires_a_bare_defended_scope() {
 }
 
 /// N10 + N11 — the sentence-two deferrals, driven on the REAL cards rather
-/// than a synthetic subject swap. The broadcast leg (Chronomantic Escape) and
-/// the player-subject leg (Champions of Minas Tirith) stay deferred on
-/// rules-correctness grounds: a broadcast subject's affected set must stay
+/// than a synthetic subject swap. A broadcast subject's affected set must stay
 /// LIVE (CR 611.2c, second sentence — which is what Chronomantic Escape's
-/// printed ruling says), and a player-scoped subject is not an object
-/// restriction at all (CR 508.1c).
+/// printed ruling says), so the frozen grant shape must never claim it; it is
+/// claimed instead by `try_parse_all_creatures_cant_attack_prohibition`, whose
+/// `ProhibitActivity` reads attackers when attacks are declared. A
+/// player-scoped subject is not an object restriction at all (CR 508.1c).
 ///
 /// The controller-anaphor leg (Web of Inertia, "creatures they control") IS
 /// claimed: the N10/N11 premise is discharged for this shape — the affected
@@ -96346,10 +96346,9 @@ fn keeper_dispose_sentence_two_requires_a_bare_defended_scope() {
 /// creature set stays live (per-pairing `attacker_controller` read at
 /// `combat.rs:5566`, compared at `:5591-5612`), enforced through the
 /// bare-`Player` defended arm (`restrictions.rs:2476`).
-/// "Fixing" the remaining decline (Chronomantic Escape) by widening the subject
-/// match of the sentence-two branch is the failure this row exists to catch: the
-/// card must keep the `Effect::Unimplemented` gap it carries at BASE_SHA, so
-/// coverage stays honestly red. Paired positives: Promise of Loyalty's
+/// Widening the subject match of the sentence-two grant branch to a broadcast
+/// subject is the failure this row exists to catch: the claim must be the live
+/// restriction, not a grant. Paired positives: Promise of Loyalty's
 /// anaphoric subject IS claimed, and so is Inertia's, in the same test, so a
 /// blanket decline cannot green this row.
 ///
@@ -96363,7 +96362,7 @@ fn keeper_dispose_sentence_two_requires_a_bare_defended_scope() {
 /// the pin below asserts the claimed shape instead of a gap. If that
 /// integration proof ever goes red, this row must revert to a gap.
 #[test]
-fn sentence_two_broadcast_and_player_subjects_stay_declined_while_anaphoric_claims_hold() {
+fn sentence_two_broadcast_is_a_live_restriction_while_anaphoric_claims_hold() {
     fn has_cant_attack_gap(def: &AbilityDefinition) -> bool {
         let mut current = Some(def);
         while let Some(ability) = current {
@@ -96388,10 +96387,33 @@ fn sentence_two_broadcast_and_player_subjects_stay_declined_while_anaphoric_clai
         &["Sorcery".to_string()],
         &[],
     );
+    // CR 508.1c + CR 611.2c: the broadcast leg is claimed as a live
+    // `ProhibitActivity` over every player's creatures, never as a frozen grant.
     assert!(
-        escape.abilities.iter().any(has_cant_attack_gap),
-        "Chronomantic Escape's broadcast restriction must stay an honest gap: {:?}",
+        !escape.abilities.iter().any(has_cant_attack_gap),
+        "Chronomantic Escape's restriction is claimed: {:?}",
         escape.abilities
+    );
+    let head = &escape.abilities[0];
+    assert!(
+        matches!(
+            head.effect.as_ref(),
+            Effect::AddRestriction {
+                restriction: GameRestriction::ProhibitActivity {
+                    affected_players: RestrictionPlayerScope::AllPlayers,
+                    activity: ProhibitedActivity::Attack { .. },
+                    ..
+                },
+            }
+        ),
+        "{:?}",
+        head.effect
+    );
+    assert_eq!(
+        head.duration,
+        Some(Duration::UntilNextTurnOf {
+            player: PlayerScope::Controller,
+        })
     );
 
     // Web of Inertia, verbatim: the controller-anaphor leg ("creatures they
@@ -125734,6 +125756,150 @@ fn keyword_kind_conditional_pump_counts_listed_kinds() {
         ),
         None,
         "terms of different sizes"
+    );
+}
+
+/// CR 707.10d: Radiate copies the chosen spell once for each other permanent
+/// or player it could target — the copy names that population, never the
+/// one-copy-with-the-original-targets reading.
+#[test]
+fn copy_for_each_other_target_it_could_target_names_the_population() {
+    let radiate = parse_oracle_text(
+        "Choose target instant or sorcery spell that targets only a single permanent or player. Copy that spell for each other permanent or player the spell could target. Each copy targets a different one of those permanents and players.",
+        "Radiate",
+        &[],
+        &["Instant".to_string()],
+        &[],
+    );
+    let copy = radiate.abilities[0]
+        .sub_ability
+        .as_deref()
+        .expect("the copy follows the choice");
+    let Effect::CopySpell {
+        target,
+        retarget: CopyRetargetPermission::EachOtherTargetItCouldTarget { among },
+        ..
+    } = &*copy.effect
+    else {
+        panic!("expected a copy for each target, got {:?}", copy.effect);
+    };
+    assert_eq!(*target, TargetFilter::ParentTarget);
+    let TargetFilter::Or { filters } = among else {
+        panic!("expected permanent or player, got {among:?}");
+    };
+    assert_eq!(filters.len(), 2);
+    assert!(filters.contains(&TargetFilter::Player), "{filters:?}");
+    assert!(radiate
+        .abilities
+        .iter()
+        .all(|def| def.effect.unimplemented_description().is_none()));
+
+    // CR 608.2c: in Radiant Performer's trigger, "that spell or ability" is
+    // the target the trigger chose, not the trigger's own event source.
+    let performer = parse_oracle_text(
+        "Flash\nWhen this creature enters, if you cast it from your hand, choose target spell or ability that targets only a single permanent or player. Copy that spell or ability for each other permanent or player the spell or ability could target. Each copy targets a different one of those permanents and players.",
+        "Radiant Performer",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Wizard".to_string()],
+    );
+    let execute = performer.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger has a body");
+    let copy = execute
+        .sub_ability
+        .as_deref()
+        .expect("the copy follows the choice");
+    assert!(
+        matches!(
+            &*copy.effect,
+            Effect::CopySpell {
+                target: TargetFilter::ParentTarget,
+                retarget: CopyRetargetPermission::EachOtherTargetItCouldTarget { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        copy.effect
+    );
+}
+
+/// CR 707.10e: "The copy targets <object>" names the object every target of
+/// the copy becomes — the source ("~") or the token just created ("that
+/// token").
+#[test]
+fn copy_targets_names_the_source_or_the_created_token() {
+    fn copy_retarget(text: &str, name: &str) -> CopyRetargetPermission {
+        let parsed = parse_oracle_text(text, name, &[], &["Enchantment".to_string()], &[]);
+        let mut node = parsed.triggers[0]
+            .execute
+            .as_deref()
+            .expect("the trigger has a body");
+        loop {
+            if let Effect::CopySpell { retarget, .. } = &*node.effect {
+                return retarget.clone();
+            }
+            node = node.sub_ability.as_deref().expect("a copy in the chain");
+        }
+    }
+    assert_eq!(
+        copy_retarget(
+            "Whenever you cast a spell that targets only a single creature you control, create a 1/1 red Soldier creature token with haste, then copy that spell. The copy targets that token.",
+            "Frontline Heroism",
+        ),
+        CopyRetargetPermission::RetargetTo {
+            target: TargetFilter::LastCreated
+        }
+    );
+    assert_eq!(
+        copy_retarget(
+            "Whenever an opponent casts an instant or sorcery spell that targets only a single creature, you may copy that spell. The copy targets ~.",
+            "Probe",
+        ),
+        CopyRetargetPermission::RetargetTo {
+            target: TargetFilter::SelfRef
+        }
+    );
+}
+
+/// CR 603.7: "copy the next loyalty ability you activate this turn when you
+/// activate it" is a one-shot delayed trigger on the next loyalty activation
+/// (Jaya's Phoenix), the activation sibling of "copy the next … spell you cast
+/// this turn when you cast it".
+#[test]
+fn copy_the_next_loyalty_ability_waits_for_a_loyalty_activation() {
+    let parsed = parse_oracle_text(
+        "Copy the next loyalty ability you activate this turn when you activate it. You may choose new targets for the copy.",
+        "Probe",
+        &[],
+        &["Instant".to_string()],
+        &[],
+    );
+    let Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WhenNextEvent { trigger, .. },
+        effect,
+        ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!(
+            "expected a when-next delayed trigger: {:?}",
+            parsed.abilities[0].effect
+        );
+    };
+    assert_eq!(trigger.mode, TriggerMode::LoyaltyAbilityActivated);
+    assert_eq!(trigger.valid_card, None);
+    assert!(
+        matches!(
+            &*effect.effect,
+            Effect::CopySpell {
+                target: TargetFilter::TriggeringSource,
+                retarget: CopyRetargetPermission::MayChooseNewTargets,
+                ..
+            }
+        ),
+        "{:?}",
+        effect.effect
     );
 }
 
