@@ -10214,14 +10214,22 @@ pub(crate) fn parse_windowed_graveyard_redirect_install(text: &str) -> Option<Ef
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
     let Some(def) = parse_graveyard_redirect_replacement(&lower, &stripped, &stripped) else {
-        return parse_turn_scoped_die_exile_install(&lower).or_else(|| {
-            // CR 611.2a: the one-shot "next time you would lose the game this
-            // turn" shield installs as a floating replacement.
-            parse_next_game_loss_shield(&lower, &stripped).map(|def| Effect::AddTargetReplacement {
-                replacement: Box::new(def),
-                target: TargetFilter::None,
-            })
-        });
+        return parse_turn_scoped_die_exile_install(&lower)
+            // CR 611.2a + CR 614.9: a chain-position optional redirection
+            // ("if damage would be dealt to any creature, you may have that
+            // damage dealt to you instead") reaches this seam for the same
+            // reason: its leading "if" splits it as an event guard.
+            .or_else(|| parse_continuous_optional_damage_redirect(&lower))
+            .or_else(|| {
+                // CR 611.2a: the one-shot "next time you would lose the game this
+                // turn" shield installs as a floating replacement.
+                parse_next_game_loss_shield(&lower, &stripped).map(|def| {
+                    Effect::AddTargetReplacement {
+                        replacement: Box::new(def),
+                        target: TargetFilter::None,
+                    }
+                })
+            });
     };
     def.expiry.as_ref()?;
     Some(Effect::AddTargetReplacement {
@@ -10940,6 +10948,7 @@ fn parse_continuous_fixed_damage_threshold(norm_lower: &str) -> Option<Effect> {
         redirect_object_filter: None,
         recipient_object_filter: None,
         redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -11471,6 +11480,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
     if let Some(effect) = parse_continuous_source_damage_redirect(norm_lower)
         .or_else(|| parse_continuous_chosen_source_target_redirect(norm_lower))
         .or_else(|| parse_continuous_all_damage_redirect(norm_lower))
+        .or_else(|| parse_continuous_optional_damage_redirect(norm_lower))
         .or_else(|| parse_continuous_fixed_damage_threshold(norm_lower))
     {
         return Some(effect);
@@ -11545,6 +11555,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
             recipient_object_filter,
             // CR 614.5: "the next time …" is spent by its single event.
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
         });
     }
 
@@ -11602,6 +11613,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
             recipient_object_filter,
             // CR 614.5: "the next time …" is spent by its single event.
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
         });
     }
 
@@ -11627,6 +11639,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
                     redirect_object_filter: None,
                     recipient_object_filter,
                     redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                    mode: crate::types::ability::ReplacementMode::Mandatory,
                 },
                 None => Effect::unimplemented("prevent", result_clause),
             },
@@ -12455,6 +12468,7 @@ fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effe
         recipient_object_filter: Some(recipient),
         // CR 615.7: a depleting "next N damage" shield is spent as it depletes.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -12535,6 +12549,7 @@ fn parse_oneshot_next_n_damage_to_target_redirect(norm_lower: &str) -> Option<Ef
         redirect_object_filter,
         recipient_object_filter: Some(recipient_filter),
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -12651,6 +12666,7 @@ fn parse_oneshot_next_n_source_damage_redirect(norm_lower: &str) -> Option<Effec
         recipient_object_filter: None,
         // CR 614.5: a depleting "next N damage" redirection is spent as it depletes.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -12714,6 +12730,7 @@ fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Ef
         redirect_object_filter,
         recipient_object_filter: Some(recipient_filter),
         redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -12867,6 +12884,53 @@ fn parse_continuous_all_damage_redirect(norm_lower: &str) -> Option<Effect> {
         redirect_object_filter,
         recipient_object_filter: None,
         redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
+    })
+}
+
+/// CR 611.2a + CR 614.1a + CR 614.9: the OPTIONAL continuous redirection
+/// created by a resolving spell — "[until end of turn,] if damage would be
+/// dealt to any creature, you may have that damage dealt to you instead"
+/// (Blood of the Martyr). Like [`parse_continuous_all_damage_redirect`] it
+/// applies to every matching damage event in its window; "you may have"
+/// makes each application a choice of the effect's controller
+/// (`ReplacementMode::Optional`). Only the controller destination ("to you")
+/// is claimed; anything else declines the whole line.
+#[inline(never)]
+fn parse_continuous_optional_damage_redirect(norm_lower: &str) -> Option<Effect> {
+    // CR 514.2: the window is either still leading the line or was already
+    // lifted onto the ability's duration by the chunker (Heroic Sacrifice's
+    // spelling of the same window).
+    let (rest, (_, _, combat_scope, _, _, victim, _, _, _)) = (
+        opt(tag::<_, _, OracleError<'_>>("until end of turn, ")),
+        tag("if "),
+        parse_damage_noun_with_scope,
+        tag(" would be dealt "),
+        opt(tag("this turn ")),
+        parse_damage_target_phrase,
+        opt(tag(" this turn")),
+        tag(", you may have that damage dealt to you"),
+        tag(" instead"),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let (rest, _) = opt(preceded(multispace0, char::<_, OracleError<'_>>('.')))
+        .parse(rest)
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    Some(Effect::CreateDamageReplacement {
+        source_filter: None,
+        combat_scope,
+        target_filter: Some(victim),
+        modification: None,
+        redirect_to: Some(DamageRedirectTarget::Controller),
+        redirect_amount: None,
+        redirect_object_filter: None,
+        recipient_object_filter: None,
+        redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: ReplacementMode::Optional { decline: None },
     })
 }
 
@@ -13099,6 +13163,7 @@ fn parse_continuous_source_damage_redirect(norm_lower: &str) -> Option<Effect> {
         redirect_object_filter: None,
         recipient_object_filter: None,
         redirect_lifetime: RedirectionLifetime::Continuous,
+        mode: crate::types::ability::ReplacementMode::Mandatory,
     })
 }
 
@@ -13881,7 +13946,11 @@ fn parse_damage_target_phrase(
         ),
         value(
             DamageTargetFilter::CreatureOnly,
-            alt((tag("to a creature"), tag("to that creature"))),
+            alt((
+                tag("to a creature"),
+                tag("to any creature"),
+                tag("to that creature"),
+            )),
         ),
         // CR 102.3: "one of your opponents" is an opponent (Jeska, Thrice Reborn).
         value(
@@ -32818,10 +32887,13 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             combat_scope,
             source_filter,
             modification,
+            mode,
         } = effect
         else {
             unreachable!("matched above")
         };
+        // CR 614.1a: "all damage … is dealt to … instead" always applies.
+        assert!(mode.is_mandatory());
         // CR 614.1a: BOTH victim legs — the controller AND the creatures they
         // control. Reverting the conjunct arm flips this to `Player{Controller}`.
         assert_eq!(
@@ -32922,6 +32994,51 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
     }
 
     #[test]
+    fn optional_continuous_redirect_offers_each_damage_to_the_controller() {
+        // CR 611.2a + CR 614.1a + CR 614.9: Blood of the Martyr — every damage
+        // event to a creature this turn may be moved onto "you".
+        let parsed = parse_oracle_text(
+            "Until end of turn, if damage would be dealt to any creature, you may have that damage dealt to you instead.",
+            "Blood of the Martyr",
+            &[],
+            &["Instant".to_string()],
+            &[],
+        );
+        assert!(parsed.replacements.is_empty());
+        let effect = parsed
+            .abilities
+            .iter()
+            .find_map(|a| find_chain_damage_replacement(a))
+            .unwrap_or_else(|| panic!("expected a damage replacement, got {:?}", parsed.abilities));
+        assert!(matches!(
+            effect,
+            Effect::CreateDamageReplacement {
+                target_filter: Some(DamageTargetFilter::CreatureOnly),
+                redirect_to: Some(DamageRedirectTarget::Controller),
+                redirect_lifetime: RedirectionLifetime::Continuous,
+                mode: ReplacementMode::Optional { decline: None },
+                source_filter: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn optional_continuous_redirect_claims_only_the_you_destination() {
+        // Off-class destinations and residue decline the whole clause.
+        for clause in [
+            "if damage would be dealt to any creature, you may have that damage dealt to target player instead",
+            "if damage would be dealt to any creature, you may have that damage dealt to you instead. draw a card.",
+            "if damage would be dealt to any creature, have that damage dealt to you instead",
+        ] {
+            assert!(
+                parse_continuous_optional_damage_redirect(clause).is_none(),
+                "{clause}"
+            );
+        }
+    }
+
+    #[test]
     fn continuous_all_damage_redirect_fails_closed_off_class() {
         // Hostile fixtures for every anchor of the CR 611.2a production. Each must
         // decline outright — a partially-understood shield here is either a CR 615
@@ -32997,6 +33114,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             Effect::CreateDamageReplacement {
                 redirect_to: Some(DamageRedirectTarget::AttachedToSource),
                 redirect_lifetime: RedirectionLifetime::Continuous,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 redirect_object_filter: None,
                 ..
             }
@@ -40514,6 +40632,7 @@ mod snapshot_tests {
                 recipient_object_filter: None,
                 // CR 614.5: "the next time …" is spent by one event.
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected redirect-to-target-creature, got {other:?}"),
         }
@@ -40544,6 +40663,7 @@ mod snapshot_tests {
                 target_filter: None,
                 // CR 615.7: a depleting "next N damage" shield is one-opportunity.
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected en-Kor redirect-to-target, got {other:?}"),
         }
@@ -41156,6 +41276,7 @@ mod snapshot_tests {
                 combat_scope: None,
                 target_filter: None,
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected redirect-target->source, got {other:?}"),
         }
@@ -41181,6 +41302,7 @@ mod snapshot_tests {
                 combat_scope: None,
                 target_filter: None,
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected redirect-target->controller, got {other:?}"),
         }
@@ -41231,6 +41353,7 @@ mod snapshot_tests {
                 combat_scope: None,
                 target_filter: None,
                 redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
             } => {}
             other => panic!("expected recipient+redirect both chosen targets, got {other:?}"),
         }
@@ -41301,6 +41424,7 @@ mod snapshot_tests {
                     redirect_object_filter: Some(TargetFilter::Any),
                     recipient_object_filter: None,
                     redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                    mode: crate::types::ability::ReplacementMode::Mandatory,
                 }
             ),
             "Harm's Way parsed to the wrong shape: {harms_way:?}"

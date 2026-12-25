@@ -29438,6 +29438,12 @@ pub enum Effect {
             skip_serializing_if = "RedirectionLifetime::is_one_opportunity"
         )]
         redirect_lifetime: RedirectionLifetime,
+        /// CR 614.1a: whether the created shield always applies or is offered
+        /// to its creator's controller each time ("you may have that damage
+        /// dealt to you instead" — Blood of the Martyr), carried onto the
+        /// shield's own `ReplacementDefinition::mode`.
+        #[serde(default, skip_serializing_if = "ReplacementMode::is_mandatory")]
+        mode: ReplacementMode,
     },
     /// CR 614.1a + CR 614.6 + CR 514.2 + CR 121.1: install a one-shot, this-turn
     /// "the next time you would draw a card this turn, [effect] instead" draw
@@ -49812,6 +49818,14 @@ pub enum ReplacementMode {
         #[serde(default)]
         decline: Option<Box<AbilityDefinition>>,
     },
+}
+
+impl ReplacementMode {
+    /// True for the default always-applies mode (the serde default, so this
+    /// doubles as a `skip_serializing_if` predicate).
+    pub const fn is_mandatory(&self) -> bool {
+        matches!(self, Self::Mandatory)
+    }
 }
 
 /// Authority for an optional replacement's accept/decline prompt.

@@ -54,11 +54,11 @@ use crate::types::ability::{
     CombatRelationSubject, Comparator, ContinuousModification, CopyCastObligation,
     CopyManaValueLimit, CopyRetargetPermission, DamageModification, DelayedTriggerCondition,
     Duration, Effect, FilterProp, ManaProduction, ModalSelectionConstraint, OpponentMayScope,
-    ParsedCondition, PerPlayerScope, PlayerFilter, QuantityExpr, QuantityRef, ReplacementCondition,
-    ReplacementDefinition, ReplacementMode, RestrictionExpiry, SpellStackToGraveyardReplacement,
-    StaticCondition, StaticDefinition, TargetFilter, TargetReadOrigin, ThisWayCause, TieResolution,
-    TriggerCondition, TriggerConstraint, TriggerDefinition, TypeFilter, UnlessPayScaling,
-    VoteSubject, VoteTally, ZoneOwner,
+    ParsedCondition, PerPlayerScope, PlayerFilter, QuantityExpr, QuantityRef, RedirectionLifetime,
+    ReplacementCondition, ReplacementDefinition, ReplacementMode, RestrictionExpiry,
+    SpellStackToGraveyardReplacement, StaticCondition, StaticDefinition, TargetFilter,
+    TargetReadOrigin, ThisWayCause, TieResolution, TriggerCondition, TriggerConstraint,
+    TriggerDefinition, TypeFilter, UnlessPayScaling, VoteSubject, VoteTally, ZoneOwner,
 };
 use crate::types::ability::{CyclingHistoryWindow, TurnWindow};
 use crate::types::ability_visit::nodes::visit_ability_def as visit_ability_def_nodes;
@@ -1259,6 +1259,14 @@ fn detect_duration_until_eot(
     {
         return;
     }
+    // CR 611.2a + CR 514.2: a resolution-created CONTINUOUS damage redirection
+    // (Blood of the Martyr) carries its window on `redirect_lifetime`: the shield
+    // is stamped `RestrictionExpiry::EndOfTurn` at install.
+    if evidence.any_at::<RedirectionLifetime>(&["redirect_lifetime"], |lifetime| {
+        matches!(lifetime, RedirectionLifetime::Continuous)
+    }) {
+        return;
+    }
     diagnostics.push(OracleDiagnostic::swallowed_clause(
         OracleSemanticFeature::DurationUntilEndOfTurn.detector_label(),
         truncate(original, 140),
@@ -1436,6 +1444,9 @@ fn trigger_tree_has_optional(trigger: &TriggerDefinition) -> bool {
 /// hardcodes it); the "may" lives in the CR 707.12 cast step.
 fn effect_has_internal_optionality(effect: &Effect) -> bool {
     match effect {
+        // CR 614.1a: "you may have that damage dealt to you instead" (Blood of
+        // the Martyr) — the created shield is offered on each application.
+        Effect::CreateDamageReplacement { mode, .. } if !mode.is_mandatory() => true,
         // CR 701.23j: Outside-game searches are optional at the selection
         // level; the parser lowers "you may reveal a ... card you own from
         // outside the game" as `count: UpTo(1)` instead of `def.optional`.

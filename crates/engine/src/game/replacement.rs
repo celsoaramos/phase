@@ -2563,7 +2563,10 @@ pub(crate) fn replacement_is_optional(state: &GameState, rid: ReplacementId) -> 
         // ("you may instead..."), but it has no object-carried definition for
         // `replacement_definition_for_id` to read that mode from.
         || is_granted_dredge_replacement(rid)
-        || replacement_definition_for_id(state, rid)
+        // CR 614.1a: a floating shield created by a resolving spell ("you may
+        // have that damage dealt to you instead" — Blood of the Martyr) lives in
+        // the sentinel registry, so the lookup must be sentinel-aware.
+        || replacement_choice_definition(state, rid)
             .is_some_and(|repl| replacement_mode_is_optional(&repl.mode))
 }
 
@@ -2756,7 +2759,7 @@ fn replacement_choice_player(
         // player decides whether to dredge instead of drawing.
         return replacement_order_choice_player(state, proposed);
     }
-    let definition = replacement_definition_for_id(state, rid)?;
+    let definition = replacement_choice_definition(state, rid)?;
     match definition.choice_authority {
         // CR 616.1 + CR 111.2: on a compound token event the affected player is
         // the owner of the batch the optional applies to. The simultaneous-token

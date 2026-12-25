@@ -94797,6 +94797,7 @@ fn chain_reader_walk_finds_population_family_readers() {
             redirect_object_filter: None,
             recipient_object_filter: None,
             redirect_lifetime: Default::default(),
+            mode: crate::types::ability::ReplacementMode::Mandatory,
         },
     );
     assert!(

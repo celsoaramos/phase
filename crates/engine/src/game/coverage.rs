@@ -4541,8 +4541,14 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             redirect_object_filter,
             recipient_object_filter,
             redirect_lifetime,
+            mode,
             ..
         } => {
+            // CR 614.1a: an optional ("you may") shield is a different card
+            // from an always-applying one.
+            if !mode.is_mandatory() {
+                d.push(("mode".into(), format!("{mode:?}")));
+            }
             if let Some(m) = modification {
                 d.push(("modification".into(), format!("{m:?}")));
             }

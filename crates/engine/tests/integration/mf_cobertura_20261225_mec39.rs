@@ -356,3 +356,82 @@ fn joint_assault_pumps_the_target_and_the_creature_it_is_paired_with() {
 fn joint_assault_on_an_unpaired_creature_pumps_only_the_target() {
     assert_eq!(joint_assault_on(2), [(2, 2), (2, 2), (4, 4)]);
 }
+
+// ---------------------------------------------------------------------------
+// Blood of the Martyr
+// ---------------------------------------------------------------------------
+
+const BLOOD_OF_THE_MARTYR: &str = "Until end of turn, if damage would be dealt to any creature, you may have that damage dealt to you instead.";
+
+const SCORCH: &str = "~ deals 3 damage to target creature.";
+
+/// P0 resolves Blood of the Martyr, then casts a 3-damage spell at its own
+/// 5/5. `accept` answers each redirect offer. Returns P0's life and the
+/// damage marked on the creature.
+fn blood_of_the_martyr_then_scorch(accept: bool) -> (i32, u32) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let bear = sc.add_creature(P0, "Sturdy Bear", 5, 5).id();
+    let martyr = sc
+        .add_spell_to_hand_from_oracle(P0, "Blood of the Martyr", true, BLOOD_OF_THE_MARTYR)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 0,
+        })
+        .id();
+    let scorch = sc
+        .add_spell_to_hand_from_oracle(P0, "Scorch", true, SCORCH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    sc.with_mana_pool(P0, pool(&[ManaType::White, ManaType::Red]));
+    let mut runner = sc.build();
+    let mut offers = 0;
+    for spell in [martyr, scorch] {
+        cast(&mut runner, spell);
+        for _ in 0..40 {
+            let action = match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(bear)),
+                },
+                WaitingFor::ReplacementChoice {
+                    player, candidates, ..
+                } => {
+                    // CR 109.5: "you" is the controller of Blood of the Martyr.
+                    assert_eq!(player, P0, "the redirect is offered to the caster");
+                    let labels: Vec<&str> =
+                        candidates.iter().map(|c| c.description.as_str()).collect();
+                    assert_eq!(labels, vec!["Accept", "Decline"]);
+                    offers += 1;
+                    GameAction::ChooseReplacement {
+                        index: if accept { 0 } else { 1 },
+                    }
+                }
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                other => panic!("unexpected prompt: {other:?}"),
+            };
+            runner.act(action).expect("the action is accepted");
+        }
+    }
+    assert_eq!(offers, 1, "one damage event, one redirect offer");
+    (
+        runner.state().players[0].life,
+        runner.state().objects[&bear].damage_marked,
+    )
+}
+
+/// CR 614.1a + CR 614.9: accepting the offer moves all 3 damage from the
+/// creature to its controller.
+#[test]
+fn blood_of_the_martyr_moves_damage_from_a_creature_to_you() {
+    assert_eq!(blood_of_the_martyr_then_scorch(true), (17, 0));
+}
+
+/// Control: declining leaves the damage on the creature.
+#[test]
+fn blood_of_the_martyr_declined_leaves_the_damage_on_the_creature() {
+    assert_eq!(blood_of_the_martyr_then_scorch(false), (20, 3));
+}

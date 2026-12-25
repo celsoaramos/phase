@@ -2360,6 +2360,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             redirect_object_filter,
             recipient_object_filter,
             redirect_lifetime: _,
+            mode: _,
         } => [
             source_filter,
             redirect_object_filter,

@@ -69105,6 +69105,7 @@ mod tests {
                     redirect_object_filter: None,
                     recipient_object_filter: None,
                     redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                    mode: crate::types::ability::ReplacementMode::Mandatory,
                 })),
             ),
             (

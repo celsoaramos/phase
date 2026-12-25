@@ -241,6 +241,7 @@ fn invalid_declared_damage_source_cannot_rebind_a_later_redirect_target() {
             redirect_object_filter: Some(creature),
             recipient_object_filter: None,
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: engine::types::ability::ReplacementMode::Mandatory,
         },
         vec![
             TargetRef::Object(declared_source),
@@ -312,6 +313,7 @@ fn legal_declared_damage_source_installs_a_redirect_replacement() {
             redirect_object_filter: Some(creature),
             recipient_object_filter: None,
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: engine::types::ability::ReplacementMode::Mandatory,
         },
         vec![
             TargetRef::Object(declared_source),
