@@ -45779,7 +45779,8 @@ fn eladamri_reveals_a_card_from_hand_or_library_top() {
         matches!(
             &*reveal.effect,
             Effect::Reveal {
-                target: TargetFilter::ParentTarget
+                target: TargetFilter::ParentTarget,
+                ..
             }
         ),
         "{:?}",

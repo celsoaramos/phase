@@ -33967,6 +33967,7 @@ fn try_parse_reveal_card_from_hand_or_library_top(text: &str) -> Option<ParsedEf
         AbilityKind::Spell,
         Effect::Reveal {
             target: TargetFilter::ParentTarget,
+            disclosure: Default::default(),
         },
     );
     Some(ParsedEffectClause {

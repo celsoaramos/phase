@@ -82,6 +82,7 @@ fn continuation_forwards_unchosen_complement(chain: &ResolvedAbility) -> bool {
             | Effect::Bolster { .. }
             | Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                ..
             }
     ) && !(matches!(chain.effect, Effect::TargetOnly { .. })
         && chain.target_choice_timing == TargetChoiceTiming::Resolution)
