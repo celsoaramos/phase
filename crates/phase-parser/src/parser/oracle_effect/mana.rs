@@ -2010,9 +2010,11 @@ pub fn parse_mana_spend_restriction(
     if let Some((leaf, cast_rest)) = nom_on_lower(base, &base_lower, |i| {
         let (i, _) = tag("to ").parse(i)?;
         let (i, leaf) = alt((
+            // CR 702.143a: foretelling is only ever done from hand, so the plural
+            // "foretell cards" (Niko Defies Destiny) names the same special action.
             value(
                 ManaSpendRestriction::ForetellCard,
-                tag("foretell a card from your hand"),
+                alt((tag("foretell a card from your hand"), tag("foretell cards"))),
             ),
             // CR 702.146a: disturb is cast from the graveyard; "pay a disturb
             // cost" is that cast (Unblinking Observer).
@@ -2641,6 +2643,8 @@ fn parse_spell_with_keyword(rest: &str) -> Option<(KeywordKind, Option<Zone>)> {
             value(KeywordKind::Freerunning, tag("freerunning")),
             // CR 702.114a: "a spell with devoid" (Corrupted Crossroads).
             value(KeywordKind::Devoid, tag("devoid")),
+            // CR 702.143a: "spells that have foretell" (Niko Defies Destiny).
+            value(KeywordKind::Foretell, tag("foretell")),
         ))
         .parse(i)
     })?;
@@ -5350,6 +5354,24 @@ mod tests {
             ),
             "expected ChosenColor with fixed_alternative Black, got {effect:?}"
         );
+    }
+
+    /// CR 106.6 + CR 702.143a: "foretell cards" (plural) is the foretell special
+    /// action, on one side of a disjunction with the spells that have foretell.
+    #[test]
+    fn plural_foretell_cards_or_foretell_spells_spend() {
+        let (restriction, grants) = parse_mana_spend_restriction(
+            "spend this mana only to foretell cards or cast spells that have foretell.",
+        )
+        .expect("foretell disjunction must parse");
+        assert_eq!(
+            restriction,
+            vec![ManaSpendRestriction::Any(vec![
+                ManaSpendRestriction::ForetellCard,
+                ManaSpendRestriction::SpellWithKeywordKind(KeywordKind::Foretell),
+            ])]
+        );
+        assert!(grants.is_empty());
     }
 
     #[test]

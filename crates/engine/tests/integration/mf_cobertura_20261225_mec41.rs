@@ -2060,3 +2060,73 @@ fn kosei_with_all_three_states_draws_and_burns_the_other_opponent() {
 fn kosei_missing_a_counter_grants_nothing() {
     assert_eq!(kosei_attack(false), (0, 3, 0));
 }
+
+const NIKO_DEFIES_DESTINY: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — You gain 2 life for each foretold card you own in exile.\nII — Add {W}{U}. Spend this mana only to foretell cards or cast spells that have foretell.\nIII — Return target card with foretell from your graveyard to your hand.";
+
+/// What Niko Defies Destiny's chapter II mana pays for, with P0 holding `card` and no lands.
+/// Returns (mana in pool after the chapter, foretelling `card` is legal, casting it works).
+fn niko_chapter_two_pays(foretell: bool) -> (usize, bool, bool) {
+    let wu = ManaCost::Cost {
+        shards: vec![
+            engine::types::mana::ManaCostShard::White,
+            engine::types::mana::ManaCostShard::Blue,
+        ],
+        generic: 0,
+    };
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::Upkeep);
+    sc.with_library_top(P0, &["Plains", "Plains"]);
+    let saga = sc
+        .add_creature(P0, "Niko Defies Destiny", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .with_mana_cost(wu.clone())
+        .from_oracle_text(NIKO_DEFIES_DESTINY)
+        .id();
+    // CR 714.3a: chapter I is behind it.
+    sc.with_counter(saga, engine::types::counter::CounterType::Lore, 1);
+    let mut builder =
+        sc.add_spell_to_hand_from_oracle(P0, "Glimpse of Fate", true, "You gain 1 life.");
+    builder.with_mana_cost(wu);
+    if foretell {
+        // CR 702.143a: a card with foretell, as the keyword list of a real card gives it.
+        builder.with_keyword(Keyword::Foretell(ManaCost::generic(1)));
+    }
+    let card = builder.id();
+    let mut runner = sc.build();
+    // CR 714.3b: as the precombat main phase begins, chapter II triggers and resolves.
+    for _ in 0..20 {
+        let state = runner.state();
+        if state.phase == Phase::PreCombatMain && state.stack.is_empty() {
+            break;
+        }
+        runner.pass_holding_team().expect("the turn advances");
+    }
+    let pool = runner.state().players[0].mana_pool.total();
+    let foretell_legal = engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(|a| matches!(a, GameAction::Foretell { object_id, .. } if *object_id == card));
+    let card_id = runner.state().objects[&card].card_id;
+    let cast = runner
+        .act(GameAction::CastSpell {
+            object_id: card,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .is_ok()
+        && runner.state().objects[&card].zone == Zone::Stack;
+    (pool, foretell_legal, cast)
+}
+
+/// CR 106.6 + CR 702.143a: the {W}{U} pays to foretell a card or cast a spell with foretell.
+#[test]
+fn niko_defies_destiny_mana_pays_for_foretell_cards() {
+    assert_eq!(niko_chapter_two_pays(true), (2, true, true));
+}
+
+/// Control: a spell without foretell can't spend it.
+#[test]
+fn niko_defies_destiny_mana_refuses_other_spells() {
+    assert_eq!(niko_chapter_two_pays(false), (2, false, false));
+}
