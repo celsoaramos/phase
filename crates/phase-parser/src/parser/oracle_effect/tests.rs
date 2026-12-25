@@ -53179,14 +53179,12 @@ fn heroic_feast_counter_keeps_parent_target() {
     assert_eq!(targets, vec![TargetFilter::ParentTarget]);
 }
 
-/// Clay Champion keeps its current shape byte-identically: the "for each
-/// {W}{W} spent" mana-prefix gap (`unparsed_quantity`) sits upstream of
-/// counter-target resolution, so the rebind cannot reach it. No `PutCounter`
-/// and no `PutCounterAll` node is present; the `TargetOnly` head pins the
-/// chosen-creatures declaration. (Clay Champion's counter clause is honestly
-/// gapped upstream of counter-target resolution — this pin guards the gap.)
+/// CR 106.3 + CR 601.2h: Clay Champion's "for each {W}{W} spent to cast
+/// this creature, put a +1/+1 counter on each of them" repeats the placement
+/// once per complete {W}{W} pair, and "each of them" stays the chosen
+/// creatures (`ParentTarget`) under the `TargetOnly` head — no mass placement.
 #[test]
-fn clay_champion_counter_clause_keeps_current_shape() {
+fn clay_champion_counter_clause_repeats_per_white_pair_on_the_chosen_creatures() {
     let parsed = parse_named_face(
         "This creature enters with three +1/+1 counters on it for each {G}{G} spent to cast it.\nWhen this creature enters, choose up to two other target creatures you control. For each {W}{W} spent to cast this creature, put a +1/+1 counter on each of them.",
         "Clay Champion",
@@ -53202,14 +53200,17 @@ fn clay_champion_counter_clause_keeps_current_shape() {
         execute.effect
     );
     let sub = execute.sub_ability.as_deref().expect("the counter clause");
-    match sub.effect.as_ref() {
-        Effect::Unimplemented { name, .. } => {
-            assert_eq!(name, "unparsed_quantity");
-        }
-        other => panic!("expected the honest quantity gap, got {other:?}"),
-    }
+    assert!(
+        matches!(
+            sub.repeat_for,
+            Some(QuantityExpr::DivideRounded { divisor: 2, .. })
+        ),
+        "one repetition per {{W}}{{W}} pair, got {:?}",
+        sub.repeat_for
+    );
     let (targets, has_all) = put_counter_targets(execute);
-    assert!(targets.is_empty() && !has_all);
+    assert!(!has_all, "no mass placement without a mass antecedent");
+    assert_eq!(targets, vec![TargetFilter::ParentTarget]);
 }
 
 /// Nature's Panoply's "each of them" names the strive-chosen creatures.

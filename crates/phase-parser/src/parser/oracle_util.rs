@@ -984,9 +984,12 @@ enum CountBinder {
     EqualTo,
     WhereX,
     ForEach,
-    /// "<N> <noun> plus an additional <noun> for each <filter>" — the head
-    /// count plus the for-each quantity (Commander's Insight).
-    PlusAdditionalForEach,
+    /// "<N> <noun> plus an additional [<M>] <noun> for each <filter>" — the
+    /// head count plus `per` times the for-each quantity (Commander's Insight;
+    /// "3 life plus an additional 3 life for each …" — Taste of Paradise).
+    PlusAdditionalForEach {
+        per: u32,
+    },
 }
 
 impl CountHead {
@@ -999,7 +1002,7 @@ impl CountHead {
             | (CountHead::VariableX(_), CountBinder::WhereX)
             | (
                 CountHead::Counted(_) | CountHead::VariableX(_),
-                CountBinder::ForEach | CountBinder::PlusAdditionalForEach,
+                CountBinder::ForEach | CountBinder::PlusAdditionalForEach { .. },
             ) => true,
             (CountHead::Counted(_) | CountHead::VariableX(_), CountBinder::EqualTo)
             | (
@@ -1008,7 +1011,7 @@ impl CountHead {
             )
             | (
                 CountHead::Deferred | CountHead::Absent,
-                CountBinder::ForEach | CountBinder::PlusAdditionalForEach,
+                CountBinder::ForEach | CountBinder::PlusAdditionalForEach { .. },
             ) => false,
         }
     }
@@ -1017,16 +1020,20 @@ impl CountHead {
 fn parse_count_binder(input: &str) -> OracleResult<'_, CountBinder> {
     alt((
         // CR 107.1 + CR 608.2c: "plus an additional card for each <filter>"
-        // adds the for-each quantity to the head count.
-        value(
-            CountBinder::PlusAdditionalForEach,
+        // adds the for-each quantity to the head count; "plus an additional 3
+        // life for each <filter>" adds 3 per counted unit.
+        nom::combinator::map(
             (
                 tag("plus "),
                 alt((tag("an additional "), tag("one additional "))),
+                opt(terminated(nom_primitives::parse_number, tag(" "))),
                 take_till1(|c: char| c == ' '),
                 tag(" "),
                 nom_quantity::parse_for_each_marker,
             ),
+            |(_, _, per, _, _, _)| CountBinder::PlusAdditionalForEach {
+                per: per.unwrap_or(1),
+            },
         ),
         value(CountBinder::EqualTo, tag("equal to ")),
         value(CountBinder::WhereX, tag("where x is ")),
@@ -1180,7 +1187,7 @@ fn parse_count_slot_with_targeting<'a>(
                 None,
             )
         }
-        CountBinder::PlusAdditionalForEach => {
+        CountBinder::PlusAdditionalForEach { per } => {
             let (CountHead::Counted(count) | CountHead::VariableX(count)) = head else {
                 return None;
             };
@@ -1188,6 +1195,12 @@ fn parse_count_slot_with_targeting<'a>(
                 &quantity.to_lowercase(),
                 ctx,
             )?;
+            let for_each = super::oracle_ir::ast::replace_fixed_quantity(
+                QuantityExpr::Fixed {
+                    value: i32::try_from(per).unwrap_or(i32::MAX),
+                },
+                for_each,
+            );
             (
                 QuantityExpr::Sum {
                     exprs: vec![count, for_each],
@@ -1816,6 +1829,17 @@ pub fn parse_creature_subtype(text: &str) -> Option<(String, usize)> {
         }
     }
     None
+}
+
+/// CR 205.3m: nom adapter over [`parse_creature_subtype`] for the SINGULAR
+/// creature-type noun of a demonstrative possessive ("that Wall's mana
+/// value"). A plural surface form does not match. Case-insensitive, with the
+/// word boundary [`parse_creature_subtype`] already enforces.
+pub(crate) fn parse_singular_creature_subtype(input: &str) -> OracleResult<'_, String> {
+    match parse_creature_subtype(input) {
+        Some((subtype, consumed)) if consumed == subtype.len() => Ok((&input[consumed..], subtype)),
+        _ => Err(oracle_err(input)),
+    }
 }
 
 /// Infer the core type for a known subtype name.
@@ -6950,6 +6974,39 @@ mod tests {
                 .unwrap()
                 .where_x,
             None
+        );
+    }
+
+    /// CR 107.1 + CR 608.2c: "N life plus an additional M life for each
+    /// <filter>" adds M per counted object; a bare "an additional" adds one.
+    #[test]
+    fn count_slot_plus_additional_n_for_each_scales_the_per_each_amount() {
+        let slot = parse_count_slot(
+            "3 life plus an additional 3 life for each creature you control",
+            &mut ParseContext::default(),
+        )
+        .unwrap();
+        let QuantityExpr::Sum { exprs } = &slot.count else {
+            panic!("expected a sum, got {:?}", slot.count);
+        };
+        assert_eq!(exprs[0], QuantityExpr::Fixed { value: 3 });
+        assert!(
+            matches!(&exprs[1], QuantityExpr::Multiply { factor: 3, .. }),
+            "{:?}",
+            exprs[1]
+        );
+        let single = parse_count_slot(
+            "a card plus an additional card for each creature you control",
+            &mut ParseContext::default(),
+        )
+        .unwrap();
+        let QuantityExpr::Sum { exprs } = &single.count else {
+            panic!("expected a sum, got {:?}", single.count);
+        };
+        assert!(
+            matches!(&exprs[1], QuantityExpr::Ref { .. }),
+            "{:?}",
+            exprs[1]
         );
     }
 

@@ -7327,6 +7327,14 @@ fn peel_for_each_prefix_count(text: &str) -> (Option<QuantityExpr>, Option<Quant
                 let offset = text.len() - remainder.len();
                 return (Some(grouped), None, text[offset..].to_string());
             }
+            // CR 106.3 + CR 601.2h: "for each {U}{U} spent to cast it, <body>"
+            // repeats once per complete group of that mana (Bladecoil Serpent).
+            if let Some(spent) =
+                super::super::oracle_quantity::parse_mana_group_spent_for_each(clause)
+            {
+                let offset = text.len() - remainder.len();
+                return (Some(spent), None, text[offset..].to_string());
+            }
             let parsed_clause = parsed_comparison
                 .clone()
                 .map(|(qty, difference)| (qty, Some(difference)))

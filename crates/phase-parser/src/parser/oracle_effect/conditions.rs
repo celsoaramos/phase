@@ -2201,7 +2201,7 @@ pub(super) fn strip_cast_from_zone_conditional(text: &str) -> (Option<AbilityCon
 /// Inverse of `nom_condition::type_filter_to_core_type`: map a `CoreType` to the `TypeFilter`
 /// the engine uses to gate a present-target filter. Total over the card-type
 /// `CoreType` set; mirrors the explicit arms of the shared conversion.
-pub(super) fn core_type_to_type_filter(core: CoreType) -> TypeFilter {
+pub(crate) fn core_type_to_type_filter(core: CoreType) -> TypeFilter {
     match core {
         CoreType::Creature => TypeFilter::Creature,
         CoreType::Land => TypeFilter::Land,
@@ -8856,7 +8856,7 @@ fn parse_spent_to_cast_tail(input: &str) -> super::super::oracle_nom::error::Ora
     .parse(input)
 }
 
-fn parse_basic_colored_mana_symbol(
+pub(crate) fn parse_basic_colored_mana_symbol(
     input: &str,
 ) -> super::super::oracle_nom::error::OracleResult<'_, ManaColor> {
     alt((

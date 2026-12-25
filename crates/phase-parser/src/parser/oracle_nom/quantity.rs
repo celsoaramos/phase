@@ -829,7 +829,9 @@ fn controller_you_or_they<'a>(
     .parse(input)
 }
 
-fn parse_pre_controller_chosen_filter_suffix(input: &str) -> OracleResult<'_, FilterProp> {
+pub(crate) fn parse_pre_controller_chosen_filter_suffix(
+    input: &str,
+) -> OracleResult<'_, FilterProp> {
     alt((
         // CR 105.4: "of the chosen color" filters by the source's chosen color.
         value(FilterProp::IsChosenColor, tag(" of the chosen color")),
@@ -3862,6 +3864,10 @@ fn parse_number_of_chosen_color_on_battlefield(input: &str) -> OracleResult<'_, 
     let (rest, head) = parse_type_filter_word(input)?;
     let (rest, _) = opt(tag("s")).parse(rest)?;
     let (rest, prop) = parse_pre_controller_chosen_filter_suffix(rest)?;
+    // CR 109.4: a trailing controller clause ("… of that color that player
+    // controls" — Searing Rays) names a controlled population, which the
+    // controlled-count arms read; this battlefield-wide form declines it.
+    not(peek(preceded(tag(" "), parse_controller_phrase))).parse(rest)?;
     let (rest, _) = opt(tag(" on the battlefield")).parse(rest)?;
     Ok((
         rest,
@@ -5061,6 +5067,32 @@ fn parse_tracked_set_this_way_source(input: &str) -> OracleResult<'_, CardTypeSe
     ))
 }
 
+/// CR 608.2c: "of the <participle> cards" — a definite reference to the cards
+/// the previous instruction moved, read as "cards <verb> this way" ("you lose
+/// 1 life for each of the exiled cards" — Spoils of the Vault).
+pub fn parse_of_the_moved_cards(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, cause) = preceded(
+        tag("of the "),
+        alt((
+            value(ThisWayCause::Discarded, tag("discarded")),
+            value(ThisWayCause::Exiled, tag("exiled")),
+            value(ThisWayCause::Milled, tag("milled")),
+            value(ThisWayCause::Destroyed, tag("destroyed")),
+            value(ThisWayCause::Sacrificed, tag("sacrificed")),
+        )),
+    )
+    .parse(input)?;
+    let (rest, _) = all_consuming(tag(" cards")).parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::FilteredTrackedSetSize {
+            filter: Box::new(TargetFilter::Typed(TypedFilter::card())),
+            caused_by: Some(cause),
+            destination: None,
+        },
+    ))
+}
+
 /// CR 109.2: the `Objects` population arm — a type phrase read with the head's
 /// own grammar, to the head's own extent.
 fn parse_objects_source(
@@ -6061,9 +6093,18 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
         // CR 120.1: "the damage dealt to you this turn" (Simulacrum) — every
         // kind of damage dealt to the controller this turn. The word-boundary
         // guard keeps "you" from matching the head of "your …".
-        value(
-            QuantityRef::DamageDealtThisTurn {
-                source: Box::new(TargetFilter::Any),
+        // CR 120.1: "... so far this turn by artifacts" (Reverse
+        // Polarity) narrows the records to the named sources.
+        map(
+            (
+                tag("damage dealt to you"),
+                not(peek(satisfy(|c: char| c.is_alphanumeric()))),
+                opt(tag(" so far")),
+                opt(tag(" this turn")),
+                opt(parse_damage_source_type_qualifier),
+            ),
+            |(_, _, _, _, source)| QuantityRef::DamageDealtThisTurn {
+                source: Box::new(source.unwrap_or(TargetFilter::Any)),
                 target: Box::new(TargetFilter::And {
                     filters: vec![
                         TargetFilter::Player,
@@ -6076,11 +6117,6 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
 
                 channel: DamageChannel::Total,
             },
-            (
-                tag("damage dealt to you"),
-                not(peek(satisfy(|c: char| c.is_alphanumeric()))),
-                opt(tag(" this turn")),
-            ),
         ),
         value(
             QuantityRef::DamageDealtThisTurn {
@@ -6144,6 +6180,27 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
         ),
     ))
     .parse(input)
+}
+
+/// CR 120.1: " by <card type>s" after a damage-history phrase names the
+/// sources whose damage counts ("damage dealt to you so far this turn by
+/// artifacts"). The type is matched against each record's source snapshot.
+fn parse_damage_source_type_qualifier(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, core_type) = preceded(
+        tag(" by "),
+        terminated(
+            super::filter::parse_plural_core_type_noun,
+            not(peek(satisfy(|c: char| c.is_alphanumeric()))),
+        ),
+    )
+    .parse(input)?;
+    let filter = match core_type {
+        Some(core_type) => TargetFilter::Typed(TypedFilter::new(
+            crate::parser::oracle_effect::conditions::core_type_to_type_filter(core_type),
+        )),
+        None => TargetFilter::Typed(TypedFilter::permanent()),
+    };
+    Ok((rest, filter))
 }
 
 /// CR 119.3 + CR 608.2c: "life they|that player <verb> [this turn]" — the
@@ -6750,10 +6807,14 @@ fn parse_chosen_revealed_object_phrase(input: &str) -> OracleResult<'_, ()> {
 ///
 /// CR 701.17a: "milled" — card moved library → graveyard by the mill action.
 /// "returned" names an object moved to another zone by a previous instruction.
+/// CR 118.1 + CR 701.26a: "tapped" — the creature tapped to pay a cost ("Tap an
+/// untapped creature you control: … the tapped creature's power", Unerring
+/// Sling).
 fn parse_cost_paid_participle_noun(input: &str) -> OracleResult<'_, ()> {
     let (rest, _) = alt((
         alt((
             tag("sacrificed "),
+            tag("tapped "),
             tag("exiled "),
             tag("discarded "),
             tag("milled "),
@@ -6882,6 +6943,17 @@ fn parse_event_context_refs(input: &str) -> OracleResult<'_, QuantityRef> {
         // counter-removal, and mana-production count-prefix slots).
         parse_that_much_or_many,
         value(QuantityRef::EventContextAmount, tag("that damage")),
+        // CR 608.2h: a bare "the damage" in a damage trigger's body is the
+        // triggering event's amount ("that player discards cards equal to the
+        // damage" — Jagged Poppet). Only the whole phrase: a qualified tail
+        // ("the damage dealt …", "the damage prevented …") is not this arm's.
+        value(
+            QuantityRef::EventContextAmount,
+            terminated(
+                tag("the damage"),
+                not(peek(satisfy(|c: char| c.is_alphanumeric() || c == ' '))),
+            ),
+        ),
         // CR 608.2h: "the damage dealt" bare form in a triggered ability
         // body — refers to the total from the triggering damage event, an
         // amount determined once when the effect is
@@ -7505,6 +7577,25 @@ pub fn parse_for_each(input: &str) -> OracleResult<'_, QuantityRef> {
 /// arbitrary subject would silently read the source spell's kick count.
 pub fn parse_kicker_count_time_clause(input: &str) -> OracleResult<'_, QuantityRef> {
     preceded(tag("time "), parse_kicker_count_subject_was_kicked).parse(input)
+}
+
+/// CR 601.2b + CR 601.2f: "additional {M} you paid" — the payments of a
+/// repeatable additional mana cost ("for each additional {1}{G} you paid" —
+/// Taste of Paradise), each payment counted once.
+pub fn parse_additional_cost_payment_clause(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::AdditionalCostPaymentCount,
+        all_consuming((
+            tag("additional "),
+            many1(delimited(
+                tag("{"),
+                take_while1(|c: char| c.is_ascii_alphanumeric() || c == '/'),
+                tag("}"),
+            )),
+            tag(" you paid"),
+        )),
+    )
+    .parse(input)
 }
 
 /// Parse a self-referential kicker subject and its past-tense verb.
@@ -9639,6 +9730,19 @@ fn parse_creatures_died_this_turn_tail(
 ) -> OracleResult<'_, (Option<ControllerRef>, bool)> {
     let (rest, nontoken) = opt(tag("nontoken ")).parse(input)?;
     let (rest, controller) = alt((
+        // CR 700.4 + CR 109.5: "creature(s) you controlled that died [this
+        // turn]" (Tobias, Doomed Conqueror) — the past-tense controller
+        // relative clause names the same controller scope as "that died under
+        // your control".
+        value(
+            Some(ControllerRef::You),
+            (
+                tag("creature"),
+                opt(tag("s")),
+                tag(" you controlled that died"),
+                opt(tag(" this turn")),
+            ),
+        ),
         value(
             Some(ControllerRef::You),
             tag("creatures that died under your control this turn"),
@@ -10971,6 +11075,54 @@ mod tests {
         TypedFilter,
     };
     use crate::types::mana::ManaColor;
+
+    /// CR 601.2b + CR 601.2f: "additional {X}{Y} you paid" counts the
+    /// payments of a repeatable additional cost; only the whole phrase.
+    #[test]
+    fn additional_cost_payment_clause_reads_the_payment_count() {
+        assert_eq!(
+            parse_additional_cost_payment_clause("additional {g} you paid"),
+            Ok(("", QuantityRef::AdditionalCostPaymentCount))
+        );
+        assert_eq!(
+            parse_additional_cost_payment_clause("additional {1}{r} you paid"),
+            Ok(("", QuantityRef::AdditionalCostPaymentCount))
+        );
+        assert!(parse_additional_cost_payment_clause("additional {g} you paid this turn").is_err());
+        assert!(parse_additional_cost_payment_clause("additional you paid").is_err());
+    }
+
+    /// CR 608.2c: "of the <moved> cards" counts the cards the chain moved
+    /// that way.
+    #[test]
+    fn of_the_moved_cards_counts_the_tracked_set() {
+        assert_eq!(
+            parse_of_the_moved_cards("of the exiled cards"),
+            Ok((
+                "",
+                QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(TargetFilter::Typed(TypedFilter::card())),
+                    caused_by: Some(ThisWayCause::Exiled),
+                    destination: None,
+                }
+            ))
+        );
+        assert!(parse_of_the_moved_cards("of the exiled cards you own").is_err());
+    }
+
+    /// CR 608.2h: a bare "the damage" is the triggering event's amount; a
+    /// longer qualified phrase is not swallowed.
+    #[test]
+    fn bare_the_damage_is_the_event_amount() {
+        assert_eq!(
+            parse_event_context_refs("the damage"),
+            Ok(("", QuantityRef::EventContextAmount))
+        );
+        assert!(!matches!(
+            parse_event_context_refs("the damagers"),
+            Ok(("", _))
+        ));
+    }
 
     #[test]
     fn event_context_mana_produced_by_self_requires_self_and_full_consumption() {
@@ -19215,6 +19367,34 @@ mod tests {
                 ),
             "\"that creature\" must not become a cost-paid demonstrative: {parsed:?}"
         );
+    }
+
+    /// CR 120.1: a " by <card type>s" qualifier after "damage dealt to you"
+    /// narrows the counted records to sources of that type; "so far" is
+    /// filler. Without the qualifier every source counts.
+    #[test]
+    fn damage_dealt_to_you_takes_a_source_type_qualifier() {
+        let source = |text: &str| match parse_quantity_ref(text) {
+            Ok(("", QuantityRef::DamageDealtThisTurn { source, .. })) => *source,
+            other => panic!("{text:?} must be a damage-history count: {other:?}"),
+        };
+        assert_eq!(
+            source("the damage dealt to you so far this turn by artifacts"),
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Artifact))
+        );
+        assert_eq!(
+            source("the damage dealt to you this turn by creatures"),
+            TargetFilter::Typed(TypedFilter::creature())
+        );
+        assert_eq!(
+            source("the damage dealt to you this turn"),
+            TargetFilter::Any
+        );
+        // A noun that is not a card type is not a source qualifier.
+        assert!(!matches!(
+            parse_quantity_ref("the damage dealt to you this turn by wizards"),
+            Ok(("", _))
+        ));
     }
 
     #[test]

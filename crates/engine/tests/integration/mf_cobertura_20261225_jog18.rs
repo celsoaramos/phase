@@ -1316,3 +1316,299 @@ fn eye_of_yawgmoth_sacrificing_a_one_power_creature_reveals_one_card() {
     assert_eq!(zone(&y, elf), Zone::Graveyard);
     assert_eq!(zone(&y, ogre), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Unerring Sling {3} Artifact, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const UNERRING_SLING: &str = "{3}, {T}, Tap an untapped creature you control: This artifact \
+deals damage equal to the tapped creature's power to target attacking or blocking creature \
+with flying.";
+
+/// Attacks with a 2/5 flier, then activates the Sling tapping `pick` (the Ogre
+/// or the Elf). Returns the damage marked on the attacking flier.
+fn sling_damage(pick_ogre: bool) -> u32 {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
+    for _ in 0..3 {
+        sc.add_basic_land(P0, engine::types::mana::ManaColor::Red);
+    }
+    let sling = sc
+        .add_artifact_from_oracle(P0, "Unerring Sling", UNERRING_SLING)
+        .id();
+    let roc = sc.add_creature(P0, "Roc", 2, 5).flying().id();
+    let ogre = sc.add_creature(P0, "Ogre", 3, 3).id();
+    let elf = sc.add_creature(P0, "Elf", 1, 1).id();
+    let mut runner = sc.build();
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    runner
+        .declare_attackers(&[(roc, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("declare attackers");
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: sling,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        },
+    );
+    let pick = if pick_ogre { ogre } else { elf };
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::PayCost { choices, .. } => {
+                // CR 701.26a: the attacking Roc is already tapped and can't pay.
+                assert!(choices.contains(&ogre) && choices.contains(&elf));
+                assert!(!choices.contains(&roc));
+                act(&mut runner, GameAction::SelectCards { cards: vec![pick] });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => {
+                assert!(runner.state().objects[&pick].tapped);
+                return runner.state().objects[&roc].damage_marked;
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("the Sling never resolved: {:?}", runner.state().waiting_for);
+}
+
+#[test]
+fn unerring_sling_deals_the_tapped_creatures_power() {
+    // CR 118.1 + CR 701.26a: the creature tapped to pay the cost sets the
+    // damage: the 3-power Ogre deals 3, the 1-power Elf deals 1.
+    assert_eq!(sling_damage(true), 3);
+    assert_eq!(sling_damage(false), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Reverse Polarity {W}{W} Instant, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const REVERSE_POLARITY: &str = "You gain X life, where X is twice the damage dealt to you so far \
+this turn by artifacts.";
+
+/// P0 is dealt 3 damage by an artifact creature and 2 by a plain creature,
+/// then casts Reverse Polarity. Returns P0's life before and after.
+fn polarity_life() -> (i32, i32) {
+    use engine::types::card_type::CoreType;
+    use engine::types::game_state::DamageRecord;
+    // The records carry the source snapshot the engine takes when damage is
+    // dealt; the " by artifacts" filter reads the source's types from it.
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let golem = sc
+        .add_creature(P1, "Golem", 3, 3)
+        .as_artifact_creature()
+        .id();
+    let bear = sc.add_creature(P1, "Bear", 2, 2).id();
+    let polarity = sc
+        .add_spell_to_hand_from_oracle(P0, "Reverse Polarity", true, REVERSE_POLARITY)
+        .id();
+    let mut runner = sc.build();
+    let state = runner.state_mut();
+    state.players[0].life -= 5;
+    state.damage_dealt_this_turn.extend([
+        DamageRecord {
+            source_id: golem,
+            source_controller: P1,
+            target: TargetRef::Player(P0),
+            target_controller: P0,
+            amount: 3,
+            is_combat: true,
+            source_core_types: vec![CoreType::Artifact, CoreType::Creature],
+            ..Default::default()
+        },
+        DamageRecord {
+            source_id: bear,
+            source_controller: P1,
+            target: TargetRef::Player(P0),
+            target_controller: P0,
+            amount: 2,
+            is_combat: true,
+            source_core_types: vec![CoreType::Creature],
+            ..Default::default()
+        },
+    ]);
+    let before = runner.state().players[0].life;
+    let card_id = runner.state().objects[&polarity].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: polarity,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => {
+                return (before, runner.state().players[0].life);
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("Reverse Polarity never resolved");
+}
+
+#[test]
+fn reverse_polarity_gains_twice_the_artifact_damage() {
+    let (before, after) = polarity_life();
+    // CR 120.1: only the Golem's 3 damage came from an artifact; the Bear's 2
+    // does not count. X = 2 * 3.
+    assert_eq!(after - before, 6);
+}
+
+// ---------------------------------------------------------------------------
+// Word of Blasting {1}{R} Instant, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const WORD_OF_BLASTING: &str = "Destroy target Wall. It can't be regenerated. Word of Blasting \
+deals damage equal to that Wall's mana value to the Wall's controller.";
+
+/// Casts Word of Blasting at P1's Wall of the given mana value. Returns
+/// (P0 life lost, P1 life lost, the Wall's zone).
+fn blast_wall(wall_mana_value: u32) -> (i32, i32, Zone) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let wall = sc
+        .add_creature(P1, "Wall of Stone", 0, 8)
+        .with_subtypes(vec!["Wall"])
+        .with_mana_cost(ManaCost::generic(wall_mana_value))
+        .id();
+    // A second Wall (P0's) keeps the target choice open.
+    sc.add_creature(P0, "Wall of Wood", 0, 3)
+        .with_subtypes(vec!["Wall"])
+        .with_mana_cost(ManaCost::generic(1));
+    let word = sc
+        .add_spell_to_hand_from_oracle(P0, "Word of Blasting", true, WORD_OF_BLASTING)
+        .id();
+    let mut runner = sc.build();
+    let (life0, life1) = (
+        runner.state().players[0].life,
+        runner.state().players[1].life,
+    );
+    let card_id = runner.state().objects[&word].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: word,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => act(
+                &mut runner,
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(wall)],
+                },
+            ),
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => {
+                let state = runner.state();
+                return (
+                    life0 - state.players[0].life,
+                    life1 - state.players[1].life,
+                    state.objects[&wall].zone,
+                );
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("Word of Blasting never resolved");
+}
+
+#[test]
+fn word_of_blasting_deals_the_walls_mana_value_to_its_controller() {
+    // CR 608.2h: the destroyed Wall's mana value is read from its last
+    // known information; the damage goes to its controller, not the caster.
+    assert_eq!(blast_wall(3), (0, 3, Zone::Graveyard));
+    assert_eq!(blast_wall(5), (0, 5, Zone::Graveyard));
+}
+
+// ---------------------------------------------------------------------------
+// Searing Rays {2}{R} Sorcery, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const SEARING_RAYS: &str = "Choose a color. Searing Rays deals damage to each player equal to \
+the number of creatures of that color that player controls.";
+
+/// P0 controls two red creatures; P1 one red and two green. Casts Searing
+/// Rays choosing `color` and returns (P0 life lost, P1 life lost).
+fn searing_rays(color: &str) -> (i32, i32) {
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for name in ["Red A", "Red B"] {
+        sc.add_creature(P0, name, 1, 1)
+            .with_color(vec![ManaColor::Red]);
+    }
+    sc.add_creature(P1, "Red C", 1, 1)
+        .with_color(vec![ManaColor::Red]);
+    for name in ["Green A", "Green B"] {
+        sc.add_creature(P1, name, 1, 1)
+            .with_color(vec![ManaColor::Green]);
+    }
+    let rays = sc
+        .add_spell_to_hand_from_oracle(P0, "Searing Rays", false, SEARING_RAYS)
+        .id();
+    let mut runner = sc.build();
+    let (life0, life1) = (
+        runner.state().players[0].life,
+        runner.state().players[1].life,
+    );
+    let card_id = runner.state().objects[&rays].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: rays,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut chose = false;
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::NamedChoice { .. } => {
+                chose = true;
+                act(
+                    &mut runner,
+                    GameAction::ChooseOption {
+                        choice: color.to_string(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => {
+                assert!(chose, "the color prompt must be reached");
+                let state = runner.state();
+                return (life0 - state.players[0].life, life1 - state.players[1].life);
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("Searing Rays never resolved");
+}
+
+#[test]
+fn searing_rays_counts_each_players_creatures_of_the_chosen_color() {
+    // CR 105.4 + CR 109.4: each player is dealt damage equal to the creatures
+    // of the chosen color that player controls.
+    assert_eq!(searing_rays("Red"), (2, 1));
+    assert_eq!(searing_rays("Green"), (0, 2));
+}
