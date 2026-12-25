@@ -743,3 +743,174 @@ fn burning_of_xinye_refuses_fewer_than_four_lands() {
         .iter()
         .all(|id| x.runner.state().objects[id].zone == Zone::Battlefield));
 }
+
+/// Dr. Leonard "Bones" McCoy {1}{G}{W}, Legendary Creature — Human Doctor 2/2,
+/// verbatim Scryfall Oracle text.
+const BONES_MCCOY: &str = "Flash\nWhen Dr. McCoy enters, choose one —\n• Return target \
+non-Doctor permanent card from your graveyard to your hand.\n• Choose up to one other target \
+creature. When it dies this turn, return that card to the battlefield under its owner's control \
+with a +1/+1 counter on it at the beginning of the next end step.";
+
+const MURDER: &str = "Destroy target creature.";
+
+struct Bones {
+    runner: GameRunner,
+    mccoy: ObjectId,
+    /// P0's creature, chosen by the second mode.
+    bear: ObjectId,
+    /// P1's creature: a second legal choice, never chosen.
+    ogre: ObjectId,
+    murder: ObjectId,
+}
+
+fn bones() -> Bones {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["My Filler A", "My Filler B", "My Filler C"]);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B", "Their Filler C"]);
+    let bear = sc.add_creature(P0, "My Bear", 2, 2).id();
+    let ogre = sc.add_creature(P1, "Their Ogre", 3, 3).id();
+    let mccoy = sc
+        .add_creature_to_hand_from_oracle(P0, "Dr. Leonard \"Bones\" McCoy", 2, 2, BONES_MCCOY)
+        .with_subtypes(vec!["Human", "Doctor"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let murder = sc
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, MURDER)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    Bones {
+        runner: sc.build(),
+        mccoy,
+        bear,
+        ogre,
+        murder,
+    }
+}
+
+/// Casts McCoy, picks the second mode, and chooses `chosen` for it. Returns
+/// the objects the mode offered.
+fn cast_bones(b: &mut Bones, chosen: ObjectId) -> Vec<ObjectId> {
+    let card_id = b.runner.state().objects[&b.mccoy].card_id;
+    act(
+        &mut b.runner,
+        GameAction::CastSpell {
+            object_id: b.mccoy,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut offered = Vec::new();
+    for _ in 0..24 {
+        match b.runner.state().waiting_for.clone() {
+            WaitingFor::AbilityModeChoice { .. } => {
+                act(&mut b.runner, GameAction::SelectModes { indices: vec![1] })
+            }
+            WaitingFor::TriggerTargetSelection { target_slots, .. }
+            | WaitingFor::TargetSelection { target_slots, .. } => {
+                offered = target_slots
+                    .iter()
+                    .flat_map(|slot| slot.legal_targets.iter())
+                    .filter_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                act(
+                    &mut b.runner,
+                    GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(chosen)),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if b.runner.state().stack.is_empty() => return offered,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut b.runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("McCoy never resolved: {:?}", b.runner.state().waiting_for);
+}
+
+fn murder(b: &mut Bones, victim: ObjectId) {
+    let card_id = b.runner.state().objects[&b.murder].card_id;
+    act(
+        &mut b.runner,
+        GameAction::CastSpell {
+            object_id: b.murder,
+            card_id,
+            targets: vec![victim],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..24 {
+        match b.runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => act(
+                &mut b.runner,
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(victim)),
+                },
+            ),
+            WaitingFor::Priority { .. } if b.runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut b.runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("Murder never resolved: {:?}", b.runner.state().waiting_for);
+}
+
+fn p1p1(b: &Bones, id: ObjectId) -> u32 {
+    b.runner.state().objects[&id]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[test]
+fn bones_mccoy_returns_the_chosen_creature_at_the_next_end_step() {
+    let mut b = bones();
+    let (bear, ogre) = (b.bear, b.ogre);
+    let offered = cast_bones(&mut b, bear);
+    assert!(offered.contains(&bear) && offered.contains(&ogre));
+    assert!(!offered.contains(&b.mccoy), "\"other\" target creature");
+    murder(&mut b, bear);
+    assert_eq!(
+        b.runner.state().objects[&b.bear].zone,
+        Zone::Graveyard,
+        "the return waits for the next end step"
+    );
+    b.runner.advance_to_phase(Phase::End);
+    b.runner.advance_until_stack_empty();
+    let bear = b.runner.state().objects[&b.bear].clone();
+    assert_eq!(
+        bear.zone,
+        Zone::Battlefield,
+        "the chosen creature came back"
+    );
+    assert_eq!(bear.controller, P0, "under its owner's control");
+    assert_eq!(p1p1(&b, b.bear), 1, "with a +1/+1 counter on it");
+}
+
+#[test]
+fn bones_mccoy_leaves_an_unchosen_creature_in_the_graveyard() {
+    let mut b = bones();
+    let (bear, ogre) = (b.bear, b.ogre);
+    cast_bones(&mut b, bear);
+    murder(&mut b, ogre);
+    b.runner.advance_to_phase(Phase::End);
+    b.runner.advance_until_stack_empty();
+    assert_eq!(b.runner.state().objects[&b.ogre].zone, Zone::Graveyard);
+    assert_eq!(b.runner.state().objects[&b.bear].zone, Zone::Battlefield);
+    assert_eq!(p1p1(&b, b.bear), 0, "the chosen creature never died");
+}

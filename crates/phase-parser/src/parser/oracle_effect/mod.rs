@@ -3833,6 +3833,24 @@ fn scan_delayed_condition_kind(text: &str) -> Option<DelayedConditionKind> {
     nom_primitives::scan_at_word_boundaries(text, parse_delayed_condition_keyword)
 }
 
+/// CR 603.7a + CR 603.7c: does this clause open an inline delayed trigger
+/// whose event this parser recognizes ("When it dies this turn, return that
+/// card … at the beginning of the next end step")? Such a clause owns any
+/// trailing timing phrase: the phrase times the trigger's own effect, so the
+/// enclosing chain must not peel it off and wrap the whole trigger in a second
+/// delayed trigger created first. Mirrors the head
+/// `try_parse_inline_delayed_trigger_body` accepts.
+#[inline(never)]
+fn clause_is_inline_delayed_trigger(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let head = preceded(
+        tag::<_, _, OracleError<'_>>("when "),
+        terminated(take_until(", "), tag(", ")),
+    )
+    .parse(lower.as_str());
+    head.is_ok_and(|(_, condition)| scan_delayed_condition_kind(condition).is_some())
+}
+
 /// Nom combinator for delayed trigger subject reference phrases.
 /// Returns `Some(TargetFilter)` for ParentTarget or SelfRef references.
 fn parse_delayed_subject_keyword(input: &str) -> nom::IResult<&str, TargetFilter, OracleError<'_>> {
@@ -8557,6 +8575,33 @@ fn try_parse_inline_delayed_trigger_body(
 /// "the targeted creature" → ParentTarget.
 /// otherwise "it"/"this creature"/"this permanent"/"this artifact" → SelfRef (source object).
 /// "target creature" → ParentTarget (named target in the condition).
+/// CR 608.2c + CR 115.1 + CR 603.7c: a bare "it"/"them" delayed-trigger
+/// subject whose chain declares exactly one target, of any count, names that
+/// target ("Choose up to one other target creature. When it dies this turn, …",
+/// Dr. Leonard "Bones" McCoy's mode). The delayed subject reads the creating
+/// ability's target as `ParentTarget`, never a numbered slot, so the slot
+/// numbering that [`resolve_pronoun_declared_slot_anaphor`] requires (and the
+/// modal-body refusal that guards it) does not apply here; with no target
+/// chosen for an "up to one" announcement the trigger watches nothing.
+#[inline(never)]
+fn pronoun_names_sole_declared_target(condition_text: &str, ctx: &ParseContext) -> bool {
+    let pronoun = nom::branch::alt((
+        |input| crate::parser::oracle_target::parse_word_bounded(input, "them"),
+        |input| crate::parser::oracle_target::parse_word_bounded(input, "it"),
+    ))
+    .parse(condition_text);
+    if pronoun.is_err() {
+        return false;
+    }
+    let DeclaredSlotRegistry::Known(entries) = &ctx.chain_declared_slots else {
+        return false;
+    };
+    let mut eligible = entries
+        .iter()
+        .filter(|entry| !crate::types::ability::filter_reads_declared_slot(&entry.filter));
+    eligible.next().is_some() && eligible.next().is_none()
+}
+
 fn parse_delayed_subject_filter(condition_text: &str, ctx: &mut ParseContext) -> TargetFilter {
     // CR 608.2c + CR 601.2c + CR 603.7c: a bare "it"/"them" subject whose only
     // antecedent is the chain's unique declared target names that target (Turn
@@ -8565,6 +8610,10 @@ fn parse_delayed_subject_filter(condition_text: &str, ctx: &mut ParseContext) ->
     // modal body; the subject then keeps its base reading.
     let subject = resolve_pronoun_declared_slot_anaphor(condition_text, ctx)
         .map(|_| TargetFilter::ParentTarget)
+        .or_else(|| {
+            pronoun_names_sole_declared_target(condition_text, ctx)
+                .then_some(TargetFilter::ParentTarget)
+        })
         .or_else(|| scan_delayed_subject(condition_text))
         .unwrap_or_else(|| {
             ctx.push_diagnostic(OracleDiagnostic::TargetFallback {
@@ -66816,6 +66865,7 @@ fn parse_effect_chain_ir_body(
         let where_x_delayed = strip_temporal_suffix_before_where_x(&text);
         let (text_no_temporal, delayed_condition) = match &where_x_delayed {
             Some((rejoined, condition)) => (rejoined.as_str(), Some(condition.clone())),
+            None if clause_is_inline_delayed_trigger(&text) => (text.as_ref(), None),
             None => strip_temporal_suffix(&text),
         };
         // CR 608.2c + CR 109.4: table-first precedence -- rebind via the

@@ -6203,6 +6203,19 @@ fn validate_targets_in_chain_inner(
             {
                 vec![OccurrenceVerdict::PassThrough; occurrence_count]
             }
+            // CR 603.7c + CR 115.1: creating a delayed triggered ability targets
+            // nothing. The entries a `CreateDelayedTrigger` node carries without a
+            // declaration of its own are the referent its payload reads ("When it
+            // dies this turn, return that card … at the beginning of the next end
+            // step": the dead card is a new object in the graveyard, CR 400.7),
+            // not targets it announced, so they cannot make it fail to resolve.
+            // Whether the payload can still affect that object is the payload's
+            // own question when it resolves.
+            None if matches!(validated.effect, Effect::CreateDelayedTrigger { .. })
+                && !node_has_stack_target_declaration(&validated) =>
+            {
+                vec![OccurrenceVerdict::PassThrough; occurrence_count]
+            }
             // CR 303.4a + CR 608.2b: A plain Aura spell has no separate on-cast
             // effect — its resolving `Effect` is the `Effect::Unimplemented`
             // placeholder built in `casting.rs`, so `extract_target_filter_from_effect`
