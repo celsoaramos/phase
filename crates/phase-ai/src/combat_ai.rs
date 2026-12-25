@@ -1369,7 +1369,9 @@ pub(crate) fn zero_power_attack_is_pointless(
 /// authorities. The kill may take every attacker unless the objective is `Race`:
 /// only then is the face being raced, and a swing that empties it is kept there.
 /// "Kill it or ignore it" — never dribble partial loyalty damage at a planeswalker
-/// that cannot die, and never dilute a lethal race.
+/// that cannot die, and never dilute a lethal race. The one exception is
+/// [`planeswalker_worth_pressing`]: a defender with no creature to block and a life
+/// total the swing barely moves.
 fn redirect_attackers_to_planeswalker(
     state: &GameState,
     attacking_ids: &[ObjectId],
@@ -1454,7 +1456,24 @@ fn redirect_attackers_to_planeswalker(
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then(b.1.cmp(&a.1))
         });
-    let Some((pw_id, _, _, redirected)) = best_kill else {
+    let pressed = || {
+        if objective == CombatObjective::Race
+            || !untapped_creature_blockers(state, opponent).is_empty()
+        {
+            return None;
+        }
+        let pw_id = planeswalker_worth_pressing(state, targets, &by_damage, opponent_life)?;
+        let redirected = by_damage
+            .iter()
+            .map(|&(id, _)| id)
+            .filter(|&id| !rewards_damage_to_players(state, id))
+            .collect();
+        Some((pw_id, redirected))
+    };
+    let Some((pw_id, redirected)): Option<(ObjectId, Vec<ObjectId>)> = best_kill
+        .map(|(pw_id, _, _, redirected)| (pw_id, redirected))
+        .or_else(pressed)
+    else {
         return all_at_player();
     };
 
@@ -1469,6 +1488,64 @@ fn redirect_attackers_to_planeswalker(
             }
         })
         .collect()
+}
+
+/// Swings within which an unblocked attack must remove a planeswalker to be worth
+/// starting on it.
+const PLANESWALKER_PRESSURE_SWINGS: i32 = 3;
+
+/// The face is far away when it survives this many swings of the same size.
+const DISTANT_FACE_SWINGS: i32 = 6;
+
+/// MagicFinder "jogada ruim do robô" 8cf7a5d7 (07/12/2026): a 4/2 attacked a player at 39
+/// life with no creatures, next to Ugin, Eye of the Storms at 9 loyalty. CR 120.3c: the
+/// damage removes that many loyalty counters and they stay removed, so with nobody to
+/// block, three such swings kill the planeswalker, while ten are needed for the face.
+/// The most threatening planeswalker (one with a loyalty ability it can still activate)
+/// that the swing removes within [`PLANESWALKER_PRESSURE_SWINGS`], if the face is distant.
+fn planeswalker_worth_pressing(
+    state: &GameState,
+    targets: &[AttackTarget],
+    by_damage: &[(ObjectId, i32)],
+    opponent_life: i32,
+) -> Option<ObjectId> {
+    let swing: i32 = by_damage
+        .iter()
+        .filter(|&&(id, _)| !rewards_damage_to_players(state, id))
+        .map(|&(_, damage)| damage)
+        .sum();
+    if swing <= 0 || opponent_life <= swing.saturating_mul(DISTANT_FACE_SWINGS) {
+        return None;
+    }
+    targets
+        .iter()
+        .filter_map(|target| match target {
+            AttackTarget::Planeswalker(id) => {
+                let loyalty = state.objects.get(id)?.loyalty.unwrap_or(0) as i32;
+                let threat = planeswalker_threat(state, *id);
+                (loyalty > 0
+                    && loyalty <= swing.saturating_mul(PLANESWALKER_PRESSURE_SWINGS)
+                    && threat > 0.0)
+                    .then_some((*id, threat))
+            }
+            _ => None,
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, _)| id)
+}
+
+/// CR 510.3a: a "deals combat damage to a player" trigger pays only on the face.
+fn rewards_damage_to_players(state: &GameState, attacker: ObjectId) -> bool {
+    state.objects.get(&attacker).is_some_and(|object| {
+        object.trigger_definitions.iter_unchecked().any(|entry| {
+            matches!(
+                entry.definition.mode,
+                TriggerMode::DamageDone
+                    | TriggerMode::DamageDoneOnce
+                    | TriggerMode::DamageDoneOnceByController
+            )
+        })
+    })
 }
 
 const MULTIPLAYER_COMPARISON_WORK_LIMIT: usize = 4096;
@@ -2898,6 +2975,11 @@ pub fn choose_blockers_with_profile(
                     if priority != 1 {
                         return false;
                     }
+                    if !chump_is_survival_critical
+                        && trade_gives_up_an_engine(state, bid, attacker, p_life)
+                    {
+                        return false;
+                    }
                     let prevented = if attacker_tramples {
                         state
                             .objects
@@ -3455,6 +3537,44 @@ pub fn choose_blockers_with_profile(
 
     emit_block_trace(player, &available_blockers, &assignments);
     assignments
+}
+
+/// The attack costs so little that a trade must stand on the creatures alone.
+const TRIFLING_ATTACKS_TO_LETHAL: i32 = 8;
+
+/// MagicFinder "jogada ruim do robô" ba502d85 (17/11/2026): at 41 life the robot blocked
+/// a 2/1 with its Lotus Cobra and lost it. Bodies price the two alike, but only one of
+/// them keeps making mana. Whether the trade spends a creature that works every turn (a
+/// mana ability, or a trigger on other objects or on a phase) on one that does nothing
+/// of the kind, to stop damage the player can take many times over.
+fn trade_gives_up_an_engine(
+    state: &GameState,
+    blocker: ObjectId,
+    attacker: &engine::game::game_object::GameObject,
+    life: i32,
+) -> bool {
+    let attacker_power = attacker.power.unwrap_or(0);
+    life > attacker_power.saturating_mul(TRIFLING_ATTACKS_TO_LETHAL)
+        && !attacker.is_commander
+        && !works_every_turn(attacker)
+        && state.objects.get(&blocker).is_some_and(works_every_turn)
+}
+
+fn works_every_turn(object: &engine::game::game_object::GameObject) -> bool {
+    object
+        .abilities
+        .iter()
+        .any(engine::game::mana_abilities::is_mana_source_ability)
+        || object.trigger_definitions.iter_unchecked().any(|entry| {
+            let trigger = &entry.definition;
+            match trigger.mode {
+                TriggerMode::Phase => true,
+                TriggerMode::ChangesZone => {
+                    !matches!(trigger.valid_card, None | Some(TargetFilter::SelfRef))
+                }
+                _ => false,
+            }
+        })
 }
 
 /// CR 510.1c + CR 903.10a: Returns true when blocking `attacker` with a single creature of
@@ -5637,6 +5757,45 @@ mod tests {
         let blockers = choose_blockers(&state, PlayerId(1), &[attacker]);
 
         assert_eq!(blockers, vec![(big, attacker)]);
+    }
+
+    /// Flag ba502d85: a mana creature is not traded for a plain body at a healthy life
+    /// total; it is when the life matters, or for a creature that works too.
+    #[test]
+    fn a_mana_creature_does_not_trade_with_a_plain_body() {
+        use engine::types::ability::{
+            AbilityCost, AbilityDefinition, AbilityKind, ManaContribution, ManaProduction,
+        };
+        let blocks = |life: i32, attacker_makes_mana: bool| {
+            let mut state = setup();
+            state.players[1].life = life;
+            let attacker = add_creature(&mut state, PlayerId(0), "Scout", 2, 1, vec![]);
+            let elf = add_creature(&mut state, PlayerId(1), "Elf", 2, 1, vec![]);
+            for id in [Some(elf), attacker_makes_mana.then_some(attacker)]
+                .into_iter()
+                .flatten()
+            {
+                let mut ability = AbilityDefinition::new(
+                    AbilityKind::Activated,
+                    Effect::Mana {
+                        produced: ManaProduction::Fixed {
+                            colors: vec![engine::types::mana::ManaColor::Green],
+                            contribution: ManaContribution::Base,
+                        },
+                        restrictions: vec![],
+                        grants: vec![],
+                        expiry: None,
+                        target: None,
+                    },
+                );
+                ability.cost = Some(AbilityCost::Tap);
+                Arc::make_mut(&mut state.objects.get_mut(&id).unwrap().abilities).push(ability);
+            }
+            !choose_blockers(&state, PlayerId(1), &[attacker]).is_empty()
+        };
+        assert!(!blocks(41, false));
+        assert!(blocks(41, true));
+        assert!(blocks(6, false));
     }
 
     /// A trade the dearest killer makes unfavourable is still taken by a cheaper
@@ -9268,6 +9427,49 @@ mod tests {
                 .all(|(_, t)| matches!(t, AttackTarget::Player(_))),
             "can't-kill planeswalker → no dribble, all at player"
         );
+    }
+
+    /// Flag 8cf7a5d7: a swing nobody can block starts on a planeswalker it needs
+    /// a few turns to kill when the face is out of reach.
+    fn pressed_target(
+        life: i32,
+        loyalty: u32,
+        blocker: bool,
+        active: bool,
+    ) -> Option<AttackTarget> {
+        let mut state = setup();
+        state.players[1].life = life;
+        let raider = add_creature(&mut state, PlayerId(0), "Raider", 4, 2, vec![]);
+        let pw = add_planeswalker(&mut state, PlayerId(1), loyalty);
+        if active {
+            add_loyalty_ability(&mut state, pw, 2);
+        }
+        if blocker {
+            add_creature(&mut state, PlayerId(1), "Wall", 0, 1, vec![]);
+        }
+        attack_target_of(&declare_attacks(&state), raider)
+    }
+
+    #[test]
+    fn distant_face_yields_to_a_planeswalker_a_few_swings_kill() {
+        assert!(matches!(
+            pressed_target(39, 9, false, true),
+            Some(AttackTarget::Planeswalker(_))
+        ));
+    }
+
+    #[test]
+    fn planeswalker_pressure_needs_every_condition() {
+        let face = Some(AttackTarget::Player(PlayerId(1)));
+        // Face within reach; too much loyalty; nothing left to activate.
+        assert_eq!(pressed_target(20, 9, false, true), face);
+        assert_eq!(pressed_target(39, 13, false, true), face);
+        assert_eq!(pressed_target(39, 9, false, false), face);
+        // A creature that can block.
+        assert!(!matches!(
+            pressed_target(39, 9, true, true),
+            Some(AttackTarget::Planeswalker(_))
+        ));
     }
 
     /// Gives `pw` a loyalty ability with cost `amount` (draw a card effect).
