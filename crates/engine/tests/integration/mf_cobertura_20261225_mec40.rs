@@ -10,6 +10,42 @@ use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 
+/// Coverage gaps of the face assembled from the Oracle text.
+fn gaps_with_subtypes(
+    name: &str,
+    keywords: &[&str],
+    types: &[&str],
+    subtypes: &[&str],
+    oracle: &str,
+) -> Vec<String> {
+    let keywords: Vec<String> = keywords.iter().map(|k| k.to_string()).collect();
+    let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+    let subtypes: Vec<String> = subtypes.iter().map(|t| t.to_string()).collect();
+    let parsed = engine::parser::parse_oracle_text(oracle, name, &keywords, &types, &subtypes);
+    let mut face_keywords: Vec<Keyword> = keywords
+        .iter()
+        .filter_map(|k| k.parse::<Keyword>().ok())
+        .filter(|k| !matches!(k, Keyword::Unknown(_)))
+        .collect();
+    face_keywords.extend(parsed.extracted_keywords.iter().cloned());
+    let face = engine::types::card::CardFace {
+        name: name.to_string(),
+        oracle_text: Some(oracle.to_string()),
+        keywords: face_keywords,
+        abilities: parsed.abilities,
+        triggers: parsed.triggers,
+        static_abilities: parsed.statics,
+        replacements: parsed.replacements,
+        modal: parsed.modal,
+        parse_warnings: parsed.parse_warnings,
+        additional_cost: parsed.additional_cost,
+        casting_restrictions: parsed.casting_restrictions,
+        casting_options: parsed.casting_options,
+        ..Default::default()
+    };
+    engine::game::coverage::card_face_gaps(&face)
+}
+
 fn pool(types: &[ManaType]) -> Vec<ManaUnit> {
     types
         .iter()
@@ -215,4 +251,101 @@ fn burn_at_the_stake_after_a_tapping_response() -> i32 {
 #[test]
 fn burn_at_the_stake_counts_its_own_cost_after_a_response() {
     assert_eq!(burn_at_the_stake_after_a_tapping_response(), 6);
+}
+
+// ---------------------------------------------------------------------------
+// Wall of Shadows
+// ---------------------------------------------------------------------------
+
+const WALL_OF_SHADOWS: &str = "Defender (This creature can't attack.)\nPrevent all damage that would be dealt to this creature by creatures it's blocking.\nThis creature can't be the target of spells that can target only Walls or of abilities that can target only Walls.";
+
+/// Which Walls a P0 spell or ability with `oracle` may target: Wall of
+/// Shadows (P1) and another Wall (P1), beside a third Wall. `ability` puts the text on an artifact
+/// as a `{T}:` ability instead of an instant.
+fn wall_targets(oracle: &str, ability: bool) -> (bool, bool) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let shadows = sc
+        .add_creature_from_oracle(P1, "Wall of Shadows", 0, 1, WALL_OF_SHADOWS)
+        .with_subtypes(vec!["Wall"])
+        .id();
+    let stone = sc
+        .add_creature(P1, "Wall of Stone", 0, 8)
+        .with_subtypes(vec!["Wall"])
+        .with_keyword(Keyword::Defender)
+        .id();
+    // A second ordinary Wall keeps the target prompt open (one legal target
+    // would be chosen automatically).
+    sc.add_creature(P1, "Wall of Wood", 0, 3)
+        .with_subtypes(vec!["Wall"])
+        .with_keyword(Keyword::Defender);
+    let mut runner = if ability {
+        let rod = sc
+            .add_artifact_from_oracle(P0, "Wall Breaker", &format!("{{T}}: {oracle}"))
+            .id();
+        let mut runner = sc.build();
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: rod,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("the ability is activated");
+        runner
+    } else {
+        let spell = sc
+            .add_spell_to_hand_from_oracle(P0, "Wall Spell", true, oracle)
+            .with_mana_cost(ManaCost::generic(0))
+            .id();
+        let mut runner = sc.build();
+        cast(&mut runner, spell);
+        runner
+    };
+    let WaitingFor::TargetSelection { target_slots, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "a target is asked for, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let legal = &target_slots[0].legal_targets;
+    let _ = &mut runner;
+    (
+        legal.contains(&TargetRef::Object(shadows)),
+        legal.contains(&TargetRef::Object(stone)),
+    )
+}
+
+/// CR 115.1a + CR 115.1c: a spell or an ability whose only targets are Walls
+/// can't target Wall of Shadows; it can still target the other Wall.
+#[test]
+fn wall_of_shadows_cant_be_targeted_by_wall_only_spells_and_abilities() {
+    assert_eq!(wall_targets("Destroy target Wall.", false), (false, true));
+    assert_eq!(wall_targets("Destroy target Wall.", true), (false, true));
+}
+
+/// Control: a requirement that can name other creatures ("target creature")
+/// may target Wall of Shadows.
+#[test]
+fn wall_of_shadows_can_be_targeted_by_wider_requirements() {
+    assert_eq!(
+        wall_targets("Destroy target creature.", false),
+        (true, true)
+    );
+    assert_eq!(wall_targets("Destroy target creature.", true), (true, true));
+}
+
+/// The whole printed face carries no coverage gap.
+#[test]
+fn wall_of_shadows_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Wall of Shadows",
+            &["Defender"],
+            &["Creature"],
+            &["Wall"],
+            WALL_OF_SHADOWS
+        ),
+        Vec::<String>::new()
+    );
 }

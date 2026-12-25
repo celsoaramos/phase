@@ -5169,12 +5169,14 @@ pub fn own_cant_be_targeted_prohibits(
 
 /// CR 115.4: whether `obj` carries an active `CantBeTargetedBy` restriction
 /// that `source_id` (the spell on the stack, or the source of an ability)
-/// matches.
+/// matches. `target_filter` is the targeting requirement being checked, when
+/// the caller knows it (CR 115.1a/c).
 fn is_restricted_from_source(
     obj: &crate::game::game_object::GameObject,
     source_id: ObjectId,
     source_controller: PlayerId,
     source_is_spell: bool,
+    target_filter: Option<&TargetFilter>,
     state: &GameState,
 ) -> bool {
     let Some(source) = state.objects.get(&source_id) else {
@@ -5190,6 +5192,7 @@ fn is_restricted_from_source(
             source_is_spell,
             source_controller,
             obj.controller,
+            target_filter,
         )
     })
 }
@@ -5218,12 +5221,15 @@ fn targeting_source_is_spell(
 }
 
 /// CR 115.4 + CR 105.2: does a source match a targeting restriction?
+/// `target_filter` is the requirement the source is targeting with; a
+/// requirement-shaped quality never matches without it.
 pub(crate) fn targeting_restriction_matches(
     restriction: &crate::types::statics::TargetingRestriction,
     source: &crate::game::game_object::GameObject,
     is_spell: bool,
     source_controller: PlayerId,
     protected_controller: PlayerId,
+    target_filter: Option<&TargetFilter>,
 ) -> bool {
     use crate::types::statics::TargetingSourceQuality;
     if restriction.opponents_only && source_controller == protected_controller {
@@ -5238,6 +5244,48 @@ pub(crate) fn targeting_restriction_matches(
             !source.color.iter().any(|c| colors.contains(c))
         }
         TargetingSourceQuality::Monocolored => source.color.len() == 1,
+        TargetingSourceQuality::CanTargetOnlySubtype { subtype } => {
+            target_filter.is_some_and(|filter| filter_targets_only_subtype(filter, subtype))
+        }
+    }
+}
+
+/// CR 115.1a + CR 115.1c: does a targeting requirement name only objects of
+/// `subtype`? Every alternative of a disjunction must require it; one
+/// conjunct requiring it is enough.
+fn filter_targets_only_subtype(filter: &TargetFilter, subtype: &str) -> bool {
+    match filter {
+        TargetFilter::Typed(typed) => typed
+            .type_filters
+            .iter()
+            .any(|type_filter| type_filter_requires_subtype(type_filter, subtype)),
+        TargetFilter::Or { filters } => {
+            !filters.is_empty()
+                && filters
+                    .iter()
+                    .all(|filter| filter_targets_only_subtype(filter, subtype))
+        }
+        TargetFilter::And { filters } => filters
+            .iter()
+            .any(|filter| filter_targets_only_subtype(filter, subtype)),
+        _ => false,
+    }
+}
+
+fn type_filter_requires_subtype(
+    type_filter: &crate::types::ability::TypeFilter,
+    subtype: &str,
+) -> bool {
+    use crate::types::ability::TypeFilter;
+    match type_filter {
+        TypeFilter::Subtype(name) => name.eq_ignore_ascii_case(subtype),
+        TypeFilter::AnyOf(alternatives) => {
+            !alternatives.is_empty()
+                && alternatives
+                    .iter()
+                    .all(|alternative| type_filter_requires_subtype(alternative, subtype))
+        }
+        _ => false,
     }
 }
 
@@ -5547,7 +5595,7 @@ fn battlefield_target_is_legal(
 ) -> bool {
     super::filter::matches_target_filter(state, target, filter, ctx)
         && state.objects.get(&target).is_some_and(|object| {
-            object.is_phased_in_permanent() && can_target_from(object, source, state)
+            object.is_phased_in_permanent() && can_target_from(object, source, Some(filter), state)
         })
 }
 
@@ -5614,7 +5662,7 @@ fn can_target(
         controller: source_controller,
         protection,
     };
-    can_target_from(obj, &source, state)
+    can_target_from(obj, &source, None, state)
 }
 
 /// CR 113.6 + CR 113.6b: whether a functioning `StaticMode::CantBeTargeted` of
@@ -5693,6 +5741,7 @@ fn functioning_static_cant_be_targeted_prohibits(
 fn can_target_from(
     obj: &crate::game::game_object::GameObject,
     source: &BattlefieldTargetingSource,
+    target_filter: Option<&TargetFilter>,
     state: &GameState,
 ) -> bool {
     let source_controller = source.controller;
@@ -5768,6 +5817,7 @@ fn can_target_from(
             source_object.id,
             source_controller,
             source.protection.is_spell,
+            target_filter,
             state,
         ) {
             return false;

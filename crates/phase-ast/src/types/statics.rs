@@ -2836,14 +2836,16 @@ pub struct TargetingRestriction {
     /// Activated and triggered abilities are restricted (their source's
     /// characteristics are what is checked — "abilities from red sources").
     pub abilities: bool,
-    /// The color quality the restricted source must have.
+    /// The quality the restricted spell or ability must have: a color quality
+    /// of its source, or the shape of its targeting requirement.
     pub quality: TargetingSourceQuality,
     /// "your opponents control" — only sources controlled by an opponent of the
     /// affected object's controller are restricted.
     pub opponents_only: bool,
 }
 
-/// CR 105.2: the color quality of a [`TargetingRestriction`].
+/// CR 105.2 + CR 115.1: the quality of a [`TargetingRestriction`] — the color
+/// of the targeting source, or what its targeting requirement can name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum TargetingSourceQuality {
@@ -2853,6 +2855,12 @@ pub enum TargetingSourceQuality {
     NoneOf { colors: Vec<ManaColor> },
     /// CR 105.2c: the source is exactly one color ("monocolored").
     Monocolored,
+    /// CR 115.1a + CR 115.1c: the spell or ability can target only objects of
+    /// this subtype — the "something" of its "target [something]" phrase names
+    /// that subtype and nothing else (Wall of Shadows: "spells that can target
+    /// only Walls or of abilities that can target only Walls"). A spell that
+    /// could also target other objects ("target creature") is not restricted.
+    CanTargetOnlySubtype { subtype: String },
 }
 
 /// Fieldless discriminant mirror of [`StaticMode`], used for O(1) discriminant-only

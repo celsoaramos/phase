@@ -3930,6 +3930,34 @@ fn classify_cant_be_targeted_separates_qualified_from_unqualified() {
     assert!(!is_source_qualified_cant_be_targeted("flying"));
 }
 
+/// CR 115.1a + CR 115.1c: Wall of Shadows — a restriction on what the
+/// targeting requirement can name ("spells that can target only Walls or of
+/// abilities that can target only Walls") is a `CanTargetOnlySubtype`
+/// restriction on both legs; a leg naming a different subtype declines.
+#[test]
+fn target_only_subtype_restriction_parses_as_a_requirement_quality() {
+    use crate::types::statics::{TargetingRestriction, TargetingSourceQuality};
+    assert_eq!(
+        classify_cant_be_targeted(
+            "can't be the target of spells that can target only walls or of abilities that can target only walls."
+        ),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: true,
+            abilities: true,
+            quality: TargetingSourceQuality::CanTargetOnlySubtype {
+                subtype: "Wall".to_string(),
+            },
+            opponents_only: false,
+        }))
+    );
+    assert!(!matches!(
+        classify_cant_be_targeted(
+            "can't be the target of spells that can target only walls or of abilities that can target only goblins."
+        ),
+        Some(CantBeTargetedScope::Restricted(_))
+    ));
+}
+
 /// CR 602.5: Viper's Kiss — "Enchanted creature gets -1/-1, and its activated
 /// abilities can't be activated." must decompose into BOTH the -1/-1 grant AND a
 /// `CantBeActivated` static. Previously the activation prohibition was dropped,

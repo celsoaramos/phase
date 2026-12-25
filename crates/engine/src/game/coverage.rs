@@ -129,6 +129,11 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // sacrifice-effect choice and the sacrifice-cost authority.
             | StaticMode::CantSacrifice { .. }
             | StaticMode::CantBeTargeted { .. }
+            // CR 115.4 + CR 115.1a/c: CantBeTargetedBy carries the restricted
+            // sources' quality (a color, or what their targeting requirement
+            // can name). Runtime enforcement is
+            // targeting.rs::is_restricted_from_source.
+            | StaticMode::CantBeTargetedBy { .. }
             | StaticMode::CantBeCast { .. }
             // CR 601.3 + CR 109.5: CantCastFrom carries `who`; the prohibited-zone
             // list rides `affected`. Runtime enforcement is in
