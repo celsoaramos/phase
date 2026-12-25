@@ -776,6 +776,32 @@ fn coordinated_clobbering_lets_the_shield_be_split() {
     );
 }
 
+const TERRIFIC_TEAM_UP: &str = "This spell costs {2} less to cast if you control a permanent with mana value 4 or greater.\nOne or two target creatures you control each get +1/+0 until end of turn. They each deal damage equal to their power to target creature an opponent controls.";
+
+/// The +1/+0 comes first: 3 and 4 power deal 4 and 5.
+#[test]
+fn terrific_team_up_lets_the_shield_be_split() {
+    assert_shield_split(
+        |sc| {
+            let (ll, pl, wall) = two_sources(sc, 3, 4);
+            SpellTable {
+                spell: spell_card(sc, "Terrific Team-Up", true, TERRIFIC_TEAM_UP),
+                targets: vec![
+                    TargetRef::Object(ll),
+                    TargetRef::Object(pl),
+                    TargetRef::Object(wall),
+                ],
+                lifelinker: ll,
+                recipient: wall,
+                modes: Vec::new(),
+                attach: None,
+            }
+        },
+        4,
+        5,
+    );
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -792,6 +818,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Common Goal", &[], &["Sorcery"], &[], "One or two target creatures you control each deal damage equal to their power to target creature an opponent controls."),
         ("Band Together", &[], &["Instant"], &[], "Up to two target creatures you control each deal damage equal to their power to another target creature."),
         ("Coordinated Clobbering", &[], &["Sorcery"], &[], "Tap one or two target untapped creatures you control. They each deal damage equal to their power to target creature an opponent controls."),
+        ("Terrific Team-Up", &[], &["Instant"], &[], "This spell costs {2} less to cast if you control a permanent with mana value 4 or greater.\nOne or two target creatures you control each get +1/+0 until end of turn. They each deal damage equal to their power to target creature an opponent controls."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
