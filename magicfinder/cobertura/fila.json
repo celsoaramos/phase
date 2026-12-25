@@ -8948,6 +8948,4546 @@
    "carta": "Paroxysm",
    "estado": "corrigida",
    "branch": "card/mf-cobertura-20261220-mec12"
+  },
+  {
+   "carta": "Dr. Leonard \"Bones\" McCoy",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:2_of_3: Flash / When Dr. McCoy enters, choose one — / • Choose up to one other target creature. When it dies this turn, return that card to the battlefield under its ow"
+  },
+  {
+   "carta": "Combo Attack",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:deal: Two target creatures your team controls each deal damage equal to their power to target creature."
+  },
+  {
+   "carta": "Autumn's Veil",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Spells you control can't be countered by blue or black spells this turn, and creatures you control can't be the targets of blue or black spells this turn."
+  },
+  {
+   "carta": "Magister of Worth",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Will of the council — When this creature enters, starting with you, each player votes for grace or condemnation. If grace gets more votes, each player returns e"
+  },
+  {
+   "carta": "Ghost of Ramirez DePietro",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'that was discarded or put there from a library'"
+  },
+  {
+   "carta": "Sail into the West",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Will of the council — Starting with you, each player votes for return or embark. If return gets more votes, each player returns up to two cards from their grave"
+  },
+  {
+   "carta": "Ral Zarek, Guest Lecturer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: [−7]: Flip five coins. Target opponent skips their next X turns, where X is the number of coins that came up heads."
+  },
+  {
+   "carta": "Truth or Tale",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: separate them into two piles"
+  },
+  {
+   "carta": "Legerdemain",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Exchange control of target artifact or creature and another target permanent that shares one of those types with it."
+  },
+  {
+   "carta": "Strength of the Tajuru",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'for each time this spell was kicked'"
+  },
+  {
+   "carta": "Nihiloor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever you attack with a creature an opponent owns: Whenever you attack with a creature an opponent owns, you gain 2 life and that player loses 2 life."
+  },
+  {
+   "carta": "Bargaining Table",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: X is the number of cards in an opponent's hand"
+  },
+  {
+   "carta": "Shape of the Wiitigo",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:otherwise: Otherwise"
+  },
+  {
+   "carta": "Optimus Prime, Autobot Leader",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: When that creature deals combat damage to a player this turn, convert ~"
+  },
+  {
+   "carta": "Magma Pummeler",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: If damage would be dealt to ~ while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from it. When one or more counters are"
+  },
+  {
+   "carta": "Order of Succession",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:fan_out_control_boundary: No engine handler for Effect:fan_out_control_boundary"
+  },
+  {
+   "carta": "Psychogenic Probe",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever a spell or ability causes a player to shuffle their library: Whenever a spell or ability causes a player to shuffle their library, ~ deals 2 damage to that player."
+  },
+  {
+   "carta": "Fateful Handoff",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:chosen_recipient_gain_control: an opponent gains control of objects other than the source"
+  },
+  {
+   "carta": "Tamiyo, Seasoned Scholar",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: [−3]: Return target instant or sorcery card from your graveyard to your hand. If it's a green card, add one mana of any color."
+  },
+  {
+   "carta": "Rigo, Streetwise Mentor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever you attack a player or planeswalker with one or more creatures : Whenever you attack a player or planeswalker with one or more creatures with power 1 or less, draw a card."
+  },
+  {
+   "carta": "Killer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: ~ deals 3 damage to target creature and each other creature that shares a creature type with it."
+  },
+  {
+   "carta": "Gaea's Revenge",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:CantBeTargetedBy: ~ can't be the target of nongreen spells or abilities from nongreen sources."
+  },
+  {
+   "carta": "Bartz and Boko",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Explosive Singularity",
+   "estado": "bloqueada",
+   "motivo": "lacuna Cost:spell_tap_effect_cost_unpaid: No engine handler for Cost:spell_tap_effect_cost_unpaid"
+  },
+  {
+   "carta": "Evolving Door",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {1}, {T}, Sacrifice a creature: Count the colors of the sacrificed creature, then search your library for a creature card that's exactly that many colors plus o"
+  },
+  {
+   "carta": "Rosheen, Roaring Prophet",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:reveal_any_number_card_filter: {T}: Reveal any number of cards with {X} in their mana cost in your hand. Add {C}{C} for each card revealed this way. Spend this mana only on costs that contain"
+  },
+  {
+   "carta": "Dralnu, Lich Lord",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:damage_substitute_cross_recipient_order: Not handled by the engine (structural): damage_substitute_cross_recipient_order"
+  },
+  {
+   "carta": "Jean-Luc, Mon Capitaine",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: Federation — Faeries you control enter with an additional +1/+1 counter on them for each creature type among non-Borg creatures you already control."
+  },
+  {
+   "carta": "Power Sink",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: lose all unspent mana"
+  },
+  {
+   "carta": "Surgical Extraction",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'other than a basic land card'"
+  },
+  {
+   "carta": "Taeko, the Patient Avalanche",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if it didn't die, scry 1 and put a +1/+1 counter on ~"
+  },
+  {
+   "carta": "Fiendslayer Paladin",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:CantBeTargetedBy: ~ can't be the target of black or red spells your opponents control."
+  },
+  {
+   "carta": "Kosei, Penitent Warlord",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(~ is enchanted, equipped, and has a counter on it): ~ is enchanted, equipped, and has a counter on it (no engine handler)"
+  },
+  {
+   "carta": "Case of the Gateway Express",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Terrific Team-Up",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Dennick, Pious Apparition",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever one or more creature cards are put into graveyards from anywher: Whenever one or more creature cards are put into graveyards from anywhere, investigate. This ability triggers only once each turn."
+  },
+  {
+   "carta": "Ripples of Potential",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'that had a counter put on them this way'"
+  },
+  {
+   "carta": "Light Up the Night",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:instead_condition: It deals X plus 1 damage instead if that target is a creature or planeswalker"
+  },
+  {
+   "carta": "Display of Dominance",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Permanents you control can't be the targets of blue or black spells your opponents control"
+  },
+  {
+   "carta": "O-Kagachi Made Manifest",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:where_x_binding: ~ gets +X/+0 until end of turn, where X is the mana value of that card"
+  },
+  {
+   "carta": "Trial of Agony",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'controlled by the same opponent'"
+  },
+  {
+   "carta": "Misty Salon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: create an X/X blue Spirit creature token with flying, where X is the number of unlocked doors among Rooms you control"
+  },
+  {
+   "carta": "Advice from the Fae",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Look at the top five cards of your library. If you control more creatures than each other player, put two of those cards into your hand. Otherwise, put one of t"
+  },
+  {
+   "carta": "To the Slaughter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: a planeswalker of their choice"
+  },
+  {
+   "carta": "Holy Frazzle-Cannon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: each other creature you control that shares a creature type with it"
+  },
+  {
+   "carta": "Shanna, Sisay's Legacy",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:~ can't be the target of abilities your opponents control.: ~ can't be the target of abilities your opponents control."
+  },
+  {
+   "carta": "Skyship Weatherlight",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: {4}, {T}: Choose a card at random that was exiled with ~. Put that card into its owner's hand."
+  },
+  {
+   "carta": "Signature Slam",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Corpse Cobble",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: Create an X/X blue and black Zombie creature token with menace, where X is the total power of the sacrificed creatures."
+  },
+  {
+   "carta": "Scaleguard Sentinels",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:enters_with_gate: ~ enters with a +1/+1 counter on it if you revealed a Dragon card or controlled a Dragon as you cast this spell."
+  },
+  {
+   "carta": "Bell Borca, Spectral Sergeant",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: ~'s power is equal to the greatest number noted for it this turn."
+  },
+  {
+   "carta": "Rakdos Charm",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Teferi, Temporal Pilgrim",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:shuffle: shuffle each nonland permanent they control into its owner's library"
+  },
+  {
+   "carta": "Revel in Silence",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: or activate planeswalkers' loyalty abilities"
+  },
+  {
+   "carta": "Thought Dissector",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:compound_reveal_until: {X}, {T}: Target opponent reveals cards from the top of their library until an artifact card or X cards are revealed, whichever comes first. If an artifact card"
+  },
+  {
+   "carta": "Sarkhan the Masterless",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Sigil Captain",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if that creature is 1/1, put two +1/+1 counters on it"
+  },
+  {
+   "carta": "Marchesa, Resolute Monarch",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if you haven't been dealt combat damage since your last turn, you draw a card and you lose 1 life"
+  },
+  {
+   "carta": "Ral Zarek",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: [−7]: Flip five coins. Take an extra turn after this one for each coin that comes up heads."
+  },
+  {
+   "carta": "Thrun, Breaker of Silence",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:CantBeTargetedBy: ~ can't be the target of nongreen spells your opponents control or abilities from nongreen sources your opponents control."
+  },
+  {
+   "carta": "Loot Dispute",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever you attack the player who has the initiative: Whenever you attack the player who has the initiative, create a Treasure token."
+  },
+  {
+   "carta": "Getaway Barrel",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:dig_from_among_filter: Put a random creature card from among them onto the battlefield"
+  },
+  {
+   "carta": "Erg Raiders",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: it deals 2 damage to you unless it came under your control this turn (unless: it came under your control this turn)"
+  },
+  {
+   "carta": "Desert Were-Worm",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever you attack with creatures with total power 12 or greater: Whenever you attack with creatures with total power 12 or greater for the first time each turn, untap all attacking creatures. After this phase, there is an add"
+  },
+  {
+   "carta": "Lluwen, Imperfect Naturalist",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Optional_YouMay: When Lluwen enters, mill four cards, then you may put a creature or land card from among the milled cards on top of your library."
+  },
+  {
+   "carta": "Morality Shift",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Exchange your graveyard and library. Then shuffle your library."
+  },
+  {
+   "carta": "Sorin, Ravenous Neonate",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: Put a lifelink counter on it if you control a white permanent other than that creature or ~"
+  },
+  {
+   "carta": "Overseer of Vault 76",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: parse_target could not classify 'among permanents you control'"
+  },
+  {
+   "carta": "Loxodon Peacekeeper",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: the player with the lowest life total gains control of ~"
+  },
+  {
+   "carta": "Thrasher Brute",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever ~ or another Warrior your team controls enters: Whenever ~ or another Warrior your team controls enters, target opponent loses 1 life and you gain 1 life."
+  },
+  {
+   "carta": "Wyll's Reversal",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'or ability with one or more targets'"
+  },
+  {
+   "carta": "You Cannot Pass!",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:block_history_partner: Destroy target creature that blocked or was blocked by a legendary creature this turn."
+  },
+  {
+   "carta": "Mirror March",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: Whenever a nontoken creature you control enters, flip a coin until you lose a flip. For each flip you won, create a token that's a copy of that creature. Those "
+  },
+  {
+   "carta": "Thief of Blood",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:enters_with_clause: As ~ enters, remove all counters from all permanents. ~ enters with a +1/+1 counter on it for each counter removed this way."
+  },
+  {
+   "carta": "The Tale of Tamiyo",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:targeted_exile_copy_casts_original: Not handled by the engine (structural): targeted_exile_copy_casts_original"
+  },
+  {
+   "carta": "Comet Storm",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'for each time this spell was kicked'"
+  },
+  {
+   "carta": "Kamahl's Will",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Band Together",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Dominion Saboteur",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: You may have ~ enter as a copy of any artifact or creature on the battlefield, except it isn't legendary. If you do, it enters with additional counters on it eq"
+  },
+  {
+   "carta": "Coordinated Clobbering",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Planar Genesis",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:dig_conditional_second_keep_unsupported_shape: a conditional from-among second keep this dig cannot gate"
+  },
+  {
+   "carta": "Ballista Wielder",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: A creature dealt damage this way can't block"
+  },
+  {
+   "carta": "Over the Top",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: Each player reveals a number of cards from the top of their library equal to the number of nonland permanents they control, puts all permanent cards they reveal"
+  },
+  {
+   "carta": "Kaldring, the Rimestaff",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: it enters tapped"
+  },
+  {
+   "carta": "Forcefield",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {1}: The next time an unblocked creature of your choice would deal combat damage to you this turn, prevent all but 1 of that damage."
+  },
+  {
+   "carta": "Song of Inspiration",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:tracked_set_anaphor: You gain life equal to their total mana value"
+  },
+  {
+   "carta": "Thunderkin Awakener",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'with toughness less than ~'s toughness'"
+  },
+  {
+   "carta": "Rip, Spawn Hunter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:dig_from_among_filter: Put any number of creature and/or Vehicle cards with different powers from among them into your hand"
+  },
+  {
+   "carta": "Locus of Enlightenment",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Optional_YouMay: Locus of Enlightenment has each activated ability of the exiled cards used to craft it. You may activate each of those abilities only once each turn."
+  },
+  {
+   "carta": "Allies at Last",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Wretched Bonemass",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(an exiled card used to craft it has flying. The same is true: This creature has flying as long as an exiled card used to craft it has flying. The same is true for first strike, double strike, deathtouch, haste, hexproof, i"
+  },
+  {
+   "carta": "You Meet in a Tavern",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:dig_from_among_filter: ~ may reveal any number of creature cards from among them and put them into your hand"
+  },
+  {
+   "carta": "Ballroom Brawlers",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: ~ and up to one other target creature you control both gain your choice of first strike or lifelink"
+  },
+  {
+   "carta": "Portent Tracker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:otherwise: Otherwise"
+  },
+  {
+   "carta": "Mind Funeral",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:revealed_remainder_graveyard_order: all cards revealed this way into graveyard"
+  },
+  {
+   "carta": "V.A.T.S.",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'with equal toughness'"
+  },
+  {
+   "carta": "Channel",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Until end of turn, any time you could activate a mana ability, you may pay 1 life. If you do, add {C}."
+  },
+  {
+   "carta": "Common Goal",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Precipitous Drop",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Replacement_Instead: Enchanted creature gets -2/-2. It gets -5/-5 instead as long as you've completed a dungeon."
+  },
+  {
+   "carta": "Ugin's Mastery",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever you attack with creatures with total power 6 or greater: Whenever you attack with creatures with total power 6 or greater, you may turn a face-down creature you control face up."
+  },
+  {
+   "carta": "Aboleth Spawn",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:AbilityTriggered { cause: EntersBattlefield { core_types: [Creature], en: Whenever a creature entering under an opponent's control causes a triggered ability of that creature to trigger, you may copy that ability. You may choose new t"
+  },
+  {
+   "carta": "Dream Halls",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Rather than pay the mana cost for a spell, its controller may discard a card that shares a color with that spell."
+  },
+  {
+   "carta": "Master of the Wild Hunt",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Dr. McCoy, Surly Surgeon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: If another creature you control with a +1/+1 counter on it would be destroyed, instead remove all +1/+1 counters from it and all damage already dealt to it is h"
+  },
+  {
+   "carta": "Cosmium Catalyst",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: {1}{R}, {T}: Choose an exiled card used to craft ~ at random. You may cast that card without paying its mana cost."
+  },
+  {
+   "carta": "Gideon, Battle-Forged",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: [+2]: Up to one target creature an opponent controls attacks ~ during its controller's next turn if able."
+  },
+  {
+   "carta": "Lwaxana Troi, Charming Guest",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: that ability triggers an additional time"
+  },
+  {
+   "carta": "Friendly Rivalry",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Living Breakthrough",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: with the same mana value as that spell"
+  },
+  {
+   "carta": "Lich's Mirror",
+   "estado": "bloqueada",
+   "motivo": "lacuna Replacement:game_end_stub: No engine handler for Replacement:game_end_stub"
+  },
+  {
+   "carta": "Tandem Takedown",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Imperiosaur",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Spend only mana produced by basic lands to cast this spell."
+  },
+  {
+   "carta": "Mairsil, the Pretender",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: ~ has all activated abilities of all cards you own in exile with cage counters on them. You may activate each of those abilities only once each turn."
+  },
+  {
+   "carta": "Tyrant's Choice",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Will of the council — Starting with you, each player votes for death or torture. If death gets more votes, each opponent sacrifices a creature of their choice. "
+  },
+  {
+   "carta": "Intrude on the Mind",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: separate them into two piles"
+  },
+  {
+   "carta": "Spoils of the Vault",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: lose 1 life for each of the exiled cards"
+  },
+  {
+   "carta": "Sasaya, Orochi Ascendant",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Reveal your hand: If you have seven or more land cards in your hand, flip Sasaya."
+  },
+  {
+   "carta": "Sasaya's Essence",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: Whenever a land you control is tapped for mana, add an additional one mana of any type that land produced for each other land you control with the same name as "
+  },
+  {
+   "carta": "Kyren Toy",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: {T}, Remove X charge counters from ~: Add an amount of {C} equal to X plus one."
+  },
+  {
+   "carta": "Moonlight Hunt",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Chained Throatseeker",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:static_condition:PlayerIsPoisonedUnboundScope: Not handled by the engine (static_condition): PlayerIsPoisonedUnboundScope"
+  },
+  {
+   "carta": "Djinn of Infinite Deceits",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: can't activate this ability during combat"
+  },
+  {
+   "carta": "Grinning Totem",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:delayed_unplayed_exile_sweep: No engine handler for Effect:delayed_unplayed_exile_sweep"
+  },
+  {
+   "carta": "Goblin Traprunner",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: Whenever this creature attacks, flip three coins. For each flip you win, create a 1/1 red Goblin creature token that's tapped and attacking."
+  },
+  {
+   "carta": "Strangling Grasp",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Enchant creature or planeswalker an opponent controls"
+  },
+  {
+   "carta": "Toralf's Hammer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:granter_reference_unreached: Equipped creature has \"{1}{R}, {T}, Unattach Toralf's Hammer: It deals 3 damage to any target. Return Toralf's Hammer to its owner's hand.\""
+  },
+  {
+   "carta": "Hot Pursuit",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if two or more players have lost the game, gain control of all goaded and/or suspected creatures until end of turn. Untap them. They gain haste until end of tur"
+  },
+  {
+   "carta": "Havoc Eater",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:where_x_binding: where X is the total power of creatures goaded this way"
+  },
+  {
+   "carta": "Kamiz, Obscura Oculus",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: choose another attacking creature with lesser power"
+  },
+  {
+   "carta": "Plague Reaver",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:change_zone_enters_under_anaphor: under that player’s control"
+  },
+  {
+   "carta": "Amzu, Swarm's Hunger",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: put a number of +1/+1 counters on it equal to the greatest mana value among those cards"
+  },
+  {
+   "carta": "Illusion of Choice",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: You choose how each player votes this turn. Draw a card."
+  },
+  {
+   "carta": "Thran Turbine",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: This mana can't be spent to cast spells"
+  },
+  {
+   "carta": "Grip of Chaos",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: reselect its target at random"
+  },
+  {
+   "carta": "Retraced Image",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Reveal a card in your hand, then put that card onto the battlefield if it has the same name as a permanent."
+  },
+  {
+   "carta": "Public Enemy",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: All creatures attack enchanted creature's controller each combat if able."
+  },
+  {
+   "carta": "Araumi of the Dead Tide",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: The encore cost is equal to its mana cost"
+  },
+  {
+   "carta": "Starlight Spectacular",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: Parade! — At the beginning of combat on your turn, choose creatures you control one at a time until each creature you control has been chosen. Each of those cre"
+  },
+  {
+   "carta": "Haldan, Avid Arcanist",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: You may play lands and cast noncreature spells from among cards you exiled that have fetch counters on them, and you may spend mana as though it were mana of an"
+  },
+  {
+   "carta": "Spellweaver Helix",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if it has the same name as one of the cards exiled with ~, you may copy the other. If you do, you may cast the copy without paying its mana cost"
+  },
+  {
+   "carta": "Masako the Humorless",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Tapped creatures you control can block as though they were untapped."
+  },
+  {
+   "carta": "Illicit Auction",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: The bidding ends if the high bid stands"
+  },
+  {
+   "carta": "Mark of Sakiko",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Duration_UntilEndOfTurn: Enchanted creature has \"Whenever this creature deals combat damage to a player, add that much {G}. Until end of turn, you don't lose this mana as steps and phas"
+  },
+  {
+   "carta": "Pair o' Dice Lost",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unenforced_aggregate_resolution_selection: return any number of cards with total mana value X or less"
+  },
+  {
+   "carta": "Megatron, Destructive Force",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: If excess damage would be dealt to that creature this way, instead that damage is dealt to that creature's controller and you convert ~"
+  },
+  {
+   "carta": "Shaile, Dean of Radiance",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: {T}: Put a +1/+1 counter on each creature that entered the battlefield under your control this turn."
+  },
+  {
+   "carta": "Artificial Evolution",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Change the text of target spell or permanent by replacing all instances of one creature type with another. The new creature type can't be Wall."
+  },
+  {
+   "carta": "Bite of the Black Rose",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Will of the council — Starting with you, each player votes for sickness or psychosis. If sickness gets more votes, creatures your opponents control get -2/-2 un"
+  },
+  {
+   "carta": "Ballot Broker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Optional_YouMay: While voting, you may vote an additional time."
+  },
+  {
+   "carta": "The Brothers' War",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: attack the other chosen player each combat if able"
+  },
+  {
+   "carta": "Brago's Representative",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: While voting, you get an additional vote."
+  },
+  {
+   "carta": "Grudge Keeper",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: who voted for a choice you didn't vote for loses 2 life"
+  },
+  {
+   "carta": "Vault 11: Voter's Dilemma",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:otherwise: Otherwise"
+  },
+  {
+   "carta": "Choice of Damnations",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: parse_target could not classify 'but that many permanents of their choice'"
+  },
+  {
+   "carta": "Pain's Reward",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: The bidding ends if the high bid stands"
+  },
+  {
+   "carta": "Coffin Queen",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: When ~ becomes untapped or you lose control of ~, exile that creature"
+  },
+  {
+   "carta": "Timesifter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: At the beginning of each upkeep, each player exiles the top card of their library. The player who exiled the card with the greatest mana value takes an extra tu"
+  },
+  {
+   "carta": "Boreal Outrider",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: that creature enters with an additional +1/+1 counter on it"
+  },
+  {
+   "carta": "Eye of Ojer Taq",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Craft with two that share a card type {6}"
+  },
+  {
+   "carta": "Apex Observatory",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {T}: The next spell you cast this turn of the chosen type can be cast without paying its mana cost."
+  },
+  {
+   "carta": "Dermotaxi",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Imprint — As ~ enters, exile a creature card from a graveyard."
+  },
+  {
+   "carta": "Primal Prayers",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: You may cast creature spells with mana value 3 or less by paying {E} rather than paying their mana costs. If you cast a spell this way, you may cast it as thoug"
+  },
+  {
+   "carta": "Hew the Entwood",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Choose artifact and/or land cards revealed this way"
+  },
+  {
+   "carta": "Malik, Grim Manipulator",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: you and target opponent each secretly choose a creature that player controls"
+  },
+  {
+   "carta": "Abandoned Sarcophagus",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: If a card that has a cycling ability would be put into your graveyard from anywhere and it wasn't cycled, exile it instead"
+  },
+  {
+   "carta": "Spiteful Repossession",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: ~ deals damage to each opponent who controls more lands than you equal to the difference. Then create a number of Treasure tokens equal to the damage dealt this"
+  },
+  {
+   "carta": "Zevlor, Elturel Exile",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: {2}, {T}: When you next cast an instant or sorcery spell that targets only a single opponent or a single permanent an opponent controls this turn, for each othe"
+  },
+  {
+   "carta": "Rhystic Tutor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:empty: Unless any player pays {2}, search your library for a card, put that card into your hand, then shuffle."
+  },
+  {
+   "carta": "Delif's Cone",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {T}, Sacrifice ~: This turn, when target creature you control attacks and isn't blocked, you may gain life equal to its power. If you do, it assigns no combat d"
+  },
+  {
+   "carta": "Xenosquirrels",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: After you roll a die, you may remove a +1/+1 counter from ~. If you do, increase or decrease the result by 1."
+  },
+  {
+   "carta": "White Glove Gourmand",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if another Human died under your control this turn, create a Food token"
+  },
+  {
+   "carta": "Gor Muldrak, Amphinologist",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: the fewest creatures creates a 4/3 blue Salamander Warrior creature token"
+  },
+  {
+   "carta": "Do or Die",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Separate all creatures target player controls into two piles. Destroy all creatures in the pile of that player's choice. They can't be regenerated."
+  },
+  {
+   "carta": "Curse of Leeches",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: parse_target could not classify 'a player'"
+  },
+  {
+   "carta": "Hero of Bretagard",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever one or more cards are put into exile from your hand or a spell : Whenever one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents from the battlefield, put that many"
+  },
+  {
+   "carta": "Long List of the Ents",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Note a creature type that hasn't been noted for ~"
+  },
+  {
+   "carta": "Liar's Pendulum",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Target opponent guesses whether a card with that name is in your hand"
+  },
+  {
+   "carta": "Portal Manipulator",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Those creatures are now attacking that player"
+  },
+  {
+   "carta": "Aegis of the Legion",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever equipped creature mentors a creature: Whenever equipped creature mentors a creature, put a shield counter on that creature."
+  },
+  {
+   "carta": "Vessel of the All-Consuming",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if it has dealt 10 or more damage to that player this turn, they lose the game"
+  },
+  {
+   "carta": "Moorland Rescuer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: When this creature dies, return any number of other creature cards with total power X or less from your graveyard to the battlefield, where X is this creature's"
+  },
+  {
+   "carta": "Crooked Scales",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: repeat this process"
+  },
+  {
+   "carta": "Heart of Kiran",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:AlternativeKeywordCost(Crew): You may remove a loyalty counter from a planeswalker you control rather than pay ~'s crew cost."
+  },
+  {
+   "carta": "Jetsam",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:per_graveyard_cast: a spell from each opponent's graveyard without paying its mana cost"
+  },
+  {
+   "carta": "Messenger Jays",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: Put a +1/+1 counter on ~ for each feather vote"
+  },
+  {
+   "carta": "Vazi, Keen Negotiator",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: put a +1/+1 counter on target creature, then draw a card"
+  },
+  {
+   "carta": "The Bears of Littjara",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Eriette, the Beguiler",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever an Aura you control becomes attached to a nonland permanent an : Whenever an Aura you control becomes attached to a nonland permanent an opponent controls with mana value less than or equal to that Aura's mana value, gain con"
+  },
+  {
+   "carta": "Mitotic Manipulation",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Look at the top seven cards of your library. You may put one of those cards onto the battlefield if it has the same name as a permanent. Put the rest on the bot"
+  },
+  {
+   "carta": "Epochrasite",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:enters_with_gate: ~ enters with three +1/+1 counters on it if you didn't cast it from your hand."
+  },
+  {
+   "carta": "Bitter Feud",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: As ~ enters, choose two players."
+  },
+  {
+   "carta": "Thromok the Insatiable",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Devour X, where X is the number of creatures devoured this way"
+  },
+  {
+   "carta": "The Five Doctors",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Replacement_Instead: Search your library and/or graveyard for up to five Doctor cards, reveal them, and put them into your hand. If you search your library this way, shuffle. If thi"
+  },
+  {
+   "carta": "Delightful Discovery",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: This spell costs {1} less to cast for each spell your opponents have cast this turn. Scry 2, then draw two cards."
+  },
+  {
+   "carta": "Ultra Magnus, Armored Carrier",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Formidable — Whenever Ultra Magnus attacks, attacking creatures you control gain indestructible until end of turn. If those creatures have total power 8 or grea"
+  },
+  {
+   "carta": "Wiretapping",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever you draw your first card during each of your draw steps: Whenever you draw your first card during each of your draw steps, draw a card. Then if you have nine or more cards in hand, you may play the exiled card without"
+  },
+  {
+   "carta": "Gather Specimens",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: If a creature would enter the battlefield under an opponent's control this turn, it enters under your control instead."
+  },
+  {
+   "carta": "Synthesis Pod",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: {1}{U/P}, {T}, Exile a spell you control: Target opponent reveals cards from the top of their library until they reveal a card with mana value equal to 1 plus t"
+  },
+  {
+   "carta": "Drain Power",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: lose all unspent mana and you add the mana lost this way"
+  },
+  {
+   "carta": "Journey to the Lost City",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: put a +1/+1 counter on it for each creature card among those cards"
+  },
+  {
+   "carta": "Fight or Flight",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: separate all creatures that player controls into two piles"
+  },
+  {
+   "carta": "Smoldering Stagecoach",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: the next instant spell and the next sorcery spell you cast this turn each have cascade"
+  },
+  {
+   "carta": "Gideon, Martial Paragon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:plural_rider_after_mass_tap_population: Those creatures get +1/+1 until end of turn"
+  },
+  {
+   "carta": "Berg Strider",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: When this creature enters, tap target artifact or creature an opponent controls. If {S} was spent to cast this spell, that permanent doesn't untap during its co"
+  },
+  {
+   "carta": "Bag of Tricks",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: {4}{G}, {T}: Roll a d8. Reveal cards from the top of your library until you reveal a creature card with mana value equal to the result. Put that card onto the b"
+  },
+  {
+   "carta": "Dance of Many",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:When the token leaves the battlefield: When the token leaves the battlefield, sacrifice ~."
+  },
+  {
+   "carta": "Dust of Moments",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Remove two time counters from each permanent and each suspended card"
+  },
+  {
+   "carta": "Incite Rebellion",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: For each player, ~ deals damage to that player and each creature that player controls equal to the number of creatures they control."
+  },
+  {
+   "carta": "Hyperion, Supreme Hero",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: If a source would deal damage to you or a Hero you control, prevent all but 1 of that damage."
+  },
+  {
+   "carta": "Devouring Greed",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Target player loses 2 life plus 2 life for each Spirit sacrificed this way. You gain that much life."
+  },
+  {
+   "carta": "Dimir Strandcatcher",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if three or more cards were put into your graveyard from anywhere other than the battlefield this turn, draw a card"
+  },
+  {
+   "carta": "Arni Brokenbrow",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Boast — {1}: You may have Arni's base power become 1 plus the greatest power among other creatures you control until end of turn."
+  },
+  {
+   "carta": "Infernal Kirin",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: discard all cards with that spell's mana value"
+  },
+  {
+   "carta": "Fire Giant's Fury",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:it deals combat damage to a player: it deals combat damage to a player"
+  },
+  {
+   "carta": "Unpredictable Cyclone",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: If a cycling ability of another nonland card would cause you to draw a card, instead exile cards from the top of your library until you exile a card that shares"
+  },
+  {
+   "carta": "Skyway Robber",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: ~ escapes with \"Whenever ~ deals combat damage to a player, you may cast an artifact, instant, or sorcery spell from among cards exiled with ~ without paying it"
+  },
+  {
+   "carta": "The Muckslinger Gang",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Creature spells you control and creature cards you own in any zone other than the battlefield or the stack get +3/+3."
+  },
+  {
+   "carta": "Celestial Dawn",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: You may spend white mana as though it were mana of any color. You may spend other mana only as though it were colorless mana."
+  },
+  {
+   "carta": "Path of Mettle",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: double strike, vigilance, and/or haste"
+  },
+  {
+   "carta": "Metzali, Tower of Triumph",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: {2}{W}, {T}: Choose a creature at random that attacked this turn. Destroy that creature."
+  },
+  {
+   "carta": "Death or Glory",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Separate all creature cards in your graveyard into two piles. Exile the pile of an opponent's choice and return the other to the battlefield."
+  },
+  {
+   "carta": "Selective Adaptation",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Choose from among them a card with flying, a card with first strike, and so on for double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace,"
+  },
+  {
+   "carta": "Winter's Chill",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: For each of those creatures, its controller may pay {1} or {2}"
+  },
+  {
+   "carta": "Infinite Reflection",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: Nontoken creatures you control enter as a copy of enchanted creature."
+  },
+  {
+   "carta": "Rhuk, Hexgold Nabber",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:departure_attachment_relation: No engine handler for Effect:departure_attachment_relation"
+  },
+  {
+   "carta": "Centaur of Attention",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: ~ gets +X/+X, where X is the greatest number of stored results on it of the same value."
+  },
+  {
+   "carta": "Korvold, Gleeful Glutton",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: This spell costs {1} less to cast for each card type among permanents you've sacrificed this turn."
+  },
+  {
+   "carta": "Ascent of the Worthy",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: all damage that would be dealt to creatures you control is dealt to that creature instead"
+  },
+  {
+   "carta": "Freelance Muscle",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:where_x_binding: where X is the greatest power and/or toughness among other creatures you control"
+  },
+  {
+   "carta": "Barren Glory",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: have no cards in hand"
+  },
+  {
+   "carta": "Tazri, Stalwart Survivor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:dig_from_among_filter: Put all creature cards with activated abilities that aren't mana abilities from among the milled cards into your hand"
+  },
+  {
+   "carta": "Expert-Level Safe",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:otherwise: Otherwise"
+  },
+  {
+   "carta": "Dinosaur Headdress",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Equipped creature is a copy of the last chosen card."
+  },
+  {
+   "carta": "Tolaria",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: bands with other"
+  },
+  {
+   "carta": "Alhammarret, High Arbiter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: As ~ enters, each opponent reveals their hand. You choose the name of a nonland card revealed this way."
+  },
+  {
+   "carta": "Mana Maze",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Players can't cast spells that share a color with the spell most recently cast this turn."
+  },
+  {
+   "carta": "Crazed Firecat",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: When this creature enters, flip a coin until you lose a flip. Put a +1/+1 counter on this creature for each flip you won."
+  },
+  {
+   "carta": "Exile",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: ~ target nonwhite attacking creature. You gain life equal to its toughness."
+  },
+  {
+   "carta": "Ink-Treader Nephilim",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if that spell targets only ~, copy the spell for each other creature that spell could target. Each copy targets a different one of those creatures"
+  },
+  {
+   "carta": "The Weaver King",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:player_iteration_anaphor: for each opponent, put a creature card from that player's graveyard that was put there from their library this turn onto the battlefield under your control"
+  },
+  {
+   "carta": "Captain Rex Nebula",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Crash Land — Whenever ~ deals damage, roll a six-sided die. If the result is equal to ~'s mana value, sacrifice ~, then it deals that much damage to any target."
+  },
+  {
+   "carta": "The Madcap Jester",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever a spell or ability you control causes one or more cards to be e: Whenever a spell or ability you control causes one or more cards to be exiled from an opponent's library, you may play those cards until the end of your next tu"
+  },
+  {
+   "carta": "Yume, Chronicler of Valor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: The first spell you cast during each of your turns has assist. When you cast that spell, if another player spent mana to cast it, you and that player each draw "
+  },
+  {
+   "carta": "Celestial Convergence",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: the player with the highest life total wins the game"
+  },
+  {
+   "carta": "Chisei, Heart of Oceans",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: sacrifice ~ unless you remove a counter from a permanent you control (unless: you remove a counter from a permanent you control)"
+  },
+  {
+   "carta": "Well of Knowledge",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: activate this ability but only during their draw step"
+  },
+  {
+   "carta": "Awesome Presence",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(defending player pays {3} for each creature they control tha: Enchanted creature can't be blocked unless defending player pays {3} for each creature they control that's blocking it."
+  },
+  {
+   "carta": "Infernal Darkness",
+   "estado": "bloqueada",
+   "motivo": "lacuna Keyword:CumulativeUpkeep: No engine handler for Keyword:CumulativeUpkeep"
+  },
+  {
+   "carta": "Thomil, the Destroyer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: [−5]: Create a Lord of the Pit token."
+  },
+  {
+   "carta": "Sarkhan the Mad",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Harness Infinity",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Exchange your hand and graveyard."
+  },
+  {
+   "carta": "Word of Command",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: While doing so, the player can activate mana abilities only if they're from lands that player controls and only if mana they produce is spent to activate other "
+  },
+  {
+   "carta": "Celestial Judgment",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: For each different power among creatures on the battlefield, choose a creature with that power. Destroy each creature not chosen this way."
+  },
+  {
+   "carta": "Unleash the Inferno",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: When it deals excess damage this way, destroy target artifact or enchantment an opponent controls with mana value less than or equal to that amount of excess da"
+  },
+  {
+   "carta": "Soulblast",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: ~ deals damage to any target equal to the total power of the sacrificed creatures."
+  },
+  {
+   "carta": "Saproling Burst",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Remove a fade counter from ~: Create a green Saproling creature token. It has \"~'s power and toughness are each equal to the number of fade counters on Saprolin"
+  },
+  {
+   "carta": "Serene Master",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: exchange its power and the power of target creature it's blocking"
+  },
+  {
+   "carta": "Emissary of Grudges",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Reveal the player you chose: Choose new targets for target spell or ability if it's controlled by the chosen player and if it targets you or a permanent you con"
+  },
+  {
+   "carta": "Coiling Stalker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: put a +1/+1 counter on target creature you control that doesn't have a +1/+1 counter on it"
+  },
+  {
+   "carta": "Mana Cache",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: activate this ability but only during their turn before the end step"
+  },
+  {
+   "carta": "Snow Devil",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(it's blocking and you control a snow land): Enchanted creature has first strike as long as it's blocking and you control a snow land."
+  },
+  {
+   "carta": "Hold for Ransom",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:granter_reference_unreached: Enchanted creature can't attack or block and has \"{7}: ~'s controller sacrifices it and draws a card. Activate only as a sorcery.\""
+  },
+  {
+   "carta": "Nantuko Shrine",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: create X 1/1 green Squirrel creature tokens, where X is the number of cards in all graveyards with the same name as that spell"
+  },
+  {
+   "carta": "Bomb Squad",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever a creature has four or more fuse counters on it: Whenever a creature has four or more fuse counters on it, remove all fuse counters from it and destroy it. That creature deals 4 damage to its controller."
+  },
+  {
+   "carta": "Bronze Cudgels",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:where_x_binding: {2}: Until end of turn, equipped creature gets +X/+0, where X is the number of times this ability has resolved this turn."
+  },
+  {
+   "carta": "Decorated Champion",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever another Warrior your team controls enters: Whenever another Warrior your team controls enters, put a +1/+1 counter on ~."
+  },
+  {
+   "carta": "Chira, All In",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: flip one or more coins, or roll one or more dice"
+  },
+  {
+   "carta": "Hibernation's End",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever you pay ~'s cumulative upkeep: Whenever you pay ~'s cumulative upkeep, you may search your library for a creature card with mana value equal to the number of age counters on ~, put it onto th"
+  },
+  {
+   "carta": "Grim Contest",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Weaver of Lies",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: turn any number of target creatures with morph abilities other than ~ face down"
+  },
+  {
+   "carta": "Outlaw Stitcher",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: put two +1/+1 counters on that token for each spell you've cast this turn other than the first"
+  },
+  {
+   "carta": "Raging River",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: choose \"left\" or \"right.\" That creature can't be blocked this combat except by creatures with flying and creatures in a pile with the chosen label"
+  },
+  {
+   "carta": "Become Brutes",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: For each of those creatures, create a Monster Role token attached to it"
+  },
+  {
+   "carta": "Kodama of the Center Tree",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: Kodama of the Center Tree has soulshift X, where X is the number of Spirits you control."
+  },
+  {
+   "carta": "Alex Wilder, Runaway",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if you cast it from anywhere other than your hand, it gets +2/+0 and gains haste until end of turn"
+  },
+  {
+   "carta": "Call to the Void",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: those choices are revealed"
+  },
+  {
+   "carta": "Plagiarize",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: if target player would draw a card, instead that player skips that draw"
+  },
+  {
+   "carta": "Sulu, Heroic Helmsman",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: ~ stations Spacecraft and crews Vehicles as though his power were tripled."
+  },
+  {
+   "carta": "Arcbound Wanderer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Modular—Sunburst"
+  },
+  {
+   "carta": "Invasion of Pyrulea",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: When this Siege enters, scry 3, then reveal the top card of your library. If it's a land or double-faced card, draw a card."
+  },
+  {
+   "carta": "Earnest Fellowship",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:inert_protection_quality_grant: Not handled by the engine (structural): inert_protection_quality_grant"
+  },
+  {
+   "carta": "Rhystic Cave",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_Unless: {T}: Choose a color. Add one mana of that color unless any player pays {1}. Activate only as an instant."
+  },
+  {
+   "carta": "Dragonlord's Prerogative",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(you revealed a Dragon card or controlled a Dragon as you cas: If you revealed a Dragon card or controlled a Dragon as you cast this spell, this spell can't be countered."
+  },
+  {
+   "carta": "Sabertooth Cobra",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: get another poison counter at the beginning of their next upkeep"
+  },
+  {
+   "carta": "Kami of Jealous Thirst",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: This ability costs {4}{B} less to activate if you've drawn three or more cards"
+  },
+  {
+   "carta": "Resolute Veggiesaur",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever you roll your third die each turn: Whenever you roll your third die each turn, put a +1/+1 counter on ~."
+  },
+  {
+   "carta": "Guild Feud",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: You do the same with the top three cards of your library"
+  },
+  {
+   "carta": "The Unluckiest Planeswalker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: For each Aura attached to you, attach it to an opponent of your choice"
+  },
+  {
+   "carta": "Kaboom!",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'or planeswalkers'"
+  },
+  {
+   "carta": "Woodcaller Automaton",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: When this creature enters, if you cast it, untap target land you control. It becomes a Treefolk creature with haste and base power and toughness equal to this c"
+  },
+  {
+   "carta": "Halls of Mist",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Creatures that attacked during their controller's last turn can't attack."
+  },
+  {
+   "carta": "Swirl the Mists",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: All instances of color words in the text of spells and permanents are changed to the chosen color word."
+  },
+  {
+   "carta": "Sharkey, Tyrant of the Shire",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: ~ has all activated abilities of lands your opponents control except mana abilities."
+  },
+  {
+   "carta": "Piracy",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Spend this mana only to cast spells"
+  },
+  {
+   "carta": "Flesh",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:where_x_binding: where X is the power of the card you exiled"
+  },
+  {
+   "carta": "Write into Being",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Manifest one of those cards"
+  },
+  {
+   "carta": "Phyrexian Portal",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Search the other pile for a card, put it into your hand"
+  },
+  {
+   "carta": "Covenant of Minds",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: choose to put those cards into your hand"
+  },
+  {
+   "carta": "Elemental Resonance",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: add mana equal to enchanted permanent's mana cost"
+  },
+  {
+   "carta": "Sivvi's Valor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: All damage that would be dealt to target creature this turn is dealt to you instead."
+  },
+  {
+   "carta": "Henry Wu, InGen Geneticist",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Whenever a creature you control exploits a non-Human creature, draw a card. If the exploited creature had power 3 or greater, create a Treasure token."
+  },
+  {
+   "carta": "Magnetic Web",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: If a creature with a magnet counter on it attacks, all creatures with magnet counters on them attack if able."
+  },
+  {
+   "carta": "Otherworldly Escort",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: It's a Spirit Detective"
+  },
+  {
+   "carta": "Rayne, Academy Chancellor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: draw an additional card if ~ is enchanted"
+  },
+  {
+   "carta": "Sphere of Annihilation",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: all creature and planeswalker cards in graveyards with mana value less than or equal to the number of void counters on it"
+  },
+  {
+   "carta": "Defensive Formation",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Rather than the attacking player, you assign the combat damage of each creature attacking you. You can divide that creature's combat damage as you choose among "
+  },
+  {
+   "carta": "Invoke the Ancients",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: Create two 4/5 green Spirit creature tokens. For each of them, put your choice of a reach counter, a vigilance counter, or a trample counter on it."
+  },
+  {
+   "carta": "Suq'Ata Firewalker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:CantBeTargetedBy: ~ can't be the target of red spells or abilities from red sources."
+  },
+  {
+   "carta": "Nivea, Beloved Battlemage",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: {5}{W}{W}{W}, Sacrifice ~: Create an Akroma, Angel of Wrath token."
+  },
+  {
+   "carta": "Overlaid Terrain",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: As ~ enters, sacrifice all lands you control."
+  },
+  {
+   "carta": "Phyrexian Purge",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: This spell costs 3 life more to cast for each target. Destroy any number of target creatures."
+  },
+  {
+   "carta": "Serene Sleuth",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: each creature you control is no longer goaded"
+  },
+  {
+   "carta": "Tolabow, Loch Rascal",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Rulebreaker — If ~ is your commander, the color identity of instant and sorcery cards in your deck can include one color of your choice not in your commander's "
+  },
+  {
+   "carta": "Treacherous Link",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: All damage that would be dealt to enchanted creature is dealt to its controller instead."
+  },
+  {
+   "carta": "Lava Burst",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Lava Burst deals X damage to any target. If Lava Burst would deal damage to a creature, that damage can't be prevented or dealt instead to another permanent or "
+  },
+  {
+   "carta": "Wumpus Aberration",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if {C} wasn't spent to cast it, target opponent may put a creature card from their hand onto the battlefield"
+  },
+  {
+   "carta": "Miss Highwater",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: draw seven cards and get a contract counter"
+  },
+  {
+   "carta": "Ice Cave",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: pay that spell's mana cost"
+  },
+  {
+   "carta": "Extirpate",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'other than a basic land card'"
+  },
+  {
+   "carta": "Niko Defies Destiny",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Spend this mana only to foretell cards or cast spells that have foretell"
+  },
+  {
+   "carta": "The Space Family Goblinson",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(you've rolled three or more dice this turn): The Space Family Goblinson has trample as long as you've rolled three or more dice this turn."
+  },
+  {
+   "carta": "Balefang the Unslayable",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: create a tapped Baneslayer Angel token"
+  },
+  {
+   "carta": "Elkin Lair",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:delayed_unplayed_exile_sweep: No engine handler for Effect:delayed_unplayed_exile_sweep"
+  },
+  {
+   "carta": "Dense Foliage",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Creatures can't be the targets of spells.: Creatures can't be the targets of spells."
+  },
+  {
+   "carta": "Disciple of Caelus Nin",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Permanents can't phase in."
+  },
+  {
+   "carta": "Meddle",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: If target spell has only one target and that target is a creature, change that spell's target to another creature."
+  },
+  {
+   "carta": "Custodi Soulcaller",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:where_x_binding: where X is the number of players you attacked this combat"
+  },
+  {
+   "carta": "Primitive Justice",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: For each additional {1}{R} you paid, destroy another target artifact"
+  },
+  {
+   "carta": "Meletis Charlatan",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {2}{U}, {T}: The controller of target instant or sorcery spell copies it. That player may choose new targets for the copy."
+  },
+  {
+   "carta": "Withering Wisps",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Activate no more times each turn than the number of snow Swamps you control"
+  },
+  {
+   "carta": "Capricious Efreet",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'and up to two target nonland permanents you don't control'"
+  },
+  {
+   "carta": "Jester's Scepter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: {2}, {T}, Put a card exiled with this artifact into its owner's graveyard: Counter target spell if it has the same name as that card."
+  },
+  {
+   "carta": "Undergrowth",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Prevent all combat damage that would be dealt this turn. If this spell's additional cost was paid, this effect doesn't affect combat damage that would be dealt "
+  },
+  {
+   "carta": "Lurebound Scarecrow",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:When you control no permanents of the chosen color: When you control no permanents of the chosen color, sacrifice ~."
+  },
+  {
+   "carta": "Turf War",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if that player controls one or more lands with contested counters on them, that creature's controller gains control of one of those lands of their choice and un"
+  },
+  {
+   "carta": "Katara, Seeking Revenge",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: discard a card unless her additional cost was paid (unless: her additional cost was paid)"
+  },
+  {
+   "carta": "Unruly Krasis",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: have the base power and toughness of another target creature you control become X/X"
+  },
+  {
+   "carta": "Blue, Loyal Raptor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: For each kind of counter on ~, each other Dinosaur you control enters with a counter of that kind on it."
+  },
+  {
+   "carta": "Spatial Binding",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Pay 1 life: Until your next upkeep, target permanent can't phase out."
+  },
+  {
+   "carta": "Nether Shadow",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if this card is in your graveyard with three or more creature cards above it, you may put this card onto the battlefield"
+  },
+  {
+   "carta": "Vengeful Rebirth",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Return target card from your graveyard to your hand. If you return a nonland card to your hand this way, Vengeful Rebirth deals damage equal to that card's mana"
+  },
+  {
+   "carta": "Viridian Betrayers",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:static_condition:PlayerIsPoisonedUnboundScope: Not handled by the engine (static_condition): PlayerIsPoisonedUnboundScope"
+  },
+  {
+   "carta": "Volition Reins",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if enchanted permanent is tapped, untap it"
+  },
+  {
+   "carta": "Laccolith Rig",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:blocked_attacker_damage_source: have it deal damage equal to its power to target creature"
+  },
+  {
+   "carta": "Rasputin Dreamweaver",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: ~ can't have more than seven dream counters on it."
+  },
+  {
+   "carta": "Aven Shrine",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: gain X life, where X is the number of cards in all graveyards with the same name as that spell"
+  },
+  {
+   "carta": "Mind Carver",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Replacement_Instead: Equipped creature gets +1/+0. It gets +3/+1 instead as long as an opponent has eight or more cards in their graveyard."
+  },
+  {
+   "carta": "Charmed Pendant",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: {T}, Mill a card: For each colored mana symbol in the milled card's mana cost, add one mana of that color."
+  },
+  {
+   "carta": "Darigaaz, the Igniter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: deal damage to the player equal to the number of cards of that color revealed this way"
+  },
+  {
+   "carta": "Dawn Evangel",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if an Aura you controlled was attached to it, return target creature card with mana value 2 or less from your graveyard to your hand"
+  },
+  {
+   "carta": "Oath of Ghouls",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'whose graveyard has fewer creature cards in it than their graveyard does and is their opponent'"
+  },
+  {
+   "carta": "Molten Sentry",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: As ~ enters, flip a coin. If the coin comes up heads, ~ enters as a 5/2 creature with haste. If it comes up tails, ~ enters as a 2/5 creature with defender."
+  },
+  {
+   "carta": "Bewitching Leechcraft",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: If ~ would untap during your untap step, remove a +1/+1 counter from it instead. If you do, untap it."
+  },
+  {
+   "carta": "Holistic Wisdom",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: {2}, Exile a card from your hand: Return target card from your graveyard to your hand if it shares a card type with the card exiled this way."
+  },
+  {
+   "carta": "Aladdin's Lamp",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: {X}, {T}: The next time you would draw a card this turn, instead look at the top X cards of your library, put all but one of them on the bottom of your library "
+  },
+  {
+   "carta": "Pharika's Spawn",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:enters_with_clause: ~ escapes with two +1/+1 counters on it. When it enters this way, each opponent sacrifices a non-Gorgon creature of their choice."
+  },
+  {
+   "carta": "Nissa's Judgment",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Shape Anew",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: The controller of target artifact sacrifices it, then reveals cards from the top of their library until they reveal an artifact card. That player puts that card"
+  },
+  {
+   "carta": "Overgrown Pest",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:dig_from_among_filter: You may reveal a land or double-faced card from among them and put that card into your hand"
+  },
+  {
+   "carta": "Equinox",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Enchanted land has \"{T}: Counter target spell if it would destroy a land you control.\""
+  },
+  {
+   "carta": "Phyrexian Splicer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Cost:Choose flying: Choose flying"
+  },
+  {
+   "carta": "Dimensional Breach",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: at the beginning of each player's upkeep, that player returns one of the exiled cards they own to the battlefield"
+  },
+  {
+   "carta": "Damping Engine",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: A player who controls more permanents than each other player can't play lands or cast artifact, creature, or enchantment spells. That player may sacrifice a per"
+  },
+  {
+   "carta": "Jagged Poppet",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: discard cards equal to the damage"
+  },
+  {
+   "carta": "Breaking Wave",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Simultaneously untap all tapped creatures and tap all untapped creatures."
+  },
+  {
+   "carta": "Clay Champion",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: For each {W}{W} spent to cast ~, put a +1/+1 counter on each of them"
+  },
+  {
+   "carta": "Bone Dancer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_top_of_graveyard: put the top creature card of defending player's graveyard onto the battlefield under your control"
+  },
+  {
+   "carta": "Standard Bearer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: While an opponent is choosing targets as part of casting a spell they control or activating an ability they control, that player must choose at least one Flagbe"
+  },
+  {
+   "carta": "Scotty, Miracle Worker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: During your main phase, each card in your graveyard has beam me up. The beam me up cost is equal to that spell's mana cost. ~ can't be beamed up to cast a spell"
+  },
+  {
+   "carta": "Chaos Moon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: count the number of permanents"
+  },
+  {
+   "carta": "Rowdy Crew",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: When this creature enters, draw three cards, then discard two cards at random. If two cards that share a card type are discarded this way, put two +1/+1 counter"
+  },
+  {
+   "carta": "Unified Strike",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Exile target attacking creature if its power is less than or equal to the number of Soldiers on the battlefield."
+  },
+  {
+   "carta": "Musician",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: If it doesn't have \"At the beginning of your upkeep, destroy ~ unless you pay {1} for each music counter on it,\" it gains that ability (unless: you pay {1} for "
+  },
+  {
+   "carta": "Rocket Launcher",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: Activate only if you've controlled ~ continuously since the beginning of your most recent turn"
+  },
+  {
+   "carta": "Goblin Flectomancer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Sacrifice ~: You may change the targets of target instant or sorcery spell."
+  },
+  {
+   "carta": "Harsh Justice",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: This turn, whenever an attacking creature deals combat damage to you, it deals that much damage to its controller."
+  },
+  {
+   "carta": "Impatience",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if that player didn't cast a spell this turn, ~ deals 2 damage to that player"
+  },
+  {
+   "carta": "Spiritualize",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:target creature deals damage: target creature deals damage"
+  },
+  {
+   "carta": "Swindler's Scheme",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: that opponent may cast the revealed card without paying its mana cost"
+  },
+  {
+   "carta": "Moonhold",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: Target player can't play lands this turn if {R} was spent to cast this spell and can't cast creature spells this turn if {W} was spent to cast this spell."
+  },
+  {
+   "carta": "Volrath's Shapeshifter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(the top card of your graveyard is a creature card): As long as the top card of your graveyard is a creature card, this creature has the full text of that card and has the text \"{2}: Discard a card.\""
+  },
+  {
+   "carta": "Veiling Oddity",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:broadcast_static_mode_live_set: When the last time counter is removed from this card while it's exiled, creatures can't be blocked this turn."
+  },
+  {
+   "carta": "Oath of Scholars",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'who has more cards in hand than they do and is their opponent'"
+  },
+  {
+   "carta": "Well-Laid Plans",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:prevention_source_scope: Prevent all damage that would be dealt to a creature by another creature if they share a color."
+  },
+  {
+   "carta": "Wishmonger",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:inert_protection_quality_grant: Not handled by the engine (structural): inert_protection_quality_grant"
+  },
+  {
+   "carta": "Tsabo Tavoc",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:inert_protection_quality_grant: Not handled by the engine (structural): inert_protection_quality_grant"
+  },
+  {
+   "carta": "Coralhelm Chronicler",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:dig_from_among_filter: You may reveal a card with a kicker ability from among them and put it into your hand"
+  },
+  {
+   "carta": "Dream Leash",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:CantChooseAsCastTarget: You can't choose an untapped permanent as this spell's target as you cast it."
+  },
+  {
+   "carta": "Descendant of Soramaro",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: put them back in any order"
+  },
+  {
+   "carta": "Temporal Aperture",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:cast_from_zone_unevaluable_lifetime: that card remains on top of your library"
+  },
+  {
+   "carta": "Astral Confrontation",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: This spell costs {1} less to cast for each opponent you're attacking. Exile target creature."
+  },
+  {
+   "carta": "Imaginary Threats",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: During that player's next untap step, creatures they control don't untap"
+  },
+  {
+   "carta": "Trophy Hunter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever a creature with flying dealt damage by ~ this turn dies: Whenever a creature with flying dealt damage by ~ this turn dies, put a +1/+1 counter on ~."
+  },
+  {
+   "carta": "Shah of Naar Isle",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:When ~'s echo cost is paid: When ~'s echo cost is paid, each opponent may draw up to three cards."
+  },
+  {
+   "carta": "Sorrow's Path",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: remove both of them from combat"
+  },
+  {
+   "carta": "Quicksilver Dragon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {U}: If target spell has only one target and that target is ~, change that spell's target to another creature."
+  },
+  {
+   "carta": "March of Burgeoning Life",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'with mana value less than X'"
+  },
+  {
+   "carta": "Brothers Yamazaki",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: If there are exactly two permanents named Brothers Yamazaki on the battlefield, the \"legend rule\" doesn't apply to them."
+  },
+  {
+   "carta": "Flooded Woodlands",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(unless their controller sacrifices a land of their choice fo: Green creatures can't attack unless their controller sacrifices a land of their choice for each green creature they control that's attacking."
+  },
+  {
+   "carta": "Goblin Lyre",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: deal damage to you equal to the number of creatures that opponent or that planeswalker's controller controls"
+  },
+  {
+   "carta": "Descent into Madness",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: At the beginning of your upkeep, put a despair counter on this enchantment, then each player exiles X permanents they control and/or cards from their hand, wher"
+  },
+  {
+   "carta": "Minion of Leshrac",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unless_paid_continuation_dropped: If ~ deals damage to you this way, tap it"
+  },
+  {
+   "carta": "Nature's Wrath",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever a player puts a Swamp or black permanent onto the battlefield: Whenever a player puts a Swamp or black permanent onto the battlefield, that player sacrifices a Swamp or black permanent of their choice."
+  },
+  {
+   "carta": "Living Lore",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: As ~ enters, exile an instant or sorcery card from your graveyard."
+  },
+  {
+   "carta": "Magus of the Mind",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:where_x_binding: where X is one plus the number of spells cast this turn"
+  },
+  {
+   "carta": "Oracle en-Vec",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: During that player's next turn, the chosen creatures attack if able, and other creatures can't attack"
+  },
+  {
+   "carta": "Shuriken",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:granter_reference_unreached: Equipped creature has \"{T}, Unattach Shuriken: Shuriken deals 2 damage to target creature. That creature's controller gains control of ~ unless it was unattache"
+  },
+  {
+   "carta": "Booby Trap",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: The chosen player reveals each card they draw."
+  },
+  {
+   "carta": "Codespell Cleric",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if it was the second spell you cast this turn, put a +1/+1 counter on target creature"
+  },
+  {
+   "carta": "Widespread Panic",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever a spell or ability causes its controller to shuffle their libra: Whenever a spell or ability causes its controller to shuffle their library, that player puts a card from their hand on top of their library."
+  },
+  {
+   "carta": "Time to Reflect",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:block_history_partner: Exile target creature that blocked or was blocked by a Zombie this turn."
+  },
+  {
+   "carta": "Clockwork Steed",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: This ability can't cause the total number of +1/+0 counters on ~ to be greater than four"
+  },
+  {
+   "carta": "Invasive Surgery",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Delirium — If there are four or more card types among cards in your graveyard, search the graveyard, hand, and library of that spell's controller for any number"
+  },
+  {
+   "carta": "Tariff",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: Each player sacrifices the creature they control with the greatest mana value unless they pay that creature's mana cost. If two or more creatures a player contr"
+  },
+  {
+   "carta": "Case File Auditor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever you solve a Case: Whenever you solve a Case, look at the top six cards of your library. You may reveal an enchantment card from among them and put it into your hand. Put the rest"
+  },
+  {
+   "carta": "False Orders",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: block an attacking creature of your choice"
+  },
+  {
+   "carta": "Arcades Sabboth",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(it's not attacking): Each untapped creature you control gets +0/+2 as long as it's not attacking."
+  },
+  {
+   "carta": "Lost Legacy",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Choose a nonartifact, nonland card name. Search target player's graveyard, hand, and library for any number of cards with that name and exile them. That player "
+  },
+  {
+   "carta": "Takklemaggot",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: choose a creature that this card could enchant"
+  },
+  {
+   "carta": "Tawnos's Coffin",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Note the number and kind of counters that were on that creature"
+  },
+  {
+   "carta": "Infectious Rage",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: choose a creature at random ~ can enchant"
+  },
+  {
+   "carta": "Alpine Moon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: As ~ enters, choose a nonbasic land card name."
+  },
+  {
+   "carta": "Etched Host Doombringer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:otherwise: Otherwise"
+  },
+  {
+   "carta": "Academic Probation",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: with the chosen name"
+  },
+  {
+   "carta": "Sanity Grinding",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: For each blue mana symbol in the mana costs of the revealed cards, target opponent mills a card"
+  },
+  {
+   "carta": "Tresserhorn's Lord, Returned",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: sacrifice him unless you sacrifice three creatures, pay 3 life (unless: you sacrifice three creatures, pay 3 life)"
+  },
+  {
+   "carta": "Concussive Bolt",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Metalcraft — If you control three or more artifacts, creatures controlled by that player or by that planeswalker's controller can't block this turn."
+  },
+  {
+   "carta": "Imaginary Pet",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if you have a card in hand, return ~ to its owner's hand"
+  },
+  {
+   "carta": "Atalya, Samite Master",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Spend only white mana on X"
+  },
+  {
+   "carta": "Inspired Idea",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Your maximum hand size is reduced by three"
+  },
+  {
+   "carta": "Stronghold Gambit",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: The owner of each creature card revealed this way with the lowest mana value puts it onto the battlefield"
+  },
+  {
+   "carta": "Canal Courier",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever ~ and another creature attack different players: Whenever ~ and another creature attack different players, ~ can't be blocked this combat."
+  },
+  {
+   "carta": "Captain's Maneuver",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: The next X damage that would be dealt to target creature, planeswalker, or player this turn is dealt to another target creature, planeswalker, or player instead"
+  },
+  {
+   "carta": "Aura Barbs",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:each_source_attached_damage: each Aura attached to a creature deals 2 damage to the creature it's attached to"
+  },
+  {
+   "carta": "The Inner Light",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:it deals combat damage to a player: it deals combat damage to a player"
+  },
+  {
+   "carta": "Revealing Wind",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Optional_YouMay: Prevent all combat damage that would be dealt this turn. You may look at each face-down creature that's attacking or blocking."
+  },
+  {
+   "carta": "Oath of Mages",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'who has more life than they do and is their opponent'"
+  },
+  {
+   "carta": "Glava, Five-Advents Mage",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: have the value of X become 5"
+  },
+  {
+   "carta": "Graceful Takedown",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:shared_shield_split_unoffered: Not handled by the engine (structural): shared_shield_split_unoffered"
+  },
+  {
+   "carta": "Mercadian Atlas",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: if you didn't play a land this turn, you may draw a card"
+  },
+  {
+   "carta": "Shield Dancer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: {2}{W}: The next time target attacking creature would deal combat damage to ~ this turn, that creature deals that damage to itself instead."
+  },
+  {
+   "carta": "Sentinel",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: {0}: ~'s base toughness becomes equal to 1 plus the power of target creature blocking or blocked by ~."
+  },
+  {
+   "carta": "Bound",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:where_x_binding: where X is the number of colors that creature was"
+  },
+  {
+   "carta": "Fatal Lore",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: You destroy target creatures that player controls"
+  },
+  {
+   "carta": "Grisly Sigil",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:otherwise: Otherwise"
+  },
+  {
+   "carta": "Chameleon Spirit",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: ~'s power and toughness are each equal to the number of permanents of the chosen color your opponents control."
+  },
+  {
+   "carta": "Urza's Engine",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {3}: Attacking creatures banded with ~ gain trample until end of turn."
+  },
+  {
+   "carta": "Clarion Ultimatum",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: For each of those permanents, you may search your library for a card with the same name as that permanent"
+  },
+  {
+   "carta": "Soul Burn",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: gain life equal to the damage dealt, but not more than the amount of {B} spent on X, the player's life total before the damage was dealt, the planeswalker's loy"
+  },
+  {
+   "carta": "Balduvian Warlord",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: block an attacking creature of your choice"
+  },
+  {
+   "carta": "Ice Cauldron",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: note the type and amount of mana spent to pay this activation cost"
+  },
+  {
+   "carta": "Keeper of the Dead",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'who has at least two fewer creature cards in their graveyard than you do as you activate this ability'"
+  },
+  {
+   "carta": "Eelectrocute",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_AsLongAs: Eelectrocute deals 2 damage to any target. You may cast this card from your graveyard as long as you've rolled a 6 this turn. If you cast it this way and it wou"
+  },
+  {
+   "carta": "Essence of the Wild",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Creatures you control enter as a copy of ~."
+  },
+  {
+   "carta": "Illusionary Mask",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: If the creature that spell becomes as it resolves has not been turned face up and would assign or deal damage, be dealt damage, or become tapped, instead it's t"
+  },
+  {
+   "carta": "Predatory Advantage",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if that player didn't cast a creature spell this turn, create a 2/2 green Lizard creature token"
+  },
+  {
+   "carta": "Tsabo's Assassin",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: {T}: Destroy target creature if it shares a color with the most common color among all permanents or a color tied for most common. A creature destroyed this way"
+  },
+  {
+   "carta": "Honorable Passage",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: The next time a source of your choice would deal damage to any target this turn, prevent that damage. If damage from a red source is prevented this way, Honorab"
+  },
+  {
+   "carta": "Soul Echo",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: choose that for each 1 damage that would be dealt to you"
+  },
+  {
+   "carta": "Greensleeves",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: [+2]: Create a Giant Badger token."
+  },
+  {
+   "carta": "Haphazard Bombardment",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if two or more permanents you don't control have an aim counter on them, destroy one of those permanents at random"
+  },
+  {
+   "carta": "Paliano, the High City",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: Reveal this card as you draft it. The player to your right chooses a color, you choose another color, then the player to your left chooses a third color."
+  },
+  {
+   "carta": "Nebuchadnezzar",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: discard all cards with that name revealed this way"
+  },
+  {
+   "carta": "Lavabrink Venturer",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:inert_protection_quality_grant: Not handled by the engine (structural): inert_protection_quality_grant"
+  },
+  {
+   "carta": "Sarkhan's Whelp",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever you activate an ability of a Sarkhan planeswalker: Whenever you activate an ability of a Sarkhan planeswalker, ~ deals 1 damage to any target."
+  },
+  {
+   "carta": "Camel",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:as_long_as_gate: As long as ~ is attacking, prevent all damage Deserts would deal to ~ and to creatures banded with ~."
+  },
+  {
+   "carta": "Guardian Beast",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_AsLongAs: As long as this creature is untapped, noncreature artifacts you control can't be enchanted, they have indestructible, and other players can't gain control of th"
+  },
+  {
+   "carta": "Okk",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(unless a creature with greater power also attacks): This creature can't attack unless a creature with greater power also attacks."
+  },
+  {
+   "carta": "Bladecoil Serpent",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: for each {U}{U} spent to cast it, draw a card"
+  },
+  {
+   "carta": "Ashen Ghoul",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: Activate only during your upkeep and only if three or more creature cards are above this card"
+  },
+  {
+   "carta": "Stand or Fall",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: for each defending player, separate all creatures that player controls into two piles"
+  },
+  {
+   "carta": "Demonic Hordes",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:empty: No engine handler for Effect:empty"
+  },
+  {
+   "carta": "Illusionary Terrain",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: As ~ enters, choose two basic land types."
+  },
+  {
+   "carta": "Quarry Colossus",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: put target creature into its owner's library just beneath the top X cards of that library, where X is the number of Plains you control"
+  },
+  {
+   "carta": "Mist of Stagnation",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: choose a permanent for each card in their graveyard"
+  },
+  {
+   "carta": "Grizzled Angler",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: {T}: Mill two cards. Then if there is a colorless creature card in your graveyard, transform this creature."
+  },
+  {
+   "carta": "No Quarter",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: parse_target could not classify 'the blocking creature'"
+  },
+  {
+   "carta": "Sacellum Godspeaker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:reveal_any_number_card_filter: {T}: Reveal any number of creature cards with power 5 or greater from your hand. Add {G} for each card revealed this way."
+  },
+  {
+   "carta": "Mishra's War Machine",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unless_paid_continuation_dropped: If it deals damage to you this way, tap it"
+  },
+  {
+   "carta": "Antagonism",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: ~ deals 2 damage to that player unless one of their opponents was dealt damage this turn (unless: one of their opponents was dealt damage this turn)"
+  },
+  {
+   "carta": "Bioplasm",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: get +X/+Y"
+  },
+  {
+   "carta": "Rampaging Soulrager",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(there are two or more unlocked doors among Rooms you control: This creature gets +3/+0 as long as there are two or more unlocked doors among Rooms you control."
+  },
+  {
+   "carta": "Sword of the Ages",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: those creature cards"
+  },
+  {
+   "carta": "Johan",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:granter_reference_unreached: At the beginning of combat on your turn, you may have ~ gain \"~ can't attack\" until end of combat. If you do, attacking doesn't cause creatures you control to t"
+  },
+  {
+   "carta": "Eye of Singularity",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever a permanent other than a basic land enters: Whenever a permanent other than a basic land enters, destroy all other permanents with that name. They can't be regenerated."
+  },
+  {
+   "carta": "Volrath's Curse",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Enchanted creature can't attack or block, and its activated abilities can't be activated. That creature's controller may sacrifice a permanent of their choice f"
+  },
+  {
+   "carta": "Remove Enchantments",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: all Auras you own attached to permanents you control"
+  },
+  {
+   "carta": "Sunglasses of Urza",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: You may spend white mana as though it were red mana."
+  },
+  {
+   "carta": "Heretic's Punishment",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: deal damage to that permanent or player equal to the greatest mana value among the milled cards"
+  },
+  {
+   "carta": "Kudzu",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: That land's controller may attach ~ to a land of their choice"
+  },
+  {
+   "carta": "Twinning Glass",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: {1}, {T}: You may cast a spell from your hand without paying its mana cost if it has the same name as a spell that was cast this turn."
+  },
+  {
+   "carta": "Wall of Dust",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: can't attack during its controller's next turn"
+  },
+  {
+   "carta": "Camouflage",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Assign each pile to a different one of those attacking creatures at random"
+  },
+  {
+   "carta": "Creepy Puppeteer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if you attacked with exactly one other creature this combat, you may have that creature's base power and toughness become 4/3 until end of turn"
+  },
+  {
+   "carta": "Null Chamber",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Spells with the chosen names can't be cast and lands with the chosen names can't be played."
+  },
+  {
+   "carta": "Mindblaze",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: reveal their library"
+  },
+  {
+   "carta": "Dubious Challenge",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: choose one of the exiled cards and put it onto the battlefield under their control"
+  },
+  {
+   "carta": "Scorching Lava",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: can't be regenerated this turn and if it would die"
+  },
+  {
+   "carta": "Builder's Bane",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: deal damage to each player equal to the number of artifacts they controlled that were put into a graveyard this way"
+  },
+  {
+   "carta": "Tobias, Doomed Conqueror",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: for each nontoken creature you controlled that died this turn, create a 2/2 black Zombie creature token"
+  },
+  {
+   "carta": "Retriever Phoenix",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:as_long_as_gate: As long as this card is in your graveyard, if you would learn, you may instead return this card to the battlefield."
+  },
+  {
+   "carta": "Glarecaster",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: {5}{W}: The next time damage would be dealt to ~ and/or you this turn, that damage is dealt to any target instead."
+  },
+  {
+   "carta": "Howling Galefang",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(you own a card in exile that has an Adventure): This creature has haste as long as you own a card in exile that has an Adventure."
+  },
+  {
+   "carta": "Inferno Trap",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Duration_ThisTurn: If you've been dealt damage by two or more creatures this turn, you may pay {R} rather than pay this spell's mana cost. Inferno Trap deals 4 damage to target cr"
+  },
+  {
+   "carta": "Rohgahh of Kher Keep",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:chosen_recipient_gain_control: an opponent gains control of objects other than the source"
+  },
+  {
+   "carta": "Monstrous War-Leech",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: As ~ enters, if it was kicked, mill four cards."
+  },
+  {
+   "carta": "Forget",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: draw as many cards as they discarded this way"
+  },
+  {
+   "carta": "Rite of Ruin",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Choose an order for artifacts, creatures, and lands. Each player sacrifices one permanent of their choice of the first type, sacrifices two of their choice of t"
+  },
+  {
+   "carta": "Whipkeeper",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: {T}: ~ deals damage to target creature equal to the damage already dealt to it this turn."
+  },
+  {
+   "carta": "Circling Vultures",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: sacrifice ~ unless you exile the top creature card of your graveyard (unless: you exile the top creature card of your graveyard)"
+  },
+  {
+   "carta": "Bull-Rush Bruiser",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if your team controls another Warrior, ~ gains first strike until end of turn"
+  },
+  {
+   "carta": "Anti-Magic Aura",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Enchanted creature can't be the target of spells.: Enchanted creature can't be the target of spells and can't be enchanted by other Auras."
+  },
+  {
+   "carta": "Artifact Ward",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Enchanted creature can't be the target of abilities from artifact sources: Enchanted creature can't be the target of abilities from artifact sources."
+  },
+  {
+   "carta": "Wall of Caltrops",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if at least one other Wall creature is blocking that creature and no non-Wall creatures are blocking that creature, ~ gains banding until end of turn"
+  },
+  {
+   "carta": "Nature's Blessing",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: {G}{W}, Discard a card: Put a +1/+1 counter on target creature or that creature gains banding, first strike, or trample."
+  },
+  {
+   "carta": "Erebos's Titan",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever a creature card leaves an opponent's graveyard: Whenever a creature card leaves an opponent's graveyard, you may discard a card. If you do, return this card from your graveyard to your hand."
+  },
+  {
+   "carta": "Flitwing, Lyev Detective",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Replacement_Instead: If you would create one or more tokens, you may create that many Clue tokens instead."
+  },
+  {
+   "carta": "Snowfall",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:instead_condition: If that Island is snow, its controller may add an additional {U}{U} instead"
+  },
+  {
+   "carta": "General Jarkeld",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: each creature that's blocking exactly one of those attacking creatures stops blocking it and is blocking the other attacking creature"
+  },
+  {
+   "carta": "Emblazoned Golem",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: No more than one mana of each color may be spent this way."
+  },
+  {
+   "carta": "Essence Vortex",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_Unless: Destroy target creature unless its controller pays life equal to its toughness. A creature destroyed this way can't be regenerated."
+  },
+  {
+   "carta": "Shimatsu the Bloodcloaked",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:enters_with_clause: As ~ enters, sacrifice any number of permanents. ~ enters with that many +1/+1 counters on it."
+  },
+  {
+   "carta": "Pipsqueak, Rebel Strongarm",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(unless he has a +1/+1 counter on him): Pipsqueak can't attack alone unless he has a +1/+1 counter on him."
+  },
+  {
+   "carta": "Struggle for Sanity",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: return the cards they exiled this way to their hand"
+  },
+  {
+   "carta": "Carry Away",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: unattach enchanted Equipment"
+  },
+  {
+   "carta": "Snowblind",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Enchanted creature gets -X/-Y. If that creature is attacking, X is the number of snow lands defending player controls. Otherwise, X is the number of snow lands "
+  },
+  {
+   "carta": "Circle of Affliction",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever a source of the chosen color deals damage to you: Whenever a source of the chosen color deals damage to you, you may pay {1}. If you do, target player loses 1 life and you gain 1 life."
+  },
+  {
+   "carta": "Henge Walker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:enters_with_gate: Adamant — If at least three mana of the same color was spent to cast this spell, ~ enters with a +1/+1 counter on it."
+  },
+  {
+   "carta": "Paladin of Prahv",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:target creature deals damage: target creature deals damage"
+  },
+  {
+   "carta": "Kjeldoran Royal Guard",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: {T}: All combat damage that would be dealt to you by unblocked creatures this turn is dealt to ~ instead."
+  },
+  {
+   "carta": "Chaos Lord",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: ~ can attack as though it had haste unless it entered this turn."
+  },
+  {
+   "carta": "Kemba's Legion",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: ~ can block an additional creature each combat for each Equipment attached to ~."
+  },
+  {
+   "carta": "Menacing Ogre",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: When this creature enters, each player secretly chooses a number. Then those numbers are revealed. Each player with the highest number loses that much life. If "
+  },
+  {
+   "carta": "Roiling Horror",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: ~'s power and toughness are each equal to your life total minus the life total of an opponent with the most life."
+  },
+  {
+   "carta": "Hakim, Loreweaver",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: Activate only during your upkeep and only if ~ isn't enchanted"
+  },
+  {
+   "carta": "Falling Timber",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:prevent_damage_recipient_target_role: prevent all combat damage another target creature would deal"
+  },
+  {
+   "carta": "Rise",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: target creature on the battlefield"
+  },
+  {
+   "carta": "Fall",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: discard each nonland card revealed this way"
+  },
+  {
+   "carta": "Heightened Awareness",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: As ~ enters, discard your hand."
+  },
+  {
+   "carta": "Peace Talks",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: This turn and next turn, creatures can't attack, and players and permanents can't be the targets of spells or activated abilities."
+  },
+  {
+   "carta": "Tahngarth's Rage",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(it's attacking): Enchanted creature gets +3/+0 as long as it's attacking. Otherwise, it gets -2/-1."
+  },
+  {
+   "carta": "Rally the Horde",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: repeat this process"
+  },
+  {
+   "carta": "Vizier of the Anointed",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever you activate an eternalize or embalm ability: Whenever you activate an eternalize or embalm ability, draw a card."
+  },
+  {
+   "carta": "Time and Tide",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Simultaneously, all phased-out creatures phase in and all creatures with phasing phase out."
+  },
+  {
+   "carta": "Cornered Market",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Players can't play nonbasic lands with the same name as a nontoken permanent."
+  },
+  {
+   "carta": "Steam Vines",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: That player attaches ~ to a land of their choice"
+  },
+  {
+   "carta": "Hipparion",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(you pay {1}): This creature can't block creatures with power 3 or greater unless you pay {1}."
+  },
+  {
+   "carta": "Glyph of Delusion",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: Put X glyph counters on target creature that target Wall blocked this turn, where X is the power of that blocked creature. The creature gains \"~ doesn't untap d"
+  },
+  {
+   "carta": "Elephant Resurgence",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Each player creates a green Elephant creature token. Those creatures have \"~'s power and toughness are each equal to the number of creature cards in its control"
+  },
+  {
+   "carta": "Sheltered Valley",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: If ~ would enter, instead sacrifice each other permanent named Sheltered Valley you control, then put ~ onto the battlefield."
+  },
+  {
+   "carta": "Aurora Champion",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if your team controls another Warrior, tap target creature"
+  },
+  {
+   "carta": "Searing Rays",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: deal damage to each player equal to the number of creatures of that color that player controls"
+  },
+  {
+   "carta": "Three Wishes",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:delayed_unplayed_exile_sweep: No engine handler for Effect:delayed_unplayed_exile_sweep"
+  },
+  {
+   "carta": "Thirsting Axe",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if equipped creature didn't deal combat damage to a creature this turn, sacrifice it"
+  },
+  {
+   "carta": "Arcum's Whistle",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: {3}, {T}: Choose target non-Wall creature the active player has controlled continuously since the beginning of the turn. That player may pay {X}, where X is tha"
+  },
+  {
+   "carta": "Trap Runner",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Activate only during combat after blockers are declared"
+  },
+  {
+   "carta": "Wicked Akuba",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Duration_ThisTurn: {B}: Target player dealt damage by this creature this turn loses 1 life."
+  },
+  {
+   "carta": "Suppress",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: At the beginning of the end step of that player's next turn, that player returns those cards to their hand"
+  },
+  {
+   "carta": "Reclamation",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(unless their controller sacrifices a land of their choice fo: Black creatures can't attack unless their controller sacrifices a land of their choice for each black creature they control that's attacking."
+  },
+  {
+   "carta": "Rakdos Augermage",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: discard a card of target opponent's choice"
+  },
+  {
+   "carta": "Soulquake",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: all creature cards in graveyards"
+  },
+  {
+   "carta": "Friendly Fire",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: deal damage to that creature"
+  },
+  {
+   "carta": "Even the Odds",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:casting_restriction: Cast this spell only if you control fewer creatures than each opponent."
+  },
+  {
+   "carta": "Keeper of the Mind",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'who has at least two more cards in hand than you do as you activate this ability'"
+  },
+  {
+   "carta": "Razor Boomerang",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:granter_reference_unreached: Equipped creature has \"{T}, Unattach Razor Boomerang: It deals 1 damage to any target. Return Razor Boomerang to its owner's hand.\""
+  },
+  {
+   "carta": "Pale Moon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Until end of turn, if a player taps a nonbasic land for mana, it produces colorless mana instead of any other type."
+  },
+  {
+   "carta": "Insubordination",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: ~ deals 2 damage to that player unless that creature attacked this turn (unless: that creature attacked this turn)"
+  },
+  {
+   "carta": "Species 8472",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:~ can't be the target of abilities from artifact sources your opponents c: ~ can't be the target of abilities from artifact sources your opponents control."
+  },
+  {
+   "carta": "Chromatic Armor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:prevention_source_scope: Prevent all damage that would be dealt to enchanted creature by sources of the last chosen color."
+  },
+  {
+   "carta": "Rebound",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: The new target must be a player"
+  },
+  {
+   "carta": "Rhystic Scrying",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Draw three cards. Then if any player pays {2}, discard three cards."
+  },
+  {
+   "carta": "Grenzo's Rebuttal",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: choose an artifact, a creature, and a land from among the permanents controlled by the player to their left"
+  },
+  {
+   "carta": "Heat Wave",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(unless their controller pays 1 life for each blocking creatu: Nonblue creatures can't block creatures you control unless their controller pays 1 life for each blocking creature they control."
+  },
+  {
+   "carta": "Tenacious Hunter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(a creature has a -1/-1 counter on it): As long as a creature has a -1/-1 counter on it, this creature has vigilance and deathtouch."
+  },
+  {
+   "carta": "Dispossess",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Choose an artifact card name. Search target opponent's graveyard, hand, and library for any number of cards with the chosen name and exile them. Then that playe"
+  },
+  {
+   "carta": "Rock Hydra",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: For each 1 damage that would be dealt to ~, if it has a +1/+1 counter on it, remove a +1/+1 counter from it and prevent that 1 damage."
+  },
+  {
+   "carta": "Aquamorph Entity",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:modal-enters-face-up: or is turned face up"
+  },
+  {
+   "carta": "Tetsuo Umezawa",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:~ can't be the target of Aura spells.: ~ can't be the target of Aura spells."
+  },
+  {
+   "carta": "Giant Turtle",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: This creature can't attack if it attacked during your last turn."
+  },
+  {
+   "carta": "Encase in Ice",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:3_of_4: Flash / Enchant red or green creature"
+  },
+  {
+   "carta": "Glass Asp",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: lose 2 life at the beginning of their next draw step"
+  },
+  {
+   "carta": "Coral Fighters",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: look at the top card of defending player's library"
+  },
+  {
+   "carta": "Drought",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Spells cost an additional \"Sacrifice a Swamp\" to cast for each black mana symbol in their mana costs."
+  },
+  {
+   "carta": "Hooded Horror",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(as long as defending player controls the most creatures or i: This creature can't be blocked as long as defending player controls the most creatures or is tied for the most."
+  },
+  {
+   "carta": "Mirror Golem",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:inert_protection_quality_grant: Not handled by the engine (structural): inert_protection_quality_grant"
+  },
+  {
+   "carta": "Benthic Explorers",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: {T}, Untap a tapped land an opponent controls: Add one mana of any type that land could produce."
+  },
+  {
+   "carta": "Worms of the Earth",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: At the beginning of each upkeep, any player may sacrifice two lands of their choice or have this enchantment deal 5 damage to that player. If a player does eith"
+  },
+  {
+   "carta": "Spellbane Centaur",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Creatures you control can't be the targets of blue spells or abilities fr: Creatures you control can't be the targets of blue spells or abilities from blue sources."
+  },
+  {
+   "carta": "Search for Survivors",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Reorder your graveyard at random. An opponent chooses a card at random in your graveyard. If it's a creature card, put it onto the battlefield. Otherwise, exile"
+  },
+  {
+   "carta": "Ydwen Efreet",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Creatures it was blocking that had become blocked by only ~ this combat become unblocked"
+  },
+  {
+   "carta": "Dormant Gomazoa",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever you become the target of a spell: Whenever you become the target of a spell, you may untap ~."
+  },
+  {
+   "carta": "Cloak of Confusion",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: assign no combat damage"
+  },
+  {
+   "carta": "Barrin's Spite",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Their controller chooses and sacrifices one of them"
+  },
+  {
+   "carta": "Tourach's Chant",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: ~ deals 3 damage to that player unless they put a -1/-1 counter on a creature they control (unless: they put a -1/-1 counter on a creature they control)"
+  },
+  {
+   "carta": "Samite Ministration",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:damage from a black or red source is prevented this way: damage from a black or red source is prevented this way"
+  },
+  {
+   "carta": "Delif's Cube",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {2}, {T}: This turn, when target creature you control attacks and isn't blocked, it assigns no combat damage this turn and you put a cube counter on ~."
+  },
+  {
+   "carta": "Reviving Vapors",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:revealed_remainder_graveyard_order: all other cards revealed this way into graveyard"
+  },
+  {
+   "carta": "Krovikan Vampire",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if a creature dealt damage by ~ this turn died, put that card onto the battlefield under your control. Sacrifice it when you lose control of ~"
+  },
+  {
+   "carta": "Bloodfire Enforcers",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(an instant card and a sorcery card are in your graveyard): This creature has first strike and trample as long as an instant card and a sorcery card are in your graveyard."
+  },
+  {
+   "carta": "Scarwood Bandits",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: {2}{G}, {T}: Unless an opponent pays {2}, gain control of target artifact for as long as ~ remains on the battlefield."
+  },
+  {
+   "carta": "Misfortune",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:2_of_3: An opponent chooses one — / • You put a +1/+1 counter on each creature you control and gain 4 life. / • You put a -1/-1 counter on each creature that player con"
+  },
+  {
+   "carta": "Veiled Serpent",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: it becomes a 4/4 Serpent creature with \"~ can't attack unless defending player controls an Island.\" (unless: defending player controls an island.\")"
+  },
+  {
+   "carta": "Clockwork Beast",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: This ability can't cause the total number of +1/+0 counters on ~ to be greater than seven"
+  },
+  {
+   "carta": "Ertai's Familiar",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {U}: Until your next upkeep, ~ can't phase out."
+  },
+  {
+   "carta": "Flaming Gambit",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: deal that damage to it instead"
+  },
+  {
+   "carta": "The Prismatic Piper",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: If ~ is your commander, choose a color before the game begins. ~ is the chosen color."
+  },
+  {
+   "carta": "Windwright Mage",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(an artifact card is in your graveyard): This creature has flying as long as an artifact card is in your graveyard."
+  },
+  {
+   "carta": "Thoughtcutter Agent",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: {U}{B}, {T}: Target player loses 1 life and reveals their hand."
+  },
+  {
+   "carta": "Tahngarth's Glare",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: put them back in any order"
+  },
+  {
+   "carta": "Candles of Leng",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:otherwise: Otherwise"
+  },
+  {
+   "carta": "Psychic Allergy",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:where_x_binding: where X is the number of nontoken permanents of the chosen color they control"
+  },
+  {
+   "carta": "False Dawn",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: Until end of turn, spells and abilities you control that would add colored mana instead add that much white mana. Until end of turn, you may spend white mana as"
+  },
+  {
+   "carta": "Mind Extraction",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: discard all cards of each of the sacrificed creature's colors"
+  },
+  {
+   "carta": "Spoils of War",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: X is the number of artifact and/or creature cards in an opponent's graveyard as you cast this spell. Distribute X +1/+1 counters among any number of target crea"
+  },
+  {
+   "carta": "Bazaar of Wonders",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Whenever a player casts a spell, counter it if a card with the same name is in a graveyard or a nontoken permanent with the same name is on the battlefield."
+  },
+  {
+   "carta": "Halfdane",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: ~'s base power and toughness become equal to the power and toughness of target creature other than ~ until the end of your next upkeep"
+  },
+  {
+   "carta": "Tek",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(you control a Plains, has flying as long as you control an I: This creature gets +0/+2 as long as you control a Plains, has flying as long as you control an Island, gets +2/+0 as long as you control a Swamp, has first stri"
+  },
+  {
+   "carta": "Arcum's Sleigh",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: Activate only during combat and only if defending player controls a snow land"
+  },
+  {
+   "carta": "Guard Dogs",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: {2}{W}, {T}: Choose a permanent you control. Prevent all combat damage target creature would deal this turn if it shares a color with that permanent."
+  },
+  {
+   "carta": "Scrying Glass",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: {3}, {T}: Choose a number greater than 0 and a color. Target opponent reveals their hand. If that opponent reveals exactly the chosen number of cards of the cho"
+  },
+  {
+   "carta": "Malignant Growth",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: deal damage to the player equal to the number of cards they drew this way"
+  },
+  {
+   "carta": "Lumengrid Augur",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: {1}, {T}: Target player draws a card, then discards a card. If that player discards an artifact card this way, untap this creature."
+  },
+  {
+   "carta": "Guiding Spirit",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: {T}: If the top card of target player's graveyard is a creature card, put that card on top of that player's library."
+  },
+  {
+   "carta": "Pure Intentions",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:a spell or ability an opponent controls causes you to discard cards: a spell or ability an opponent controls causes you to discard cards"
+  },
+  {
+   "carta": "Barrow Ghoul",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: sacrifice ~ unless you exile the top creature card of your graveyard (unless: you exile the top creature card of your graveyard)"
+  },
+  {
+   "carta": "Tidal Flats",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: creatures you control blocking that creature gain first strike"
+  },
+  {
+   "carta": "Desecrator Hag",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: When this creature enters, return to your hand the creature card in your graveyard with the greatest power. If two or more cards are tied for greatest power, yo"
+  },
+  {
+   "carta": "Vengeful Firebrand",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(a Warrior card is in your graveyard): This creature has haste as long as a Warrior card is in your graveyard."
+  },
+  {
+   "carta": "Structural Collapse",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: a land of their choice"
+  },
+  {
+   "carta": "Clockwork Avian",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: This ability can't cause the total number of +1/+0 counters on ~ to be greater than four"
+  },
+  {
+   "carta": "Spectral Shield",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Enchanted creature gets +0/+2 and can't be the target of spells.: Enchanted creature gets +0/+2 and can't be the target of spells."
+  },
+  {
+   "carta": "Retribution",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: choose and sacrifices one of those creatures"
+  },
+  {
+   "carta": "Karona's Zealot",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: all damage that would be dealt to it this turn is dealt to target creature instead"
+  },
+  {
+   "carta": "Backdraft",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: deal damage to that player equal to half the damage dealt by one of those sorcery spells this turn, rounded down"
+  },
+  {
+   "carta": "Frankenstein's Monster",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: As ~ enters, exile X creature cards from your graveyard. If you can't, put ~ into its owner's graveyard instead of onto the battlefield. For each creature card "
+  },
+  {
+   "carta": "Gurzigost",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: sacrifice ~ unless you put two cards from your graveyard on the bottom of your library (unless: you put two cards from your graveyard on the bottom of your libr"
+  },
+  {
+   "carta": "Merseine",
+   "estado": "bloqueada",
+   "motivo": "lacuna Cost:Pay enchanted creature's mana cost: Pay enchanted creature's mana cost"
+  },
+  {
+   "carta": "Dead Ringers",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: Destroy two target nonblack creatures unless either one is a color the other isn't. They can't be regenerated."
+  },
+  {
+   "carta": "Ouphe Vandals",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: {G}, Sacrifice this creature: Counter target activated ability from an artifact source and destroy that artifact if it's on the battlefield."
+  },
+  {
+   "carta": "Shapeshifter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: ~'s power is equal to the last chosen number and its toughness is equal to 7 minus that number."
+  },
+  {
+   "carta": "Veteran's Voice",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Activate only"
+  },
+  {
+   "carta": "Sworn Defender",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {1}: ~'s power becomes the toughness of target creature blocking or being blocked by ~ minus 1 until end of turn, and its toughness becomes 1 plus the power of "
+  },
+  {
+   "carta": "Kai Winn, Faithless Leader",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever an opponent activates an ability of a source with the chosen na: Whenever an opponent activates an ability of a source with the chosen name, that player loses 3 life."
+  },
+  {
+   "carta": "Scrounge",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Target opponent chooses an artifact card in their graveyard. Put that card onto the battlefield under your control."
+  },
+  {
+   "carta": "Swimmer in Nightmares",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(there are ten or more cards in a single graveyard): This creature gets +3/+0 as long as there are ten or more cards in a single graveyard."
+  },
+  {
+   "carta": "Phyrexian Grimoire",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: {4}, {T}: Target opponent chooses one of the top two cards of your graveyard. Exile that card and put the other one into your hand."
+  },
+  {
+   "carta": "Eye of Yawgmoth",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: {3}, {T}, Sacrifice a creature: Reveal a number of cards from the top of your library equal to the sacrificed creature's power. Put one into your hand and exile"
+  },
+  {
+   "carta": "Acidic Dagger",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Activate only before blockers are declared"
+  },
+  {
+   "carta": "Butcher Orgg",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: You may assign ~'s combat damage divided as you choose among defending player and/or any number of creatures they control."
+  },
+  {
+   "carta": "Kill-Suit Cultist",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: {B}, Sacrifice ~: The next time damage would be dealt to target creature this turn, destroy that creature instead."
+  },
+  {
+   "carta": "Cyclopean Tomb",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: at the beginning of each of your upkeeps for the rest of the game, remove all mire counters from a land that a mire counter was put onto with ~ but that a mire "
+  },
+  {
+   "carta": "Alloy Golem",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: ~ is the chosen color."
+  },
+  {
+   "carta": "Firestorm Phoenix",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Until that player's next turn, that player plays with that card revealed in their hand and can't play it"
+  },
+  {
+   "carta": "Curse Artifact",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: ~ deals 2 damage to that player unless they sacrifice that artifact (unless: they sacrifice that artifact)"
+  },
+  {
+   "carta": "Arsenal Thresher",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:enters_with_clause: As ~ enters, you may reveal any number of other artifact cards from your hand. ~ enters with a +1/+1 counter on it for each card revealed this way."
+  },
+  {
+   "carta": "Jandor's Ring",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Duration_ThisTurn: {2}, {T}, Discard the last card you drew this turn: Draw a card."
+  },
+  {
+   "carta": "Adarkar Unicorn",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: {T}: Add {U} or {C}{U}. Spend this mana only to pay cumulative upkeep costs."
+  },
+  {
+   "carta": "Domineer",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Enchant artifact creature"
+  },
+  {
+   "carta": "Aether Searcher",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: Reveal this card as you draft it. Reveal the next card you draft and note its name."
+  },
+  {
+   "carta": "Farrel's Mantle",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: the attacking creature assigns no combat damage"
+  },
+  {
+   "carta": "Coral Net",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Enchant green or white creature"
+  },
+  {
+   "carta": "Spiritual Focus",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever a spell or ability an opponent controls causes you to discard a: Whenever a spell or ability an opponent controls causes you to discard a card, you gain 2 life and you may draw a card."
+  },
+  {
+   "carta": "Urborg Stalker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if that player controls a nonblack, nonland permanent, ~ deals 1 damage to that player"
+  },
+  {
+   "carta": "Harvest Mage",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {G}, {T}, Discard a card: Until end of turn, if you tap a land for mana, it produces one mana of a color of your choice instead of any other type and amount."
+  },
+  {
+   "carta": "Mad Dog",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if ~ didn't attack or come under your control this turn, sacrifice it"
+  },
+  {
+   "carta": "Nafs Asp",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: lose 1 life at the beginning of their next draw step"
+  },
+  {
+   "carta": "Call to Arms",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(the chosen color is the most common color among nontoken per: White creatures get +1/+1 as long as the chosen color is the most common color among nontoken permanents the chosen player controls but isn't tied for most comm"
+  },
+  {
+   "carta": "Barrin's Unmaking",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Return target permanent to its owner's hand if that permanent shares a color with the most common color among all permanents or a color tied for most common."
+  },
+  {
+   "carta": "Wand of Ith",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: the player discards it unless they pay life equal to its mana value (unless: they pay life equal to its mana value)"
+  },
+  {
+   "carta": "Melee",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: You choose which creatures block this combat and how those creatures block."
+  },
+  {
+   "carta": "Spectral Cloak",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(it's untapped): Enchanted creature has shroud as long as it's untapped."
+  },
+  {
+   "carta": "Mercenary Informer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:CantBeTargetedBy: ~ can't be the target of black spells or abilities from black sources."
+  },
+  {
+   "carta": "Tropical Storm",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: ~ deals X damage to each creature with flying and 1 additional damage to each blue creature."
+  },
+  {
+   "carta": "Reflecting Mirror",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: The new target must be a player"
+  },
+  {
+   "carta": "Urza's Miter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if it wasn't sacrificed, you may pay {3}. If you do, draw a card"
+  },
+  {
+   "carta": "Thelon's Chant",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: ~ deals 3 damage to that player unless the player puts a -1/-1 counter on a creature they control (unless: the player puts a -1/-1 counter on a creature they co"
+  },
+  {
+   "carta": "Escaped Shapeshifter",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:inert_protection_quality_grant: Not handled by the engine (structural): inert_protection_quality_grant"
+  },
+  {
+   "carta": "Ogre Geargrabber",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: When you lose control of that Equipment, unattach it"
+  },
+  {
+   "carta": "Rhystic Syphon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:empty: Unless target player pays {3}, that player loses 5 life and you gain 5 life."
+  },
+  {
+   "carta": "Azra Bladeseeker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: who discarded a card this way draws a card"
+  },
+  {
+   "carta": "Balduvian Shaman",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {T}: Change the text of target white enchantment you control that doesn't have cumulative upkeep by replacing all instances of one color word with another.  Tha"
+  },
+  {
+   "carta": "Giant Albatross",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: for each creature that dealt damage to ~ this turn, destroy that creature"
+  },
+  {
+   "carta": "Common Cause",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(they all share a color): Nonartifact creatures get +2/+2 as long as they all share a color."
+  },
+  {
+   "carta": "Clockwork Swarm",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: This ability can't cause the total number of +1/+0 counters on ~ to be greater than four"
+  },
+  {
+   "carta": "Development",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: Create a 3/1 red Elemental creature token unless any opponent has you draw a card. Repeat this process two more times."
+  },
+  {
+   "carta": "Winnow",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Destroy target nonland permanent if another permanent with the same name is on the battlefield. Draw a card."
+  },
+  {
+   "carta": "Deep Water",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {U}: Until end of turn, if you tap a land you control for mana, it produces {U} instead of any other type."
+  },
+  {
+   "carta": "City in a Bottle",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Players can't cast spells or play lands with a name originally printed in the Arabian Nights expansion."
+  },
+  {
+   "carta": "Lunar Rejection",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:2_of_3: Cleave {3}{U} / Return target [Wolf or Werewolf] creature to its owner's hand."
+  },
+  {
+   "carta": "Dwarven Sea Clan",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Activate only before the end of combat step"
+  },
+  {
+   "carta": "Autumn Willow",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:targeting_bypass_unmodeled: {G}: Until end of turn, ~ can be the target of spells and abilities controlled by target player as though it didn't have shroud."
+  },
+  {
+   "carta": "Reverse Polarity",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: You gain X life, where X is twice the damage dealt to you so far this turn by artifacts."
+  },
+  {
+   "carta": "Discordant Dirge",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: {B}, Sacrifice this enchantment: Look at target opponent's hand and choose up to X cards from it, where X is the number of verse counters on this enchantment. T"
+  },
+  {
+   "carta": "Opal Titan",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:inert_protection_quality_grant: Not handled by the engine (structural): inert_protection_quality_grant"
+  },
+  {
+   "carta": "Worldheart Phoenix",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: You may cast this card from your graveyard by paying {W}{U}{B}{R}{G} rather than paying its mana cost. If you do, it enters with two +1/+1 counters on it."
+  },
+  {
+   "carta": "Instill Furor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: sacrifice ~ unless it attacked this turn (unless: it attacked this turn)"
+  },
+  {
+   "carta": "Keeper of the Beasts",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'who controls more creatures than you do as you activate this ability'"
+  },
+  {
+   "carta": "Taste of Paradise",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: You gain 3 life plus an additional 3 life for each additional {1}{G} you paid."
+  },
+  {
+   "carta": "Heart of Bogardan",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:When a player doesn't pay ~'s cumulative upkeep: When a player doesn't pay ~'s cumulative upkeep, ~ deals X damage to target player or planeswalker and each creature that player or that planeswalker's controll"
+  },
+  {
+   "carta": "Stromgald Spy",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: have defending player play with their hand revealed"
+  },
+  {
+   "carta": "Pyramids",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: The next time target land would be destroyed this turn, remove all damage marked on it instead"
+  },
+  {
+   "carta": "Floodtide Serpent",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(unless you return an enchantment you control to its owner's : This creature can't attack unless you return an enchantment you control to its owner's hand."
+  },
+  {
+   "carta": "Lobotomy",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Search that player's graveyard, hand, and library for all cards with the same name as the chosen card"
+  },
+  {
+   "carta": "Barbarian Guides",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: gain snow landwalk of the chosen type"
+  },
+  {
+   "carta": "Nimbus Champion",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Whenever this creature attacks, you may return target creature to its owner's hand if that creature's power is less than or equal to the number of Warriors your"
+  },
+  {
+   "carta": "Phosphorescent Feast",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:reveal_any_number_card_filter: Chroma — Reveal any number of cards in your hand. You gain 2 life for each green mana symbol in those cards' mana costs."
+  },
+  {
+   "carta": "Flowstone Sculpture",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: {2}, Discard a card: Put a +1/+1 counter on ~ or ~ gains flying, first strike, or trample."
+  },
+  {
+   "carta": "Keeper of the Flame",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'who has more life than you do as you activate this ability'"
+  },
+  {
+   "carta": "Runesword",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: the creature dealt damage can't be regenerated"
+  },
+  {
+   "carta": "Venarian Glimmer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: choose a nonland card with mana value X or less from it"
+  },
+  {
+   "carta": "Wood Elemental",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: ~'s power and toughness are each equal to the number of Forests sacrificed as it entered."
+  },
+  {
+   "carta": "Fasting",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: If you would begin your draw step, you may skip that step instead. If you do, you gain 2 life."
+  },
+  {
+   "carta": "Hazduhr the Abbot",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: {X}, {T}: The next X damage that would be dealt this turn to target white creature you control is dealt to ~ instead."
+  },
+  {
+   "carta": "Fungal Shambler",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: draw a card and that opponent discards a card"
+  },
+  {
+   "carta": "Personal Incarnation",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: {0}: The next 1 damage that would be dealt to ~ this turn is dealt to its owner instead. Only ~'s owner may activate this ability."
+  },
+  {
+   "carta": "Shadowbane",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: The next time a source of your choice would deal damage to you and/or creatures you control this turn, prevent that damage. If damage from a black source is pre"
+  },
+  {
+   "carta": "Cephalid Shrine",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unless_payment: counter that spell unless that player pays {X}, where X is the number of cards in all graveyards with the same name as the spell"
+  },
+  {
+   "carta": "Tainted Specter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: {1}{B}{B}, {T}: Target player discards a card unless they put a card from their hand on top of their library. If that player discards a card this way, ~ deals 1"
+  },
+  {
+   "carta": "Cocoon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:cant_rider_without_zone_change_antecedent: If you can't, sacrifice it, put a +1/+1 counter on enchanted creature, and that creature gains flying"
+  },
+  {
+   "carta": "Arcane Savant",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Before you shuffle your deck to start the game, you may reveal this card from your deck and exile an instant or sorcery card you drafted that isn't in your deck"
+  },
+  {
+   "carta": "Mask of Intolerance",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if there are four or more basic land types among lands that player controls, ~ deals 3 damage to that player"
+  },
+  {
+   "carta": "Bartel Runeaxe",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:~ can't be the target of Aura spells.: ~ can't be the target of Aura spells."
+  },
+  {
+   "carta": "Mirrorwood Treefolk",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: {2}{R}{W}: The next time damage would be dealt to ~ this turn, that damage is dealt to any target instead."
+  },
+  {
+   "carta": "Wiitigo",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:otherwise: Otherwise"
+  },
+  {
+   "carta": "Controlled Instincts",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Enchant red or green creature"
+  },
+  {
+   "carta": "Rebel Informer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:CantBeTargetedBy: ~ can't be the target of white spells or abilities from white sources."
+  },
+  {
+   "carta": "Blazing Effigy",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:where_x_binding: where X is 3 plus the amount of damage dealt to ~ this turn by other sources named Blazing Effigy"
+  },
+  {
+   "carta": "Dracoplasm",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: As ~ enters, sacrifice any number of creatures. ~'s power becomes the total power of those creatures and its toughness becomes their total toughness."
+  },
+  {
+   "carta": "Spiritual Sanctuary",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if that player controls a Plains, they gain 1 life"
+  },
+  {
+   "carta": "Daniels, Temporal Agent",
+   "estado": "bloqueada",
+   "motivo": "lacuna Cost:Put this card from your graveyard on the bottom of your library: Put this card from your graveyard on the bottom of your library"
+  },
+  {
+   "carta": "Elder Spawn",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:empty: No engine handler for Effect:empty"
+  },
+  {
+   "carta": "Mangara's Equity",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever a creature of the chosen color deals damage to you or a white c: Whenever a creature of the chosen color deals damage to you or a white creature you control, ~ deals that much damage to that creature."
+  },
+  {
+   "carta": "Goblin Flotilla",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:empty: No engine handler for Effect:empty"
+  },
+  {
+   "carta": "Orcish Conscripts",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(unless at least two other creatures attack): This creature can't attack unless at least two other creatures attack."
+  },
+  {
+   "carta": "Oracle's Attendants",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: {T}: All damage that would be dealt to target creature this turn by a source of your choice is dealt to ~ instead."
+  },
+  {
+   "carta": "Torrent of Lava",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:granter_reference_unreached: As long as ~ is on the stack, each creature has \"{T}: Prevent the next 1 damage that would be dealt to ~ by ~ this turn.\""
+  },
+  {
+   "carta": "Rumbling Aftershocks",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: deal damage to any target equal to the number of times that spell was kicked"
+  },
+  {
+   "carta": "Grim Reminder",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: who cast a spell this turn with the same name as that card loses 6 life"
+  },
+  {
+   "carta": "Pale Wayfarer",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:structural:inert_protection_quality_grant: Not handled by the engine (structural): inert_protection_quality_grant"
+  },
+  {
+   "carta": "Unforge",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Destroy target Equipment. If that Equipment was attached to a creature, Unforge deals 2 damage to that creature."
+  },
+  {
+   "carta": "Reap Intellect",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: choose nonland cards from it"
+  },
+  {
+   "carta": "Karplusan Strider",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:CantBeTargetedBy: ~ can't be the target of blue or black spells."
+  },
+  {
+   "carta": "Superior Numbers",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: ~ deals damage to target creature equal to the number of creatures you control in excess of the number of creatures target opponent controls."
+  },
+  {
+   "carta": "Mungha Wurm",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: You can't untap more than one land during your untap step."
+  },
+  {
+   "carta": "Shimian Night Stalker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: {B}, {T}: All damage that would be dealt to you this turn by target attacking creature is dealt to ~ instead."
+  },
+  {
+   "carta": "Stomping Slabs",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Reveal the top seven cards of your library, then put those cards on the bottom of your library in any order. If a card named Stomping Slabs was revealed this wa"
+  },
+  {
+   "carta": "Stunted Growth",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Target player chooses three cards from their hand and puts them on top of their library in any order."
+  },
+  {
+   "carta": "Quarum Trench Gnomes",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {T}: If target Plains is tapped for mana, it produces colorless mana instead of white mana."
+  },
+  {
+   "carta": "Rapid Fire",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: Target creature gains first strike until end of turn. If it doesn't have rampage, that creature gains rampage 2 until end of turn."
+  },
+  {
+   "carta": "Fiery Bombardment",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: Chroma — {2}, Sacrifice a creature: ~ deals damage to any target equal to the number of red mana symbols in the sacrificed creature's mana cost."
+  },
+  {
+   "carta": "Wojek Apothecary",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:prevent_damage_recipient_target_role: Radiance — {T}: Prevent the next 1 damage that would be dealt to target creature and each other creature that shares a color with it this turn."
+  },
+  {
+   "carta": "Krovikan Plague",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Activate only"
+  },
+  {
+   "carta": "Glyph of Reincarnation",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:block_history_partner: Destroy all creatures that were blocked by target Wall this turn. They can't be regenerated. For each creature that died this way, put a creature card from the "
+  },
+  {
+   "carta": "Silver Wyvern",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: The new target must be a creature"
+  },
+  {
+   "carta": "Exalted Dragon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(unless you sacrifice a land): This creature can't attack unless you sacrifice a land."
+  },
+  {
+   "carta": "Goblin Rock Sled",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(it attacked during your last turn): This creature doesn't untap during your untap step if it attacked during your last turn."
+  },
+  {
+   "carta": "Raiding Party",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: destroy all Plains that weren't chosen this way by any player"
+  },
+  {
+   "carta": "Legions of Lim-Dûl",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Snow swampwalk"
+  },
+  {
+   "carta": "Stabilizer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Players can't cycle cards."
+  },
+  {
+   "carta": "Defiling Tears",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Until end of turn, target creature becomes black, gets +1/-1, and gains \"{B}: Regenerate ~.\""
+  },
+  {
+   "carta": "Ekundu Cyclops",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: If a creature you control attacks, ~ also attacks if able."
+  },
+  {
+   "carta": "Keeper of the Light",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'who has more life than you do as you activate this ability'"
+  },
+  {
+   "carta": "Wild Mammoth",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: the player who controls the most creatures gains control of ~"
+  },
+  {
+   "carta": "Fyndhorn Druid",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if it was blocked this turn, you gain 4 life"
+  },
+  {
+   "carta": "Quenchable Fire",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:Unsupported unless clause: It deals an additional 3 damage to that player or planeswalker at the beginning of your next upkeep step unless that player or that planeswalker's controller pa"
+  },
+  {
+   "carta": "Ironclaw Curse",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:DynamicQty: Enchanted creature can't block creatures with power equal to or greater than the enchanted creature's toughness."
+  },
+  {
+   "carta": "Tangle Kelp",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(it attacked during its controller's last turn): Enchanted creature doesn't untap during its controller's untap step if it attacked during its controller's last turn."
+  },
+  {
+   "carta": "Kjeldoran Guard",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: Activate only during combat and only if defending player controls no snow lands"
+  },
+  {
+   "carta": "Shelkin Brownie",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: bands with other"
+  },
+  {
+   "carta": "Cabal Shrine",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: discard X cards, where X is the number of cards in all graveyards with the same name as that spell"
+  },
+  {
+   "carta": "Cogwork Spy",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: Reveal this card as you draft it. You may look at the next card drafted from this booster pack."
+  },
+  {
+   "carta": "Sickle Dancer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: if your team controls another Warrior, ~ gets +1/+1 until end of turn"
+  },
+  {
+   "carta": "Unerring Sling",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: {3}, {T}, Tap an untapped creature you control: ~ deals damage equal to the tapped creature's power to target attacking or blocking creature with flying."
+  },
+  {
+   "carta": "Disorder",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: ~ deals 2 damage to each white creature and each player who controls a white creature."
+  },
+  {
+   "carta": "Hungering Yeti",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Optional_YouMay: As long as you control a green or blue permanent, you may cast this spell as though it had flash."
+  },
+  {
+   "carta": "Ghostly Flame",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Black and/or red permanents and spells are colorless sources of damage."
+  },
+  {
+   "carta": "Sideswipe",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: You may change any targets of target Arcane spell."
+  },
+  {
+   "carta": "Thoughtbound Primoc",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: the player who controls the most Wizards gains control of ~"
+  },
+  {
+   "carta": "Staff of the Ages",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Creatures with landwalk abilities can be blocked as though they didn't have those abilities."
+  },
+  {
+   "carta": "Rime Dryad",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Snow forestwalk"
+  },
+  {
+   "carta": "Psychic Transfer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: If the difference between your life total and target player's life total is 5 or less, exchange life totals with that player."
+  },
+  {
+   "carta": "Golgothian Sylex",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: {1}, {T}: Each nontoken permanent with a name originally printed in the Antiquities expansion is sacrificed by its controller."
+  },
+  {
+   "carta": "Silhouette",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_replacement: If a spell or ability that targets that creature would cause a source to deal damage to that creature this turn, prevent that damage"
+  },
+  {
+   "carta": "Regicide",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Reveal this card as you draft it. The player to your right chooses a color, you choose another color, then the player to your left chooses a third color. Destro"
+  },
+  {
+   "carta": "Suffocation",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:casting_restriction: Cast this spell only if you were dealt damage this turn by a red instant or sorcery spell."
+  },
+  {
+   "carta": "Cogwork Tracker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: Reveal this card as you draft it and note the player who passed it to you."
+  },
+  {
+   "carta": "Warden of the Beyond",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(an opponent owns a card in exile): This creature gets +2/+2 as long as an opponent owns a card in exile."
+  },
+  {
+   "carta": "Discordant Spirit",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: put a +1/+1 counter on ~ for each 1 damage dealt to you this turn"
+  },
+  {
+   "carta": "Erithizon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: put a +1/+1 counter on target creature of defending player's choice"
+  },
+  {
+   "carta": "North Star",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:standalone_mana_spend_concession: spend mana as though it were mana of any type to pay that spell's mana cost"
+  },
+  {
+   "carta": "Dwarven Shrine",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:where_x_binding: where X is twice the number of cards in all graveyards with the same name as that spell"
+  },
+  {
+   "carta": "Scarred Puma",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(unless a black or green creature also attacks): This creature can't attack unless a black or green creature also attacks."
+  },
+  {
+   "carta": "Moratorium Stone",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: all other cards from graveyards with the same name as that card"
+  },
+  {
+   "carta": "Cunning Giant",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: If ~ is unblocked, you may have it assign its combat damage to a creature defending player controls."
+  },
+  {
+   "carta": "Caller of the Untamed",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Before you shuffle your deck to start the game, you may reveal this card from your deck and exile a creature card you drafted that isn't in your deck."
+  },
+  {
+   "carta": "Storm Elemental",
+   "estado": "bloqueada",
+   "motivo": "lacuna Swallow:Condition_If: {U}, Exile the top card of your library: If the exiled card is a snow land, this creature gets +1/+1 until end of turn."
+  },
+  {
+   "carta": "Parallax Inhibitor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:put_counter_tail: {1}, {T}, Sacrifice ~: Put a fade counter on each permanent with fading you control."
+  },
+  {
+   "carta": "Hollow Warrior",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(unless you tap an untapped creature you control not declared: This creature can't attack or block unless you tap an untapped creature you control not declared as an attacking or blocking creature this combat."
+  },
+  {
+   "carta": "Hint of Insanity",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: discard all nonland cards with the same name as another card in their hand"
+  },
+  {
+   "carta": "Volatile Chimera",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Before you shuffle your deck to start the game, you may reveal this card from your deck and exile three or more creature cards you drafted that aren't in your d"
+  },
+  {
+   "carta": "Stonewise Fortifier",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:prevent_damage_recipient_target_role: {4}{W}: Prevent all damage that would be dealt to ~ by target creature this turn."
+  },
+  {
+   "carta": "Liquid Fire",
+   "estado": "bloqueada",
+   "motivo": "lacuna ResolverFeature:quantity_ref:ChosenNumber: Not handled by the engine (quantity_ref): ChosenNumber"
+  },
+  {
+   "carta": "Brutal Suppression",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Activated abilities of nontoken Rebels cost an additional \"Sacrifice a land\" to activate."
+  },
+  {
+   "carta": "Tribal Golem",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(you control a Beast, haste as long as you control a Goblin, : This creature has trample as long as you control a Beast, haste as long as you control a Goblin, first strike as long as you control a Soldier, flying as long a"
+  },
+  {
+   "carta": "Exiled Doomsayer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: All morph costs cost {2} more."
+  },
+  {
+   "carta": "Word of Blasting",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: deal damage equal to that Wall's mana value to the Wall's controller"
+  },
+  {
+   "carta": "Spire Phantasm",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: Reveal this card as you draft it. The next time a player drafts a card from this booster pack, guess that card's name. Then that player reveals the drafted card"
+  },
+  {
+   "carta": "Sheltering Prayers",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Basic lands each player controls have shroud as long as that player controls three or fewer lands."
+  },
+  {
+   "carta": "Lore Seeker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: Reveal this card as you draft it. After you draft this card, you may add a booster pack to the draft."
+  },
+  {
+   "carta": "Ogre Enforcer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: ~ can't be destroyed by lethal damage unless lethal damage dealt by a single source is marked on it."
+  },
+  {
+   "carta": "Sea Troll",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: Activate only if ~ blocked or was blocked by a blue creature"
+  },
+  {
+   "carta": "Viashino Bey",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: If ~ attacks, all creatures you control attack if able."
+  },
+  {
+   "carta": "Smoke Teller",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: {1}{U}: Look at target face-down creature."
+  },
+  {
+   "carta": "Lurking Automaton",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: Reveal this card as you draft it and note how many cards you've drafted this draft round, including this card."
+  },
+  {
+   "carta": "Lurker",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:~ can't be the target of spells unless it attacked or blocked this turn.: ~ can't be the target of spells unless it attacked or blocked this turn."
+  },
+  {
+   "carta": "Custodi Peacekeeper",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: Reveal this card as you draft it and note how many cards you've drafted this draft round, including this card."
+  },
+  {
+   "carta": "Cogwork Grinder",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: ~ enters with X +1/+1 counters on it, where X is the number of cards you removed from the draft with cards named Cogwork Grinder."
+  },
+  {
+   "carta": "Balduvian Fallen",
+   "estado": "bloqueada",
+   "motivo": "lacuna Trigger:Whenever ~'s cumulative upkeep is paid: Whenever ~'s cumulative upkeep is paid, it gets +1/+0 until end of turn for each {B} or {R} spent this way."
+  },
+  {
+   "carta": "Garbage Fire",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_quantity: ~ deals damage to target creature equal to the highest number you noted for cards named Garbage Fire."
+  },
+  {
+   "carta": "Pyretic Hunter",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: Reveal this card as you draft it and note how many cards you've drafted this draft round, including this card."
+  },
+  {
+   "carta": "Bone Shaman",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: Creatures dealt damage by ~ this turn can't be regenerated this turn."
+  },
+  {
+   "carta": "Noble Banneret",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(you control one or more creatures with a name you noted for : As long as you control one or more creatures with a name you noted for cards named Noble Banneret, this creature and those creatures get +1/+1 and have lifelink"
+  },
+  {
+   "carta": "Balloon Stand",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: • Create a 1/1 red Balloon creature token with flying."
+  },
+  {
+   "carta": "Playable Delusionary Hydra",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK}{TK} — Whenever ~ attacks, you gain 3 life and draw a card."
+  },
+  {
+   "carta": "Notorious Sliver War",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 3/3"
+  },
+  {
+   "carta": "Summoner's Bond",
+   "estado": "bloqueada",
+   "motivo": "lacuna ParseWarning:target-fallback: search-filter-suffix unmatched 'with the other chosen name'"
+  },
+  {
+   "carta": "Muzzio's Preparations",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:enters_with_clause: Each creature you control with the chosen name enters with an additional +1/+1 counter on it."
+  },
+  {
+   "carta": "Nadu, Winged Wisdom",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unrecognized_clause_head: This ability triggers only twice each turn"
+  },
+  {
+   "carta": "Secret Summoning",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+  },
+  {
+   "carta": "Demonic Tourist Laser",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK} — When ~ dies, you get seven {TK}."
+  },
+  {
+   "carta": "Night Brushwagg Ringmaster",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 2/3"
+  },
+  {
+   "carta": "Power Play",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: You are the starting player. If multiple players would be the starting player, one of those players is chosen at random."
+  },
+  {
+   "carta": "Sassy Gremlin Blood",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — Whenever ~ attacks, create a Treasure token."
+  },
+  {
+   "carta": "Unexpected Potential",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: You may spend mana as though it were mana of any color to cast spells with the chosen name."
+  },
+  {
+   "carta": "Echoing Boon",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+  },
+  {
+   "carta": "Giant Mana Cake",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — When ~ leaves the battlefield, create two Food tokens."
+  },
+  {
+   "carta": "Tempest Efreet",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Remove this card from your deck before playing if you're not playing for ante."
+  },
+  {
+   "carta": "Weird Angel Flame",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — Heroic — Whenever you cast a spell that targets ~, put two +1/+1 counters on it."
+  },
+  {
+   "carta": "Slimy Burrito Illusion",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 2/4"
+  },
+  {
+   "carta": "Timmerian Fiends",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Remove this card from your deck before playing if you're not playing for ante."
+  },
+  {
+   "carta": "Narrow-Minded Baloney Fireworks",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — Whenever ~ attacks, you gain 2 life."
+  },
+  {
+   "carta": "Brago's Favor",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+  },
+  {
+   "carta": "Natural Unity",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+  },
+  {
+   "carta": "Sticky Kavu Daredevil",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: {TK}{TK}{TK}{TK} — Whenever ~ attacks, creatures you control get +1/+1 until end of turn."
+  },
+  {
+   "carta": "Snazzy Aether Homunculus",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK} — Magecraft — Whenever you cast or copy an instant or sorcery spell, draw a card."
+  },
+  {
+   "carta": "Familiar Beeble Mascot",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: {TK}{TK}{TK}{TK} — Whenever a creature enters under your control, creatures you control get +1/+1 until end of turn."
+  },
+  {
+   "carta": "Deep-Fried Plague Myr",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — Whenever ~ attacks, scry 1."
+  },
+  {
+   "carta": "Unsanctioned Ancient Juggler",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — Whenever ~ attacks, bolster 1."
+  },
+  {
+   "carta": "Ancestral Hot Dog Minotaur",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 1/4"
+  },
+  {
+   "carta": "Yawgmoth Merfolk Soul",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — When ~ leaves the battlefield, target player discards a card."
+  },
+  {
+   "carta": "Trade Secrets",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unbound_subject: That opponent may repeat this process as many times as they choose"
+  },
+  {
+   "carta": "Adriana's Valor",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+  },
+  {
+   "carta": "Cursed Firebreathing Yogurt",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 4/2"
+  },
+  {
+   "carta": "Wild Ogre Bupkis",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — Whenever ~ attacks, put a +1/+1 counter on it."
+  },
+  {
+   "carta": "Elemental Time Flamingo",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK}{TK} — Whenever a creature you control dies, each opponent loses 1 life and you gain 1 life."
+  },
+  {
+   "carta": "Immediate Action",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+  },
+  {
+   "carta": "Squid Fire Knight",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 4/1"
+  },
+  {
+   "carta": "Eternal Acrobat Toast",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — Whenever ~ deals combat damage to a player, exile target creature you control, then return it to the battlefield under its owner's control."
+  },
+  {
+   "carta": "Worldknit",
+   "estado": "bloqueada",
+   "motivo": "lacuna Static:Unrecognized(every card in your card pool started the game in your librar: As long as every card in your card pool started the game in your library or in the command zone, lands you control have \"{T}: Add one mana of any color.\""
+  },
+  {
+   "carta": "Misunderstood Trapeze Elf",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: {TK}{TK} — Whenever you cast a spell, ~ gets +X/+X until end of turn, where X is the amount of generic mana in that spell's mana cost."
+  },
+  {
+   "carta": "Demonic Attorney",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: Remove this card from your deck before playing if you're not playing for ante."
+  },
+  {
+   "carta": "Eldrazi Guacamole Tightrope",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK}{TK}{TK} — You may cast this card from your graveyard by paying 2 life in addition to paying its other costs."
+  },
+  {
+   "carta": "Contortionist Otter Storm",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 5/1"
+  },
+  {
+   "carta": "Unstable Robot Dragon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 3/2"
+  },
+  {
+   "carta": "Unassuming Gelatinous Serpent",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — When ~ dies, return target noncreature, nonland card from your graveyard to your hand."
+  },
+  {
+   "carta": "Backup Plan",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:effect_structure: Draw an additional hand of seven cards as the game begins. Before taking mulligans, shuffle all but one of your hands into your library."
+  },
+  {
+   "carta": "Incendiary Dissent",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+  },
+  {
+   "carta": "Darkpact",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: Remove this card from your deck before playing if you're not playing for ante."
+  },
+  {
+   "carta": "Spooky Clown Mox",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 1/5"
+  },
+  {
+   "carta": "Zombie Cheese Magician",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK}{TK} — Whenever ~ deals combat damage to a player, draw that many cards."
+  },
+  {
+   "carta": "Iterative Analysis",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+  },
+  {
+   "carta": "Trained Blessed Mind",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 4/2"
+  },
+  {
+   "carta": "Urza's Dark Cannonball",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 1/5"
+  },
+  {
+   "carta": "Goblin Coward Parade",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK} — When ~ leaves the battlefield, you may destroy target creature with power 4 or greater."
+  },
+  {
+   "carta": "Carnival Elephant Meteor",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK} — Whenever ~ attacks, proliferate."
+  },
+  {
+   "carta": "Advantageous Proclamation",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Your minimum deck size is reduced by five."
+  },
+  {
+   "carta": "Emissary's Ploy",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: You may spend mana as though it were mana of any color to cast creature spells with mana value equal to the chosen number."
+  },
+  {
+   "carta": "Jeweled Bird",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Remove this card from your deck before playing if you're not playing for ante."
+  },
+  {
+   "carta": "Assemble the Rank and Vile",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+  },
+  {
+   "carta": "Unique Charmed Pants",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: {TK}{TK}{TK} — Whenever ~ attacks, if it's not a Brushwagg, it gets +X/+0 until end of turn, where X is the number of supertypes, card types, and subtypes it ha"
+  },
+  {
+   "carta": "Time Vault",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: If you would begin your turn while ~ is tapped, you may skip that turn instead. If you do, untap ~."
+  },
+  {
+   "carta": "Contract from Below",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: Remove this card from your deck before playing if you're not playing for ante. Discard your hand, ante the top card of your library, then draw seven cards."
+  },
+  {
+   "carta": "Amulet of Quoz",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Remove this card from your deck before playing if you're not playing for ante."
+  },
+  {
+   "carta": "Bronze Tablet",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: Remove this card from your deck before playing if you're not playing for ante."
+  },
+  {
+   "carta": "Werewolf Lightning Mage",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:replacement_structure: {TK}{TK} — Landfall — Whenever a land enters under your control, put a +1/+1 counter on ~."
+  },
+  {
+   "carta": "Primal Elder Kitty",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK} — When ~ dies, you may put X +1/+1 counters on target creature, where X is ~'s power."
+  },
+  {
+   "carta": "Hired Heist",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+  },
+  {
+   "carta": "Cool Fluffy Loxodon",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — When ~ leaves the battlefield, draw a card."
+  },
+  {
+   "carta": "Vampire Champion Fury",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 1/5"
+  },
+  {
+   "carta": "Geek Lotus Warrior",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK}{TK} — Whenever a creature enters under your control, ~ deals 2 damage to target player."
+  },
+  {
+   "carta": "Sovereign's Realm",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:static_structure: Your starting deck can't have basic land cards and your starting hand size is five."
+  },
+  {
+   "carta": "Happy Dead Squirrel",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 3/2"
+  },
+  {
+   "carta": "Mystic Doom Sandwich",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 1/4"
+  },
+  {
+   "carta": "Rebirth",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_condition: Remove this card from your deck before playing if you're not playing for ante."
+  },
+  {
+   "carta": "Sundering Titan",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: choose a land of each basic land type"
+  },
+  {
+   "carta": "Squishy Sphinx Ninja",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK} — 5/3"
+  },
+  {
+   "carta": "Phyrexian Midway Bamboozle",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — Whenever ~ attacks, you get {TK}."
+  },
+  {
+   "carta": "Double Stroke",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+  },
+  {
+   "carta": "Unhinged Beast Hunt",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK}{TK} — Whenever ~ attacks, tap each creature an opponent controls with the same power and/or same toughness as ~."
+  },
+  {
+   "carta": "Unglued Pea-Brained Dinosaur",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK}{TK} — At the beginning of combat on your turn, target noncreature artifact you control becomes a 4/4 artifact creature with flying until end of tur"
+  },
+  {
+   "carta": "Trendy Circus Pirate",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK}{TK}{TK} — Whenever ~ deals combat damage to a player, create that many 1/1 green Squirrel creature tokens."
+  },
+  {
+   "carta": "Chaos Orb",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: {1}, {T}: If ~ is on the battlefield, flip it onto the battlefield from a height of at least one foot. If ~ turns over completely at least once during the flip,"
+  },
+  {
+   "carta": "Secrets of Paradise",
+   "estado": "bloqueada",
+   "motivo": "lacuna SilentDrop:1_of_2: Hidden agenda"
+  },
+  {
+   "carta": "Falling Star",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: Flip ~ onto the playing area from a height of at least one foot. ~ deals 3 damage to each creature it lands on. Tap all creatures dealt damage by ~. If ~ doesn'"
+  },
+  {
+   "carta": "Wrinkly Monkey Shenanigans",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK}{TK} — Morbid — At the beginning of each end step, if a creature died this turn and ~ is a creature, put a -1/-1 counter on ~ and draw a card."
+  },
+  {
+   "carta": "Shahrazad",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unparsed_verb_arguments: win the subgame loses half their life, rounded up"
+  },
+  {
+   "carta": "Space Fungus Snickerdoodle",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK} — 3/2"
+  },
+  {
+   "carta": "Jetpack Death Seltzer",
+   "estado": "bloqueada",
+   "motivo": "lacuna Effect:unknown: {TK}{TK}{TK} — 2/7"
   }
  ]
 }
