@@ -13446,6 +13446,17 @@ pub(crate) fn run_batch_completion(
             // each object's CURRENT zone, so a redirected card (Rest in
             // Peace) correctly fails the gate without any extra bookkeeping
             // here.
+            // CR 701.25a + CR 400.7: mark each card the surveil actually put
+            // into a graveyard, for "cards in your graveyard you've surveilled
+            // this turn". A card a replacement sent elsewhere is not marked.
+            let turn = state.turn_number;
+            for id in &graveyard_bound {
+                if let Some(obj) = state.objects.get_mut(id) {
+                    if obj.zone == Zone::Graveyard {
+                        obj.surveilled_turn = Some(turn);
+                    }
+                }
+            }
             state.last_zone_changed_ids = graveyard_bound;
             // CR 701.25a + CR 608.2c: the cards the player kept are the ones
             // put on top of the library; their number is this instruction's

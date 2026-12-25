@@ -793,3 +793,565 @@ fn typhoid_mary_discard_turns_the_random_mode_into_a_choice() {
         "{modal:#?}"
     );
 }
+
+/// CR 607.2d: Dauntless Bodyguard — the activated ability's "the chosen
+/// creature" names the object the as-enters choice remembers, so the choice
+/// becomes a remembered pick and the grant applies to `ChosenCard`.
+#[test]
+fn chosen_object_reader_links_an_activated_ability_to_the_entry_choice() {
+    let parsed = parse(
+        "As this creature enters, choose another creature you control.\nSacrifice this creature: The chosen creature gains indestructible until end of turn.",
+        "Dauntless Bodyguard",
+        &[],
+        &["Creature"],
+        &["Human", "Knight"],
+    );
+    assert_eq!(parsed.replacements.len(), 1, "{parsed:#?}");
+    let execute = parsed.replacements[0]
+        .execute
+        .as_deref()
+        .expect("the entry choice runs");
+    assert!(
+        matches!(&*execute.effect, Effect::ChooseObjectsIntoTrackedSet { .. }),
+        "{execute:#?}"
+    );
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|a| a.cost.is_some())
+        .expect("the sacrifice ability");
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*activated.effect
+    else {
+        panic!("expected a grant, got {:?}", activated.effect);
+    };
+    assert_eq!(
+        static_abilities[0].affected,
+        Some(TargetFilter::ChosenCard),
+        "{activated:#?}"
+    );
+}
+
+/// Control: an ability that targets on its own names no chosen object, so it
+/// keeps its target and the entry choice links to nothing.
+#[test]
+fn targeted_ability_does_not_link_to_the_entry_choice() {
+    let parsed = parse(
+        "As this creature enters, choose another creature you control.\nSacrifice this creature: Target creature gains indestructible until end of turn.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &["Human"],
+    );
+    assert!(parsed.replacements.is_empty(), "{parsed:#?}");
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|a| a.cost.is_some())
+        .expect("the sacrifice ability");
+    let Effect::GenericEffect { target, .. } = &*activated.effect else {
+        panic!("expected a grant, got {:?}", activated.effect);
+    };
+    assert!(
+        matches!(target, Some(TargetFilter::Typed(_))),
+        "{activated:#?}"
+    );
+}
+
+/// CR 115.1 + CR 608.2c: "target player who was dealt combat damage by ~ this
+/// turn can't cast noncreature spells" (Hope of Ghirapur) announces the filtered
+/// player with a `TargetOnly` head and the prohibition binds "that player".
+#[test]
+fn relative_clause_player_target_binds_the_cast_prohibition() {
+    use crate::types::ability::{GameRestriction, RestrictionPlayerScope};
+    let parsed = parse(
+        "Flying\nSacrifice this creature: Until your next turn, target player who was dealt combat damage by this creature this turn can't cast noncreature spells.",
+        "Hope of Ghirapur",
+        &[crate::types::keywords::Keyword::Flying],
+        &["Artifact", "Creature"],
+        &["Thopter"],
+    );
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|a| a.cost.is_some())
+        .expect("the sacrifice ability");
+    let Effect::TargetOnly { target } = &*activated.effect else {
+        panic!("expected a target announcement, got {activated:#?}");
+    };
+    assert!(
+        matches!(target, TargetFilter::PlayerMatching { .. }),
+        "{target:#?}"
+    );
+    let prohibition = activated.sub_ability.as_deref().expect("the prohibition");
+    assert!(
+        matches!(
+            &*prohibition.effect,
+            Effect::AddRestriction {
+                restriction: GameRestriction::ProhibitActivity {
+                    affected_players: RestrictionPlayerScope::ParentTargetedPlayer,
+                    ..
+                }
+            }
+        ),
+        "{prohibition:#?}"
+    );
+    assert!(prohibition.duration.is_some(), "{prohibition:#?}");
+}
+
+/// Control: a bare "target player" keeps the restriction's own player target.
+#[test]
+fn bare_player_target_keeps_the_restriction_scope() {
+    use crate::types::ability::{GameRestriction, RestrictionPlayerScope};
+    let parsed = parse(
+        "Sacrifice this creature: Until your next turn, target player can't cast noncreature spells.",
+        "Probe",
+        &[],
+        &["Artifact", "Creature"],
+        &["Thopter"],
+    );
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|a| a.cost.is_some())
+        .expect("the sacrifice ability");
+    assert!(
+        matches!(
+            &*activated.effect,
+            Effect::AddRestriction {
+                restriction: GameRestriction::ProhibitActivity {
+                    affected_players: RestrictionPlayerScope::TargetedPlayer,
+                    ..
+                }
+            }
+        ),
+        "{activated:#?}"
+    );
+}
+
+/// CR 508.7 + CR 608.2c: "for each attacking creature, you may reselect which
+/// player or permanent that creature is attacking" (Windshaper Planetar) — the
+/// loop counts the attacking creatures and each iteration reselects its own
+/// member, bound as the parent target.
+#[test]
+fn per_member_reselection_reads_the_loop_member() {
+    use crate::types::ability::{QuantityExpr, QuantityRef};
+    let parsed = parse(
+        "Flash\nFlying\nWhen this creature enters during the declare attackers step, for each attacking creature, you may reselect which player or permanent that creature is attacking. (It can't attack its controller or their permanents.)",
+        "Windshaper Planetar",
+        &[
+            crate::types::keywords::Keyword::Flash,
+            crate::types::keywords::Keyword::Flying,
+        ],
+        &["Creature"],
+        &["Angel"],
+    );
+    let execute = parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger body");
+    assert!(
+        matches!(
+            &*execute.effect,
+            Effect::ReselectAttackTarget {
+                target: TargetFilter::ParentTarget
+            }
+        ),
+        "{execute:#?}"
+    );
+    assert!(execute.optional, "{execute:#?}");
+    assert!(
+        matches!(
+            execute.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { .. }
+            })
+        ),
+        "{execute:#?}"
+    );
+}
+
+/// CR 508.7 + CR 608.2c: "choose up to two target attacking creatures. For
+/// each of them, you may reselect …" (Tuvok) repeats the reselection once per
+/// chosen creature, each bound as the parent target.
+#[test]
+fn per_target_reselection_loops_over_the_chosen_creatures() {
+    use crate::types::ability::{QuantityExpr, QuantityRef};
+    let parsed = parse(
+        "Flash\nWhen Tuvok enters during the declare attackers step, choose up to two target attacking creatures. For each of them, you may reselect which player or permanent that creature is attacking. (A creature can't attack its controller.)",
+        "Tuvok, Chief Tactical Officer",
+        &[crate::types::keywords::Keyword::Flash],
+        &["Creature"],
+        &["Vulcan"],
+    );
+    let execute = parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger body");
+    assert!(
+        matches!(&*execute.effect, Effect::TargetOnly { .. }),
+        "{execute:#?}"
+    );
+    let reselect = execute.sub_ability.as_deref().expect("the reselection");
+    assert!(
+        matches!(
+            &*reselect.effect,
+            Effect::ReselectAttackTarget {
+                target: TargetFilter::ParentTarget
+            }
+        ),
+        "{reselect:#?}"
+    );
+    assert!(reselect.optional, "{reselect:#?}");
+    assert!(
+        matches!(
+            &reselect.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget
+                }
+            })
+        ),
+        "{reselect:#?}"
+    );
+}
+
+/// CR 608.2c + CR 608.2h: "Count the number of <objects>. <sentence using that
+/// number>" folds the counted quantity into the second sentence — Rumbling
+/// Ruin's "can't block" reads power against the counter count.
+#[test]
+fn counted_number_feeds_the_following_sentence() {
+    let parsed = parse(
+        "When this creature enters, count the number of +1/+1 counters on creatures you control. Creatures your opponents control with power less than or equal to that number can't block this turn.",
+        "Rumbling Ruin",
+        &[],
+        &["Creature"],
+        &["Elemental"],
+    );
+    let execute = parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger runs");
+    let text = format!("{execute:?}");
+    assert!(!text.contains("Unimplemented"), "{text}");
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*execute.effect
+    else {
+        panic!("expected a grant, got {:?}", execute.effect);
+    };
+    assert_eq!(
+        static_abilities[0].mode,
+        crate::types::statics::StaticMode::CantBlock
+    );
+    assert!(
+        text.contains("PtComparison") && text.contains("CountersOnObjects"),
+        "{text}"
+    );
+}
+
+/// Control: Invincible Hymn's life-total sentence still reads the count, and a
+/// second sentence without "that number" is left alone.
+#[test]
+fn counted_number_keeps_the_life_total_reader_and_needs_the_anaphor() {
+    let hymn = parse(
+        "Count the number of cards in your library. Your life total becomes that number.",
+        "Invincible Hymn",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let text = format!("{:?}", hymn.abilities);
+    assert!(
+        !text.contains("Unimplemented") && text.contains("SetLifeTotal"),
+        "{text}"
+    );
+    let probe = parse(
+        "Count the number of cards in your library. Draw a card.",
+        "Probe",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let text = format!("{:?}", probe.abilities);
+    assert!(text.contains("Unimplemented"), "{text}");
+}
+
+/// CR 400.7 + CR 608.2c + CR 303.4f: Auratouched Mage — the "still on the
+/// battlefield" gate reads the source, the gated put attaches the found Aura to
+/// the source ("it" after a gate that names ~), and "Otherwise" reveals the
+/// found card and puts it into the hand. The search has no intrinsic delivery.
+#[test]
+fn auratouched_mage_gates_the_attached_put_on_the_source_staying() {
+    use crate::types::ability::{AbilityCondition, FilterProp, TypedFilter};
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "When this creature enters, search your library for an Aura card that could enchant it. If this creature is still on the battlefield, put that Aura card onto the battlefield attached to it. Otherwise, reveal the Aura card and put it into your hand. Then shuffle.",
+        "Auratouched Mage",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let text = format!("{:?}", parsed.triggers);
+    assert!(!text.contains("Unimplemented"), "{text}");
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(matches!(&*execute.effect, Effect::SearchLibrary { .. }));
+    let put = execute.sub_ability.as_deref().expect("gated put");
+    assert!(
+        matches!(
+            &*put.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{put:?}"
+    );
+    assert_eq!(
+        put.condition,
+        Some(AbilityCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(TypedFilter {
+                properties: vec![FilterProp::InZone {
+                    zone: Zone::Battlefield
+                }],
+                ..Default::default()
+            }),
+        })
+    );
+    let attach = put.sub_ability.as_deref().expect("attach");
+    assert!(
+        matches!(
+            &*attach.effect,
+            Effect::Attach {
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        ),
+        "{attach:?}"
+    );
+    let otherwise = put.else_ability.as_deref().expect("otherwise");
+    assert!(
+        matches!(
+            &*otherwise.effect,
+            Effect::Reveal {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{otherwise:?}"
+    );
+    let to_hand = otherwise.sub_ability.as_deref().expect("to hand");
+    assert!(
+        matches!(
+            &*to_hand.effect,
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{to_hand:?}"
+    );
+}
+
+/// Control: the bare source-zone gate ("if ~ is on the battlefield") may name
+/// a new object an earlier instruction moved, so it stays unread outside an
+/// activated ability's head; and "reveal the top card" is not a back-reference.
+#[test]
+fn source_still_gate_requires_still_and_reveal_needs_a_type_word() {
+    let bare = parse(
+        "When this creature enters, draw a card. If this creature is on the battlefield, put a +1/+1 counter on it.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let text = format!("{:?}", bare.triggers);
+    assert!(!text.contains("SourceMatchesFilter"), "{text}");
+    let still = parse(
+        "When this creature enters, draw a card. If this creature is still on the battlefield, put a +1/+1 counter on it.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let text = format!("{:?}", still.triggers);
+    assert!(text.contains("SourceMatchesFilter"), "{text}");
+    let top = parse(
+        "Look at the top card of your library. Reveal the top card.",
+        "Probe",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let text = format!("{:?}", top.abilities);
+    assert!(!text.contains("Reveal { target: ParentTarget"), "{text}");
+}
+
+/// CR 707.10d + CR 608.2c + CR 115.1: Feather, Radiant Arbiter — choose any
+/// number of other creatures the spell could target, pay {2} for each, then
+/// one copy per chosen creature, each targeting its own creature.
+#[test]
+fn feather_chooses_pays_per_creature_and_copies_onto_each() {
+    use crate::types::ability::{CopyRetargetPermission, FilterProp, QuantityExpr, QuantityRef};
+    use crate::types::identifiers::TrackedSetId;
+    let parsed = parse(
+        "Whenever you cast a noncreature spell that targets only Feather, you may choose any number of other creatures that spell could target and pay {2} for each of those creatures. If you do, for each of those creatures, copy that spell. The copy targets that creature.",
+        "Feather, Radiant Arbiter",
+        &[],
+        &["Creature"],
+        &["Angel"],
+    );
+    let text = format!("{:?}", parsed.triggers);
+    assert!(!text.contains("Unimplemented"), "{text}");
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    let Effect::ChooseObjectsIntoTrackedSet {
+        filter: TargetFilter::Typed(typed),
+        min: 0,
+        max: None,
+        ..
+    } = &*execute.effect
+    else {
+        panic!("{execute:?}");
+    };
+    assert!(typed.properties.contains(&FilterProp::Another));
+    assert!(typed
+        .properties
+        .contains(&FilterProp::CouldBeTargetedByTriggeringSpell));
+    let pay = execute.sub_ability.as_deref().expect("pay");
+    assert!(
+        matches!(
+            &*pay.effect,
+            Effect::PayCost {
+                scale: Some(QuantityExpr::Ref {
+                    qty: QuantityRef::TrackedSetSize
+                }),
+                ..
+            }
+        ),
+        "{pay:?}"
+    );
+    let copy = pay.sub_ability.as_deref().expect("copy");
+    assert!(
+        matches!(
+            &*copy.effect,
+            Effect::CopySpell {
+                target: TargetFilter::TriggeringSource,
+                retarget: CopyRetargetPermission::RetargetEachCopyToIterationMember,
+                ..
+            }
+        ),
+        "{copy:?}"
+    );
+    assert_eq!(
+        copy.repeat_for,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::TrackedSet {
+                    id: TrackedSetId(0)
+                },
+            },
+        })
+    );
+}
+
+/// Control: "for each of those <noun>" whose noun does not restate the
+/// choice's population keeps its prior parse, and "the copy targets that
+/// creature" outside a per-member loop does not become a per-member retarget.
+#[test]
+fn chosen_set_member_loop_needs_a_restating_noun() {
+    let parsed = parse(
+        "Whenever you cast a noncreature spell that targets only ~, you may choose any number of other creatures that spell could target and pay {2} for each of those creatures. If you do, for each of those artifacts, copy that spell.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let text = format!("{:?}", parsed.triggers);
+    assert!(
+        !text.contains("TrackedSet { id: TrackedSetId(0) } } }"),
+        "{text}"
+    );
+    let ivy = parse(
+        "Whenever a player casts a spell that targets only a single creature other than ~, you may copy that spell. The copy targets that creature.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let text = format!("{:?}", ivy.triggers);
+    assert!(
+        !text.contains("RetargetEachCopyToIterationMember"),
+        "{text}"
+    );
+}
+
+/// CR 116.2h + CR 702.143a: Ranar — "the first card you foretell each turn
+/// costs {0} to foretell" frees the {2} foretell action while the controller
+/// has foretold nothing this turn.
+#[test]
+fn ranar_first_foretell_each_turn_is_free() {
+    use crate::types::ability::{
+        Comparator, PlayerScope, QuantityExpr, QuantityRef, StaticCondition,
+    };
+    use crate::types::event_kinds::PlayerActionKind;
+    use crate::types::mana::SpecialAction;
+    use crate::types::statics::{CostModifyMode, StaticMode};
+    let parsed = parse(
+        "The first card you foretell each turn costs {0} to foretell.",
+        "Ranar the Ever-Watchful",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let def = &parsed.statics[0];
+    assert_eq!(
+        def.mode,
+        StaticMode::ReduceActionCost {
+            action: SpecialAction::Foretell,
+            mode: CostModifyMode::Reduce,
+            amount: 2,
+        }
+    );
+    assert_eq!(
+        def.condition,
+        Some(StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::PlayerActionsThisTurn {
+                    player: PlayerScope::Controller,
+                    action: PlayerActionKind::Foretell,
+                },
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        })
+    );
+}
+
+/// Control: "{0} to <action>" is read only for foretell, and the plain plot
+/// reduction keeps no per-turn condition.
+#[test]
+fn zero_cost_action_form_is_foretell_only() {
+    let plot = parse(
+        "Plotting cards from your hand costs {1} less.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    assert!(plot.statics[0].condition.is_none(), "{:?}", plot.statics);
+    let probe = parse(
+        "Plotting cards from your hand costs {0} to foretell.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    assert!(
+        !format!("{:?}", probe.statics).contains("ReduceActionCost"),
+        "{:?}",
+        probe.statics
+    );
+}

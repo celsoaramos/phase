@@ -1849,6 +1849,11 @@
       "subtitle": "Choose a permanent to remove a counter from",
       "label": "Remove"
     },
+    "effectOnChosen": {
+      "title": "Pay the cost",
+      "subtitle": "Choose for the cost ({{current}} of {{total}})",
+      "label": "Choose"
+    },
     "blight": {
       "title": "Blight",
       "subtitle_one": "Put a -1/-1 counter on {{count}} creature you control",

@@ -312,7 +312,9 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter } => retarget_dependencies(filter),
-        FilterProp::DistinctFrom { reference } => retarget_dependencies(reference),
+        FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
+            retarget_dependencies(reference)
+        }
         // CR 115.7e: a shared-quality or same-name read against another
         // object is not modeled precisely; it routes to the validator-checked
         // combined search (the deferred Daring Thief gap stays with the

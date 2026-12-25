@@ -1302,6 +1302,11 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                 },
             };
         }
+        // CR 601.2f + CR 107.1a: "sacrifice half the lands you control,
+        // rounded up" — the number is a fraction of a counted set.
+        if let Some(cost) = parse_fractional_sacrifice_cost(rest) {
+            return AbilityCost::Sacrifice(cost);
+        }
         // CR 118.8 + CR 701.21a: this minimum belongs to a spell's additional
         // cost. Refuse an unread filter before the legacy numeric fallback.
         if channel == CostChannel::SpellAdditionalCost {
@@ -2770,6 +2775,46 @@ fn ensure_another_sacrifice_filter(filter: TargetFilter, phrase: &str) -> Target
 /// the measured reason each exists. Widening the decline past them is not a
 /// safe default: `AbilityCost::Unimplemented` is not inert on every cost
 /// channel, and the corpus proves it.
+/// CR 601.2f + CR 107.1a + CR 701.21a: "half the lands you control, rounded
+/// up" (Tectonic Split) — sacrifice a fraction of the permanents the filter
+/// names, rounded as printed. The number counts the same set the payer then
+/// chooses from, so the counted filter is the sacrifice filter itself; it is
+/// read when the cost is paid (`SacrificeRequirement::Quantity`).
+#[inline(never)]
+fn parse_fractional_sacrifice_cost(rest: &str) -> Option<SacrificeCost> {
+    let lower = rest.to_lowercase();
+    let (after_divisor, divisor) = nom_quantity::parse_fraction_divisor(&lower).ok()?;
+    let (filter_start, _) = pair(
+        opt(tag::<_, _, OracleError<'_>>("of ")),
+        tag::<_, _, OracleError<'_>>("the "),
+    )
+    .parse(after_divisor)
+    .ok()?;
+    let (suffix, filter_lower) = take_until::<_, _, OracleError<'_>>(", round")
+        .parse(filter_start)
+        .ok()?;
+    let (tail, rounding) = nom_quantity::parse_explicit_rounding_suffix(suffix).ok()?;
+    if !tail.trim_end_matches('.').trim().is_empty() {
+        return None;
+    }
+    let offset = lower.len() - filter_start.len();
+    let filter_text = &rest[offset..offset + filter_lower.len()];
+    let filter = parse_sacrifice_cost_filter(filter_text)?;
+    let count = QuantityExpr::DivideRounded {
+        inner: Box::new(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: filter.clone(),
+            },
+        }),
+        divisor,
+        rounding,
+    };
+    Some(SacrificeCost::new(
+        filter,
+        SacrificeRequirement::Quantity { count },
+    ))
+}
+
 fn parse_sacrifice_cost_filter(filter_text: &str) -> Option<TargetFilter> {
     let phrase = format!("target {filter_text}");
     let (base, rest) = parse_synthetic_target(&phrase);
@@ -3334,9 +3379,28 @@ fn parse_life_equal_to_quantity(rest_lower: &str) -> Option<QuantityRef> {
 fn parse_life_equal_to_quantity_nom(
     i: &str,
 ) -> super::oracle_nom::error::OracleResult<'_, QuantityRef> {
-    let (i, _) = value((), tag("life equal to the number of colors in ")).parse(i)?;
-    let (i, ()) = nom_primitives::parse_your_commanders_color_identity(i)?;
-    Ok((i, QuantityRef::ColorsInCommandersColorIdentity))
+    let (i, _) = tag("life equal to ").parse(i)?;
+    alt((
+        map(
+            preceded(
+                tag("the number of colors in "),
+                nom_primitives::parse_your_commanders_color_identity,
+            ),
+            |()| QuantityRef::ColorsInCommandersColorIdentity,
+        ),
+        // CR 119.4 + CR 202.3: "life equal to its mana value" — the spell's own
+        // mana value, as an alternative cost paid while casting it (Eye of
+        // Duskmantle's "you pay life equal to its mana value rather than paying
+        // its mana cost").
+        value(
+            QuantityRef::SelfManaValue,
+            (
+                alt((tag("its "), tag("that spell's "), tag("the spell's "))),
+                tag("mana value"),
+            ),
+        ),
+    ))
+    .parse(i)
 }
 
 /// CR 702.24a: Parse a sequence of mana costs separated by " or ", e.g.,

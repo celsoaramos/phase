@@ -4399,6 +4399,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::CombatTaxPaid { .. }
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
         | GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
         | GameEvent::Saddled { .. }
@@ -4623,6 +4624,10 @@ pub fn extract_player_from_event(
         // CR 122.1 + CR 603.7c: "that player" / `TriggeringPlayer` on a
         // counter-placement trigger is the player who put the counters.
         GameEvent::CounterAdded { actor, .. } => Some(*actor),
+        // CR 702.24a + CR 603.2: "that player" on a "doesn't pay ~'s
+        // cumulative upkeep" trigger is the player whose non-payment is the
+        // trigger event.
+        GameEvent::CumulativeUpkeepUnpaid { player, .. } => Some(*player),
         _ => None,
     }
 }
@@ -5259,6 +5264,33 @@ pub(crate) fn targetable_stack_spell_entries(
         }))
 }
 
+/// CR 115.9a / CR 115.9c: whether `entry` meets `filter`'s "with a single
+/// target" requirement, if it has one, counting what was chosen as a target
+/// when the entry was put on the stack.
+fn entry_meets_single_target_requirement(entry: &StackEntry, filter: &TargetFilter) -> bool {
+    super::filter::single_target_count(filter).is_none_or(|count| {
+        let targets = entry
+            .ability()
+            .map(super::ability_utils::declared_targets_in_chain)
+            .unwrap_or_default();
+        count.admits(&targets)
+    })
+}
+
+/// CR 603.4 + CR 115.9a: the "with a single target" half of a filter read
+/// against a cast spell (a spell-cast trigger's "if it has a single target"),
+/// which the object-level filter cannot see: the count lives on the spell's
+/// stack entry. A spell no longer on the stack keeps the object-level verdict.
+pub(crate) fn spell_meets_single_target_requirement(
+    state: &GameState,
+    object_id: ObjectId,
+    filter: &TargetFilter,
+) -> bool {
+    targetable_stack_spell_entries(state)
+        .find(|entry| entry.id == object_id)
+        .is_none_or(|entry| entry_meets_single_target_requirement(entry, filter))
+}
+
 fn stack_spell_entry_matches_filter(
     state: &GameState,
     entry: &StackEntry,
@@ -5269,14 +5301,8 @@ fn stack_spell_entry_matches_filter(
         return false;
     }
 
-    let single_target = super::filter::single_target_count(filter);
-    let targets = entry
-        .ability()
-        .map(super::ability_utils::declared_targets_in_chain)
-        .unwrap_or_default();
-
     // CR 115.9a / CR 115.9c: a single target, counted as the requirement says.
-    if single_target.is_some_and(|count| !count.admits(&targets)) {
+    if !entry_meets_single_target_requirement(entry, filter) {
         return false;
     }
 

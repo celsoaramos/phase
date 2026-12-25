@@ -15577,7 +15577,8 @@ mod tests {
                 FilterProp::DifferentNameFrom { filter }
                 | FilterProp::Targets { filter }
                 | FilterProp::TargetsOnly { filter }
-                | FilterProp::DistinctFrom { reference: filter } => QuantityExpr::Ref {
+                | FilterProp::DistinctFrom { reference: filter }
+                | FilterProp::PairedWith { reference: filter } => QuantityExpr::Ref {
                     qty: QuantityRef::ObjectCount {
                         filter: filter.as_ref().clone(),
                     },

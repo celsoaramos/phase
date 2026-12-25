@@ -814,19 +814,13 @@ fn enchanted_is_a_copy_of_chosen_parses_to_copy_chosen_static() {
 }
 
 /// COVERAGE HONESTY: as-enters permanent-object choices WITHOUT a CopyChosen
-/// companion must not gain a Moved / ChoosePermanent shape. Dauntless Bodyguard
-/// and Scheming Fence are the parse-diff blast-radius representatives — their
-/// choose lines stay explicit Unimplemented abilities.
+/// companion must not gain a Moved / ChoosePermanent shape. Scheming Fence is
+/// the parse-diff blast-radius representative — its choose line stays an
+/// explicit Unimplemented ability. (Dauntless Bodyguard's choice is read by a
+/// linked "the chosen creature" ability — see the test below.)
 #[test]
 fn non_copy_chosen_as_enters_permanent_choose_stays_unsupported() {
     const CASES: &[(&str, &str, &[&str], &[&str])] = &[
-        (
-            "Dauntless Bodyguard",
-            "As this creature enters, choose another creature you control.\n\
-             Sacrifice this creature: The chosen creature gains indestructible until end of turn.",
-            &["Creature"],
-            &["Human", "Knight"],
-        ),
         (
             "Scheming Fence",
             "As this creature enters, you may choose a nonland permanent.\n\
@@ -868,4 +862,64 @@ fn non_copy_chosen_as_enters_permanent_choose_stays_unsupported() {
             "{name}: as-enters permanent choose must remain an explicit Unimplemented ability gap"
         );
     }
+}
+
+/// CR 607.2d: Dauntless Bodyguard's as-enters choice is read by its activated
+/// ability ("the chosen creature"), so the choice is a remembered pick
+/// (`ChooseObjectsIntoTrackedSet`), never a `ChoosePermanent` or a CopyChosen
+/// static, and the grant names `ChosenCard`.
+#[test]
+fn linked_chosen_creature_reader_claims_the_as_enters_choice() {
+    let parsed = parse_oracle_text(
+        "As this creature enters, choose another creature you control.\n\
+         Sacrifice this creature: The chosen creature gains indestructible until end of turn.",
+        "Dauntless Bodyguard",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Knight".to_string()],
+    );
+    assert!(
+        parsed.replacements.iter().all(|r| {
+            !matches!(
+                r.execute.as_ref().map(|e| e.effect.as_ref()),
+                Some(Effect::ChoosePermanent { .. })
+            )
+        }),
+        "no ChoosePermanent without CopyChosen"
+    );
+    assert!(
+        parsed.replacements.iter().any(|r| matches!(
+            r.execute.as_ref().map(|e| e.effect.as_ref()),
+            Some(Effect::ChooseObjectsIntoTrackedSet { .. })
+        )),
+        "the entry choice is remembered: {:?}",
+        parsed.replacements
+    );
+    assert!(
+        !parsed.statics.iter().any(|s| {
+            s.modifications
+                .contains(&ContinuousModification::CopyChosen)
+        }),
+        "no CopyChosen static"
+    );
+    assert!(
+        parsed
+            .abilities
+            .iter()
+            .all(|a| a.effect.unimplemented_description().is_none()),
+        "{:?}",
+        parsed.abilities
+    );
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|a| a.cost.is_some())
+        .expect("the sacrifice ability");
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*activated.effect
+    else {
+        panic!("expected a grant, got {:?}", activated.effect);
+    };
+    assert_eq!(static_abilities[0].affected, Some(TargetFilter::ChosenCard));
 }

@@ -143,15 +143,15 @@ use super::oracle_replacement::{
     parse_as_enters_discard_keyword_counters, parse_as_enters_one_shot_replacement_with_provenance,
     parse_bidirectional_damage_prevention, parse_escape_entry_counter_override,
     parse_oneshot_damage_replacement, parse_replacement_line, parse_replacement_line_ir,
-    parse_whenever_you_cast_enters_with_outcome, parse_windowed_graveyard_redirect_install,
-    CastEntersWithOutcome, EntersWithGap,
+    parse_self_cast_trigger_with_entry_rider, parse_whenever_you_cast_enters_with_outcome,
+    parse_windowed_graveyard_redirect_install, CastEntersWithOutcome, EntersWithGap,
 };
 use super::oracle_saga::{is_saga_chapter, parse_saga_chapters};
 use super::oracle_spacecraft::parse_spacecraft_threshold_lines;
 use super::oracle_special::{
-    normalize_self_refs_for_static, parse_cumulative_upkeep_keyword, parse_defiler_cost_reduction,
-    parse_die_result_branches_ir, parse_harmonize_keyword, parse_mayhem_keyword,
-    parse_solve_condition, try_parse_die_roll_table,
+    normalize_self_refs_for_static, parse_costless_land_mayhem_keyword,
+    parse_cumulative_upkeep_keyword, parse_defiler_cost_reduction, parse_die_result_branches_ir,
+    parse_harmonize_keyword, parse_mayhem_keyword, parse_solve_condition, try_parse_die_roll_table,
 };
 use super::oracle_static::{
     find_refused_loyalty_grant_sentence, is_graveyard_cast_permission_lead,
@@ -2244,6 +2244,7 @@ fn finalize_relation_syntheses(doc: &mut OracleDocIr, relations: &[DocumentRelat
                 reader,
                 filter,
                 description,
+                ..
             }) => (
                 chooser,
                 reader,
@@ -4564,15 +4565,25 @@ fn detect_linked_choice_remember_chosen_object(
     if claimed {
         return;
     }
-    let chooser = items.iter().find_map(as_enters_choose_permanent_gap_item);
-    let reader = items.iter().find(|item| {
+    let Some(chooser) = items.iter().find_map(as_enters_choose_permanent_gap_item) else {
+        return;
+    };
+    let static_reader = items.iter().find(|item| {
         item_static(item).is_some_and(|s| {
             s.affected
                 .as_ref()
                 .is_some_and(filter_references_chosen_card)
         })
     });
-    if let (Some((chooser, filter, description)), Some(reader)) = (chooser, reader) {
+    let linked_abilities: Vec<OracleItemId> = items
+        .iter()
+        .filter(|item| item_names_chosen_object_without_antecedent(item))
+        .map(|item| item.id)
+        .collect();
+    let reader = static_reader
+        .map(|item| item.id)
+        .or_else(|| linked_abilities.first().copied());
+    if let (Some(reader), (chooser, filter, description)) = (reader, chooser) {
         // CR 608.2d: "you may choose" (Scheming Fence) is an optional choice; the
         // synthesized selection is mandatory, so the optional form stays an
         // honest gap rather than forcing a pick.
@@ -4580,15 +4591,131 @@ fn detect_linked_choice_remember_chosen_object(
             tag::<_, _, OracleError<'_>>("may choose").parse(i)
         })
         .is_some();
-        if chooser != reader.id && !optional {
+        if chooser != reader && !optional {
             relations.push(DocumentRelationIr::LinkedChoice(
                 LinkedChoiceKind::RememberChosenObjectHost {
                     chooser,
-                    reader: reader.id,
+                    reader,
                     filter,
                     description,
+                    linked_abilities,
                 },
             ));
+        }
+    }
+}
+
+/// CR 607.2d: an activated or triggered ability whose printed text names "the
+/// chosen <object>" and whose first instruction reads `ParentTarget` — a
+/// referent its own chain never supplies, so the phrase names the object an
+/// as-enters choice of the same card remembered.
+fn item_names_chosen_object_without_antecedent(item: &OracleItemIr) -> bool {
+    let (def, description) = match &item.node {
+        OracleNodeIr::Spell(ability_ir) => {
+            let def =
+                crate::parser::oracle_effect::lower_ability_ir_with_provenance(ability_ir).value;
+            if def.kind != AbilityKind::Activated {
+                return false;
+            }
+            let description = def.description.clone();
+            (def, description)
+        }
+        OracleNodeIr::Trigger(TriggerNodeIr::Parsed(trigger)) => {
+            let trigger =
+                crate::parser::oracle_trigger::lower_trigger_ir_with_provenance(trigger).value;
+            match trigger.execute {
+                Some(execute) => (*execute, trigger.description),
+                None => return false,
+            }
+        }
+        _ => return false,
+    };
+    let Some(description) = description else {
+        return false;
+    };
+    let names_chosen_object = scan_at_word_boundaries(&description.to_lowercase(), |i| {
+        (
+            tag::<_, _, OracleError<'_>>("the chosen "),
+            alt((
+                tag("creature"),
+                tag("permanent"),
+                tag("artifact"),
+                tag("enchantment"),
+                tag("land"),
+            )),
+        )
+            .parse(i)
+    })
+    .is_some();
+    let mut reads_parent = false;
+    let mut effect = (*def.effect).clone();
+    each_chosen_object_reference_mut(&mut effect, &mut |filter| {
+        reads_parent |= matches!(filter, TargetFilter::ParentTarget);
+    });
+    names_chosen_object && reads_parent
+}
+
+/// CR 607.2d: the target slots and continuous-effect application slots of an
+/// instruction that can name a remembered object.
+fn each_chosen_object_reference_mut(effect: &mut Effect, f: &mut impl FnMut(&mut TargetFilter)) {
+    if let Effect::GenericEffect {
+        static_abilities, ..
+    } = effect
+    {
+        for static_def in static_abilities.iter_mut() {
+            if let Some(affected) = static_def.affected.as_mut() {
+                f(affected);
+            }
+        }
+    }
+    crate::parser::oracle_effect::each_target_filter_mut(effect, f);
+}
+
+/// CR 607.2d + CR 400.7: rebind a linked ability's chain-local `ParentTarget`
+/// to the object its card's as-enters choice remembered (`ChosenCard`, read
+/// through the source's last known information once it has left). The rebind
+/// walks the chain until an instruction declares a target of its own, after
+/// which a pronoun names that target instead.
+fn rebind_parent_target_to_chosen_card(def: &mut AbilityDefinition) {
+    let mut node = Some(def);
+    while let Some(current) = node {
+        let mut declares_target = false;
+        each_chosen_object_reference_mut(&mut current.effect, &mut |filter| match filter {
+            TargetFilter::ParentTarget => *filter = TargetFilter::ChosenCard,
+            TargetFilter::Typed(_) => declares_target = true,
+            _ => {}
+        });
+        if declares_target {
+            return;
+        }
+        node = current.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 607.2d: apply [`rebind_parent_target_to_chosen_card`] to every ability
+/// a `RememberChosenObjectHost` relation links to its chooser.
+fn apply_linked_chosen_object_readers(
+    result: &mut ParsedAbilities,
+    relations: &[DocumentRelationIr],
+    ability_ids: &[OracleItemId],
+    trigger_ids: &[OracleItemId],
+) {
+    for relation in relations {
+        let DocumentRelationIr::LinkedChoice(LinkedChoiceKind::RememberChosenObjectHost {
+            linked_abilities,
+            ..
+        }) = relation
+        else {
+            continue;
+        };
+        for id in linked_abilities {
+            if let Some(pos) = position_of(ability_ids, *id) {
+                rebind_parent_target_to_chosen_card(&mut result.abilities[pos]);
+            } else if let Some(pos) = position_of(trigger_ids, *id) {
+                if let Some(execute) = result.triggers[pos].execute.as_mut() {
+                    rebind_parent_target_to_chosen_card(execute);
+                }
+            }
         }
     }
 }
@@ -6259,6 +6386,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     // actually reads.
     deliver_coordinated_graveyard_permission(&mut result);
     apply_linked_choice_persisted_player(&mut result, &ir.relations, &ability_ids, &trigger_ids);
+    apply_linked_chosen_object_readers(&mut result, &ir.relations, &ability_ids, &trigger_ids);
     apply_linked_choice_persisted_parity(
         &mut result,
         &ir.relations,
@@ -9509,9 +9637,17 @@ fn parse_normalized_oracle_ir(
                 i += 1;
                 continue;
             }
-            // CR 614.1c + CR 608.2c: a source enters-with sentence beside the
-            // trigger's own instructions ("When you cast this spell, … . This
-            // creature enters with …") is one line-owned gap, not a trigger
+            // CR 603.1 + CR 614.1c + CR 608.2h: a self cast trigger whose last
+            // sentence is this permanent's enters-with ("When you cast this
+            // spell, … . This creature enters with …") installs that entry on
+            // the spell as the trigger resolves, after its own instructions.
+            if let Some(trigger) = parse_self_cast_trigger_with_entry_rider(&line, card_name) {
+                emitter.trigger_ir_at(item_line, TriggerNodeIr::from_definition(&line, trigger));
+                i += 1;
+                continue;
+            }
+            // CR 614.1c + CR 608.2c: any other source enters-with sentence beside
+            // the trigger's own instructions is one line-owned gap, not a trigger
             // whose body silently carries the replacement's sentence.
             if emit_enters_with_clause_gap(&mut emitter, item_line, &line, card_name) {
                 i += 1;
@@ -10873,6 +11009,16 @@ fn parse_normalized_oracle_ir(
                 i += 1;
                 continue;
             }
+        }
+        // CR 702.187c: a bare "Mayhem" (no cost) on a land — play it from the
+        // graveyard the turn it was discarded.
+        if let Some(mayhem_kw) = parse_costless_land_mayhem_keyword(
+            &lower,
+            types.iter().any(|card_type| card_type == "Land"),
+        ) {
+            emitter.keyword_at(item_line, mayhem_kw);
+            i += 1;
+            continue;
         }
 
         // Priority 8f: CR 702.33 Kicker / CR 702.33c Multikicker / CR 702.56 Replicate /

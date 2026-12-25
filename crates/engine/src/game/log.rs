@@ -486,6 +486,7 @@ fn importance(event: &GameEvent) -> LogImportance {
         | GameEvent::CombatTaxPaid { .. }
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
         | GameEvent::VehicleCrewed { .. }
         | GameEvent::Stationed { .. }
         | GameEvent::Saddled { .. }
@@ -590,6 +591,7 @@ fn tone(event: &GameEvent) -> LogTone {
         | GameEvent::CombatTaxPaid { .. }
         | GameEvent::CombatTaxDeclined { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
         | GameEvent::CreatureExerted { .. }
         | GameEvent::CreatureEnlisted { .. }
         | GameEvent::SpeedChanged { .. }
@@ -930,6 +932,7 @@ fn player_action_label(action: PlayerActionKind) -> &'static str {
         PlayerActionKind::Discard => "discards",
         PlayerActionKind::FaceDilemma => "faces a dilemma",
         PlayerActionKind::TurnFaceUp => "turns a permanent face up",
+        PlayerActionKind::Foretell => "foretells a card",
         PlayerActionKind::FlippedCoin { .. } => "flips a coin",
     }
 }
@@ -1096,6 +1099,7 @@ fn categorize(event: &GameEvent) -> LogCategory {
 
         GameEvent::EffectResolved { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
         | GameEvent::Attached { .. }
         | GameEvent::Unattached { .. }
         // CR 116.2c: a special action that ends a continuous effect is an
@@ -1317,6 +1321,9 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
                 // CR 716.2c: a class level activation emits no
                 // `KeywordAbilityActivated` event, so this arm is unreachable.
                 AbilityTag::ClassLevel => " gains a class level: ",
+                // CR 702.24a: cumulative upkeep is a triggered ability — it never
+                // emits a `KeywordAbilityActivated` event, so this arm is unreachable.
+                AbilityTag::CumulativeUpkeep => " pays cumulative upkeep: ",
             };
             vec![
                 player_seg(state, *player_id),
@@ -2482,6 +2489,12 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             text(" declines "),
             card_seg(state, *source_id),
             text("'s optional effect"),
+        ],
+        GameEvent::CumulativeUpkeepUnpaid { player, source_id } => vec![
+            player_seg(state, *player),
+            text(" doesn't pay "),
+            card_seg(state, *source_id),
+            text("'s cumulative upkeep"),
         ],
         GameEvent::CombatTaxDeclined { player, dropped } => vec![
             player_seg(state, *player),

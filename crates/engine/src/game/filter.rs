@@ -275,7 +275,8 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         // CR 109.1: identity-exclusion against a resolved reference (e.g. the
         // ability's chosen target) — the reference set can change, so treat as
         // population dependent, mirroring `DifferentNameFrom`.
-        FilterProp::DistinctFrom { .. } => true,
+        FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. } => true,
         // CR 701.3a + CR 603.7c: the filter-matched host axis enumerates a
         // POPULATION (the host set) and asks whether the candidate is attached to
         // any of it. A board entry/exit can change that set, and its own inner
@@ -1048,7 +1049,8 @@ fn filter_prop_characteristic_reads_at(
         // CR 109.1: identity exclusion. Against the ability's own parent target
         // this is pure object identity and reads nothing; against any other
         // reference the excluded set is filter-derived and could be anything.
-        FilterProp::DistinctFrom { reference } => match reference.as_ref() {
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => match reference.as_ref() {
             TargetFilter::ParentTarget => CharacteristicKinds::EMPTY,
             _ => CharacteristicKinds::ALL,
         },
@@ -1262,7 +1264,8 @@ fn entered_object_perturbs_filter_prop(
         }
         // CR 109.1: an entering object perturbs the identity-exclusion iff it
         // matches the reference filter (it could become a new reference object).
-        FilterProp::DistinctFrom { reference } => {
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => {
             matches_target_filter(state, entered_id, reference, ctx)
         }
         // CR 701.3a: an entering object perturbs the filter-matched host axis iff
@@ -3298,15 +3301,17 @@ fn filter_prop_contains_input(
                 object_information_available,
                 slot_context,
             ),
-            FilterProp::DistinctFrom { reference } => filter_contains_input(
-                reference,
-                predicate,
-                raw_reference,
-                scalar_filter,
-                population_leaf,
-                object_information_available,
-                slot_context,
-            ),
+            FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
+                filter_contains_input(
+                    reference,
+                    predicate,
+                    raw_reference,
+                    scalar_filter,
+                    population_leaf,
+                    object_information_available,
+                    slot_context,
+                )
+            }
             // CR 701.3a: the filter-matched host axis nests its own
             // `TargetFilter`; route it exactly like the sibling nested filters.
             FilterProp::AttachedTo {
@@ -4310,6 +4315,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -4923,6 +4929,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -7744,6 +7751,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -8075,6 +8083,11 @@ pub(crate) fn source_subject_matches_filter(
         crate::types::game_state::TriggerSourceRead::ExactLive(object) => {
             matches_target_filter(state, object.id, filter, &context)
         }
+        // CR 400.7: the captured incarnation has left its zone, so it is in no
+        // zone at all; last known information cannot answer where it is now.
+        crate::types::game_state::TriggerSourceRead::Latched(_) if is_source_zone_query(filter) => {
+            false
+        }
         crate::types::game_state::TriggerSourceRead::Latched(_) => {
             // Prefer the exact-incarnation EXIT snapshot over the trigger-time
             // appearance. A designation gained after triggering but before
@@ -8108,6 +8121,26 @@ pub(crate) fn source_subject_matches_filter(
             }
         }
     }
+}
+
+/// CR 400.7: true when `filter` asks only where the source is (the
+/// `SourceInZone` reading: a typed filter whose every property is `InZone`).
+/// An object that changes zones becomes a new object, so a departed
+/// incarnation is in no zone and such a query is false for it, whatever its
+/// last known information says.
+fn is_source_zone_query(filter: &TargetFilter) -> bool {
+    matches!(
+        filter,
+        TargetFilter::Typed(TypedFilter {
+            type_filters,
+            controller: None,
+            properties,
+        }) if type_filters.is_empty()
+            && !properties.is_empty()
+            && properties
+                .iter()
+                .all(|property| matches!(property, FilterProp::InZone { .. }))
+    )
 }
 
 /// CR 400.7 + CR 608.2h: The exit last-known information recorded for one exact
@@ -8195,6 +8228,10 @@ pub(crate) fn source_incarnation_matches_filter(
         .is_some_and(|object| object.incarnation == incarnation)
     {
         return matches_target_filter(state, object_id, filter, context);
+    }
+    // CR 400.7: a departed incarnation is in no zone.
+    if is_source_zone_query(filter) {
+        return false;
     }
     exit_lki_for_incarnation(state, object_id, incarnation).is_some_and(|lki| {
         matches_target_filter_on_lki_snapshot_for_incarnation(
@@ -11112,6 +11149,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::NotHistoric
             | FilterProp::DifferentNameFrom { .. }
             | FilterProp::DistinctFrom { .. }
+            | FilterProp::PairedWith { .. }
             | FilterProp::InAnyZone { .. }
             | FilterProp::SharesQuality { .. }
             | FilterProp::WasDealtDamageThisTurn
@@ -11756,6 +11794,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         // permanent; identity-exclusion is a live-battlefield predicate the
         // spell-cast snapshot cannot represent. Fail closed.
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
         | FilterProp::DealtDamageThisTurn { .. }
@@ -12848,6 +12887,12 @@ pub(crate) fn referenced_targets_for_filter(
                 .into_iter()
                 .collect()
         }
+        // CR 303.4f + CR 608.2k: "an Aura card that could enchant it" in an
+        // untargeted self-ETB trigger (Auratouched Mage) names the ability's
+        // source. Its ruling reads the source as it currently exists, or as it
+        // last existed if it has left; the object's own characteristics are
+        // what the enchant filter reads either way.
+        TargetFilter::SelfRef => vec![TargetRef::Object(ability.source_id)],
         _ => vec![],
     }
 }
@@ -13303,6 +13348,44 @@ pub(crate) fn owned_axis_admits(
         // CR 109.4 + CR 611.2: a resolution-time snapshot player id — concrete with
         // no ability/event context needed, unlike the fail-closed siblings above.
         ControllerRef::SpecificPlayer { id } => *id == owner,
+    }
+}
+
+/// CR 109.1 + CR 608.2c: whether `object_id` is one of the objects a relational
+/// prop's `reference` filter resolves to — the shared membership test behind
+/// [`FilterProp::DistinctFrom`] (identity exclusion) and
+/// [`FilterProp::PairedWith`] (CR 702.95b: the partner of a referenced object).
+/// `matches_filter_prop` runs once per candidate object, so this short-circuits
+/// via `.any()` rather than collecting the reference ids into a `Vec`.
+///
+/// NOTE (fail-open asymmetry): the `ParentTarget` arm reads ONLY
+/// `ability.targets` — it lacks the LKI / `recipient_id` / effect-context
+/// fallback ladder that `SharesQuality`'s `ParentTarget` path carries (see
+/// `parent_target_shared_quality_values`). When `ability` is `None` or its
+/// targets are empty nothing is referenced. That is safe for the resolving
+/// sub-abilities that use it — they always carry the chosen target — but a
+/// future reuse in a layer-eval or recipient context would need the same
+/// fallback ladder.
+fn object_is_prop_reference(
+    state: &GameState,
+    obj: &GameObject,
+    object_id: ObjectId,
+    reference: &TargetFilter,
+    source: &SourceContext<'_>,
+) -> bool {
+    if matches!(reference, TargetFilter::ParentTarget) {
+        source.ability.is_some_and(|ability| {
+            ability
+                .targets
+                .iter()
+                .any(|t| matches!(t, TargetRef::Object(id) if *id == object_id))
+        })
+    } else if let TargetFilter::GrantingObject { bound } = *reference {
+        is_stamped_granter(obj, bound.or(source.granting_object))
+    } else {
+        crate::game::targeting::resolve_event_context_targets(state, reference, source.id)
+            .into_iter()
+            .any(|t| matches!(t, TargetRef::Object(id) if id == object_id))
     }
 }
 
@@ -14219,34 +14302,19 @@ fn matches_filter_prop(
         // reference resolution below). Used by Radiance's "each OTHER creature
         // that shares a color with it" — excludes the already-damaged target.
         FilterProp::DistinctFrom { reference } => {
-            // `matches_filter_prop` runs once per candidate object, so short-circuit
-            // via `.any()` rather than collecting the reference ids into a `Vec`.
-            //
-            // NOTE (fail-open asymmetry): the `ParentTarget` arm reads ONLY
-            // `ability.targets` — it lacks the LKI / `recipient_id` /
-            // effect-context fallback ladder that `SharesQuality`'s `ParentTarget`
-            // path carries (see `parent_target_shared_quality_values` below). When
-            // `ability` is `None` or its targets are empty this excludes nothing
-            // (fails open). That is safe for the current Radiance class — the
-            // resolving `DamageAll` sub-ability always carries the chosen target —
-            // but a future reuse in a layer-eval or recipient context would need
-            // the same fallback ladder to avoid a silent double-hit.
-            let is_referenced = if matches!(**reference, TargetFilter::ParentTarget) {
-                source.ability.is_some_and(|ability| {
-                    ability
-                        .targets
-                        .iter()
-                        .any(|t| matches!(t, TargetRef::Object(id) if *id == object_id))
-                })
-            } else if let TargetFilter::GrantingObject { bound } = **reference {
-                is_stamped_granter(obj, bound.or(source.granting_object))
-            } else {
-                crate::game::targeting::resolve_event_context_targets(state, reference, source.id)
-                    .into_iter()
-                    .any(|t| matches!(t, TargetRef::Object(id) if id == object_id))
-            };
-            !is_referenced
+            !object_is_prop_reference(state, obj, object_id, reference, source)
         }
+        // CR 702.95b: "the creature another creature is paired with" — the
+        // candidate matches when its partner is an object the `reference`
+        // filter resolves to (Joint Assault: the creature paired with the
+        // spell's target). An unpaired candidate, or one whose partner left,
+        // matches nothing.
+        FilterProp::PairedWith { reference } => obj.paired_with.is_some_and(|partner| {
+            state.objects.get(&partner).is_some_and(|partner_obj| {
+                partner_obj.paired_with == Some(object_id)
+                    && object_is_prop_reference(state, partner_obj, partner, reference, source)
+            })
+        }),
         // CR 604.3: Match objects in any of the listed zones (OR semantics).
         FilterProp::InAnyZone { zones } => zones.contains(&obj.zone),
         FilterProp::SharesQuality {
@@ -14285,6 +14353,7 @@ fn matches_filter_prop(
             let turn = match action {
                 ThisTurnCardAction::Milled => obj.milled_turn,
                 ThisTurnCardAction::Discarded => obj.discarded_turn,
+                ThisTurnCardAction::Surveilled => obj.surveilled_turn,
                 ThisTurnCardAction::Drawn => obj.drawn_turn,
             };
             turn == Some(state.turn_number)
@@ -15316,6 +15385,7 @@ fn zone_change_record_matches_property(
         // CR 109.1: identity-exclusion is a live-battlefield predicate; a
         // zone-change snapshot cannot represent it. Fail closed.
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         // `SharesQuality` is answered by its own Group-2 arm above —
         // `None` and direct-`ParentTarget` references compare against the
@@ -32185,6 +32255,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::NotHistoric
             | FilterProp::DifferentNameFrom { .. }
             | FilterProp::DistinctFrom { .. }
+            | FilterProp::PairedWith { .. }
             | FilterProp::InAnyZone { .. }
             | FilterProp::SharesQuality { .. }
             | FilterProp::WasDealtDamageThisTurn

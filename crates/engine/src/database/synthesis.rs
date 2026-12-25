@@ -5929,7 +5929,7 @@ pub(crate) fn build_cumulative_upkeep_trigger(base_cost: AbilityCost) -> Trigger
     // Outer execute: "put an age counter on ~", then the sacrifice-or-pay
     // branch. CR 122.1: AddCounter is the typed primitive for placing a
     // counter on a permanent.
-    let execute = AbilityDefinition::new(
+    let mut execute = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::PutCounter {
             counter_type: CounterType::Age,
@@ -5938,6 +5938,10 @@ pub(crate) fn build_cumulative_upkeep_trigger(base_cost: AbilityCost) -> Trigger
         },
     )
     .sub_ability(sacrifice_branch);
+    // CR 702.24a: the keyword origin rides the resolution context down to the
+    // pay-or-sacrifice instruction, so declining it is reported as "a player
+    // doesn't pay ~'s cumulative upkeep".
+    execute.ability_tag = Some(AbilityTag::CumulativeUpkeep);
 
     TriggerDefinition::new(TriggerMode::PayCumulativeUpkeep)
         .phase(Phase::Upkeep)

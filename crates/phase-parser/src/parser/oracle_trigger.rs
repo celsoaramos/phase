@@ -4429,7 +4429,17 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         // (Sovereigns of Lost Alara). With no target in the trigger, "that
         // creature" is the attacker the event names.
         if def.mode == TriggerMode::Attacks && def.valid_target.is_none() {
-            rebind_attack_aura_fetch_to_attacker(execute);
+            rebind_aura_fetch_subject(execute, &TargetFilter::TriggeringSource);
+        }
+        // CR 303.4f + CR 608.2k: "When this creature enters, search your library
+        // for an Aura card that could enchant it" (Auratouched Mage). With no
+        // target in the trigger, "it" is the source that entered.
+        if def.mode == TriggerMode::ChangesZone
+            && def.destination == Some(Zone::Battlefield)
+            && def.valid_card == Some(TargetFilter::SelfRef)
+            && def.valid_target.is_none()
+        {
+            rebind_aura_fetch_subject(execute, &TargetFilter::SelfRef);
         }
         if mode_carries_event_source_object(&def.mode)
             && !valid_target_blocks_event_source_lift(
@@ -5200,16 +5210,18 @@ fn positive_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRef> 
     }
 }
 
-/// CR 303.4f + CR 608.2k: in an untargeted attack trigger, the Aura-fetch chain's
-/// "that creature" (`CanEnchant { ParentTarget }` on the search, and the attach
-/// host) is the attacking creature (`TriggeringSource`). Stops at the first
-/// link that introduces a chosen object target.
-fn rebind_attack_aura_fetch_to_attacker(ability: &mut AbilityDefinition) {
+/// CR 303.4f + CR 608.2k: in an untargeted trigger, the Aura-fetch chain's
+/// "that creature" / "it" (`CanEnchant { ParentTarget }` on the search, and the
+/// attach host) is the trigger's subject: the attacking creature
+/// (`TriggeringSource`) of an attack trigger, or the source of a self-ETB
+/// trigger (`SelfRef`). Stops at the first link that introduces a chosen
+/// object target.
+fn rebind_aura_fetch_subject(ability: &mut AbilityDefinition, subject: &TargetFilter) {
     let Effect::SearchLibrary { filter, .. } = ability.effect.as_mut() else {
         return;
     };
     let mut rebound = false;
-    rebind_can_enchant_parent_target(filter, &mut rebound);
+    rebind_can_enchant_parent_target(filter, subject, &mut rebound);
     if !rebound {
         return;
     }
@@ -5220,20 +5232,24 @@ fn rebind_attack_aura_fetch_to_attacker(ability: &mut AbilityDefinition) {
         }
         if let Effect::Attach { target, .. } = link.effect.as_mut() {
             if matches!(target, TargetFilter::ParentTarget) {
-                *target = TargetFilter::TriggeringSource;
+                *target = subject.clone();
             }
         }
         node = link.sub_ability.as_deref_mut();
     }
 }
 
-fn rebind_can_enchant_parent_target(filter: &mut TargetFilter, rebound: &mut bool) {
+fn rebind_can_enchant_parent_target(
+    filter: &mut TargetFilter,
+    subject: &TargetFilter,
+    rebound: &mut bool,
+) {
     match filter {
         TargetFilter::Typed(tf) => {
             for prop in tf.properties.iter_mut() {
                 if let FilterProp::CanEnchant { target } = prop {
                     if matches!(target.as_ref(), TargetFilter::ParentTarget) {
-                        **target = TargetFilter::TriggeringSource;
+                        **target = subject.clone();
                         *rebound = true;
                     }
                 }
@@ -5241,7 +5257,7 @@ fn rebind_can_enchant_parent_target(filter: &mut TargetFilter, rebound: &mut boo
         }
         TargetFilter::Or { filters } | TargetFilter::And { filters } => {
             for f in filters.iter_mut() {
-                rebind_can_enchant_parent_target(f, rebound);
+                rebind_can_enchant_parent_target(f, subject, rebound);
             }
         }
         _ => {}
@@ -5761,6 +5777,7 @@ fn rebind_parent_target_controller_in_prop(prop: &mut FilterProp) {
         FilterProp::CanEnchant { target }
         | FilterProp::DifferentNameFrom { filter: target }
         | FilterProp::DistinctFrom { reference: target }
+        | FilterProp::PairedWith { reference: target }
         | FilterProp::TargetsOnly { filter: target }
         | FilterProp::Targets { filter: target } => {
             rebind_parent_target_controller_in_filter(target);
@@ -5840,6 +5857,7 @@ fn rebind_parent_target_to_event_target_in_prop(prop: &mut FilterProp) {
         FilterProp::CanEnchant { target }
         | FilterProp::DifferentNameFrom { filter: target }
         | FilterProp::DistinctFrom { reference: target }
+        | FilterProp::PairedWith { reference: target }
         | FilterProp::TargetsOnly { filter: target }
         | FilterProp::Targets { filter: target } => {
             rebind_parent_target_to_event_target_in_filter(target);
@@ -5888,6 +5906,7 @@ fn filter_prop_contains_event_target(prop: &FilterProp) -> bool {
         FilterProp::CanEnchant { target }
         | FilterProp::DifferentNameFrom { filter: target }
         | FilterProp::DistinctFrom { reference: target }
+        | FilterProp::PairedWith { reference: target }
         | FilterProp::TargetsOnly { filter: target }
         | FilterProp::Targets { filter: target } => target_filter_contains_event_target(target),
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`, so
@@ -7423,6 +7442,7 @@ fn parse_may_pay_decline_restriction(input: &str) -> Option<ParsedEffectClause> 
                 defended,
                 protected_player: None,
                 protected_scope: None,
+                attackers: None,
             },
         },
     });
@@ -7655,6 +7675,15 @@ fn infer_pronoun_unless_payer(
     }
     if scan_contains(effect_before_unless, "creature's controller ") {
         return Some(TargetFilter::ParentTargetController);
+    }
+    // CR 603.2 + CR 109.4 + CR 118.12a: "that source's controller … unless
+    // they sacrifice …" (Archfiend of Spite) — the controller of the source
+    // that dealt the triggering damage pays, not the damaged permanent's
+    // controller.
+    if scan_contains(effect_before_unless, "that source's controller ")
+        || scan_contains(effect_before_unless, "that source\u{2019}s controller ")
+    {
+        return Some(TargetFilter::TriggeringSourceController);
     }
     None
 }
@@ -8241,7 +8270,35 @@ fn parse_unless_you_single_alt_cost(after_unless: &str) -> Option<AbilityCost> {
         }
     }
 
+    // CR 118.12 + CR 118.3: "you put [a card] from [zone] on the bottom of
+    // [a] library" — an effect cost on an object the payer chooses (Anurid
+    // Scavenger). Cards: Anurid Scavenger.
+    if let Ok((put, _)) = tag::<_, _, OracleError<'_>>("you ").parse(after_unless) {
+        if let Some(cost) = parse_unless_put_effect_cost(put) {
+            return Some(cost);
+        }
+    }
+
     None
+}
+
+/// CR 118.12 + CR 118.3: the "put …" tail of an unless cost, read by the
+/// shared single-cost authority; only an effect cost that names the object it
+/// moves is accepted, so a phrase it can't read stays an honest gap.
+#[inline(never)]
+fn parse_unless_put_effect_cost(text: &str) -> Option<AbilityCost> {
+    let (put, _) = peek(tag::<_, _, OracleError<'_>>("put "))
+        .parse(text)
+        .ok()?;
+    let cost = super::oracle_cost::parse_single_cost(put.trim_end_matches('.').trim());
+    match &cost {
+        AbilityCost::EffectCost { effect }
+            if matches!(effect.as_ref(), Effect::PutAtLibraryPosition { .. }) =>
+        {
+            Some(cost)
+        }
+        _ => None,
+    }
 }
 
 /// CR 118.12 + CR 701.26a: Parse the tail of "you tap ..." unless costs.
@@ -8616,12 +8673,17 @@ fn parse_unless_they_sacrifice_filter(input: &str) -> Option<(AbilityCost, &str)
         return None;
     }
 
-    // Strip leading article so `parse_target("target <phrase>")` reaches
-    // the type-phrase arm.
-    let stripped = alt((tag::<_, _, OracleError<'_>>("a "), tag("an ")))
-        .parse(branch_text)
-        .map(|(rest, _)| rest)
-        .unwrap_or(branch_text);
+    // CR 118.12a + CR 701.21a: an optional counted head ("two creatures",
+    // "that many permanents"); without one the payer sacrifices one object,
+    // whose leading article is stripped so `parse_target("target <phrase>")`
+    // reaches the type-phrase arm.
+    let (requirement, stripped) = parse_unless_sacrifice_count(branch_text).unwrap_or_else(|| {
+        let single = alt((tag::<_, _, OracleError<'_>>("a "), tag("an ")))
+            .parse(branch_text)
+            .map(|(rest, _)| rest)
+            .unwrap_or(branch_text);
+        (SacrificeRequirement::count(1), single)
+    });
     let target_phrase = format!("target {stripped}");
     let (filter, remainder) = super::oracle_target::parse_synthetic_target(&target_phrase);
     if matches!(filter, TargetFilter::Any) || !remainder.trim().is_empty() {
@@ -8634,9 +8696,35 @@ fn parse_unless_they_sacrifice_filter(input: &str) -> Option<(AbilityCost, &str)
     // triggering-player, and scoped-player punishers alike.
     let filter = add_controller(filter, ControllerRef::You);
     Some((
-        AbilityCost::Sacrifice(SacrificeCost::count(filter, 1)),
+        AbilityCost::Sacrifice(SacrificeCost::new(filter, requirement)),
         after,
     ))
+}
+
+/// CR 118.12a + CR 608.2h: the counted head of an unless sacrifice — a number
+/// of two or more ("two creatures") or the triggering event's amount ("that
+/// many permanents", read when the payment is offered). Returns the
+/// requirement and the plural type phrase after it.
+#[inline(never)]
+fn parse_unless_sacrifice_count(input: &str) -> Option<(SacrificeRequirement, &str)> {
+    alt((
+        map(
+            terminated(super::oracle_nom::quantity::parse_that_much_or_many, space1),
+            |qty| SacrificeRequirement::Quantity {
+                count: QuantityExpr::Ref { qty },
+            },
+        ),
+        map(
+            verify(
+                terminated(nom_primitives::parse_number, space1),
+                |n: &u32| *n >= 2,
+            ),
+            SacrificeRequirement::count,
+        ),
+    ))
+    .parse(input)
+    .ok()
+    .map(|(rest, requirement)| (requirement, rest))
 }
 
 /// CR 701.9 + CR 118.12: Parse the tail of "they discard ..." preserving
@@ -11573,6 +11661,17 @@ fn extract_if_condition_with_card_name(
         };
     }
 
+    // CR 603.4 + CR 115.9a: "if it has a single target" — the triggering
+    // spell's own target count (Captured by the Consulate). Source-referential:
+    // "it" is the spell the trigger saw cast.
+    if let Some((before, condition, rest)) =
+        scan_preceded(&lower, parse_triggering_spell_single_target_intervening_if)
+    {
+        let pos = before.len();
+        let clause_len = lower.len() - before.len() - rest.len();
+        return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
+    }
+
     // CR 508.1 + CR 603.4: "if a Pirate and a Vehicle attacked this combat" —
     // typed attack-declaration conjunction (Fearless Swashbuckler). Placed before
     // the generic bridge so the conjunction is captured as one typed
@@ -13250,6 +13349,23 @@ fn try_extract_spell_targets_intervening_if(
         remaining.to_string(),
         Some(TriggerCondition::TriggeringSpellTargetsFilter { filter }),
     ))
+}
+
+/// CR 603.4 + CR 115.9a: "if it has a single target" on a spell-cast trigger —
+/// the triggering spell has exactly one instance of the word "target"
+/// (`FilterProp::HasSingleTarget`, the property "with a single target" writes).
+fn parse_triggering_spell_single_target_intervening_if(
+    input: &str,
+) -> OracleResult<'_, TriggerCondition> {
+    value(
+        TriggerCondition::TriggeringSpellMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::card().properties(vec![FilterProp::HasSingleTarget]),
+            ),
+        },
+        tag("if it has a single target"),
+    )
+    .parse(input)
 }
 
 /// CR 603.4: Leading `if <spell-targets-filter>,` intervening-if on a trigger.
@@ -22830,6 +22946,22 @@ fn try_parse_source_deals_damage_trigger(lower: &str) -> Option<(TriggerMode, Tr
     Some((TriggerMode::DamageDone, def))
 }
 
+/// CR 120.3 + CR 109.4: "whenever a source [you control | an opponent
+/// controls] deals damage to ~" — the damage-received trigger of this object,
+/// with the damaging source's optional controller scope.
+#[inline(never)]
+fn parse_source_deals_damage_to_self(input: &str) -> OracleResult<'_, Option<ControllerRef>> {
+    all_consuming(delimited(
+        (alt((tag("whenever "), tag("when "))), tag("a source")),
+        opt(alt((
+            value(ControllerRef::You, tag(" you control")),
+            value(ControllerRef::Opponent, tag(" an opponent controls")),
+        ))),
+        (tag(" deals damage to "), tag("~")),
+    ))
+    .parse(input)
+}
+
 /// CR 120.1 + CR 120.3: grammatical voice of a damage-source subject.
 ///
 /// The two voices are not independent booleans: each exposes a different set
@@ -23431,20 +23563,17 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
         return Some(result);
     }
 
-    fn parse_source_deals_damage_to_self(input: &str) -> OracleResult<'_, ()> {
-        all_consuming(preceded(
-            alt((tag("whenever "), tag("when "))),
-            value((), (tag("a source "), tag("deals damage to "), tag("~"))),
-        ))
-        .parse(input)
-    }
-
     // CR 120.3: Damage to this card can cause an ability to trigger.
     // "this creature" / card name is normalized to ~ before trigger parsing.
-    if parse_source_deals_damage_to_self(lower).is_ok() {
+    if let Ok((_, controller)) = parse_source_deals_damage_to_self(lower) {
         let mut def = make_base();
         def.mode = TriggerMode::DamageReceived;
         def.valid_card = Some(TargetFilter::SelfRef);
+        // CR 109.4: "a source you control" / "a source an opponent controls"
+        // scopes the damaging source by its controller, as the passive "is
+        // dealt damage by a source an opponent controls" does.
+        def.valid_source =
+            controller.map(|c| TargetFilter::Typed(TypedFilter::default().controller(c)));
         return Some((TriggerMode::DamageReceived, def));
     }
 
@@ -25794,6 +25923,19 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         def.mode = TriggerMode::PayLife;
         def.valid_target = Some(valid_target);
         return Some((TriggerMode::PayLife, def));
+    }
+
+    // CR 702.24a: "When a player doesn't pay ~'s cumulative upkeep" — fires for
+    // the trigger's own permanent when its upkeep goes unpaid.
+    if let Ok((after, valid_target)) = parse_cumulative_upkeep_unpaid_trigger(lower) {
+        if !after.trim().is_empty() {
+            return None;
+        }
+        let mut def = make_base();
+        def.mode = TriggerMode::CumulativeUpkeepUnpaid;
+        def.valid_card = Some(TargetFilter::SelfRef);
+        def.valid_target = Some(valid_target);
+        return Some((TriggerMode::CumulativeUpkeepUnpaid, def));
     }
 
     // CR 309.4c + CR 701.49: "Whenever you venture into the dungeon" — fires each
@@ -31259,6 +31401,27 @@ fn parse_pay_life_trigger(lower: &str) -> OracleResult<'_, TargetFilter> {
             value(TargetFilter::Opponent, tag("an opponent pays ")),
         )),
         tag("life"),
+    )
+    .parse(lower)
+}
+
+/// CR 702.24a: Parse "when/whenever [a player / you] [doesn't / don't] pay
+/// ~'s cumulative upkeep", yielding the non-paying player filter.
+#[inline(never)]
+fn parse_cumulative_upkeep_unpaid_trigger(lower: &str) -> OracleResult<'_, TargetFilter> {
+    delimited(
+        alt((tag("whenever "), tag("when "))),
+        alt((
+            value(
+                TargetFilter::Player,
+                (tag("a player "), alt((tag("doesn't"), tag("does not")))),
+            ),
+            value(
+                TargetFilter::Controller,
+                (tag("you "), alt((tag("don't"), tag("do not")))),
+            ),
+        )),
+        tag(" pay ~'s cumulative upkeep"),
     )
     .parse(lower)
 }

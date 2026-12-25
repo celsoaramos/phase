@@ -1459,6 +1459,25 @@ pub(crate) fn parse_static_line_inner(
                     return Some(def);
                 }
             }
+            // CR 611.3a + CR 601.2a: "As long as <condition>, you may cast this
+            // card from your graveyard[ by paying …]. If you cast this card this
+            // way and it would be put into your graveyard, exile it instead."
+            // (Glimpse the Cosmos). The canonical rewrite would put the gate
+            // after the linked destination sentence, where the permission
+            // grammar doesn't read it: parse the isolated effect clause and
+            // attach the gate, only when it is typed.
+            {
+                let effect_lower = split.effect_text.to_lowercase();
+                if let Some(mut def) =
+                    try_parse_graveyard_cast_permission(&split.effect_text, &effect_lower)
+                {
+                    if let Some(condition) = parse_static_condition(&split.condition_text) {
+                        attach_leading_condition(&mut def, condition);
+                        def.description = Some(text.to_string());
+                        return Some(def);
+                    }
+                }
+            }
             if let Some(mut def) = parse_static_line_inner(&split.canonical, InvertedAsLongAs::Skip)
             {
                 // CR 611.3a: the split stripped the "as long as <condition>" gate
@@ -1708,6 +1727,9 @@ pub(crate) fn parse_static_line_inner(
     // "you may cast Dragon spells without paying their mana costs" relies on
     // CR 601.2's implicit hand zone.
     if let Some(result) = try_parse_cast_free_permission(&text, &lower) {
+        return Some(result);
+    }
+    if let Some(result) = super::restriction::try_parse_first_spell_free_permission(&text, &lower) {
         return Some(result);
     }
 

@@ -5942,6 +5942,16 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     rewrite_controller_chooses_for_each_player_instead(&mut result);
 
     fold_token_it_has_grants_into_token_statics(&mut result);
+    // CR 111.3 + CR 608.2c: a head that only announces targets ("Choose up to X
+    // target creatures. For each of them, create …", "For each of up to X
+    // target creatures, create …") performs no action of its own: the token
+    // creation is its sibling, and the sentence defining those tokens folds
+    // into that creation.
+    if matches!(&*result.effect, Effect::TargetOnly { .. }) {
+        if let Some(sub) = result.sub_ability.as_deref_mut() {
+            fold_token_it_has_grants_into_token_statics(sub);
+        }
+    }
     // CR 608.2c + CR 111.3: an else branch that creates "one of those tokens"
     // received the same trailing grant; the creating effect defines the token's
     // characteristics, including its ability text, so fold it into that token too.

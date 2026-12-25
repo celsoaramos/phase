@@ -861,6 +861,23 @@ pub(crate) fn parse_spend_only_on_x_clause(input: &str) -> OracleResult<'_, Cast
     Ok((rest, CastingRestriction::SpendOnlyOnX { colors }))
 }
 
+/// CR 107.3a + CR 601.2b: Parse a spell's "X can't be greater than <quantity>."
+/// line into the announcement bound on its {X}. The quantity is read by the
+/// shared quantity authority; a phrase it cannot read declines the line.
+pub fn parse_announced_x_cap_line(lower: &str) -> Option<CastingRestriction> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("x "),
+        alt((tag("can't"), tag("can\u{2019}t"), tag("cannot"))),
+        tag(" be greater than "),
+    )
+        .parse(lower.trim())
+        .ok()?;
+    let qty = super::oracle_quantity::parse_quantity_ref(rest.trim().trim_end_matches('.'))?;
+    Some(CastingRestriction::AnnouncedXAtMost {
+        maximum: crate::types::ability::QuantityExpr::Ref { qty },
+    })
+}
+
 /// CR 601.2b / CR 601.2h: Extract a "Spend only ... on X." prefix from a line, returning
 /// the remainder of the line and the parsed `CastingRestriction`. Uses `nom_on_lower`
 /// to safely map the remainder back across case and Unicode transformations.
@@ -910,6 +927,9 @@ pub fn parse_casting_restriction_line(text: &str) -> Option<Vec<CastingRestricti
         }
     }
     if let Some(restriction) = parse_negative_self_casting_restriction(&trimmed_lower) {
+        return Some(vec![restriction]);
+    }
+    if let Some(restriction) = parse_announced_x_cap_line(&trimmed_lower) {
         return Some(vec![restriction]);
     }
     // Also try after stripping an ability word prefix (e.g., "From the Future — You can't cast ~...").
@@ -2036,6 +2056,49 @@ Trample";
                 count: BlightCount::Fixed(2),
             }))
         );
+    }
+
+    /// CR 601.2f + CR 107.1a: "sacrifice half the lands you control, rounded
+    /// up" sacrifices a counted fraction of the same set it chooses from, with
+    /// the printed rounding kept.
+    #[test]
+    fn parse_additional_cost_sacrifice_half_rounded() {
+        use crate::types::ability::{ControllerRef, RoundingMode, TypedFilter};
+        for (suffix, rounding) in [("up", RoundingMode::Up), ("down", RoundingMode::Down)] {
+            let raw = format!(
+                "As an additional cost to cast this spell, sacrifice half the lands you control, rounded {suffix}."
+            );
+            let lands = TargetFilter::Typed(TypedFilter::land().controller(ControllerRef::You));
+            assert_eq!(
+                parse_additional_cost_line(&raw.to_lowercase(), &raw),
+                Some(AdditionalCost::Required(AbilityCost::Sacrifice(
+                    SacrificeCost::new(
+                        lands.clone(),
+                        SacrificeRequirement::Quantity {
+                            count: QuantityExpr::DivideRounded {
+                                inner: Box::new(QuantityExpr::Ref {
+                                    qty: QuantityRef::ObjectCount { filter: lands },
+                                }),
+                                divisor: 2,
+                                rounding,
+                            },
+                        },
+                    )
+                ))),
+                "{raw}"
+            );
+        }
+        // Without a rounding direction the number is not read.
+        let raw = "As an additional cost to cast this spell, sacrifice half the lands you control.";
+        assert!(!matches!(
+            parse_additional_cost_line(&raw.to_lowercase(), raw),
+            Some(AdditionalCost::Required(AbilityCost::Sacrifice(
+                SacrificeCost {
+                    requirement: SacrificeRequirement::Quantity { .. },
+                    ..
+                }
+            )))
+        ));
     }
 
     #[test]
@@ -3930,6 +3993,44 @@ Trample";
                     },
                 ],
             }))
+        );
+    }
+}
+
+#[cfg(test)]
+mod announced_x_cap_tests {
+    use super::*;
+    use crate::types::ability::{PlayerFilter, QuantityExpr, QuantityRef};
+
+    /// CR 107.3a + CR 601.2b: a spell's "X can't be greater than <quantity>"
+    /// line is the announcement bound, with the quantity read by the shared
+    /// quantity authority.
+    #[test]
+    fn x_cap_line_is_an_announcement_bound() {
+        assert_eq!(
+            parse_casting_restriction_line(
+                "X can't be greater than the number of players in the game."
+            ),
+            Some(vec![CastingRestriction::AnnouncedXAtMost {
+                maximum: QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerCount {
+                        filter: PlayerFilter::All,
+                    },
+                },
+            }])
+        );
+        assert!(matches!(
+            parse_casting_restriction_line("X can\u{2019}t be greater than the number of snow lands you control."),
+            Some(restrictions) if matches!(restrictions.as_slice(), [CastingRestriction::AnnouncedXAtMost { .. }])
+        ));
+    }
+
+    /// Negative: a bound the quantity authority cannot read declines the line.
+    #[test]
+    fn x_cap_line_with_an_unreadable_bound_is_declined() {
+        assert_eq!(
+            parse_casting_restriction_line("X can't be greater than the gleam of the moon."),
+            None
         );
     }
 }

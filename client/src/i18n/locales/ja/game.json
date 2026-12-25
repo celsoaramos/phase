@@ -1841,6 +1841,11 @@
       "subtitle": "カウンターを取り除くパーマネントを選択",
       "label": "取り除く"
     },
+    "effectOnChosen": {
+      "title": "コストを支払う",
+      "subtitle": "コストの対象を選ぶ（{{current}}/{{total}}）",
+      "label": "選ぶ"
+    },
     "blight": {
       "title": "荒廃",
       "subtitle_one": "あなたがコントロールする{{count}}体のクリーチャーに-1/-1カウンターを置く",

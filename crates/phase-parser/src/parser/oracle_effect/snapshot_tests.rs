@@ -2120,45 +2120,56 @@ fn unrevealed_search_type_gate_reads_selected_target() {
 }
 
 /// SHAPE: delivered topology must not claim the charter-deferred art
-/// condition or Auratouched Mage's remaining unsupported clauses.
+/// condition (Selfie Preservation).
 #[test]
 fn conditional_search_unsupported_clauses_remain_explicit_gaps() {
-    for (name, oracle, types) in [
-        ("Selfie Preservation", REFUSED_ART_SEARCH, vec!["Sorcery"]),
-        ("Auratouched Mage", "When this creature enters, search your library for an Aura card that could enchant it. If this creature is still on the battlefield, put that Aura card onto the battlefield attached to it. Otherwise, reveal the Aura card and put it into your hand. Then shuffle.", vec!["Creature"]),
-    ] {
+    // Auratouched Mage left this list once its source-still gate, attached
+    // delivery and reveal-to-hand alternative became executable; its positive
+    // shape lives in `auratouched_mage_gates_the_attached_put_on_the_source_staying`.
+    for (name, oracle, types) in [("Selfie Preservation", REFUSED_ART_SEARCH, vec!["Sorcery"])] {
         let parsed = parse_card(oracle, name, &[], &types);
-        let roots: Vec<_> = parsed.abilities.iter().chain(parsed.triggers.iter().filter_map(|trigger| trigger.execute.as_deref())).collect();
+        let roots: Vec<_> = parsed
+            .abilities
+            .iter()
+            .chain(
+                parsed
+                    .triggers
+                    .iter()
+                    .filter_map(|trigger| trigger.execute.as_deref()),
+            )
+            .collect();
         let mut search = false;
         let mut strict_fragments = Vec::new();
         let mut shuffles = 0;
         for root in roots {
             let _ = crate::types::ability_visit::visit_ability_def(root, &mut |effect| {
                 search |= matches!(effect, Effect::SearchLibrary { .. });
-                if name != "Auratouched Mage" {
-                    assert!(!matches!(effect, Effect::ChangeZone { .. }), "the full refused pair has no executable destination: {name}: {effect:?}");
-                    if let Effect::SearchLibrary { reveal, .. } = effect {
-                        assert!(*reveal);
-                    }
-                } else {
-                    // The separate intrinsic Battlefield/attachment path remains
-                    // deferred; neither refused clause supplies Reveal or Hand delivery.
-                    assert!(!matches!(effect, Effect::Reveal { .. } | Effect::ChangeZone { destination: Zone::Hand, .. }), "the refused Aura alternative has no executable reveal or Hand destination: {effect:?}");
+                assert!(
+                    !matches!(effect, Effect::ChangeZone { .. }),
+                    "the full refused pair has no executable destination: {name}: {effect:?}"
+                );
+                if let Effect::SearchLibrary { reveal, .. } = effect {
+                    assert!(*reveal);
                 }
                 shuffles += usize::from(matches!(effect, Effect::Shuffle { .. }));
-                if matches!(effect, Effect::Unimplemented { name, .. } if name == "search_result_condition") {
-                    strict_fragments.push(effect.unimplemented_description().expect("strict source fragment").to_string());
+                if matches!(effect, Effect::Unimplemented { name, .. } if name == "search_result_condition")
+                {
+                    strict_fragments.push(
+                        effect
+                            .unimplemented_description()
+                            .expect("strict source fragment")
+                            .to_string(),
+                    );
                 }
                 std::ops::ControlFlow::Continue(())
             });
         }
         assert!(search, "positive real search reach: {name}: {parsed:?}");
         assert_eq!(shuffles, 1);
-        let expected_fragments = if name == "Selfie Preservation" {
-            ["If there's a tree in its art, put it onto the battlefield tapped", "Otherwise, put it into your hand"]
-        } else {
-            ["If this creature is still on the battlefield, put that Aura card onto the battlefield attached to it", "Otherwise, reveal the Aura card and put it into your hand"]
-        };
+        let expected_fragments = [
+            "If there's a tree in its art, put it onto the battlefield tapped",
+            "Otherwise, put it into your hand",
+        ];
         assert_eq!(strict_fragments, expected_fragments.map(|fragment| normalize_card_name_refs(fragment, name)), "both complete refused source clauses retain their exact category and fragments: {name}: {parsed:?}");
     }
 }

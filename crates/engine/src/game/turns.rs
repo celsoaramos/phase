@@ -13284,6 +13284,7 @@ card into your hand at the beginning of your next end step.";
                 defended: AttackTargetFilter::Player,
                 protected_player: None,
                 protected_scope: None,
+                attackers: None,
             },
         }
     }

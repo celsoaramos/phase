@@ -750,10 +750,10 @@ fn scan_game_restriction(r: &GameRestriction, mode: ScanMode) -> Axes<'_> {
             let filter = match activity {
                 ProhibitedActivity::CastSpells { spell_filter, .. } => spell_filter.as_ref(),
                 ProhibitedActivity::PlayLands { land_filter, .. } => land_filter.as_ref(),
+                ProhibitedActivity::Attack { attackers, .. } => attackers.as_ref(),
                 ProhibitedActivity::CastOnlyFromZones { .. }
                 | ProhibitedActivity::CastOnlyMoreSpells { .. }
                 | ProhibitedActivity::ActivateAbilities { .. }
-                | ProhibitedActivity::Attack { .. }
                 | ProhibitedActivity::BlockWithMoreThan { .. }
                 | ProhibitedActivity::ProhibitPlayFromZone { .. } => None,
             };
@@ -2360,6 +2360,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             redirect_object_filter,
             recipient_object_filter,
             redirect_lifetime: _,
+            mode: _,
         } => [
             source_filter,
             redirect_object_filter,
@@ -6961,7 +6962,8 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::CanEnchant { target } => scan_target_filter(target, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::DifferentNameFrom { filter } => scan_target_filter(filter, FilterReadContext::LiveBoardCensus, mode),
-        FilterProp::DistinctFrom { reference } => scan_target_filter(reference, FilterReadContext::LiveBoardCensus, mode),
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => scan_target_filter(reference, FilterReadContext::LiveBoardCensus, mode),
         FilterProp::SharesQuality { reference, .. } => {
             reference
                 .as_deref()

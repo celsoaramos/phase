@@ -7,8 +7,8 @@ use crate::types::ability::{
     replacement_install_is_refused, AbilityDefinition, CastManaObjectScope, DamageTargetFilter,
     DamageTargetPlayerScope, Effect, EffectError, EffectKind, ObjectScope, PlayerFilter,
     QuantityExpr, QuantityRef, RecipientRead, ReplacementCondition, ReplacementDefinition,
-    ReplacementDurationExpiry, ResolvedAbility, RestrictionExpiry, SourceExclusion, TargetFilter,
-    TargetRef,
+    ReplacementDurationExpiry, ReplacementPlayerScope, ResolvedAbility, RestrictionExpiry,
+    SourceExclusion, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -617,6 +617,34 @@ fn freeze_entry_counter_expression(
     }
 }
 
+/// CR 608.2h + CR 614.1c: does an entry-counter count that this rider fixes on
+/// installation (see [`freeze_entry_counter_quantities`]) satisfy `reads`? The
+/// instruction before the rider must then publish what that count reads, since
+/// the count is determined while the rider's installing ability resolves.
+pub(super) fn installed_entry_counter_counts_read(
+    replacement: &ReplacementDefinition,
+    reads: &mut dyn FnMut(&QuantityExpr) -> bool,
+) -> bool {
+    if replacement.event != ReplacementEvent::ChangeZone
+        || replacement.destination_zone != Some(Zone::Battlefield)
+    {
+        return false;
+    }
+    let mut current = replacement.execute.as_deref();
+    while let Some(execute) = current {
+        if !EventModifiers::is_event_modifier_effect(&execute.effect) {
+            break;
+        }
+        if let Effect::PutCounter { count, .. } = execute.effect.as_ref() {
+            if reads(count) {
+                return true;
+            }
+        }
+        current = execute.sub_ability.as_deref();
+    }
+    false
+}
+
 /// CR 611.2d + CR 608.2h: a resolving ability determines the variable in its
 /// continuous effect once, on resolution, rather than when the creature enters.
 /// CR 109.5 + CR 113.7a: use the resolving ability's controller and source context,
@@ -675,6 +703,16 @@ fn replacement_targets(
                 .collect();
         }
         return ability.targets.clone();
+    }
+
+    // CR 109.4 + CR 608.2h: "that player or that planeswalker's controller"
+    // (Flames of the Blood Hand) names a PLAYER — the targeted player, or the
+    // targeted permanent's controller — so the rider floats scoped to them.
+    if matches!(target, TargetFilter::ParentTargetController) {
+        return crate::game::ability_utils::parent_target_controller(ability, state)
+            .map(TargetRef::Player)
+            .into_iter()
+            .collect();
     }
 
     // CR 201.5 + CR 400.7: SelfRef names the ability's source as the object
@@ -878,6 +916,11 @@ pub fn resolve(
                 }
                 TargetRef::Player(player) => {
                     let mut replacement = replacement_with_ability_expiry(replacement, ability)?;
+                    // CR 608.2h: latch the named player into an install-bound
+                    // player scope ("that player … would gain life this turn").
+                    if replacement.valid_player == Some(ReplacementPlayerScope::InstallTarget) {
+                        replacement.valid_player = Some(ReplacementPlayerScope::Specific(player));
+                    }
                     if matches!(
                         replacement.event,
                         crate::types::replacements::ReplacementEvent::DamageDone

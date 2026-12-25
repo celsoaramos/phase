@@ -126,54 +126,52 @@ fn rhys_parses_remove_any_number_as_up_to_sentinel_not_unimplemented() {
     );
 }
 
-// ── Test 5b: multi-source "from among" stays out of scope (Unimplemented) ────
+// ── Test 5b: multi-source "from among" is a mass removal, not single-source ──
 
-fn parses_remove_counter(clause: &str) -> bool {
+/// The scope of the `RemoveCounter` a verbatim clause produces, if any.
+fn remove_counter_scope(clause: &str) -> Option<engine::types::ability::EffectScope> {
     // Wrap the verbatim remove clause in an activated-ability shell so the effect
-    // dispatch routes it through `try_parse_remove_counter` (the branch the guard
-    // protects), then check whether it produced a single-source RemoveCounter.
+    // dispatch routes it through `try_parse_remove_counter`.
     let text = format!("{{T}}: {clause}");
     let parsed = engine::parser::parse_oracle_text(&text, "X", &[], &["Creature".to_string()], &[]);
-    parsed.abilities.iter().any(|a| {
-        matches!(a.effect.as_ref(), Effect::RemoveCounter { .. })
-            || a.sub_ability
-                .as_ref()
-                .is_some_and(|s| matches!(s.effect.as_ref(), Effect::RemoveCounter { .. }))
+    parsed.abilities.iter().find_map(|a| {
+        std::iter::once(a.effect.as_ref())
+            .chain(a.sub_ability.as_ref().map(|s| s.effect.as_ref()))
+            .find_map(|effect| match effect {
+                Effect::RemoveCounter { scope, .. } => Some(*scope),
+                _ => None,
+            })
     })
 }
 
 #[test]
-fn multi_source_from_among_removal_stays_unimplemented() {
-    // CR 608.2d: "remove any number of counters from among <objects>" distributes
-    // the removal among untargeted permanents — a multi-source choice the
-    // single-source interactive path cannot model.
-    // The `among` guard must leave these Unimplemented, not collapse them to a
-    // single-source RemoveCounter (which would flip the card to "supported" with
-    // wrong runtime semantics — the coverage-regression caught Galloping Lizrog
-    // gaining without this guard).
-    //
-    // Positive reach guard (non-vacuous): the single-source variant of the same
-    // clause DOES parse to RemoveCounter, proving the guard — not some unrelated
-    // parse failure — is what suppresses the "from among" forms.
-    assert!(
-        parses_remove_counter(
+fn multi_source_from_among_removal_is_a_mass_removal() {
+    use engine::types::ability::EffectScope;
+    // CR 608.2d: "remove any number of counters from among <objects>"
+    // distributes the removal among untargeted permanents. It must never
+    // collapse to a single-source removal (one object's counters); it is the
+    // mass scope, which the resolver offers member by member under one cap.
+    assert_eq!(
+        remove_counter_scope(
             "Remove any number of +1/+1 counters from target creature you control."
         ),
-        "reach guard: the single-source clause must reach try_parse_remove_counter"
+        Some(EffectScope::Single),
+        "reach guard: the single-source clause stays single-source"
     );
-    // Verbatim remove clauses from the two out-of-scope multi-source cards.
-    // Reverting the guard makes BOTH of these return true.
-    assert!(
-        !parses_remove_counter(
+    // Verbatim remove clauses from the two multi-source cards.
+    assert_eq!(
+        remove_counter_scope(
             "Remove any number of +1/+1 counters from among creatures you control."
         ),
-        "Galloping Lizrog's 'from among creatures you control' must stay Unimplemented"
+        Some(EffectScope::All),
+        "Galloping Lizrog's 'from among creatures you control'"
     );
-    assert!(
-        !parses_remove_counter(
+    assert_eq!(
+        remove_counter_scope(
             "Remove any number of counters from among permanents on the battlefield."
         ),
-        "Eventide's Shadow's 'from among permanents on the battlefield' must stay Unimplemented"
+        Some(EffectScope::All),
+        "Eventide's Shadow's 'from among permanents on the battlefield'"
     );
 }
 
@@ -480,6 +478,7 @@ fn ai_enumerates_counter_removal_candidates_including_decline() {
         available: vec![(CounterType::Plus1Plus1, 2)],
         max_total: None,
         pending_effect: Box::new(pending),
+        among: None,
     };
 
     let actions = engine::ai_support::legal_actions(runner.state());

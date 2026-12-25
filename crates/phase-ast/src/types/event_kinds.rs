@@ -102,6 +102,10 @@ pub enum PlayerActionKind {
     /// face up — by the special action or by a resolving effect ("you turned a
     /// permanent face up this turn", Oblivious Bookworm).
     TurnFaceUp,
+    /// CR 116.2h + CR 702.143a: A player foretold a card — exiled it face down
+    /// from their hand by the foretell special action ("the first card you
+    /// foretell each turn", Ranar the Ever-Watchful).
+    Foretell,
     /// CR 705.1 + CR 705.2: A player flipped a coin, keyed by its result in the
     /// engine's flip vocabulary (`Won` is the coin coming up heads, `Lost` tails),
     /// so "each player whose coin comes up tails" reads the players whose flip of

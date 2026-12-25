@@ -843,7 +843,31 @@ pub fn sacrifice_cost_bounds(
             Some(value) => (value as usize, value as usize),
             None => (0, eligible_len),
         }),
-        SacrificeRequirement::Aggregate { .. } | SacrificeRequirement::All => None,
+        // CR 601.2f: a counted requirement has bounds only once its number is
+        // read (`concretize_sacrifice_requirement`).
+        SacrificeRequirement::Aggregate { .. }
+        | SacrificeRequirement::All
+        | SacrificeRequirement::Quantity { .. } => None,
+    }
+}
+
+/// CR 601.2f + CR 601.2h + CR 701.21a: a requirement whose number a game
+/// quantity names ("half the lands you control, rounded up", "that many
+/// permanents") becomes an exact count, read now, for the payer to choose
+/// from; any other requirement is returned unchanged.
+pub(crate) fn concretize_sacrifice_requirement(
+    state: &GameState,
+    requirement: &SacrificeRequirement,
+    ability: &crate::types::ability::ResolvedAbility,
+) -> SacrificeRequirement {
+    match requirement {
+        SacrificeRequirement::Quantity { count } => SacrificeRequirement::count(
+            u32::try_from(
+                super::quantity::resolve_quantity_with_targets(state, count, ability).max(0),
+            )
+            .unwrap_or(0),
+        ),
+        other => other.clone(),
     }
 }
 
@@ -1396,6 +1420,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -2507,6 +2532,35 @@ pub(in crate::game) fn priority_activate_ability_announcements(
         .collect()
 }
 
+/// CR 702.190a + CR 118.9b + CR 601.2a: whether `object_id`, in a graveyard,
+/// can be cast for its sneak cost (returning `creature_to_return`) under a
+/// graveyard permission that admits the sneak method ("You may cast creature
+/// spells from your graveyard using their sneak abilities." — Ninja Teen).
+fn graveyard_sneak_admitted(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    creature_to_return: ObjectId,
+) -> bool {
+    state
+        .objects
+        .get(&object_id)
+        .is_some_and(|object| object.zone == Zone::Graveyard)
+        && matches!(
+            resolve_graveyard_authority(
+                state,
+                player,
+                object_id,
+                Some(CastingVariant::Sneak {
+                    returned_creature: creature_to_return,
+                    placement: None,
+                }),
+                None,
+            ),
+            Ok(GraveyardAuthorityResolution::Complete(_))
+        )
+}
+
 /// Enumerates Sneak casts through the existing keyword-cost, affordability,
 /// and combat authorities for the active player in declare blockers.
 pub(in crate::game) fn priority_sneak_announcements(
@@ -2533,7 +2587,15 @@ pub(in crate::game) fn priority_sneak_announcements(
         .iter()
         .find(|candidate| candidate.id == player)
         .into_iter()
-        .flat_map(|candidate| candidate.hand.iter().copied())
+        // CR 702.190a + CR 118.9b: the hand, and the graveyard cards a
+        // permission lets be cast using their sneak abilities (Ninja Teen).
+        .flat_map(|candidate| {
+            candidate
+                .hand
+                .iter()
+                .copied()
+                .chain(candidate.graveyard.iter().copied())
+        })
         .filter_map(|hand_object| {
             crate::game::keywords::effective_sneak_cost(state, hand_object)?;
             state
@@ -2546,6 +2608,15 @@ pub(in crate::game) fn priority_sneak_announcements(
                 .iter()
                 .copied()
                 .filter_map(move |creature_to_return| {
+                    let in_graveyard = state
+                        .objects
+                        .get(&hand_object)
+                        .is_some_and(|object| object.zone == Zone::Graveyard);
+                    if in_graveyard
+                        && !graveyard_sneak_admitted(state, player, hand_object, creature_to_return)
+                    {
+                        return None;
+                    }
                     let cost = effective_spell_cost_for_variant(
                         state,
                         player,
@@ -2875,6 +2946,13 @@ pub(crate) fn complete_foretell_cost_move(
             player_id: player,
             object_id,
         });
+        // CR 116.2h + CR 702.143a: the special action delivered the card to
+        // exile face down, so the player foretold a card this turn.
+        super::effects::record_player_action_this_turn(
+            state,
+            player,
+            crate::types::events::PlayerActionKind::Foretell,
+        );
     }
 
     player
@@ -4769,6 +4847,13 @@ pub(super) fn cast_has_elected_alternative_cost(
             permission_index,
         )
         .is_some()
+        // CR 118.9a: so is a graveyard permission that replaces it (Glimpse
+        // the Cosmos).
+        || (matches!(variant, CastingVariant::GraveyardPermission { .. })
+            && graveyard_static_permission_extra_cost(state, player, object_id, variant)
+                .is_some_and(|extra| {
+                    matches!(extra.mode, crate::types::statics::CastCostMode::Alternative)
+                }))
         // CR 118.9a: a static exile permission that replaces the mana cost is the cast's
         // alternative cost.
         || elected_exile_permission_source(state, player, object_id, Some(variant), permission_index)
@@ -7888,9 +7973,6 @@ pub(crate) enum GraveyardAuthorityError {
     /// CR 118.9a: the grant is itself an alternative cost, so it can't
     /// authorize a method that brings its own.
     AlternativeRider,
-    /// CR 118.9: the grant's own alternative cost, which a graveyard cast
-    /// can't pay yet.
-    AlternativeCostUnsupported,
     /// CR 601.2f: the grant's extra cost is a choice of costs, which a
     /// graveyard cast can't pay yet.
     ChoiceCostUnsupported,
@@ -7920,9 +8002,6 @@ impl From<GraveyardAuthorityError> for EngineError {
             GraveyardAuthorityError::AlternativeRider => {
                 "This graveyard permission is itself an alternative cost, so it can't be used \
                  with another alternative cost"
-            }
-            GraveyardAuthorityError::AlternativeCostUnsupported => {
-                "Casting from the graveyard for this permission's alternative cost is unsupported"
             }
             GraveyardAuthorityError::ChoiceCostUnsupported => {
                 "Casting from the graveyard for this permission's choice of extra costs is \
@@ -8022,20 +8101,14 @@ fn bind_graveyard_authority(
     }
     // CR 118.9a: only one alternative cost can be applied to a spell, so a
     // permission that is itself one can't carry a method that brings its own.
-    // A printed-cost cast through such a permission would pay that alternative
-    // instead of the mana cost, which the graveyard route doesn't implement
-    // (no printed card has the shape; coverage marks it): refused rather than
-    // charged the mana cost.
-    if candidate
-        .extra_cost
-        .as_ref()
-        .is_some_and(|extra| matches!(extra.mode, crate::types::statics::CastCostMode::Alternative))
+    // A cast without a method pays the permission's alternative cost instead
+    // of the mana cost (CR 118.9: Glimpse the Cosmos's "by paying {U}").
+    if rider.is_some()
+        && candidate.extra_cost.as_ref().is_some_and(|extra| {
+            matches!(extra.mode, crate::types::statics::CastCostMode::Alternative)
+        })
     {
-        return Err(if rider.is_some() {
-            GraveyardAuthorityError::AlternativeRider
-        } else {
-            GraveyardAuthorityError::AlternativeCostUnsupported
-        });
+        return Err(GraveyardAuthorityError::AlternativeRider);
     }
     // CR 601.2f + CR 601.2h: an extra cost that is a choice (`OneOf`, at any
     // depth inside a composite) can't be paid on this route: the required-cost
@@ -8166,6 +8239,27 @@ pub(super) fn graveyard_rider_permission_authority(
         Ok(GraveyardAuthorityResolution::Complete(authority)) => Some(authority),
         _ => None,
     }
+}
+
+/// CR 118.9 + CR 601.2f-h: the alternative cost a graveyard permission makes
+/// its cast pay instead of the mana cost (Glimpse the Cosmos's "by paying
+/// {U}"), split into the mana part that becomes the spell's mana cost ({0}
+/// when there is none) and the non-mana residual owed with the cast's other
+/// costs. `None` when the permission carries no alternative cost.
+pub(crate) fn graveyard_alternative_cost_split(
+    latch: &crate::types::game_state::GraveyardPermissionLatch,
+) -> Option<(crate::types::mana::ManaCost, Option<AbilityCost>)> {
+    latch
+        .extra_cost
+        .as_ref()
+        .filter(|extra| matches!(extra.mode, crate::types::statics::CastCostMode::Alternative))
+        .map(|extra| {
+            let (mana, residual) = split_alt_cost_components(&extra.cost);
+            (
+                mana.unwrap_or_else(crate::types::mana::ManaCost::zero),
+                residual,
+            )
+        })
 }
 
 /// CR 601.2f: the extra-cost rider (Festival of Embers' additional pay-life;
@@ -8776,8 +8870,26 @@ pub fn graveyard_lands_playable_by_permission(
     results.extend(
         graveyard_land_play_grants(state, player)
             .into_iter()
-            .map(|(land, source, _)| (land, source)),
+            .map(|(land, source, _, _)| (land, source)),
     );
+
+    // CR 702.187a + CR 702.187c: a land with mayhem the player discarded this
+    // turn may be played from their graveyard. The keyword is the land's own
+    // permission, so the land is its own source, with no per-turn slot of its
+    // own (the land play still counts against CR 305.2's allowance).
+    for &gy_obj_id in state.graveyard_of(player_data.id) {
+        let is_land = state.objects.get(&gy_obj_id).is_some_and(|obj| {
+            obj.card_types
+                .core_types
+                .contains(&crate::types::card_type::CoreType::Land)
+        });
+        if is_land
+            && mayhem_castable_from_graveyard(state, player, gy_obj_id)
+            && !results.iter().any(|(land, _)| *land == gy_obj_id)
+        {
+            results.push((gy_obj_id, gy_obj_id));
+        }
+    }
     results
 }
 
@@ -8801,7 +8913,12 @@ pub fn graveyard_lands_playable_by_permission(
 fn graveyard_land_play_grants(
     state: &GameState,
     player: PlayerId,
-) -> Vec<(ObjectId, ObjectId, CastFrequency)> {
+) -> Vec<(
+    ObjectId,
+    ObjectId,
+    CastFrequency,
+    crate::types::ability::PendingEntersModifications,
+)> {
     let Some(player_data) = state.players.iter().find(|p| p.id == player) else {
         return Vec::new();
     };
@@ -8852,26 +8969,55 @@ fn graveyard_land_play_grants(
                 [first, ..] if admitting.iter().all(|grant| !grant.is_bounded()) => *first,
                 _ => continue,
             };
-            grants.push((land, source_id, grant.frequency));
+            grants.push((
+                land,
+                source_id,
+                grant.frequency,
+                grant.enters_modifications.clone(),
+            ));
         }
     }
     grants
 }
 
-/// CR 116.2a + CR 601.2a: the frequency of the graveyard Play grant on
-/// `source` that admits playing `land` (see `graveyard_land_play_grants`), or
-/// `None` when no such grant does (a `PlayFromExile` source, recorded by its
-/// own path).
-pub(crate) fn graveyard_land_play_frequency(
+/// CR 116.2a + CR 601.2a: the graveyard grant a land play from the graveyard
+/// is made through, captured before the land leaves the graveyard.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GraveyardLandPlayGrant {
+    pub(crate) source: ObjectId,
+    /// The frequency of the graveyard Play grant on `source` that admits the
+    /// land, or `None` when no such grant does (a `PlayFromExile` or mayhem
+    /// source, recorded by its own path).
+    pub(crate) frequency: Option<CastFrequency>,
+    /// CR 611.3d: the admitting grant's "If you do, it gains …" rider (Serra
+    /// Paragon). The land played through it gains those abilities for as long
+    /// as the rider states, indefinitely when it states nothing.
+    pub(crate) enters_modifications: crate::types::ability::PendingEntersModifications,
+}
+
+/// CR 116.2a + CR 601.2a: the graveyard Play grant on `source` that admits
+/// playing `land` (see `graveyard_land_play_grants`).
+pub(crate) fn graveyard_land_play_grant(
     state: &GameState,
     player: PlayerId,
     land: ObjectId,
     source: ObjectId,
-) -> Option<CastFrequency> {
-    graveyard_land_play_grants(state, player)
+) -> GraveyardLandPlayGrant {
+    let admitting = graveyard_land_play_grants(state, player)
         .into_iter()
-        .find(|(candidate, grant_source, _)| *candidate == land && *grant_source == source)
-        .map(|(_, _, frequency)| frequency)
+        .find(|(candidate, grant_source, _, _)| *candidate == land && *grant_source == source);
+    match admitting {
+        Some((_, _, frequency, enters_modifications)) => GraveyardLandPlayGrant {
+            source,
+            frequency: Some(frequency),
+            enters_modifications,
+        },
+        None => GraveyardLandPlayGrant {
+            source,
+            frequency: None,
+            enters_modifications: Default::default(),
+        },
+    }
 }
 
 /// The elected authority for a land play from exile. The object-attached and
@@ -9161,6 +9307,13 @@ fn cast_free_permission_from_source(
             && state.hand_cast_free_permissions_used.contains(&source_id)
         {
             return None;
+        }
+        // CR 109.5 + CR 601.2f: a gate read for the CASTER — Weftwalking's
+        // "the first spell each player casts during each of their turns".
+        if let Some(condition) = &s.per_player_condition {
+            if !super::restrictions::evaluate_condition(state, player, source_id, condition) {
+                return None;
+            }
         }
         if !cast_free_origin_admits_object(state, player, obj, origin) {
             return None;
@@ -10456,6 +10609,16 @@ fn casting_variant_choice_option(
                 )
                 .map(|extra| extra.cost)
             })
+    });
+    // CR 118.9 + CR 601.2h: a graveyard permission's alternative cost shows
+    // its non-mana part, read from the latch its payment charges.
+    let residual = residual.or_else(|| {
+        candidate
+            .prepared
+            .graveyard_authority
+            .as_ref()
+            .and_then(|resolution| graveyard_alternative_cost_split(&resolution.authority().latch))
+            .and_then(|(_, residual)| residual)
     });
     // CR 601.2a + CR 601.2b: an announced top-of-library option names the
     // terms it was prepared under; an unannounced one names none.
@@ -12017,7 +12180,10 @@ fn prepare_spell_cast_announced_inner(
     // declare-blockers timing (CR 702.190a), returns the unblocked attacker
     // as cost payment, and — for permanent spells only (CR 702.190b) —
     // places the permanent tapped+attacking on resolution.
-    let sneak_cost = if obj.zone == Zone::Hand {
+    // CR 702.190a + CR 118.9b: sneak is paid from the hand, or from the
+    // graveyard under a permission admitting the sneak method (Ninja Teen),
+    // which the rider authority above has already bound.
+    let sneak_cost = if matches!(obj.zone, Zone::Hand | Zone::Graveyard) {
         super::keywords::effective_sneak_cost(state, object_id)
     } else {
         None
@@ -12206,6 +12372,18 @@ fn prepare_spell_cast_announced_inner(
             resolution.authority().variant
         }
         _ => casting_variant,
+    };
+    // CR 118.9: a printed-cost cast through a graveyard permission that is
+    // itself an alternative cost pays that cost's mana part instead of the
+    // mana cost; the non-mana part is the residual the alternative-cost
+    // authority charges (CR 601.2h).
+    let graveyard_alternative_mana = match &graveyard_authority {
+        Some(resolution)
+            if matches!(casting_variant, CastingVariant::GraveyardPermission { .. }) =>
+        {
+            graveyard_alternative_cost_split(&resolution.authority().latch).map(|(mana, _)| mana)
+        }
+        _ => None,
     };
     // CR 113.2c + CR 601.2b + CR 118.9a: a card with several distinct instances
     // of the chosen method's keyword (Deep Analysis' printed flashback and
@@ -12756,6 +12934,7 @@ fn prepare_spell_cast_announced_inner(
             .or(effective_sneak_cost_for_path)
             .or(effective_web_slinging_cost_for_path)
             .or(alt_cost_from_exile)
+            .or(graveyard_alternative_mana)
             .or(effective_warp_cost_for_path)
             .or(effective_dash_cost_for_path)
             .or(effective_blitz_cost_for_path)
@@ -13382,6 +13561,7 @@ fn cast_can_have_order_relevant_reductions(
     }
     if found < needed {
         found += super::functioning_abilities::game_functioning_statics(state)
+            .chain(stack_cost_statics(state, pending.object_id))
             .filter(|(_, def)| mode_is_order_relevant_reduction(&def.mode))
             .take(needed - found)
             .count();
@@ -14009,7 +14189,9 @@ fn locked_cost_with(
 /// directly because a self-spell reducer ("This spell costs {1} less to cast")
 /// lives on a card in hand, which that index does not cover.
 fn cast_can_have_cost_modifiers(state: &GameState, pending: &PendingCast) -> bool {
-    if static_kind_present(state, StaticModeKind::ModifyCost) {
+    if static_kind_present(state, StaticModeKind::ModifyCost)
+        || stack_modify_cost_present(state, pending.object_id)
+    {
         return true;
     }
     state.objects.get(&pending.object_id).is_some_and(|obj| {
@@ -14482,6 +14664,28 @@ pub(crate) fn compute_spend_only_on_x_generic_count(
     let total_generic_reductions = generic_after_increases.saturating_sub(generic_after_reductions);
     let x_after_reductions = chosen_x.saturating_sub(total_generic_reductions);
     x_after_reductions.min(final_generic)
+}
+
+/// CR 107.3a + CR 601.2b: the highest X the caster may announce for this
+/// spell under its own "X can't be greater than <quantity>" restriction, read
+/// against the game state at announcement. `None` when the spell prints no
+/// such bound.
+pub(crate) fn announced_x_cap(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> Option<u32> {
+    let obj = state.objects.get(&object_id)?;
+    obj.casting_restrictions
+        .iter()
+        .filter_map(|restriction| match restriction {
+            crate::types::ability::CastingRestriction::AnnouncedXAtMost { maximum } => Some(
+                crate::game::quantity::resolve_quantity(state, maximum, player, object_id).max(0)
+                    as u32,
+            ),
+            _ => None,
+        })
+        .min()
 }
 
 /// CR 601.2b / CR 601.2h: Return any color restrictions on paying {X} and the count of
@@ -16247,6 +16451,24 @@ fn battlefield_cost_modifier_applies_on_view(
     )
 }
 
+/// CR 113.6b + CR 601.2f: the stack-functioning statics another spell on the
+/// stack contributes to the cost of `spell_id` ("As long as ~ is on the stack,
+/// spells that target it cost {2} more to cast" — Kaervek's Torch). The spell
+/// being cast is excluded: its own cost statics are the self-spell channel's.
+fn stack_cost_statics(
+    state: &GameState,
+    spell_id: ObjectId,
+) -> impl Iterator<Item = (&GameObject, &StaticDefinition)> {
+    super::functioning_abilities::stack_functioning_statics(state)
+        .filter(move |(obj, _)| obj.id != spell_id)
+}
+
+/// CR 113.6b: presence gate for [`stack_cost_statics`]' `ModifyCost` channel.
+fn stack_modify_cost_present(state: &GameState, spell_id: ObjectId) -> bool {
+    stack_cost_statics(state, spell_id)
+        .any(|(_, def)| matches!(def.mode, StaticMode::ModifyCost { .. }))
+}
+
 /// CR 604.1: presence gate for transient (duration-scoped) `ModifyCost`
 /// grants. The O(1) `static_mode_presence` index tracks only battlefield /
 /// command-zone printed statics, never TCE-borne `GrantStaticAbility` modes,
@@ -16318,7 +16540,10 @@ fn collect_battlefield_cost_modifiers(
     // collector uses for transient `ReduceAbilityCost`.
     let has_static = static_kind_present(state, StaticModeKind::ModifyCost);
     let has_transient = transient_modify_cost_present(state);
-    if !has_static && !has_transient {
+    // CR 113.6b: a stack-functioning `ModifyCost` (Kaervek's Torch) is outside
+    // the battlefield/command-zone index, so it has its own presence check.
+    let has_stack = stack_modify_cost_present(state, spell_id);
+    if !has_static && !has_transient && !has_stack {
         return collected;
     }
     crate::game::perf_counters::record_static_full_scan();
@@ -16339,7 +16564,9 @@ fn collect_battlefield_cost_modifiers(
     // strictly permits. Fixing it means threading one ordinal allocator across
     // both passes of the snapshot.
     let mut ordinals: std::collections::HashMap<ObjectId, u8> = std::collections::HashMap::new();
-    for (src_obj, def) in super::functioning_abilities::game_functioning_statics(state) {
+    for (src_obj, def) in super::functioning_abilities::game_functioning_statics(state)
+        .chain(stack_cost_statics(state, spell_id))
+    {
         let bf_id = src_obj.id;
         let source_controller = src_obj.controller;
 
@@ -17108,6 +17335,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::NotHistoric
                 | FilterProp::DifferentNameFrom { .. }
                 | FilterProp::DistinctFrom { .. }
+                | FilterProp::PairedWith { .. }
                 | FilterProp::InAnyZone { .. }
                 | FilterProp::SharesQuality { .. }
                 | FilterProp::WasDealtDamageThisTurn
@@ -21593,8 +21821,9 @@ pub fn handle_cast_spell_as_sneak_with_payment_mode(
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
     // Sanity: object exists, matches card_id, and is in the caster's hand.
-    // CR 702.190a: Sneak is a hand-cast alt-cost; graveyard/exile casts are
-    // not legal under this keyword.
+    // CR 702.190a + CR 601.2a: Sneak is cast from wherever the card may be
+    // cast: the hand, or the graveyard under a permission that admits the
+    // sneak method (CR 118.9b: Ninja Teen's "using their sneak abilities").
     let obj = state.objects.get(&hand_object).ok_or_else(|| {
         EngineError::InvalidAction(format!("Object {hand_object:?} does not exist"))
     })?;
@@ -21603,9 +21832,14 @@ pub fn handle_cast_spell_as_sneak_with_payment_mode(
             "Object {hand_object:?} does not match card_id {card_id:?}",
         )));
     }
-    if obj.zone != Zone::Hand || obj.owner != player {
+    let castable_zone = match obj.zone {
+        Zone::Hand => obj.owner == player,
+        Zone::Graveyard => graveyard_sneak_admitted(state, player, hand_object, creature_to_return),
+        _ => false,
+    };
+    if !castable_zone {
         return Err(EngineError::ActionNotAllowed(
-            "Sneak-cast requires a hand card owned by the caster".to_string(),
+            "Sneak-cast requires a hand card owned by the caster, or a graveyard card a permission lets be cast using its sneak ability".to_string(),
         ));
     }
 
@@ -23688,7 +23922,13 @@ fn continue_cast_after_face_choice(
     //
     // CR 702.140a: bind ownership to the spell, not the caster.
     if let Some(obj) = state.objects.get(&object_id) {
+        // CR 702.140a + CR 118.9b: from the graveyard, only under a permission
+        // that admits the mutate method (Brokkos, Apex of Forever).
+        let from_graveyard = obj.zone == Zone::Graveyard
+            && graveyard_mutate_offer(state, player, object_id, obj, OfferRoute::Unannounced)
+                .is_some();
         if matches!(obj.zone, Zone::Hand | Zone::Command)
+            || from_graveyard
             || (obj.zone == Zone::Exile
                 && has_exile_cast_permission(
                     state,
@@ -23709,8 +23949,14 @@ fn continue_cast_after_face_choice(
                 // CR 601.2f + CR 118.9d: affordability and displayed costs reflect
                 // active cost modifiers — applied to BOTH the printed cost and the
                 // mutate alternative cost.
-                let (normal_cost, normal_affordable) =
+                let (normal_cost, normal_cost_affordable) =
                     normal_cast_choice_cost_and_affordability(state, player, object_id, obj);
+                // CR 601.2a + CR 118.9b: a "using its mutate ability" permission
+                // grants only the mutate cast; the printed cost stays open from
+                // the graveyard only under another, unconstrained permission.
+                let printed_cost_cast_allowed =
+                    !from_graveyard || graveyard_printed_cast_allowed(state, player, object_id);
+                let normal_affordable = printed_cost_cast_allowed && normal_cost_affordable;
                 let (mutate_cost_eff, mutate_affordable) = transformed_alternative_offer(
                     state,
                     player,
@@ -23743,6 +23989,11 @@ fn continue_cast_after_face_choice(
                         payment_mode,
                         events,
                     );
+                }
+                if !printed_cost_cast_allowed {
+                    return Err(EngineError::InvalidAction(
+                        "No legal mutate cast from graveyard".to_string(),
+                    ));
                 }
                 // Otherwise (normal-only / no legal target / neither affordable):
                 // fall through to the normal cast path.
@@ -32944,7 +33195,8 @@ fn alternative_keyword_kind(tag: AbilityTag) -> Option<KeywordKind> {
         | AbilityTag::Backup
         | AbilityTag::PowerUp
         | AbilityTag::Augment
-        | AbilityTag::ClassLevel => None,
+        | AbilityTag::ClassLevel
+        | AbilityTag::CumulativeUpkeep => None,
     }
 }
 
@@ -33895,6 +34147,47 @@ fn warp_offer(
     )
 }
 
+/// CR 702.140a + CR 118.9b: whether the Mutate alternative can be cast from the
+/// graveyard under `route` ("You may cast this card from your graveyard using
+/// its mutate ability." — Brokkos, Apex of Forever): `None` when the object has
+/// no Mutate or no graveyard permission admits the method; otherwise whether a
+/// legal "non-Human creature you own" exists to merge with and the mutate cost,
+/// priced on the spell as mutate casts it, is payable. The single authority for
+/// the graveyard Mutate offer, read by the cast handler and by legal-action
+/// castability so the two can't disagree.
+fn graveyard_mutate_offer(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    obj: &GameObject,
+    route: OfferRoute<'_>,
+) -> Option<bool> {
+    if obj.zone != Zone::Graveyard {
+        return None;
+    }
+    let mutate_cost = effective_spell_keywords(state, player, object_id)
+        .iter()
+        .find_map(|k| match k {
+            Keyword::Mutate(cost) => Some(cost.clone()),
+            _ => None,
+        })?;
+    route
+        .authority(state, player, object_id, obj, CastingVariant::Mutate)
+        .ok()?;
+    let has_legal_target =
+        !targeting::find_legal_targets(state, &mutate_target_filter(obj.owner), player, object_id)
+            .is_empty();
+    let affordable = transformed_alternative_offer(
+        state,
+        player,
+        object_id,
+        CastingVariant::Mutate,
+        &mutate_cost,
+    )
+    .is_some_and(|(_, affordable)| affordable);
+    Some(has_legal_target && affordable)
+}
+
 /// CR 601.2f-h + CR 118.9d: an alternative cost already split into its mana
 /// sub-cost and non-mana residual ("Discard a card" / "Pay 2 life"), priced
 /// for `variant` under `route`. Active cost modifiers apply to the mana
@@ -34131,6 +34424,8 @@ fn graveyard_alternative_cost_castable(
             .is_some_and(|offer| offer.affordable)
         || bestow_offer(state, player, obj.id, obj, OfferRoute::Unannounced)
             .is_some_and(|offer| offer.offerable)
+        || graveyard_mutate_offer(state, player, obj.id, obj, OfferRoute::Unannounced)
+            .unwrap_or(false)
 }
 
 /// CR 601.2a + CR 601.2b + CR 118.9b: the card's own alternative-cost casts
@@ -34175,6 +34470,30 @@ fn graveyard_rider_candidates(
                 }),
         );
     }
+    // CR 702.140a + CR 118.9b: Brokkos's "using its mutate ability", offered
+    // only while a legal non-Human creature you own exists to merge with.
+    if has(KeywordKind::Mutate)
+        && !targeting::find_legal_targets(
+            state,
+            &mutate_target_filter(obj.owner),
+            player,
+            object_id,
+        )
+        .is_empty()
+    {
+        riders.extend(
+            graveyard_authority_announcements(
+                state,
+                player,
+                object_id,
+                Some(CastingVariant::Mutate),
+            )
+            .into_iter()
+            .map(|authority| {
+                CastingCandidate::announced(CastingVariant::Mutate, authority.announcement)
+            }),
+        );
+    }
     if has(KeywordKind::Bestow) {
         if let Some(bestowed) = bestowed_form(state, object_id) {
             riders.extend(
@@ -34208,7 +34527,10 @@ fn graveyard_permission_option_folds_rider(
         .any(|variant| {
             matches!(
                 variant,
-                CastingVariant::Blitz | CastingVariant::Warp | CastingVariant::Bestow
+                CastingVariant::Blitz
+                    | CastingVariant::Warp
+                    | CastingVariant::Bestow
+                    | CastingVariant::Mutate
             )
         })
 }
@@ -34239,6 +34561,9 @@ fn graveyard_rider_option_castable(
         })),
         CastingVariant::Bestow => Some(route.is_some_and(|route| {
             bestow_offer(state, player, obj.id, obj, route).is_some_and(|offer| offer.offerable)
+        })),
+        CastingVariant::Mutate => Some(route.is_some_and(|route| {
+            graveyard_mutate_offer(state, player, obj.id, obj, route).unwrap_or(false)
         })),
         _ => None,
     }
@@ -40159,6 +40484,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         FilterProp::CanEnchant { target: filter }
         | FilterProp::DifferentNameFrom { filter }
         | FilterProp::DistinctFrom { reference: filter }
+        | FilterProp::PairedWith { reference: filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter } => target_filter_reads_chosen_target(filter, read),
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`, so

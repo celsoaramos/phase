@@ -1123,7 +1123,11 @@ export type PayCostKind =
   // payment carries (mirrors `crate::types::game_state::PayCostKind::TapCreatures`'s
   // doc comment). See `TapCreaturesSelectionMode` above.
   | { type: "TapCreatures"; mode: TapCreaturesSelectionMode }
-  | { type: "Behold"; action: "ChooseOrReveal" | "ExileChosen" };
+  | { type: "Behold"; action: "ChooseOrReveal" | "ExileChosen" }
+  // CR 118.3 + CR 702.24a: choose the object an effect-as-cost acts on, one
+  // choice per repetition. `chosen` holds the earlier choices and `legs` how
+  // many the whole payment takes; `effect` is opaque pass-through.
+  | { type: "EffectOnChosen"; effect: unknown; chosen?: ObjectId[]; legs: number };
 
 // CR 701.59a: resumption context after a `CollectEvidenceChoice`. The frontend
 // reads only the tag; the inner payload is opaque pass-through.
@@ -1269,7 +1273,8 @@ export type AbilityTag = {
     | "PowerUp"
     | "Equip"
     | "Augment"
-    | "ClassLevel";
+    | "ClassLevel"
+    | "CumulativeUpkeep";
 };
 
 export type ZoneSpendPolarity = "From" | "NotFrom";
@@ -1287,6 +1292,7 @@ export type SpecialAction =
   | "UnlockDoor"
   | "Plot"
   | "TurnFaceUp"
+  | "Foretell"
   | "RollPlanarDie"
   // CR 116.2c: pay a continuous effect's printed termination cost to end it.
   | "EndContinuousEffect"
@@ -3438,8 +3444,8 @@ export type WaitingFor =
   // it's blocking (free division, no lethal ordering).
   | { type: "AssignBlockerDamage"; data: { player: PlayerId; blocker_id: ObjectId; total_damage: number; attackers: ObjectId[] } }
   | { type: "DistributeAmong"; data: { player: PlayerId; total: number; targets: TargetRef[]; unit: DistributionUnit; scope?: DistributionScope } }
-  | { type: "MoveCountersDistribution"; data: { player: PlayerId; source_id: ObjectId; counter_type?: CounterType | null; available: [CounterType, number][]; destinations: ObjectId[]; pending_effect: unknown } }
-  | { type: "RemoveCountersChoice"; data: { player: PlayerId; source_id: ObjectId; counter_type?: CounterType | null; available: [CounterType, number][]; max_total?: number | null; pending_effect: unknown } }
+  | { type: "MoveCountersDistribution"; data: { player: PlayerId; source_id: ObjectId; counter_type?: CounterType | null; available: [CounterType, number][]; destinations: ObjectId[]; pending_effect: unknown; gather?: unknown | null } }
+  | { type: "RemoveCountersChoice"; data: { player: PlayerId; source_id: ObjectId; counter_type?: CounterType | null; available: [CounterType, number][]; max_total?: number | null; pending_effect: unknown; among?: unknown | null } }
   | { type: "ChooseFromZoneChoice"; data: { player: PlayerId; prior_choices?: PublicZoneChoice[]; cards: ObjectId[]; count: number; up_to?: boolean; constraint?: ChooseFromZoneConstraint | null; source_id: ObjectId; reciprocal_role?: "Produce" | "Consume" | null } }
   | { type: "BeholdChoice"; data: { player: PlayerId; choices: ObjectId[] } }
   | { type: "EmpowerJaceChoice"; data: { player: PlayerId; source_id: ObjectId; choices: ObjectId[]; count: number } }
@@ -4148,6 +4154,7 @@ export type PlayerActionKind =
   | "Forage"
   | "FaceDilemma"
   | "TurnFaceUp"
+  | "Foretell"
   | { FlippedCoin: { result: "Won" | "Lost" } };
 
 /** CR 602.2 + CR 605.1a + CR 606.1: which kind of activated ability was activated. */

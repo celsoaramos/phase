@@ -13190,6 +13190,7 @@ fn as_enters_roller(roll: &GameEvent) -> Option<ObjectId> {
         } => *pre_entry_source,
         GameEvent::Explored { .. }
         | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::CumulativeUpkeepUnpaid { .. }
         | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }
@@ -18998,6 +18999,7 @@ fn latched_property_kind(
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -21481,7 +21483,8 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         //
         // CR 303.4: `CanEnchant` resolves its referent through
         // `filter::referenced_targets_for_filter`, which answers the EMPTY list
-        // for every filter except `ParentTarget` / `ParentTargetSlot` — so it
+        // for every filter except `ParentTarget` / `ParentTargetSlot` /
+        // `TriggeringSource` / `SelfRef` — so it
         // diverges exactly when the nested filter does, and this recursion is
         // precise rather than merely conservative.
         FilterProp::CanEnchant { target } => filter_binding_diverges(target, reader),
@@ -21497,7 +21500,8 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         } => filter_binding_diverges(filter, reader),
         // CR 608.2c: the Radiance-class reference. `DistinctFrom` takes its ids
         // from `ability.targets` for the `ParentTarget` shape.
-        FilterProp::DistinctFrom { reference } => match reader {
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => match reader {
             // The nested filter is the whole question.
             BindingReader::DelayedTriggerFireTime => filter_binding_diverges(reference, reader),
             // CR 106.7 + CR 603.2: outside the `ParentTarget` / `GrantingObject`
@@ -26279,6 +26283,9 @@ fn evaluate_trigger_condition_with_source(
                     FilterContext::from_trigger_source,
                 );
                 matches_target_filter(state, *object_id, filter, &context)
+                    && super::targeting::spell_meets_single_target_requirement(
+                        state, *object_id, filter,
+                    )
             }
             // CR 602.2 + CR 115.9c: an activation trigger reads the activated
             // ability's own stack entry ("Whenever you activate an ability that

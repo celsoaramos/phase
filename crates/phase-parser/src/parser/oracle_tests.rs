@@ -23132,6 +23132,178 @@ fn doppelgang_full_parse() {
     }
 }
 
+/// CR 115.1a + CR 601.2c + CR 608.2c + CR 303.4b: "For each of <quantifier>
+/// target <type>, create <token> attached to that <noun>" announces its targets
+/// as the spell is cast and creates one attached token for each chosen target:
+/// a `TargetOnly` head with the target count, and the token creation as its
+/// sibling repeated once per chosen target, each attached to that target.
+#[test]
+fn for_each_of_target_creates_a_token_attached_to_each_target() {
+    use crate::types::ability::{
+        Effect, MultiTargetSpec, QuantityExpr, QuantityRef, RepeatForTiming, TargetFilter,
+    };
+    let x = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    for (text, spec) in [
+        (
+            "For each of up to X target creatures, create a red Aura enchantment token named Smoke Blessing attached to that creature.",
+            MultiTargetSpec::up_to(x.clone()),
+        ),
+        (
+            "For each of two target creatures, create a white Aura enchantment token named Ward attached to that creature.",
+            MultiTargetSpec::exact(QuantityExpr::Fixed { value: 2 }),
+        ),
+    ] {
+        let r = parse(text, "Probe", &[], &["Sorcery"], &[]);
+        let ab = &r.abilities[0];
+        assert!(
+            matches!(&*ab.effect, Effect::TargetOnly { target: TargetFilter::Typed(_) }),
+            "{text}: {:?}",
+            ab.effect
+        );
+        assert_eq!(ab.multi_target, Some(spec), "{text}");
+        let body = ab.sub_ability.as_deref().expect("the token creation");
+        assert!(
+            matches!(
+                &*body.effect,
+                Effect::Token {
+                    attach_to: Some(TargetFilter::ParentTarget),
+                    owner: TargetFilter::Controller,
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            body.effect
+        );
+        assert_eq!(
+            body.repeat_for,
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::ParentTarget,
+                },
+            }),
+            "{text}"
+        );
+        assert_eq!(body.repeat_timing, RepeatForTiming::SimultaneousInstances);
+    }
+}
+
+/// CR 111.3: the sentence that defines the attached tokens ("Those tokens have
+/// enchant creature and "…"") is those tokens' own text, so it folds into the
+/// repeated token creation rather than granting abilities after the fact.
+#[test]
+fn for_each_of_target_attached_token_folds_its_defining_sentence() {
+    use crate::types::ability::{ContinuousModification, Effect, TargetFilter};
+    let r = parse(
+        "For each of up to X target creatures, create a red Aura enchantment token named Smoke Blessing attached to that creature. Those tokens have enchant creature and \"When enchanted creature dies, it deals 1 damage to its controller and you create a Treasure token.\"",
+        "Smoke Spirits' Aid",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let body = r.abilities[0]
+        .sub_ability
+        .as_deref()
+        .expect("the token creation");
+    let Effect::Token {
+        static_abilities, ..
+    } = &*body.effect
+    else {
+        panic!("expected Token, got {:?}", body.effect);
+    };
+    assert!(body.sub_ability.is_none(), "{:?}", body.sub_ability);
+    assert!(static_abilities.iter().any(|s| {
+        s.affected == Some(TargetFilter::SelfRef)
+            && s.modifications
+                .iter()
+                .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))
+    }));
+}
+
+/// Negative: a body that attaches nothing keeps its prior parse — this arm
+/// claims only a token created attached to the iterated target.
+#[test]
+fn for_each_of_target_unattached_token_is_not_claimed() {
+    use crate::types::ability::Effect;
+    let r = parse(
+        "For each of up to two target creatures, create a 1/1 white Spirit creature token.",
+        "Probe",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert!(
+        !matches!(&*r.abilities[0].effect, Effect::TargetOnly { .. }),
+        "{:?}",
+        r.abilities[0].effect
+    );
+}
+
+/// CR 614.1a + CR 701.20e: an "instead of one" count override that names no
+/// "from among them" source still selects from the preceding Dig's looked-at
+/// cards; under "you may" its count is an upper bound.
+#[test]
+fn dig_count_override_without_from_among_reuses_the_dig_pool() {
+    use crate::types::ability::{AbilityCondition, Effect};
+    let r = parse(
+        "Reveal the top eight cards of your library. You may put a creature card from among them onto the battlefield. Put the rest into your graveyard.\nFerocious — If you control a creature with power 4 or greater, you may put two creature cards onto the battlefield instead of one.",
+        "See the Unwritten",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_eq!(r.abilities.len(), 1, "{:#?}", r.abilities);
+    let alt = r.abilities[0].sub_ability.as_deref().expect("the override");
+    assert!(matches!(
+        alt.condition,
+        Some(AbilityCondition::ConditionInstead { .. })
+    ));
+    let Effect::Dig {
+        keep_count,
+        up_to,
+        destination,
+        rest_destination,
+        reveal,
+        ..
+    } = &*alt.effect
+    else {
+        panic!("expected Dig, got {:?}", alt.effect);
+    };
+    assert_eq!(*keep_count, Some(2));
+    assert!(*up_to);
+    assert_eq!(*destination, Some(crate::types::zones::Zone::Battlefield));
+    assert_eq!(
+        *rest_destination,
+        Some(crate::types::zones::Zone::Graveyard)
+    );
+    assert!(*reveal);
+}
+
+/// Negative: without "you may" the override's count stays exact.
+#[test]
+fn dig_count_override_without_may_keeps_an_exact_count() {
+    use crate::types::ability::Effect;
+    let r = parse(
+        "Reveal the top eight cards of your library. You may put a creature card from among them onto the battlefield. Put the rest into your graveyard.\nFerocious — If you control a creature with power 4 or greater, put two creature cards onto the battlefield instead of one.",
+        "Probe",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let alt = r.abilities[0].sub_ability.as_deref().expect("the override");
+    let Effect::Dig {
+        keep_count, up_to, ..
+    } = &*alt.effect
+    else {
+        panic!("expected Dig, got {:?}", alt.effect);
+    };
+    assert_eq!(*keep_count, Some(2));
+    assert!(!*up_to);
+}
+
 // ── Mana spend restriction extensions ─────────────────────────────
 
 #[test]
@@ -39937,17 +40109,16 @@ fn static_shaped_as_enters_lines_are_one_enters_with_clause_gap() {
     }
 }
 
-/// CR 614.1c + CR 608.2c: Gluttonous Hellkite's trigger-prefixed line (the
-/// Priority 5-pre route) prints the trigger's own instruction and a source
-/// enters-with sentence whose count depends on it ("sacrificed this way"). One
-/// replacement cannot carry both, so the whole line is one `enters_with_clause`
-/// gap rather than a cast trigger whose body silently carries the replacement's
-/// sentence.
+/// CR 614.1c + CR 608.2c: a trigger-prefixed line (the Priority 5-pre route)
+/// that prints the trigger's own instruction and a GATED source enters-with
+/// sentence (synthetic variant of Gluttonous Hellkite) cannot install the entry
+/// on the cast spell, so the whole line is one `enters_with_clause` gap rather
+/// than a cast trigger whose body silently carries the replacement's sentence.
 #[test]
 fn trigger_prefixed_enters_with_sentence_is_one_enters_with_clause_gap() {
-    let oracle = "When you cast this spell, each player sacrifices X creatures. This creature enters with two +1/+1 counters on it for each creature sacrificed this way.\nFlying, trample";
-    let line = "When you cast this spell, each player sacrifices X creatures. This creature enters with two +1/+1 counters on it for each creature sacrificed this way.";
-    let description = "When you cast this spell, each player sacrifices X creatures. ~ enters with two +1/+1 counters on it for each creature sacrificed this way.";
+    let oracle = "When you cast this spell, each player sacrifices X creatures. If you control a Dragon, this creature enters with two +1/+1 counters on it for each creature sacrificed this way.\nFlying, trample";
+    let line = "When you cast this spell, each player sacrifices X creatures. If you control a Dragon, this creature enters with two +1/+1 counters on it for each creature sacrificed this way.";
+    let description = "When you cast this spell, each player sacrifices X creatures. If you control a Dragon, ~ enters with two +1/+1 counters on it for each creature sacrificed this way.";
     let parsed = parse_oracle_text(
         oracle,
         "Gluttonous Hellkite",
@@ -39999,6 +40170,32 @@ fn trigger_prefixed_enters_with_sentence_is_one_enters_with_clause_gap() {
         "{:?}",
         parsed.extracted_keywords
     );
+}
+
+/// CR 603.1 + CR 614.1c + CR 608.2h: Gluttonous Hellkite's printed line is a
+/// cast trigger that sacrifices, then installs the entry rider on the spell; no
+/// gap and no object-hosted replacement remain.
+#[test]
+fn self_cast_trigger_with_entry_sentence_is_one_trigger() {
+    let parsed = parse_oracle_text(
+        "When you cast this spell, each player sacrifices X creatures. This creature enters with two +1/+1 counters on it for each creature sacrificed this way.\nFlying, trample",
+        "Gluttonous Hellkite",
+        &["Flying".into(), "Trample".into()],
+        &["Creature".into()],
+        &["Dragon".into()],
+    );
+    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+    assert!(parsed.replacements.is_empty(), "{:?}", parsed.replacements);
+    let [trigger] = parsed.triggers.as_slice() else {
+        panic!("one trigger, got {:?}", parsed.triggers);
+    };
+    assert_eq!(trigger.mode, crate::types::triggers::TriggerMode::SpellCast);
+    let head = trigger.execute.as_ref().expect("execute");
+    assert!(matches!(&*head.effect, Effect::Sacrifice { .. }));
+    assert!(matches!(
+        head.sub_ability.as_deref().map(|sub| &*sub.effect),
+        Some(Effect::AddTargetReplacement { .. })
+    ));
 }
 
 /// CR 614.1c + CR 608.2c: a distributive for-each enters-with line (the
@@ -43033,10 +43230,9 @@ fn hallowed_respite_owns_both_entry_controller_branches() {
 /// CR 608.2c + CR 615.12 + CR 611.2a: Flames of the Blood Hand is one spell
 /// ability. The source-scoped "The damage can't be prevented." rider is ordered
 /// ahead of the damage it modifies, and the turn-scoped life-gain replacement
-/// rider stays in the chain as a gap that names exactly its printed clause.
+/// rider follows as a floating replacement for the parent target's player.
 #[test]
 fn flames_of_the_blood_hand_parses_as_spell_ability_with_damage() {
-    use crate::parser::oracle_ir::diagnostic::ClauseGapKind;
     use crate::parser::parse_oracle_text;
     use crate::types::ability::{GameRestriction, RestrictionExpiry, RestrictionScope};
 
@@ -43093,20 +43289,23 @@ fn flames_of_the_blood_hand_parses_as_spell_ability_with_damage() {
     };
     assert_eq!(planeswalker.type_filters, [TypeFilter::Planeswalker]);
 
-    // Then the life-gain rider: recorded as the replacement-clause gap over its
-    // exact printed clause, so the card reports it as unsupported.
+    // Then the life-gain rider: CR 119.10 + CR 614.1a — a this-turn
+    // "gains no life" replacement floating for the parent target's player (the
+    // targeted player, or the targeted planeswalker's controller).
     let rider = damage.sub_ability.as_deref().expect("life-gain rider");
-    let Effect::Unimplemented { name, description } = rider.effect.as_ref() else {
-        panic!("expected the life-gain rider gap, got {:?}", rider.effect);
+    let Effect::AddTargetReplacement {
+        replacement,
+        target,
+    } = rider.effect.as_ref()
+    else {
+        panic!("expected the life-gain rider, got {:?}", rider.effect);
     };
-    assert_eq!(name, ClauseGapKind::Replacement.unimplemented_name());
+    assert_eq!(*target, TargetFilter::ParentTargetController);
     assert_eq!(
-        description.as_deref(),
-        Some(
-            "If that player or that planeswalker's controller would gain life this turn, \
-             that player gains no life instead"
-        )
+        replacement.quantity_modification,
+        Some(crate::types::ability::QuantityModification::Prevent)
     );
+    assert_eq!(replacement.expiry, Some(RestrictionExpiry::EndOfTurn));
     assert!(rider.sub_ability.is_none());
 }
 

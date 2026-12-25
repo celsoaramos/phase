@@ -603,6 +603,11 @@ pub enum TriggerMode {
     PayLife,
     /// CR 702.24: Cumulative upkeep trigger.
     PayCumulativeUpkeep,
+    /// CR 702.24a + CR 603.2: "When a player doesn't pay ~'s cumulative
+    /// upkeep" — the controller chose not to pay (or couldn't pay) the
+    /// per-age-counter cost, so the permanent is sacrificed. Matches
+    /// `GameEvent::CumulativeUpkeepUnpaid` for the trigger's own source.
+    CumulativeUpkeepUnpaid,
     /// CR 702.30: Echo trigger.
     PayEcho,
 
@@ -988,6 +993,7 @@ impl TriggerMode {
             | TriggerMode::LifeChanged
             | TriggerMode::PayLife
             | TriggerMode::PayCumulativeUpkeep
+            | TriggerMode::CumulativeUpkeepUnpaid
             | TriggerMode::PayEcho
             | TriggerMode::TokenCreated
             | TriggerMode::TokenCreatedOnce
@@ -1275,6 +1281,7 @@ impl FromStr for TriggerMode {
             "ExhaustAbilityActivated" => TriggerMode::KeywordAbilityActivated(AbilityTag::Exhaust),
             "OutlastAbilityActivated" => TriggerMode::KeywordAbilityActivated(AbilityTag::Outlast),
             "PayCumulativeUpkeep" => TriggerMode::PayCumulativeUpkeep,
+            "CumulativeUpkeepUnpaid" => TriggerMode::CumulativeUpkeepUnpaid,
             "PayEcho" => TriggerMode::PayEcho,
             "PayLife" => TriggerMode::PayLife,
             "Phase" => TriggerMode::Phase,
@@ -1855,6 +1862,7 @@ mod tests {
             "OutlastAbilityActivated",
             // These three deserialize into KeywordAbilityActivated(tag) — all are valid
             "PayCumulativeUpkeep",
+            "CumulativeUpkeepUnpaid",
             "PayEcho",
             "PayLife",
             "Phase",

@@ -6446,6 +6446,7 @@ fn attack_passes_temporary_prohibition(
                     defended,
                     protected_player,
                     protected_scope,
+                    attackers,
                 },
         } = restriction
         else {
@@ -6510,6 +6511,20 @@ fn attack_passes_temporary_prohibition(
         };
         if !attacker_is_affected {
             continue;
+        }
+        // CR 508.1c + CR 611.2c: a restriction naming its attackers ("you can't
+        // be attacked except by creatures with flying") binds only creatures
+        // that match when attackers are declared — a rules modification, so a
+        // creature that gained or lost the quality since it began is read now.
+        if let Some(filter) = attackers {
+            if !matches_target_filter(
+                state,
+                attacker_id,
+                filter,
+                &FilterContext::from_source_with_controller(*source, protected),
+            ) {
+                continue;
+            }
         }
         if crate::game::restrictions::attack_target_matches_defended_scope(
             state,
@@ -13546,6 +13561,7 @@ mod tests {
                             possession: crate::types::ability::PossessionAxis::Owner,
                         },
                     ),
+                    attackers: None,
                 },
             });
         let gates = CombatStaticGates::compute(&state);
@@ -13590,6 +13606,7 @@ mod tests {
                     defended: crate::types::triggers::AttackTargetFilter::Player,
                     protected_player: Some(PlayerId(0)),
                     protected_scope: None,
+                    attackers: None,
                 },
             });
         let gates = CombatStaticGates::compute(&state);

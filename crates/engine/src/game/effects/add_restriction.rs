@@ -715,6 +715,7 @@ mod tests {
                         defended: AttackTargetFilter::PlayerOrPermanents,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                 },
             },
@@ -745,6 +746,7 @@ mod tests {
                     defended: AttackTargetFilter::PlayerOrPermanents,
                     protected_player: Some(PlayerId(0)),
                     protected_scope: None,
+                    attackers: None,
                 },
             }
         ));
@@ -768,6 +770,7 @@ mod tests {
                         defended: AttackTargetFilter::Player,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                 },
             },
@@ -806,6 +809,7 @@ mod tests {
                         defended: AttackTargetFilter::PlayerOrPlaneswalker,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                 },
             },
@@ -834,6 +838,7 @@ mod tests {
                     defended: AttackTargetFilter::PlayerOrPlaneswalker,
                     protected_player: Some(PlayerId(0)),
                     protected_scope: None,
+                    attackers: None,
                 },
             }
         ));

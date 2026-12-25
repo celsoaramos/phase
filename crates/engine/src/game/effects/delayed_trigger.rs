@@ -1534,7 +1534,8 @@ fn concretize_event_subject_leaves(filter: &mut TargetFilter) {
         TargetFilter::Typed(typed) => {
             for prop in &mut typed.properties {
                 match prop {
-                    crate::types::ability::FilterProp::DistinctFrom { reference } => {
+                    crate::types::ability::FilterProp::DistinctFrom { reference }
+                    | crate::types::ability::FilterProp::PairedWith { reference } => {
                         concretize_event_subject_leaves(reference);
                     }
                     // CR 608.2k + CR 701.3a: the binder counterpart of
@@ -2775,7 +2776,8 @@ fn prop_refs_parent_object_anaphor_in(
     relation: HostRelation,
 ) -> bool {
     match prop {
-        crate::types::ability::FilterProp::DistinctFrom { reference } => {
+        crate::types::ability::FilterProp::DistinctFrom { reference }
+        | crate::types::ability::FilterProp::PairedWith { reference } => {
             filter_refs_parent_object_anaphor_in(reference, relation)
         }
         // CR 701.3a: a mass object set defined by attachment to the

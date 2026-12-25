@@ -8219,6 +8219,7 @@ mod tests {
             available: vec![(CounterType::Plus1Plus1, 3)],
             max_total: None,
             pending_effect: Box::new(pending),
+            among: None,
         };
         mgr.try_session(&code).unwrap().state = state;
 

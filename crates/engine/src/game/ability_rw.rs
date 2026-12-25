@@ -2722,7 +2722,8 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter } => legacy_target_filter(filter),
-        FilterProp::DistinctFrom { reference } => legacy_target_filter(reference),
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => legacy_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
             reference.as_deref().is_some_and(legacy_target_filter)
         }
@@ -3056,7 +3057,8 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter } => member_bound_target_filter(filter),
-        FilterProp::DistinctFrom { reference } => member_bound_target_filter(reference),
+        FilterProp::DistinctFrom { reference }
+        | FilterProp::PairedWith { reference } => member_bound_target_filter(reference),
         FilterProp::SharesQuality { reference, .. } => {
             reference.as_deref().is_some_and(member_bound_target_filter)
         }
@@ -4662,6 +4664,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         FilterProp::CanEnchant { .. }
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::AttachedTo {
             to: AttachmentReferent::Host { .. },
         }

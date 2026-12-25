@@ -1,7 +1,7 @@
 use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{is_not, tag, tag_no_case, take_till, take_until};
-use nom::character::complete::{anychar, multispace0, multispace1, one_of};
+use nom::character::complete::{alpha1, anychar, multispace0, multispace1, one_of};
 use nom::combinator::{
     all_consuming, eof, map, map_opt, not, opt, peek, recognize, rest, value, verify,
 };
@@ -492,6 +492,43 @@ fn has_conditional_search_result_destination(lower: &str) -> bool {
         value((), parse_search_result_put_onto_battlefield_restatement).parse(input)
     }
 
+    // CR 400.7 + CR 608.2c: a leading "still <zone>" source gate owns the
+    // delivery and its "Otherwise" alternative (Auratouched Mage: "If ~ is
+    // still on the battlefield, put that Aura card onto the battlefield
+    // attached to it. Otherwise, reveal the Aura card and put it into your
+    // hand").
+    fn parse_source_still_guarded_put(
+        input: &str,
+    ) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
+        fn found_card_referent(input: &str) -> OracleResult<'_, ()> {
+            alt((
+                value((), parse_search_result_referent),
+                value(
+                    (),
+                    (alt((tag("that "), tag("the "))), alpha1, tag(" card ")),
+                ),
+            ))
+            .parse(input)
+        }
+        let (input, _) = (
+            tag("if "),
+            super::super::oracle_nom::condition::parse_source_still_in_zone_condition,
+            tag(", "),
+            opt(tag("you may ")),
+            tag("put "),
+            found_card_referent,
+            tag("onto the battlefield"),
+            is_not("."),
+            tag(". otherwise, "),
+            opt((tag("reveal "), found_card_referent, tag("and "))),
+            tag("put "),
+            found_card_referent,
+            tag("into your hand"),
+        )
+            .parse(input)?;
+        Ok((input, ()))
+    }
+
     let bare = strip_search_result_subject(lower.trim().trim_end_matches('.'));
     parse_clause(bare).is_ok()
         || nom_primitives::scan_at_word_boundaries(lower, |input| {
@@ -499,6 +536,7 @@ fn has_conditional_search_result_destination(lower: &str) -> bool {
         })
         .is_some()
         || nom_primitives::scan_at_word_boundaries(lower, parse_searched_for_guarded_put).is_some()
+        || nom_primitives::scan_at_word_boundaries(lower, parse_source_still_guarded_put).is_some()
 }
 
 /// CR 608.2c: a later "put/shuffle the chosen … and the rest …" instruction owns where the found cards go.
@@ -507,6 +545,29 @@ fn has_choice_partition_destinations(lower: &str) -> bool {
         map_opt(rest, parse_choice_partition_destinations).parse(input)
     })
     .is_some()
+}
+
+/// CR 608.2c + CR 701.23a: a later "choose <N> of them[ at random] and put that
+/// card into <zone>" instruction (Signal the Clans) owns where the chosen found
+/// card goes; the unchosen found cards stay in the library.
+fn has_found_set_choice_delivery(lower: &str) -> bool {
+    fn parse_choice_delivery(input: &str) -> OracleResult<'_, ()> {
+        value(
+            (),
+            (
+                opt(tag("you ")),
+                tag("choose "),
+                nom_primitives::parse_number,
+                alt((tag(" of them"), tag(" of those cards"))),
+                opt(tag(" at random")),
+                tag(" and put "),
+                alt((tag("that card"), tag("it"), tag("them"), tag("those cards"))),
+                tag(" into "),
+            ),
+        )
+        .parse(input)
+    }
+    nom_primitives::scan_at_word_boundaries(lower, parse_choice_delivery).is_some()
 }
 
 /// Parse count from "choose one/two/three/N of them/those" text using nom combinator.
@@ -5805,6 +5866,11 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // carried-subject player-counter clause (Vraska's Fall). Trailing `.or()` arm
     // mirroring `starts_remove_counter_clause_lower`.
     .or(value((), starts_gets_counter_clause_lower))
+    // CR 119.5 + CR 608.2c: "your life total becomes N" is its own
+    // subject-predicate instruction (Stunning Reversal: "draw seven cards and
+    // your life total becomes 1"); a possessive life-total subject followed by
+    // "becomes" never continues the prior conjunct's noun phrase.
+    .or(value((), tag("your life total becomes ")))
     // CR 205.1a + CR 613.1d + CR 702.171b: a bare "becomes <descriptor>"
     // conjunct joined by " and " is a second animation/designation predicate whose
     // subject is carried over (anaphorically) from the prior conjunct — the same
@@ -7173,15 +7239,24 @@ pub(super) fn recognize_copy_retarget_clause(lower: &str) -> bool {
         .is_ok()
 }
 
-/// CR 707.10d: "the copy targets ~" — the copy is retargeted to the source.
-pub(super) fn recognize_copy_targets_source_clause(lower: &str) -> bool {
-    all_consuming((
+/// CR 707.10e: "the copy targets <object>" — the object the copy is
+/// retargeted to: the source ("~", "this creature") or the token the ability
+/// just created ("that token").
+pub(super) fn copy_targets_clause_object(lower: &str) -> Option<TargetFilter> {
+    all_consuming(delimited(
         tag::<_, _, OracleError<'_>>("the copy targets "),
-        alt((tag("~"), tag("this creature"))),
+        alt((
+            value(TargetFilter::SelfRef, alt((tag("~"), tag("this creature")))),
+            value(TargetFilter::LastCreated, tag("that token")),
+            // CR 707.10d: under a per-member loop, "that creature" is the
+            // iteration's member (Feather, Radiant Arbiter).
+            value(TargetFilter::ParentTarget, tag("that creature")),
+        )),
         opt(tag(".")),
     ))
     .parse(lower.trim())
-    .is_ok()
+    .ok()
+    .map(|(_, target)| target)
 }
 
 /// CR 707.10c: plurality of a copy-retarget clause — `Some(true)` for the plural
@@ -7679,7 +7754,7 @@ pub(super) fn apply_clause_continuation(
                 );
             }
         }
-        ContinuationAst::CopyTargetsSource => {
+        ContinuationAst::CopyTargets { target } => {
             // CR 707.10d: the nearest copy-bearing def; recognition already
             // confirmed the preceding clause wraps a CopySpell.
             let role = super::assembly::AntecedentRole::CopySpellBearer;
@@ -7689,11 +7764,21 @@ pub(super) fn apply_clause_continuation(
                 None,
                 super::assembly::OnMiss::Ignore,
             ) {
-                let patched = set_copy_retarget_in_ability(
-                    &mut defs[bound_index],
-                    &CopyRetargetPermission::RetargetToSource,
-                    false,
-                );
+                // CR 707.10d: "the copy targets that creature" under a loop
+                // over objects (Feather, Radiant Arbiter: "for each of those
+                // creatures, copy that spell") targets each copy at its own
+                // iteration member.
+                let permission = if matches!(target, TargetFilter::ParentTarget)
+                    && defs[bound_index].repeat_for.is_some()
+                {
+                    CopyRetargetPermission::RetargetEachCopyToIterationMember
+                } else {
+                    CopyRetargetPermission::RetargetTo {
+                        target: target.clone(),
+                    }
+                };
+                let patched =
+                    set_copy_retarget_in_ability(&mut defs[bound_index], &permission, false);
                 debug_assert!(
                     patched,
                     "CopySpellBearer membership must imply the mutator patches"
@@ -10330,7 +10415,7 @@ pub(super) fn continuation_absorbs_current(
         // parse_followup_continuation_ast, so absorption is unconditional —
         // identical to the CounterSourceStatic precedent.
         ContinuationAst::CopyMayRetarget { .. } => true,
-        ContinuationAst::CopyTargetsSource => true,
+        ContinuationAst::CopyTargets { .. } => true,
         ContinuationAst::SelfCostKeywordCostClarification => true,
         ContinuationAst::SearchDestination { .. } => false,
         ContinuationAst::SuspectLastCreated => matches!(current_effect, Effect::Suspect { .. }),
@@ -10454,7 +10539,9 @@ pub(super) fn parse_intrinsic_continuation_ast(
                 return None;
             }
             // CR 701.24b: the found cards stay in the library until that partition moves them.
-            if has_choice_partition_destinations(&full_lower) {
+            if has_choice_partition_destinations(&full_lower)
+                || has_found_set_choice_delivery(&full_lower)
+            {
                 return None;
             }
             let lower = text.to_lowercase();
@@ -11083,6 +11170,56 @@ fn elided_of_them_keep_head(lower: &str) -> Option<&str> {
     .parse(after_count.trim_start())
     .ok()?;
     Some(lower[..lower.len() - after_count.len()].trim_end())
+}
+
+/// CR 614.1a + CR 701.20e + CR 608.2c: the keep clause of an "instead"
+/// alternative that replaces a preceding Dig's selection without restating its
+/// pool — "you may put two creature cards onto the battlefield instead of one"
+/// (See the Unwritten). The replacement substitutes a different selection from
+/// the same looked-at cards, so the pool is implicit: the clause is
+/// "<put|return> <count> <filter> <destination>". Only the Dig instead
+/// alternative calls this, after it has established the preceding Dig, and the
+/// caller has already stripped the "you may" / "instead" markers.
+pub(super) fn parse_dig_override_keep(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ContinuationAst> {
+    let (after_verb, _) = alt((tag::<_, _, OracleError<'_>>("put "), tag("return ")))
+        .parse(lower)
+        .ok()?;
+    let (filter_text, quantity) = alt((
+        map(
+            preceded(tag("up to "), nom_primitives::parse_number),
+            PutCount::up,
+        ),
+        value(PutCount::up(1), nom_primitives::parse_article),
+        map(nom_primitives::parse_number, PutCount::exactly),
+    ))
+    .parse(after_verb)
+    .ok()?;
+    let (filter, rest) = parse_target_with_ctx(filter_text.trim_start(), ctx);
+    if matches!(filter, TargetFilter::Any | TargetFilter::None) {
+        return None;
+    }
+    let (destination, enter_tapped, enters_attacking) = parse_dig_destination_tail(rest)?;
+    destination?;
+    Some(ContinuationAst::DigFromAmong {
+        quantity,
+        filter,
+        destination,
+        rest_destination: None,
+        rest_split_top_count: None,
+        rest_order: DigRestOrder::Preserve,
+        rest_library_position: None,
+        enters_under: None,
+        face_down_profile: None,
+        enter_tapped,
+        enters_attacking,
+        reveal_verb: false,
+        caused_by: None,
+        enter_with_counters: Vec::new(),
+        constraint: None,
+    })
 }
 
 fn parse_dig_kept_destination(lower: &str) -> (Option<Zone>, bool, bool) {
@@ -12667,12 +12804,13 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 all_copies: copy_retarget_clause_all_copies(&lower).unwrap_or(false),
             })
         }
-        // CR 707.10d: "The copy targets ~." (Ivy, Gleeful Spellthief).
+        // CR 707.10e: "The copy targets ~." (Ivy, Gleeful Spellthief) / "The
+        // copy targets that token." (Frontline Heroism).
         Effect::CopySpell { .. } | Effect::CreateDelayedTrigger { .. }
             if effect_wraps_copy_spell(previous_effect)
-                && recognize_copy_targets_source_clause(&lower) =>
+                && copy_targets_clause_object(&lower).is_some() =>
         {
-            Some(ContinuationAst::CopyTargetsSource)
+            copy_targets_clause_object(&lower).map(|target| ContinuationAst::CopyTargets { target })
         }
         // CR 702.75a + CR 406.3: "exile <N> of them face down" after a private
         // `Dig` (the "look at the top N cards of <player>'s library" look step)
@@ -14692,6 +14830,27 @@ mod tests {
             Some(("", Zone::Graveyard))
         );
         assert!(parse_choice_partition_destination(" into their owners' graveyard").is_err());
+    }
+
+    /// CR 608.2c + CR 701.23a: a later choice that delivers one of the found
+    /// cards owns the delivery, whether the pick is random or not and however
+    /// the chosen card is named.
+    #[test]
+    fn found_set_choice_delivery_suppresses_the_default_search_destination() {
+        for text in [
+            "search your library for three creature cards and reveal them. if you reveal three cards with different names, choose one of them at random and put that card into your hand. shuffle the rest into your library.",
+            "search your library for three cards and reveal them. choose two of those cards and put them into your hand. then shuffle.",
+            "you choose one of them and put it into your graveyard.",
+        ] {
+            assert!(has_found_set_choice_delivery(text), "{text}");
+        }
+        for text in [
+            "search your library for a creature card, reveal it, put it into your hand, then shuffle.",
+            "choose one of them at random.",
+            "choose a creature you control and put a +1/+1 counter on it.",
+        ] {
+            assert!(!has_found_set_choice_delivery(text), "{text}");
+        }
     }
 
     /// SHAPE — CR 608.2c: a conditional destination owns movement; this

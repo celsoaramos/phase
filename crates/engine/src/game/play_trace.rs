@@ -293,6 +293,8 @@ fn cost_destination(kind: &PayCostKind) -> Option<Zone> {
         | PayCostKind::UnattachFrom { .. }
         | PayCostKind::RemoveCounter { .. }
         | PayCostKind::TapCreatures { .. }
+        // CR 118.3: the chosen object stays where it is; only the effect acts on it.
+        | PayCostKind::EffectOnChosen { .. }
         | PayCostKind::Behold {
             action: crate::types::ability::BeholdCostAction::ChooseOrReveal,
         } => None,
@@ -2544,6 +2546,7 @@ mod tests {
                     available: vec![(CounterType::Plus1Plus1, 2)],
                     max_total: None,
                     pending_effect: effect(source),
+                    among: None,
                 },
                 Optional,
             ),

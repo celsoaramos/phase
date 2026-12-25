@@ -5,8 +5,10 @@ use super::prelude::*;
 #[allow(unused_imports)]
 use super::support::*;
 use crate::parser::oracle_nom::error::oracle_err;
-use crate::types::ability::CastTimingPermission;
+use crate::types::ability::{CastTimingPermission, PlayerScope};
+use crate::types::event_kinds::PlayerActionKind;
 use crate::types::mana::{ManaCost, ManaCostShard};
+use nom::combinator::verify;
 
 /// CR 602.1: Parse the leading keyword of a "<Keyword> abilities of …" class-wide
 /// activation cost-modification static, returning the canonical keyword string that
@@ -56,15 +58,22 @@ pub(crate) fn parse_taggable_ability_tag(input: &str) -> OracleResult<'_, Abilit
 /// The reduction targets generic mana only (CR 118.7a).
 pub(crate) fn parse_action_cost_reduction(text: &str, lower: &str) -> Option<StaticDefinition> {
     let trimmed = lower.trim().trim_end_matches('.').trim_end();
-    let parsed: OracleResult<'_, (SpecialAction, CostModifyMode, u32)> = (|| {
-        let (i, action) = alt((
+    let parsed: OracleResult<'_, (SpecialAction, bool, CostModifyMode, u32)> = (|| {
+        let (i, (action, first_each_turn)) = alt((
             value(
-                SpecialAction::Plot,
+                (SpecialAction::Plot, false),
                 tag::<_, _, OracleError<'_>>("plotting cards from your hand"),
             ),
             value(
-                SpecialAction::UnlockDoor,
+                (SpecialAction::UnlockDoor, false),
                 tag::<_, _, OracleError<'_>>("unlock costs you pay"),
+            ),
+            // CR 116.2h + CR 702.143a: "the first card you foretell each turn"
+            // (Ranar the Ever-Watchful) — the first foretell special action
+            // the controller takes this turn.
+            value(
+                (SpecialAction::Foretell, true),
+                tag::<_, _, OracleError<'_>>("the first card you foretell each turn"),
             ),
         ))
         .parse(trimmed)?;
@@ -75,36 +84,67 @@ pub(crate) fn parse_action_cost_reduction(text: &str, lower: &str) -> Option<Sta
             tag::<_, _, OracleError<'_>>(" cost "),
         ))
         .parse(i)?;
-        let (i, amount) = nom::sequence::delimited(
-            tag::<_, _, OracleError<'_>>("{"),
-            nom_primitives::parse_number,
-            tag::<_, _, OracleError<'_>>("}"),
-        )
-        .parse(i)?;
-        let (i, _) = tag::<_, _, OracleError<'_>>(" ").parse(i)?;
-        let (i, mode) = alt((
-            value(CostModifyMode::Reduce, tag::<_, _, OracleError<'_>>("less")),
-            value(CostModifyMode::Raise, tag::<_, _, OracleError<'_>>("more")),
+        let (i, (mode, amount)) = alt((
+            // CR 702.143a: "costs {0} to foretell" makes the special action's
+            // fixed {2} payment free — a reduction by that whole {2}.
+            value(
+                (CostModifyMode::Reduce, FORETELL_SPECIAL_ACTION_COST),
+                (
+                    tag::<_, _, OracleError<'_>>("{0} to "),
+                    verify(tag("foretell"), |_: &str| action == SpecialAction::Foretell),
+                ),
+            ),
+            |i| {
+                let (i, amount) = nom::sequence::delimited(
+                    tag::<_, _, OracleError<'_>>("{"),
+                    nom_primitives::parse_number,
+                    tag::<_, _, OracleError<'_>>("}"),
+                )
+                .parse(i)?;
+                let (i, _) = tag::<_, _, OracleError<'_>>(" ").parse(i)?;
+                let (i, mode) = alt((
+                    value(CostModifyMode::Reduce, tag::<_, _, OracleError<'_>>("less")),
+                    value(CostModifyMode::Raise, tag::<_, _, OracleError<'_>>("more")),
+                ))
+                .parse(i)?;
+                Ok((i, (mode, amount)))
+            },
         ))
         .parse(i)?;
-        Ok((i, (action, mode, amount)))
+        Ok((i, (action, first_each_turn, mode, amount)))
     })();
-    let (rest, (action, mode, amount)) = parsed.ok()?;
+    let (rest, (action, first_each_turn, mode, amount)) = parsed.ok()?;
     // The line must be fully consumed (modulo trailing whitespace) so a longer
     // unrelated cost clause is never silently truncated into a special-action
     // reduction.
     if !rest.trim().is_empty() {
         return None;
     }
-    Some(
-        StaticDefinition::new(StaticMode::ReduceActionCost {
-            action,
-            mode,
-            amount,
-        })
-        .description(text.to_string()),
-    )
+    let mut def = StaticDefinition::new(StaticMode::ReduceActionCost {
+        action,
+        mode,
+        amount,
+    })
+    .description(text.to_string());
+    if first_each_turn {
+        // CR 116.2h + CR 702.143a: only while the controller has foretold no
+        // card yet this turn.
+        def.condition = Some(StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::PlayerActionsThisTurn {
+                    player: PlayerScope::Controller,
+                    action: PlayerActionKind::Foretell,
+                },
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        });
+    }
+    Some(def)
 }
+
+/// CR 116.2h + CR 702.143a: the fixed {2} a player pays to foretell a card.
+const FORETELL_SPECIAL_ACTION_COST: u32 = 2;
 
 /// CR 601.2f + CR 602.1 + CR 606.1 + CR 115.9b + CR 118.7: the parsed head of an
 /// activated-ability cost-modifier line, as produced by
@@ -461,7 +501,14 @@ fn parse_cast_spells_alternative_cost(text: &str) -> Option<StaticDefinition> {
         .parse(remainder_lower.as_str())
         .is_ok();
 
-    let base_filter = parse_type_phrase_folding(filter_original).0;
+    // CR 118.9 + CR 601.2a: the subject must read whole as a spell filter. A
+    // zone or self-reference ("this card from your graveyard": Glimpse the
+    // Cosmos) is a cast permission's anchor, which the graveyard permission
+    // grammar owns, not a filter over the spells its controller casts.
+    let (base_filter, filter_rest) = parse_type_phrase_folding(filter_original);
+    if !filter_rest.trim().is_empty() {
+        return None;
+    }
     let affected = apply_spell_keyword_subject_constraints(base_filter, None, None, Vec::new());
 
     let cost = parse_oracle_cost(cost_slice);

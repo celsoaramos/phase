@@ -2084,7 +2084,8 @@ fn object_has_copy_effect(state: &GameState, object_id: ObjectId) -> bool {
 
 /// CR 509.1b + CR 611.2c + CR 613.1f: return the public source for the first
 /// live, until-end-of-turn `CantBeBlocked` modification attributed to this
-/// recipient in the current ability layer. `Some(None)` means the grant is
+/// recipient in the current ability layer, or in the game-rule step where a
+/// granted static mode is applied (CR 613.11). `Some(None)` means the grant is
 /// active but its source is no longer a public, phased-in battlefield object.
 ///
 /// Attribution is the layer engine's authoritative record of modifications
@@ -2094,43 +2095,43 @@ fn temporary_cant_be_blocked_source(
     state: &GameState,
     object_id: ObjectId,
 ) -> Option<Option<ObjectId>> {
-    let effects = state
-        .attribution
-        .get(&object_id)?
-        .by_layer
-        .get(&Layer::Ability)?;
-    effects.iter().find_map(|effect_ref| {
-        let EffectRef::Transient { id, mod_index } = effect_ref else {
-            return None;
-        };
-        let effect = state
-            .transient_continuous_effects
-            .iter()
-            .find(|effect| effect.id == *id)?;
-        (effect.duration == Duration::UntilEndOfTurn
-            && crate::game::layers::transient_effect_is_live(state, effect)
-            && {
-                let modification = effect.modifications.get(*mod_index);
-                matches!(
-                    modification,
-                    Some(ContinuousModification::AddStaticMode {
-                        mode: StaticMode::CantBeBlocked,
-                    })
-                ) || matches!(
-                    modification,
-                    Some(ContinuousModification::GrantStaticAbility { definition })
-                        if definition.has_legacy_static_mode_shape()
-                            && definition.mode == StaticMode::CantBeBlocked
-                )
+    let by_layer = &state.attribution.get(&object_id)?.by_layer;
+    [Layer::Ability, Layer::GameRule]
+        .iter()
+        .filter_map(|layer| by_layer.get(layer))
+        .flatten()
+        .find_map(|effect_ref| {
+            let EffectRef::Transient { id, mod_index } = effect_ref else {
+                return None;
+            };
+            let effect = state
+                .transient_continuous_effects
+                .iter()
+                .find(|effect| effect.id == *id)?;
+            (effect.duration == Duration::UntilEndOfTurn
+                && crate::game::layers::transient_effect_is_live(state, effect)
+                && {
+                    let modification = effect.modifications.get(*mod_index);
+                    matches!(
+                        modification,
+                        Some(ContinuousModification::AddStaticMode {
+                            mode: StaticMode::CantBeBlocked,
+                        })
+                    ) || matches!(
+                        modification,
+                        Some(ContinuousModification::GrantStaticAbility { definition })
+                            if definition.has_legacy_static_mode_shape()
+                                && definition.mode == StaticMode::CantBeBlocked
+                    )
+                })
+            .then(|| {
+                state
+                    .objects
+                    .get(&effect.source_id)
+                    .filter(|source| source.zone == Zone::Battlefield && source.is_phased_in())
+                    .map(|_| effect.source_id)
             })
-        .then(|| {
-            state
-                .objects
-                .get(&effect.source_id)
-                .filter(|source| source.zone == Zone::Battlefield && source.is_phased_in())
-                .map(|_| effect.source_id)
         })
-    })
 }
 
 /// CR 810.9a: collect living pool members once, sharing the exact-sum authority.

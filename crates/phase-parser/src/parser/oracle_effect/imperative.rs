@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till, take_until, take_while1};
-use nom::character::complete::{anychar, one_of, satisfy, space0, space1, u8 as parse_u8};
+use nom::character::complete::{alpha1, anychar, one_of, satisfy, space0, space1, u8 as parse_u8};
 use nom::combinator::{
     all_consuming, eof, map, map_opt, map_res, not, opt, peek, recognize, rest, success, value,
     verify,
@@ -5967,11 +5967,24 @@ pub(super) fn parse_hand_reveal_ast(
     // recognizers.
     // CR 701.20a + CR 608.2c: "reveal the chosen card" (Vendilion Clique) names
     // the card the preceding "you may choose a … card from it" picked.
+    // CR 701.20a + CR 205.3: "reveal the <type> card" (Auratouched Mage: "reveal
+    // the Aura card") names the found card by its card type or subtype; any
+    // other word ("the top card") is not a back-reference.
+    fn type_word(word: &str) -> bool {
+        let mut chars = word.chars();
+        let capitalized: String = chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect())
+            .unwrap_or_default();
+        crate::parser::oracle_util::parse_subtype(word).is_some_and(|(_, len)| len == word.len())
+            || capitalized.parse::<CoreType>().is_ok()
+    }
     if all_consuming((
         alt((
             tag::<_, _, OracleError<'_>>("the cards"),
             tag("the card"),
             tag("the chosen card"),
+            recognize((tag("the "), verify(alpha1, type_word), tag(" card"))),
         )),
         opt(tag(".")),
     ))
@@ -15027,9 +15040,10 @@ fn legs_carry(filter: &TargetFilter, prop: &FilterProp) -> bool {
 
 /// CR 701.3a + CR 601.2c: " attached to <demonstrative>" naming exactly one
 /// numbered declared target slot of the earlier clauses
-/// (`resolve_declared_slot_anaphor`), followed only by the clause terminator —
-/// a trailing restriction is never swallowed. Returns the prop and the
-/// unconsumed (terminator-only) remainder in original case.
+/// (`resolve_declared_slot_anaphor`), or the ability's own source
+/// ([`parse_attached_source_referent`]), followed only by the clause
+/// terminator — a trailing restriction is never swallowed. Returns the prop
+/// and the unconsumed (terminator-only) remainder in original case.
 pub(super) fn parse_attached_to_declared_referent<'a>(
     remainder: &'a str,
     ctx: &ParseContext,
@@ -15038,16 +15052,42 @@ pub(super) fn parse_attached_to_declared_referent<'a>(
     let (after_relation, _) = tag::<_, _, OracleError<'_>>(" attached to ")
         .parse(lower.as_str())
         .ok()?;
-    let (slot, rest) = super::resolve_declared_slot_anaphor(after_relation, ctx)?;
+    let (to, rest) = match super::resolve_declared_slot_anaphor(after_relation, ctx) {
+        Some((slot, rest)) => (AttachmentReferent::DeclaredTarget { slot }, rest),
+        None => (
+            AttachmentReferent::Source,
+            parse_attached_source_referent(after_relation, ctx)?,
+        ),
+    };
     all_consuming((space0::<_, OracleError<'_>>, opt(tag(".")), space0, eof))
         .parse(rest)
         .ok()?;
     Some((
-        FilterProp::AttachedTo {
-            to: AttachmentReferent::DeclaredTarget { slot },
-        },
+        FilterProp::AttachedTo { to },
         &remainder[remainder.len() - rest.len()..],
     ))
+}
+
+/// CR 201.5 + CR 608.2k: an attachment host that is the ability's own source.
+/// "~" always is (self-reference is normalized upstream). The bare pronoun
+/// "it" is only when the enclosing trigger's subject is the source and no
+/// event object claims object-position pronouns ("Whenever this creature deals
+/// damage, destroy target Equipment attached to it." — Shackles of
+/// Treachery's granted trigger); any other "it" is left to the declared-slot
+/// authority or fails closed. Returns the unconsumed tail.
+fn parse_attached_source_referent<'a>(lower: &'a str, ctx: &ParseContext) -> Option<&'a str> {
+    if let Ok((rest, _)) = crate::parser::oracle_target::parse_word_bounded(lower, "~") {
+        return Some(rest);
+    }
+    let pronoun_names_source = ctx.in_trigger
+        && ctx.subject == Some(TargetFilter::SelfRef)
+        && ctx.object_pronoun_ref.is_none();
+    if !pronoun_names_source {
+        return None;
+    }
+    crate::parser::oracle_target::parse_word_bounded(lower, "it")
+        .ok()
+        .map(|(rest, _)| rest)
 }
 
 /// Detect "target {player,opponent}'s {graveyard,library,hand}" prefixes and
@@ -17889,8 +17929,18 @@ fn parse_reselect_attack_target(lower: &str, ctx: &mut ParseContext) -> Option<T
     )
         .parse(rest)
         .ok()?;
-    // Only an announced target is claimed; "that creature" (Windshaper Planetar,
-    // Tuvok) and "~" (Capricopian) stay red.
+    // CR 608.2c: "that creature" names the member of the enclosing "for each
+    // attacking creature" / "for each of them" loop (Windshaper Planetar,
+    // Tuvok), which the loop driver binds as the parent target each iteration.
+    // "~" (Capricopian) stays red: its reselection is activated by the attacked
+    // player, which the engine does not model.
+    if all_consuming(tag::<_, _, OracleError<'_>>("that creature"))
+        .parse(subject)
+        .is_ok()
+    {
+        return Some(TargetFilter::ParentTarget);
+    }
+    // Otherwise only an announced target is claimed.
     peek(tag::<_, _, OracleError<'_>>("target "))
         .parse(subject)
         .ok()?;

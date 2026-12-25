@@ -305,6 +305,21 @@ pub(crate) fn is_live_object_rule_effect(modification: &ContinuousModification) 
     )
 }
 
+/// CR 611.2c + CR 509.1b: the blocking restrictions a resolved effect
+/// changes — "can't be blocked" and "can't block" — modify no characteristic, so
+/// over a broadcast population they reach creatures that enter or start to
+/// match the description after resolution (Seismic Stomp and Magmatic Chasm
+/// rulings: creatures without flying that enter later can't block).
+fn is_live_blocking_rule(modification: &ContinuousModification) -> bool {
+    matches!(
+        modification,
+        ContinuousModification::AddStaticMode {
+            mode: crate::types::statics::StaticMode::CantBeBlocked
+                | crate::types::statics::StaticMode::CantBlock,
+        }
+    )
+}
+
 /// CR 611.2c + CR 400.7: single admission authority for the resolved-rule arms of
 /// `bind_transient_effect` that keep `affected` INTACT on one TCE so later objects
 /// can qualify (the `MustAttackAwayFromSource` arm and the live-object-rule arm).
@@ -327,7 +342,10 @@ fn affected_keeps_live_filter(affected: &TargetFilter) -> bool {
 /// Fork: CR 608.2c + CR 611.2c — a typed description that is still pinned to
 /// the resolution: its controller is the ability's TARGET player ("Tap all
 /// creatures target player controls. They don't untap …" — Sleep; the target
-/// is chosen for this resolution only), or it is relative to the source's
+/// is chosen for this resolution only) or the controller/owner of its target
+/// or event object, it excludes this resolution's target ("Other creatures
+/// that player controls can't block this turn" — Mark for Death), or it is
+/// relative to the source's
 /// attachment ("equipped creature can't be blocked this turn" — Wings of
 /// Hubris, whose Equipment was sacrificed to pay for it). A live re-read after
 /// resolution can answer neither, so it matched nothing; it is bound to the
@@ -338,7 +356,13 @@ fn names_resolution_local_population(affected: &TargetFilter) -> bool {
         match filter {
             TargetFilter::Typed(typed) => matches!(
                 typed.controller,
-                Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)
+                Some(
+                    ControllerRef::TargetPlayer
+                        | ControllerRef::TargetOpponent
+                        | ControllerRef::ParentTargetController
+                        | ControllerRef::ParentTargetOwner
+                        | ControllerRef::EventTargetController
+                )
             ),
             TargetFilter::Or { filters } | TargetFilter::And { filters } => {
                 filters.iter().any(typed_pins)
@@ -348,8 +372,12 @@ fn names_resolution_local_population(affected: &TargetFilter) -> bool {
         }
     }
     typed_pins(affected)
-        || crate::types::ability::filter_contains_filter_prop(affected, &|prop| {
-            matches!(prop, FilterProp::EquippedBy | FilterProp::EnchantedBy)
+        || crate::types::ability::filter_contains_filter_prop(affected, &|prop| match prop {
+            FilterProp::EquippedBy | FilterProp::EnchantedBy => true,
+            // "Other creatures that player controls" (Mark for Death): the
+            // excluded object is this resolution's target.
+            FilterProp::DistinctFrom { reference } => reference.is_context_ref(),
+            _ => false,
         })
 }
 
@@ -807,7 +835,10 @@ fn bind_transient_effect(
     // be blocked this turn") modifies the rules of the game rather than any
     // characteristic, so it can reach creatures that enter after resolution
     // (the printed ruling: creatures controlled when blockers are chosen
-    // can't be blocked). Keep the affected filter INTACT on one TCE so the
+    // can't be blocked). Bare "can't block" is the same kind of rule (Seismic
+    // Stomp: "Creatures without flying can't block this turn" reaches
+    // creatures that enter or lose flying later; Rumbling Ruin's set "is
+    // constantly updated as their power changes"). Keep the affected filter INTACT on one TCE so the
     // layer pass re-evaluates WHICH OBJECTS it matches every derivation,
     // instead of letting the broadcast branch below freeze it to a
     // resolution-time `SpecificObject` set. Mirrors the
@@ -831,18 +862,20 @@ fn bind_transient_effect(
     // below — whose `SpecificObject` binding is what zone-exit pruning
     // removes (CR 400.7: a blinked Devourer is a new object), while the
     // layer matcher would keep resolving an intact SelfRef by storage id.
-    if modifications.iter().any(|m| {
-        matches!(
-            m,
-            ContinuousModification::AddStaticMode {
-                mode: crate::types::statics::StaticMode::CantBeBlocked,
-            }
-        )
-    }) {
+    if modifications.iter().any(is_live_blocking_rule) {
         if let Some(affected) = static_def.affected.clone() {
             if affected.names_enumerable_population()
                 && !names_resolution_local_population(&affected)
             {
+                // CR 608.2h: the population stays live, but the information
+                // its description reads is fixed now — a quantity bound
+                // ("power less than or equal to that number", Rumbling Ruin's
+                // 2019-01-25 ruling: "the number against which their power is
+                // compared doesn't change later in the turn") and the players
+                // it names — while this resolution's context still exists.
+                let affected = crate::game::effects::cast_from_zone::freeze_resolution_cast_filter(
+                    state, ability, affected, None,
+                );
                 // CR 611.2c: a broadcast definition mixing bare evasion with
                 // characteristic/keyword grants (Glaring Spotlight: "Creatures
                 // you control gain hexproof until end of turn and can't be
@@ -854,14 +887,8 @@ fn bind_transient_effect(
                 // Mirrors the rule/characteristic partition in the
                 // `is_live_object_rule_effect` branch below. A pure-evasion
                 // definition leaves `rest` empty and behaves as before.
-                let (live, rest): (Vec<_>, Vec<_>) = modifications.into_iter().partition(|m| {
-                    matches!(
-                        m,
-                        ContinuousModification::AddStaticMode {
-                            mode: crate::types::statics::StaticMode::CantBeBlocked,
-                        }
-                    )
-                });
+                let (live, rest): (Vec<_>, Vec<_>) =
+                    modifications.into_iter().partition(is_live_blocking_rule);
                 install_transient(
                     state,
                     end_permission,

@@ -45599,6 +45599,7 @@ fn second_doctor_subject_only_who_does_lowers_cross_scope_restriction() {
                     defended: AttackTargetFilter::PlayerOrPermanents,
                     protected_player: None,
                     protected_scope: None,
+                    attackers: None,
                 },
                 "\"you or permanents you control\" defends player + permanents"
             );
@@ -45661,6 +45662,7 @@ fn city_hall_subject_only_who_does_lowers_same_scope_restriction() {
                     defended: AttackTargetFilter::Player,
                     protected_player: None,
                     protected_scope: None,
+                    attackers: None,
                 },
                 "bare \"you\" defends the player only"
             );
@@ -49766,6 +49768,84 @@ fn abeyance_clause_chain_parses_both_restrictions() {
     assert!(matches!(*draw.effect, Effect::Draw { .. }));
 }
 
+/// CR 508.1c + CR 611.2a: "you can't be attacked except by creatures with
+/// <keywords>" binds every creature lacking all of them, for the one stated
+/// duration, in either sentence position.
+#[test]
+fn cant_be_attacked_except_by_binds_creatures_lacking_every_keyword() {
+    let parse = |text: &str| {
+        let lower = text.to_lowercase();
+        try_parse_you_cant_be_attacked_except_by(TextPair::new(text, &lower))
+    };
+    let next_turn = Some(Duration::UntilNextTurnOf {
+        player: PlayerScope::Controller,
+    });
+    for (text, duration, keywords) in [
+        (
+            "Until your next turn, you can't be attacked except by creatures with flying and/or islandwalk.",
+            next_turn.clone(),
+            vec![Keyword::Flying, Keyword::Landwalk("Island".to_string())],
+        ),
+        (
+            "you can't be attacked except by creatures with flying or reach until your next turn",
+            next_turn.clone(),
+            vec![Keyword::Flying, Keyword::Reach],
+        ),
+        (
+            "you can't be attacked except by creatures with flying this turn",
+            None,
+            vec![Keyword::Flying],
+        ),
+    ] {
+        let clause = parse(text).unwrap_or_else(|| panic!("{text:?} parses"));
+        assert_eq!(clause.duration, duration, "{text:?}");
+        let Effect::AddRestriction {
+            restriction:
+                GameRestriction::ProhibitActivity {
+                    affected_players: RestrictionPlayerScope::AllPlayers,
+                    activity:
+                        ProhibitedActivity::Attack {
+                            defended: crate::types::triggers::AttackTargetFilter::Player,
+                            protected_player: None,
+                            protected_scope: None,
+                            attackers: Some(TargetFilter::Typed(attackers)),
+                        },
+                    ..
+                },
+        } = &clause.effect
+        else {
+            panic!("{text:?}: expected an attack restriction, got {:?}", clause.effect);
+        };
+        assert_eq!(
+            attackers.properties,
+            keywords
+                .into_iter()
+                .map(|value| FilterProp::WithoutKeyword { value })
+                .collect::<Vec<_>>(),
+            "{text:?}"
+        );
+    }
+}
+
+/// CR 611.2a + CR 508.1c: without exactly one duration, with "and" (which
+/// demands every keyword), or with an unread tail, the clause is not claimed.
+#[test]
+fn cant_be_attacked_except_by_needs_one_duration_and_an_any_of_list() {
+    for text in [
+        "you can't be attacked except by creatures with flying",
+        "Until your next turn, you can't be attacked except by creatures with flying this turn",
+        "you can't be attacked except by creatures with flying and islandwalk until your next turn",
+        "you can't be attacked except by creatures with flying until your next turn and you draw a card",
+        "you can't be attacked except by artifact creatures until your next turn",
+    ] {
+        let lower = text.to_lowercase();
+        assert!(
+            try_parse_you_cant_be_attacked_except_by(TextPair::new(text, &lower)).is_none(),
+            "{text:?}"
+        );
+    }
+}
+
 #[test]
 fn that_player_cant_attack_branches_on_duration_phrase() {
     use crate::types::triggers::AttackTargetFilter;
@@ -49793,6 +49873,7 @@ fn that_player_cant_attack_branches_on_duration_phrase() {
                         defended: AttackTargetFilter::PlayerOrPlaneswalker,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                     ..
                 }
@@ -49836,6 +49917,7 @@ fn public_attack_prohibition_parser_preserves_legacy_anaphora_and_connector() {
                         defended: crate::types::triggers::AttackTargetFilter::Player,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                     ..
                 }
@@ -49861,6 +49943,7 @@ fn public_attack_prohibition_parser_preserves_legacy_anaphora_and_connector() {
                     defended: crate::types::triggers::AttackTargetFilter::Player,
                     protected_player: None,
                     protected_scope: None,
+                    attackers: None,
                 },
                 ..
             }
@@ -49882,6 +49965,7 @@ fn public_attack_prohibition_parser_preserves_legacy_anaphora_and_connector() {
                     },
                     protected_player: None,
                     protected_scope: None,
+                    attackers: None,
                 },
                 ..
             },
@@ -49924,6 +50008,7 @@ fn scoped_cant_attack_prohibition_supports_both_verbs_and_all_defended_scopes() 
                                 defended,
                                 protected_player: None,
                                 protected_scope: None,
+                                attackers: None,
                             },
                             ..
                         }
@@ -50103,6 +50188,7 @@ fn willie_lumpkin_verbatim_scope_parses() {
                         defended: AttackTargetFilter::PlayerOrPermanents,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                     ..
                 }
@@ -50137,6 +50223,7 @@ fn sandswirl_wanderglyph_verbatim_scope_parses() {
                         defended: AttackTargetFilter::PlayerOrPlaneswalker,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                     ..
                 }
@@ -50178,6 +50265,7 @@ fn you_cant_attack_that_player_emits_targeted_protected_scope() {
                             defended: AttackTargetFilter::Player,
                             protected_player: None,
                             protected_scope: Some(RestrictionPlayerScope::ParentTargetedPlayer),
+                            attackers: None,
                         },
                         ..
                     },
@@ -50524,6 +50612,74 @@ fn call_for_aid_they_gain_haste_binds_stolen_set() {
         current = ability.sub_ability.as_deref();
     }
     assert_eq!(haste_grants, 1, "exactly one haste grant: {parsed:#?}");
+}
+
+/// CR 702.95b: the soulbond partner of the earlier instruction's object, as a
+/// non-targeting population.
+fn paired_partner_of_parent() -> TargetFilter {
+    TargetFilter::Typed(
+        TypedFilter::creature().properties(vec![FilterProp::PairedWith {
+            reference: Box::new(TargetFilter::ParentTarget),
+        }]),
+    )
+}
+
+/// CR 702.95b: "If it's paired with a creature, that creature also gets …"
+/// (Joint Assault) — "that creature" is the partner of the earlier target, a
+/// mass pump over `PairedWith { ParentTarget }`, not a second pump of the
+/// target itself and not a new target.
+#[test]
+fn paired_partner_guard_pumps_the_creature_the_target_is_paired_with() {
+    let def = parse_effect_chain(
+        "Target creature gets +2/+2 until end of turn. If it's paired with a creature, that creature also gets +2/+2 until end of turn.",
+        AbilityKind::Spell,
+    );
+    let sub = def
+        .sub_ability
+        .as_deref()
+        .expect("the partner clause chains");
+    assert_eq!(sub.condition, None, "the guard is the empty population");
+    assert_eq!(
+        *sub.effect,
+        Effect::PumpAll {
+            power: PtValue::Fixed(2),
+            toughness: PtValue::Fixed(2),
+            target: paired_partner_of_parent(),
+        }
+    );
+}
+
+/// CR 702.95b: "the creature it's paired with" / "the creature paired with
+/// it" name the same partner population after a targeted instruction.
+#[test]
+fn creature_it_is_paired_with_subject_names_the_partner_population() {
+    for text in [
+        "Target creature gets +1/+1 until end of turn. The creature it's paired with gets +1/+1 until end of turn.",
+        "Target creature gets +1/+1 until end of turn. The creature paired with it gets +1/+1 until end of turn.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let sub = def.sub_ability.as_deref().expect("the partner clause chains");
+        assert!(
+            matches!(&*sub.effect, Effect::PumpAll { target, .. } if *target == paired_partner_of_parent()),
+            "{text}: {:?}",
+            sub.effect
+        );
+    }
+}
+
+/// Control: with no earlier object, "if it's paired with a creature" is not
+/// rewritten into a partner population.
+#[test]
+fn paired_partner_guard_needs_an_earlier_object() {
+    let def = parse_effect_chain(
+        "If it's paired with a creature, that creature gets +2/+2 until end of turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !matches!(&*def.effect, Effect::PumpAll { target, .. } if *target == paired_partner_of_parent()),
+        "{:?}",
+        def.effect
+    );
 }
 
 #[test]
@@ -83023,7 +83179,9 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         // Nested `TargetFilter`.
         FilterProp::CanEnchant { target } => filter_has_chosen_color(target),
         FilterProp::DifferentNameFrom { filter } => filter_has_chosen_color(filter),
-        FilterProp::DistinctFrom { reference } => filter_has_chosen_color(reference),
+        FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
+            filter_has_chosen_color(reference)
+        }
         FilterProp::SharesQuality { reference, .. } => {
             reference.as_deref().is_some_and(filter_has_chosen_color)
         }
@@ -94857,6 +95015,7 @@ fn chain_reader_walk_finds_population_family_readers() {
             redirect_object_filter: None,
             recipient_object_filter: None,
             redirect_lifetime: Default::default(),
+            mode: crate::types::ability::ReplacementMode::Mandatory,
         },
     );
     assert!(
@@ -96244,12 +96403,12 @@ fn keeper_dispose_sentence_two_requires_a_bare_defended_scope() {
 }
 
 /// N10 + N11 — the sentence-two deferrals, driven on the REAL cards rather
-/// than a synthetic subject swap. The broadcast leg (Chronomantic Escape) and
-/// the player-subject leg (Champions of Minas Tirith) stay deferred on
-/// rules-correctness grounds: a broadcast subject's affected set must stay
+/// than a synthetic subject swap. A broadcast subject's affected set must stay
 /// LIVE (CR 611.2c, second sentence — which is what Chronomantic Escape's
-/// printed ruling says), and a player-scoped subject is not an object
-/// restriction at all (CR 508.1c).
+/// printed ruling says), so the frozen grant shape must never claim it; it is
+/// claimed instead by `try_parse_all_creatures_cant_attack_prohibition`, whose
+/// `ProhibitActivity` reads attackers when attacks are declared. A
+/// player-scoped subject is not an object restriction at all (CR 508.1c).
 ///
 /// The controller-anaphor leg (Web of Inertia, "creatures they control") IS
 /// claimed: the N10/N11 premise is discharged for this shape — the affected
@@ -96257,10 +96416,9 @@ fn keeper_dispose_sentence_two_requires_a_bare_defended_scope() {
 /// creature set stays live (per-pairing `attacker_controller` read at
 /// `combat.rs:5566`, compared at `:5591-5612`), enforced through the
 /// bare-`Player` defended arm (`restrictions.rs:2476`).
-/// "Fixing" the remaining decline (Chronomantic Escape) by widening the subject
-/// match of the sentence-two branch is the failure this row exists to catch: the
-/// card must keep the `Effect::Unimplemented` gap it carries at BASE_SHA, so
-/// coverage stays honestly red. Paired positives: Promise of Loyalty's
+/// Widening the subject match of the sentence-two grant branch to a broadcast
+/// subject is the failure this row exists to catch: the claim must be the live
+/// restriction, not a grant. Paired positives: Promise of Loyalty's
 /// anaphoric subject IS claimed, and so is Inertia's, in the same test, so a
 /// blanket decline cannot green this row.
 ///
@@ -96274,7 +96432,7 @@ fn keeper_dispose_sentence_two_requires_a_bare_defended_scope() {
 /// the pin below asserts the claimed shape instead of a gap. If that
 /// integration proof ever goes red, this row must revert to a gap.
 #[test]
-fn sentence_two_broadcast_and_player_subjects_stay_declined_while_anaphoric_claims_hold() {
+fn sentence_two_broadcast_is_a_live_restriction_while_anaphoric_claims_hold() {
     fn has_cant_attack_gap(def: &AbilityDefinition) -> bool {
         let mut current = Some(def);
         while let Some(ability) = current {
@@ -96299,10 +96457,33 @@ fn sentence_two_broadcast_and_player_subjects_stay_declined_while_anaphoric_clai
         &["Sorcery".to_string()],
         &[],
     );
+    // CR 508.1c + CR 611.2c: the broadcast leg is claimed as a live
+    // `ProhibitActivity` over every player's creatures, never as a frozen grant.
     assert!(
-        escape.abilities.iter().any(has_cant_attack_gap),
-        "Chronomantic Escape's broadcast restriction must stay an honest gap: {:?}",
+        !escape.abilities.iter().any(has_cant_attack_gap),
+        "Chronomantic Escape's restriction is claimed: {:?}",
         escape.abilities
+    );
+    let head = &escape.abilities[0];
+    assert!(
+        matches!(
+            head.effect.as_ref(),
+            Effect::AddRestriction {
+                restriction: GameRestriction::ProhibitActivity {
+                    affected_players: RestrictionPlayerScope::AllPlayers,
+                    activity: ProhibitedActivity::Attack { .. },
+                    ..
+                },
+            }
+        ),
+        "{:?}",
+        head.effect
+    );
+    assert_eq!(
+        head.duration,
+        Some(Duration::UntilNextTurnOf {
+            player: PlayerScope::Controller,
+        })
     );
 
     // Web of Inertia, verbatim: the controller-anaphor leg ("creatures they
@@ -96385,6 +96566,7 @@ fn sentence_two_broadcast_and_player_subjects_stay_declined_while_anaphoric_clai
                         defended: AttackTargetFilter::Player,
                         protected_player: None,
                         protected_scope: None,
+                        attackers: None,
                     },
                     "bare \"you\" defends the controller only"
                 );
@@ -125840,6 +126022,150 @@ fn keyword_kind_conditional_pump_counts_listed_kinds() {
         ),
         None,
         "terms of different sizes"
+    );
+}
+
+/// CR 707.10d: Radiate copies the chosen spell once for each other permanent
+/// or player it could target — the copy names that population, never the
+/// one-copy-with-the-original-targets reading.
+#[test]
+fn copy_for_each_other_target_it_could_target_names_the_population() {
+    let radiate = parse_oracle_text(
+        "Choose target instant or sorcery spell that targets only a single permanent or player. Copy that spell for each other permanent or player the spell could target. Each copy targets a different one of those permanents and players.",
+        "Radiate",
+        &[],
+        &["Instant".to_string()],
+        &[],
+    );
+    let copy = radiate.abilities[0]
+        .sub_ability
+        .as_deref()
+        .expect("the copy follows the choice");
+    let Effect::CopySpell {
+        target,
+        retarget: CopyRetargetPermission::EachOtherTargetItCouldTarget { among },
+        ..
+    } = &*copy.effect
+    else {
+        panic!("expected a copy for each target, got {:?}", copy.effect);
+    };
+    assert_eq!(*target, TargetFilter::ParentTarget);
+    let TargetFilter::Or { filters } = among else {
+        panic!("expected permanent or player, got {among:?}");
+    };
+    assert_eq!(filters.len(), 2);
+    assert!(filters.contains(&TargetFilter::Player), "{filters:?}");
+    assert!(radiate
+        .abilities
+        .iter()
+        .all(|def| def.effect.unimplemented_description().is_none()));
+
+    // CR 608.2c: in Radiant Performer's trigger, "that spell or ability" is
+    // the target the trigger chose, not the trigger's own event source.
+    let performer = parse_oracle_text(
+        "Flash\nWhen this creature enters, if you cast it from your hand, choose target spell or ability that targets only a single permanent or player. Copy that spell or ability for each other permanent or player the spell or ability could target. Each copy targets a different one of those permanents and players.",
+        "Radiant Performer",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Wizard".to_string()],
+    );
+    let execute = performer.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger has a body");
+    let copy = execute
+        .sub_ability
+        .as_deref()
+        .expect("the copy follows the choice");
+    assert!(
+        matches!(
+            &*copy.effect,
+            Effect::CopySpell {
+                target: TargetFilter::ParentTarget,
+                retarget: CopyRetargetPermission::EachOtherTargetItCouldTarget { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        copy.effect
+    );
+}
+
+/// CR 707.10e: "The copy targets <object>" names the object every target of
+/// the copy becomes — the source ("~") or the token just created ("that
+/// token").
+#[test]
+fn copy_targets_names_the_source_or_the_created_token() {
+    fn copy_retarget(text: &str, name: &str) -> CopyRetargetPermission {
+        let parsed = parse_oracle_text(text, name, &[], &["Enchantment".to_string()], &[]);
+        let mut node = parsed.triggers[0]
+            .execute
+            .as_deref()
+            .expect("the trigger has a body");
+        loop {
+            if let Effect::CopySpell { retarget, .. } = &*node.effect {
+                return retarget.clone();
+            }
+            node = node.sub_ability.as_deref().expect("a copy in the chain");
+        }
+    }
+    assert_eq!(
+        copy_retarget(
+            "Whenever you cast a spell that targets only a single creature you control, create a 1/1 red Soldier creature token with haste, then copy that spell. The copy targets that token.",
+            "Frontline Heroism",
+        ),
+        CopyRetargetPermission::RetargetTo {
+            target: TargetFilter::LastCreated
+        }
+    );
+    assert_eq!(
+        copy_retarget(
+            "Whenever an opponent casts an instant or sorcery spell that targets only a single creature, you may copy that spell. The copy targets ~.",
+            "Probe",
+        ),
+        CopyRetargetPermission::RetargetTo {
+            target: TargetFilter::SelfRef
+        }
+    );
+}
+
+/// CR 603.7: "copy the next loyalty ability you activate this turn when you
+/// activate it" is a one-shot delayed trigger on the next loyalty activation
+/// (Jaya's Phoenix), the activation sibling of "copy the next … spell you cast
+/// this turn when you cast it".
+#[test]
+fn copy_the_next_loyalty_ability_waits_for_a_loyalty_activation() {
+    let parsed = parse_oracle_text(
+        "Copy the next loyalty ability you activate this turn when you activate it. You may choose new targets for the copy.",
+        "Probe",
+        &[],
+        &["Instant".to_string()],
+        &[],
+    );
+    let Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WhenNextEvent { trigger, .. },
+        effect,
+        ..
+    } = &*parsed.abilities[0].effect
+    else {
+        panic!(
+            "expected a when-next delayed trigger: {:?}",
+            parsed.abilities[0].effect
+        );
+    };
+    assert_eq!(trigger.mode, TriggerMode::LoyaltyAbilityActivated);
+    assert_eq!(trigger.valid_card, None);
+    assert!(
+        matches!(
+            &*effect.effect,
+            Effect::CopySpell {
+                target: TargetFilter::TriggeringSource,
+                retarget: CopyRetargetPermission::MayChooseNewTargets,
+                ..
+            }
+        ),
+        "{:?}",
+        effect.effect
     );
 }
 

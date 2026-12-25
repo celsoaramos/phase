@@ -15,11 +15,11 @@ use crate::types::counter::parse_counter_type;
 use crate::types::counter::CounterType;
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
-    BattlefieldDepartureSourceContext, CounterAddedRecord, CounterMoveChoice, CounterRemoveChoice,
-    DelayedTrigger, GameState, PendingCounterAddition, PendingCounterAdditionQueue,
-    PendingCounterMove, PendingCounterMoveQueue, PendingCounterPostAction, PendingCounterRemoval,
-    PendingCounterRemovalInFlight, PendingCounterRemovalQueue, PendingEffectResolutionEvent,
-    PendingEffectResolved, WaitingFor,
+    BattlefieldDepartureSourceContext, CounterAddedRecord, CounterMoveChoice, CounterMoveGather,
+    CounterRemovalAmong, CounterRemoveChoice, DelayedTrigger, GameState, PendingCounterAddition,
+    PendingCounterAdditionQueue, PendingCounterMove, PendingCounterMoveQueue,
+    PendingCounterPostAction, PendingCounterRemoval, PendingCounterRemovalInFlight,
+    PendingCounterRemovalQueue, PendingEffectResolutionEvent, PendingEffectResolved, WaitingFor,
 };
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
@@ -3185,6 +3185,9 @@ pub fn resolve_move(
                     events,
                 );
             }
+            CounterMoveSelection::ResolutionGatherAnyNumber => {
+                return resolve_move_gather(state, ability, source_filter, target_filter, events);
+            }
             CounterMoveSelection::StackTarget => {}
         }
     }
@@ -3376,6 +3379,7 @@ fn resolve_move_distribution(
         available,
         destinations,
         pending_effect: Box::new(ability.clone()),
+        gather: None,
     };
     Ok(())
 }
@@ -3425,6 +3429,7 @@ fn resolve_stack_target_move_distribution(
         available,
         destinations,
         pending_effect: Box::new(ability.clone()),
+        gather: None,
     };
     Ok(())
 }
@@ -3456,6 +3461,31 @@ pub(crate) fn validate_and_queue_counter_move_distribution(
     destinations: &[ObjectId],
     pending_effect: &ResolvedAbility,
 ) -> Result<(), EffectError> {
+    let moves = validated_counter_moves(
+        selections,
+        source_id,
+        available,
+        destinations,
+        pending_effect,
+    )?;
+    state.push_counter_moves(PendingCounterMoveQueue {
+        remaining: moves,
+        effect_kind: EffectKind::from(&pending_effect.effect),
+        source_id: pending_effect.source_id,
+    });
+    Ok(())
+}
+
+/// CR 122.5 + CR 608.2d: check one source's `MoveCountersDistribution` answer
+/// (legal destinations, positive counts, unique destination/kind pairs, no
+/// kind past what the source has) and return its moves.
+fn validated_counter_moves(
+    selections: &[CounterMoveChoice],
+    source_id: ObjectId,
+    available: &[(CounterType, u32)],
+    destinations: &[ObjectId],
+    pending_effect: &ResolvedAbility,
+) -> Result<Vec<PendingCounterMove>, EffectError> {
     let mut seen_choices = HashSet::new();
     let mut requested_by_type: Vec<(CounterType, u32)> = Vec::new();
     let mut moves = Vec::new();
@@ -3511,12 +3541,129 @@ pub(crate) fn validate_and_queue_counter_move_distribution(
             ));
         }
     }
+    Ok(moves)
+}
 
+/// CR 122.5 + CR 608.2d: offer the next member of a gather "from among" a
+/// population onto `recipient`, or finish it. Members with none of the named
+/// counters are skipped. When it ends, every chosen move is queued as one
+/// batch for `drain_pending_counter_moves`.
+pub(crate) fn offer_counter_gather(
+    state: &mut GameState,
+    pending_effect: Box<ResolvedAbility>,
+    sources: Vec<ObjectId>,
+    chosen: Vec<PendingCounterMove>,
+    recipient: ObjectId,
+) -> CounterChoiceStep {
+    let counter_type = match &pending_effect.effect {
+        Effect::MoveCounters { counter_type, .. } => counter_type.clone(),
+        _ => None,
+    };
+    let mut sources = sources.into_iter();
+    while let Some(source_id) = sources.next() {
+        let available = counter_transfer_source_counters(
+            state,
+            source_id,
+            CounterTransferMode::Move,
+            counter_type.as_ref(),
+            &pending_effect,
+        );
+        if available.is_empty() {
+            continue;
+        }
+        state.waiting_for = WaitingFor::MoveCountersDistribution {
+            player: pending_effect.controller,
+            source_id,
+            counter_type,
+            available,
+            destinations: vec![recipient],
+            gather: Some(CounterMoveGather {
+                remaining_sources: sources.collect(),
+                chosen,
+            }),
+            pending_effect,
+        };
+        return CounterChoiceStep::Prompted;
+    }
     state.push_counter_moves(PendingCounterMoveQueue {
-        remaining: moves,
+        remaining: chosen,
         effect_kind: EffectKind::from(&pending_effect.effect),
         source_id: pending_effect.source_id,
     });
+    CounterChoiceStep::Finished
+}
+
+/// CR 122.5 + CR 608.2d: take one member's answer to a gather "from among" a
+/// population and offer the next member.
+pub(crate) fn continue_counter_gather(
+    state: &mut GameState,
+    selections: &[CounterMoveChoice],
+    source_id: ObjectId,
+    available: &[(CounterType, u32)],
+    destinations: &[ObjectId],
+    gather: CounterMoveGather,
+    pending_effect: Box<ResolvedAbility>,
+) -> Result<CounterChoiceStep, EffectError> {
+    let moves = validated_counter_moves(
+        selections,
+        source_id,
+        available,
+        destinations,
+        &pending_effect,
+    )?;
+    let &[recipient] = destinations else {
+        return Err(EffectError::InvalidParam(
+            "a counter gather has exactly one recipient".to_string(),
+        ));
+    };
+    let CounterMoveGather {
+        remaining_sources,
+        mut chosen,
+    } = gather;
+    chosen.extend(moves);
+    Ok(offer_counter_gather(
+        state,
+        pending_effect,
+        remaining_sources,
+        chosen,
+        recipient,
+    ))
+}
+
+/// CR 122.5 + CR 608.2d + CR 608.2h: start a gather "from among" a population
+/// onto one recipient. The population is fixed now; the recipient is never one
+/// of its own sources.
+fn resolve_move_gather(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    source_filter: &TargetFilter,
+    target_filter: &TargetFilter,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let recipient =
+        resolve_counter_transfer_destinations(state, ability, source_filter, target_filter)
+            .into_iter()
+            .next();
+    let Some(recipient) = recipient else {
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::from(&ability.effect),
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return Ok(());
+    };
+    let mut sources = super::resolved_battlefield_population_ids(state, ability, source_filter);
+    sources.retain(|id| *id != recipient);
+    sources.sort_unstable();
+    if let CounterChoiceStep::Finished = offer_counter_gather(
+        state,
+        Box::new(ability.clone()),
+        sources,
+        Vec::new(),
+        recipient,
+    ) {
+        drain_pending_counter_moves(state, events);
+    }
     Ok(())
 }
 
@@ -3622,7 +3769,17 @@ fn resolve_counter_transfer_destinations(
         return vec![id];
     }
 
-    let skip_source_slot = !source_filter.is_context_ref();
+    // CR 115.1: a described source holds the first object target slot, except
+    // the population a gather reads from (CR 608.2d), which is chosen while
+    // the effect resolves and names no target.
+    let skip_source_slot = !source_filter.is_context_ref()
+        && !matches!(
+            &ability.effect,
+            Effect::MoveCounters {
+                selection: CounterMoveSelection::ResolutionGatherAnyNumber,
+                ..
+            }
+        );
     ability
         .targets
         .iter()
@@ -3882,6 +4039,24 @@ pub fn resolve_remove(
     {
         if let (max, true) = count.peel_up_to() {
             let max_total = remove_counter_choice_cap(state, max, ability);
+            // CR 608.2d: over a population, the choice is made "from among" its
+            // members and the cap is their shared total.
+            if matches!(
+                &ability.effect,
+                Effect::RemoveCounter {
+                    scope: EffectScope::All,
+                    ..
+                }
+            ) {
+                let sources = counter_removal_targets(state, ability);
+                let ability = Box::new(ability.clone());
+                if let CounterChoiceStep::Finished =
+                    offer_counter_removal_among(state, ability, sources, Vec::new(), max_total)
+                {
+                    drain_pending_counter_removals(state, events);
+                }
+                return Ok(());
+            }
             return resolve_remove_interactive(
                 state,
                 ability,
@@ -4074,7 +4249,7 @@ fn remove_counter_choice_cap(
 /// Parasite). A removal that paused for the controller's choice finishes after
 /// the chain walker's own amount stamp has already run, so the removal itself
 /// is the authority for its result.
-fn publish_counter_removal_total(state: &mut GameState, total: u32) {
+pub(super) fn publish_counter_removal_total(state: &mut GameState, total: u32) {
     let total = crate::game::arithmetic::u32_to_i32_saturating(total);
     state.last_effect_count = Some(total);
     state.last_effect_amount = Some(total);
@@ -4090,9 +4265,8 @@ fn publish_counter_removal_total(state: &mut GameState, total: u32) {
 /// are available, or the cap is zero, the only legal selection is empty, so we
 /// resolve immediately with a published total of 0 (CR 608.2h) and no prompt.
 ///
-/// ponytail: single-source only — multi-source "from among" removals (Galloping
-/// Lizrog, Eventide's Shadow) are out of scope and keep hitting the parser's
-/// existing paths.
+/// A removal "from among" a population is offered member by member instead
+/// (`offer_counter_removal_among`).
 fn resolve_remove_interactive(
     state: &mut GameState,
     ability: &ResolvedAbility,
@@ -4160,8 +4334,135 @@ fn resolve_remove_interactive(
         available,
         max_total,
         pending_effect: Box::new(ability.clone()),
+        among: None,
     };
     Ok(())
+}
+
+/// Where a counter choice made member by member "from among" a population
+/// (a removal or a gather) stands after one step.
+pub(crate) enum CounterChoiceStep {
+    /// The next member is offered: `state.waiting_for` holds its prompt.
+    Prompted,
+    /// Every member was answered: the chosen counters are queued as one
+    /// batch, ready for its drain.
+    Finished,
+}
+
+/// The counters on `object_id` a removal of `counter_type` may take (CR 122.1:
+/// counters are public). `None` takes every kind.
+fn removable_counters(
+    state: &GameState,
+    object_id: ObjectId,
+    counter_type: Option<&CounterType>,
+) -> Vec<(CounterType, u32)> {
+    let mut available: Vec<(CounterType, u32)> = state
+        .objects
+        .get(&object_id)
+        .map(|obj| {
+            obj.counters
+                .iter()
+                .filter(|(ct, &v)| v > 0 && counter_type.is_none_or(|filter| filter == *ct))
+                .map(|(ct, &v)| (ct.clone(), v))
+                .collect()
+        })
+        .unwrap_or_default();
+    available.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    available
+}
+
+/// CR 608.2d + CR 107.1c: offer the next member of a removal chosen "from
+/// among" a population, or finish it. Members with none of the named counters
+/// are skipped, and a spent cap ends the choice. When it ends, every chosen
+/// removal is queued as one removal (CR 608.2h: "the number of counters
+/// removed this way" is their sum), including the empty choice.
+pub(crate) fn offer_counter_removal_among(
+    state: &mut GameState,
+    pending_effect: Box<ResolvedAbility>,
+    sources: Vec<ObjectId>,
+    chosen: Vec<PendingCounterRemoval>,
+    remaining_cap: Option<u32>,
+) -> CounterChoiceStep {
+    let counter_type = match &pending_effect.effect {
+        Effect::RemoveCounter { counter_type, .. } => counter_type.clone(),
+        _ => None,
+    };
+    let mut sources = sources.into_iter();
+    if remaining_cap != Some(0) {
+        while let Some(source_id) = sources.next() {
+            let available = removable_counters(state, source_id, counter_type.as_ref());
+            if available.is_empty() {
+                continue;
+            }
+            let available_total = available
+                .iter()
+                .fold(0u32, |total, (_, count)| total.saturating_add(*count));
+            state.waiting_for = WaitingFor::RemoveCountersChoice {
+                player: pending_effect.controller,
+                source_id,
+                counter_type,
+                available,
+                max_total: remaining_cap.map(|cap| cap.min(available_total)),
+                among: Some(CounterRemovalAmong {
+                    remaining_sources: sources.collect(),
+                    chosen,
+                    remaining_cap,
+                }),
+                pending_effect,
+            };
+            return CounterChoiceStep::Prompted;
+        }
+    }
+    let total = chosen
+        .iter()
+        .fold(0u32, |total, entry| total.saturating_add(entry.count));
+    state.push_counter_removals(PendingCounterRemovalQueue {
+        remaining: chosen.into_iter().collect(),
+        effect_kind: EffectKind::from(&pending_effect.effect),
+        source_ability_id: pending_effect.source_id,
+        total,
+        applied_total: 0,
+        in_flight: None,
+    });
+    CounterChoiceStep::Finished
+}
+
+/// CR 608.2d: take one member's answer to a removal chosen "from among" a
+/// population. The selection is checked against that member's counters and
+/// the shared cap, added to the removals already chosen, and the next member
+/// is offered.
+pub(crate) fn continue_counter_removal_among(
+    state: &mut GameState,
+    selections: &[CounterRemoveChoice],
+    source_id: ObjectId,
+    available: &[(CounterType, u32)],
+    max_total: Option<u32>,
+    among: CounterRemovalAmong,
+    pending_effect: Box<ResolvedAbility>,
+) -> Result<CounterChoiceStep, EffectError> {
+    let total = validate_counter_selection(available, selections)?;
+    if max_total.is_some_and(|cap| total > cap) {
+        return Err(EffectError::InvalidParam(
+            "counter removal request exceeds the most counters the effect may remove".to_string(),
+        ));
+    }
+    let CounterRemovalAmong {
+        remaining_sources,
+        mut chosen,
+        remaining_cap,
+    } = among;
+    chosen.extend(selections.iter().map(|s| PendingCounterRemoval {
+        object_id: source_id,
+        counter_type: s.counter_type.clone(),
+        count: s.count,
+    }));
+    Ok(offer_counter_removal_among(
+        state,
+        pending_effect,
+        remaining_sources,
+        chosen,
+        remaining_cap.map(|cap| cap.saturating_sub(total)),
+    ))
 }
 
 /// CR 107.1c: Validate a submitted "remove any number of counters" selection
@@ -7923,6 +8224,7 @@ mod tests {
                 },
                 source_id,
             )),
+            among: None,
         };
 
         apply_as_current(
@@ -8198,6 +8500,7 @@ mod tests {
                 },
                 source_id,
             )),
+            among: None,
         };
         apply_as_current(
             &mut state,
@@ -8304,6 +8607,7 @@ mod tests {
                 },
                 source_id,
             )),
+            among: None,
         };
         apply_as_current(
             &mut state,

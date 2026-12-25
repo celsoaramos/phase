@@ -8491,7 +8491,8 @@ pub(crate) fn handle_sacrifice_for_cost(
         } => min_count == 0,
         SacrificeRequirement::ObjectCount { .. }
         | SacrificeRequirement::Aggregate { .. }
-        | SacrificeRequirement::All => false,
+        | SacrificeRequirement::All
+        | SacrificeRequirement::Quantity { .. } => false,
     };
     if tracks_legacy_sacrifice_x
         && !matches!(pending.activation_residual, ActivationResidual::XMana)
@@ -10769,7 +10770,9 @@ fn surface_next_interactive_activation_cost_leg(
                 )
                 .map(Some);
             }
-            SacrificeRequirement::ObjectCount { .. } | SacrificeRequirement::Aggregate { .. } => {
+            SacrificeRequirement::ObjectCount { .. }
+            | SacrificeRequirement::Aggregate { .. }
+            | SacrificeRequirement::Quantity { .. } => {
                 return Err(EngineError::InvalidAction(
                     "Unsupported sacrifice cost requirement for activation payment".into(),
                 ));
@@ -13184,8 +13187,18 @@ pub(super) fn cast_alternative_ability_cost(
     casting_variant: CastingVariant,
     casting_permission_index: Option<CastingPermissionIndex>,
 ) -> Option<AbilityCost> {
+    let graveyard_alternative = ability
+        .context
+        .graveyard_permission_latch
+        .as_ref()
+        .and_then(super::casting::graveyard_alternative_cost_split);
     let cost = if let Some(latch) = &ability.context.top_of_library_cast_latch {
         latch.alt_cost.clone()
+    } else if let Some((_, residual)) = graveyard_alternative {
+        // CR 118.9 + CR 601.2h: a graveyard permission's alternative cost, as
+        // latched when the cast was announced; its mana part already replaced
+        // the mana cost, so only the non-mana residual is owed here.
+        residual
     } else {
         elected_cast_alternative_ability_cost(
             state,
@@ -15408,6 +15421,10 @@ fn pay_additional_cost_with_source(
             } else {
                 cost_max
             };
+            // CR 107.3a + CR 601.2b: one X is announced for the whole spell, so
+            // its own "X can't be greater than …" bounds this announcement too.
+            let max =
+                spell_announced_x_cap(state, player, &pending).map_or(max, |cap| max.min(cap));
             let min = pending.ability.min_x_value;
             if min > max {
                 super::casting::handle_cancel_cast(state, &pending, events);
@@ -15763,6 +15780,35 @@ fn pay_additional_cost_with_source(
                     return Err(EngineError::ActionNotAllowed(
                         "Unsupported sacrifice cost requirement for spell payment".into(),
                     ));
+                }
+                // CR 601.2f + CR 601.2h: "sacrifice half the lands you control,
+                // rounded up" — the number is read as the cost is paid, then the
+                // payer sacrifices exactly that many; zero is already paid.
+                requirement @ SacrificeRequirement::Quantity { .. } => {
+                    let SacrificeRequirement::ObjectCount {
+                        bounds: CostObjectCount::Exactly { count },
+                    } = super::casting::concretize_sacrifice_requirement(
+                        state,
+                        requirement,
+                        &pending.ability,
+                    )
+                    else {
+                        unreachable!("a counted requirement concretizes to an exact count");
+                    };
+                    if count == 0 {
+                        return finish_pending_cost_or_cast(state, player, pending, events);
+                    }
+                    return pay_additional_cost_with_source(
+                        state,
+                        player,
+                        AbilityCost::Sacrifice(SacrificeCost::new(
+                            target.clone(),
+                            SacrificeRequirement::count(count),
+                        )),
+                        cost_source,
+                        pending,
+                        events,
+                    );
                 }
                 SacrificeRequirement::All => {
                     if pending.activation_ability_index.is_some() {
@@ -16699,6 +16745,19 @@ pub(super) struct TapCountEligibility<'a> {
     pub(super) mana_can_change_taps: bool,
 }
 
+/// CR 107.3a + CR 601.2b: the bound a spell's own "X can't be greater than …"
+/// puts on its announced X. Activations announce no spell's X, so they have none.
+fn spell_announced_x_cap(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+) -> Option<u32> {
+    if pending.activation_ability_index.is_some() {
+        return None;
+    }
+    super::casting::announced_x_cap(state, player, pending.object_id)
+}
+
 fn additional_cost_x_max(
     state: &GameState,
     player: PlayerId,
@@ -16793,7 +16852,8 @@ fn additional_cost_x_max(
             }
             SacrificeRequirement::ObjectCount { .. }
             | SacrificeRequirement::Aggregate { .. }
-            | SacrificeRequirement::All => None,
+            | SacrificeRequirement::All
+            | SacrificeRequirement::Quantity { .. } => None,
         },
         AbilityCost::Exile {
             count: EXILE_COST_X,
@@ -24289,6 +24349,9 @@ pub fn enter_payment_step(
             let max = tap_x_max.map_or(max, |tap_max| max.min(tap_max));
             let max =
                 tighten_activation_tap_x_max(state, player, pending, &excluded_sources, min, max);
+            // CR 107.3a + CR 601.2b: a spell's own "X can't be greater than …"
+            // bounds the value its caster may announce.
+            let max = spell_announced_x_cap(state, player, pending).map_or(max, |cap| max.min(cap));
             if min > max {
                 let pending_for_cancel = pending.clone();
                 state.pending_cast = None;

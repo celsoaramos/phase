@@ -8548,8 +8548,33 @@ fn parse_zone_phrase(input: &str) -> OracleResult<'_, Zone> {
         }),
         // " in <Z>" — CR 406: exile is a shared zone with no possessive.
         preceded(tag(" in "), |i| zone_in(i, |z| matches!(z, Zone::Exile))),
+        // " on the stack" — CR 405.1: the stack takes "on"; `parse_zone_word`
+        // owns the "the stack" token (Kaervek's Torch, Torrent of Lava).
+        preceded(tag(" on "), |i| zone_in(i, |z| matches!(z, Zone::Stack))),
     ))
     .parse(input)
+}
+
+/// CR 400.7 + CR 608.2c: "<source> is still <zone-phrase>" / "<source> isn't
+/// still <zone-phrase>" — the source-zone predicate with its "still" qualifier
+/// required. "Still" names the same object the ability started from, so a
+/// resolving instruction can read it against the ability's own source
+/// incarnation: an object that changed zones is a new object (CR 400.7) and is
+/// never "still" anywhere. The bare form ("if ~ is in your graveyard") may name
+/// the new object an earlier instruction moved, so it is not accepted here.
+pub(crate) fn parse_source_still_in_zone_condition(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    peek((
+        parse_source_self_token,
+        alt((
+            value((), tag(" is still ")),
+            value((), (tag(" "), parse_isnt, tag(" still "))),
+            value((), tag(" is not still ")),
+        )),
+    ))
+    .parse(input)?;
+    parse_source_in_zone_condition(input)
 }
 
 /// CR 113.6b: Parse "<source> is <zone-phrase> [or <zone-phrase> ...]" into a

@@ -537,9 +537,10 @@ pub(crate) enum ContinuationAst {
     /// source ability makes (Increasing Vengeance's primary + conditional
     /// second copy), where the singular "the copy" form binds only the nearest.
     CopyMayRetarget { all_copies: bool },
-    /// CR 707.10d: "The copy targets ~." after a CopySpell (Ivy, Gleeful
-    /// Spellthief) — patches `retarget = RetargetToSource` on the nearest copy.
-    CopyTargetsSource,
+    /// CR 707.10e: "The copy targets <object>." after a CopySpell (Ivy, Gleeful
+    /// Spellthief: "~"; Frontline Heroism: "that token") — patches
+    /// `retarget = RetargetTo { target }` on the nearest copy.
+    CopyTargets { target: TargetFilter },
     /// "create a ... token and suspect it" → chain Suspect { target: LastCreated }
     SuspectLastCreated,
     /// CR 701.15a + CR 701.15b: "The token(s) (is|are) goaded [duration]" after token

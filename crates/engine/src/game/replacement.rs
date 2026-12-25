@@ -222,6 +222,30 @@ fn replacement_source_host(rid: ReplacementId, def: &ReplacementDefinition) -> O
     def.source_object.unwrap_or(rid.source)
 }
 
+/// CR 614.1a: whether a floating (pending-state) replacement's player scope
+/// covers `player`. A floating replacement has no host permanent, so "you" is
+/// the installing player latched at resolution (`source_controller`), and it
+/// has no enchanted player (CR 303.4m).
+fn floating_player_scope_matches(
+    repl_def: &ReplacementDefinition,
+    player: PlayerId,
+    source_controller: PlayerId,
+) -> bool {
+    match &repl_def.valid_player {
+        Some(crate::types::ability::ReplacementPlayerScope::Opponent) => {
+            player != source_controller
+        }
+        Some(crate::types::ability::ReplacementPlayerScope::You) => player == source_controller,
+        Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
+        Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer) => false,
+        // CR 608.2h: an install-bound scope names its latched player; an
+        // unbound one names no one.
+        Some(crate::types::ability::ReplacementPlayerScope::Specific(scoped)) => player == *scoped,
+        Some(crate::types::ability::ReplacementPlayerScope::InstallTarget) => false,
+        None => player == source_controller,
+    }
+}
+
 /// CR 614.1a + CR 611.2a: the floating replacements a spell or ability created
 /// that still stand (not used up), each with the host its host-relative
 /// references name, as the candidate scan in `find_applicable_replacements`
@@ -2089,6 +2113,9 @@ fn replacement_cost_description(cost: &AbilityCost) -> String {
             crate::types::ability::SacrificeRequirement::All => {
                 "Sacrifice all permanents".to_string()
             }
+            crate::types::ability::SacrificeRequirement::Quantity { .. } => {
+                "Sacrifice permanents".to_string()
+            }
         },
         AbilityCost::Discard { .. } => "Discard a card".to_string(),
         AbilityCost::Exile {
@@ -2540,7 +2567,10 @@ pub(crate) fn replacement_is_optional(state: &GameState, rid: ReplacementId) -> 
         // ("you may instead..."), but it has no object-carried definition for
         // `replacement_definition_for_id` to read that mode from.
         || is_granted_dredge_replacement(rid)
-        || replacement_definition_for_id(state, rid)
+        // CR 614.1a: a floating shield created by a resolving spell ("you may
+        // have that damage dealt to you instead" — Blood of the Martyr) lives in
+        // the sentinel registry, so the lookup must be sentinel-aware.
+        || replacement_choice_definition(state, rid)
             .is_some_and(|repl| replacement_mode_is_optional(&repl.mode))
 }
 
@@ -2733,7 +2763,7 @@ fn replacement_choice_player(
         // player decides whether to dredge instead of drawing.
         return replacement_order_choice_player(state, proposed);
     }
-    let definition = replacement_definition_for_id(state, rid)?;
+    let definition = replacement_choice_definition(state, rid)?;
     match definition.choice_authority {
         // CR 616.1 + CR 111.2: on a compound token event the affected player is
         // the owner of the batch the optional applies to. The simultaneous-token
@@ -3129,6 +3159,30 @@ fn moved_matcher(event: &ProposedEvent, source: ObjectId, _state: &GameState) ->
         } => source != ObjectId(0) && *entry_ref == source,
         _ => false,
     }
+}
+
+/// CR 614.1a: whether a self-scoped `Moved` replacement names the zone its
+/// object leaves ("If this permanent would leave the battlefield" carries
+/// `origin: Some(Battlefield)` on its self move) and `event` moves the object
+/// from a different zone, so the replacement does not describe that event.
+fn moved_replacement_names_another_origin(
+    definition: &ReplacementDefinition,
+    event: &ProposedEvent,
+) -> bool {
+    let ProposedEvent::ZoneChange { from, .. } = event else {
+        return false;
+    };
+    definition.event == ReplacementEvent::Moved
+        && definition.execute.as_deref().is_some_and(|execute| {
+            matches!(
+                execute.effect.as_ref(),
+                Effect::ChangeZone {
+                    origin: Some(origin),
+                    target: TargetFilter::SelfRef,
+                    ..
+                } if origin != from
+            )
+        })
 }
 
 fn moved_applier(
@@ -6305,6 +6359,7 @@ fn scale_event_quantity(amount: u32, modification: &QuantityModification) -> Sca
             .checked_mul(factor)
             .map_or(ScaledQuantity::Unrepresentable, ScaledQuantity::Scaled),
         QuantityModification::Half => ScaledQuantity::Scaled(amount / 2),
+        QuantityModification::SetTo { value } => ScaledQuantity::Scaled(value),
         QuantityModification::Plus { value } => amount
             .checked_add(value)
             .map_or(ScaledQuantity::Unrepresentable, ScaledQuantity::Scaled),
@@ -6350,11 +6405,10 @@ fn gain_life_applier(
     // Branch 1: structured `quantity_modification` (Double / Plus / Minus).
     // Used by Boon Reflection / Rhox Faithmender (Twice) and
     // Hardened Heart-style "+N" replacements.
-    let qmod = state
-        .objects
-        .get(&rid.source)
-        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
-        .and_then(|def| def.quantity_modification.clone());
+    // Sentinel-aware: a floating life-gain replacement created by a resolving
+    // spell (Flames of the Blood Hand) lives in the pending registry.
+    let qmod =
+        stored_replacement_definition(state, rid).and_then(|def| def.quantity_modification.clone());
     if let Some(modification) = qmod {
         if let ProposedEvent::LifeGain {
             player_id,
@@ -6655,6 +6709,7 @@ fn add_counter_applier(
         QuantityModification::Half => count / 2,
         QuantityModification::Plus { value } => count.saturating_add(value),
         QuantityModification::Minus { value } => count.saturating_sub(value),
+        QuantityModification::SetTo { value } => value,
         QuantityModification::Prevent => unreachable!(),
     };
 
@@ -6918,6 +6973,7 @@ fn apply_create_token_replacement(
                 .unwrap_or(count / 2),
             Some(QuantityModification::Plus { value }) => count.saturating_add(value),
             Some(QuantityModification::Minus { value }) => count.saturating_sub(value),
+            Some(QuantityModification::SetTo { value }) => value,
             // CR 614.6 + CR 614.7 + CR 111.1: No printed token-creation
             // replacement uses Prevent today, but the variant composes here for
             // symmetry — fully suppress the token-creation event so any future
@@ -8199,15 +8255,22 @@ fn planeswalk_replacement_scope_matches(
 /// `find_applicable_replacements`, like the other player events. A definition
 /// without an `execute` (the parser's stub for a body it can't read in full)
 /// never matches, so it can't stop a loss without doing its effect.
+///
+/// CR 614.1a + CR 611.2a: a floating shield a resolving spell created ("The
+/// next time you would lose the game this turn, instead …" — Stunning
+/// Reversal) is read from the pending store under its host (the sentinel when
+/// it has none), under the same carries-a-body rule.
 fn game_loss_matcher(event: &ProposedEvent, source: ObjectId, state: &GameState) -> bool {
+    let carries_body = |def: &ReplacementDefinition| {
+        def.event == ReplacementEvent::GameLoss && def.execute.is_some()
+    };
     matches!(event, ProposedEvent::GameLoss { .. })
-        && state.objects.get(&source).is_some_and(|obj| {
+        && (state.objects.get(&source).is_some_and(|obj| {
             // The pipeline already gated the candidate as functioning; this
             // only reads whether its definition carries a body.
-            obj.replacement_definitions
-                .iter_all()
-                .any(|def| def.event == ReplacementEvent::GameLoss && def.execute.is_some())
-        })
+            obj.replacement_definitions.iter_all().any(carries_body)
+        }) || live_floating_replacements(state)
+            .any(|(host, def)| host == source && carries_body(def)))
 }
 
 /// CR 104.3 + CR 614.6: "If you would lose the game, instead [effect]" — the
@@ -8223,18 +8286,24 @@ fn game_loss_applier(
     state: &mut GameState,
     events: &mut Vec<GameEvent>,
 ) -> ApplyResult {
-    let Some(source) = state.objects.get(&rid.source) else {
+    // CR 614.1a: the sentinel-aware lookup reads a floating shield from the
+    // pending store and an object's own definition otherwise. A floating
+    // shield's "you" is the player who created it (latched at install).
+    let Some(def) = replacement_choice_definition(state, rid) else {
         return ApplyResult::Modified(event);
     };
-    let Some(execute) = source
-        .replacement_definitions
-        .get_by_rid(rid)
-        .and_then(|def| def.execute.clone())
+    let Some(execute) = def.execute.clone() else {
+        return ApplyResult::Modified(event);
+    };
+    let host = replacement_source_host(rid, def);
+    let Some(controller) = def
+        .source_controller
+        .filter(|_| rid.source == ObjectId(0))
+        .or_else(|| state.objects.get(&host).map(|obj| obj.controller))
     else {
         return ApplyResult::Modified(event);
     };
-    let controller = source.controller;
-    let chain = build_resolved_from_def(&execute, rid.source, controller);
+    let chain = build_resolved_from_def(&execute, host, controller);
     let _ = crate::game::effects::resolve_ability_chain(state, &chain, events, 1);
     ApplyResult::Prevented
 }
@@ -10586,6 +10655,10 @@ fn counter_replacement_scope_matches(
                 crate::types::ability::ReplacementPlayerScope::EnchantedPlayer => {
                     enchanted_player == Some(scope_player)
                 }
+                crate::types::ability::ReplacementPlayerScope::Specific(scoped) => {
+                    scope_player == *scoped
+                }
+                crate::types::ability::ReplacementPlayerScope::InstallTarget => false,
             };
             if !player_ok {
                 return false;
@@ -10604,6 +10677,7 @@ fn counter_replacement_scope_matches(
                         | QuantityModification::Half
                         | QuantityModification::Plus { .. }
                         | QuantityModification::Minus { .. }
+                        | QuantityModification::SetTo { .. }
                 )
             ) {
                 return false;
@@ -10634,6 +10708,10 @@ fn counter_replacement_scope_matches(
                 crate::types::ability::ReplacementPlayerScope::EnchantedPlayer => {
                     enchanted_player == Some(scope_player)
                 }
+                crate::types::ability::ReplacementPlayerScope::Specific(scoped) => {
+                    scope_player == *scoped
+                }
+                crate::types::ability::ReplacementPlayerScope::InstallTarget => false,
             };
             if !player_ok {
                 return false;
@@ -10865,6 +10943,15 @@ fn object_replacement_candidate_applies_on_entry_board(
         && !declared_zone_admits_own_entry
         && (declares_zones || (!is_entering && !is_being_discarded && !is_stack_self_move))
     {
+        return false;
+    }
+    // CR 113.6 + CR 614.12: the carve-outs above admit an object's OWN
+    // replacement for the move it is making; they do not widen what that
+    // replacement replaces. "If this permanent would leave the battlefield, exile
+    // it instead" (a permanent spell that gained it through a cast permission,
+    // The Eighth Doctor) names a move from the battlefield, so it does not
+    // replace the spell's own move from the stack onto the battlefield.
+    if !in_scanned_zone && moved_replacement_names_another_origin(repl_def, event) {
         return false;
     }
 
@@ -11228,6 +11315,8 @@ fn object_replacement_candidate_applies_on_entry_board(
             Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer) => {
                 replacement_enchanted_player(obj) == Some(*player_id)
             }
+            Some(crate::types::ability::ReplacementPlayerScope::Specific(scoped)) => *player_id == *scoped,
+            Some(crate::types::ability::ReplacementPlayerScope::InstallTarget) => false,
             None => *player_id == replacement_player,
         };
         if !player_ok {
@@ -11248,6 +11337,10 @@ fn object_replacement_candidate_applies_on_entry_board(
             Some(crate::types::ability::ReplacementPlayerScope::EnchantedPlayer) => {
                 replacement_enchanted_player(obj) == Some(*searcher)
             }
+            Some(crate::types::ability::ReplacementPlayerScope::Specific(scoped)) => {
+                *searcher == *scoped
+            }
+            Some(crate::types::ability::ReplacementPlayerScope::InstallTarget) => false,
             None => *searcher == replacement_player,
         };
         if !player_ok {
@@ -12808,23 +12901,17 @@ fn find_applicable_replacements_for_batch(
                     // (Words of Worship/Wilding) scope by the installing player
                     // captured at resolution, not the source permanent's live
                     // controller.
-                    if let ProposedEvent::Draw { player_id, .. } = event {
-                        let player_ok = match &repl_def.valid_player {
-                            Some(crate::types::ability::ReplacementPlayerScope::Opponent) => {
-                                *player_id != source_controller
-                            }
-                            Some(crate::types::ability::ReplacementPlayerScope::You) => {
-                                *player_id == source_controller
-                            }
-                            Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
-                            // CR 303.4m: a pending-state replacement has no
-                            // host permanent, so it has no enchanted player.
-                            Some(
-                                crate::types::ability::ReplacementPlayerScope::EnchantedPlayer,
-                            ) => false,
-                            None => *player_id == source_controller,
-                        };
-                        if !player_ok {
+                    // CR 104.3 + CR 614.1a: a floating "the next time you would
+                    // lose the game" shield (Stunning Reversal) scopes by the
+                    // installing player the same way.
+                    // CR 119.10 + CR 614.1a: a floating life-gain replacement a
+                    // resolving spell created for one player (Flames of the Blood
+                    // Hand) scopes by that latched player.
+                    if let ProposedEvent::Draw { player_id, .. }
+                    | ProposedEvent::GameLoss { player_id, .. }
+                    | ProposedEvent::LifeGain { player_id, .. } = event
+                    {
+                        if !floating_player_scope_matches(repl_def, *player_id, source_controller) {
                             continue;
                         }
                     }
@@ -12842,22 +12929,7 @@ fn find_applicable_replacements_for_batch(
                         if !planeswalk_replacement_scope_matches(repl_def, *cause) {
                             continue;
                         }
-                        let player_ok = match &repl_def.valid_player {
-                            Some(crate::types::ability::ReplacementPlayerScope::Opponent) => {
-                                *player_id != source_controller
-                            }
-                            Some(crate::types::ability::ReplacementPlayerScope::You) => {
-                                *player_id == source_controller
-                            }
-                            Some(crate::types::ability::ReplacementPlayerScope::AnyPlayer) => true,
-                            // CR 303.4m: a pending-state replacement has no
-                            // host permanent, so it has no enchanted player.
-                            Some(
-                                crate::types::ability::ReplacementPlayerScope::EnchantedPlayer,
-                            ) => false,
-                            None => *player_id == source_controller,
-                        };
-                        if !player_ok {
+                        if !floating_player_scope_matches(repl_def, *player_id, source_controller) {
                             continue;
                         }
                     }
@@ -17251,6 +17323,8 @@ fn quantity_commute_class(modification: &QuantityModification) -> CommuteClass {
         QuantityModification::Half => CommuteClass::NonCommuting,
         QuantityModification::Plus { .. } => CommuteClass::Additive,
         QuantityModification::Minus { .. } => CommuteClass::Subtractive,
+        // CR 616.1: a fixed result depends on what was applied before it.
+        QuantityModification::SetTo { .. } => CommuteClass::NonCommuting,
         QuantityModification::Prevent => CommuteClass::NonCommuting,
     }
 }

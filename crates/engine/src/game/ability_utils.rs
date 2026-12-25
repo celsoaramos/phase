@@ -7928,6 +7928,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -30628,6 +30629,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: crate::types::ability::RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: None,
                 target_filter: None,
@@ -30687,6 +30689,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: crate::types::ability::RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
                 combat_scope: None,
                 target_filter: None,
@@ -30741,6 +30744,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::CreateDamageReplacement {
                 redirect_lifetime: crate::types::ability::RedirectionLifetime::OneOpportunity,
+                mode: crate::types::ability::ReplacementMode::Mandatory,
                 source_filter: Some(TargetFilter::SelfRef),
                 combat_scope: None,
                 target_filter: None,
@@ -30817,6 +30821,7 @@ mod tests {
         };
         let redirect = Effect::CreateDamageReplacement {
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
             source_filter: Some(TargetFilter::ChosenDamageSource { filter: None }),
             combat_scope: None,
             target_filter: None,
@@ -30888,6 +30893,7 @@ mod tests {
         use crate::types::ability::{DamageRedirectTarget, PreventionAmount, RedirectionLifetime};
         Effect::CreateDamageReplacement {
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
             source_filter: None,
             combat_scope: None,
             target_filter: None,
@@ -31115,6 +31121,7 @@ mod tests {
             original_recipient_any_fixture();
         let effect = Effect::CreateDamageReplacement {
             redirect_lifetime: RedirectionLifetime::OneOpportunity,
+            mode: crate::types::ability::ReplacementMode::Mandatory,
             source_filter: Some(TargetFilter::And {
                 filters: vec![
                     TargetFilter::ParentTargetSlot { index: 0 },

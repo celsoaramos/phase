@@ -10106,6 +10106,14 @@ fn resolve_optional_effect_decision_step(
                     }
                 }
             }
+            // CR 107.1c + CR 608.2h: a declined "you may remove any number of
+            // / up to N counters" removed none, so "the number of counters
+            // removed this way" reads 0, not an earlier instruction's amount.
+            if let Effect::RemoveCounter { count, .. } = &ability.effect {
+                if count.is_up_to() {
+                    counters::publish_counter_removal_total(state, 0);
+                }
+            }
             let decline_branch = optional_decline_branch(state, &ability);
             // CR 608.2c: Declining the optional return skips its action, but
             // an independent following instruction can still read its named
@@ -10466,7 +10474,7 @@ fn declined_search_property_dependency(
 ) -> bool {
     match property {
         FilterProp::InTrackedSet { id } => *id == TrackedSetId(0),
-        FilterProp::DistinctFrom { reference } => {
+        FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
             declined_search_filter_dependency(state, reference, information, context)
         }
         FilterProp::Cmc { value, .. } | FilterProp::PtComparison { value, .. } => {
@@ -19633,8 +19641,22 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
     // this way would die this turn, exile it instead"; Anger of the Gods, and the
     // plural "those Auras would leave the battlefield, exile them instead") still
     // consumes the producer's published set, so the producer must publish it.
-    if let Effect::AddTargetReplacement { target, .. } = effect {
+    if let Effect::AddTargetReplacement {
+        target,
+        replacement,
+    } = effect
+    {
         if filter_references_tracked_set(target) {
+            return true;
+        }
+        // CR 608.2c + CR 608.2h: an entry rider whose counter count reads the
+        // set ("enters with two +1/+1 counters on it for each creature
+        // sacrificed this way", Gluttonous Hellkite) fixes that count as it
+        // installs, so it consumes the producer's set like any sibling count.
+        if add_target_replacement::installed_entry_counter_counts_read(
+            replacement,
+            &mut quantity_expr_references_tracked_set,
+        ) {
             return true;
         }
     }
@@ -26644,6 +26666,7 @@ fn settle_discard_result(state: &mut GameState, source: ObjectId, events: &[Game
             }
             GameEvent::Explored { .. }
             | GameEvent::OptionalEffectDeclined { .. }
+            | GameEvent::CumulativeUpkeepUnpaid { .. }
             | GameEvent::GameStarted
             | GameEvent::HiddenSearchViewed { .. }
             | GameEvent::TurnStarted { .. }
@@ -29889,6 +29912,7 @@ pub(crate) fn resolve_unpaid_unless_ability_chain(
     events: &mut Vec<GameEvent>,
     depth: u32,
 ) -> Result<(), EffectError> {
+    note_unpaid_cumulative_upkeep(ability, events);
     resolve_ability_chain_with_payment_choice(
         state,
         ability,
@@ -29897,6 +29921,22 @@ pub(crate) fn resolve_unpaid_unless_ability_chain(
         Some(AutoMayChoice::Decline),
     )
     .map(|_| ())
+}
+
+/// CR 702.24a: "Then you may pay [cost] for each age counter on it. If you
+/// don't, sacrifice it." When the unpaid instruction belongs to a cumulative
+/// upkeep ability (its context carries the keyword's tag), report the non-payment before that sacrifice resolves, so the
+/// departing permanent still observes it (CR 603.10 + CR 608.2c). Every
+/// unpaid path reaches here exactly once: a declined or failed prompt through
+/// [`resolve_unpaid_unless_ability_chain`], an unpayable or unoffered cost
+/// through the unless fallthrough in the chain resolver.
+fn note_unpaid_cumulative_upkeep(ability: &ResolvedAbility, events: &mut Vec<GameEvent>) {
+    if ability.context.ability_tag == Some(crate::types::ability::AbilityTag::CumulativeUpkeep) {
+        events.push(GameEvent::CumulativeUpkeepUnpaid {
+            player: ability.controller,
+            source_id: ability.source_id,
+        });
+    }
 }
 
 /// What a depth-0 chain entry does with the root's `forwarded_result_context`.
@@ -33478,6 +33518,9 @@ fn resolve_chain_body(
                 return Ok(ResolutionProgress::Waiting);
             }
         }
+        // CR 118.12 + CR 702.24a: no payment was offered (unpayable, or no
+        // payer may pay), so the effect happens unpaid.
+        note_unpaid_cumulative_upkeep(ability, events);
     }
 
     // CR 608.2d + CR 115.10a: An untargeted `PutCounter` recipient ("any
@@ -40642,7 +40685,10 @@ fn resolve_unless_payer(
         // CR 702.21a + CR 603.7c: Ward firing on `BecomesTarget` produces a
         // counter ability whose unless-payer is the controller of the
         // offending spell — resolved via the trigger event's source object.
-        TargetFilter::TriggeringSpellController => {
+        // CR 603.2 + CR 109.4: "that source's controller … unless they …"
+        // (Archfiend of Spite) — the controller of the triggering event's
+        // source object, by the same event-context lookup.
+        TargetFilter::TriggeringSpellController | TargetFilter::TriggeringSourceController => {
             crate::game::targeting::resolve_event_context_target(state, payer, ability.source_id)
                 .and_then(|target| match target {
                     TargetRef::Player(p) => Some(p),
@@ -40831,6 +40877,11 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
                         description: "Ranged sacrifice in a repeated effect cost".into(),
                     };
                 }
+                // CR 702.24a: N copies of "sacrifice <quantity>" sacrifice N
+                // times that quantity.
+                SacrificeRequirement::Quantity { count } => SacrificeRequirement::Quantity {
+                    count: count.scaled_by(n),
+                },
                 req @ (SacrificeRequirement::Variable
                 | SacrificeRequirement::Aggregate { .. }
                 | SacrificeRequirement::All) => req.clone(),
@@ -69127,6 +69178,7 @@ mod tests {
                     redirect_object_filter: None,
                     recipient_object_filter: None,
                     redirect_lifetime: RedirectionLifetime::OneOpportunity,
+                    mode: crate::types::ability::ReplacementMode::Mandatory,
                 })),
             ),
             (

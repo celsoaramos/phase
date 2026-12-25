@@ -4004,7 +4004,8 @@ fn layer_restored_on_remote_objects(layer: Layer) -> bool {
         | Layer::ModifyPT
         | Layer::CounterPT
         | Layer::SwitchPT => true,
-        Layer::Copy | Layer::Control | Layer::Text | Layer::Ability => false,
+        // CR 613.11: a game-rule effect reaches battlefield objects only.
+        Layer::Copy | Layer::Control | Layer::Text | Layer::Ability | Layer::GameRule => false,
     }
 }
 
@@ -5778,6 +5779,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         FilterProp::CanEnchant { target: f }
         | FilterProp::DifferentNameFrom { filter: f }
         | FilterProp::DistinctFrom { reference: f }
+        | FilterProp::PairedWith { reference: f }
         | FilterProp::TargetsOnly { filter: f }
         | FilterProp::Targets { filter: f } => target_filter_reads_life_total(f),
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`,
@@ -37623,6 +37625,8 @@ mod tests {
             }
             // CR 613.4c: no `ContinuousModification` maps here.
             Layer::CounterPT => None,
+            // CR 613.11: a granted combat rule rides on the object's abilities.
+            Layer::GameRule => Some(CharacteristicKinds::ABILITIES),
         }
     }
 

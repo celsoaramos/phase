@@ -3181,7 +3181,7 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             parse_number_of_cards_in_all_players_hands,
             parse_number_of_cards_in_zone,
         )),
-        parse_number_of_opponents,
+        alt((parse_number_of_opponents, parse_number_of_players_in_game)),
     ))
     .or(alt((
         parse_speed_ref,
@@ -4280,6 +4280,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::Modified
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }
+        | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -5442,6 +5443,19 @@ fn parse_number_of_opponents(input: &str) -> OracleResult<'_, QuantityRef> {
         rest,
         QuantityRef::PlayerCount {
             filter: PlayerFilter::Opponent,
+        },
+    ))
+}
+
+/// CR 102.1: "players in the game" after "the number of" counts every player
+/// still in the game (Open the Way); the player count excludes players who
+/// have left the game (CR 800.4a).
+fn parse_number_of_players_in_game(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = tag("players in the game").parse(input)?;
+    Ok((
+        rest,
+        QuantityRef::PlayerCount {
+            filter: PlayerFilter::All,
         },
     ))
 }
@@ -10302,7 +10316,26 @@ pub(crate) fn attachment_object_count(types: Vec<TypeFilter>, prop: FilterProp) 
 fn parse_for_each_attached_to_source(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, types) = parse_attachment_type_list(input)?;
     let (rest, prop) = parse_attachment_referent_prop(rest)?;
-    Ok((rest, attachment_object_count(types, prop)))
+    let (rest, exclusion) = opt(preceded(
+        tag(" "),
+        crate::parser::oracle_target::parse_other_than_exclusion,
+    ))
+    .parse(rest)?;
+    let mut count = attachment_object_count(types, prop);
+    if let (
+        Some(exclusion),
+        QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(typed),
+        },
+    ) = (exclusion, &mut count)
+    {
+        // CR 109.1 + CR 201.5a: "… attached to this creature other than
+        // <granter>" (Animal Friend) leaves the named object out of the count;
+        // the shared "other than" authority maps a granted body's own card name
+        // to the granting object and "~" to the source.
+        typed.properties.push(exclusion);
+    }
+    Ok((rest, count))
 }
 
 fn parse_for_each_attacking_controller_type(input: &str) -> OracleResult<'_, QuantityRef> {

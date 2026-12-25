@@ -54,11 +54,11 @@ use crate::types::ability::{
     CombatRelationSubject, Comparator, ContinuousModification, CopyCastObligation,
     CopyManaValueLimit, CopyRetargetPermission, DamageModification, DelayedTriggerCondition,
     Duration, Effect, FilterProp, ManaProduction, ModalSelectionConstraint, OpponentMayScope,
-    ParsedCondition, PerPlayerScope, PlayerFilter, QuantityExpr, QuantityRef, ReplacementCondition,
-    ReplacementDefinition, ReplacementMode, RestrictionExpiry, SpellStackToGraveyardReplacement,
-    StaticCondition, StaticDefinition, TargetFilter, TargetReadOrigin, ThisWayCause, TieResolution,
-    TriggerCondition, TriggerConstraint, TriggerDefinition, TypeFilter, UnlessPayScaling,
-    VoteSubject, VoteTally, ZoneOwner,
+    ParsedCondition, PerPlayerScope, PlayerFilter, QuantityExpr, QuantityRef, RedirectionLifetime,
+    ReplacementCondition, ReplacementDefinition, ReplacementMode, RestrictionExpiry,
+    SpellStackToGraveyardReplacement, StaticCondition, StaticDefinition, TargetFilter,
+    TargetReadOrigin, ThisWayCause, TieResolution, TriggerCondition, TriggerConstraint,
+    TriggerDefinition, TypeFilter, UnlessPayScaling, VoteSubject, VoteTally, ZoneOwner,
 };
 use crate::types::ability::{CyclingHistoryWindow, TurnWindow};
 use crate::types::ability_visit::nodes::visit_ability_def as visit_ability_def_nodes;
@@ -1259,6 +1259,14 @@ fn detect_duration_until_eot(
     {
         return;
     }
+    // CR 611.2a + CR 514.2: a resolution-created CONTINUOUS damage redirection
+    // (Blood of the Martyr) carries its window on `redirect_lifetime`: the shield
+    // is stamped `RestrictionExpiry::EndOfTurn` at install.
+    if evidence.any_at::<RedirectionLifetime>(&["redirect_lifetime"], |lifetime| {
+        matches!(lifetime, RedirectionLifetime::Continuous)
+    }) {
+        return;
+    }
     diagnostics.push(OracleDiagnostic::swallowed_clause(
         OracleSemanticFeature::DurationUntilEndOfTurn.detector_label(),
         truncate(original, 140),
@@ -1436,6 +1444,9 @@ fn trigger_tree_has_optional(trigger: &TriggerDefinition) -> bool {
 /// hardcodes it); the "may" lives in the CR 707.12 cast step.
 fn effect_has_internal_optionality(effect: &Effect) -> bool {
     match effect {
+        // CR 614.1a: "you may have that damage dealt to you instead" (Blood of
+        // the Martyr) — the created shield is offered on each application.
+        Effect::CreateDamageReplacement { mode, .. } if !mode.is_mandatory() => true,
         // CR 701.23j: Outside-game searches are optional at the selection
         // level; the parser lowers "you may reveal a ... card you own from
         // outside the game" as `count: UpTo(1)` instead of `def.optional`.
@@ -2591,8 +2602,26 @@ fn any_ability_has_replacement_carrier(parsed: &ParsedAbilities) -> bool {
         || parsed.statics.iter().any(|s| {
             s.modifications
                 .iter()
+                .chain(graveyard_permission_entering_rider(s))
                 .any(|m| matches!(m, ContinuousModification::GrantReplacement { .. }))
         })
+}
+
+/// CR 611.3d: the abilities a graveyard play/cast permission grants to the
+/// object played or cast through it ("If you do, it gains \"…\"", The Eighth
+/// Doctor). They are carried on the permission's `enters_modifications`, not on
+/// the static's own `modifications`.
+fn graveyard_permission_entering_rider(
+    s: &StaticDefinition,
+) -> impl Iterator<Item = &ContinuousModification> {
+    let rider = match &s.mode {
+        StaticMode::GraveyardCastPermission {
+            enters_modifications,
+            ..
+        } => enters_modifications.modifications.as_slice(),
+        _ => &[],
+    };
+    rider.iter()
 }
 
 fn def_tree_has_conditional_mana_spell_grant(def: &AbilityDefinition) -> bool {
@@ -2927,6 +2956,12 @@ fn any_ability_is_optional(parsed: &ParsedAbilities) -> bool {
                 r.mode,
                 ReplacementMode::Optional { .. } | ReplacementMode::MayCost { .. }
             ) || r.execute.as_deref().is_some_and(def_tree_has_optional)
+                // CR 707.10c: a copy-count replacement (Twinning Staff) is built
+                // only with its "you may choose new targets for the additional
+                // copy" rider; the copy loop opens that retarget choice for each
+                // copy the replacement adds.
+                || (r.event == crate::types::replacements::ReplacementEvent::CopySpell
+                    && r.quantity_modification.is_some())
         })
         // Static modes that ARE the "you may" permission — their entire
         // semantic content is granting an optional player action:
@@ -4448,6 +4483,30 @@ fn detect_dynamic_qty(
     // stays a reported gap until the reward uses the aggregate win count; the
     // fence test is `per_win_coin_flip_quantifiers_stay_reported`.
 
+    // CR 707.10d: "Copy that spell for each other permanent or player the
+    // spell could target" (Radiate, Radiant Performer) makes one copy per
+    // candidate target; its carrier is the copy's
+    // `EachOtherTargetItCouldTarget` population, not a `QuantityExpr`.
+    if markers == ["for each "]
+        && cleaned
+            .match_indices("for each ") // allow-noncombinator: swallow detector marker scan on classified text
+            .all(|(idx, marker)| {
+                crate::parser::oracle_effect::is_copy_for_each_other_could_target_tail(
+                    &cleaned[idx + marker.len()..].to_lowercase(),
+                )
+            })
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::CopySpell {
+                    retarget: crate::types::ability::CopyRetargetPermission::EachOtherTargetItCouldTarget { .. },
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
     // CR 406.3a + CR 611.2a: "For each card exiled this way, the player who
     // exiled it may play it" (Vulcan Mind-Meld) distributes one grant per
     // exiled card; its carrier is the per-object `PermissionGrantee::ObjectExiler`
@@ -6146,6 +6205,27 @@ fn detect_condition_if(
     if statics_have_subtype_instead_split(parsed) {
         return;
     }
+    // CR 702.95b: "If it's paired with a creature, that creature gets …"
+    // (Joint Assault) — the guard's referent is the partner population itself
+    // (a `PumpAll` over `FilterProp::PairedWith`), empty when the object is
+    // unpaired.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("paired with a creature, that creature ")
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::PumpAll {
+                    target: crate::types::ability::TargetFilter::Typed(typed),
+                    ..
+                } if typed
+                    .properties
+                    .iter()
+                    .any(|prop| matches!(prop, FilterProp::PairedWith { .. }))
+            )
+        })
+    {
+        return;
+    }
     // CR 115.9b + CR 602.2b: "<ability> costs {N} less to activate if it
     // targets <filter>" carries the gate as the cost modifier's `targets`
     // filter (Ghostfire Blade).
@@ -6179,6 +6259,29 @@ fn detect_condition_if(
     // your graveyard, exile it instead" riders on Dreadhorde Arcanist-class
     // triggers, even though it is not a separate ReplacementDefinition.
     if any_ability_has_graveyard_cast_from_zone(parsed) {
+        return;
+    }
+    // CR 601.2a + CR 601.2f: "You may cast ~ from your graveyard if you pay
+    // {N} more to cast it for each …" (Risen Executioner) is a cost, not a
+    // gate: the permission plus a self cost increase scoped to the graveyard
+    // cast carry it.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(" if you pay ")
+        && evidence
+            .any_static_mode(|mode| matches!(mode, StaticMode::GraveyardCastPermission { .. }))
+        && parsed.statics.iter().any(|def| {
+            def.affected == Some(crate::types::ability::TargetFilter::SelfRef)
+                && matches!(
+                    def.mode,
+                    StaticMode::ModifyCost {
+                        mode: crate::types::statics::CostModifyMode::Raise,
+                        spell_filter: Some(_),
+                        dynamic_count: Some(_),
+                        ..
+                    }
+                )
+        })
+    {
         return;
     }
     // CR 106.6 + CR 101.6: "If that mana is spent on <spell>, that spell can't be
@@ -7471,6 +7574,10 @@ fn detect_duration_this_turn(
         "regenerated this turn",
         "scryed this turn",
         "surveiled this turn",
+        // CR 701.25a: the printed spelling — "cards in your graveyard you've
+        // surveilled this turn" (Eye of Duskmantle), a pool filter
+        // (`ThisTurnCardAction::Surveilled`), not a duration.
+        "surveilled this turn",
         // CR 702.171c: "creature that saddled it this turn" — a relative-clause
         // target filter (`FilterProp::SaddledSource`), not an effect duration.
         // Same turn-history-quantity class as "attacked this turn" / "died this
@@ -10609,11 +10716,14 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         // below stays at nine — a detector that stops firing here needs a different corpus
         // card, never a shrunken set (the `DamageSubjectConjunction` removal above is
         // the branch's guard stance, not a stop-firing: see its note).
-        // The `Replacement` fixture is Worldheart Phoenix, not the former Mikey & Don
-        // fixture: Mikey & Don's top-of-library rider is now carried as
-        // `TopOfLibraryCastPermission { enters_with_counter: Some(_) }` (CR 614.1c), so it
-        // no longer fires this detector. Worldheart Phoenix's two-counter rider has no
-        // carrier (the cast-this-way rider grammar reads exactly one counter).
+        // The `Replacement` fixture is the two-counter top-of-library rider (the
+        // positive control of the enters-with carrier test), not the former Mikey &
+        // Don or Worldheart Phoenix fixtures: Mikey & Don's rider is now carried as
+        // `TopOfLibraryCastPermission { enters_with_counter: Some(_) }` (CR 614.1c),
+        // and Worldheart Phoenix's graveyard line now declines whole (its CR 118.9
+        // alternative cost is read, its two-counter rider has no carrier), so
+        // neither fires this detector. A two-counter rider has no carrier on the
+        // top-of-library permission either (`PendingEntersCounter` holds one).
         let fixtures: &[(&str, &str, &[&str])] = &[
             ("Protection Racket", "At the beginning of your upkeep, repeat the following process for each opponent in turn order. Reveal the top card of your library. That player may pay life equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.", &["Enchantment"]),
             ("Dementia Sliver", "All Slivers have \"{T}: Choose a card name. Target opponent reveals a card at random from their hand. If that card has the chosen name, that player discards it. Activate only during your turn.\"", &["Creature"]),
@@ -10623,7 +10733,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             ("The Legend of Yangchen", "(As this Saga enters and after your draw step, add a lore counter.)\nI — Starting with you, each player chooses up to one permanent with mana value 3 or greater from among permanents your opponents control. Exile those permanents.\nII — You may have target opponent draw three cards. If you do, draw three cards.\nIII — Exile this Saga, then return it to the battlefield transformed under your control.", &["Enchantment"]),
             ("Ballot Broker", "While voting, you may vote an additional time. (The votes can be for different choices or for the same choice.)", &["Creature"]),
             ("Unbound Pairing Test", "{U}: Return each creature blocking or blocked by it to its owner's hand.", &["Creature"]),
-            ("Worldheart Phoenix", "Flying\nYou may cast this card from your graveyard by paying {W}{U}{B}{R}{G} rather than paying its mana cost. If you do, it enters with two +1/+1 counters on it.", &["Creature"]),
+            ("Probe Prospector", "You may cast creature spells from the top of your library. If you cast a spell this way, it enters with two +1/+1 counters on it.", &["Creature"]),
         ];
 
         let mut observed: BTreeSet<String> = BTreeSet::new();
