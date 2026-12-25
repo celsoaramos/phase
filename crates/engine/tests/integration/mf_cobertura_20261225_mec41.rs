@@ -1833,3 +1833,60 @@ fn hooded_horror_is_unblockable_while_defending_player_leads_or_ties() {
         "the third player leads 3 to 2"
     );
 }
+
+const EPOCHRASITE: &str =
+    "This creature enters with three +1/+1 counters on it if you didn't cast it from your hand.";
+
+/// Epochrasite's +1/+1 counters once it reaches the battlefield: cast from P0's hand when
+/// `from_hand`, otherwise returned from P0's graveyard by an artifact reanimation spell.
+fn epochrasite_counters(from_hand: bool) -> u32 {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let epochrasite = {
+        let mut b = if from_hand {
+            sc.add_creature_to_hand(P0, "Epochrasite", 1, 1)
+        } else {
+            sc.add_creature_to_graveyard(P0, "Epochrasite", 1, 1)
+        };
+        b.as_artifact_creature()
+            .with_mana_cost(ManaCost::generic(0))
+            .from_oracle_text(EPOCHRASITE);
+        b.id()
+    };
+    let reanimate = (!from_hand).then(|| {
+        spell_card(
+            &mut sc,
+            "Scrap Recall",
+            false,
+            "Return target artifact card from your graveyard to the battlefield.",
+        )
+    });
+    let mut runner = sc.build();
+    let (spell, targets) = match reanimate {
+        Some(spell) => (spell, vec![TargetRef::Object(epochrasite)]),
+        None => (epochrasite, Vec::new()),
+    };
+    cast_and_drive(
+        &mut runner,
+        spell,
+        targets,
+        &[],
+        Vec::new(),
+        &mut Vec::new(),
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&epochrasite].zone, Zone::Battlefield);
+    state.objects[&epochrasite]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 614.1c + CR 601.2: Epochrasite gets its three counters only when it was not cast
+/// from the hand; cast from the hand it enters as a plain 1/1.
+#[test]
+fn epochrasite_counters_only_when_not_cast_from_hand() {
+    assert_eq!(epochrasite_counters(false), 3);
+    assert_eq!(epochrasite_counters(true), 0);
+}
