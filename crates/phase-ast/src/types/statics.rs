@@ -624,6 +624,12 @@ pub enum ExileCastGrantee {
     /// player who exiled an opponent's card may use it, and its owner may not.
     /// A pool card with no recorded exiling player is usable by nobody.
     EachPlayerOwnExiles,
+    /// "During each player's turn, *that player* may …" (Ian Malcolm,
+    /// Chaotician; Share the Spoils). CR 102.1: the grantee is the
+    /// active player, whoever controls the source; the whole pool is eligible,
+    /// narrowed only by the static's `affected` filter, which is evaluated with
+    /// the casting player as "you" ("cards they don't own").
+    ActivePlayer,
 }
 
 impl fmt::Display for ExileCastGrantee {
@@ -631,6 +637,7 @@ impl fmt::Display for ExileCastGrantee {
         match self {
             ExileCastGrantee::SourceController => write!(f, "source_controller"),
             ExileCastGrantee::EachPlayerOwnExiles => write!(f, "each_player_own_exiles"),
+            ExileCastGrantee::ActivePlayer => write!(f, "active_player"),
         }
     }
 }
@@ -642,6 +649,7 @@ impl FromStr for ExileCastGrantee {
         match s {
             "source_controller" => Ok(ExileCastGrantee::SourceController),
             "each_player_own_exiles" => Ok(ExileCastGrantee::EachPlayerOwnExiles),
+            "active_player" => Ok(ExileCastGrantee::ActivePlayer),
             other => Err(format!("unknown ExileCastGrantee: {other}")),
         }
     }
@@ -4127,7 +4135,7 @@ impl fmt::Display for StaticMode {
                 if *grants_flash {
                     write!(f, ",flash")?;
                 }
-                if matches!(grantee, ExileCastGrantee::EachPlayerOwnExiles) {
+                if !matches!(grantee, ExileCastGrantee::SourceController) {
                     write!(f, ",grantee={grantee}")?;
                 }
                 // CR 118.9 + CR 601.2f: extra_cost payload preserved through

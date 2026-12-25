@@ -4450,34 +4450,16 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
         parse_exile_play_grantee(rest).ok()?
     };
 
-    // Core permission phrase. CR 305.1: "play lands and cast spells" / "play
-    // cards" lower to Play mode (lands are played, non-land cards are cast).
-    // CR 601.2a: the bare "cast cards exiled with ~" wording (Azula, Cunning
-    // Usurper) is spell-cast only and lowers to `Cast` — lands cannot be
-    // "cast", so the Cast branch never admits exiled lands.
-    let (rest, play_mode) = alt((
-        value(
-            CardPlayMode::Play,
-            tag::<_, _, OracleError<'_>>("play lands and cast spells from among "),
-        ),
-        // CR 305.1: the singular "play a land or cast a spell" of a
-        // once-per-turn grant is the same land-or-spell play.
-        value(
-            CardPlayMode::Play,
-            tag("play a land or cast a spell from among "),
-        ),
-        value(CardPlayMode::Cast, tag("cast ")),
-        value(CardPlayMode::Play, tag("play ")),
-    ))
-    .parse(rest)
-    .ok()?;
-    // The play clause either names the source ("cards [they ]exiled with
-    // <self>") or refers back to the look-at preamble's set ("those cards").
-    let after_clause = if uses_anaphor {
-        nom_tag_lower(rest, rest, "those cards")?
-    } else {
-        strip_exile_play_source_reference(rest, grantee)?
-    };
+    // CR 102.1: "during each player's turn, that player may <one play> from
+    // among [the] cards [they don't own] exiled with ~" has its own singular
+    // core phrase and ownership axis.
+    let (after_clause, play_mode, affected, frequency) =
+        if matches!(grantee, ExileCastGrantee::ActivePlayer) {
+            strip_active_player_exile_play_clause(rest)?
+        } else {
+            let (after_clause, play_mode) = strip_exile_play_clause(rest, grantee, uses_anaphor)?;
+            (after_clause, play_mode, TargetFilter::Any, frequency)
+        };
 
     // CR 406.6: An optional "this turn" bound (Uba Mask: "…exiled with ~ this
     // turn") scopes the pool to the per-turn rolling list, so cards exiled on
@@ -4553,14 +4535,96 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
         grantee,
     })
     // CR 305.1: The permission applies to every card in the source's exile
-    // pool; the pool itself is the scope, so no type/MV constraint.
-    .affected(TargetFilter::Any)
+    // pool; the pool itself is the scope, so no type/MV constraint beyond an
+    // ownership axis ("cards they don't own", Ian Malcolm, Chaotician).
+    .affected(affected)
     .description(text.to_string());
     if let Some(condition) = condition {
         definition = definition.condition(condition);
     }
 
     Some(definition)
+}
+
+/// CR 305.1 + CR 601.2a: The core permission phrase of a "you may …" / "each
+/// player may …" exile-play permission and the pool reference after it.
+/// "play lands and cast spells" / "play cards" lower to Play mode (lands are
+/// played, non-land cards are cast); the bare "cast cards exiled with ~"
+/// wording (Azula, Cunning Usurper) is spell-cast only and lowers to `Cast` —
+/// lands cannot be "cast", so the Cast branch never admits exiled lands.
+#[inline(never)]
+fn strip_exile_play_clause(
+    rest: &str,
+    grantee: ExileCastGrantee,
+    uses_anaphor: bool,
+) -> Option<(&str, CardPlayMode)> {
+    let (rest, play_mode) = alt((
+        value(
+            CardPlayMode::Play,
+            tag::<_, _, OracleError<'_>>("play lands and cast spells from among "),
+        ),
+        // CR 305.1: the singular "play a land or cast a spell" of a
+        // once-per-turn grant is the same land-or-spell play.
+        value(
+            CardPlayMode::Play,
+            tag("play a land or cast a spell from among "),
+        ),
+        value(CardPlayMode::Cast, tag("cast ")),
+        value(CardPlayMode::Play, tag("play ")),
+    ))
+    .parse(rest)
+    .ok()?;
+    // The play clause either names the source ("cards [they ]exiled with
+    // <self>") or refers back to the look-at preamble's set ("those cards").
+    let after_clause = if uses_anaphor {
+        nom_tag_lower(rest, rest, "those cards")?
+    } else {
+        strip_exile_play_source_reference(rest, grantee)?
+    };
+    Some((after_clause, play_mode))
+}
+
+/// CR 102.1 + CR 305.1 + CR 601.2a: The core phrase of an active-player
+/// exile-play permission — "During each player's turn, that player may play a
+/// land or cast a spell from among cards exiled with ~" (Share the Spoils) /
+/// "… may cast a spell from among the cards they don't own exiled with ~" (Ian
+/// Malcolm, Chaotician). The singular "a land or … a spell" is one play during
+/// that player's turn, not one of each, so the slot is `OncePerTurn`; the
+/// grantee changes every turn, so one per-source slot serves each player in
+/// turn. "they don't own" narrows the pool by ownership against the casting
+/// player (CR 108.3), who is "you" when the `affected` filter is evaluated.
+#[inline(never)]
+fn strip_active_player_exile_play_clause(
+    rest: &str,
+) -> Option<(&str, CardPlayMode, TargetFilter, CastFrequency)> {
+    let (rest, play_mode) = alt((
+        value(
+            CardPlayMode::Play,
+            tag::<_, _, OracleError<'_>>("play a land or cast a spell from among "),
+        ),
+        value(CardPlayMode::Cast, tag("cast a spell from among ")),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (rest, affected) = preceded(
+        opt(tag::<_, _, OracleError<'_>>("the ")),
+        alt((
+            map(tag("cards exiled with "), |_| TargetFilter::Any),
+            map(tag("cards they don't own exiled with "), |_| {
+                TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    crate::parser::oracle_util::not_owned_by(ControllerRef::You),
+                ]))
+            }),
+        )),
+    )
+    .parse(rest)
+    .ok()?;
+    Some((
+        strip_self_reference(rest)?,
+        play_mode,
+        affected,
+        CastFrequency::OncePerTurn,
+    ))
 }
 
 /// CR 406.2 + CR 122.1 + CR 611.3a: Parse the counter-linked exile-play
@@ -4933,6 +4997,9 @@ fn strip_exile_play_source_reference(rest: &str, grantee: ExileCastGrantee) -> O
         ExileCastGrantee::EachPlayerOwnExiles => {
             nom_tag_lower(rest, rest, "cards they exiled with ")?
         }
+        // The active-player shape names its pool in
+        // `strip_active_player_exile_play_clause`.
+        ExileCastGrantee::ActivePlayer => return None,
     };
     strip_self_reference(after_anchor)
 }
@@ -4946,6 +5013,12 @@ fn parse_exile_play_grantee(input: &str) -> OracleResult<'_, ExileCastGrantee> {
         value(
             ExileCastGrantee::EachPlayerOwnExiles,
             tag("each player may "),
+        ),
+        // CR 102.1: "during each player's turn, that player may " — the
+        // active player, whoever controls the source.
+        value(
+            ExileCastGrantee::ActivePlayer,
+            tag("during each player's turn, that player may "),
         ),
     ))
     .parse(input)

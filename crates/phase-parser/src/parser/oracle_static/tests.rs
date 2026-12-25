@@ -19006,6 +19006,70 @@ fn persistent_exile_play_permission_matrix_form() {
     );
 }
 
+/// CR 102.1 + CR 108.3: "During each player's turn, that player may <one play>
+/// from among [the] cards [they don't own] exiled with ~" lowers to a
+/// once-per-turn persistent permission granted to the active player; "they
+/// don't own" narrows the pool against the casting player.
+#[test]
+fn persistent_exile_play_permission_active_player_form() {
+    let def = parse_static_line(
+        "During each player's turn, that player may cast a spell from among the cards they \
+         don't own exiled with ~, and mana of any type can be spent to cast it.",
+    )
+    .expect("active-player permission must parse");
+    let StaticMode::ExileCastPermission {
+        frequency,
+        play_mode,
+        pool,
+        mana_spend_permission,
+        grantee,
+        ..
+    } = def.mode
+    else {
+        panic!("expected ExileCastPermission, got {:?}", def.mode);
+    };
+    assert_eq!(frequency, CastFrequency::OncePerTurn);
+    assert_eq!(play_mode, CardPlayMode::Cast);
+    assert_eq!(pool, ExileCardPool::Persistent);
+    assert_eq!(
+        mana_spend_permission,
+        Some(crate::types::ability::ManaSpendPermission::AnyTypeOrColor)
+    );
+    assert_eq!(
+        grantee,
+        crate::types::statics::ExileCastGrantee::ActivePlayer
+    );
+    let not_owned = FilterProp::Not {
+        prop: Box::new(FilterProp::Owned {
+            controller: ControllerRef::You,
+        }),
+    };
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![not_owned])
+        ))
+    );
+
+    let def = parse_static_line(
+        "During each player's turn, that player may play a land or cast a spell from among \
+         cards exiled with ~.",
+    )
+    .expect("land-or-spell form must parse");
+    let StaticMode::ExileCastPermission {
+        play_mode, grantee, ..
+    } = def.mode
+    else {
+        panic!("expected ExileCastPermission, got {:?}", def.mode);
+    };
+    assert_eq!(play_mode, CardPlayMode::Play);
+    assert_eq!(
+        grantee,
+        crate::types::statics::ExileCastGrantee::ActivePlayer
+    );
+    assert_eq!(def.affected, Some(TargetFilter::Any));
+}
+
 /// Issue #717 — Evendo Brushrazer's condition-gated persistent exile-play
 /// permission uses the compact "you may play cards exiled with ~" wording,
 /// rather than the Matrix-style "play lands and cast spells from among ..."

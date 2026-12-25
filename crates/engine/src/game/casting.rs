@@ -6962,6 +6962,15 @@ fn exile_permission_sources(state: &GameState, player: PlayerId) -> Vec<ExilePer
                             None
                         }
                         ExileCastGrantee::EachPlayerOwnExiles => Some(player),
+                        // CR 102.1: "during each player's turn, that player may
+                        // …" grants only the active player, whoever controls
+                        // the source; the whole pool is theirs to use.
+                        ExileCastGrantee::ActivePlayer => {
+                            if !super::players::is_turn_player(state, player) {
+                                return None;
+                            }
+                            None
+                        }
                     };
                     definition
                         .affected

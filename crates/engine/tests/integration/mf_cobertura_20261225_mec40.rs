@@ -706,3 +706,80 @@ fn sokrates_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
+
+// ----------------------------------------------------- Ian Malcolm, Chaotician
+
+const IAN_MALCOLM: &str = "Whenever a player draws their second card each turn, that player exiles the top card of their library.\nDuring each player's turn, that player may cast a spell from among the cards they don't own exiled with Ian Malcolm, and mana of any type can be spent to cast it.";
+
+const DRAW_TWO: &str = "Target player draws two cards.";
+
+/// P0 controls Ian Malcolm and makes `drawer` draw two cards during P0's
+/// turn, so that player exiles a 2/2 costing {1}{G} from the top of their
+/// library. Returns the runner and the exiled creature; P0 has {U}{U}.
+fn ian_exiles_from(drawer: engine::types::player::PlayerId) -> (GameRunner, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Ian Malcolm, Chaotician", 2, 2, IAN_MALCOLM);
+    let draw = sc
+        .add_spell_to_hand_from_oracle(P0, "Draw Two", false, DRAW_TWO)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let bear = sc
+        .add_creature_to_library_top(drawer, "Library Bear", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    sc.with_library_top(drawer, &["Card A", "Card B"]);
+    sc.with_mana_pool(P0, pool(&[ManaType::Blue, ManaType::Blue]));
+    let mut runner = sc.build();
+    runner.cast(draw).target_player(drawer).resolve();
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&bear].zone,
+        engine::types::zones::Zone::Exile,
+        "the second draw makes that player exile their top card"
+    );
+    (runner, bear)
+}
+
+/// CR 102.1 + CR 609.4b: during P0's turn, P0 may cast the card P1 owns that
+/// was exiled with Ian Malcolm, paying {1}{G} with blue mana.
+#[test]
+fn ian_malcolm_lets_the_active_player_cast_an_exiled_card_they_dont_own() {
+    let (mut runner, bear) = ian_exiles_from(P1);
+    cast(&mut runner, bear);
+    drain_stack(&mut runner);
+    let bear = &runner.state().objects[&bear];
+    assert_eq!(bear.zone, engine::types::zones::Zone::Battlefield);
+    assert_eq!(bear.controller, P0);
+}
+
+/// CR 108.3: a card P0 owns that was exiled with Ian Malcolm is not castable
+/// by P0.
+#[test]
+fn ian_malcolm_does_not_let_a_player_cast_their_own_exiled_card() {
+    let (mut runner, bear) = ian_exiles_from(P0);
+    let card_id = runner.state().objects[&bear].card_id;
+    assert!(runner
+        .act(GameAction::CastSpell {
+            object_id: bear,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_err());
+}
+
+#[test]
+fn ian_malcolm_face_has_no_coverage_gap() {
+    let gaps = gaps_with_subtypes(
+        "Ian Malcolm, Chaotician",
+        &[],
+        &["Legendary", "Creature"],
+        &["Human", "Scientist"],
+        IAN_MALCOLM,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
