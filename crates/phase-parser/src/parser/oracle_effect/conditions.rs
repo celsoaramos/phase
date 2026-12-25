@@ -8795,7 +8795,7 @@ fn parse_spent_to_cast_tail(input: &str) -> super::super::oracle_nom::error::Ora
     .parse(input)
 }
 
-fn parse_basic_colored_mana_symbol(
+pub(crate) fn parse_basic_colored_mana_symbol(
     input: &str,
 ) -> super::super::oracle_nom::error::OracleResult<'_, ManaColor> {
     alt((

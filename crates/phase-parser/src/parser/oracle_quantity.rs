@@ -3362,6 +3362,42 @@ pub(crate) fn parse_for_each_clause_expr_with_context(
     })
 }
 
+/// CR 106.3 + CR 601.2h + CR 107.1a: "{U}{U} spent to cast it" — one per
+/// complete group of that many mana of one color spent to cast the object
+/// ("for each {U}{U} spent to cast it, draw a card" — Bladecoil Serpent). A
+/// single symbol counts each mana of the color.
+pub(crate) fn parse_mana_group_spent_for_each(clause: &str) -> Option<QuantityExpr> {
+    let (rest, colors) = nom::multi::many1(
+        crate::parser::oracle_effect::conditions::parse_basic_colored_mana_symbol,
+    )
+    .parse(clause)
+    .ok()?;
+    let color = *colors.first()?;
+    if colors.iter().any(|other| *other != color) {
+        return None;
+    }
+    let (_, scope) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>(" spent to cast "),
+        nom_quantity::parse_mana_spent_self_subject,
+    ))
+    .parse(rest)
+    .ok()?;
+    let spent = QuantityExpr::Ref {
+        qty: QuantityRef::ManaSpentToCast {
+            scope,
+            metric: crate::types::ability::CastManaSpentMetric::OfColor { color },
+        },
+    };
+    Some(match u32::try_from(colors.len()).ok()? {
+        1 => spent,
+        divisor => QuantityExpr::DivideRounded {
+            inner: Box::new(spent),
+            divisor,
+            rounding: crate::types::ability::RoundingMode::Down,
+        },
+    })
+}
+
 /// "<counted>, to a maximum of N" — the counted phrase and its ceiling.
 fn split_for_each_ceiling(clause: &str) -> Option<(&str, i32)> {
     use nom::bytes::complete::{tag, take_until};
@@ -3399,6 +3435,10 @@ fn parse_for_each_clause_expr_with_parser(
     }
 
     if let Some(expr) = parse_other_spells_cast_this_turn_for_each(clause) {
+        return Some(expr);
+    }
+
+    if let Some(expr) = parse_mana_group_spent_for_each(clause) {
         return Some(expr);
     }
 
@@ -8884,6 +8924,36 @@ mod tests {
                 &mut ctx
             ),
             expected(ControllerRef::You)
+        );
+    }
+
+    /// CR 106.3 + CR 601.2h + CR 107.1a: "{U}{U} spent to cast it" counts
+    /// complete pairs; a mixed group is not one color's group.
+    #[test]
+    fn mana_group_spent_counts_complete_groups() {
+        let spent = QuantityExpr::Ref {
+            qty: QuantityRef::ManaSpentToCast {
+                scope: crate::types::ability::CastManaObjectScope::SelfObject,
+                metric: crate::types::ability::CastManaSpentMetric::OfColor {
+                    color: ManaColor::Blue,
+                },
+            },
+        };
+        assert_eq!(
+            parse_mana_group_spent_for_each("{u}{u} spent to cast it"),
+            Some(QuantityExpr::DivideRounded {
+                inner: Box::new(spent.clone()),
+                divisor: 2,
+                rounding: crate::types::ability::RoundingMode::Down,
+            })
+        );
+        assert_eq!(
+            parse_mana_group_spent_for_each("{u} spent to cast it"),
+            Some(spent)
+        );
+        assert_eq!(
+            parse_mana_group_spent_for_each("{u}{b} spent to cast it"),
+            None
         );
     }
 

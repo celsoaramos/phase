@@ -351,3 +351,199 @@ fn spoils_of_the_vault_loses_one_life_per_exiled_card() {
 fn spoils_of_the_vault_naming_the_top_card_exiles_nothing() {
     assert_eq!(spoils_of_the_vault("Filler A"), (0, false, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Bladecoil Serpent {X}{6} Artifact Creature — Serpent 5/4, verbatim Scryfall
+// Oracle text.
+// ---------------------------------------------------------------------------
+
+const BLADECOIL_SERPENT: &str = "When this creature enters, for each {U}{U} spent to cast it, \
+draw a card.\nWhen this creature enters, for each {B}{B} spent to cast it, each opponent \
+discards a card.\nWhen this creature enters, for each {R}{R} spent to cast it, it gets +1/+0 and \
+gains trample and haste until end of turn.";
+
+/// Casts Bladecoil Serpent with X = 0 from `islands` Islands and
+/// `6 - islands` Swamps. Returns (cards P0 drew, cards P1 discarded).
+fn bladecoil(islands: usize) -> (usize, usize) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Card 1", "Card 2", "Card 3", "Card 4"]);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
+    for i in 0..6 {
+        let color = if i < islands {
+            ManaColor::Blue
+        } else {
+            ManaColor::Black
+        };
+        sc.add_basic_land(P0, color);
+    }
+    sc.with_cards_in_hand(P1, &["Theirs 1", "Theirs 2", "Theirs 3", "Theirs 4"]);
+    let serpent = sc
+        .add_creature_to_hand_from_oracle(P0, "Bladecoil Serpent", 5, 4, BLADECOIL_SERPENT)
+        .as_artifact_creature()
+        .with_mana_cost(ManaCost::Cost {
+            generic: 6,
+            shards: vec![ManaCostShard::X],
+        })
+        .id();
+    let mut runner = sc.build();
+    let hand = |runner: &GameRunner, player| {
+        runner
+            .state()
+            .objects
+            .values()
+            .filter(|o| o.owner == player && o.zone == Zone::Hand)
+            .count()
+    };
+    let p1_before = hand(&runner, P1);
+    // The Serpent itself leaves P0's hand.
+    let p0_before = hand(&runner, P0) - 1;
+    let card_id = runner.state().objects[&serpent].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: serpent,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseXValue { .. } => act(&mut runner, GameAction::ChooseX { value: 0 }),
+            WaitingFor::OrderTriggers { triggers, .. } => act(
+                &mut runner,
+                GameAction::OrderTriggers {
+                    order: (0..triggers.len()).collect(),
+                },
+            ),
+            WaitingFor::DiscardChoice {
+                player,
+                cards,
+                count,
+                ..
+            } => {
+                assert_eq!(player, P1);
+                act(
+                    &mut runner,
+                    GameAction::SelectCards {
+                        cards: cards.into_iter().take(count).collect(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. }
+                if runner.state().stack.is_empty()
+                    && runner.state().objects[&serpent].zone == Zone::Battlefield =>
+            {
+                break
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    (hand(&runner, P0) - p0_before, p1_before - hand(&runner, P1))
+}
+
+#[test]
+fn bladecoil_serpent_counts_pairs_of_each_color_spent() {
+    // CR 107.1a: {U}{U} once and {B}{B} twice from 2 Islands and 4 Swamps.
+    assert_eq!(bladecoil(2), (1, 2));
+}
+
+#[test]
+fn bladecoil_serpent_an_unpaired_mana_counts_nothing() {
+    // One {U} is no {U}{U}; five {B} are two {B}{B}.
+    assert_eq!(bladecoil(1), (0, 2));
+}
+
+// ---------------------------------------------------------------------------
+// Clay Champion {X}{4} Artifact Creature — Construct 2/2, verbatim Scryfall
+// Oracle text.
+// ---------------------------------------------------------------------------
+
+const CLAY_CHAMPION: &str = "This creature enters with three +1/+1 counters on it for each \
+{G}{G} spent to cast it.\nWhen this creature enters, choose up to two other target creatures you \
+control. For each {W}{W} spent to cast this creature, put a +1/+1 counter on each of them.";
+
+/// Casts Clay Champion with X = 0 from `forests` Forests and `4 - forests`
+/// Plains, targeting both of P0's Bears. Returns the +1/+1 counters on the
+/// Champion and on each Bear.
+fn clay_champion(forests: usize) -> (u32, u32, u32) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
+    for i in 0..4 {
+        let color = if i < forests {
+            ManaColor::Green
+        } else {
+            ManaColor::White
+        };
+        sc.add_basic_land(P0, color);
+    }
+    let bear_a = sc.add_creature(P0, "Bear A", 2, 2).id();
+    let bear_b = sc.add_creature(P0, "Bear B", 2, 2).id();
+    let champion = sc
+        .add_creature_to_hand_from_oracle(P0, "Clay Champion", 2, 2, CLAY_CHAMPION)
+        .as_artifact_creature()
+        .with_mana_cost(ManaCost::Cost {
+            generic: 4,
+            shards: vec![ManaCostShard::X],
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&champion].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: champion,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseXValue { .. } => act(&mut runner, GameAction::ChooseX { value: 0 }),
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => act(
+                &mut runner,
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(bear_a), TargetRef::Object(bear_b)],
+                },
+            ),
+            WaitingFor::Priority { .. }
+                if runner.state().stack.is_empty()
+                    && runner.state().objects[&champion].zone == Zone::Battlefield =>
+            {
+                break
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let counters = |id| {
+        runner.state().objects[&id]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0)
+    };
+    (counters(champion), counters(bear_a), counters(bear_b))
+}
+
+#[test]
+fn clay_champion_counts_green_and_white_pairs() {
+    // CR 106.3 + CR 601.2h: {G}{G} once (3 counters) and {W}{W} once (one
+    // counter on each chosen Bear).
+    assert_eq!(clay_champion(2), (3, 1, 1));
+}
+
+#[test]
+fn clay_champion_all_green_puts_nothing_on_the_bears() {
+    // Two {G}{G} pairs: six counters; no {W}{W} pair.
+    assert_eq!(clay_champion(4), (6, 0, 0));
+}
