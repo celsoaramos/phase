@@ -2010,6 +2010,13 @@
       "title": "ダメージの発生源",
       "subtitle": "発生源を選択"
     },
+    "shieldSplit": {
+      "title": "軽減の割り振り",
+      "subtitle": "{{shield}}（残り{{remaining}}）のうち、{{source}}からのダメージをいくつ軽減しますか？残りは他の発生源に割り振られます。",
+      "inputAria": "軽減するダメージ",
+      "confirm": "決定",
+      "prevent": "{{source}}から{{value}}軽減"
+    },
     "manifestDread": {
       "title": "戦慄予示",
       "subtitle": "裏向きに予示するカードを選択してください。もう一方はあなたの墓地に置かれます。",

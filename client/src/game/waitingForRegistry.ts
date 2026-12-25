@@ -189,6 +189,7 @@ export const HANDLED_WAITING_FOR_TYPES: ReadonlySet<WaitingFor["type"]> =
     "RetargetChoice",
     "CopyRetarget",
     "DamageSourceChoice",
+    "ShieldPreventionSplit",
     "DiscardToHandSize",
     "MiracleReveal",
     "TributeChoice",

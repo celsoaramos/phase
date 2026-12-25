@@ -11975,14 +11975,6 @@ enum StructuralFeature {
     /// parses, every node is a real variant, and the printed instruction after
     /// the rider never happens.
     CounterExileRiderTailDropped,
-    /// CR 615.7: several sources of one simultaneous damage instruction can deal damage to one
-    /// recipient (Allies at Last: "each deal damage equal to their power to target creature";
-    /// Rakdos Charm: "Each creature deals 1 damage to its controller"). A limited shield there
-    /// ("Prevent the next 4 damage") may be split among those sources, as the recipient's
-    /// controller chooses; the engine offers which source's damage the shield meets first and
-    /// spends it on that damage in full. The card parses, and with no limited shield on a shared
-    /// recipient it works, so nothing else in coverage can see it.
-    SharedShieldSplitUnoffered,
     /// CR 614.6 + CR 615.5 + CR 616.1: a combat damage substitute can move a chosen or
     /// filtered permanent other than its own source off the battlefield during the modified
     /// damage event. Combat may run another recipient's prevention rider before that move,
@@ -12020,7 +12012,6 @@ impl StructuralFeature {
             }
             InertProtectionQualityGrant => "structural:inert_protection_quality_grant",
             CounterExileRiderTailDropped => "structural:counter_exile_rider_tail_dropped",
-            SharedShieldSplitUnoffered => "structural:shared_shield_split_unoffered",
             DamageSubstituteCrossRecipientOrder => {
                 "structural:damage_substitute_cross_recipient_order"
             }
@@ -12052,11 +12043,6 @@ impl StructuralFeature {
             // MEASURED UNHANDLED: a tail outside `counter_tail_family_has_runtime_evidence`
             // never runs (`effects::counter_exile_rider_runs_tail`).
             CounterExileRiderTailDropped => FeatureSupport::Unhandled,
-            // MEASURED UNHANDLED: `damage_substitution_replacements`
-            // (`a_batch_keeps_a_shared_shield_for_the_players_choice`: Mending Hands meets the
-            // Hill Giant's or the Rumbling Baloth's damage in full, giving 3/20 or 0/23; the
-            // 2-and-2 split, 2/21, is never offered).
-            SharedShieldSplitUnoffered => FeatureSupport::Unhandled,
             DamageSubstituteCrossRecipientOrder => FeatureSupport::Unhandled,
             // MEASURED UNHANDLED: `mf_cobertura_20261217_19` — the free cast of the
             // copies cast the exiled original (it ended in the graveyard).
@@ -12532,18 +12518,6 @@ fn extract_ability_features_with_token_statics(
         )
     }) {
         emit_structural(features, StructuralFeature::TargetedExileCopyCastsOriginal);
-    }
-    // CR 615.7: several sources of one instruction can hit one shielded recipient.
-    if matches!(
-        &*def.effect,
-        Effect::EachDealsDamageEqualToPower { .. }
-            | Effect::EachSourceDealsDamage { .. }
-            | Effect::DealDamage {
-                damage_source: Some(crate::types::ability::DamageSource::EachTarget),
-                ..
-            }
-    ) {
-        emit_structural(features, StructuralFeature::SharedShieldSplitUnoffered);
     }
 
     // Condition
@@ -18702,47 +18676,39 @@ mod tests {
     }
 
     /// CR 615.7: a damage instruction whose several sources can hit one recipient (Allies at
-    /// Last, Coordinated Clobbering's "They each deal damage", Rakdos Charm's third mode) is fenced as `shared_shield_split_unoffered`; a fight,
-    /// whose two sources each hit the other (Pit Fight), is not.
+    /// Last, Coordinated Clobbering's "They each deal damage", Rakdos Charm's third mode) offers
+    /// the damaged player the split of a limited shield among those sources
+    /// (`WaitingFor::ShieldPreventionSplit`), so it carries no coverage gap; nor does a fight
+    /// (Pit Fight), whose two sources each hit the other.
     #[test]
-    fn a_shared_recipient_damage_instruction_is_a_coverage_gap() {
-        const TAG: &str = "structural:shared_shield_split_unoffered";
-        type Case = (&'static str, &'static str, &'static [&'static str], bool);
+    fn a_shared_recipient_damage_instruction_has_no_coverage_gap() {
+        type Case = (&'static str, &'static str, &'static [&'static str]);
         let cards: [Case; 4] = [
             (
                 "Coordinated Clobbering",
                 "Tap one or two target untapped creatures you control. They each deal damage equal to their power to target creature an opponent controls.",
                 &["Sorcery"],
-                true,
             ),
             (
                 "Allies at Last",
                 "Affinity for Allies (This spell costs {1} less to cast for each Ally you control.)\nUp to two target creatures you control each deal damage equal to their power to target creature an opponent controls.",
                 &["Instant"],
-                true,
             ),
             (
                 "Rakdos Charm",
                 "Choose one —\n• Exile target player's graveyard.\n• Destroy target artifact.\n• Each creature deals 1 damage to its controller.",
                 &["Instant"],
-                true,
             ),
             (
                 "Pit Fight",
                 "Target creature you control fights another target creature. (Each deals damage equal to its power to the other.)",
                 &["Instant"],
-                false,
             ),
         ];
-        for (name, oracle, types, fenced) in cards {
+        for (name, oracle, types) in cards {
             let face = counter_rider_face(name, oracle, &[], types);
-            let mut features = HashMap::new();
-            extract_card_features(&face, &mut features);
-            assert_eq!(
-                features.get(TAG),
-                fenced.then_some(&FeatureSupport::Unhandled),
-                "{name}"
-            );
+            let gaps = card_face_gaps(&face);
+            assert!(gaps.is_empty(), "{name}: {gaps:?}");
         }
     }
 
@@ -18883,19 +18849,13 @@ mod tests {
             }
             assert_eq!(card_face_gaps(&face), expected_gaps, "{name}");
         }
-        // Instrument control: the structural family is reported where it applies (Rakdos Charm's
-        // `shared_shield_split_unoffered`), so the negative above is not vacuous.
-        let rakdos_charm = counter_rider_face(
-            "Rakdos Charm",
-            "Choose one —\n• Exile target player's graveyard.\n• Destroy target artifact.\n• Each creature deals 1 damage to its controller.",
-            &[],
-            &["Instant"],
-        );
-        let gaps = card_face_gaps(&rakdos_charm);
-        assert!(
-            gaps.iter().any(|gap| gap.starts_with(STRUCTURAL)),
-            "Rakdos Charm: a structural resolver gap: {gaps:?}"
-        );
+        // Instrument control: the structural family is reported where it applies (Dralnu, Lich
+        // Lord's cross-recipient order gap, asserted in the loop), so the negative above is not
+        // vacuous.
+        assert!(CROSS_RECIPIENT_ORDER_GAP.starts_with(STRUCTURAL));
+        assert!(COMBAT_DAMAGE_RIDER_CASES
+            .iter()
+            .any(|case| case.0 == "Dralnu, Lich Lord"));
     }
 
     /// CR 608.2c + CR 614.1a: the card-level verdict. Transcendent Dragon's

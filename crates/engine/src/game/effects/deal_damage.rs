@@ -2580,6 +2580,7 @@ fn run_damage_batch_phases(
         mut schedule,
         awaited_context: _,
         mut lifelink,
+        shield_allotments,
     } = parked;
     // CR 614.9: older saves kept ordinary waiting portions in `remaining` and
     // only capped children in `split`. New ordinary queued portions have context.
@@ -2604,6 +2605,8 @@ fn run_damage_batch_phases(
         ledger.held_riders = Some(held);
         ledger.split_portions = Some(Vec::new());
         ledger.damage_instruction_result = ability.context.direct_damage_result;
+        // CR 615.7: the shield shares chosen before a pause still cap their shields.
+        ledger.shield_allotments = shield_allotments;
     }
     let order = crate::game::players::apnap_order(state);
     let mut portions: std::collections::VecDeque<BatchPortion> =
@@ -2674,6 +2677,45 @@ fn run_damage_batch_phases(
         if !asking && shield_is_still_choosable(state, &proposed, &deferred, &portions, &split) {
             waiting.push_back((ctx, proposed));
             continue;
+        }
+        // CR 615.7: when this portion and another source's damage meet one limited shield and
+        // the shield can't take all of it, the damaged player chooses which damage it takes:
+        // asked here, before the portion's replacement, and kept for the rest of the batch.
+        if let Some(prompt) =
+            shield_split_prompt(state, &proposed, &portions, &split, &waiting, &deferred)
+        {
+            match parked_choice {
+                Some(choice) => deferred.push(choice),
+                None => portions.push_front(BatchPortion::Gated {
+                    ctx,
+                    event: proposed,
+                }),
+            }
+            state.waiting_for = prompt;
+            let remaining = park_waiting(portions, waiting, split);
+            let held = take_held_riders(state);
+            let prevention_tally = take_batch_prevention_tally(state);
+            return park_damage_batch(
+                state,
+                ability,
+                kind,
+                &replaced,
+                Vec::new(),
+                None,
+                ParkedDamageBatch {
+                    deferred,
+                    held,
+                    split: remaining,
+                    outcomes: None,
+                    prevention_tally,
+                    schedule,
+                    awaited_context: None,
+                    lifelink,
+                    shield_allotments: Vec::new(),
+                },
+                boundary,
+                &[],
+            );
         }
         let result = match parked_choice {
             Some(choice) => replacement::repropose_deferred_damage(
@@ -2773,6 +2815,7 @@ fn run_damage_batch_phases(
                         schedule,
                         awaited_context: Some(ctx.named_source()),
                         lifelink,
+                        shield_allotments: Vec::new(),
                     },
                     boundary,
                     &[],
@@ -3409,6 +3452,124 @@ fn shield_is_still_choosable(
             .map(portion_event)
             .chain(split.iter().map(portion_event))
             .any(|other| replacement::damage_event_chooses_among(state, &other, &shields))
+}
+
+/// CR 615.7: "If damage would be dealt to the shielded permanent or player by two or more
+/// applicable sources at the same time, the player or the controller of the permanent chooses
+/// which damage the shield prevents." The prompt this portion owes before its replacement: how
+/// much of a limited shield's remaining capacity goes to this source's damage, when damage from
+/// another source in the batch meets the same shield and the shield can't take all of it.
+/// `None` when no choice is owed: one source, capacity for all of it, a share already chosen,
+/// or only one share possible.
+#[inline(never)]
+fn shield_split_prompt(
+    state: &GameState,
+    proposed: &ProposedEvent,
+    portions: &std::collections::VecDeque<BatchPortion>,
+    split: &std::collections::VecDeque<BatchPortion>,
+    waiting: &std::collections::VecDeque<(DamageContext, ProposedEvent)>,
+    deferred: &[DeferredDamageChoice],
+) -> Option<WaitingFor> {
+    let ProposedEvent::Damage {
+        source_id,
+        target,
+        amount,
+        ..
+    } = proposed
+    else {
+        return None;
+    };
+    if *amount == 0 {
+        return None;
+    }
+    // The other damage of the same simultaneous event still to be replaced.
+    let others: Vec<ProposedEvent> = portions
+        .iter()
+        .chain(split.iter())
+        .map(portion_event)
+        .chain(waiting.iter().map(|(_, event)| event.clone()))
+        .chain(deferred.iter().map(|choice| ProposedEvent::Damage {
+            source_id: choice.source,
+            target: choice.target.clone(),
+            amount: choice.amount,
+            is_combat: choice.is_combat,
+            source_name: None,
+            source_incarnation: None,
+            applied: choice.applied.iter().copied().collect(),
+        }))
+        .filter(|event| {
+            matches!(event, ProposedEvent::Damage { source_id: other, amount, .. }
+                if other != source_id && *amount > 0)
+        })
+        .collect();
+    if others.is_empty() {
+        return None;
+    }
+    replacement::spendable_shields_for(state, proposed)
+        .into_iter()
+        .find_map(|shield| {
+            let (remaining, description) = replacement::limited_shield_capacity(state, shield)?;
+            if remaining == 0
+                || replacement::batch_shield_allotment(state, shield, *source_id, target).is_some()
+            {
+                return None;
+            }
+            let others_amount: u32 = others
+                .iter()
+                .filter(|event| replacement::spendable_shields_for(state, event).contains(&shield))
+                .map(|event| match event {
+                    ProposedEvent::Damage { amount, .. } => *amount,
+                    _ => 0,
+                })
+                .fold(0u32, u32::saturating_add);
+            if others_amount == 0 || amount.saturating_add(others_amount) <= remaining {
+                return None;
+            }
+            // The shield takes as much damage as it can (CR 615.7: each 1 damage is prevented
+            // until it is reduced to 0), so this source takes at least what the others can't.
+            let max = remaining.min(*amount);
+            let min = remaining.saturating_sub(others_amount).min(max);
+            if min == max {
+                return None;
+            }
+            let player = match target {
+                TargetRef::Player(player) => *player,
+                TargetRef::Object(id) => state.objects.get(id)?.controller,
+            };
+            Some(WaitingFor::ShieldPreventionSplit {
+                player,
+                shield,
+                description: description.unwrap_or_default(),
+                damage_source: *source_id,
+                recipient: target.clone(),
+                remaining,
+                min,
+                max,
+            })
+        })
+}
+
+/// CR 615.7: hand the damaged player's share of a shield to the paused batch that asked for it,
+/// the newest parked damage batch. `false` when no batch is parked.
+pub(crate) fn record_shield_allotment(
+    state: &mut GameState,
+    allotment: crate::types::ability::ShieldAllotment,
+) -> bool {
+    let Some(batch) = state
+        .resolution_stack
+        .ability_continuations_from_top_mut()
+        .map(|pending| pending.chain.as_mut())
+        .find(|chain| matches!(chain.effect, Effect::ResumeDamageBatch { .. }))
+    else {
+        return false;
+    };
+    batch
+        .context
+        .parked_damage_batch
+        .get_or_insert_with(Default::default)
+        .shield_allotments
+        .push(allotment);
+    true
 }
 
 /// CR 120.1: the damage event a queued portion proposes, before its gate.
@@ -4125,6 +4286,13 @@ pub(crate) fn park_damage_batch(
         ability,
     );
     let mut node = node;
+    let mut parked = parked;
+    // CR 615.7: the shield shares the batch has been given go with it through the pause.
+    if parked.shield_allotments.is_empty() {
+        if let Some(ledger) = state.damage_batch_ledger.as_ref() {
+            parked.shield_allotments = ledger.shield_allotments.clone();
+        }
+    }
     node.context.damage_delivery_owner = current_damage_delivery_owner();
     // CR 113.7a + CR 608.2h: the parked members resume through the parent's latch,
     // filtered per member (`member_damage_context`), exactly as they were built.
@@ -4519,6 +4687,13 @@ pub(crate) fn hold_riders_for_awaited_portion<T>(
         .parked_damage_batch
         .as_ref()
         .and_then(|parked| parked.awaited_context.clone());
+    // CR 615.7: a shield share chosen for this portion caps the shield the answer applies.
+    let shield_allotments = batch
+        .context
+        .parked_damage_batch
+        .as_ref()
+        .map(|parked| parked.shield_allotments.clone())
+        .unwrap_or_default();
     // CR 608.2f + CR 700.1: the answer re-scans its portion under the guards its batch read
     // (`replacement::continue_replacement` reads them off the parked record only when no ledger
     // is open, so this one carries them).
@@ -4539,6 +4714,7 @@ pub(crate) fn hold_riders_for_awaited_portion<T>(
         split_portions: Some(Vec::new()),
         unpreventable_combat_riders: None,
         damage_instruction_result,
+        shield_allotments,
         ..ledger
     }));
     // CR 615.13: the answered portion's prevention is part of its batch's one application, so

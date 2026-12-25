@@ -188,7 +188,8 @@ fn human_response_model(waiting_for: &WaitingFor, semantic_owner: PlayerId) -> H
         WaitingFor::ChooseXValue { .. } => {
             HumanResponseModel::NumberRange(NumberResponseAction::ChooseX)
         }
-        WaitingFor::PayAmountChoice { .. } => {
+        // CR 615.7: the shield split is answered with the same submitted amount.
+        WaitingFor::PayAmountChoice { .. } | WaitingFor::ShieldPreventionSplit { .. } => {
             HumanResponseModel::NumberRange(NumberResponseAction::PayAmount)
         }
         WaitingFor::AssistPayment { .. } => {
@@ -507,7 +508,7 @@ fn classify_waiting_for(waiting_for: &WaitingFor) -> WaitingClassification {
             None,
             Some(InteractionSlotKind::Single),
         ),
-        WaitingFor::PayAmountChoice { .. } => (
+        WaitingFor::PayAmountChoice { .. } | WaitingFor::ShieldPreventionSplit { .. } => (
             InteractionWaitingForCode::Number,
             None,
             Some(InteractionSlotKind::Single),
@@ -3191,7 +3192,8 @@ fn number_projection(waiting_for: &WaitingFor) -> Option<NumberProjection> {
             max: *max,
             action: NumberResponseAction::ChooseX,
         }),
-        WaitingFor::PayAmountChoice { min, max, .. } => Some(NumberProjection {
+        WaitingFor::PayAmountChoice { min, max, .. }
+        | WaitingFor::ShieldPreventionSplit { min, max, .. } => Some(NumberProjection {
             min: *min,
             max: *max,
             action: NumberResponseAction::PayAmount,
@@ -5680,6 +5682,7 @@ fn selection_projection(
         | WaitingFor::OpponentGuess { .. }
         | WaitingFor::SpellbookDraft { .. }
         | WaitingFor::DamageSourceChoice { .. }
+        | WaitingFor::ShieldPreventionSplit { .. }
         | WaitingFor::ModeChoice { .. }
         | WaitingFor::OptionalCostChoice { .. }
         | WaitingFor::SpliceOffer { .. }

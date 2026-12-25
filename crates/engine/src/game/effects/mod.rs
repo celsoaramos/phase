@@ -7744,6 +7744,7 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             // `NamedChoice` / Scry "If you do, Y").
             | WaitingFor::OpponentGuess { .. }
             | WaitingFor::DamageSourceChoice { .. }
+            | WaitingFor::ShieldPreventionSplit { .. }
             | WaitingFor::MultiTargetSelection { .. }
             | WaitingFor::ReplacementChoice { .. }
             | WaitingFor::OptionalEffectChoice { .. }

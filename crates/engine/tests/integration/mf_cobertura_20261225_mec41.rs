@@ -1,10 +1,13 @@
 //! Faixa C cobertura (mec41): cards played through the production reducer
 //! with their printed Oracle text, each beside a control case.
 
-use engine::game::scenario::{GameScenario, P0, P1};
+use std::collections::VecDeque;
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost};
 use engine::types::phase::Phase;
@@ -426,4 +429,294 @@ fn display_of_dominance_face_has_no_gap() {
         DISPLAY_OF_DOMINANCE,
     );
     assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+// --- CR 615.7: a limited shield split among simultaneous sources ---
+//
+// "If damage would be dealt to the shielded permanent or player by two or more applicable
+// sources at the same time, the player or the controller of the permanent chooses which damage
+// the shield prevents." Each card below has two or more sources deal damage to one recipient at
+// once. A shield of "the next N damage" on that recipient is split as its controller chooses
+// (`WaitingFor::ShieldPreventionSplit`), and the share decides which source's damage goes
+// through: the lifelink source makes it visible.
+
+/// A shield of `n` on `recipient`, cast by P0 before the card.
+fn shield_spell(sc: &mut GameScenario, n: u32) -> ObjectId {
+    sc.add_spell_to_hand_from_oracle(
+        P0,
+        "Mending Hands",
+        true,
+        &format!("Prevent the next {n} damage that would be dealt to any target this turn."),
+    )
+    .with_mana_cost(ManaCost::generic(0))
+    .id()
+}
+
+/// A shield prompt as asked: (chooser, damage source, remaining, min, max).
+type SplitPrompt = (PlayerId, ObjectId, u32, u32, u32);
+
+/// Drive the game until it rests, answering targets in order, modes with `modes`, and each
+/// shield prompt with the next share (or its maximum once the shares run out).
+fn drive(
+    runner: &mut GameRunner,
+    targets: &mut VecDeque<TargetRef>,
+    modes: &[usize],
+    shares: &mut VecDeque<u32>,
+    prompts: &mut Vec<SplitPrompt>,
+) {
+    for _ in 0..200 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::ModeChoice { .. } => GameAction::SelectModes {
+                indices: modes.to_vec(),
+            },
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: targets.pop_front(),
+                }
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => GameAction::OrderTriggers {
+                order: (0..triggers.len()).collect(),
+            },
+            WaitingFor::ShieldPreventionSplit {
+                player,
+                damage_source,
+                remaining,
+                min,
+                max,
+                ..
+            } => {
+                prompts.push((player, damage_source, remaining, min, max));
+                GameAction::SubmitPayAmount {
+                    amount: shares.pop_front().unwrap_or(max),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.pass_holding_team().expect("the holding team passes");
+                continue;
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the game advances");
+    }
+    panic!("the game did not rest");
+}
+
+/// Cast `spell` (P0's), then drive it to rest.
+fn cast_and_drive(
+    runner: &mut GameRunner,
+    spell: ObjectId,
+    targets: Vec<TargetRef>,
+    modes: &[usize],
+    shares: Vec<u32>,
+    prompts: &mut Vec<SplitPrompt>,
+) {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the spell is cast");
+    drive(
+        runner,
+        &mut targets.into(),
+        modes,
+        &mut shares.into(),
+        prompts,
+    );
+}
+
+/// What a shield play came to.
+struct SplitOutcome {
+    prompts: Vec<SplitPrompt>,
+    /// Damage marked on the recipient creature (or life lost by the recipient player).
+    dealt: u32,
+    /// P0's life change (the lifelink source's damage).
+    p0_gain: i32,
+}
+
+/// A battlefield for a spell whose sources are P0's creatures and whose recipient is P1's
+/// creature: the spell, its targets (in announcement order), the lifelink source, the recipient.
+struct SpellTable {
+    spell: ObjectId,
+    targets: Vec<TargetRef>,
+    lifelinker: ObjectId,
+    recipient: ObjectId,
+    modes: Vec<usize>,
+    /// An Aura and its host, attached once the game is built.
+    attach: Option<(ObjectId, ObjectId)>,
+}
+
+/// Play the spell `table` sets up, with a shield of `shield` on the recipient first (none when
+/// `None`), splitting it with `shares`.
+fn play_spell_split(
+    setup: impl Fn(&mut GameScenario) -> SpellTable,
+    shield: Option<u32>,
+    shares: Vec<u32>,
+) -> (SplitOutcome, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let table = setup(&mut sc);
+    let shield_spell = shield.map(|n| shield_spell(&mut sc, n));
+    let mut runner = sc.build();
+    if let Some((aura, host)) = table.attach {
+        engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+    }
+    let mut prompts = Vec::new();
+    if let Some(spell) = shield_spell {
+        cast_and_drive(
+            &mut runner,
+            spell,
+            vec![TargetRef::Object(table.recipient)],
+            &[],
+            Vec::new(),
+            &mut prompts,
+        );
+    }
+    let life_before = runner.state().players[0].life;
+    cast_and_drive(
+        &mut runner,
+        table.spell,
+        table.targets.clone(),
+        &table.modes,
+        shares,
+        &mut prompts,
+    );
+    let state = runner.state();
+    assert!(state.stack.is_empty(), "the spell resolved");
+    let dealt = state.objects[&table.recipient].damage_marked;
+    (
+        SplitOutcome {
+            prompts,
+            dealt,
+            p0_gain: state.players[0].life - life_before,
+        },
+        table.lifelinker,
+    )
+}
+
+/// P0's lifelink source (power `power`) and plain source (power `other`), P1's 0/20 recipient.
+fn two_sources(sc: &mut GameScenario, power: i32, other: i32) -> (ObjectId, ObjectId, ObjectId) {
+    typed_sources(sc, power, other, &[])
+}
+
+/// `two_sources` with both sources of the creature types `subtypes`.
+fn typed_sources(
+    sc: &mut GameScenario,
+    power: i32,
+    other: i32,
+    subtypes: &[&str],
+) -> (ObjectId, ObjectId, ObjectId) {
+    let lifelinker = {
+        let mut b = sc.add_creature(P0, "Lifelink Striker", power, power);
+        b.lifelink();
+        if !subtypes.is_empty() {
+            b.with_subtypes(subtypes.to_vec());
+        }
+        b.id()
+    };
+    let plain = {
+        let mut b = sc.add_creature(P0, "Plain Striker", other, other);
+        if !subtypes.is_empty() {
+            b.with_subtypes(subtypes.to_vec());
+        }
+        b.id()
+    };
+    let recipient = sc.add_creature(P1, "Shielded Wall", 0, 20).id();
+    (lifelinker, plain, recipient)
+}
+
+fn spell_card(sc: &mut GameScenario, name: &str, instant: bool, oracle: &str) -> ObjectId {
+    sc.add_spell_to_hand_from_oracle(P0, name, instant, oracle)
+        .with_mana_cost(ManaCost::generic(0))
+        .id()
+}
+
+/// The common checks: with a shield of 4 on the recipient, the lifelink source (power `ll`)
+/// and the plain one (power `pl`) both meet it, P1 chooses the lifelink source's share inside
+/// `[min, max]`, and each share decides the lifelink gain; with no shield the spell deals it all
+/// and asks nothing.
+#[track_caller]
+fn assert_shield_split(setup: impl Fn(&mut GameScenario) -> SpellTable, ll: u32, pl: u32) {
+    let shield = 4;
+    let total = ll + pl;
+    let max = shield.min(ll);
+    let min = shield.saturating_sub(pl).min(max);
+    assert!(min < max, "the case offers a choice");
+    for share in [min, max] {
+        let (outcome, lifelinker) = play_spell_split(&setup, Some(shield), vec![share]);
+        assert_eq!(
+            outcome.prompts.len(),
+            1,
+            "one split is asked: {:?}",
+            outcome.prompts
+        );
+        let (player, source, remaining, lo, hi) = outcome.prompts[0];
+        assert_eq!(player, P1, "the recipient's controller chooses");
+        assert_eq!(remaining, shield);
+        if source == lifelinker {
+            assert_eq!((lo, hi), (min, max));
+            assert_eq!(outcome.p0_gain, (ll - share) as i32, "share {share}");
+        } else {
+            // The plain source was asked first: its share leaves the rest for the lifelinker.
+            let plain_share = share.min(pl);
+            let left = shield - plain_share;
+            assert_eq!(outcome.p0_gain, ll.saturating_sub(left) as i32);
+        }
+        assert_eq!(outcome.dealt, total - shield, "share {share}");
+    }
+    // Control: no shield, no prompt, all the damage.
+    let (outcome, _) = play_spell_split(&setup, None, Vec::new());
+    assert!(outcome.prompts.is_empty());
+    assert_eq!(outcome.dealt, total);
+    assert_eq!(outcome.p0_gain, ll as i32);
+}
+
+const ALLIES_AT_LAST: &str = "Affinity for Allies (This spell costs {1} less to cast for each Ally you control.)\nUp to two target creatures you control each deal damage equal to their power to target creature an opponent controls.";
+
+#[test]
+fn allies_at_last_lets_the_shield_be_split() {
+    assert_shield_split(
+        |sc| {
+            let (ll, pl, wall) = two_sources(sc, 3, 4);
+            SpellTable {
+                spell: spell_card(sc, "Allies at Last", true, ALLIES_AT_LAST),
+                targets: vec![
+                    TargetRef::Object(ll),
+                    TargetRef::Object(pl),
+                    TargetRef::Object(wall),
+                ],
+                lifelinker: ll,
+                recipient: wall,
+                modes: Vec::new(),
+                attach: None,
+            }
+        },
+        3,
+        4,
+    );
+}
+
+/// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
+/// is offered (CR 615.7).
+#[test]
+fn shared_shield_card_faces_have_no_gap() {
+    type Face = (
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+        &'static [&'static str],
+        &'static str,
+    );
+    let faces: &[Face] = &[
+        ("Allies at Last", &["Affinity"], &["Instant"], &[], "Affinity for Allies (This spell costs {1} less to cast for each Ally you control.)\nUp to two target creatures you control each deal damage equal to their power to target creature an opponent controls."),
+    ];
+    for (name, keywords, types, subtypes, oracle) in faces {
+        let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
+        assert!(gaps.is_empty(), "{name}: {gaps:?}");
+    }
 }

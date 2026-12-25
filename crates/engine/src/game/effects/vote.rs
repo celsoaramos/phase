@@ -477,7 +477,10 @@ fn resolve_per_choice_outcomes(
                 // CR 608.2c: a pick sized by the tally ("you may put a permanent
                 // card … for each free vote") is one aggregate choice too.
                 spec.min.contains_vote_count()
-                    || spec.max.as_ref().is_some_and(QuantityExpr::contains_vote_count)
+                    || spec
+                        .max
+                        .as_ref()
+                        .is_some_and(QuantityExpr::contains_vote_count)
             })
         {
             // player_scope path — single dispatch, fan-out handled by the

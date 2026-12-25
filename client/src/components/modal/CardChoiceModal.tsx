@@ -47,6 +47,7 @@ import { getBoardChoiceView } from "../../viewmodel/gameStateView.ts";
 import { BoosterPackModal, boosterPackEntries } from "./BoosterPackModal.tsx";
 import { NamedChoiceModal, SecretAgendaModal } from "./NamedChoiceModal.tsx";
 import { VoteChoiceModal } from "./VoteChoiceModal.tsx";
+import { ShieldPreventionSplitModal } from "./ShieldPreventionSplitModal.tsx";
 import { SpecializeColorModal } from "./SpecializeColorModal.tsx";
 import { RoomDoorChoiceModal } from "./RoomDoorChoiceModal.tsx";
 import {
@@ -363,6 +364,9 @@ export function CardChoiceModal() {
     case "DamageSourceChoice":
       if (!canActForWaitingState) return null;
       return <DamageSourceModal data={waitingFor.data} />;
+    case "ShieldPreventionSplit":
+      if (!canActForWaitingState) return null;
+      return <ShieldPreventionSplitModal data={waitingFor.data} />;
     case "VoteChoice":
       if (!canActForWaitingState) return null;
       return <VoteChoiceModal data={waitingFor.data} />;
