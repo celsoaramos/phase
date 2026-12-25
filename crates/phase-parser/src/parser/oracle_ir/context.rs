@@ -1365,6 +1365,11 @@ pub struct ParseContext {
     /// the chain; `None` on every standalone parse, which keeps `relative_player_scope`
     /// (then `You`) as the reading.
     pub declared_player_scope: Option<ControllerRef>,
+    /// CR 110.2a: the player a subject-led predicate instructs to put objects onto
+    /// the battlefield ("that player puts this card … onto the battlefield under
+    /// their control"), the nearest antecedent of the control clause's "their".
+    /// Set only while that predicate is lowered; `None` everywhere else.
+    pub entry_instructing_subject: Option<ControllerRef>,
     /// The group a damage clause minted for the player it announces itself, so its own
     /// continuations ("... and 1 damage to each creature that player controls") can name it.
     /// The chunk loop takes it onto the clause.

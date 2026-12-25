@@ -42445,6 +42445,9 @@ fn lower_subject_predicate_ast_body(
             if seeds_source_subject {
                 ctx.subject = Some(TargetFilter::SelfRef);
             }
+            let entry_subject = entry_instructing_subject(&subject, &affected, ctx);
+            let enclosing_entry_subject =
+                std::mem::replace(&mut ctx.entry_instructing_subject, entry_subject);
             let target_population = distributive_target_player(
                 subject.affected.as_ref(),
                 subject.multi_target.as_ref(),
@@ -42470,6 +42473,7 @@ fn lower_subject_predicate_ast_body(
             if seeds_source_subject {
                 ctx.subject = None;
             }
+            ctx.entry_instructing_subject = enclosing_entry_subject;
             ctx.clause_subject_chooser = enclosing_subject_chooser;
             // A subject-led placement names its own follower, which this seam does
             // not resolve to an arranger: no printed card puts an announced target
@@ -44729,6 +44733,42 @@ impl CarriedPlayerSubject {
 /// `ParseContext::clause_subject_chooser`. `None` for the controller (the
 /// resolution chooser already prompts them) and for `SelfRef` (a source object
 /// is never a player chooser).
+/// CR 110.2a + CR 608.2c: the battlefield-entry controller a player subject
+/// names when it is the one instructed to put an object onto the battlefield.
+/// Only a subject that names one announced player exactly qualifies: "that
+/// player" after a clause that declared a player ("choose target opponent"),
+/// in an effect body or a trigger body, or that declared player's own reference. Any other subject leaves the control
+/// clause to its usual antecedents.
+fn entry_instructing_subject(
+    subject: &SubjectPhraseAst,
+    affected: &TargetFilter,
+    ctx: &ParseContext,
+) -> Option<ControllerRef> {
+    match (affected, subject.player_anaphor, &ctx.declared_player_scope) {
+        (TargetFilter::DeclaredPlayer { group }, _, _) => {
+            Some(ControllerRef::DeclaredPlayer { group: *group })
+        }
+        (
+            TargetFilter::ParentTargetController,
+            Some(nom_target::PlayerAnaphor::ThatPlayer),
+            Some(declared @ ControllerRef::DeclaredPlayer { .. }),
+        ) if subject.target.is_none() => Some(declared.clone()),
+        // CR 115.1: the trigger-body spelling of the same "that player", which
+        // inherits the announced player target the chain already proved.
+        (
+            TargetFilter::ParentTarget,
+            None,
+            Some(declared @ ControllerRef::DeclaredPlayer { .. }),
+        ) if subject.inherits_parent
+            && subject.target.is_none()
+            && ctx.chain_prior_targeted_player =>
+        {
+            Some(declared.clone())
+        }
+        _ => None,
+    }
+}
+
 fn non_controller_subject_chooser(subject: &TargetFilter) -> Option<ClauseChooser> {
     (!matches!(subject, TargetFilter::Controller | TargetFilter::SelfRef))
         .then_some(ClauseChooser::Subject)

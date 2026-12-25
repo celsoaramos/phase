@@ -914,3 +914,123 @@ fn bones_mccoy_leaves_an_unchosen_creature_in_the_graveyard() {
     assert_eq!(b.runner.state().objects[&b.bear].zone, Zone::Battlefield);
     assert_eq!(p1p1(&b, b.bear), 0, "the chosen creature never died");
 }
+
+// ---------------------------------------------------------------------------
+// Endless Whispers {2}{B}{B} Enchantment, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const ENDLESS_WHISPERS: &str = "Each creature has \"When this creature dies, choose target \
+opponent. That player puts this card from its owner's graveyard onto the battlefield under \
+their control at the beginning of the next end step.\"";
+
+struct Whispers {
+    runner: GameRunner,
+    /// Owned and controlled by P0.
+    bear: ObjectId,
+    /// Owned and controlled by P1.
+    ogre: ObjectId,
+    murder: ObjectId,
+}
+
+fn whispers() -> Whispers {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["My Filler A", "My Filler B", "My Filler C"]);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B", "Their Filler C"]);
+    sc.add_enchantment_from_oracle(P0, "Endless Whispers", ENDLESS_WHISPERS);
+    let bear = sc.add_creature(P0, "My Bear", 2, 2).id();
+    let ogre = sc.add_creature(P1, "Their Ogre", 3, 3).id();
+    let murder = sc
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, MURDER)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    Whispers {
+        runner: sc.build(),
+        bear,
+        ogre,
+        murder,
+    }
+}
+
+/// Murders `victim`, lets its granted dies trigger resolve, then plays to the
+/// next end step.
+fn whisper_kill(w: &mut Whispers, victim: ObjectId) {
+    let card_id = w.runner.state().objects[&w.murder].card_id;
+    act(
+        &mut w.runner,
+        GameAction::CastSpell {
+            object_id: w.murder,
+            card_id,
+            targets: vec![victim],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..24 {
+        match w.runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => act(
+                &mut w.runner,
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(victim)),
+                },
+            ),
+            WaitingFor::Priority { .. } if w.runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut w.runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert_eq!(
+        w.runner.state().objects[&victim].zone,
+        Zone::Graveyard,
+        "the card waits for the next end step"
+    );
+    w.runner.advance_to_phase(Phase::End);
+    if matches!(
+        w.runner.state().waiting_for,
+        WaitingFor::DeclareAttackers { .. }
+    ) {
+        act(
+            &mut w.runner,
+            GameAction::DeclareAttackers {
+                attacks: Vec::new(),
+                bands: Vec::new(),
+            },
+        );
+        w.runner.advance_to_phase(Phase::End);
+    }
+    w.runner.advance_until_stack_empty();
+}
+
+#[test]
+fn endless_whispers_gives_my_dead_creature_to_my_opponent() {
+    let mut w = whispers();
+    let bear = w.bear;
+    whisper_kill(&mut w, bear);
+    let bear = &w.runner.state().objects[&bear];
+    assert_eq!(bear.zone, Zone::Battlefield);
+    assert_eq!(bear.owner, P0);
+    assert_eq!(bear.controller, P1, "under the chosen opponent's control");
+}
+
+#[test]
+fn endless_whispers_gives_their_dead_creature_to_me() {
+    let mut w = whispers();
+    let ogre = w.ogre;
+    whisper_kill(&mut w, ogre);
+    let ogre = &w.runner.state().objects[&ogre];
+    assert_eq!(ogre.zone, Zone::Battlefield);
+    assert_eq!(ogre.owner, P1);
+    assert_eq!(
+        ogre.controller, P0,
+        "its controller's opponent puts it back"
+    );
+    assert_eq!(
+        w.runner.state().objects[&w.bear].controller,
+        P0,
+        "a creature that never died stays put"
+    );
+}
