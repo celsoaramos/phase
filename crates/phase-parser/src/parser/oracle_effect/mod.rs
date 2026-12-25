@@ -2177,8 +2177,18 @@ fn strip_for_each_chosen_target_prefix(
         Effect::ChooseOneOf { chooser, .. } => {
             tail_is_members_shuffle && *chooser == PlayerFilter::ParentObjectTargetController
         }
-        Effect::Token { owner, .. } => {
-            tail_is_members_shuffle && *owner == TargetFilter::ParentTargetController
+        // CR 111.2: a token created by each target's controller; CR 303.4i +
+        // CR 608.2c: or a token the caster creates attached to each target
+        // ("For each of those creatures, create a Monster Role token attached
+        // to it" — Become Brutes), whose host is the iteration's member.
+        Effect::Token {
+            owner, attach_to, ..
+        } => {
+            tail_is_members_shuffle
+                && (*owner == TargetFilter::ParentTargetController
+                    || (*owner == TargetFilter::Controller
+                        && parsed.sub_ability.is_none()
+                        && *attach_to == Some(TargetFilter::ParentTarget)))
         }
         Effect::RevealUntil { player, .. } => {
             tail_is_members_shuffle && *player == TargetFilter::ParentTargetController
