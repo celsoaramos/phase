@@ -2875,6 +2875,13 @@ pub(crate) fn complete_foretell_cost_move(
             player_id: player,
             object_id,
         });
+        // CR 116.2h + CR 702.143a: the special action delivered the card to
+        // exile face down, so the player foretold a card this turn.
+        super::effects::record_player_action_this_turn(
+            state,
+            player,
+            crate::types::events::PlayerActionKind::Foretell,
+        );
     }
 
     player

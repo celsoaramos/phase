@@ -22361,3 +22361,66 @@ fn feather_copies_the_spell_onto_each_chosen_creature() {
 fn feather_declined_copies_nothing() {
     assert_eq!(feather(false, true), ([6, 1, 2, 1], 5));
 }
+
+const RANAR: &str = "Flying, vigilance\nThe first card you foretell each turn costs {0} to foretell.\nWhenever one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents from the battlefield, create a 1/1 white Spirit creature token with flying.";
+
+/// Foretells two cards in a row with {2} in the pool and Ranar on the
+/// battlefield. Returns the mana left after each foretell.
+fn ranar_foretells() -> (u32, u32) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Ranar the Ever-Watchful", 2, 3, RANAR);
+    let cards: Vec<ObjectId> = (0..2)
+        .map(|i| {
+            s.add_spell_to_hand_from_oracle(P0, &format!("Presságio {i}"), false, "Draw a card.")
+                .with_keyword(Keyword::Foretell(ManaCost::generic(1)))
+                .id()
+        })
+        .collect();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 2]);
+    let mut left = Vec::new();
+    for &card in &cards {
+        let card_id = runner.state().objects[&card].card_id;
+        runner
+            .act(GameAction::Foretell {
+                object_id: card,
+                card_id,
+            })
+            .expect("pré-diz a carta");
+        assert_eq!(runner.state().objects[&card].zone, Zone::Exile);
+        left.push(runner.state().players[0].mana_pool.total() as u32);
+    }
+    (left[0], left[1])
+}
+
+/// CR 116.2h + CR 702.143a: com Ranar, a primeira carta pré-dita no turno não
+/// custa nada; a segunda paga os {2} normais.
+#[test]
+fn ranar_makes_only_the_first_foretell_each_turn_free() {
+    assert_eq!(ranar_foretells(), (2, 0));
+}
+
+/// Controle: sem Ranar, a primeira pré-dição já paga {2}.
+#[test]
+fn foretell_without_ranar_pays_two() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let card = s
+        .add_spell_to_hand_from_oracle(P0, "Presságio", false, "Draw a card.")
+        .with_keyword(engine::types::keywords::Keyword::Foretell(
+            ManaCost::generic(1),
+        ))
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 2]);
+    let card_id = runner.state().objects[&card].card_id;
+    runner
+        .act(GameAction::Foretell {
+            object_id: card,
+            card_id,
+        })
+        .expect("pré-diz a carta");
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+}

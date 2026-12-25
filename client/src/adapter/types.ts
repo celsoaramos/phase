@@ -1287,6 +1287,7 @@ export type SpecialAction =
   | "UnlockDoor"
   | "Plot"
   | "TurnFaceUp"
+  | "Foretell"
   | "RollPlanarDie"
   // CR 116.2c: pay a continuous effect's printed termination cost to end it.
   | "EndContinuousEffect"
@@ -4143,6 +4144,7 @@ export type PlayerActionKind =
   | "Forage"
   | "FaceDilemma"
   | "TurnFaceUp"
+  | "Foretell"
   | { FlippedCoin: { result: "Won" | "Lost" } };
 
 /** CR 602.2 + CR 605.1a + CR 606.1: which kind of activated ability was activated. */

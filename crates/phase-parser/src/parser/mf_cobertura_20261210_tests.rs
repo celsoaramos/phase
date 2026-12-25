@@ -1287,3 +1287,71 @@ fn chosen_set_member_loop_needs_a_restating_noun() {
         "{text}"
     );
 }
+
+/// CR 116.2h + CR 702.143a: Ranar — "the first card you foretell each turn
+/// costs {0} to foretell" frees the {2} foretell action while the controller
+/// has foretold nothing this turn.
+#[test]
+fn ranar_first_foretell_each_turn_is_free() {
+    use crate::types::ability::{
+        Comparator, PlayerScope, QuantityExpr, QuantityRef, StaticCondition,
+    };
+    use crate::types::event_kinds::PlayerActionKind;
+    use crate::types::mana::SpecialAction;
+    use crate::types::statics::{CostModifyMode, StaticMode};
+    let parsed = parse(
+        "The first card you foretell each turn costs {0} to foretell.",
+        "Ranar the Ever-Watchful",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let def = &parsed.statics[0];
+    assert_eq!(
+        def.mode,
+        StaticMode::ReduceActionCost {
+            action: SpecialAction::Foretell,
+            mode: CostModifyMode::Reduce,
+            amount: 2,
+        }
+    );
+    assert_eq!(
+        def.condition,
+        Some(StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::PlayerActionsThisTurn {
+                    player: PlayerScope::Controller,
+                    action: PlayerActionKind::Foretell,
+                },
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        })
+    );
+}
+
+/// Control: "{0} to <action>" is read only for foretell, and the plain plot
+/// reduction keeps no per-turn condition.
+#[test]
+fn zero_cost_action_form_is_foretell_only() {
+    let plot = parse(
+        "Plotting cards from your hand costs {1} less.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    assert!(plot.statics[0].condition.is_none(), "{:?}", plot.statics);
+    let probe = parse(
+        "Plotting cards from your hand costs {0} to foretell.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    assert!(
+        !format!("{:?}", probe.statics).contains("ReduceActionCost"),
+        "{:?}",
+        probe.statics
+    );
+}
