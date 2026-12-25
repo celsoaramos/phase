@@ -3898,6 +3898,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw
         | StaticMode::SurveilLookAdditional { .. }
+        | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
         | StaticMode::CastFromHandFree { .. }
@@ -8090,6 +8091,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw
         | StaticMode::SurveilLookAdditional { .. }
+        | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
         | StaticMode::CastFromHandFree { .. }

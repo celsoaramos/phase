@@ -14268,6 +14268,39 @@ fn static_urza_planeswalker_loyalty_activation_limit_is_self_scoped() {
     assert_eq!(def.affected, Some(TargetFilter::SelfRef));
 }
 
+/// CR 606.4 + CR 606.5: Carth the Lion's additional loyalty cost lowers to
+/// `ModifyLoyaltyCost`, scoped to planeswalkers you control (only a
+/// permanent's controller activates its loyalty abilities, CR 606.3); the
+/// object-scoped "loyalty abilities of ~" form is self-scoped. A symbol the
+/// shared loyalty combinator declines (`[+X]`) leaves the line unparsed.
+#[test]
+fn static_additional_loyalty_cost_lowers_to_modify_loyalty_cost() {
+    let def = parse_static_line(
+        "Planeswalkers' loyalty abilities you activate cost an additional [+1] to activate.",
+    )
+    .unwrap();
+    assert_eq!(def.mode, StaticMode::ModifyLoyaltyCost { delta: 1 });
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::new(TypeFilter::Planeswalker).controller(ControllerRef::You),
+        ))
+    );
+
+    let own =
+        parse_static_line("Loyalty abilities of ~ cost an additional [+1] to activate.").unwrap();
+    assert_eq!(own.mode, StaticMode::ModifyLoyaltyCost { delta: 1 });
+    assert_eq!(own.affected, Some(TargetFilter::SelfRef));
+
+    assert!(!matches!(
+        parse_static_line(
+            "Planeswalkers' loyalty abilities you activate cost an additional [+X] to activate."
+        )
+        .map(|def| def.mode),
+        Some(StaticMode::ModifyLoyaltyCost { .. })
+    ));
+}
+
 /// CR 606.3: the count axis composes (`twice`/`thrice`/N) — no printed card
 /// carries the thrice/N-time loyalty shape yet, so these are labeled
 /// combinator tests, not card tests.

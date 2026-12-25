@@ -1770,6 +1770,18 @@ pub enum StaticMode {
     SurveilLookAdditional {
         count: u32,
     },
+    /// CR 606.4 + CR 606.5: "Planeswalkers' loyalty abilities you activate cost
+    /// an additional [+1] to activate" (Carth the Lion) — every loyalty ability
+    /// of an affected permanent costs `delta` more loyalty to activate. CR 606.5
+    /// combines the printed and the additional loyalty costs into one cost to
+    /// add or remove counters: under `delta: 1` a [+1] adds two counters, a
+    /// [−4] removes three and a [−1] neither adds nor removes any. The affected
+    /// permanents are the definition's `affected` filter; a loyalty ability is
+    /// activated only by its permanent's controller (CR 606.3), so "you
+    /// activate" is that filter's controller scope.
+    ModifyLoyaltyCost {
+        delta: i32,
+    },
     /// CR 604.2 + CR 305.1: Static ability granting permission to play/cast
     /// matching cards from the graveyards its `pool` names. A self-referential
     /// permission's castable zones are its `active_zones`, which may include
@@ -2926,6 +2938,7 @@ pub enum StaticModeKind {
     RevealHand,
     RevealFirstDraw,
     SurveilLookAdditional,
+    ModifyLoyaltyCost,
     GraveyardCastPermission,
     TopOfLibraryCastPermission,
     TopOfLibraryHasPlot,
@@ -3126,6 +3139,7 @@ impl StaticMode {
             StaticMode::RevealHand { .. } => StaticModeKind::RevealHand,
             StaticMode::RevealFirstDraw => StaticModeKind::RevealFirstDraw,
             StaticMode::SurveilLookAdditional { .. } => StaticModeKind::SurveilLookAdditional,
+            StaticMode::ModifyLoyaltyCost { .. } => StaticModeKind::ModifyLoyaltyCost,
             StaticMode::GraveyardCastPermission { .. } => StaticModeKind::GraveyardCastPermission,
             StaticMode::TopOfLibraryCastPermission { .. } => {
                 StaticModeKind::TopOfLibraryCastPermission
@@ -3318,6 +3332,7 @@ impl StaticMode {
             | StaticMode::RevealHand { .. }
             | StaticMode::RevealFirstDraw
             | StaticMode::SurveilLookAdditional { .. }
+            | StaticMode::ModifyLoyaltyCost { .. }
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
             | StaticMode::TopOfLibraryHasPlot
@@ -3501,6 +3516,7 @@ impl Hash for StaticMode {
             StaticMode::RevealHand { who } => who.hash(state),
             StaticMode::RevealFirstDraw => {}
             StaticMode::SurveilLookAdditional { count } => count.hash(state),
+            StaticMode::ModifyLoyaltyCost { delta } => delta.hash(state),
             StaticMode::CantBeBlockedExceptBy { kind } => match kind {
                 // TargetFilter does not implement Hash; discriminant only.
                 BlockExceptionKind::Quality(_) => {}
@@ -3726,6 +3742,7 @@ impl StaticMode {
             | StaticMode::RevealHand { .. }
             | StaticMode::RevealFirstDraw
             | StaticMode::SurveilLookAdditional { .. }
+            | StaticMode::ModifyLoyaltyCost { .. }
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
             | StaticMode::TopOfLibraryHasPlot
@@ -4169,6 +4186,7 @@ impl fmt::Display for StaticMode {
             StaticMode::SurveilLookAdditional { count } => {
                 write!(f, "SurveilLookAdditional({count})")
             }
+            StaticMode::ModifyLoyaltyCost { delta } => write!(f, "ModifyLoyaltyCost({delta})"),
             // Tier 1
             StaticMode::CantBeBlocked => write!(f, "CantBeBlocked"),
             StaticMode::CantBeBlockedExceptBy { kind } => match kind {
@@ -4507,6 +4525,14 @@ impl FromStr for StaticMode {
                 .map_or_else(
                     || StaticMode::Other(s.to_string()),
                     |count| StaticMode::SurveilLookAdditional { count },
+                ),
+            s if s.starts_with("ModifyLoyaltyCost(") => s
+                .strip_prefix("ModifyLoyaltyCost(")
+                .and_then(|inner| inner.strip_suffix(')'))
+                .and_then(|delta| delta.parse().ok())
+                .map_or_else(
+                    || StaticMode::Other(s.to_string()),
+                    |delta| StaticMode::ModifyLoyaltyCost { delta },
                 ),
             s if s.starts_with("ModifyActivationLimit(") => {
                 let inner = s
@@ -5766,6 +5792,8 @@ mod tests {
             },
             StaticMode::RevealFirstDraw,
             StaticMode::SurveilLookAdditional { count: 2 },
+            StaticMode::ModifyLoyaltyCost { delta: 1 },
+            StaticMode::ModifyLoyaltyCost { delta: -1 },
             // Tier 1: keyword/evasion statics
             StaticMode::CantBeBlocked,
             StaticMode::CantBeBlockedExceptBy {

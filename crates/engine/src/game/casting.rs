@@ -753,6 +753,11 @@ pub(crate) fn activation_ability_definition(
             state, source_id, cost,
         ));
     }
+    // CR 606.4 + CR 606.5: a loyalty ability's activation cost includes every
+    // additional loyalty cost (Carth the Lion), folded into one loyalty cost.
+    if let Some(cost) = ability.cost.as_mut() {
+        super::planeswalker::apply_loyalty_cost_modifiers(state, source_id, cost);
+    }
     if matches!(ability.effect.as_ref(), Effect::Encore) {
         if let Some(ref mut cost) = ability.cost {
             super::keywords::concretize_encore_mana_value_in_ability_cost(state, source_id, cost);

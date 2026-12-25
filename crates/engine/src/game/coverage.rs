@@ -288,6 +288,7 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             | StaticMode::RevealHand { .. }
             | StaticMode::RevealFirstDraw
             | StaticMode::SurveilLookAdditional { .. }
+            | StaticMode::ModifyLoyaltyCost { .. }
             // CR 614.1c + CR 122.1: EntersWithAdditionalCounters carries the
             // CounterType + fixed count. Runtime enforcement is in the
             // battlefield-entry counter hook in effects/change_zone.rs, which
@@ -15448,6 +15449,7 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             StaticMode::SurveilLookAdditional { .. } => {
                 effective_lower.contains("each time you surveil")
             }
+            StaticMode::ModifyLoyaltyCost { .. } => effective_lower.contains("loyalty abilities"),
             // CR 601.2f: ReduceCost / RaiseCost / MinimumCost coverage markers,
             // discriminated by the `mode` axis. Trinisphere's "would cost less than"
             // distinguishes Minimum from Reduce ("less to cast") and Raise ("more").

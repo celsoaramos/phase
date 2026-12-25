@@ -1340,6 +1340,12 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // CR 606.4 + CR 606.5: "<subject>' loyalty abilities you activate cost an
+    // additional [+N] to activate" (Carth the Lion).
+    if let Some(def) = parse_loyalty_cost_modifier_static(&tp, &text) {
+        return Some(def);
+    }
+
     // CR 510.1c: Attached-object conditional variants must precede the generic
     // inverted "As long as ..." rewrite so the condition binds to the
     // enchanted/equipped creature rather than becoming an unrecognized SelfRef

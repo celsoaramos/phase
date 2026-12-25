@@ -349,3 +349,96 @@ fn wall_of_shadows_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+// --- Carth the Lion: CR 606.4 + CR 606.5 additional loyalty cost ---
+
+const CARTH_THE_LION: &str = "Whenever Carth enters or a planeswalker you control dies, look at the top seven cards of your library. You may reveal a planeswalker card from among them and put it into your hand. Put the rest on the bottom of your library in a random order.\nPlaneswalkers' loyalty abilities you activate cost an additional [+1] to activate.";
+
+const LOYALTY_WALKER: &str = "+1: You gain 1 life.\n\u{2212}1: You gain 2 life.\n\u{2212}3: You gain 3 life.\n\u{2212}4: You gain 4 life.";
+
+/// Activates `LOYALTY_WALKER`'s ability `index` (0: [+1], 1: [−1], 2: [−3],
+/// 3: [−4]) from 3 loyalty, with Carth controlled by `carth` (or absent), and
+/// returns the walker's loyalty after paying the cost (0 once it has left the
+/// battlefield), or `None` when the activation is refused.
+fn walker_loyalty_after(
+    carth: Option<engine::types::player::PlayerId>,
+    index: usize,
+) -> Option<u32> {
+    walker_after(carth, index).map(|(loyalty, _)| loyalty)
+}
+
+/// [`walker_loyalty_after`] with the stack size right after the activation.
+fn walker_after(
+    carth: Option<engine::types::player::PlayerId>,
+    index: usize,
+) -> Option<(u32, usize)> {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    if let Some(owner) = carth {
+        scenario.add_creature_from_oracle(owner, "Carth the Lion", 3, 5, CARTH_THE_LION);
+    }
+    let walker = scenario
+        .add_planeswalker_from_oracle(P0, "Test Walker", "Test", 3, LOYALTY_WALKER)
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: walker,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .ok()?;
+    let stack = runner.state().stack.len();
+    assert!(stack >= 1, "the ability is on the stack");
+    // A walker left with no loyalty is put into its owner's graveyard (CR 704.5i).
+    let loyalty = runner
+        .state()
+        .objects
+        .get(&walker)
+        .filter(|walker| walker.zone == engine::types::zones::Zone::Battlefield)
+        .and_then(|walker| walker.loyalty)
+        .unwrap_or(0);
+    Some((loyalty, stack))
+}
+
+#[test]
+fn carth_the_lion_adds_one_loyalty_to_each_cost() {
+    // CR 606.5's own example: a [+1] puts two counters, a [−3] removes two.
+    assert_eq!(walker_loyalty_after(Some(P0), 0), Some(5));
+    assert_eq!(walker_loyalty_after(Some(P0), 2), Some(1));
+    // A [−1] becomes a cost that adds and removes nothing.
+    assert_eq!(walker_loyalty_after(Some(P0), 1), Some(3));
+}
+
+#[test]
+fn carth_the_lion_makes_an_otherwise_unaffordable_minus_ability_activatable() {
+    // CR 606.6: the [−4] counts the additional cost, so 3 loyalty suffices.
+    assert_eq!(walker_loyalty_after(None, 3), None);
+    assert_eq!(walker_loyalty_after(Some(P0), 3), Some(0));
+    // The walker paid its last loyalty and died (CR 704.5i), so Carth's own
+    // "a planeswalker you control dies" trigger waits above the ability.
+    assert_eq!(walker_after(Some(P0), 3).map(|(_, stack)| stack), Some(2));
+}
+
+#[test]
+fn loyalty_costs_are_unchanged_without_your_carth() {
+    assert_eq!(walker_loyalty_after(None, 0), Some(4));
+    assert_eq!(walker_loyalty_after(None, 2), Some(0));
+    // An opponent's Carth changes only the abilities that player activates.
+    assert_eq!(walker_loyalty_after(Some(P1), 0), Some(4));
+    assert_eq!(walker_loyalty_after(Some(P1), 2), Some(0));
+}
+
+#[test]
+fn carth_the_lion_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Carth the Lion",
+            &[],
+            &["Creature"],
+            &["Human", "Warrior"],
+            CARTH_THE_LION
+        ),
+        Vec::<String>::new()
+    );
+}
