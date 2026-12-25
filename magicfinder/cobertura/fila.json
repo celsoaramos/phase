@@ -1006,10 +1006,10 @@
   },
   {
    "carta": "Melira, the Living Cure",
-   "estado": "bloqueada",
-   "grupo": 117,
-   "motivo": "Substituição 'you get one poison counter and you can't get additional poison counters this turn' não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec39): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec39",
+   "grupo": 117
   },
   {
    "carta": "Mavinda, Students' Advocate",
@@ -1513,9 +1513,9 @@
   {
    "carta": "Desert Cenote",
    "estado": "bloqueada",
-   "grupo": 194,
-   "motivo": "o trecho \"As ~ enters, choose up to two colors from among cards in your hand\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"choose up to two colors from among cards in your hand\" pede uma escolha de até duas cores limitada às cores dos cards na mão; a escolha de cor ao entrar só aceita uma cor de uma lista fixa.",
+   "branch": "card/mf-cobertura-20261225-mec39",
+   "grupo": 194
   },
   {
    "carta": "Helm of Kaldra",
@@ -2384,10 +2384,10 @@
   },
   {
    "carta": "Flames of the Blood Hand",
-   "estado": "bloqueada",
-   "grupo": 321,
-   "motivo": "Substituição de ganho de vida para 'that player or that planeswalker's controller' (CR 614.1a) não existe; aproximar por 'can't gain life' mudaria a ordem de substituições (CR 616.1).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec39): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec39",
+   "grupo": 321
   },
   {
    "carta": "Evolving Adaptive",
@@ -2419,10 +2419,10 @@
   },
   {
    "carta": "Island Sanctuary",
-   "estado": "bloqueada",
-   "grupo": 326,
-   "motivo": "\"você pode pular a compra da etapa de compra; se pular, só pode ser atacado por criaturas com voar e/ou travessia de ilha\": falta a reposição opcional de compra com efeito ligado",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec39): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec39",
+   "grupo": 326
   },
   {
    "carta": "Ichor Elixir",
@@ -2989,10 +2989,10 @@
   },
   {
    "carta": "Blood of the Martyr",
-   "estado": "bloqueada",
-   "grupo": 424,
-   "motivo": "o trecho \"if damage would be dealt to any creature, you may have that damage dealt to you\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec39): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec39",
+   "grupo": 424
   },
   {
    "carta": "Casey & Raph, Hotheads",
@@ -3119,10 +3119,10 @@
   },
   {
    "carta": "Archfiend of Spite",
-   "estado": "bloqueada",
-   "grupo": 443,
-   "motivo": "o custo do 'unless' é 'sacrifice that many permanents' — SacrificeRequirement/CostObjectCount só guarda contagem fixa (u32); a contagem pela quantidade do evento pede quantidade dinâmica no custo de sacrifício.",
-   "branch": "card/mf-cobertura-20261224-cel46"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec39): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec39",
+   "grupo": 443
   },
   {
    "carta": "Sacred Ground",
@@ -4650,9 +4650,10 @@
   },
   {
    "carta": "Tectonic Split",
-   "estado": "bloqueada",
-   "grupo": 7,
-   "motivo": "\"As an additional cost to cast this spell, sacrifice half the lands you control, rounded up\": o custo de sacrifício só aceita número fixo (CostObjectCount Exactly/AtLeast); metade arredondada precisa de contagem dinâmica no custo"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec39): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec39",
+   "grupo": 7
   },
   {
    "carta": "Etrata, the Silencer",
@@ -7089,10 +7090,10 @@
   },
   {
    "carta": "Joint Assault",
-   "estado": "bloqueada",
-   "grupo": 5,
-   "motivo": "\"that creature\" pede um filtro relacional \"a criatura emparelhada com o alvo\" (só existe SourceOrPaired, relativo à fonte) e a condição \"if it's paired with a creature\" é engolida; única carta da classe.",
-   "branch": "card/mf-cobertura-20261224-cel46"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec39): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec39",
+   "grupo": 5
   },
   {
    "carta": "Lethal Throwdown",
