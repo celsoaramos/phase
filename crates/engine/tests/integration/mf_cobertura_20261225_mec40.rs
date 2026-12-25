@@ -442,3 +442,162 @@ fn carth_the_lion_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------------------
+// Old Fat Spider Can't See Me
+// ---------------------------------------------------------------------------
+
+const OLD_FAT_SPIDER: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\nI — Target creature you control gains hexproof for as long as this Saga remains on the battlefield.\nII — Prevent all damage that would be dealt by up to one target creature for as long as this Saga remains on the battlefield.\nIII, IV — Draw a card.";
+
+const PREY_UPON: &str = "Target creature you control fights target creature you don't control.";
+
+const DISENCHANT: &str = "Destroy target artifact or enchantment.";
+
+/// What chapter II's single target is, if any.
+#[derive(Clone, Copy)]
+enum ChapterTwoTarget {
+    Ogre,
+    Declined,
+}
+
+/// The Saga (one lore counter) reaches chapter II after P0's draw step and
+/// shields `chapter_two`'s choice; `destroy_saga` then has P0 Disenchant it.
+/// P0's 2/2 bear then fights P1's 3/3 ogre. Returns (bear survived, damage
+/// marked on the ogre).
+fn old_fat_spider_fight(chapter_two: ChapterTwoTarget, destroy_saga: bool) -> (bool, u32) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Forest"; 6]);
+    let saga = sc
+        .add_enchantment_from_oracle(P0, "Old Fat Spider Can't See Me", "")
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(OLD_FAT_SPIDER)
+        .id();
+    sc.with_counter(saga, engine::types::counter::CounterType::Lore, 1);
+    let bear = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let ogre = sc.add_creature(P1, "Gray Ogre", 3, 3).id();
+    let prey = sc
+        .add_spell_to_hand_from_oracle(P0, "Prey Upon", false, PREY_UPON)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let disenchant = sc
+        .add_spell_to_hand_from_oracle(P0, "Disenchant", true, DISENCHANT)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P0;
+        state.phase = Phase::Draw;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    runner.advance_to_phase(Phase::PreCombatMain);
+    let mut asked = false;
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                asked = true;
+                assert!(
+                    target_slots[0]
+                        .legal_targets
+                        .contains(&TargetRef::Object(ogre)),
+                    "chapter II may target any creature"
+                );
+                let target = match chapter_two {
+                    ChapterTwoTarget::Ogre => Some(TargetRef::Object(ogre)),
+                    ChapterTwoTarget::Declined => None,
+                };
+                runner
+                    .act(GameAction::ChooseTarget { target })
+                    .expect("chapter II's target is chosen");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert!(asked, "chapter II asks for its optional target");
+    assert_eq!(runner.state().phase, Phase::PreCombatMain);
+    if destroy_saga {
+        cast(&mut runner, disenchant);
+        choose_targets(&mut runner, &[saga]);
+        drain_stack(&mut runner);
+        assert!(
+            !runner.state().battlefield.contains(&saga),
+            "the Saga is destroyed"
+        );
+    }
+    cast(&mut runner, prey);
+    choose_targets(&mut runner, &[bear, ogre]);
+    drain_stack(&mut runner);
+    (
+        runner.state().battlefield.contains(&bear),
+        runner.state().objects[&ogre].damage_marked,
+    )
+}
+
+/// Answer each target prompt with the next object (a slot with a single
+/// legal choice is filled by the engine and asks nothing), then check that
+/// the spell was cast.
+fn choose_targets(runner: &mut GameRunner, wanted: &[ObjectId]) {
+    for &object in wanted {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::TargetSelection { .. }
+        ) {
+            runner
+                .act(GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(object)),
+                })
+                .expect("the target is chosen");
+        }
+    }
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "the spell is cast, got {:?}",
+        runner.state().waiting_for
+    );
+}
+
+#[test]
+fn old_fat_spider_chapter_two_prevents_damage_dealt_by_its_target() {
+    // The ogre's 3 fight damage is prevented; the bear's 2 still lands.
+    assert_eq!(
+        old_fat_spider_fight(ChapterTwoTarget::Ogre, false),
+        (true, 2)
+    );
+}
+
+#[test]
+fn old_fat_spider_shield_ends_when_the_saga_leaves() {
+    // CR 611.2b: the duration ended with the Saga, so the ogre kills the bear.
+    assert_eq!(
+        old_fat_spider_fight(ChapterTwoTarget::Ogre, true),
+        (false, 2)
+    );
+}
+
+#[test]
+fn old_fat_spider_chapter_two_with_no_target_prevents_nothing() {
+    assert_eq!(
+        old_fat_spider_fight(ChapterTwoTarget::Declined, false),
+        (false, 2)
+    );
+}
+
+#[test]
+fn old_fat_spider_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Old Fat Spider Can't See Me",
+            &[],
+            &["Enchantment"],
+            &["Saga"],
+            OLD_FAT_SPIDER
+        ),
+        Vec::<String>::new()
+    );
+}

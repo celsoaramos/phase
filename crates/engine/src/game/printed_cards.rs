@@ -792,7 +792,10 @@ fn copiable_replacement_definitions(obj: &GameObject) -> Arc<Vec<ReplacementDefi
 pub(crate) fn is_runtime_control_gated_replacement(def: &ReplacementDefinition) -> bool {
     matches!(
         def.condition,
-        Some(ReplacementCondition::ControllerControlsSource { .. })
+        Some(
+            ReplacementCondition::ControllerControlsSource { .. }
+                | ReplacementCondition::SourceOnBattlefield { .. }
+        )
     )
 }
 

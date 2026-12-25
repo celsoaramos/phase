@@ -11540,6 +11540,7 @@ pub(crate) fn apply_optional_target_fixup(clause: &mut ParsedEffectClause, claus
     // untyped-slot guard in the multi-slot splitter (`multi_target_list.rs`).
     if filter == &TargetFilter::Any
         && !matches!(clause.effect, Effect::EachSourceDealsDamage { .. })
+        && !prevention_declares_source_slot(&clause.effect)
     {
         return;
     }
@@ -11547,6 +11548,25 @@ pub(crate) fn apply_optional_target_fixup(clause: &mut ParsedEffectClause, claus
         return;
     };
     clause.multi_target = Some(spec);
+}
+
+/// CR 115.6 + CR 609.7a: a source-scoped prevention ("prevent all damage that
+/// would be dealt by up to one target creature") announces its slot on the
+/// declared damage SOURCE (`ParentTargetSlot { index: 0 }` inside
+/// `damage_source_filter`), while its `Any` recipient is an untargeted scope.
+/// The `Any` guard in [`apply_optional_target_fixup`] must not drop the printed
+/// optional count on that source slot.
+fn prevention_declares_source_slot(effect: &Effect) -> bool {
+    let Effect::PreventDamage {
+        damage_source_filter: Some(TargetFilter::And { filters }),
+        ..
+    } = effect
+    else {
+        return false;
+    };
+    filters
+        .iter()
+        .any(|f| matches!(f, TargetFilter::ParentTargetSlot { index: 0 }))
 }
 
 /// CR 115.10a + CR 608.2d: Recover "verb up to N <filter>" when the phrase omits the word

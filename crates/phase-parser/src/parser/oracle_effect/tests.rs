@@ -102262,6 +102262,59 @@ fn prevent_dealt_by_target_source_binds_declared_slot_not_recipient() {
     assert_eq!(lowered[0], lowered[1], "both word orders lower identically");
 }
 
+/// CR 115.6 + CR 609.7a + CR 611.2b: the declared damage source may be announced
+/// as "up to one target <source>" with a stated presence window. It keeps the
+/// source-scoped slot, carries the optional count on the clause, and the
+/// window rides as the stated duration. Any wider count on the source is
+/// refused, because the source binds the single slot 0.
+#[test]
+fn prevent_dealt_by_up_to_one_target_source_is_an_optional_declared_slot() {
+    let def = parse_effect_chain(
+        "Prevent all damage that would be dealt by up to one target creature for as long as ~ remains on the battlefield.",
+        AbilityKind::Spell,
+    );
+    let Effect::PreventDamage {
+        damage_source_filter: Some(TargetFilter::And { filters }),
+        target: TargetFilter::Any,
+        ..
+    } = &*def.effect
+    else {
+        panic!(
+            "expected a source-scoped PreventDamage, got {:#?}",
+            def.effect
+        );
+    };
+    assert!(matches!(
+        filters.as_slice(),
+        [
+            TargetFilter::ParentTargetSlot { index: 0 },
+            TargetFilter::Typed(_)
+        ]
+    ));
+    assert_eq!(
+        def.multi_target,
+        Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 }))
+    );
+    let stated = def.duration.clone().or_else(|| match &*def.effect {
+        Effect::PreventDamage {
+            prevention_duration,
+            ..
+        } => prevention_duration.clone(),
+        _ => None,
+    });
+    assert_eq!(stated, Some(Duration::WhileHostOnBattlefield));
+
+    let wider = parse_effect_chain(
+        "Prevent all damage that would be dealt by up to two target creatures this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*wider.effect, Effect::Unimplemented { .. }),
+        "a multi-slot source cannot bind slot 0: {:#?}",
+        wider.effect
+    );
+}
+
 /// CR 609.7 + CR 615.2: the all-damage scope and a spell source ("instant or
 /// sorcery spell", Hidden Retreat) reach the same source-scoped building block
 /// as the "would deal" wording (Dromoka's Command): a declared source slot whose

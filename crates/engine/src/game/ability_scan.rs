@@ -7453,6 +7453,7 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
             source: _,
             controller: _,
         } => Axes::NONE,
+        ReplacementCondition::SourceOnBattlefield { source: _ } => Axes::NONE,
         ReplacementCondition::Unrecognized { text: _ } => Axes::NONE,
     }
 }

@@ -9305,6 +9305,20 @@ pub(crate) fn controller_controls_source_gate(
     })
 }
 
+/// CR 611.2b + CR 702.26f: the presence gate for a "for as long as [source]
+/// remains on the battlefield" duration. Phasing never changes a permanent's
+/// zone, but a phased-out permanent is treated as though it does not exist
+/// (CR 702.26b), so the effect can no longer see it and the duration ends — the
+/// phased-in requirement is load-bearing, exactly as in
+/// [`controller_controls_source_gate`]. Single authority shared by the
+/// `SourceOnBattlefield` condition arm, the install seam and the lapse prunes.
+pub(crate) fn source_on_battlefield_gate(state: &GameState, source: ObjectId) -> bool {
+    state
+        .objects
+        .get(&source)
+        .is_some_and(|o| o.zone == Zone::Battlefield && o.is_phased_in())
+}
+
 /// Evaluate a replacement condition against the current game state.
 /// Returns `true` if the replacement should apply, `false` if it should be skipped.
 /// CR 608.2c + CR 109.5: Quantity-resolution context for a replacement condition.
@@ -10286,6 +10300,11 @@ fn evaluate_replacement_condition(
             source,
             controller: installer,
         } => controller_controls_source_gate(state, *source, *installer),
+        // CR 611.2b + CR 702.26f: "for as long as [source] remains on the
+        // battlefield" — the presence reading, with no control axis.
+        ReplacementCondition::SourceOnBattlefield { source } => {
+            source_on_battlefield_gate(state, *source)
+        }
         // CR 614.1a: "you may instead create …" is a replacement effect (the word
         // "instead"). The "first time you would create one or more tokens each turn"
         // window is per-PLAYER (the Oracle's "you"), NOT per-source: it is consumed

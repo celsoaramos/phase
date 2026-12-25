@@ -14668,6 +14668,7 @@ fn replacement_condition_reads_filter_population(
         | ReplacementCondition::DuringUntapStep { step_owner: _ }
         | ReplacementCondition::DuringDrawStep { .. }
         | ReplacementCondition::ControllerControlsSource { .. }
+        | ReplacementCondition::SourceOnBattlefield { .. }
         | ReplacementCondition::Unrecognized { .. } => false,
     }
 }

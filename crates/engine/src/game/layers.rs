@@ -1479,6 +1479,68 @@ pub(crate) fn prune_lapsed_controller_controls_source(state: &mut GameState) {
     }
 }
 
+/// CR 611.2b + CR 702.26f + CR 400.7: end every "for as long as [source]
+/// remains on the battlefield" replacement whose captured source left the
+/// battlefield (`departed`, the battlefield-exit hook) or no longer passes the
+/// shared presence gate (`replacement::source_on_battlefield_gate` — gone, or
+/// phased out). Dropped from object base+live and from the floating
+/// `pending_damage_replacements` registry alike, so the effect cannot begin
+/// again when the source returns as a new object at the same storage id or
+/// phases back in (CR 611.2b: the duration ended).
+///
+/// `departed` is `Some` only on the battlefield-exit hook, which runs OUTSIDE
+/// `evaluate_layers` and so marks layers full on change; the layer-pass caller
+/// passes `None` and relies on its own unconditional clean mark.
+pub(crate) fn prune_lapsed_source_on_battlefield(
+    state: &mut GameState,
+    departed: Option<ObjectId>,
+) {
+    use crate::types::ability::{ReplacementCondition, ReplacementDefinition};
+
+    let mut lapsed: HashSet<ObjectId> = HashSet::new();
+    let mut note = |def: &ReplacementDefinition| {
+        if let Some(ReplacementCondition::SourceOnBattlefield { source }) = def.condition {
+            if departed == Some(source)
+                || !crate::game::replacement::source_on_battlefield_gate(state, source)
+            {
+                lapsed.insert(source);
+            }
+        }
+    };
+    for (_, obj) in state.objects.iter() {
+        obj.replacement_definitions.iter_all().for_each(&mut note);
+        obj.base_replacement_definitions.iter().for_each(&mut note);
+    }
+    state.pending_damage_replacements.iter().for_each(&mut note);
+    if lapsed.is_empty() {
+        return;
+    }
+
+    let is_lapsed = |def: &ReplacementDefinition| {
+        matches!(
+            def.condition,
+            Some(ReplacementCondition::SourceOnBattlefield { source }) if lapsed.contains(&source)
+        )
+    };
+    state.pending_damage_replacements.retain(|d| !is_lapsed(d));
+    state.objects.update_where(
+        |_, obj| {
+            obj.replacement_definitions.iter_all().any(is_lapsed)
+                || obj.base_replacement_definitions.iter().any(is_lapsed)
+        },
+        |_, obj| {
+            obj.replacement_definitions.retain(|d| !is_lapsed(d));
+            if obj.base_replacement_definitions.iter().any(is_lapsed) {
+                std::sync::Arc::make_mut(&mut obj.base_replacement_definitions)
+                    .retain(|d| !is_lapsed(d));
+            }
+        },
+    );
+    if departed.is_some() {
+        state.layers_dirty.mark_full();
+    }
+}
+
 /// CR 611.2b + CR 400.7: the captured source leaving play, OR the host leaving
 /// and re-entering as a new object (same storage ObjectId), ends the can't-untap
 /// continuous effect permanently — drop the gated def from base+live so it
@@ -4729,6 +4791,10 @@ fn finish_layer_evaluation(
     // `layers_dirty = Clean` is set unconditionally below, so a mark would be
     // dead code — consistency relies on the in-pass live+base mutation.
     prune_lapsed_controller_controls_source(state);
+    // CR 611.2b + CR 702.26f: the presence reading of the same host duration —
+    // a source that left or phased out ends its "for as long as [source]
+    // remains on the battlefield" replacement.
+    prune_lapsed_source_on_battlefield(state, None);
     // CR 611.2b: the casting-permission half of the same question, against the
     // same finalized Layer-2 control board. The transient-effect half already
     // ended inside the derive loop (`prune_lapsed_durations`), so a control

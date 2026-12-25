@@ -11655,6 +11655,10 @@ fn parse_prevent_dealt_by_target_source<'a>(
     let (_, source_text) = nom_on_lower(after_dealt, &after_dealt_lower, |i| {
         value((), (opt(tag("this turn ")), tag("by "))).parse(i)
     })?;
+    let source_text = match prevent_source_optional_slot(source_text) {
+        Ok(source_text) => source_text,
+        Err(()) => return Some(Err(text)),
+    };
     let source_lower = source_text.to_lowercase();
     nom_on_lower(source_text, &source_lower, |i| {
         value((), peek(tag("target "))).parse(i)
@@ -11663,8 +11667,15 @@ fn parse_prevent_dealt_by_target_source<'a>(
         return Some(Err(text));
     };
     let rem_lower = rem.trim().to_lowercase();
+    // CR 611.2a: the trailing text may only be the shield's own window — "this
+    // turn" or any stated duration, which the caller has already captured into
+    // `prevention_duration` (and whose enforceability the shared
+    // `prevention_shield_is_refused` authority decides).
     let trailing_is_window = all_consuming(terminated(
-        opt(tag::<_, _, OracleError<'_>>("this turn")),
+        opt(alt((
+            value((), tag::<_, _, OracleError<'_>>("this turn")),
+            value((), crate::parser::oracle_nom::duration::parse_duration),
+        ))),
         opt(tag(".")),
     ))
     .parse(rem_lower.as_str())
@@ -11674,6 +11685,27 @@ fn parse_prevent_dealt_by_target_source<'a>(
     } else {
         Err(text)
     })
+}
+
+/// CR 115.6 + CR 609.7a: the declared damage SOURCE of a "dealt by target
+/// <source>" prevention may be announced as "up to one target <source>" (Old
+/// Fat Spider Can't See Me chapter II): the clause-level optional-count fixup
+/// reads the same quantifier into the ability's `multi_target`, and a declined
+/// slot pins no source (`resolve_source_filter` -> `TargetFilter::None`).
+/// Returns the text from the target article on. Any other count is refused
+/// (`Err`): the source binds the single slot `ParentTargetSlot { index: 0 }`.
+#[inline(never)]
+fn prevent_source_optional_slot(source_text: &str) -> Result<&str, ()> {
+    match super::strip_optional_target_prefix(source_text) {
+        (_, None) => Ok(source_text),
+        (rest, Some(spec))
+            if matches!(spec.min, QuantityExpr::Fixed { value: 0 })
+                && matches!(spec.max, Some(QuantityExpr::Fixed { value: 1 })) =>
+        {
+            Ok(rest)
+        }
+        (_, Some(_)) => Err(()),
+    }
 }
 
 /// CR 615.2 + CR 109.4: Source-scoped prevent phrasing without a "target"
