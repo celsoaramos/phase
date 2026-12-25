@@ -12,6 +12,7 @@ use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
 
 /// Coverage gaps of the face assembled from the Oracle text.
 fn gaps_with_subtypes(
@@ -1617,4 +1618,77 @@ fn tandem_takedown_recipient_is_another_creature() {
         target: Some(TargetRef::Object(first)),
     });
     assert!(refused.is_err(), "a source can't be the recipient");
+}
+
+const OSCORP_INDUSTRIES: &str = "This land enters tapped.\nWhen this land enters from a graveyard, you lose 2 life.\n{T}: Add {U}, {B}, or {R}.\nMayhem (You may play this card from your graveyard if you discarded it this turn. Timing rules still apply.)";
+
+/// Oscorp Industries built as the card data builds it: no keyword list, so Mayhem must come
+/// from the Oracle line itself. P0 holds it (in hand or graveyard) and a 0-cost "Discard a
+/// card." spell.
+fn oscorp_table(in_graveyard: bool) -> (GameRunner, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let oscorp = {
+        let mut b = if in_graveyard {
+            sc.add_land_to_graveyard(P0, "Oscorp Industries")
+        } else {
+            sc.add_land_to_hand(P0, "Oscorp Industries")
+        };
+        b.from_oracle_text_with_keywords(&[], OSCORP_INDUSTRIES);
+        b.id()
+    };
+    let purge = spell_card(&mut sc, "Careful Purge", true, "Discard a card.");
+    let library: Vec<String> = (1..=8).map(|i| format!("Filler {i}")).collect();
+    let library: Vec<&str> = library.iter().map(String::as_str).collect();
+    sc.with_library_top(P0, &library);
+    sc.with_library_top(P1, &library);
+    (sc.build(), oscorp, purge)
+}
+
+fn play_oscorp(runner: &mut GameRunner, oscorp: ObjectId) -> bool {
+    let card_id = runner.state().objects[&oscorp].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: oscorp,
+            card_id,
+        })
+        .is_ok()
+}
+
+/// CR 702.187a + CR 702.187c: the bare "Mayhem" line is the keyword (no cost: a land is
+/// played, not cast). Discarded this turn, Oscorp is P0's land play from the graveyard; it
+/// enters tapped and its "enters from a graveyard" trigger costs 2 life.
+#[test]
+fn oscorp_industries_is_played_from_the_graveyard_without_a_keyword_list() {
+    let (mut runner, oscorp, purge) = oscorp_table(false);
+    assert!(runner.state().objects[&oscorp]
+        .keywords
+        .iter()
+        .any(|k| matches!(k, Keyword::Mayhem(_))));
+    cast_and_drive(
+        &mut runner,
+        purge,
+        Vec::new(),
+        &[],
+        Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(runner.state().objects[&oscorp].zone, Zone::Graveyard);
+    assert!(
+        play_oscorp(&mut runner, oscorp),
+        "the land play is accepted"
+    );
+    assert_eq!(runner.state().objects[&oscorp].zone, Zone::Battlefield);
+    assert!(runner.state().objects[&oscorp].tapped, "it enters tapped");
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.life(P0), 18);
+}
+
+/// Control: in the graveyard without a discard this turn, Oscorp can't be played.
+#[test]
+fn oscorp_industries_not_discarded_this_turn_stays_put() {
+    let (mut runner, oscorp, _) = oscorp_table(true);
+    assert!(!play_oscorp(&mut runner, oscorp));
+    assert_eq!(runner.state().objects[&oscorp].zone, Zone::Graveyard);
+    assert_eq!(runner.life(P0), 20);
 }
