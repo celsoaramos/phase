@@ -33280,6 +33280,52 @@ fn try_parse_declared_player_sweep_damage(
     })
 }
 
+/// CR 701.20a: "<player> reveals their hand and the top card of their library"
+/// (Psychotic Episode). One instruction reveals two things of the same player:
+/// the whole hand (`RevealHand` with no card choice of its own) and the top card
+/// of the library (`RevealTop`, count 1). The top-card reveal reads the hand
+/// reveal's player: a declared target is inherited (`ParentTarget`), any other
+/// player reference is repeated as is. A following "you choose a card revealed
+/// this way" chooses among exactly those cards (see
+/// `revealed_hand_and_library_top_choice`).
+#[inline(never)]
+fn try_parse_reveal_hand_and_library_top(
+    pred_lower: &str,
+    affected: &TargetFilter,
+) -> Option<ParsedEffectClause> {
+    let pred = pred_lower.trim().trim_end_matches('.');
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("reveal "), tag("reveals "))),
+        alt((tag("their hand"), tag("your hand"))),
+        tag(" and the top card of "),
+        alt((tag("their library"), tag("your library"))),
+    ))
+    .parse(pred)
+    .ok()?;
+    let library_player = match affected {
+        TargetFilter::Player => TargetFilter::ParentTarget,
+        other => other.clone(),
+    };
+    let top = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::RevealTop {
+            player: library_player,
+            count: 1,
+        },
+    );
+    let mut clause = parsed_clause(Effect::RevealHand {
+        target: affected.clone(),
+        card_filter: TargetFilter::None,
+        count: None,
+        selection: crate::types::ability::CardSelectionMode::Chosen,
+        choice_optional: false,
+        reveal: true,
+        cardinality: crate::types::ability::ObjectSelectionCardinality::single(),
+    });
+    clause.sub_ability = Some(Box::new(top));
+    Some(clause)
+}
+
 /// CR 701.20a: "reveal the cards in your library" (Guided Passage) reveals every
 /// card of the controller's library, a `RevealTop` over the whole library
 /// (`Effect::REVEAL_TOP_WHOLE_LIBRARY`); the revealed cards are the set a
@@ -41947,6 +41993,12 @@ fn lower_subject_predicate_ast_body(
                 return clause;
             }
             if let Some(clause) = try_parse_reveal_until(pred_tp, affected.clone()) {
+                return clause;
+            }
+            // CR 701.20a: "<player> reveals their hand and the top card of their
+            // library" — two reveals in one instruction, read before the
+            // RevealTop fallback below claims the "top … library" words.
+            if let Some(clause) = try_parse_reveal_hand_and_library_top(&pred_lower, &affected) {
                 return clause;
             }
             // CR 701.20a: "<player> reveals the top [N] card(s) of their library"
@@ -68036,6 +68088,11 @@ fn parse_effect_chain_ir_body(
                             constraint: None,
                         })
                     }
+                    // CR 608.2d: the hand-and-library-top choice the previous
+                    // clause continued into is what the next instruction follows.
+                    Some(ContinuationAst::ChooseFromRevealedHandAndLibraryTop { owner }) => {
+                        Some(sequence::choose_from_hand_and_library_top_effect(*owner))
+                    }
                     // CR 608.2d: the description choice the previous clause
                     // continued into is what the next instruction follows.
                     Some(ContinuationAst::ChooseEachDescriptionFromReveal {
@@ -68127,6 +68184,9 @@ fn parse_effect_chain_ir_body(
                             selection: crate::types::ability::CardSelectionMode::Chosen,
                             constraint: None,
                         }
+                    }
+                    Some(ContinuationAst::ChooseFromRevealedHandAndLibraryTop { owner }) => {
+                        sequence::choose_from_hand_and_library_top_effect(*owner)
                     }
                     // Simple patch-in-place continuations leave the previous
                     // effect type as the effective lookback target — but that
@@ -68412,37 +68472,55 @@ fn parse_effect_chain_ir_body(
             // replaces the engine's one reveal ledger), so no single reveal owns
             // the cards this clause names.
             let mut revealed_remainder_after_intervening_clause = false;
-            let mut followup_continuation = effective_prev_effect
-                .as_ref()
-                .and_then(|eff| {
-                    sequence::parse_followup_continuation_ast_with_search_destination(
-                        normalized_text,
-                        eff,
-                        ctx,
-                        effective_prev_is_search_destination_exile,
-                    )
-                    .or_else(|| {
-                        let previous = *non_absorbed.first()?;
-                        if !matches!(
-                            previous.player_scope,
-                            Some(PlayerFilter::PerformedActionThisWay {
-                                action: crate::types::event_kinds::PlayerActionKind::Discard,
-                                ..
-                            })
-                        ) {
-                            return None;
-                        }
-                        sequence::parse_discard_scoped_search_hand_restatement(normalized_text, eff)
-                    })
-                    .or_else(|| {
-                        // CR 406.3: a face-down single-card exile carries its
-                        // concealment on the clause, so the look clause reads it there.
-                        let previous = *non_absorbed.first()?;
-                        sequence::parse_look_at_face_down_moved_card(
+            // CR 701.20a + CR 608.2d: a choice among a hand AND library top the
+            // previous instruction revealed reads that whole clause, not only
+            // its deepest effect.
+            let hand_and_top_choice = non_absorbed.first().and_then(|previous| {
+                sequence::revealed_hand_and_library_top_choice(
+                    &previous.parsed.effect,
+                    previous
+                        .parsed
+                        .sub_ability
+                        .as_deref()
+                        .map(|sub| &*sub.effect),
+                    normalized_text,
+                )
+            });
+            let mut followup_continuation = hand_and_top_choice
+                .or_else(|| {
+                    effective_prev_effect.as_ref().and_then(|eff| {
+                        sequence::parse_followup_continuation_ast_with_search_destination(
                             normalized_text,
                             eff,
-                            previous.exile_concealment,
+                            ctx,
+                            effective_prev_is_search_destination_exile,
                         )
+                        .or_else(|| {
+                            let previous = *non_absorbed.first()?;
+                            if !matches!(
+                                previous.player_scope,
+                                Some(PlayerFilter::PerformedActionThisWay {
+                                    action: crate::types::event_kinds::PlayerActionKind::Discard,
+                                    ..
+                                })
+                            ) {
+                                return None;
+                            }
+                            sequence::parse_discard_scoped_search_hand_restatement(
+                                normalized_text,
+                                eff,
+                            )
+                        })
+                        .or_else(|| {
+                            // CR 406.3: a face-down single-card exile carries its
+                            // concealment on the clause, so the look clause reads it there.
+                            let previous = *non_absorbed.first()?;
+                            sequence::parse_look_at_face_down_moved_card(
+                                normalized_text,
+                                eff,
+                                previous.exile_concealment,
+                            )
+                        })
                     })
                 })
                 .or_else(|| {

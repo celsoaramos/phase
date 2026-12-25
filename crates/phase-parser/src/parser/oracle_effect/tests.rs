@@ -116159,11 +116159,29 @@ fn adjacent_reveal_grammar_gains_no_node() {
         &["Madness"],
         "Sorcery",
     );
+    // CR 701.20a: "reveals their hand and the top card of their library" is one
+    // instruction revealing both, so the hand reveal and the top-card reveal are
+    // the spine's first two nodes, followed by the choice and the move.
     let episode_spine = reveal_conjunct_spine(&episode.abilities[0]);
-    assert_eq!(episode_spine.len(), 3, "{episode_spine:#?}");
+    assert_eq!(episode_spine.len(), 4, "{episode_spine:#?}");
     assert!(matches!(
         &*episode_spine[0].effect,
-        Effect::RevealTop { .. }
+        Effect::RevealHand {
+            card_filter: TargetFilter::None,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &*episode_spine[1].effect,
+        Effect::RevealTop { count: 1, .. }
+    ));
+    assert!(matches!(
+        &*episode_spine[2].effect,
+        Effect::ChooseFromZone {
+            zone: Zone::Hand,
+            zone_owner: crate::types::ability::ZoneOwner::TargetedPlayer,
+            ..
+        }
     ));
 
     let manabond = parse(

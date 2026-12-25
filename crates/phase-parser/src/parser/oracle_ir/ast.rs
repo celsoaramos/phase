@@ -586,6 +586,14 @@ pub(crate) enum ContinuationAst {
         count: u32,
         chooser: crate::types::ability::Chooser,
     },
+    /// "You choose a card revealed this way" after "<player> reveals their hand
+    /// and the top card of their library" (Psychotic Episode) → one choice by the
+    /// controller among exactly the revealed cards: the cards in `owner`'s hand
+    /// and the top card of `owner`'s library, which stay where they are
+    /// (CR 701.20a, CR 608.2d).
+    ChooseFromRevealedHandAndLibraryTop {
+        owner: crate::types::ability::ZoneOwner,
+    },
     /// "You choose from it a nonland card with mana value 3 or less and a card
     /// with mana value 4 or greater" after a whole-hand `RevealHand` → one choice
     /// among the revealed cards, each chosen card standing for a different

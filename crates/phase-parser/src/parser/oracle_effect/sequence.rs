@@ -788,6 +788,44 @@ fn parse_choose_each_description_from_it(
     (filters.len() >= 2).then_some((filters, chooser))
 }
 
+/// CR 701.20a + CR 608.2d: the controller chooses one card among `owner`'s hand
+/// and the top card of `owner`'s library — the cards a "reveals their hand and
+/// the top card of their library" instruction revealed. Revealed cards stay
+/// where they are, so the choice reads the hand and the library directly,
+/// narrowed to "in hand, or the library's top card". The chosen card becomes
+/// the target of the instruction that follows ("puts the chosen card on the
+/// bottom of their library").
+pub(super) fn choose_from_hand_and_library_top_effect(
+    owner: crate::types::ability::ZoneOwner,
+) -> Effect {
+    use crate::types::ability::{FilterProp, TypedFilter};
+    let in_zone = |prop: FilterProp| {
+        TargetFilter::Typed(TypedFilter {
+            properties: vec![prop],
+            ..TypedFilter::default()
+        })
+    };
+    Effect::ChooseFromZone {
+        count: 1,
+        zone: Zone::Hand,
+        additional_zones: vec![Zone::Library],
+        zone_owner: owner,
+        filter: Some(TargetFilter::Or {
+            filters: vec![
+                in_zone(FilterProp::InZone { zone: Zone::Hand }),
+                in_zone(FilterProp::TopOfLibrary),
+            ],
+        }),
+        chooser: crate::types::ability::ZoneChoiceChooser::Controller,
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+        reciprocal_role: None,
+        gather_role: None,
+        up_to: false,
+        selection: crate::types::ability::CardSelectionMode::Chosen,
+        constraint: None,
+    }
+}
+
 /// CR 608.2d: the choice a "choose a <description>, [and] a <description>"
 /// continuation lowers to — one mandatory pick per description among the
 /// revealed cards in `zone`, each chosen card standing for a different
@@ -8789,6 +8827,12 @@ pub(super) fn apply_clause_continuation(
                 },
             ));
         }
+        ContinuationAst::ChooseFromRevealedHandAndLibraryTop { owner } => {
+            defs.push(AbilityDefinition::new(
+                kind,
+                choose_from_hand_and_library_top_effect(owner),
+            ));
+        }
         ContinuationAst::SearchRevealResult => {
             let Some(previous) = defs.last_mut() else {
                 return;
@@ -10232,6 +10276,7 @@ pub(super) fn continuation_absorbs_current(
         // complement move as its own instruction.
         ContinuationAst::RevealedRemainder { .. } => true,
         ContinuationAst::ChooseFromExile { .. } => true,
+        ContinuationAst::ChooseFromRevealedHandAndLibraryTop { .. } => true,
         ContinuationAst::ChooseEachDescriptionFromReveal { .. } => true,
         ContinuationAst::SearchRevealResult => true,
         ContinuationAst::SearchResultClauseHandled => true,
@@ -12193,6 +12238,42 @@ fn is_bare_revealed_this_way_choice(lower: &str) -> bool {
     ))
     .parse(lower.trim())
     .is_ok()
+}
+
+/// CR 701.20a + CR 608.2d: "you choose a card revealed this way" right after an
+/// instruction that revealed a player's hand AND the top card of that player's
+/// library (a whole-hand `RevealHand` with no choice of its own, followed in the
+/// same clause by a one-card `RevealTop` — `try_parse_reveal_hand_and_library_top`)
+/// chooses among both: any card of that hand, or that top card. The plain
+/// whole-hand reveal keeps its own choice from the hand alone.
+#[inline(never)]
+pub(super) fn revealed_hand_and_library_top_choice(
+    head: &Effect,
+    sub: Option<&Effect>,
+    text: &str,
+) -> Option<ContinuationAst> {
+    let Effect::RevealHand {
+        target,
+        card_filter: TargetFilter::None,
+        count: None,
+        reveal: true,
+        ..
+    } = head
+    else {
+        return None;
+    };
+    if !matches!(sub, Some(Effect::RevealTop { count: 1, .. })) {
+        return None;
+    }
+    if !is_bare_revealed_this_way_choice(&text.to_lowercase()) {
+        return None;
+    }
+    let owner = match target {
+        TargetFilter::Player => crate::types::ability::ZoneOwner::TargetedPlayer,
+        TargetFilter::Controller => crate::types::ability::ZoneOwner::Controller,
+        _ => return None,
+    };
+    Some(ContinuationAst::ChooseFromRevealedHandAndLibraryTop { owner })
 }
 
 /// CR 601.2f + CR 608.2c: "That spell can't be countered." / "That creature
