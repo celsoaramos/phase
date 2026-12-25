@@ -1156,3 +1156,116 @@ fn lluwen_may_decline_and_leave_the_library_as_milled() {
     let (_, top) = lluwen(None);
     assert_eq!(top.as_deref(), Some("Deep Bear"));
 }
+
+// ---------------------------------------------------------------------------
+// You Meet in a Tavern, Sorcery, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const YOU_MEET_IN_A_TAVERN: &str = "Choose one \u{2014}\n\u{2022} Form a Party \u{2014} Look at \
+the top five cards of your library. You may reveal any number of creature cards from among them \
+and put them into your hand. Put the rest on the bottom of your library in a random order.\n\
+\u{2022} Start a Brawl \u{2014} Creatures you control get +2/+2 until end of turn.";
+
+/// P0 casts You Meet in a Tavern choosing Form a Party over a library whose top
+/// five are three creatures, a land and an instant (a sixth creature below).
+/// `keep` picks which offered creatures to take. Returns the offered names,
+/// P0's hand names, and the names of the top card and of the bottom five.
+fn tavern_form_a_party(
+    keep: impl Fn(&[String]) -> Vec<String>,
+) -> (Vec<String>, Vec<String>, String, Vec<String>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_to_library_top(P0, "Deep Bear", 2, 2);
+    sc.add_creature_to_library_top(P0, "Bear Five", 2, 2);
+    sc.add_spell_to_library_top(P0, "Quick Bolt", true);
+    sc.add_creature_to_library_top(P0, "Bear Three", 2, 2);
+    sc.add_land_to_library_top(P0, "Forest Card");
+    sc.add_creature_to_library_top(P0, "Bear One", 2, 2);
+    let tavern = sc
+        .add_spell_to_hand_from_oracle(P0, "You Meet in a Tavern", false, YOU_MEET_IN_A_TAVERN)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&tavern].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: tavern,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let name = |runner: &GameRunner, id: &engine::types::identifiers::ObjectId| {
+        runner.state().objects[id].name.clone()
+    };
+    let mut offered = Vec::new();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ModeChoice { .. } => {
+                act(&mut runner, GameAction::SelectModes { indices: vec![0] });
+            }
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                offered = selectable_cards
+                    .iter()
+                    .map(|id| name(&runner, id))
+                    .collect();
+                offered.sort();
+                let wanted = keep(&offered);
+                let cards = selectable_cards
+                    .iter()
+                    .filter(|id| wanted.contains(&name(&runner, id)))
+                    .copied()
+                    .collect();
+                act(&mut runner, GameAction::SelectCards { cards });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let player = &runner.state().players[0];
+    let mut hand: Vec<String> = player.hand.iter().map(|id| name(&runner, id)).collect();
+    hand.sort();
+    let top = name(&runner, player.library.front().expect("a library"));
+    let mut bottom: Vec<String> = player
+        .library
+        .iter()
+        .skip(1)
+        .map(|id| name(&runner, id))
+        .collect();
+    bottom.sort();
+    (offered, hand, top, bottom)
+}
+
+#[test]
+fn you_meet_in_a_tavern_reveals_any_number_of_creatures_into_hand() {
+    // CR 109.5: "You may reveal …" is the caster's choice, not the card's; only
+    // the creature cards among the five are offered, and any number are taken.
+    let (offered, hand, top, bottom) = tavern_form_a_party(|offered| offered.to_vec());
+    assert_eq!(offered, ["Bear Five", "Bear One", "Bear Three"]);
+    assert_eq!(hand, ["Bear Five", "Bear One", "Bear Three"]);
+    assert_eq!(top, "Deep Bear");
+    assert_eq!(bottom, ["Forest Card", "Quick Bolt"]);
+}
+
+#[test]
+fn you_meet_in_a_tavern_may_take_no_creature() {
+    // CR 608.2d: taking none leaves all five on the bottom, the sixth on top.
+    let (_, hand, top, bottom) = tavern_form_a_party(|_| Vec::new());
+    assert!(hand.is_empty(), "{hand:?}");
+    assert_eq!(top, "Deep Bear");
+    assert_eq!(
+        bottom,
+        [
+            "Bear Five",
+            "Bear One",
+            "Bear Three",
+            "Forest Card",
+            "Quick Bolt"
+        ]
+    );
+}

@@ -3686,6 +3686,12 @@ pub fn normalize_card_name_refs_reporting(
                     // fallback rewrites the leading trigger keyword to `~`
                     // and the whole line misses trigger routing.
                     || matches!(lower_candidate.as_str(), "when" | "whenever")
+                    // CR 201.5c + CR 109.5: "you"/"your" name the controller,
+                    // never the card, even when the card's name opens with that
+                    // pronoun ("You Meet in a Tavern", "You Compleat Me"). A
+                    // sentence-initial "You may …" / "You get …" must keep its
+                    // player subject.
+                    || matches!(lower_candidate.as_str(), "you" | "your")
                     || is_core_type_name(&lower_candidate)
                         || is_non_subtype_subject_name(&lower_candidate)
                         || is_supertype_word(&lower_candidate)
@@ -4650,6 +4656,25 @@ mod tests {
             ),
             "When you set this scheme in motion, each opponent exiles the top card of their library."
         );
+    }
+
+    #[test]
+    fn normalize_pronoun_first_word_name_keeps_the_player_subject() {
+        // CR 109.5 + CR 201.5c: a name led by "You"/"Your" never makes the
+        // pronoun a self-reference; "You may …" / "You get …" keep the player.
+        for (text, name) in [
+            (
+                "You may reveal any number of creature cards from among them.",
+                "You Meet in a Tavern",
+            ),
+            ("You get an emblem with \"Draw a card.\"", "You Compleat Me"),
+            (
+                "You may cast an instant or sorcery spell from your sideboard.",
+                "Your Wish Is My Command",
+            ),
+        ] {
+            assert_eq!(normalize_card_name_refs(text, name), text, "{name}");
+        }
     }
 
     #[test]
