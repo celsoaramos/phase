@@ -110,6 +110,7 @@ mod mf_flags_1224;
 mod mf_flags_1224c;
 mod mf_flags_1224d;
 mod mf_flags_1225;
+mod mf_flags_1225b;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -420,6 +421,11 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         // 23/12/2026 ("jogada ruim do robô" 3ec9b8c0): a sacrifice paid with a lasting
         // creature while a token doomed at the end step could pay it. Fails open.
         GameAction::SelectCards { cards } if mf_flags_1223d::reject_payment(ctx, cards) => {
+            GateDecision::Reject
+        }
+        // 25/12/2026 ("jogada ruim do robô" d1582d0b): Wirewood Symbiote returned the
+        // very Elf it was untapping. Proof-backed; fails open.
+        GameAction::SelectCards { cards } if mf_flags_1225b::reject_payment(ctx, cards) => {
             GateDecision::Reject
         }
         GameAction::PassPriority => {
@@ -737,6 +743,12 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // robot's own combat damage step with nothing of the opponent's on the stack.
     // Pure protection with nothing to protect against lapses at cleanup.
     if let Some(decision) = mf_flags_1126b::assess_idle_protection(ctx) {
+        return decision;
+    }
+
+    // 25/12/2026 ("jogada ruim do robô" 322d6975): Earth Kingdom Protectors sacrificed
+    // for indestructible with no combat and no threat on the stack.
+    if let Some(decision) = mf_flags_1126b::assess_idle_protection_sacrifice(ctx) {
         return decision;
     }
 

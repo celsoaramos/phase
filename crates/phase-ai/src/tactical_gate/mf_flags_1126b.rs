@@ -21,7 +21,10 @@ use engine::game::filter::{matches_target_filter, FilterContext};
 use engine::game::functioning_abilities::battlefield_active_triggers;
 use engine::game::players::is_opponent;
 use engine::game::targeting::find_legal_targets;
-use engine::types::ability::{ContinuousModification, Duration, Effect, QuantityExpr, TargetRef};
+use engine::types::ability::{
+    ContinuousModification, Duration, Effect, QuantityExpr, ResolvedAbility, TargetFilter,
+    TargetRef,
+};
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
@@ -65,12 +68,7 @@ pub(super) fn assess_idle_protection(ctx: &PolicyContext<'_>) -> Option<GateDeci
     // — unless it provably cannot touch a permanent (27/11, fd448b10: a
     // Meteorite's "2 damage to any target" aimed at the robot itself; the
     // protection only reaches permanents, CR 702.11b + CR 702.12b).
-    let threat_on_stack = ctx.state.stack.iter().any(|entry| {
-        is_opponent(ctx.state, ctx.ai_player, entry.controller)
-            && !entry_only_damages_players(entry)
-            && !entry_only_makes_resources(entry)
-    });
-    if threat_on_stack || combat_damage_still_ahead(ctx) {
+    if opposing_threat_on_stack(ctx) || combat_damage_still_ahead(ctx) {
         return None;
     }
     if cast_trigger_is_worth_a_card(ctx, facts.object.id) {
@@ -81,6 +79,46 @@ pub(super) fn assess_idle_protection(ctx: &PolicyContext<'_>) -> Option<GateDeci
             "mf_flags_1126b reject idle protection {:?}: nothing to protect against",
             facts.object.name
         );
+    }
+    Some(GateDecision::Reject)
+}
+
+/// An opponent's spell or ability on the stack that may touch a permanent.
+fn opposing_threat_on_stack(ctx: &PolicyContext<'_>) -> bool {
+    ctx.state.stack.iter().any(|entry| {
+        is_opponent(ctx.state, ctx.ai_player, entry.controller)
+            && !entry_only_damages_players(entry)
+            && !entry_only_makes_resources(entry)
+    })
+}
+
+/// 25/12/2026 ("jogada ruim do robô" 322d6975): in the opponent's second main phase the
+/// robot sacrificed Earth Kingdom Protectors ("Sacrifice this creature: Another target Ally
+/// you control gains indestructible until end of turn.") in response to a trigger that
+/// searched for a land. `ActivateAbility` that sacrifices a permanent for pure protection
+/// with nothing to protect against; the same activation stays available when a threat
+/// comes. Fails open when anything of the robot's own rewards a departure (CR 603.6c).
+pub(super) fn assess_idle_protection_sacrifice(ctx: &PolicyContext<'_>) -> Option<GateDecision> {
+    let GameAction::ActivateAbility { .. } = &ctx.candidate.action else {
+        return None;
+    };
+    if !matches!(ctx.decision.waiting_for, WaitingFor::Priority { .. }) {
+        return None;
+    }
+    let ability = ctx.effective_activated_ability()?;
+    if ability.sub_ability.is_some()
+        || ability.else_ability.is_some()
+        || ability.modal.is_some()
+        || !ability
+            .cost
+            .as_ref()
+            .is_some_and(super::mf_flags_1222b::sacrifices)
+        || !is_protection_only(ability.effect.as_ref())
+        || opposing_threat_on_stack(ctx)
+        || combat_damage_still_ahead(ctx)
+        || super::mf_flags_1224d::rewards_a_departure(ctx.state, ctx.ai_player)
+    {
+        return None;
     }
     Some(GateDecision::Reject)
 }
@@ -127,7 +165,8 @@ const INCIDENTAL_LIFE_FLOOR: i32 = 10;
 
 /// 24/12/2026 ("jogada ruim do robô" ed23cf40): Heroic Intervention answered Beledros
 /// Witherbloom's "create a 1/1 Pest". An ability whose every step makes tokens, gains
-/// life or looks at cards touches no permanent the protection covers.
+/// life, looks at cards or searches one into a hand touches no permanent the protection
+/// covers.
 fn entry_only_makes_resources(entry: &StackEntry) -> bool {
     let (StackEntryKind::ActivatedAbility { ability, .. }
     | StackEntryKind::TriggeredAbility { ability, .. }) = &entry.kind
@@ -145,13 +184,28 @@ fn entry_only_makes_resources(entry: &StackEntry) -> bool {
                     | Effect::Scry { .. }
                     | Effect::Surveil { .. }
                     | Effect::Investigate
-            )
+                    | Effect::SearchLibrary { .. }
+                    | Effect::Shuffle { .. }
+            ) && !delivers_the_searched_card(step)
         {
             return false;
         }
         node = step.sub_ability.as_deref();
     }
     true
+}
+
+/// CR 701.23a: the step after a search that puts the card found into a hand.
+fn delivers_the_searched_card(step: &ResolvedAbility) -> bool {
+    step.targets.is_empty()
+        && matches!(
+            step.effect,
+            Effect::ChangeZone {
+                destination: Zone::Hand,
+                target: TargetFilter::Any,
+                ..
+            }
+        )
 }
 
 /// CR 115.1 + CR 120.3: a stack entry whose every step is targeted damage aimed

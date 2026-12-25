@@ -159,7 +159,7 @@ fn is_creature(ctx: &PolicyContext<'_>, target: &TargetRef) -> bool {
     }))
 }
 
-fn sacrifices(cost: &AbilityCost) -> bool {
+pub(super) fn sacrifices(cost: &AbilityCost) -> bool {
     match cost {
         AbilityCost::Sacrifice(_) => true,
         AbilityCost::Composite { costs } => costs.iter().any(sacrifices),
