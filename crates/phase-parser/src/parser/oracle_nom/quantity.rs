@@ -7513,6 +7513,25 @@ pub fn parse_kicker_count_time_clause(input: &str) -> OracleResult<'_, QuantityR
     preceded(tag("time "), parse_kicker_count_subject_was_kicked).parse(input)
 }
 
+/// CR 601.2b + CR 601.2f: "additional {M} you paid" — the payments of a
+/// repeatable additional mana cost ("for each additional {1}{G} you paid" —
+/// Taste of Paradise), each payment counted once.
+pub fn parse_additional_cost_payment_clause(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::AdditionalCostPaymentCount,
+        all_consuming((
+            tag("additional "),
+            many1(delimited(
+                tag("{"),
+                take_while1(|c: char| c.is_ascii_alphanumeric() || c == '/'),
+                tag("}"),
+            )),
+            tag(" you paid"),
+        )),
+    )
+    .parse(input)
+}
+
 /// Parse a self-referential kicker subject and its past-tense verb.
 fn parse_kicker_count_subject_was_kicked(input: &str) -> OracleResult<'_, QuantityRef> {
     value(
@@ -10977,6 +10996,22 @@ mod tests {
         TypedFilter,
     };
     use crate::types::mana::ManaColor;
+
+    /// CR 601.2b + CR 601.2f: "additional {X}{Y} you paid" counts the
+    /// payments of a repeatable additional cost; only the whole phrase.
+    #[test]
+    fn additional_cost_payment_clause_reads_the_payment_count() {
+        assert_eq!(
+            parse_additional_cost_payment_clause("additional {g} you paid"),
+            Ok(("", QuantityRef::AdditionalCostPaymentCount))
+        );
+        assert_eq!(
+            parse_additional_cost_payment_clause("additional {1}{r} you paid"),
+            Ok(("", QuantityRef::AdditionalCostPaymentCount))
+        );
+        assert!(parse_additional_cost_payment_clause("additional {g} you paid this turn").is_err());
+        assert!(parse_additional_cost_payment_clause("additional you paid").is_err());
+    }
 
     #[test]
     fn event_context_mana_produced_by_self_requires_self_and_full_consumption() {

@@ -4441,6 +4441,10 @@ fn parse_for_each_clause_with_they_controller(
         return Some(qty);
     }
 
+    if let Ok((_, qty)) = nom_quantity::parse_additional_cost_payment_clause(&lower) {
+        return Some(qty);
+    }
+
     if let Ok((_, count)) = all_consuming(parse_die_result_count).parse(lower.as_str()) {
         return Some(QuantityRef::DieRollResults {
             count,
