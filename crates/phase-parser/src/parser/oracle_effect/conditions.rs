@@ -3334,7 +3334,32 @@ fn parse_its_a_card_type_gate_single<'a>(
             after_type,
         ));
     }
-    let card_type = CoreType::from_str(&capitalized).ok()?;
+    let Ok(card_type) = CoreType::from_str(&capitalized) else {
+        // CR 608.2c + CR 712.1: a description mixing a card type with a
+        // property leg ("a land or double-faced card" — Invasion of Pyrulea)
+        // reads through the shared type-phrase grammar as one card filter; the
+        // revealed card is tested against all of it. The whole description must
+        // be consumed, so nothing of it is dropped.
+        let description = format!("{type_str} card");
+        let (filter, leftover) = crate::parser::oracle_target::parse_type_phrase_folding_with_ctx(
+            &description,
+            &mut ctx.clone_player_antecedents(),
+        );
+        if matches!(filter, TargetFilter::Any) || !leftover.trim().is_empty() {
+            return None;
+        }
+        return Some((
+            maybe_negate(
+                AbilityCondition::RevealedHasCardType {
+                    card_types: vec![],
+                    additional_filter: None,
+                    subtype_filter: Some(Box::new(filter)),
+                },
+                negated,
+            ),
+            after_type,
+        ));
+    };
     let (after_type, additional_filter) = parse_revealed_card_gate_suffix(after_type, ctx);
     Some((
         maybe_negate(
@@ -22115,6 +22140,35 @@ mod tests {
             panic!("expected subtype Or filter");
         };
         assert_eq!(filters.len(), 4);
+    }
+
+    /// CR 608.2c + CR 712.1: "it's a land or double-faced card" (Invasion of
+    /// Pyrulea) mixes a card type with a property leg; the whole description
+    /// is the revealed-card filter. An unreadable description still declines.
+    #[test]
+    fn its_a_type_condition_mixing_a_type_and_a_property_leg() {
+        let cond = parse_its_a_type_condition(
+            "it's a land or double-faced card",
+            &mut ParseContext::default(),
+        );
+        let Some(AbilityCondition::RevealedHasCardType {
+            card_types,
+            subtype_filter: Some(filter),
+            additional_filter: None,
+        }) = cond
+        else {
+            panic!("expected a filtered RevealedHasCardType, got {cond:?}");
+        };
+        assert!(card_types.is_empty());
+        let TargetFilter::Or { filters } = *filter else {
+            panic!("expected an Or filter");
+        };
+        assert_eq!(filters.len(), 2);
+        assert!(parse_its_a_type_condition(
+            "it's a frobnicated card",
+            &mut ParseContext::default()
+        )
+        .is_none());
     }
 
     /// Issue #1525 — Gathering Stone: "if it's a card of the chosen type".

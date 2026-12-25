@@ -18971,6 +18971,7 @@ fn latched_property_kind(
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::AttachedTo { .. }
         | FilterProp::HasAttachment { .. }
@@ -21680,6 +21681,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::Modal

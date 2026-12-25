@@ -4343,6 +4343,16 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     }
 
+    // CR 712.1: "double-faced" adjective prefix ("a land or double-faced card" —
+    // Overgrown Pest, Invasion of Pyrulea). A layout fact of the card, read on
+    // either face; only consumed when a type word follows.
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("double-faced ").parse(&lower[pos..]) {
+        if starts_with_type_phrase_lead(rest) {
+            properties.push(FilterProp::DoubleFaced);
+            pos += lower[pos..].len() - rest.len();
+        }
+    }
+
     // CR 701.54a + CR 701.54b: "your Ring-bearer" names the one permanent the
     // Ring made your Ring-bearer — a designation, not a type. It stands alone
     // as the whole noun phrase ("put a +1/+1 counter on your Ring-bearer").
@@ -7294,6 +7304,8 @@ pub(crate) fn is_adjective_prefix_prop(prop: &FilterProp) -> bool {
             // CR 700.6: "historic [type]" adjective prefix.
             | FilterProp::Historic
             | FilterProp::NotHistoric
+            // CR 712.1: "double-faced [type]" adjective prefix.
+            | FilterProp::DoubleFaced
             // CR 303.4 + CR 301.5: "enchanted [type]" / "equipped [type]".
             | FilterProp::EnchantedBy
             | FilterProp::EquippedBy
@@ -7464,6 +7476,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -23365,6 +23378,26 @@ mod tests {
             )
         );
         assert_eq!(rest.trim(), "");
+    }
+
+    /// CR 712.1: "double-faced" is a card-layout adjective, alone or as the
+    /// second leg of a type disjunction ("a land or double-faced card").
+    #[test]
+    fn double_faced_adjective_creates_filter_prop_in_a_disjunction() {
+        let (f, rest) = parse_type_phrase_folding("double-faced card");
+        assert!(rest.trim().is_empty(), "{rest:?}");
+        assert_eq!(
+            f,
+            TargetFilter::Typed(TypedFilter::card().properties(vec![FilterProp::DoubleFaced]))
+        );
+        let (f, rest) = parse_type_phrase_folding("land or double-faced card");
+        assert!(rest.trim().is_empty(), "{rest:?}");
+        let TargetFilter::Or { filters } = f else {
+            panic!("expected a disjunction, got {f:?}");
+        };
+        assert_eq!(filters.len(), 2);
+        assert!(matches!(&filters[1], TargetFilter::Typed(t)
+            if t.properties.contains(&FilterProp::DoubleFaced)));
     }
 
     #[test]

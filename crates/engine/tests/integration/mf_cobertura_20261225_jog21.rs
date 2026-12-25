@@ -880,3 +880,186 @@ fn rocket_launcher_gained_this_turn_cannot_activate() {
     // Control: a permanent that came under P0's control this turn is refused.
     assert_eq!(rocket_launcher(true), (false, 20, Zone::Battlefield));
 }
+
+// ---------------------------------------------------------------------------
+// Double-faced cards: Overgrown Pest {2}{G} 2/2 and Invasion of Pyrulea
+// {G}{U} Battle — Siege, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const OVERGROWN_PEST: &str = "When this creature enters, look at the top five cards of your \
+library. You may reveal a land or double-faced card from among them and put that card into your \
+hand. Put the rest on the bottom of your library in a random order.";
+
+const INVASION_OF_PYRULEA: &str = "When this Siege enters, scry 3, then reveal the top card of \
+your library. If it's a land or double-faced card, draw a card.";
+
+/// Gives a library card a stored other face of `layout`: Transform makes it a
+/// double-faced card (CR 712.1); Adventure keeps it a single-faced card with an
+/// alternative half (CR 715.2), the control.
+fn give_other_face(
+    runner: &mut GameRunner,
+    id: engine::types::identifiers::ObjectId,
+    layout: engine::types::card::LayoutKind,
+) {
+    use engine::types::card_type::{CardType, CoreType};
+    let face = engine::game::game_object::BackFaceData {
+        is_swap_snapshot: false,
+        trigger_printed_origins: Vec::new(),
+        name: "Other Face".to_string(),
+        power: None,
+        toughness: None,
+        loyalty: None,
+        printed_loyalty: None,
+        defense: None,
+        card_types: CardType {
+            supertypes: vec![],
+            core_types: vec![CoreType::Sorcery],
+            subtypes: vec![],
+        },
+        mana_cost: engine::types::mana::ManaCost::default(),
+        keywords: vec![],
+        abilities: vec![],
+        trigger_definitions: Default::default(),
+        replacement_definitions: Default::default(),
+        static_definitions: Default::default(),
+        color: vec![],
+        printed_ref: None,
+        modal: None,
+        additional_cost: None,
+        strive_cost: None,
+        casting_restrictions: vec![],
+        casting_options: vec![],
+        layout_kind: Some(layout),
+        parse_warnings: vec![],
+    };
+    runner.state_mut().objects.get_mut(&id).unwrap().back_face = Some(face);
+}
+
+/// Casts Overgrown Pest over a library whose top five are a transforming
+/// double-faced creature, an Adventure creature, a plain creature, a land and
+/// another plain creature. Returns the names the dig lets P0 take.
+fn overgrown_pest_selectable() -> Vec<String> {
+    use engine::types::card::LayoutKind;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    let pest = sc
+        .add_creature_to_hand_from_oracle(P0, "Overgrown Pest", 2, 2, OVERGROWN_PEST)
+        .with_mana_cost(engine::types::mana::ManaCost::Cost {
+            generic: 2,
+            shards: vec![engine::types::mana::ManaCostShard::Green],
+        })
+        .id();
+    sc.add_creature_to_library_top(P0, "Filler Bear", 2, 2);
+    sc.add_land_to_library_top(P0, "Forest Card");
+    sc.add_creature_to_library_top(P0, "Plain Bear", 2, 2);
+    let adventurer = sc.add_creature_to_library_top(P0, "Adventurer", 2, 2).id();
+    let dfc = sc.add_creature_to_library_top(P0, "Two-Faced", 2, 2).id();
+    let mut runner = sc.build();
+    give_other_face(&mut runner, dfc, LayoutKind::Transform);
+    give_other_face(&mut runner, adventurer, LayoutKind::Adventure);
+    let card_id = runner.state().objects[&pest].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: pest,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                let mut names: Vec<String> = selectable_cards
+                    .iter()
+                    .map(|id| runner.state().objects[id].name.clone())
+                    .collect();
+                names.sort();
+                return names;
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("the dig never asked for a choice");
+}
+
+#[test]
+fn overgrown_pest_offers_lands_and_double_faced_cards_only() {
+    // CR 712.1: the transforming card is double-faced; the Adventure card
+    // (CR 715.2) and the plain creatures are not.
+    assert_eq!(
+        overgrown_pest_selectable(),
+        vec!["Forest Card".to_string(), "Two-Faced".to_string()]
+    );
+}
+
+/// Invasion of Pyrulea's enter trigger over a library whose top card is a
+/// creature with a stored other face of `layout` (or none). Scry keeps every
+/// card on top. Returns P0's hand size after the trigger resolves.
+fn invasion_of_pyrulea_hand(layout: Option<engine::types::card::LayoutKind>) -> usize {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_to_library_top(P0, "Bottom Bear", 2, 2);
+    sc.add_creature_to_library_top(P0, "Second Bear", 2, 2);
+    sc.add_creature_to_library_top(P0, "Third Bear", 2, 2);
+    let top = sc.add_creature_to_library_top(P0, "Top Card", 2, 2).id();
+    let siege = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Invasion of Pyrulea", INVASION_OF_PYRULEA)
+        .id();
+    let mut runner = sc.build();
+    if let Some(layout) = layout {
+        give_other_face(&mut runner, top, layout);
+    }
+    // Cast the Siege so its enter trigger fires.
+    let card_id = runner.state().objects[&siege].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: siege,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ScryChoice { cards, .. } => {
+                act(&mut runner, GameAction::SelectCards { cards });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    runner.state().players[0].hand.len()
+}
+
+#[test]
+fn invasion_of_pyrulea_draws_off_a_double_faced_top_card() {
+    // CR 712.1: a transforming double-faced card on top draws a card.
+    assert_eq!(
+        invasion_of_pyrulea_hand(Some(engine::types::card::LayoutKind::Transform)),
+        1
+    );
+}
+
+#[test]
+fn invasion_of_pyrulea_does_not_draw_off_a_single_faced_creature() {
+    // Controls: a plain creature, and an Adventure card (one face, CR 715.2).
+    assert_eq!(invasion_of_pyrulea_hand(None), 0);
+    assert_eq!(
+        invasion_of_pyrulea_hand(Some(engine::types::card::LayoutKind::Adventure)),
+        0
+    );
+}

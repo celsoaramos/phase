@@ -43703,11 +43703,33 @@ mod x_in_mana_cost_filter {
         )
     }
 
+    /// CR 712.1: Overgrown Pest's printed selection, "a land or double-faced
+    /// card", reads as a dig filter over both legs.
     #[test]
-    fn overgrown_pest_declines_unreadable_look_selection() {
-        // Overgrown Pest's printed enters ability.
+    fn overgrown_pest_reads_its_land_or_double_faced_selection() {
+        let text = "When this creature enters, look at the top five cards of your library. You may reveal a land or double-faced card from among them and put that card into your hand. Put the rest on the bottom of your library in a random order.";
+        let card = parse(text, "Overgrown Pest", &[], &["Creature"], &["Insect"]);
+        let effects = collect_all_effects(&card);
+        assert!(
+            effects.iter().any(|effect| matches!(
+                effect,
+                Effect::Dig {
+                    filter: TargetFilter::Or { filters },
+                    destination: Some(Zone::Hand),
+                    ..
+                } if filters.len() == 2
+                    && matches!(&filters[1], TargetFilter::Typed(t)
+                        if t.properties.contains(&FilterProp::DoubleFaced))
+            )),
+            "{card:#?}"
+        );
+    }
+
+    #[test]
+    fn unreadable_look_selection_declines() {
+        // Overgrown Pest's shape with a description no grammar reads.
         let selection =
-            "You may reveal a land or double-faced card from among them and put that card into your hand";
+            "You may reveal a land or frobnicated card from among them and put that card into your hand";
         let text = format!(
             "When this creature enters, look at the top five cards of your library. {selection}. Put the rest on the bottom of your library in a random order."
         );

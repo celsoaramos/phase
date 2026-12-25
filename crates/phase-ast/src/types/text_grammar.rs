@@ -902,6 +902,13 @@ pub fn starts_with_type_word(text: &str) -> bool {
             return true;
         }
     }
+    // CR 712.1: "double-faced <type>" adjective phrase leads a type phrase
+    // ("a land or double-faced card"), so a disjunction can continue across it.
+    if let Ok((after_double_faced, _)) = tag::<_, _, OracleError<'_>>("double-faced ").parse(text) {
+        if starts_with_type_phrase_lead(after_double_faced) {
+            return true;
+        }
+    }
     false
 }
 
