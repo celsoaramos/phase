@@ -3907,12 +3907,26 @@ fn classify_cant_be_targeted_separates_qualified_from_unqualified() {
         classify_cant_be_targeted("can't be targeted"),
         Some(CantBeTargetedScope::AnyPlayer)
     );
-    for qualified in [
+    // CR 601.2c: one source kind with no quality is its own restriction
+    // (`TargetingSourceQuality::Any`), not a keyword and not declined.
+    for kind_only in [
         "can't be the target of spells",
         "can't be the target of abilities",
         "can't be the target of spells your opponents control",
-        "can't be the target of spells or abilities from nongreen sources",
     ] {
+        assert!(
+            matches!(
+                classify_cant_be_targeted(kind_only),
+                Some(CantBeTargetedScope::Restricted(_))
+            ),
+            "{kind_only}"
+        );
+        assert!(
+            !is_source_qualified_cant_be_targeted(kind_only),
+            "{kind_only}"
+        );
+    }
+    for qualified in ["can't be the target of spells or abilities from nongreen sources"] {
         assert_eq!(classify_cant_be_targeted(qualified), None, "{qualified}");
         assert!(
             is_source_qualified_cant_be_targeted(qualified),
@@ -3956,6 +3970,44 @@ fn target_only_subtype_restriction_parses_as_a_requirement_quality() {
         ),
         Some(CantBeTargetedScope::Restricted(_))
     ));
+}
+
+/// CR 601.2c: Shanna, Sisay's Legacy / Spectral Shield — one targeting-source
+/// kind with no quality is a `TargetingSourceQuality::Any` restriction on that
+/// kind alone; "spells or abilities" stays the keyword shape.
+#[test]
+fn kind_only_targeting_restriction_parses_with_no_quality() {
+    use crate::types::statics::{TargetingRestriction, TargetingSourceQuality};
+    assert_eq!(
+        classify_cant_be_targeted("can't be the target of abilities your opponents control."),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: false,
+            abilities: true,
+            quality: TargetingSourceQuality::Any,
+            opponents_only: true,
+        }))
+    );
+    assert_eq!(
+        classify_cant_be_targeted("can't be the target of spells"),
+        Some(CantBeTargetedScope::Restricted(TargetingRestriction {
+            spells: true,
+            abilities: false,
+            quality: TargetingSourceQuality::Any,
+            opponents_only: false,
+        }))
+    );
+    assert!(matches!(
+        classify_cant_be_targeted(
+            "can't be the target of spells or abilities your opponents control"
+        ),
+        Some(CantBeTargetedScope::OpponentsOnly)
+    ));
+    assert_eq!(
+        classify_cant_be_targeted(
+            "can't be the target of spells unless it attacked or blocked this turn"
+        ),
+        None
+    );
 }
 
 /// CR 602.5: Viper's Kiss — "Enchanted creature gets -1/-1, and its activated

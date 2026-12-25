@@ -116940,7 +116940,6 @@ fn from_among_them_reads_a_parent_target_players_revealed_hand() {
 fn source_qualified_cant_be_targeted_effect_fails_closed() {
     for text in [
         "Permanents you control can't be the targets of blue or black spells your opponents control this turn.",
-        "Target creature can't be the target of spells this turn.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(
@@ -116953,6 +116952,19 @@ fn source_qualified_cant_be_targeted_effect_fails_closed() {
             "{text}: must not carry a blanket CantBeTargeted, got {rendered}"
         );
     }
+    // CR 601.2c + CR 611.2c: one source kind with no quality ("spells") is the
+    // spells-only `CantBeTargetedBy` restriction for the stated duration.
+    let def = parse_effect_chain(
+        "Target creature can't be the target of spells this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(!ability_chain_has_unimplemented(&def), "{def:?}");
+    let rendered = format!("{def:?}");
+    assert!(
+        rendered.contains("CantBeTargetedBy")
+            && rendered.contains(r#""spells":true,"abilities":false,"quality":{"type":"Any"}"#),
+        "{rendered}"
+    );
 }
 
 /// CR 601.2c: a printed target whose filter binds a prior target is enumerated

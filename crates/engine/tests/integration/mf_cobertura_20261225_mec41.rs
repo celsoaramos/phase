@@ -1,0 +1,182 @@
+//! Faixa C cobertura (mec41): cards played through the production reducer
+//! with their printed Oracle text, each beside a control case.
+
+use engine::game::scenario::{GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
+use engine::types::actions::GameAction;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::keywords::Keyword;
+use engine::types::mana::{ManaColor, ManaCost};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+
+/// Coverage gaps of the face assembled from the Oracle text.
+fn gaps_with_subtypes(
+    name: &str,
+    keywords: &[&str],
+    types: &[&str],
+    subtypes: &[&str],
+    oracle: &str,
+) -> Vec<String> {
+    let keywords: Vec<String> = keywords.iter().map(|k| k.to_string()).collect();
+    let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+    let subtypes: Vec<String> = subtypes.iter().map(|t| t.to_string()).collect();
+    let parsed = engine::parser::parse_oracle_text(oracle, name, &keywords, &types, &subtypes);
+    let mut face_keywords: Vec<Keyword> = keywords
+        .iter()
+        .filter_map(|k| k.parse::<Keyword>().ok())
+        .filter(|k| !matches!(k, Keyword::Unknown(_)))
+        .collect();
+    face_keywords.extend(parsed.extracted_keywords.iter().cloned());
+    let face = engine::types::card::CardFace {
+        name: name.to_string(),
+        oracle_text: Some(oracle.to_string()),
+        keywords: face_keywords,
+        abilities: parsed.abilities,
+        triggers: parsed.triggers,
+        static_abilities: parsed.statics,
+        replacements: parsed.replacements,
+        modal: parsed.modal,
+        parse_warnings: parsed.parse_warnings,
+        additional_cost: parsed.additional_cost,
+        casting_restrictions: parsed.casting_restrictions,
+        casting_options: parsed.casting_options,
+        ..Default::default()
+    };
+    engine::game::coverage::card_face_gaps(&face)
+}
+
+// --- CR 601.2c + CR 115.1a + CR 115.1c targeting restrictions ---
+
+/// The protected creature, on P1's side of the table.
+struct Protected {
+    name: &'static str,
+    oracle: &'static str,
+    power: i32,
+    toughness: i32,
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Spell,
+    Ability,
+}
+
+/// Can `caster`'s "Destroy target creature." — a spell, or a `{T}` ability of
+/// an artifact — of `color` (colorless when `None`) target the protected
+/// creature? Two plain creatures of P1 keep the target prompt open.
+fn targetable(
+    protected: &Protected,
+    caster: PlayerId,
+    kind: Kind,
+    color: Option<ManaColor>,
+) -> bool {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let guarded = sc
+        .add_creature_from_oracle(
+            P1,
+            protected.name,
+            protected.power,
+            protected.toughness,
+            protected.oracle,
+        )
+        .id();
+    sc.add_creature(P1, "Bear A", 2, 2);
+    sc.add_creature(P1, "Bear B", 2, 2);
+    let colors: Vec<ManaColor> = color.into_iter().collect();
+    // The caster holds priority in its own main phase.
+    let give_priority = |runner: &mut engine::game::scenario::GameRunner| {
+        if caster != P0 {
+            runner.state_mut().active_player = caster;
+            runner.state_mut().priority_player = caster;
+            runner.state_mut().waiting_for = WaitingFor::Priority { player: caster };
+        }
+    };
+    let mut runner = match kind {
+        Kind::Ability => {
+            let rod = sc
+                .add_artifact_from_oracle(caster, "Rod", "{T}: Destroy target creature.")
+                .with_color(colors)
+                .id();
+            let mut runner = sc.build();
+            give_priority(&mut runner);
+            runner
+                .act(GameAction::ActivateAbility {
+                    source_id: rod,
+                    ability_index: 0,
+                    payment_mode: CastPaymentMode::Auto,
+                })
+                .expect("the ability is activated");
+            runner
+        }
+        Kind::Spell => {
+            let spell = sc
+                .add_spell_to_hand_from_oracle(caster, "Doom", true, "Destroy target creature.")
+                .with_mana_cost(ManaCost::generic(0))
+                .with_color(colors)
+                .id();
+            let mut runner = sc.build();
+            give_priority(&mut runner);
+            let card_id = runner.state().objects[&spell].card_id;
+            runner
+                .act(GameAction::CastSpell {
+                    object_id: spell,
+                    card_id,
+                    targets: vec![],
+                    payment_mode: CastPaymentMode::Auto,
+                })
+                .expect("the cast is announced");
+            runner
+        }
+    };
+    let WaitingFor::TargetSelection { target_slots, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "a target is asked for, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let _ = &mut runner;
+    let legal = &target_slots[0].legal_targets;
+    assert!(
+        legal.len() >= 2,
+        "the plain creatures stay targetable: {legal:?}"
+    );
+    legal.contains(&TargetRef::Object(guarded))
+}
+
+const SHANNA: Protected = Protected {
+    name: "Shanna, Sisay's Legacy",
+    oracle: "Shanna can't be the target of abilities your opponents control.\nShanna gets +1/+1 for each creature you control.",
+    power: 0,
+    toughness: 0,
+};
+
+/// CR 601.2c + CR 115.1c: an opponent's ability can't target Shanna; an
+/// opponent's spell can.
+#[test]
+fn shanna_cant_be_targeted_by_opponents_abilities() {
+    assert!(!targetable(&SHANNA, P0, Kind::Ability, None));
+    assert!(targetable(&SHANNA, P0, Kind::Spell, Some(ManaColor::Black)));
+}
+
+/// Control: her controller's own ability can target her.
+#[test]
+fn shanna_can_be_targeted_by_her_controllers_abilities() {
+    assert!(targetable(&SHANNA, P1, Kind::Ability, None));
+}
+
+#[test]
+fn shanna_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            SHANNA.name,
+            &[],
+            &["Legendary", "Creature"],
+            &["Human", "Warrior"],
+            SHANNA.oracle
+        ),
+        Vec::<String>::new()
+    );
+}

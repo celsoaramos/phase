@@ -2847,7 +2847,7 @@ pub enum StaticMode {
     Other(String),
 }
 
-/// CR 115.4: which spells and abilities a [`StaticMode::CantBeTargetedBy`]
+/// CR 601.2c: which spells and abilities a [`StaticMode::CantBeTargetedBy`]
 /// restriction stops from targeting the affected object.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TargetingRestriction {
@@ -2881,6 +2881,11 @@ pub enum TargetingSourceQuality {
     /// only Walls or of abilities that can target only Walls"). A spell that
     /// could also target other objects ("target creature") is not restricted.
     CanTargetOnlySubtype { subtype: String },
+    /// CR 601.2c: no quality — every spell, or every ability, of the restricted
+    /// kinds ("can't be the target of abilities your opponents control" —
+    /// Shanna, Sisay's Legacy; "can't be the target of spells" — Spectral
+    /// Shield). The kind axis (`spells` / `abilities`) carries the restriction.
+    Any,
 }
 
 /// Fieldless discriminant mirror of [`StaticMode`], used for O(1) discriminant-only

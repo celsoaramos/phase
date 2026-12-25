@@ -1735,10 +1735,37 @@ fn parse_targeting_restriction(
             alt((
                 parse_targeting_restriction_body,
                 parse_target_only_restriction_body,
+                parse_kind_only_restriction_body,
             )),
         )
         .parse(i)
     })
+}
+
+/// CR 601.2c + CR 115.1a + CR 115.1c: the body after "can't be the target of "
+/// naming one kind of targeting source and no quality:
+///   `abilities [your opponents control]` / `spells [your opponents control]`
+/// (Shanna, Sisay's Legacy; Spectral Shield). "spells or abilities" names both
+/// kinds — the Shroud / Hexproof keyword — and is left to the shape analysis.
+#[inline(never)]
+fn parse_kind_only_restriction_body(
+    input: &str,
+) -> OracleResult<'_, crate::types::statics::TargetingRestriction> {
+    use crate::types::statics::{TargetingRestriction, TargetingSourceQuality};
+    let (rest, spells) =
+        alt((value(false, tag("abilities")), value(true, tag("spells")))).parse(input)?;
+    let (rest, opponents) = opt(parse_restriction_opponents).parse(rest)?;
+    let (rest, _) = opt(tag(".")).parse(rest)?;
+    let (rest, _) = eof.parse(rest)?;
+    Ok((
+        rest,
+        TargetingRestriction {
+            spells,
+            abilities: !spells,
+            quality: TargetingSourceQuality::Any,
+            opponents_only: opponents.is_some(),
+        },
+    ))
 }
 
 /// CR 115.1a + CR 115.1c: the body after "can't be the target of " for a
