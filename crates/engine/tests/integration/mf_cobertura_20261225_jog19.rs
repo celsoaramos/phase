@@ -620,17 +620,29 @@ gains trample and haste until end of turn.";
 /// Casts Bladecoil Serpent with X = 0 from `islands` Islands and
 /// `6 - islands` Swamps. Returns (cards P0 drew, cards P1 discarded).
 fn bladecoil(islands: usize) -> (usize, usize) {
+    let lands: Vec<ManaColor> = (0..6)
+        .map(|i| {
+            if i < islands {
+                ManaColor::Blue
+            } else {
+                ManaColor::Black
+            }
+        })
+        .collect();
+    let (drawn, discarded, _, _) = bladecoil_from(&lands);
+    (drawn, discarded)
+}
+
+/// Casts Bladecoil Serpent with X = 0 from one basic land of each listed
+/// colour. Returns (cards P0 drew, cards P1 discarded, the Serpent's power,
+/// whether it has trample).
+fn bladecoil_from(lands: &[ManaColor]) -> (usize, usize, i32, bool) {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
     sc.with_library_top(P0, &["Card 1", "Card 2", "Card 3", "Card 4"]);
     sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
-    for i in 0..6 {
-        let color = if i < islands {
-            ManaColor::Blue
-        } else {
-            ManaColor::Black
-        };
-        sc.add_basic_land(P0, color);
+    for color in lands {
+        sc.add_basic_land(P0, *color);
     }
     sc.with_cards_in_hand(P1, &["Theirs 1", "Theirs 2", "Theirs 3", "Theirs 4"]);
     let serpent = sc
@@ -698,13 +710,31 @@ fn bladecoil(islands: usize) -> (usize, usize) {
             other => panic!("unexpected prompt: {other:?}"),
         }
     }
-    (hand(&runner, P0) - p0_before, p1_before - hand(&runner, P1))
+    let serpent_now = &runner.state().objects[&serpent];
+    (
+        hand(&runner, P0) - p0_before,
+        p1_before - hand(&runner, P1),
+        serpent_now.power.unwrap_or(0),
+        serpent_now.has_keyword(&engine::types::keywords::Keyword::Trample),
+    )
 }
 
 #[test]
 fn bladecoil_serpent_counts_pairs_of_each_color_spent() {
     // CR 107.1a: {U}{U} once and {B}{B} twice from 2 Islands and 4 Swamps.
     assert_eq!(bladecoil(2), (1, 2));
+}
+
+#[test]
+fn bladecoil_serpent_red_pairs_pump_and_grant_trample() {
+    // CR 106.3 + CR 601.2h: two {R}{R} pairs: +2/+0 and trample.
+    let red = [ManaColor::Red; 4];
+    let lands: Vec<ManaColor> = red.into_iter().chain([ManaColor::Black; 2]).collect();
+    let (_, _, power, trample) = bladecoil_from(&lands);
+    assert_eq!((power, trample), (7, true));
+    // No {R}{R}: no pump and no trample.
+    let (_, _, power, trample) = bladecoil_from(&[ManaColor::Black; 6]);
+    assert_eq!((power, trample), (5, false));
 }
 
 #[test]
