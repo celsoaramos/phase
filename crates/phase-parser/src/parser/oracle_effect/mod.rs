@@ -3610,8 +3610,15 @@ fn effect_counts_chosen_color(effect: &Effect) -> bool {
             )
         })
     }
-    if let Effect::Token { count, .. } = effect {
-        return reads(count);
+    match effect {
+        Effect::Token { count, .. } => return reads(count),
+        // CR 120.3: a per-player or per-object damage amount ("deals damage to
+        // each player equal to the number of creatures of that color that
+        // player controls" — Searing Rays) is read the same way.
+        Effect::DamageEachPlayer { amount, .. } | Effect::DamageAll { amount, .. } => {
+            return reads(amount)
+        }
+        _ => {}
     }
     let mut probe = effect.clone();
     let mut found = false;

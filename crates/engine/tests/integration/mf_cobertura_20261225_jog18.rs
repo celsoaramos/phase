@@ -1537,3 +1537,78 @@ fn word_of_blasting_deals_the_walls_mana_value_to_its_controller() {
     assert_eq!(blast_wall(3), (0, 3, Zone::Graveyard));
     assert_eq!(blast_wall(5), (0, 5, Zone::Graveyard));
 }
+
+// ---------------------------------------------------------------------------
+// Searing Rays {2}{R} Sorcery, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const SEARING_RAYS: &str = "Choose a color. Searing Rays deals damage to each player equal to \
+the number of creatures of that color that player controls.";
+
+/// P0 controls two red creatures; P1 one red and two green. Casts Searing
+/// Rays choosing `color` and returns (P0 life lost, P1 life lost).
+fn searing_rays(color: &str) -> (i32, i32) {
+    use engine::types::mana::ManaColor;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for name in ["Red A", "Red B"] {
+        sc.add_creature(P0, name, 1, 1)
+            .with_color(vec![ManaColor::Red]);
+    }
+    sc.add_creature(P1, "Red C", 1, 1)
+        .with_color(vec![ManaColor::Red]);
+    for name in ["Green A", "Green B"] {
+        sc.add_creature(P1, name, 1, 1)
+            .with_color(vec![ManaColor::Green]);
+    }
+    let rays = sc
+        .add_spell_to_hand_from_oracle(P0, "Searing Rays", false, SEARING_RAYS)
+        .id();
+    let mut runner = sc.build();
+    let (life0, life1) = (
+        runner.state().players[0].life,
+        runner.state().players[1].life,
+    );
+    let card_id = runner.state().objects[&rays].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: rays,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut chose = false;
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::NamedChoice { .. } => {
+                chose = true;
+                act(
+                    &mut runner,
+                    GameAction::ChooseOption {
+                        choice: color.to_string(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => {
+                assert!(chose, "the color prompt must be reached");
+                let state = runner.state();
+                return (life0 - state.players[0].life, life1 - state.players[1].life);
+            }
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("Searing Rays never resolved");
+}
+
+#[test]
+fn searing_rays_counts_each_players_creatures_of_the_chosen_color() {
+    // CR 105.4 + CR 109.4: each player is dealt damage equal to the creatures
+    // of the chosen color that player controls.
+    assert_eq!(searing_rays("Red"), (2, 1));
+    assert_eq!(searing_rays("Green"), (0, 2));
+}

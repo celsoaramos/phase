@@ -252,6 +252,38 @@ pub(crate) fn parse_demonstrative_counter_count<'a>(
     ))
 }
 
+/// CR 105.4 + CR 109.4: "<type> of that color <controller clause>" — the type
+/// phrase stops at the chosen-color qualifier, so the controller clause after
+/// it is bound here, with the caller's player scope: "the number of creatures
+/// of that color that player controls" counts the iterated player's creatures
+/// (Searing Rays). Declines unless the whole remainder is consumed, and when
+/// the type phrase already bound a controller.
+fn chosen_color_controlled_count(
+    filter: &TargetFilter,
+    remainder: &str,
+    ctx: &ParseContext,
+) -> Option<QuantityRef> {
+    let TargetFilter::Typed(typed) = filter else {
+        return None;
+    };
+    if typed.type_filters.is_empty() || typed.controller.is_some() {
+        return None;
+    }
+    let (after, prop) =
+        nom_quantity::parse_pre_controller_chosen_filter_suffix(remainder).ok()?;
+    let after = after.trim_start();
+    let (controller, consumed) = super::oracle_target::parse_controller_suffix(after, ctx)?;
+    if !after[consumed..].trim().is_empty() {
+        return None;
+    }
+    let mut typed = typed.clone();
+    typed.controller = Some(controller);
+    typed.properties.push(prop);
+    Some(QuantityRef::ObjectCount {
+        filter: TargetFilter::Typed(typed),
+    })
+}
+
 pub(crate) fn parse_quantity_ref_with_context(
     text: &str,
     ctx: &mut ParseContext,
@@ -812,6 +844,9 @@ pub(crate) fn parse_quantity_ref_with_context(
             }
         }
         let (filter, remainder) = parse_type_phrase_folding_with_ctx(rest, ctx);
+        if let Some(qty) = chosen_color_controlled_count(&filter, remainder, ctx) {
+            return Some(qty);
+        }
         // CR 109.1: `parse_type_phrase_folding_with_ctx` always returns `TargetFilter::Typed`,
         // including the empty-shaped form (no `type_filters`, no `controller`, no
         // `properties`) when the input has no recognized type word (e.g.
@@ -8804,6 +8839,40 @@ mod tests {
         assert_ne!(
             parse_event_context_quantity("that walls's mana value"),
             parse_event_context_quantity("that creature's mana value"),
+        );
+    }
+
+    /// CR 105.4 + CR 109.4: "<type> of that color <player> controls" binds the
+    /// controller clause after the chosen-color qualifier with the caller's
+    /// player scope (Searing Rays: the iterated player).
+    #[test]
+    fn chosen_color_count_binds_the_scoped_controller() {
+        let mut ctx = ParseContext {
+            relative_player_scope: Some(ControllerRef::ScopedPlayer),
+            ..Default::default()
+        };
+        let expected = |controller| {
+            Some(QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(
+                    TypedFilter::creature()
+                        .controller(controller)
+                        .properties(vec![FilterProp::IsChosenColor]),
+                ),
+            })
+        };
+        assert_eq!(
+            parse_quantity_ref_with_context(
+                "the number of creatures of that color that player controls",
+                &mut ctx
+            ),
+            expected(ControllerRef::ScopedPlayer)
+        );
+        assert_eq!(
+            parse_quantity_ref_with_context(
+                "the number of creatures of the chosen color you control",
+                &mut ctx
+            ),
+            expected(ControllerRef::You)
         );
     }
 

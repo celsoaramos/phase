@@ -829,7 +829,9 @@ fn controller_you_or_they<'a>(
     .parse(input)
 }
 
-fn parse_pre_controller_chosen_filter_suffix(input: &str) -> OracleResult<'_, FilterProp> {
+pub(crate) fn parse_pre_controller_chosen_filter_suffix(
+    input: &str,
+) -> OracleResult<'_, FilterProp> {
     alt((
         // CR 105.4: "of the chosen color" filters by the source's chosen color.
         value(FilterProp::IsChosenColor, tag(" of the chosen color")),
@@ -3834,6 +3836,10 @@ fn parse_number_of_chosen_color_on_battlefield(input: &str) -> OracleResult<'_, 
     let (rest, head) = parse_type_filter_word(input)?;
     let (rest, _) = opt(tag("s")).parse(rest)?;
     let (rest, prop) = parse_pre_controller_chosen_filter_suffix(rest)?;
+    // CR 109.4: a trailing controller clause ("… of that color that player
+    // controls" — Searing Rays) names a controlled population, which the
+    // controlled-count arms read; this battlefield-wide form declines it.
+    not(peek(preceded(tag(" "), parse_controller_phrase))).parse(rest)?;
     let (rest, _) = opt(tag(" on the battlefield")).parse(rest)?;
     Ok((
         rest,
