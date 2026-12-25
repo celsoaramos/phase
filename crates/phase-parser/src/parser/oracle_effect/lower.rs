@@ -11875,6 +11875,35 @@ pub(super) fn strip_total_target_phrase(text: &str) -> Option<String> {
 /// CR 115.1: a remainder that is exactly a target-set constraint phrase; clause
 /// assembly reads it from the clause text into TargetSelectionConstraint, so the
 /// TargetOnly fallback must not report it as unconsumed.
+/// CR 115.1 + CR 601.2c: "with equal <quality>" after a plural target noun
+/// ("any number of target creatures with equal toughness", V.A.T.S.) relates the
+/// chosen targets to each other — they all have the same value (CR 208.1 for
+/// toughness) — rather than restricting any one of them.
+fn equal_quality_target_bound(input: &str) -> OracleResult<'_, TargetSelectionConstraint> {
+    map(
+        preceded(
+            tag("with equal "),
+            super::super::oracle_target::parse_shared_quality,
+        ),
+        |quality| TargetSelectionConstraint::SharesQualities {
+            qualities: vec![quality],
+            relation: crate::types::ability::SharedQualityRelation::Shares,
+        },
+    )
+    .parse(input)
+}
+
+/// CR 115.1 + CR 601.2c: the target-set relation printed after the target noun
+/// ("target creatures with equal toughness"), found at a word boundary.
+pub(super) fn parse_equal_quality_target_constraint(
+    text: &str,
+) -> Option<TargetSelectionConstraint> {
+    let lower = text.to_lowercase();
+    let (before, constraint, _) =
+        nom_primitives::scan_preceded(&lower, equal_quality_target_bound)?;
+    nom_primitives::scan_contains(before, "target ").then_some(constraint)
+}
+
 pub(super) fn is_assembly_target_set_constraint(remainder: &str) -> bool {
     let lower = remainder.to_lowercase();
     let constraint: OracleResult<'_, ()> = alt((
@@ -11882,6 +11911,7 @@ pub(super) fn is_assembly_target_set_constraint(remainder: &str) -> bool {
         value((), tag(CONTROLLED_BY_SAME_PLAYER)),
         value((), preceded(tag(" "), tag(SAME_ZONE_OWNER_GRAVEYARD))),
         value((), preceded(tag(" "), total_target_bound)),
+        value((), preceded(tag(" "), equal_quality_target_bound)),
     ))
     .parse(lower.as_str());
     matches!(constraint, Ok((rest, ())) if super::imperative::terminal_punctuation_only(rest))

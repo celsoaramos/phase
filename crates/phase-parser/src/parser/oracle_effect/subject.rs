@@ -875,8 +875,16 @@ fn try_parse_contracted_subject_additive_type_clause(
     // types" form above is unaffected (it is a type *addition* and stays on the
     // referenced subject regardless).
     let affected = static_affected_for_application(&application);
+    // A trigger whose subject is its own source ("When this creature dies, …
+    // return it to the battlefield … It's a Spirit Detective." — Otherworldly
+    // Escort) names that source as the "it" of the copula: the trigger subject
+    // is the antecedent, not a stray source-permanent misbind.
+    let source_is_trigger_subject =
+        affected == TargetFilter::SelfRef && ctx.subject == Some(TargetFilter::SelfRef);
     let binds_honestly = match pronoun {
-        ContractedSubjectPronoun::It => matches!(affected, TargetFilter::ParentTarget),
+        ContractedSubjectPronoun::It => {
+            matches!(affected, TargetFilter::ParentTarget) || source_is_trigger_subject
+        }
         ContractedSubjectPronoun::He | ContractedSubjectPronoun::She => {
             matches!(affected, TargetFilter::SelfRef)
         }
@@ -918,6 +926,33 @@ fn try_parse_contracted_subject_additive_type_clause(
                         ContinuousModification::SetCardTypes { core_types },
                     );
                 }
+            }
+        }
+    }
+    // CR 205.1a: a copula that names only creature types ("It's a Spirit
+    // Detective. (It's no longer a Human.)" — Otherworldly Escort) sets the
+    // creature-type set; the "in addition to its other types" form returned
+    // above. The new types replace the old ones of that set.
+    if let Effect::GenericEffect {
+        static_abilities, ..
+    } = &mut clause.effect
+    {
+        for definition in static_abilities {
+            let only_creature_types = !definition.modifications.is_empty()
+                && definition.modifications.iter().all(|modification| {
+                    matches!(
+                        modification,
+                        ContinuousModification::AddSubtype { subtype }
+                            if crate::types::text_grammar::is_creature_subtype(subtype)
+                    )
+                });
+            if only_creature_types {
+                definition.modifications.insert(
+                    0,
+                    ContinuousModification::RemoveAllSubtypes {
+                        set: crate::types::card_type::SubtypeSet::Creature,
+                    },
+                );
             }
         }
     }

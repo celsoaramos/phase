@@ -66,6 +66,13 @@ pub fn parse_restriction_condition(text: &str) -> Option<ParsedCondition> {
     if let Some(power) = parse_source_power_threshold(&lower) {
         return Some(ParsedCondition::SourcePowerAtLeast { minimum: power });
     }
+    // CR 303.4 + CR 602.5b: likewise the attached-land untapped gate ("Activate
+    // only if enchanted land is untapped" — Earthlore): the shared grammar also
+    // reads the attached permanent's tap status, and the restriction keeps its
+    // dedicated leaf.
+    if let Some(required_type) = parse_source_untapped_attached_to(&lower) {
+        return Some(ParsedCondition::SourceUntappedAttachedTo { required_type });
+    }
     match parse_shared_restriction_condition(&lower) {
         // The shared grammar recognized the phrase and `ParsedCondition` can hold it.
         SharedRestrictionParse::Converted(condition) => Some(condition),
@@ -135,6 +142,20 @@ fn parse_shared_restriction_condition(text: &str) -> SharedRestrictionParse {
 /// A parser that exists merely because the shared grammar spells the phrase differently
 /// is NOT justified — teach `parse_inner_condition` the phrasing instead (that is where
 /// every static ability with the same words already looks).
+/// CR 303.4 + CR 301.5: the source has at least one attachment of `kind`.
+fn source_attachment_restriction(kind: crate::types::ability::AttachmentKind) -> ParsedCondition {
+    ParsedCondition::SourceMatchesFilter {
+        filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
+            FilterProp::HasAttachment {
+                kind,
+                controller: None,
+                exclude_source: crate::types::ability::SourceExclusion::Include,
+                supertype: None,
+            },
+        ])),
+    }
+}
+
 fn parse_restriction_only_condition(text: &str) -> Option<ParsedCondition> {
     // JUSTIFICATION 1 — restriction-context referent (CR 601.3d).
     //
@@ -318,6 +339,17 @@ fn static_condition_to_restriction_condition(
             Some(ParsedCondition::SourceIsCreature)
         }
         StaticCondition::SourceInZone { zone } => Some(ParsedCondition::SourceInZone { zone }),
+        // CR 303.4 + CR 301.5 + CR 602.5: "Activate only if this creature is
+        // enchanted / isn't equipped" (Hakim, Loreweaver) reads the source's
+        // phased-in attachments of that kind — the same predicate the static
+        // `SourceIsEnchanted` / `SourceIsEquipped` evaluate, carried by the
+        // source filter's attachment property.
+        StaticCondition::SourceIsEnchanted => Some(source_attachment_restriction(
+            crate::types::ability::AttachmentKind::Aura,
+        )),
+        StaticCondition::SourceIsEquipped => Some(source_attachment_restriction(
+            crate::types::ability::AttachmentKind::Equipment,
+        )),
         StaticCondition::SourceIsAttacking => Some(ParsedCondition::SourceIsAttacking),
         StaticCondition::SourceIsBlocked => Some(ParsedCondition::SourceIsBlocked),
         StaticCondition::SourceEnteredThisTurn => Some(ParsedCondition::SourceEnteredThisTurn),
@@ -464,8 +496,6 @@ fn static_condition_to_restriction_condition(
         | StaticCondition::SourceIsSaddled
         | StaticCondition::SourceCaseSolved
         | StaticCondition::SourceControllerEquals { .. }
-        | StaticCondition::SourceIsEquipped
-        | StaticCondition::SourceIsEnchanted
         | StaticCondition::SourceIsMonstrous
         | StaticCondition::SourceIsHarnessed
         | StaticCondition::SourceMatchesFilter { .. }
@@ -634,6 +664,21 @@ fn parse_source_condition(text: &str) -> Option<ParsedCondition> {
         return Some(ParsedCondition::SourcePowerAtLeast { minimum: power });
     }
     None
+}
+
+/// CR 303.4 + CR 110.5: "enchanted <core type> is untapped" — the permanent the
+/// source Aura enchants is untapped.
+fn parse_source_untapped_attached_to(text: &str) -> Option<CoreType> {
+    let (_, (type_text, _)) = all_consuming((
+        nom::sequence::preceded(
+            tag::<_, _, OracleError<'_>>("enchanted "),
+            take_until(" is untapped"),
+        ),
+        tag(" is untapped"),
+    ))
+    .parse(text)
+    .ok()?;
+    parse_core_type_word(type_text)
 }
 
 fn parse_source_power_threshold(text: &str) -> Option<i32> {

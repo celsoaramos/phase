@@ -3501,14 +3501,22 @@ fn parse_for_each_clause_expr_with_parser(
 /// normal object-count quantity with an offset of -1, clamped at zero. This
 /// preserves the shared `for each` grammar and keeps "beyond the first" as an
 /// expression modifier rather than adding a leaf-level `QuantityRef` variant.
+/// "other than the first" is the same modifier (Outlaw Stitcher: "for each
+/// spell you've cast this turn other than the first").
 fn parse_for_each_beyond_first_clause_expr_with_parser(
     input: &str,
     parse_clause: impl Fn(&str) -> Option<QuantityRef>,
 ) -> Option<(&str, QuantityExpr)> {
-    let (input, base_clause) = terminated::<_, _, OracleError<'_>, _, _>(
-        take_until(" beyond the first"),
-        tag(" beyond the first"),
-    )
+    let (input, base_clause) = alt((
+        terminated::<_, _, OracleError<'_>, _, _>(
+            take_until(" beyond the first"),
+            tag(" beyond the first"),
+        ),
+        terminated(
+            take_until(" other than the first"),
+            tag(" other than the first"),
+        ),
+    ))
     .parse(input)
     .ok()?;
     let qty = parse_clause(base_clause)?;
@@ -5726,30 +5734,30 @@ mod tests {
 
     #[test]
     fn cda_color_filtered_cards_in_chosen_players_graveyard() {
-        // CR 613.1: Haunting Apparition — "green creature cards in the chosen
-        // player's graveyard". A color (property) filter routes through the
-        // general typed-phrase path as an `ObjectCount`; the "the chosen player's"
-        // zone qualifier must set `ControllerRef::SourceChosenPlayer`, mirroring
-        // how "your graveyard" sets `ControllerRef::You`.
+        // CR 613.1 + CR 404.1: Haunting Apparition — "green creature cards in the
+        // chosen player's graveyard". Fork: a color property is admissible in
+        // the zone-card count (CR 105.2: every card has color in every zone), so
+        // the phrase reads the chosen player's own graveyard as a
+        // `ZoneCardCount` scoped to `SourceChosenPlayer`, mirroring how "your
+        // graveyard" scopes to the controller.
         let expr = parse_cda_quantity(
             "the number of green creature cards in the chosen player's graveyard",
         );
         let Some(QuantityExpr::Ref {
             qty:
-                QuantityRef::ObjectCount {
-                    filter: TargetFilter::Typed(tf),
+                QuantityRef::ZoneCardCount {
+                    zone: crate::types::ability::ZoneRef::Graveyard,
+                    filter: Some(TargetFilter::Typed(tf)),
+                    scope: CountScope::SourceChosenPlayer,
+                    ..
                 },
         }) = expr
         else {
-            panic!("expected ObjectCount with a typed filter, got {expr:?}");
+            panic!("expected a chosen-player graveyard ZoneCardCount, got {expr:?}");
         };
         assert_eq!(tf.type_filters, vec![TypeFilter::Creature]);
-        assert_eq!(tf.controller, Some(ControllerRef::SourceChosenPlayer));
         assert!(tf.properties.contains(&FilterProp::HasColor {
             color: ManaColor::Green
-        }));
-        assert!(tf.properties.contains(&FilterProp::InZone {
-            zone: crate::types::zones::Zone::Graveyard
         }));
     }
 
@@ -10784,7 +10792,9 @@ mod tests {
             }
         );
         assert!(!matches!(
-            parse_for_each_clause("opponent who controls one or more of those permanents and a land"),
+            parse_for_each_clause(
+                "opponent who controls one or more of those permanents and a land"
+            ),
             Some(QuantityRef::PlayerCount {
                 filter: PlayerFilter::TrackedSetPossessor { .. }
             })

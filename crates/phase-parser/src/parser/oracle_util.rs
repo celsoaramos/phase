@@ -2325,14 +2325,16 @@ const KEYWORD_ACTION_WALKER_PLACEHOLDER: &str = "\u{E0003}";
 /// narrow guard avoids touching every other card. The phrase is restored after
 /// normalization so the dispatcher sees the real keyword-action text.
 fn mask_card_name_keyword_action(text: &str, card_name: &str) -> Option<(String, Vec<String>)> {
-    // CR 701.19a / CR 701.40a / CR 701.58a / CR 701.62a: keyword actions whose
+    // CR 701.13a / CR 701.19a / CR 701.40a / CR 701.58a / CR 701.62a: keyword actions whose
     // phrasing can be an entire card name. These are full keyword-action verb
     // phrases, not bare nouns, so an exact (case-insensitive) card-name match is
     // unambiguous. "regenerate" (CR 701.19a) is the card Regenerate — without
     // masking, the leading verb collapses to the self-reference `~` and the
     // effect ("Regenerate target creature.") parses to a bare, verbless
-    // `~ target creature`.
-    const KEYWORD_ACTIONS: &[&str] = &["manifest dread", "cloak", "manifest", "regenerate"];
+    // `~ target creature`. "exile" (CR 701.13a) is the card Exile ("Exile target
+    // nonwhite attacking creature.").
+    const KEYWORD_ACTIONS: &[&str] =
+        &["manifest dread", "cloak", "manifest", "regenerate", "exile"];
     let name_lower = card_name.trim().to_ascii_lowercase();
     // allow-noncombinator: Iterator::find over the keyword-action table (slice
     // selection), not string-dispatch parsing.

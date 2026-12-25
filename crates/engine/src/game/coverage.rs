@@ -10055,7 +10055,8 @@ fn trigger_mode_is_supported(
     trigger_registry: &HashMap<TriggerMode, crate::game::triggers::TriggerMatcher>,
 ) -> bool {
     !matches!(mode, TriggerMode::Unknown(_))
-        && (trigger_registry.contains_key(mode)
+        && (trigger_registry
+            .contains_key(&crate::game::trigger_matchers::trigger_registry_key(mode))
             || matches!(
                 mode,
                 TriggerMode::StateCondition | TriggerMode::AsSetInMotion
@@ -10071,7 +10072,8 @@ fn delayed_trigger_mode_is_supported(
     mode: &TriggerMode,
     trigger_registry: &HashMap<TriggerMode, crate::game::triggers::TriggerMatcher>,
 ) -> bool {
-    !matches!(mode, TriggerMode::Unknown(_)) && trigger_registry.contains_key(mode)
+    !matches!(mode, TriggerMode::Unknown(_))
+        && trigger_registry.contains_key(&crate::game::trigger_matchers::trigger_registry_key(mode))
 }
 
 /// CR 603.7: the trigger definitions a delayed trigger this effect creates is
@@ -11617,7 +11619,9 @@ fn is_card_supported(
     // Check triggers
     for trig in &face.triggers {
         if matches!(&trig.mode, TriggerMode::Unknown(_))
-            || !trigger_registry.contains_key(&trig.mode)
+            || !trigger_registry.contains_key(&crate::game::trigger_matchers::trigger_registry_key(
+                &trig.mode,
+            ))
         {
             return false;
         }

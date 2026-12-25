@@ -3161,6 +3161,16 @@ fn unit_has_end_of_turn_mana_expiry(parsed: &ParsedAbilities) -> bool {
             .triggers
             .iter()
             .any(|t| t.execute.as_deref().is_some_and(def_has))
+        // CR 106.4 + CR 613.1f: a granted trigger ("Enchanted creature has
+        // \"Whenever this creature deals combat damage to a player, add that
+        // much {G}. Until end of turn, you don't lose this mana …\"" — Mark of
+        // Sakiko) carries the mana expiry inside the static's granted trigger.
+        || parsed.statics.iter().any(|static_def| {
+            static_def.modifications.iter().any(|modification| {
+                matches!(modification, ContinuousModification::GrantTrigger { trigger }
+                    if trigger.execute.as_deref().is_some_and(def_has))
+            })
+        })
 }
 
 fn any_ability_has_constraint(parsed: &ParsedAbilities) -> bool {
@@ -13093,10 +13103,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         );
         assert_eq!(savage_punch.abilities.len(), 1, "{savage_punch:#?}");
         let bonus = &savage_punch.abilities[0];
-        assert!(
-            matches!(&*bonus.effect, Effect::Pump { .. }),
-            "{bonus:#?}"
-        );
+        assert!(matches!(&*bonus.effect, Effect::Pump { .. }), "{bonus:#?}");
         assert_eq!(
             bonus.duration,
             Some(crate::types::ability::Duration::UntilEndOfTurn),

@@ -27614,7 +27614,8 @@ fn target_choice_positions_read_created_referent(
             TargetSelectionConstraint::DifferentTargetPlayers
             | TargetSelectionConstraint::ObjectControllers { relation: _ }
             | TargetSelectionConstraint::SameZoneOwner { zone: _ }
-            | TargetSelectionConstraint::DistinctCategoryMembers { .. } => false,
+            | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+            | TargetSelectionConstraint::SharesQualities { .. } => false,
         });
     let modal_reads = modal.is_some_and(
         |ModalChoice {

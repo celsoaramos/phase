@@ -5555,7 +5555,21 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
         value((), tag("their controller ")),
         // Sword trigger patterns
         value((), tag("you untap ")),
-        value((), tag("that player ")),
+        // CR 608.2c: "you draw a card and that opponent discards a card"
+        // (Fungal Shambler) — "that opponent" is the opponent-named twin of
+        // "that player". A life leg ("you lose 1 life and that opponent gains 1
+        // life", Game of Chaos) stays one clause so the swallowed-life-pair
+        // fence still reports it.
+        value(
+            (),
+            alt((
+                tag("that player "),
+                terminated(
+                    tag("that opponent "),
+                    not(alt((tag("gains "), tag("loses ")))),
+                ),
+            )),
+        ),
     )))
     .or(alt((
         // CR 608.2k: "it [conjugated-verb]" is always subject + predicate, never a

@@ -337,6 +337,32 @@ pub fn trigger_registry() -> &'static HashMap<TriggerMode, TriggerMatcher> {
     &TRIGGER_REGISTRY
 }
 
+/// The registry key a trigger mode is looked up under. CR 603.2 + CR 603.3b:
+/// the registry holds one key per observer shape ("a permanent entering causes
+/// a triggered ability to trigger"); the entering permanent's card types (CR
+/// 603.6a: "a creature entering", Aboleth Spawn) are a per-card restriction the
+/// matcher reads off the mode, not a different shape, so they are dropped from
+/// the key.
+pub fn trigger_registry_key(mode: &TriggerMode) -> Cow<'_, TriggerMode> {
+    match mode {
+        TriggerMode::AbilityTriggered {
+            cause:
+                TriggerCause::EntersBattlefield {
+                    core_types,
+                    entrant,
+                },
+            source,
+        } if !core_types.is_empty() => Cow::Owned(TriggerMode::AbilityTriggered {
+            cause: TriggerCause::EntersBattlefield {
+                core_types: Vec::new(),
+                entrant: entrant.clone(),
+            },
+            source: source.clone(),
+        }),
+        _ => Cow::Borrowed(mode),
+    }
+}
+
 pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     let mut r: HashMap<TriggerMode, TriggerMatcher> = HashMap::new();
 

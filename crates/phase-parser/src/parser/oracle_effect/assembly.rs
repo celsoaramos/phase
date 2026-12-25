@@ -2295,6 +2295,26 @@ fn mass_tap_state_population(effect: &Effect) -> bool {
     )
 }
 
+/// CR 608.2c: the population filter of a mass tap/untap, when re-reading it
+/// after the tap/untap still names the same objects — i.e. the filter reads no
+/// tap state ("untap all creatures you control", not "tap all untapped
+/// creatures").
+fn mass_tap_state_rider_population(effect: &Effect) -> Option<TargetFilter> {
+    let Effect::SetTapState {
+        scope: EffectScope::All,
+        target: target @ TargetFilter::Typed(typed),
+        ..
+    } = effect
+    else {
+        return None;
+    };
+    typed
+        .properties
+        .iter()
+        .all(|prop| !matches!(prop, FilterProp::Tapped | FilterProp::Untapped))
+        .then(|| target.clone())
+}
+
 /// CR 611.2a + CR 608.2c: the mass counterpart of a "those creatures get +N/+M"
 /// rider bound to the chosen target (`Pump { ParentTarget }`) — a `PumpAll` over
 /// the Radiance fan-out `population`, chained after the target's own `Pump`.
@@ -4777,6 +4797,11 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         {
             def = def.target_constraint(constraint);
         }
+        if let Some(constraint) = super::lower::parse_equal_quality_target_constraint(
+            clause_ir.source.fragment().unwrap_or_default(),
+        ) {
+            def = def.target_constraint(constraint);
+        }
         if let Some(constraint) = parse_distinct_category_target_constraint(
             clause_ir.source.fragment().unwrap_or_default(),
         ) {
@@ -5059,23 +5084,40 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                             .collect();
                         current_defs.extend(fanout_riders);
                     } else if mass_tap_state_population(&antecedent.effect) {
-                        // CR 608.2c: the antecedent is a mass tap/untap population
-                        // that no `ParentTarget` Pump binding can represent, whether
-                        // the rider's subject is 'they'/'those …' or the singular
-                        // 'it'/'that …' (a grant binds it through the published
-                        // selection; a pump does not), so the rider fails closed.
+                        // CR 608.2c + CR 611.2c: "Untap all creatures you control.
+                        // Those creatures get +1/+1 until end of turn" (Gideon,
+                        // Martial Paragon) — when the mass population's filter
+                        // does not read tap state, the creatures the untap acted on
+                        // are exactly the filter's matches at this resolution, so
+                        // the plural rider is a `PumpAll` over the same filter
+                        // (whose affected set is locked in as it resolves).
+                        let rider_population = plural_subject
+                            .then(|| mass_tap_state_rider_population(&antecedent.effect))
+                            .flatten();
+                        // CR 608.2c: otherwise the antecedent is a mass tap/untap
+                        // population that no `ParentTarget` Pump binding can
+                        // represent, whether the rider's subject is 'they'/'those …'
+                        // or the singular 'it'/'that …' (a grant binds it through
+                        // the published selection; a pump does not), so the rider
+                        // fails closed.
                         for current in &mut current_defs {
-                            if matches!(
-                                &*current.effect,
-                                Effect::Pump {
-                                    target: TargetFilter::ParentTarget,
-                                    ..
-                                }
-                            ) {
-                                *current.effect = Effect::unimplemented(
-                                    "plural_rider_after_mass_tap_population",
-                                    clause_ir.source.fragment().unwrap_or_default(),
-                                );
+                            if let Effect::Pump {
+                                power,
+                                toughness,
+                                target: TargetFilter::ParentTarget,
+                            } = &*current.effect
+                            {
+                                *current.effect = match &rider_population {
+                                    Some(population) => Effect::PumpAll {
+                                        power: power.clone(),
+                                        toughness: toughness.clone(),
+                                        target: population.clone(),
+                                    },
+                                    None => Effect::unimplemented(
+                                        "plural_rider_after_mass_tap_population",
+                                        clause_ir.source.fragment().unwrap_or_default(),
+                                    ),
+                                };
                             }
                         }
                     }
@@ -8301,9 +8343,10 @@ mod arena_tests {
     }
 
     /// CR 608.2c: an intervening mass untap clause is the antecedent of "those
-    /// creatures", not the older Radiance population — so the rider must not be
-    /// bound to Rally's color fan-out, and (the referent being a mass population
-    /// `ParentTarget` cannot name) fails closed.
+    /// creatures", not the older Radiance population — so the rider is never
+    /// bound to Rally's color fan-out. Fork: the intervening untap's filter
+    /// ("all creatures you control") reads no tap state, so the rider is a
+    /// `PumpAll` over that same filter (Gideon, Martial Paragon's shape).
     #[test]
     fn plural_rider_after_intervening_population_ignores_older_radiance() {
         let text = "Untap target creature and each other creature that shares a color with it. Untap all creatures you control. Those creatures get +2/+0 until end of turn.";
@@ -8315,17 +8358,28 @@ mod arena_tests {
             &[],
         );
         let effects = chain_effects(&parsed.abilities[0]);
-        assert!(
-            !effects
-                .iter()
-                .any(|effect| matches!(effect, Effect::PumpAll { .. })),
-            "the older color fan-out must not be the antecedent: {effects:?}"
+        let pumps: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::PumpAll { target, .. } => Some(target),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pumps.len(), 1, "one mass rider expected: {effects:?}");
+        let TargetFilter::Typed(typed) = pumps[0] else {
+            panic!("typed rider population expected: {effects:?}");
+        };
+        assert_eq!(
+            typed.controller,
+            Some(crate::types::ability::ControllerRef::You),
+            "the rider must read the intervening untap's population: {effects:?}"
         );
         assert!(
-            effects
+            !typed
+                .properties
                 .iter()
-                .any(|effect| effect.unimplemented_description().is_some()),
-            "the unrepresentable referent must fail honestly: {effects:?}"
+                .any(|prop| matches!(prop, FilterProp::SharesQuality { .. })),
+            "the older color fan-out must not be the antecedent: {effects:?}"
         );
     }
 

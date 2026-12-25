@@ -36070,22 +36070,18 @@ fn parsed_effect_collectors_include_trigger_execution_trees() {
 /// unsupported. `demote_unbound_delayed_sweeps` replaces a delayed graveyard
 /// move whose swept objects were never bound to a concrete set with an
 /// `Effect::unimplemented`, because that shape provably strands the swept card
-/// (its `ParentTarget` resolves to the parent instruction's target — for
-/// Grinning Totem the targeted OPPONENT, not the exiled card) while the card
-/// would otherwise report as fully supported.
+/// (its `ParentTarget` resolves to the parent instruction's target, not the
+/// exiled card) while the card would otherwise report as fully supported.
 ///
-/// Two cards share the shape, so this is a class guard, not a card special
-/// case. Reverting the pass drops every key here and silently re-promotes both
-/// to "supported". Glimpse the Impossible left the class when its plural
-/// "if any of those cards remain exiled" gate became a bound sweep
-/// (`strip_remaining_exiled_set_gate`; `tests/integration/glimpse_the_impossible.rs`).
+/// Reverting the pass drops the key here and silently re-promotes the card to
+/// "supported". Glimpse the Impossible left the class when its plural "if any
+/// of those cards remain exiled" gate became a bound sweep
+/// (`strip_remaining_exiled_set_gate`; `tests/integration/glimpse_the_impossible.rs`),
+/// and Grinning Totem when the singular "if you haven't played it" gate did
+/// (same function). Bank Job's gate guards a Treasure, so it is not redundant.
 #[test]
 fn unbound_delayed_graveyard_sweep_stays_honestly_unimplemented() {
     let cases = [
-        (
-            "Grinning Totem",
-            "{2}, {T}, Sacrifice this artifact: Search target opponent's library for a card and exile it. Then that player shuffles. Until the beginning of your next upkeep, you may play that card. At the beginning of your next upkeep, if you haven't played it, put it into its owner's graveyard.",
-        ),
         (
             "Bank Job",
             "At the beginning of your upkeep, exile the bottom creature card of your library. You may cast that card this turn. At the beginning of the next end step, if that card is still exiled, put it into your graveyard and create a Treasure token.",

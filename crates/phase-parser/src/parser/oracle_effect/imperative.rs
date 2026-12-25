@@ -1130,6 +1130,30 @@ fn parse_life_amount(
     if let Ok((_, amount)) = all_consuming(parse_fixed_life_amount).parse(body) {
         return Some(amount);
     }
+    // CR 119.3: "<N> life plus <M> life for each <X>" (Devouring
+    // Greed: "loses 2 life plus 2 life for each Spirit sacrificed this way") —
+    // a fixed amount offsetting a counted one.
+    let lower = input.to_ascii_lowercase();
+    if let Ok((clause, (base, per_each))) = (
+        terminated(nom_primitives::parse_number, tag(" life plus ")),
+        terminated(nom_primitives::parse_number, tag(" life for each ")),
+    )
+        .parse(lower.as_str())
+    {
+        let for_each = crate::parser::oracle_quantity::parse_for_each_clause_expr_with_context(
+            clause.trim_end().trim_end_matches('.'),
+            ctx,
+        )?;
+        return Some(QuantityExpr::Offset {
+            inner: Box::new(crate::parser::oracle_ir::ast::replace_fixed_quantity(
+                QuantityExpr::Fixed {
+                    value: per_each as i32,
+                },
+                for_each,
+            )),
+            offset: base as i32,
+        });
+    }
     let slot = parse_count(input, ctx).filter(|slot| is_life_noun(slot.noun))?;
     Some(slot.count)
 }
@@ -1162,6 +1186,30 @@ pub(super) fn parse_draw_instruction<'a>(
         Some((_, after)) => (after, true),
         None => (rest, false),
     };
+    // CR 121.1 + CR 608.2c: "draw as many cards as <they> <verb>ed this way" —
+    // the count is the number of cards the earlier instruction moved, the same
+    // quantity "draw a card for each card <verb>ed this way" reads (Forget:
+    // "discards two cards, then draws as many cards as they discarded this
+    // way"). The subject names the player who performed that instruction.
+    if let Some((count, remainder)) = nom_on_lower(rest, &rest.to_ascii_lowercase(), |i| {
+        let (i, _) = (
+            tag("as many cards as "),
+            alt((tag("they "), tag("you "), tag("that player "))),
+        )
+            .parse(i)?;
+        let (i, verb_phrase) =
+            recognize((nom::character::complete::alpha1, tag(" this way"))).parse(i)?;
+        let count = crate::parser::oracle_quantity::parse_for_each_clause_expr(&format!(
+            "card {verb_phrase}"
+        ))
+        .ok_or_else(|| oracle_err(i))?;
+        Ok((i, count))
+    }) {
+        return Ok((
+            remainder,
+            (NumericImperativeAst::Draw { count, up_to }, None),
+        ));
+    }
     // CR 121.1 + CR 121.2: the draw count is the shared count position; an
     // unparsed count or an unconsumed tail fails closed (`None` →
     // `Effect::Unimplemented` upstream), never a literal.
@@ -2007,6 +2055,38 @@ pub(super) fn parse_discard_noun_filter(noun: &str) -> Option<Option<TargetFilte
             filters: vec![filter, TargetFilter::HasChosenName],
         }),
     })
+}
+
+/// CR 608.2k + CR 202.3: the noun of "discard all <noun> with that spell's mana
+/// value" in a triggered ability's body: the typed card noun ("cards", "creature
+/// cards") narrowed to `Cmc == ObjectManaValue { EventSource }`, the mana value
+/// of the spell the trigger condition named. `None` when the tail is not that
+/// shape or the base noun is not a plain typed card phrase.
+fn parse_discard_all_event_spell_mana_value(noun: &str) -> Option<TargetFilter> {
+    let (_, base) = terminated(
+        take_until::<_, _, OracleError<'_>>(" with that spell's mana value"),
+        all_consuming((tag(" with that spell's mana value"), opt(tag(".")))),
+    )
+    .parse(noun)
+    .ok()?;
+    let property = FilterProp::Cmc {
+        comparator: crate::types::ability::Comparator::EQ,
+        value: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectManaValue {
+                scope: ObjectScope::EventSource,
+            },
+        },
+    };
+    match parse_discard_noun_filter(base)? {
+        None => Some(TargetFilter::Typed(
+            TypedFilter::card().properties(vec![property]),
+        )),
+        Some(TargetFilter::Typed(mut typed)) => {
+            typed.properties.push(property);
+            Some(TargetFilter::Typed(typed))
+        }
+        Some(_) => None,
+    }
 }
 
 /// CR 701.9a + CR 608.2c: whether an "all <noun>" discard can carry this parsed
@@ -3155,6 +3235,17 @@ pub(super) fn parse_targeted_action_ast(
             let filter = match parse_discard_noun_filter(
                 crate::parser::oracle_util::normalize_count_slot_text(original_rest),
             ) {
+                // CR 608.2k + CR 202.3: inside a triggered ability's body "that
+                // spell" is the spell the trigger condition named, so "discards all
+                // cards with that spell's mana value" (Infernal Kirin) reads the
+                // event spell's mana value — never the card an intervening reveal
+                // published, which is why the generic Demonstrative read below is
+                // refused.
+                _ if ctx.effective_spell_anaphor_binding() == SpellAnaphorBinding::EventSource
+                    && parse_discard_all_event_spell_mana_value(rest).is_some() =>
+                {
+                    parse_discard_all_event_spell_mana_value(rest)?
+                }
                 Some(Some(filter)) => filter,
                 // CR 105.4 + CR 608.2c: "discards all cards of that color" (Persecute)
                 // — the noun grammar above does not read the chosen-color tail, so
@@ -4403,15 +4494,21 @@ pub(super) fn try_parse_multi_zone_same_name_exile(
 /// Legacy / Deadly Cover-Up / Legion's End) or the spell's exiled/countered target
 /// referenced by its card type ("with the same name as that
 /// card/creature/land/spell/…", Surgical Extraction / Eradicate / Crumble to Dust /
-/// Counterbore / Deicide / Hour of Glory). The card type is composed as one `alt`
-/// axis rather than enumerated as full strings.
+/// Counterbore / Deicide / Hour of Glory) or the card a preceding choice published
+/// ("the chosen card", Lobotomy). The demonstrative and the card type are each
+/// composed as one `alt` axis rather than enumerated as full strings.
 pub(super) fn parse_same_name_reference(input: &str) -> OracleResult<'_, ()> {
     alt((
         value((), tag::<_, _, OracleError<'_>>("with that name")),
         value(
             (),
             (
-                tag::<_, _, OracleError<'_>>("with the same name as that "),
+                // "the chosen <type>" names the card a preceding choice
+                // published as the parent target (Lobotomy: "you choose a card
+                // … from it. Search … for all cards with the same name as the
+                // chosen card").
+                tag::<_, _, OracleError<'_>>("with the same name as "),
+                alt((tag("that "), tag("the chosen "))),
                 alt((
                     tag("creature"),
                     tag("permanent"),
@@ -5934,7 +6031,15 @@ pub(super) fn parse_hand_reveal_ast(
         }
     }
 
-    if nom_on_lower(text, lower, |input| value((), tag("look at ")).parse(input)).is_some()
+    // CR 701.20e + CR 401.2: "look at the top <N> cards of <library>" is a library
+    // look even when a trailing quantity mentions a hand ("where X is the number
+    // of cards in your hand" — Descendant of Soramaro).
+    let looks_at_library_top = nom_on_lower(text, lower, |input| {
+        value((), (tag("look at "), opt(tag("the ")), tag("top "))).parse(input)
+    })
+    .is_some();
+    if !looks_at_library_top
+        && nom_on_lower(text, lower, |input| value((), tag("look at ")).parse(input)).is_some()
         && nom_primitives::scan_contains(lower, "hand")
     {
         // CR 400.1/400.2 + CR 508.5 + CR 608.2c: Possessive hand phrases are
@@ -32143,9 +32248,9 @@ mod tests {
     /// declaration, so later "that player" / "it" readers keep it as their
     /// antecedent, and the remainder is reported as a `TargetFallback` coverage
     /// gap instead of being dropped silently. One verbatim printed clause per
-    /// recognizer arm that a printed card still reaches: an "or" leg, "other
-    /// than", "who" (triggered and activated), "with", "controlled by", "for
-    /// each", and a coordinated declared target.
+    /// recognizer arm that a printed card still reaches: "who" (triggered and
+    /// activated), "controlled by", "for each", and a coordinated declared
+    /// target.
     ///
     /// Reach guards: Daretti's −6 reaches the same fallback with an empty
     /// remainder, keeps its cross-zone `TargetOnly` and reports nothing;
@@ -32164,14 +32269,9 @@ mod tests {
             // an exile-zone target (relato de 08/12), so it is not listed here;
             // its "If that permanent or card has a time counter" guard stays a
             // reported Condition_If gap.
-            (
-                "Surgical Extraction",
-                "({B/P} can be paid with either {B} or 2 life.)\nChoose target card in a graveyard other than a basic land card. Search its owner's graveyard, hand, and library for any number of cards with the same name as that card and exile them. Then that player shuffles.",
-                strings(&[]),
-                strings(&["Instant"]),
-                strings(&[]),
-                "other than a basic land card",
-            ),
+            // Fork: Surgical Extraction's "other than a basic land card" is now a
+            // whole-filter type exclusion and V.A.T.S.'s "with equal toughness"
+            // a group target constraint, so neither leaves a remainder.
             (
                 "Oath of Mages",
                 "At the beginning of each player's upkeep, that player chooses target player who has more life than they do and is their opponent. The first player may have this enchantment deal 1 damage to the second player.",
@@ -32179,14 +32279,6 @@ mod tests {
                 strings(&["Enchantment"]),
                 strings(&[]),
                 "who has more life than they do and is their opponent",
-            ),
-            (
-                "V.A.T.S.",
-                "Split second (As long as this spell is on the stack, players can't cast spells or activate abilities that aren't mana abilities.)\nChoose any number of target creatures with equal toughness. Destroy the chosen creatures.",
-                strings(&["split second"]),
-                strings(&["Instant"]),
-                strings(&[]),
-                "with equal toughness",
             ),
             (
                 "Trial of Agony",

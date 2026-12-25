@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::ability::{
-    Comparator, IterationCategory, ObjectProperty, QuantityExpr, SharedQualityRelation, TargetRef,
+    Comparator, IterationCategory, ObjectProperty, QuantityExpr, SharedQuality,
+    SharedQualityRelation, TargetRef,
 };
 use super::identifiers::ObjectId;
 use super::keywords::{Keyword, KeywordKind};
@@ -100,6 +101,15 @@ pub enum TargetSelectionConstraint {
     /// members (a multi-type or multicolored card may stand for any one of its
     /// types or colors; a card with none stands for no member).
     DistinctCategoryMembers { category: IterationCategory },
+    /// CR 115.1 + CR 601.2c: how the chosen object targets' characteristics
+    /// relate, for every listed quality. `Shares`: they all have one value in
+    /// common ("target creatures with equal toughness", CR 208.1; "two target
+    /// permanents that share a card type"). `DoesNotShare`: no two of them have
+    /// a value in common.
+    SharesQualities {
+        qualities: Vec<SharedQuality>,
+        relation: SharedQualityRelation,
+    },
 }
 
 #[derive(Deserialize)]
@@ -131,6 +141,10 @@ enum TargetSelectionConstraintWire {
     DistinctCategoryMembers {
         category: IterationCategory,
     },
+    SharesQualities {
+        qualities: Vec<SharedQuality>,
+        relation: SharedQualityRelation,
+    },
 }
 
 impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
@@ -160,6 +174,13 @@ impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
                 property: ObjectProperty::ManaValue,
                 comparator,
                 value,
+            },
+            TargetSelectionConstraintWire::SharesQualities {
+                qualities,
+                relation,
+            } => Self::SharesQualities {
+                qualities,
+                relation,
             },
         }
     }

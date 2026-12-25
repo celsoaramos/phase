@@ -15282,6 +15282,21 @@ fn admitted_one_shot_effect(effect: &Effect) -> bool {
             amount,
             player: TargetFilter::Controller,
         } => amount_reads_only_controller_life(amount),
+        // CR 701.9a: "discard your hand" (Heightened Awareness) — the whole
+        // hand, so no choice is made, and the entrant is no longer in a hand.
+        Effect::Discard {
+            count:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::HandSize {
+                            player: PlayerScope::Controller,
+                        },
+                },
+            target: TargetFilter::Controller,
+            selection: crate::types::ability::CardSelectionMode::Chosen,
+            unless_filter: None,
+            filter: None,
+        } => true,
         // CR 114.2: "you get an emblem" — statics only; an emblem trigger could
         // observe the entry it is created during, and an emblem replacement
         // could modify it.
