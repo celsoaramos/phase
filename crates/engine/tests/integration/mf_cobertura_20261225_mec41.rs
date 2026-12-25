@@ -891,6 +891,39 @@ fn kamahls_will_lets_the_shield_be_split() {
     );
 }
 
+const SIGNATURE_SLAM: &str = "Put a +1/+1 counter on target creature you control, then each modified creature you control deals damage equal to its power to target creature you don't control. (Equipment, Auras you control, and counters are modifications.)";
+
+/// The lifelink source gets the counter (3 → 4); the other already has one (3 + 1 = 4); the
+/// unmodified bystander deals none.
+#[test]
+fn signature_slam_lets_the_shield_be_split() {
+    assert_shield_split(
+        |sc| {
+            let ll = {
+                let mut b = sc.add_creature(P0, "Lifelink Striker", 3, 3);
+                b.lifelink();
+                b.id()
+            };
+            {
+                let mut b = sc.add_creature(P0, "Modified Striker", 3, 3);
+                b.with_plus_counters(1);
+            }
+            sc.add_creature(P0, "Bystander", 5, 5);
+            let wall = sc.add_creature(P1, "Shielded Wall", 0, 20).id();
+            SpellTable {
+                spell: spell_card(sc, "Signature Slam", true, SIGNATURE_SLAM),
+                targets: vec![TargetRef::Object(ll), TargetRef::Object(wall)],
+                lifelinker: ll,
+                recipient: wall,
+                modes: Vec::new(),
+                attach: None,
+            }
+        },
+        4,
+        4,
+    );
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -911,6 +944,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Friendly Rivalry", &[], &["Instant"], &[], "Target creature you control and up to one other target legendary creature you control each deal damage equal to their power to target creature you don't control."),
         ("Moonlight Hunt", &[], &["Instant"], &[], "Choose target creature you don't control. Each creature you control that's a Wolf or a Werewolf deals damage equal to its power to that creature."),
         ("Kamahl's Will", &[], &["Instant"], &[], "Choose one. If you control a commander as you cast this spell, you may choose both instead.\n• Until end of turn, any number of target lands you control become 1/1 Elemental creatures with vigilance, indestructible, and haste. They're still lands.\n• Choose target creature you don't control. Each creature you control deals damage equal to its power to that creature."),
+        ("Signature Slam", &[], &["Instant"], &[], "Put a +1/+1 counter on target creature you control, then each modified creature you control deals damage equal to its power to target creature you don't control. (Equipment, Auras you control, and counters are modifications.)"),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
