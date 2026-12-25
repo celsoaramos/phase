@@ -353,6 +353,64 @@ fn spoils_of_the_vault_naming_the_top_card_exiles_nothing() {
 }
 
 // ---------------------------------------------------------------------------
+// Kyren Toy {3} Artifact, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const KYREN_TOY: &str = "{1}, {T}: Put a charge counter on this artifact.\n{T}, Remove X charge \
+counters from this artifact: Add an amount of {C} equal to X plus one.";
+
+/// Kyren Toy with three charge counters; activates its mana ability removing
+/// `x` counters. Returns (colorless mana added, counters left).
+fn kyren_toy(x: u32) -> (usize, u32) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let toy = sc.add_artifact_from_oracle(P0, "Kyren Toy", KYREN_TOY).id();
+    sc.with_counter(toy, CounterType::Generic("charge".to_string()), 3);
+    let mut runner = sc.build();
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: toy,
+            ability_index: 1,
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseXValue { .. } => {
+                act(&mut runner, GameAction::ChooseX { value: x });
+            }
+            // CR 107.3a: X is the number of counters removed for the cost.
+            WaitingFor::PayAmountChoice { .. } => {
+                act(&mut runner, GameAction::SubmitPayAmount { amount: x });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let state = runner.state();
+    let colorless = state.players[0].mana_pool.count_color(ManaType::Colorless);
+    let left = state.objects[&toy]
+        .counters
+        .get(&CounterType::Generic("charge".to_string()))
+        .copied()
+        .unwrap_or(0);
+    (colorless, left)
+}
+
+#[test]
+fn kyren_toy_adds_x_plus_one_colorless() {
+    // CR 107.3a: X = 2 counters removed adds 3 {C}.
+    assert_eq!(kyren_toy(2), (3, 1));
+}
+
+#[test]
+fn kyren_toy_removing_no_counters_adds_one() {
+    assert_eq!(kyren_toy(0), (1, 3));
+}
+
+// ---------------------------------------------------------------------------
 // Jagged Poppet {1}{B}{R} Creature — Ogre Warrior 3/2, verbatim Scryfall
 // Oracle text.
 // ---------------------------------------------------------------------------

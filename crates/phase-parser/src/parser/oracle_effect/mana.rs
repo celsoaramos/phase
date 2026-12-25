@@ -3516,6 +3516,23 @@ fn parse_pure_color_symbol(
     .parse(i)
 }
 
+/// CR 107.3a: "X" / "X plus N" — the X chosen for the ability's
+/// cost ("{T}, Remove X charge counters from this artifact: Add an amount of
+/// {C} equal to X plus one" — Kyren Toy). Only a whole phrase that names X.
+fn parse_amount_variable_x(text: &str) -> Option<QuantityExpr> {
+    match crate::parser::oracle_util::parse_count_expr(text) {
+        Ok(Some((count, rest)))
+            if rest.trim().is_empty()
+                && count.any_ref(
+                    &mut |qty| matches!(qty, QuantityRef::Variable { name } if name == "X"),
+                ) =>
+        {
+            Some(count)
+        }
+        _ => None,
+    }
+}
+
 /// CR 106.1 / CR 106.3: Parse "an amount of {color} equal to [quantity]"
 /// e.g. "an amount of {G} equal to ~'s power" -> AnyOneColor { count: SelfPower, [Green] }
 fn try_parse_amount_equal_to_with_context(
@@ -3571,7 +3588,8 @@ fn try_parse_amount_equal_to_with_context(
         // triggering-spell spent-mana ref; fall back to `parse_cda_quantity` for
         // non-event quantities (e.g. "~'s power").
         let count = parse_event_context_quantity(quantity_text)
-            .or_else(|| parse_cda_quantity_with_context(quantity_text, ctx))?;
+            .or_else(|| parse_cda_quantity_with_context(quantity_text, ctx))
+            .or_else(|| parse_amount_variable_x(quantity_text))?;
         return Some(Effect::Mana {
             produced: ManaProduction::Colorless { count },
             restrictions: vec![],
