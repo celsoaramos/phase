@@ -704,6 +704,7 @@ fn parse_remaining_state_presence_conditions(input: &str) -> OracleResult<'_, St
             alt((
                 parse_that_player_unique_lead_condition,
                 parse_you_control_unique_lead,
+                parse_you_control_versus_each_opponent,
                 parse_you_control_more_than_combat_player,
             ))
             .parse(i)
@@ -13341,6 +13342,50 @@ fn parse_you_control_unique_lead(input: &str) -> OracleResult<'_, StaticConditio
     controls_unique_lead_tail(input, rest, ControllerRef::You)
 }
 
+/// CR 102.2 + CR 109.5: "you control fewer|more `<type>` than each opponent"
+/// (Even the Odds) — a strict comparison against EVERY opponent's count. The
+/// universal reading is carried as the dual count: no opponent controls at
+/// least as many (for "more") / at most as many (for "fewer") `<type>` as you.
+fn parse_you_control_versus_each_opponent(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("you control ").parse(input)?;
+    // The opponents that break the strict lead: for "fewer" an opponent with at
+    // most as many as you, for "more" one with at least as many.
+    let (rest, breaker) = alt((
+        value(Comparator::LE, tag("fewer ")),
+        value(Comparator::GE, tag("more ")),
+    ))
+    .parse(rest)?;
+    let (rest, type_text) = take_until(" than each opponent").parse(rest)?;
+    let (rest, _) = tag(" than each opponent").parse(rest)?;
+    let (TargetFilter::Typed(typed), remainder) = parse_type_phrase_folding(type_text.trim())
+    else {
+        return Err(oracle_err(input));
+    };
+    if !remainder.trim().is_empty() || typed.type_filters.is_empty() {
+        return Err(oracle_err(input));
+    }
+    let your_count = QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(typed.clone().controller(ControllerRef::You)),
+        },
+    };
+    Ok((
+        rest,
+        make_quantity_comparison(
+            QuantityRef::PlayerCount {
+                filter: PlayerFilter::ControlsCount {
+                    relation: PlayerRelation::Opponent,
+                    filter: TargetFilter::Typed(typed),
+                    comparator: breaker,
+                    count: Box::new(your_count),
+                },
+            },
+            Comparator::EQ,
+            0,
+        ),
+    ))
+}
+
 fn controls_unique_lead_tail<'a>(
     input: &'a str,
     rest: &'a str,
@@ -15940,6 +15985,48 @@ mod tests {
         assert!(
             parse_inner_condition("a library has twenty or fewer cards").is_err(),
             "a truncated library-size phrase must not parse"
+        );
+    }
+
+    /// CR 102.2 + CR 109.5: "you control fewer|more <type> than each opponent"
+    /// counts the opponents that break the strict lead and requires none.
+    #[test]
+    fn you_control_fewer_or_more_than_each_opponent_requires_no_breaker() {
+        for (text, breaker) in [
+            (
+                "you control fewer creatures than each opponent",
+                Comparator::LE,
+            ),
+            ("you control more lands than each opponent", Comparator::GE),
+        ] {
+            let (rest, cond) = parse_inner_condition(text)
+                .unwrap_or_else(|e| panic!("{text:?} must parse: {e:?}"));
+            assert_eq!(rest, "", "{text:?}");
+            let StaticCondition::QuantityComparison {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty:
+                            QuantityRef::PlayerCount {
+                                filter:
+                                    PlayerFilter::ControlsCount {
+                                        relation,
+                                        comparator,
+                                        ..
+                                    },
+                            },
+                    },
+                comparator: Comparator::EQ,
+                rhs: QuantityExpr::Fixed { value: 0 },
+            } = cond
+            else {
+                panic!("{text:?} must count breaking opponents: {cond:?}");
+            };
+            assert_eq!(relation, PlayerRelation::Opponent, "{text:?}");
+            assert_eq!(comparator, breaker, "{text:?}");
+        }
+        // A missing type phrase is refused.
+        assert!(
+            parse_you_control_versus_each_opponent("you control fewer than each opponent").is_err()
         );
     }
 
