@@ -18159,6 +18159,11 @@ fn parse_effect_clause_fallback(
     if let Some(clause) = subject::try_parse_source_and_target_phase_out(text, ctx) {
         return clause;
     }
+    // CR 701.8a + CR 608.2d: "<player> destroys N <permanents> they control" —
+    // the player picks N of their own permanents at resolution.
+    if let Some(clause) = try_parse_counted_own_destroy(text, ctx) {
+        return clause;
+    }
     let ast = parse_clause_ast(text, ctx);
     lower_clause_ast_with_damage_context(ast, ctx, tp.original, damage_context)
 }
@@ -41843,6 +41848,120 @@ fn lower_targeted_opponent_causative(
         crate::parser::oracle_ir::history_provenance::InstructionStep::SubAbility,
     );
     clause
+}
+
+/// CR 701.8a + CR 608.2d: "you destroy four lands you control" / "target
+/// opponent destroys four lands they control" (Burning of Xinye). No permanent
+/// is targeted: the named player chooses that many of their own permanents
+/// while the spell resolves, and those are destroyed. Lowers to a choice of
+/// exactly N into the chain's tracked set, then a destroy of that set. A
+/// declared target subject ("target opponent") is announced first and chooses
+/// through its declared group, as in [`lower_targeted_opponent_causative`].
+#[inline(never)]
+fn try_parse_counted_own_destroy(text: &str, ctx: &mut ParseContext) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    let (subject_lower, pred_lower) = nom_primitives::scan_split_at_phrase(&lower, |input| {
+        alt((tag::<_, _, OracleError<'_>>("destroys "), tag("destroy "))).parse(input)
+    })?;
+    let subject_text = text[..subject_lower.len()].trim();
+    if subject_text.is_empty() {
+        return None;
+    }
+    let subject = subject::parse_subject_application(subject_text, ctx)?;
+    let affected = &subject.affected;
+    let (owner_phrase, count, noun_lower) = (
+        alt((tag::<_, _, OracleError<'_>>("destroys "), tag("destroy "))),
+        nom_primitives::parse_number,
+        preceded(tag(" "), rest),
+    )
+        .parse(pred_lower)
+        .ok()
+        .map(|(_, (_, count, noun))| {
+            let owner = if subject.target.is_some() {
+                " they control"
+            } else {
+                " you control"
+            };
+            (owner, count, noun)
+        })?;
+    // A single object keeps the existing grammar; only a count of two or more
+    // is a multi-object choice that the plain destroy cannot hold.
+    if count < 2 {
+        return None;
+    }
+    // The phrase must end with the chooser's own permanents ("… you control" /
+    // "… they control"), and print no "target": nothing here is targeted.
+    let (noun, _) = terminated(
+        take_until::<_, _, OracleError<'_>>(owner_phrase),
+        (tag(owner_phrase), opt(tag(".")), eof),
+    )
+    .parse(noun_lower)
+    .ok()?;
+    if nom_primitives::scan_contains(noun, "target") {
+        return None;
+    }
+    let noun_phrase = noun_lower.trim_end_matches('.');
+    let (type_filter, type_rem) = parse_target_with_ctx(noun_phrase, ctx);
+    let TargetFilter::Typed(mut typed) = type_filter else {
+        return None;
+    };
+    if !type_rem.trim().is_empty() || typed.type_filters.is_empty() || typed.controller.is_none() {
+        return None;
+    }
+    let chooser = match (&subject.target, affected) {
+        (None, TargetFilter::Controller) => {
+            typed.controller = Some(ControllerRef::You);
+            TargetFilter::Controller
+        }
+        (Some(_), _) => {
+            let group = ChosenGroupId::declared_player(ctx.next_declared_player_group);
+            typed.controller = Some(ControllerRef::DeclaredPlayer { group });
+            TargetFilter::DeclaredPlayer { group }
+        }
+        (None, _) => return None,
+    };
+    let destroy = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Destroy {
+            target: TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
+            cant_regenerate: false,
+        },
+    );
+    let mut choice = parsed_clause(Effect::ChooseObjectsIntoTrackedSet {
+        chooser: chooser.clone(),
+        filter: TargetFilter::Typed(typed),
+        min: count,
+        max: Some(count),
+        cardinality: Some(crate::types::ability::ObjectSelectionCardinality::Exactly { count }),
+        eligibility: None,
+        constraint: None,
+    });
+    choice.sub_ability = Some(Box::new(destroy));
+    let Some(declared) = subject.target.as_ref() else {
+        return Some(choice);
+    };
+    // CR 115.1 + CR 601.2c: the target player is announced on cast; the
+    // choice and the destruction read that announcement.
+    let TargetFilter::DeclaredPlayer { group } = chooser else {
+        return None;
+    };
+    ctx.next_declared_player_group += 1;
+    ctx.clause_declared_group = Some(group);
+    let (inner, history) = ability_definition_from_clause(AbilityKind::Spell, choice);
+    let mut clause = parsed_clause(Effect::TargetOnly {
+        target: declared.clone(),
+    });
+    clause.sub_ability = Some(Box::new(inner));
+    clause.multi_target = subject.multi_target.clone();
+    clause.optional = subject.is_optional;
+    carry_nested_clause_history(
+        &mut clause.history,
+        history,
+        crate::parser::oracle_ir::history_provenance::InstructionStep::SubAbility,
+    );
+    Some(clause)
 }
 
 /// The body of [`lower_subject_predicate_ast`]. `seeded` is the subject

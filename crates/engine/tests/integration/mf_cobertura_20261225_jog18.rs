@@ -557,3 +557,189 @@ fn noxious_vapors_refuses_two_cards_for_one_color() {
         WaitingFor::ChooseFromZoneChoice { player: P0, .. }
     ));
 }
+
+/// Burning of Xinye {4}{R}{R} Sorcery, verbatim Scryfall Oracle text.
+const BURNING_OF_XINYE: &str = "You destroy four lands you control, then target opponent \
+destroys four lands they control. Then Burning of Xinye deals 4 damage to each creature.";
+
+struct Xinye {
+    runner: GameRunner,
+    burning: ObjectId,
+    my_lands: Vec<ObjectId>,
+    their_lands: Vec<ObjectId>,
+    /// A 3/4 and a 3/5 on each side.
+    my_small: ObjectId,
+    my_big: ObjectId,
+    their_small: ObjectId,
+    their_big: ObjectId,
+}
+
+fn xinye() -> Xinye {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["My Filler A", "My Filler B"]);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
+    let my_lands = (0..5)
+        .map(|n| sc.add_land(P0, &format!("My Land {n}")).id())
+        .collect();
+    let their_lands = (0..5)
+        .map(|n| sc.add_land(P1, &format!("Their Land {n}")).id())
+        .collect();
+    let my_small = sc.add_creature(P0, "My Small", 3, 4).id();
+    let my_big = sc.add_creature(P0, "My Big", 3, 5).id();
+    let their_small = sc.add_creature(P1, "Their Small", 3, 4).id();
+    let their_big = sc.add_creature(P1, "Their Big", 3, 5).id();
+    let burning = sc
+        .add_spell_to_hand_from_oracle(P0, "Burning of Xinye", true, BURNING_OF_XINYE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    Xinye {
+        runner: sc.build(),
+        burning,
+        my_lands,
+        their_lands,
+        my_small,
+        my_big,
+        their_small,
+        their_big,
+    }
+}
+
+/// Casts Burning of Xinye at P1 and resolves it; each player destroys the lands
+/// `picks` names for them. Returns, per prompt, the chooser, the cards offered
+/// and the required count.
+fn cast_xinye(
+    x: &mut Xinye,
+    picks: &[(engine::types::player::PlayerId, Vec<ObjectId>)],
+) -> Vec<(engine::types::player::PlayerId, Vec<TargetRef>, usize)> {
+    let card_id = x.runner.state().objects[&x.burning].card_id;
+    act(
+        &mut x.runner,
+        GameAction::CastSpell {
+            object_id: x.burning,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    let mut asked = Vec::new();
+    for _ in 0..24 {
+        match x.runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => act(
+                &mut x.runner,
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(P1)),
+                },
+            ),
+            WaitingFor::ChooseObjectsSelection {
+                player,
+                eligible,
+                min,
+                ..
+            } => {
+                asked.push((player, eligible, min as usize));
+                let pick = picks
+                    .iter()
+                    .find(|(who, _)| *who == player)
+                    .map(|(_, ids)| ids.clone())
+                    .expect("a pick for this player");
+                act(
+                    &mut x.runner,
+                    GameAction::SelectTargets {
+                        targets: pick.into_iter().map(TargetRef::Object).collect(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if x.runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut x.runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert!(x.runner.state().stack.is_empty(), "the spell resolved");
+    asked
+}
+
+/// CR 701.8a + CR 608.2d: you choose and destroy four of your lands, then the
+/// target opponent chooses and destroys four of theirs; then 4 damage to each
+/// creature (CR 120.3) kills the 3/4s and spares the 3/5s.
+#[test]
+fn burning_of_xinye_each_side_destroys_four_chosen_lands() {
+    let mut x = xinye();
+    let mine: Vec<_> = x.my_lands[..4].to_vec();
+    let theirs: Vec<_> = x.their_lands[1..].to_vec();
+    let asked = cast_xinye(&mut x, &[(P0, mine.clone()), (P1, theirs.clone())]);
+    let choosers: Vec<_> = asked.iter().map(|(who, _, _)| *who).collect();
+    assert_eq!(
+        choosers,
+        vec![P0, P1],
+        "you choose first, then the opponent"
+    );
+    for (who, offered, count) in &asked {
+        assert_eq!(*count, 4, "exactly four lands");
+        let own = if *who == P0 {
+            &x.my_lands
+        } else {
+            &x.their_lands
+        };
+        assert_eq!(offered.len(), 5, "{who:?} is offered their own five lands");
+        assert!(offered
+            .iter()
+            .all(|target| matches!(target, TargetRef::Object(id) if own.contains(id))));
+    }
+    let zone = |id: ObjectId| x.runner.state().objects[&id].zone;
+    for id in mine.iter().chain(theirs.iter()) {
+        assert_eq!(zone(*id), Zone::Graveyard, "a chosen land is destroyed");
+    }
+    assert_eq!(zone(x.my_lands[4]), Zone::Battlefield);
+    assert_eq!(zone(x.their_lands[0]), Zone::Battlefield);
+    assert_eq!(zone(x.my_small), Zone::Graveyard);
+    assert_eq!(zone(x.their_small), Zone::Graveyard);
+    assert_eq!(zone(x.my_big), Zone::Battlefield);
+    assert_eq!(zone(x.their_big), Zone::Battlefield);
+}
+
+/// Control: three lands are not four, and the choice is refused.
+#[test]
+fn burning_of_xinye_refuses_fewer_than_four_lands() {
+    let mut x = xinye();
+    let card_id = x.runner.state().objects[&x.burning].card_id;
+    act(
+        &mut x.runner,
+        GameAction::CastSpell {
+            object_id: x.burning,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..12 {
+        match x.runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => act(
+                &mut x.runner,
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(P1)),
+                },
+            ),
+            WaitingFor::ChooseObjectsSelection { player, .. } => {
+                assert_eq!(player, P0);
+                break;
+            }
+            WaitingFor::Priority { .. } => act(&mut x.runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let three = x.my_lands[..3]
+        .iter()
+        .copied()
+        .map(TargetRef::Object)
+        .collect();
+    let refused = x.runner.act(GameAction::SelectTargets { targets: three });
+    assert!(refused.is_err(), "three lands are not four");
+    assert!(x
+        .my_lands
+        .iter()
+        .all(|id| x.runner.state().objects[id].zone == Zone::Battlefield));
+}
