@@ -714,6 +714,59 @@ fn bladecoil_serpent_an_unpaired_mana_counts_nothing() {
 }
 
 // ---------------------------------------------------------------------------
+// Tobias, Doomed Conqueror {2}{W}{U} Legendary Creature — Human Soldier 3/2,
+// verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const TOBIAS: &str = "Flash\nWhen Tobias dies, for each nontoken creature you controlled that \
+died this turn, create a 2/2 black Zombie creature token.";
+
+/// P0 controls Tobias, `bears` nontoken Bears and a creature token; P1
+/// controls a Bear. P0 casts "Destroy all creatures." Returns the Zombie
+/// tokens P0 controls afterwards.
+fn tobias_zombies(bears: usize) -> usize {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Tobias, Doomed Conqueror", 3, 2, TOBIAS);
+    for i in 0..bears {
+        sc.add_creature(P0, &format!("Bear {i}"), 2, 2);
+    }
+    let token = sc.add_creature(P0, "Soldier Token", 1, 1).id();
+    sc.add_creature(P1, "Their Bear", 2, 2);
+    let wrath = sc
+        .add_spell_to_hand_from_oracle(P0, "Wrath", false, "Destroy all creatures.")
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().objects.get_mut(&token).unwrap().is_token = true;
+    runner.cast(wrath).free_cast().resolve();
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => act(&mut runner, GameAction::PassPriority),
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.controller == P0 && o.zone == Zone::Battlefield && o.name.contains("Zombie"))
+        .count()
+}
+
+#[test]
+fn tobias_counts_each_nontoken_creature_you_controlled_that_died() {
+    // CR 700.4 + CR 109.5: the two Bears and Tobias itself; the token and
+    // the opponent's Bear do not count.
+    assert_eq!(tobias_zombies(2), 3);
+}
+
+#[test]
+fn tobias_alone_makes_one_zombie() {
+    assert_eq!(tobias_zombies(0), 1);
+}
+
+// ---------------------------------------------------------------------------
 // Clay Champion {X}{4} Artifact Creature — Construct 2/2, verbatim Scryfall
 // Oracle text.
 // ---------------------------------------------------------------------------

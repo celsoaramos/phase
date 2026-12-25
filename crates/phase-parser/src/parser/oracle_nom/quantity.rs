@@ -9701,6 +9701,19 @@ fn parse_creatures_died_this_turn_tail(
 ) -> OracleResult<'_, (Option<ControllerRef>, bool)> {
     let (rest, nontoken) = opt(tag("nontoken ")).parse(input)?;
     let (rest, controller) = alt((
+        // CR 700.4 + CR 109.5: "creature(s) you controlled that died [this
+        // turn]" (Tobias, Doomed Conqueror) — the past-tense controller
+        // relative clause names the same controller scope as "that died under
+        // your control".
+        value(
+            Some(ControllerRef::You),
+            (
+                tag("creature"),
+                opt(tag("s")),
+                tag(" you controlled that died"),
+                opt(tag(" this turn")),
+            ),
+        ),
         value(
             Some(ControllerRef::You),
             tag("creatures that died under your control this turn"),
