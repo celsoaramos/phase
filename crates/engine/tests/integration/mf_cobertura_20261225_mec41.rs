@@ -1325,6 +1325,76 @@ fn master_of_the_wild_hunt_target_divides_its_damage_among_the_wolves() {
     assert!(!state.objects[&bystander].tapped);
 }
 
+const SARKHAN_THE_MASTERLESS: &str = "Whenever a creature attacks you or a planeswalker you control, each Dragon you control deals 1 damage to that creature.\n+1: Until end of turn, each planeswalker you control becomes a 4/4 red Dragon creature and gains flying.\n−3: Create a 4/4 red Dragon creature token with flying.";
+
+/// P1's 0/20 attacks P0, whose Sarkhan the Masterless has each of P0's two Dragons (one with
+/// lifelink) deal 1 damage to it, shielded for `shield`. (Damage on the attacker, P0's life
+/// gained, prompts.)
+fn sarkhan_the_masterless_attack(
+    shield: Option<u32>,
+    shares: Vec<u32>,
+) -> (u32, i32, Vec<SplitPrompt>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_planeswalker_from_oracle(
+        P0,
+        "Sarkhan the Masterless",
+        "Sarkhan",
+        5,
+        SARKHAN_THE_MASTERLESS,
+    );
+    let (_, _, attacker) = typed_sources(&mut sc, 3, 4, &["Dragon"]);
+    let shield_spell = shield.map(|n| shield_spell(&mut sc, n));
+    let mut runner = sc.build();
+    let mut prompts = Vec::new();
+    if let Some(spell) = shield_spell {
+        cast_and_drive(
+            &mut runner,
+            spell,
+            vec![TargetRef::Object(attacker)],
+            &[],
+            Vec::new(),
+            &mut prompts,
+        );
+    }
+    let p0 = runner.state().players[0].life;
+    runner.state_mut().active_player = P1;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, engine::game::combat::AttackTarget::Player(P0))])
+        .expect("P1 attacks");
+    drive(
+        &mut runner,
+        &mut VecDeque::new(),
+        &[],
+        &mut shares.into(),
+        &mut prompts,
+    );
+    let state = runner.state();
+    assert!(state.stack.is_empty());
+    (
+        state.objects[&attacker].damage_marked,
+        state.players[0].life - p0,
+        prompts,
+    )
+}
+
+/// CR 615.7: the Dragons' 1 + 1 meet the shield of 1 on the attacker; P1 gives it to the
+/// lifelink Dragon's damage (P0 gains nothing) or to the other's (P0 gains 1).
+#[test]
+fn sarkhan_the_masterless_lets_the_attacker_split_the_shield() {
+    let (dealt, gained, prompts) = sarkhan_the_masterless_attack(Some(1), vec![1]);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    let (player, _, remaining, min, max) = prompts[0];
+    assert_eq!((player, remaining, min, max), (P1, 1, 0, 1));
+    assert_eq!((dealt, gained), (1, 0));
+    let (dealt, gained, _) = sarkhan_the_masterless_attack(Some(1), vec![0]);
+    assert_eq!((dealt, gained), (1, 1));
+    let (dealt, gained, prompts) = sarkhan_the_masterless_attack(None, Vec::new());
+    assert!(prompts.is_empty());
+    assert_eq!((dealt, gained), (2, 1));
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -1353,6 +1423,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Bartz and Boko", &["Affinity"], &["Legendary", "Creature"], &["Human", "Bird"], "Affinity for Birds (This spell costs {1} less to cast for each Bird you control.)\nWhen Bartz and Boko enters, each other Bird you control deals damage equal to its power to target creature an opponent controls."),
         ("Sarkhan the Mad", &[], &["Legendary", "Planeswalker"], &["Sarkhan"], "0: Reveal the top card of your library and put it into your hand. Sarkhan deals damage to himself equal to that card's mana value.\n−2: Target creature's controller sacrifices it, then that player creates a 5/5 red Dragon creature token with flying.\n−4: Each Dragon creature you control deals damage equal to its power to target player or planeswalker."),
         ("Master of the Wild Hunt", &[], &["Creature"], &["Human", "Shaman"], "At the beginning of your upkeep, create a 2/2 green Wolf creature token.\n{T}: Tap all untapped Wolf creatures you control. Each Wolf tapped this way deals damage equal to its power to target creature. That creature deals damage equal to its power divided as its controller chooses among any number of those Wolves."),
+        ("Sarkhan the Masterless", &[], &["Legendary", "Planeswalker"], &["Sarkhan"], "Whenever a creature attacks you or a planeswalker you control, each Dragon you control deals 1 damage to that creature.\n+1: Until end of turn, each planeswalker you control becomes a 4/4 red Dragon creature and gains flying.\n−3: Create a 4/4 red Dragon creature token with flying."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
