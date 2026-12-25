@@ -741,7 +741,7 @@ fn melira_protects_then_bear_destroyed(protect: bool) -> (Zone, Zone) {
         .id();
     sc.with_mana_pool(P0, pool(&[ManaType::Black]));
     let mut runner = sc.build();
-    let mut drive = |runner: &mut GameRunner| {
+    let drive = |runner: &mut GameRunner| {
         for _ in 0..40 {
             let action = match runner.state().waiting_for.clone() {
                 WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
