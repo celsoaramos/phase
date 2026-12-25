@@ -1200,6 +1200,131 @@ fn sarkhan_the_mad_lets_the_damaged_player_split_the_shield() {
     assert_eq!((lost, gained), (7, 3));
 }
 
+const MASTER_OF_THE_WILD_HUNT: &str = "At the beginning of your upkeep, create a 2/2 green Wolf creature token.\n{T}: Tap all untapped Wolf creatures you control. Each Wolf tapped this way deals damage equal to its power to target creature. That creature deals damage equal to its power divided as its controller chooses among any number of those Wolves.";
+
+/// The Master's ability with P0's 3-power lifelink Wolf and 4-power Wolf aimed at P1's 0/20,
+/// shielded for `shield`. (Damage on the 0/20, P0's life gained, prompts.)
+fn master_of_the_wild_hunt(shield: Option<u32>, shares: Vec<u32>) -> (u32, i32, Vec<SplitPrompt>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let master = sc
+        .add_creature_from_oracle(P0, "Master of the Wild Hunt", 3, 3, MASTER_OF_THE_WILD_HUNT)
+        .id();
+    let (_, _, wall) = typed_sources(&mut sc, 3, 4, &["Wolf"]);
+    let shield_spell = shield.map(|n| shield_spell(&mut sc, n));
+    let mut runner = sc.build();
+    let mut prompts = Vec::new();
+    if let Some(spell) = shield_spell {
+        cast_and_drive(
+            &mut runner,
+            spell,
+            vec![TargetRef::Object(wall)],
+            &[],
+            Vec::new(),
+            &mut prompts,
+        );
+    }
+    let p0 = runner.state().players[0].life;
+    activate_and_drive(
+        &mut runner,
+        master,
+        0,
+        vec![TargetRef::Object(wall)],
+        shares,
+        &mut prompts,
+    );
+    let state = runner.state();
+    assert!(state.stack.is_empty());
+    (
+        state.objects[&wall].damage_marked,
+        state.players[0].life - p0,
+        prompts,
+    )
+}
+
+/// CR 615.7: the Wolves' 3 + 4 meet the shield of 4 on the 0/20 (whose 0 power deals nothing
+/// back); P1 splits it.
+#[test]
+fn master_of_the_wild_hunt_lets_the_shield_be_split() {
+    let (dealt, gained, prompts) = master_of_the_wild_hunt(Some(4), vec![3]);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    let (player, _, remaining, min, max) = prompts[0];
+    assert_eq!((player, remaining, min, max), (P1, 4, 0, 3));
+    assert_eq!((dealt, gained), (3, 0));
+    let (dealt, gained, _) = master_of_the_wild_hunt(Some(4), vec![0]);
+    assert_eq!((dealt, gained), (3, 3));
+    let (dealt, gained, prompts) = master_of_the_wild_hunt(None, Vec::new());
+    assert!(prompts.is_empty());
+    assert_eq!((dealt, gained), (7, 3));
+}
+
+/// The ability's second half: P1's 2/20 deals its 2 back, divided as P1 chooses among the
+/// tapped Wolves, a choice made as the ability resolves (CR 608.2d). P1 puts all 2 on the 3/3
+/// lifelink Wolf.
+#[test]
+fn master_of_the_wild_hunt_target_divides_its_damage_among_the_wolves() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let master = sc
+        .add_creature_from_oracle(P0, "Master of the Wild Hunt", 3, 3, MASTER_OF_THE_WILD_HUNT)
+        .id();
+    let (ll, pl, _) = typed_sources(&mut sc, 3, 4, &["Wolf"]);
+    let biter = sc.add_creature(P1, "Biting Wall", 2, 20).id();
+    // Not a Wolf: neither tapped nor dealt damage.
+    let bystander = sc.add_creature(P0, "Bystander", 5, 5).id();
+    let mut runner = sc.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: master,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the ability is activated");
+    let mut targets = VecDeque::from([TargetRef::Object(biter)]);
+    let mut divided = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DistributeAmong {
+                player,
+                total,
+                targets: among,
+                ..
+            } => {
+                assert_eq!(player, P1, "the damaged creature's controller divides");
+                assert_eq!(total, 2);
+                assert!(among.contains(&TargetRef::Object(ll)));
+                assert!(among.contains(&TargetRef::Object(pl)));
+                assert!(!among.contains(&TargetRef::Object(bystander)));
+                runner
+                    .act(GameAction::DistributeAmong {
+                        distribution: vec![(TargetRef::Object(ll), 2)],
+                    })
+                    .expect("the division is legal");
+                divided = true;
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: targets.pop_front(),
+                    })
+                    .expect("the target is legal");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.pass_holding_team().expect("priority passes");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    assert!(divided, "the division was asked");
+    let state = runner.state();
+    assert_eq!(state.objects[&biter].damage_marked, 7);
+    assert_eq!(state.objects[&ll].damage_marked, 2);
+    assert_eq!(state.objects[&pl].damage_marked, 0);
+    assert!(state.objects[&ll].tapped && state.objects[&pl].tapped);
+    assert!(!state.objects[&bystander].tapped);
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -1227,6 +1352,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Graceful Takedown", &[], &["Sorcery"], &[], "Any number of target enchanted creatures you control and up to one other target creature you control each deal damage equal to their power to target creature you don't control."),
         ("Bartz and Boko", &["Affinity"], &["Legendary", "Creature"], &["Human", "Bird"], "Affinity for Birds (This spell costs {1} less to cast for each Bird you control.)\nWhen Bartz and Boko enters, each other Bird you control deals damage equal to its power to target creature an opponent controls."),
         ("Sarkhan the Mad", &[], &["Legendary", "Planeswalker"], &["Sarkhan"], "0: Reveal the top card of your library and put it into your hand. Sarkhan deals damage to himself equal to that card's mana value.\n−2: Target creature's controller sacrifices it, then that player creates a 5/5 red Dragon creature token with flying.\n−4: Each Dragon creature you control deals damage equal to its power to target player or planeswalker."),
+        ("Master of the Wild Hunt", &[], &["Creature"], &["Human", "Shaman"], "At the beginning of your upkeep, create a 2/2 green Wolf creature token.\n{T}: Tap all untapped Wolf creatures you control. Each Wolf tapped this way deals damage equal to its power to target creature. That creature deals damage equal to its power divided as its controller chooses among any number of those Wolves."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
