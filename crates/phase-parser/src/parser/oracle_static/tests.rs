@@ -3934,7 +3934,7 @@ fn classify_cant_be_targeted_separates_qualified_from_unqualified() {
         );
     }
     // Fork: a color-qualified spell restriction (Fiendslayer Paladin) is read
-    // as its own `CantBeTargetedBy` restriction (CR 115.4), not declined.
+    // as its own `CantBeTargetedBy` restriction (CR 601.2c + CR 105.2), not declined.
     assert!(matches!(
         classify_cant_be_targeted(
             "can't be the target of black or red spells your opponents control"
@@ -3942,6 +3942,22 @@ fn classify_cant_be_targeted_separates_qualified_from_unqualified() {
         Some(CantBeTargetedScope::Restricted(_))
     ));
     assert!(!is_source_qualified_cant_be_targeted("flying"));
+}
+
+/// CR 601.2c: a targeting restriction is read in its own clause only. Autumn's
+/// Veil's first clause ("can't be countered by blue or black spells") is no
+/// targeting restriction, and the one after ", and creatures you control" has
+/// its own subject: the predicate is declined, not read as a restriction on the
+/// first clause's spells.
+#[test]
+fn targeting_restriction_stays_in_its_clause() {
+    let veil = "can't be countered by blue or black spells this turn, and creatures you control can't be the targets of blue or black spells";
+    assert_eq!(classify_cant_be_targeted(veil), None);
+    // Control: the same restriction as the clause's own predicate.
+    assert!(matches!(
+        classify_cant_be_targeted("can't be the targets of blue or black spells"),
+        Some(CantBeTargetedScope::Restricted(_))
+    ));
 }
 
 /// CR 115.1a + CR 115.1c: Wall of Shadows — a restriction on what the

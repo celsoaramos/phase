@@ -1727,6 +1727,14 @@ fn parse_targeting_restriction(
     predicate_lower: &str,
 ) -> Option<crate::types::statics::TargetingRestriction> {
     scan_at_word_boundaries(predicate_lower, |i| {
+        // CR 601.2c: the restriction is this clause's predicate. A match past a
+        // clause boundary belongs to the next clause and its own subject
+        // (Autumn's Veil: "Spells you control can't be countered by blue or
+        // black spells this turn, and creatures you control can't be the
+        // targets of blue or black spells").
+        if predicate_lower[..predicate_lower.len() - i.len()].contains(',') {
+            return Err(crate::parser::oracle_nom::error::oracle_err(i));
+        }
         preceded(
             // "the target" / "the targets" (a plural subject: "Permanents you
             // control can't be the targets of blue or black spells …").
