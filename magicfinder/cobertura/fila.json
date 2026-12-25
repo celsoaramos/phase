@@ -832,10 +832,10 @@
   },
   {
    "carta": "Noxious Vapors",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 92,
-   "motivo": "\"chooses one card of each color from it\" pode virar uma escolha um-por-cor (MatchEachFilter), mas a repetição por jogador roda cada instrução para todos antes da seguinte, e o conjunto escolhido de um jogador é trocado pelo do próximo antes de \"discards all other nonland cards\"; falta guardar a escolha por jogador até o descarte",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Pick the Brain",
@@ -1674,8 +1674,8 @@
    "carta": "Turtle Tracks",
    "estado": "bloqueada",
    "grupo": 217,
-   "motivo": "\"put it onto the battlefield under their control\" sob \"any number of target players may each search their library\" fica sem antecedente: o grupo de jogadores-alvo declarados (DeclaredPlayer) é recusado de propósito como dono do controle na entrada (map_relative_player_scope), porque filter.rs leria o primeiro jogador-alvo e todas as terras entrariam sob um jogador só. A leitura certa é o dono da carta buscada (CR 400.3 + CR 108.3: a carta achada na biblioteca \"their\" é desse jogador), mas o \"it\" da busca não carrega a origem \"their library\", então name_entry_control_antecedent não chega a MovedObjectOwner; a busca e a colocação viram lacuna inteira",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "motivo": "o \"under their control\" e a colocação já dão para ler (testado: na continuação da busca, \"their\" vira o dono da carta achada, que é quem tem aquela biblioteca, CR 400.3 + CR 108.3; e \"put it onto the battlefield under their control\" é a mesma entrega da busca), e no motor cada jogador-alvo procura na própria biblioteca e a terra entra sob o controle dele; falta o \"may\": com sujeito de vários jogadores-alvo (\"Any number of target players may …\", também em \"Two target players may each draw a card\") o parser descarta o \"may\" sem aviso, e o motor precisaria perguntar a cada jogador da repetição por alvo se ele procura (quem recusa não procura nem embaralha)",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Curse of Surveillance",
@@ -1777,10 +1777,10 @@
   },
   {
    "carta": "Psychotic Episode",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 233,
-   "motivo": "\"Target player reveals their hand and the top card of their library\" vira só a revelação do topo (a mão some sem aviso, pelo atalho genérico de \"reveals … top … library\"), e \"You choose a card revealed this way\" vira escolha no exílio; faltam revelar mão e topo na mesma instrução e escolher entre a mão e só o card do topo",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Calamity, Galloping Inferno",
@@ -1814,8 +1814,8 @@
    "carta": "Dreams of Steel and Oil",
    "estado": "bloqueada",
    "grupo": 238,
-   "motivo": "o \"their graveyard\" da segunda escolha não se amarra ao oponente-alvo: o RevealHand não declara antecedente de jogador para orações posteriores (chain_prior_targeted_player), e o leitor de zona só aceita \"your\"/\"that player's\"",
-   "branch": "card/mf-cobertura-20261224-jog15"
+   "motivo": "o parser já pode ler as duas escolhas (testado: \"their graveyard\" vira o cemitério do oponente-alvo quando a cadeia anunciou esse jogador no RevealHand, e o ChooseFromZone acha o jogador-alvo pelo anúncio da raiz quando a escolha da mão trocou os alvos da cadeia pela carta escolhida), mas \"Exile the chosen cards\" só exila a carta do cemitério: a segunda escolha abre um conjunto rastreado novo no lugar do da mão. Falta a escolha com prompt honrar o papel de juntar (ZoneChoiceGatherRole::Joins), hoje recusado fora da escolha do topo e da aleatória, e para isso o prompt WaitingFor::ChooseFromZoneChoice precisa levar o papel (mudança de protocolo)",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Queen Kayla bin-Kroog",
@@ -1951,10 +1951,10 @@
   },
   {
    "carta": "Rakdos, the Showstopper",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 258,
-   "motivo": "Lançar uma moeda por criatura e destruir as que derem coroa (resultado por objeto) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Shackles of Treachery",
@@ -2975,10 +2975,10 @@
   },
   {
    "carta": "Endless Whispers",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 422,
-   "motivo": "mesmo bloqueio de The Beamtown Bullies: o controle de 'target opponent' no gatilho atrasado não é ligado ao oponente escolhido por esse filtro.",
-   "branch": "card/mf-cobertura-20261219-cel8"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Brazen Cannonade",
@@ -3625,10 +3625,10 @@
   },
   {
    "carta": "Eye of Doom",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 39,
-   "motivo": "\"each player chooses a nonland permanent\" pode virar escolha sem alvo na resolução, mas na repetição por jogador (\"each player\") a continuação não guarda a escolha de cada um: o marcador de cada jogador vai para a escolha do último jogador; a forma \"chooses a creature they control and puts a … counter on it\" também não marca nada. Falta a escolha por jogador presa à continuação de cada jogador.",
-   "branch": "card/mf-cobertura-20261223-jog8"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Berserker's Frenzy",
@@ -3828,8 +3828,8 @@
    "carta": "Selective Obliteration",
    "estado": "bloqueada",
    "grupo": 145,
-   "motivo": "\"each player chooses a color\" com destruição por escolha de cada jogador não tem representação",
-   "branch": "card/mf-cobertura-20261219-cel2"
+   "motivo": "a cor escolhida por cada jogador fica nos atributos escolhidos do card (ChosenAttribute::Color) sem registro de quem escolheu, então \"only the color its controller chose\" não tem como comparar a permanente com a escolha do controlador dela; falta guardar a escolha por jogador e um filtro \"é só da cor escolhida pelo seu controlador\" (CR 105.2 + CR 608.2c), e o \"unless it's colorless or …\" ainda vira Unimplemented",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Starving Revenant",
@@ -4979,10 +4979,10 @@
   },
   {
    "carta": "Burning of Xinye",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 646,
-   "motivo": "\"You destroy four lands you control\" e \"target opponent destroys four lands they control\" viram Unimplemented; e a forma imperativa sem sujeito (\"Destroy two lands you control\", e igual \"Exile two creatures you control\") já perde a contagem e vira um Destroy sobre o filtro, sem escolher quatro. Falta ler \"<verbo> <N> <permanentes> you/they control\" como escolha de exatamente N (ou todas, se houver menos) pelo jogador do sujeito, inclusive um oponente declarado como alvo, seguida da destruição do conjunto escolhido (CR 701.8a).",
-   "branch": "card/mf-cobertura-20261223-jog14"
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Misleading Signpost",
@@ -7629,8 +7629,9 @@
   },
   {
    "carta": "Dack Fayden, Helping Hand",
-   "estado": "bloqueada",
-   "motivo": "precisa de peça de motor: dar o controle de cada permanente revelada a um oponente DIFERENTE escolhido por permanente (fan_out_control_boundary) e a contagem X = número de oponentes no \"reveal until X creature cards\""
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Emrakul, the World Anew",
@@ -8952,8 +8953,9 @@
   },
   {
    "carta": "Dr. Leonard \"Bones\" McCoy",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:2_of_3: Flash / When Dr. McCoy enters, choose one — / • Choose up to one other target creature. When it dies this turn, return that card to the battlefield under its ow"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Combo Attack",
@@ -9363,7 +9365,8 @@
   {
    "carta": "Over the Top",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: Each player reveals a number of cards from the top of their library equal to the number of nonland permanents they control, puts all permanent cards they reveal"
+   "motivo": "a contagem \"a number of cards … equal to\" já é lida; falta a revelação por jogador: \"puts all permanent cards they revealed this way onto the battlefield, and puts the rest into their graveyard\" só trata o primeiro jogador e manda o resto com origem exílio, então as cartas reveladas que não são permanentes ficam no grimório (o mesmo vale para \"reveals the top three cards\")",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Kaldring, the Rimestaff",
@@ -10262,8 +10265,9 @@
   },
   {
    "carta": "Nantuko Shrine",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: create X 1/1 green Squirrel creature tokens, where X is the number of cards in all graveyards with the same name as that spell"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Bomb Squad",
@@ -10677,8 +10681,9 @@
   },
   {
    "carta": "Aven Shrine",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: gain X life, where X is the number of cards in all graveyards with the same name as that spell"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Mind Carver",
@@ -12182,8 +12187,9 @@
   },
   {
    "carta": "Eye of Yawgmoth",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: {3}, {T}, Sacrifice a creature: Reveal a number of cards from the top of your library equal to the sacrificed creature's power. Put one into your hand and exile"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Acidic Dagger",
@@ -12797,8 +12803,9 @@
   },
   {
    "carta": "Cabal Shrine",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_quantity: discard X cards, where X is the number of cards in all graveyards with the same name as that spell"
+   "estado": "corrigida",
+   "motivo": "",
+   "branch": "card/mf-cobertura-20261225-jog18"
   },
   {
    "carta": "Cogwork Spy",
