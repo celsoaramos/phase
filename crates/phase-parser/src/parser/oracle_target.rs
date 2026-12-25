@@ -23400,6 +23400,25 @@ mod tests {
             if t.properties.contains(&FilterProp::DoubleFaced)));
     }
 
+    /// CR 702.33a: "a card with a kicker ability" / "a card with kicker" name
+    /// the keyword whatever its kicker cost.
+    #[test]
+    fn kicker_ability_suffix_names_the_keyword_kind() {
+        for phrase in ["card with a kicker ability", "card with kicker"] {
+            let (f, rest) = parse_type_phrase_folding(phrase);
+            assert!(rest.trim().is_empty(), "{phrase}: {rest:?}");
+            assert_eq!(
+                f,
+                TargetFilter::Typed(TypedFilter::card().properties(vec![
+                    FilterProp::HasKeywordKind {
+                        value: KeywordKind::Kicker
+                    }
+                ])),
+                "{phrase}"
+            );
+        }
+    }
+
     #[test]
     fn renowned_adjective_creates_filter_prop() {
         // CR 702.112b: "renowned creature" is a designation adjective.

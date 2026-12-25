@@ -1269,3 +1269,79 @@ fn you_meet_in_a_tavern_may_take_no_creature() {
         ]
     );
 }
+
+// ---------------------------------------------------------------------------
+// Coralhelm Chronicler, Creature — Merfolk Wizard 2/2, verbatim Scryfall
+// Oracle text.
+// ---------------------------------------------------------------------------
+
+const CORALHELM_CHRONICLER: &str = "Whenever you cast a kicked spell, draw a card, then discard \
+a card.\nWhen this creature enters, look at the top five cards of your library. You may reveal a \
+card with a kicker ability from among them and put it into your hand. Put the rest on the bottom \
+of your library in a random order.";
+
+/// Coralhelm Chronicler's enter trigger over a top five holding one creature
+/// with kicker (when `kicker_present`), plain creatures and a land. Returns the
+/// names the dig offers.
+fn coralhelm_offered(kicker_present: bool) -> Vec<String> {
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_to_library_top(P0, "Deep Bear", 2, 2);
+    sc.add_creature_to_library_top(P0, "Plain Bear", 2, 2);
+    sc.add_land_to_library_top(P0, "Forest Card");
+    let mut kicker_card = sc.add_creature_to_library_top(P0, "Kicker Bear", 2, 2);
+    if kicker_present {
+        kicker_card.with_keyword(Keyword::Kicker(ManaCost::generic(1)));
+    }
+    sc.add_creature_to_library_top(P0, "Flying Bear", 2, 2)
+        .with_keyword(Keyword::Flying);
+    sc.add_creature_to_library_top(P0, "Top Bear", 2, 2);
+    let chronicler = sc
+        .add_creature_to_hand_from_oracle(P0, "Coralhelm Chronicler", 2, 2, CORALHELM_CHRONICLER)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&chronicler].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: chronicler,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                let mut names: Vec<String> = selectable_cards
+                    .iter()
+                    .map(|id| runner.state().objects[id].name.clone())
+                    .collect();
+                names.sort();
+                return names;
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    Vec::new()
+}
+
+#[test]
+fn coralhelm_chronicler_offers_only_a_card_with_kicker() {
+    // CR 702.33a: only the card with a kicker ability may be revealed.
+    assert_eq!(coralhelm_offered(true), ["Kicker Bear"]);
+}
+
+#[test]
+fn coralhelm_chronicler_offers_nothing_without_a_kicker_card() {
+    // Control: flying and plain creatures are not cards with a kicker ability.
+    assert!(coralhelm_offered(false).is_empty());
+}
