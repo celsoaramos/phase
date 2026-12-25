@@ -1081,6 +1081,36 @@ fn graceful_takedown_lets_the_shield_be_split() {
     );
 }
 
+const BARTZ_AND_BOKO: &str = "Affinity for Birds (This spell costs {1} less to cast for each Bird you control.)\nWhen Bartz and Boko enters, each other Bird you control deals damage equal to its power to target creature an opponent controls.";
+
+/// The entry trigger: the two other Birds deal their power to P1's creature.
+#[test]
+fn bartz_and_boko_lets_the_shield_be_split() {
+    assert_shield_split(
+        |sc| {
+            let (ll, _, wall) = typed_sources(sc, 3, 4, &["Bird"]);
+            let bartz = {
+                let mut b =
+                    sc.add_creature_to_hand_from_oracle(P0, "Bartz and Boko", 4, 3, BARTZ_AND_BOKO);
+                b.with_mana_cost(ManaCost::generic(0));
+                b.with_subtypes(vec!["Human", "Bird"]);
+                b.as_legendary();
+                b.id()
+            };
+            SpellTable {
+                spell: bartz,
+                targets: vec![TargetRef::Object(wall)],
+                lifelinker: ll,
+                recipient: wall,
+                modes: Vec::new(),
+                attach: None,
+            }
+        },
+        3,
+        4,
+    );
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -1106,6 +1136,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Rakdos Charm", &[], &["Instant"], &[], "Choose one —\n• Exile target player's graveyard.\n• Destroy target artifact.\n• Each creature deals 1 damage to its controller."),
         ("Grim Contest", &[], &["Instant"], &[], "Choose target creature you control and target creature an opponent controls. Each of those creatures deals damage equal to its toughness to the other."),
         ("Graceful Takedown", &[], &["Sorcery"], &[], "Any number of target enchanted creatures you control and up to one other target creature you control each deal damage equal to their power to target creature you don't control."),
+        ("Bartz and Boko", &["Affinity"], &["Legendary", "Creature"], &["Human", "Bird"], "Affinity for Birds (This spell costs {1} less to cast for each Bird you control.)\nWhen Bartz and Boko enters, each other Bird you control deals damage equal to its power to target creature an opponent controls."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
