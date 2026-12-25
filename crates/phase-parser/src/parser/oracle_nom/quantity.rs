@@ -5038,6 +5038,32 @@ fn parse_tracked_set_this_way_source(input: &str) -> OracleResult<'_, CardTypeSe
     ))
 }
 
+/// CR 608.2c: "of the <participle> cards" — a definite reference to the cards
+/// the previous instruction moved, read as "cards <verb> this way" ("you lose
+/// 1 life for each of the exiled cards" — Spoils of the Vault).
+pub fn parse_of_the_moved_cards(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, cause) = preceded(
+        tag("of the "),
+        alt((
+            value(ThisWayCause::Discarded, tag("discarded")),
+            value(ThisWayCause::Exiled, tag("exiled")),
+            value(ThisWayCause::Milled, tag("milled")),
+            value(ThisWayCause::Destroyed, tag("destroyed")),
+            value(ThisWayCause::Sacrificed, tag("sacrificed")),
+        )),
+    )
+    .parse(input)?;
+    let (rest, _) = all_consuming(tag(" cards")).parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::FilteredTrackedSetSize {
+            filter: Box::new(TargetFilter::Typed(TypedFilter::card())),
+            caused_by: Some(cause),
+            destination: None,
+        },
+    ))
+}
+
 /// CR 109.2: the `Objects` population arm — a type phrase read with the head's
 /// own grammar, to the head's own extent.
 fn parse_objects_source(
@@ -11011,6 +11037,24 @@ mod tests {
         );
         assert!(parse_additional_cost_payment_clause("additional {g} you paid this turn").is_err());
         assert!(parse_additional_cost_payment_clause("additional you paid").is_err());
+    }
+
+    /// CR 608.2c: "of the <moved> cards" counts the cards the chain moved
+    /// that way.
+    #[test]
+    fn of_the_moved_cards_counts_the_tracked_set() {
+        assert_eq!(
+            parse_of_the_moved_cards("of the exiled cards"),
+            Ok((
+                "",
+                QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(TargetFilter::Typed(TypedFilter::card())),
+                    caused_by: Some(ThisWayCause::Exiled),
+                    destination: None,
+                }
+            ))
+        );
+        assert!(parse_of_the_moved_cards("of the exiled cards you own").is_err());
     }
 
     #[test]

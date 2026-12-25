@@ -268,3 +268,86 @@ fn magus_of_the_mind_exiles_one_plus_every_players_spells() {
 fn magus_of_the_mind_with_no_spells_exiles_one() {
     assert_eq!(magus_of_the_mind(0, false), 1);
 }
+
+// ---------------------------------------------------------------------------
+// Spoils of the Vault {B} Instant, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const SPOILS_OF_THE_VAULT: &str = "Choose a card name. Reveal cards from the top of your library \
+until you reveal a card with that name, then put that card into your hand. Exile all other cards \
+revealed this way, and you lose 1 life for each of the exiled cards.";
+
+/// P0's library from the top: three fillers, then a Prize. Casts Spoils of
+/// the Vault naming `name`. Returns (life lost, Prize in hand, cards exiled).
+fn spoils_of_the_vault(name: &str) -> (i32, bool, usize) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B", "Filler C", "Prize", "Last"]);
+    sc.with_library_top(P1, &["Their Filler A", "Their Filler B"]);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Spoils of the Vault", true, SPOILS_OF_THE_VAULT)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![],
+        })
+        .id();
+    let mut runner = sc.build();
+    // CR 201.4: a chosen name must name a card in the Oracle reference; the
+    // test library's names stand in for that reference here.
+    runner.state_mut().all_card_names = ["Filler A", "Filler B", "Filler C", "Prize", "Last"]
+        .iter()
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .into();
+    let before = runner.state().players[0].life;
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::NamedChoice { player, .. } => {
+                assert_eq!(player, P0);
+                act(
+                    &mut runner,
+                    GameAction::ChooseOption {
+                        choice: name.to_string(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority)
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let state = runner.state();
+    let prize_in_hand = state
+        .objects
+        .values()
+        .any(|o| o.name == "Prize" && o.zone == Zone::Hand);
+    let exiled = state
+        .objects
+        .values()
+        .filter(|o| o.owner == P0 && o.zone == Zone::Exile)
+        .count();
+    (before - state.players[0].life, prize_in_hand, exiled)
+}
+
+#[test]
+fn spoils_of_the_vault_loses_one_life_per_exiled_card() {
+    // CR 608.2c: three fillers revealed before the Prize are exiled.
+    assert_eq!(spoils_of_the_vault("Prize"), (3, true, 3));
+}
+
+#[test]
+fn spoils_of_the_vault_naming_the_top_card_exiles_nothing() {
+    assert_eq!(spoils_of_the_vault("Filler A"), (0, false, 0));
+}
