@@ -4913,8 +4913,7 @@ fn parse_referent_predicate(
             // Fork: CR 208.1 + CR 608.2h — against a counted quantity ("less than
             // or equal to the number of cards in your graveyard": Ghastly Demise,
             // Desperate Plea, Exert Influence, Titan's Presence).
-            if let Some(("", comparator, threshold)) = parse_dynamic_mana_value_threshold(threshold)
-            {
+            if let Some((comparator, threshold)) = parse_counted_stat_threshold(threshold) {
                 return Ok((
                     "",
                     ReferentClause {
@@ -5453,8 +5452,13 @@ pub(super) fn strip_property_conditional(
     text: &str,
     ctx: &ParseContext,
 ) -> (Option<AbilityCondition>, String) {
-    let Some((before, clause)) = parse_trailing_referent(text, |input| {
+    let possessive = parse_trailing_referent(text, |input| {
         parse_referent_predicate(input, ReferentSurface::ItsStat)
+    })
+    .map(|(before, clause)| (before, clause, false));
+    let Some((before, clause, demonstrative)) = possessive.or_else(|| {
+        parse_trailing_referent(text, parse_demonstrative_counted_stat)
+            .map(|(before, clause)| (before, clause, true))
     }) else {
         return (None, text.to_string());
     };
@@ -5467,6 +5471,11 @@ pub(super) fn strip_property_conditional(
         return (None, text.to_string());
     };
     let referent = bind_possessive_it(ctx, before);
+    // CR 608.2c: "that creature" names an object the gated instruction itself
+    // acts on; with no such target it is not claimed here.
+    if demonstrative && !matches!(referent, ItsReferent::Target) {
+        return (None, text.to_string());
+    }
     match lower_referent_stat(referent, stat, comparator, threshold) {
         Some(condition) => (Some(condition), before.to_string()),
         None => (None, text.to_string()),
@@ -6739,7 +6748,21 @@ fn parse_dynamic_mana_value_threshold(text: &str) -> Option<(&str, Comparator, Q
     // position (and corrupt the caller's consumed-length arithmetic). The
     // suffix entry point strips its own period before calling.
     let text = text.trim();
-    let (rest, comparator) = alt((
+    let (rest, comparator) = parse_dynamic_threshold_comparator(text).ok()?;
+    let (rest, qty) = nom_quantity::parse_quantity_ref.parse(rest).ok()?;
+    Some((
+        rest,
+        comparator,
+        QuantityExpr::Ref {
+            qty: canonicalize_quantity_ref(qty),
+        },
+    ))
+}
+
+/// CR 208.1: the comparator words opening a counted threshold ("less than or
+/// equal to …").
+fn parse_dynamic_threshold_comparator(text: &str) -> OracleResult<'_, Comparator> {
+    alt((
         value(
             Comparator::LE,
             tag::<_, _, OracleError<'_>>("less than or equal to "),
@@ -6750,10 +6773,55 @@ fn parse_dynamic_mana_value_threshold(text: &str) -> Option<(&str, Comparator, Q
         value(Comparator::EQ, tag("equal to ")),
     ))
     .parse(text)
-    .ok()?;
-    let (rest, qty) = nom_quantity::parse_quantity_ref.parse(rest).ok()?;
+}
+
+/// CR 208.1 + CR 608.2h: a stat threshold against a counted quantity that is
+/// the whole remaining clause ("less than or equal to the number of cards in
+/// your graveyard"): the prefix quantity grammar first, then the
+/// complete-phrase one.
+fn parse_counted_stat_threshold(threshold: &str) -> Option<(Comparator, QuantityExpr)> {
+    match parse_dynamic_mana_value_threshold(threshold) {
+        Some(("", comparator, threshold)) => Some((comparator, threshold)),
+        _ => parse_whole_dynamic_threshold(threshold),
+    }
+}
+
+/// CR 208.1 + CR 608.2c: "that creature's <stat> is <counted threshold>" as a
+/// trailing rider (Nimbus Champion: "return target creature to its owner's
+/// hand if that creature's power is less than or equal to the number of
+/// Warriors your team controls"). Only the counted form is claimed here; the
+/// caller binds the demonstrative to the gated instruction's own target.
+fn parse_demonstrative_counted_stat(input: &str) -> OracleResult<'_, ReferentClause> {
+    let (rest, _) = parse_target_demonstrative_subject(input)?;
+    let (rest, stat) = delimited(tag("'s "), parse_reflexive_pt_stat, tag("is ")).parse(rest)?;
+    let (comparator, threshold) =
+        parse_counted_stat_threshold(rest).ok_or_else(|| oracle_err(input))?;
+    Ok((
+        "",
+        ReferentClause {
+            polarity: ReferentPolarity::Affirmative,
+            tense: ReferentTense::Present,
+            predicate: ReferentPredicate::Stat {
+                stat,
+                comparator,
+                threshold,
+            },
+            noun: None,
+        },
+    ))
+}
+
+/// CR 208.1 + CR 109.2: a counted threshold that is the WHOLE remaining
+/// clause, read by the complete-phrase quantity grammar — it also knows the
+/// battlefield-wide population "the number of Soldiers on the battlefield"
+/// (Unified Strike), which the prefix grammar leaves a remainder on.
+fn parse_whole_dynamic_threshold(text: &str) -> Option<(Comparator, QuantityExpr)> {
+    let (rest, comparator) = parse_dynamic_threshold_comparator(text.trim()).ok()?;
+    let qty = super::super::oracle_quantity::parse_quantity_ref(rest)?;
+    if matches!(qty, QuantityRef::Variable { .. }) {
+        return None;
+    }
     Some((
-        rest,
         comparator,
         QuantityExpr::Ref {
             qty: canonicalize_quantity_ref(qty),
@@ -24078,6 +24146,45 @@ mod referent_owner_tests {
                 QuantityExpr::Fixed { value: 16 }
             )),
             "Lily Bowen (boundary B1)"
+        );
+    }
+
+    /// CR 208.1 + CR 608.2c: a trailing demonstrative "that creature's power is <counted
+    /// threshold>" names the gated instruction's own target (Nimbus Champion); with no
+    /// declared object target it is left alone.
+    #[test]
+    fn property_conditional_binds_demonstrative_counted_stat_to_the_target() {
+        let ctx = ParseContext::default();
+        let text = "Return target creature to its owner's hand if that creature's power is \
+                    less than or equal to the number of Warriors you control";
+        let (condition, body) = strip_property_conditional(text, &ctx);
+        let Some(AbilityCondition::TargetMatchesFilter { filter, .. }) = condition else {
+            panic!("expected a target filter gate, got {condition:?}");
+        };
+        let TargetFilter::Typed(typed) = filter else {
+            panic!("expected a typed filter, got {filter:?}");
+        };
+        assert!(
+            matches!(
+                typed.properties.as_slice(),
+                [FilterProp::PtComparison {
+                    stat: PtStat::Power,
+                    comparator: Comparator::LE,
+                    value: QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCount { .. }
+                    },
+                    ..
+                }]
+            ),
+            "{typed:?}"
+        );
+        assert_eq!(body, "Return target creature to its owner's hand");
+
+        let untargeted = "Draw a card if that creature's power is less than or equal to \
+                          the number of Warriors you control";
+        assert_eq!(
+            strip_property_conditional(untargeted, &ctx),
+            (None, untargeted.to_string())
         );
     }
 

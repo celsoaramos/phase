@@ -791,8 +791,14 @@ fn admits_quantity_controller(controller: &ControllerRef, form: ControllerForm) 
             ControllerForm::Plural => true,
             ControllerForm::Singular | ControllerForm::Negated | ControllerForm::Passive => false,
         },
-        ControllerRef::YourTeam
-        | ControllerRef::ScopedPlayer
+        // CR 102.4: "<type> your team controls" — a collective noun taking the
+        // singular verb; outside a team game it is the same set as "you control"
+        // (Nimbus Champion: "the number of Warriors your team controls").
+        ControllerRef::YourTeam => match form {
+            ControllerForm::Singular => true,
+            ControllerForm::Plural | ControllerForm::Negated | ControllerForm::Passive => false,
+        },
+        ControllerRef::ScopedPlayer
         | ControllerRef::TargetPlayer
         | ControllerRef::TargetOpponent
         | ControllerRef::ParentTargetController
@@ -18164,6 +18170,8 @@ mod tests {
                 " the chosen player controls",
                 ControllerRef::SourceChosenPlayer,
             ),
+            // CR 102.4: "your team" (Nimbus Champion).
+            (" your team controls", ControllerRef::YourTeam),
         ] {
             let (rest, c) = parse_quantity_controller_suffix(text)
                 .unwrap_or_else(|e| panic!("{text:?} should parse: {e:?}"));
