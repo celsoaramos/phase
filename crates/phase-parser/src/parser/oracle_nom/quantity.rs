@@ -2949,6 +2949,19 @@ fn parse_object_property_aggregate<'a>(
             )),
         ));
     }
+    object_population_aggregate_tail(input, rest, antecedents, function, property)
+}
+
+/// CR 208.1 + CR 202.3: the object population after an aggregate head
+/// ("… among creatures you control") aggregated over `property`. Shared by the
+/// single-property heads above and the "power and/or toughness" pair below.
+fn object_population_aggregate_tail<'a>(
+    input: &'a str,
+    rest: &'a str,
+    antecedents: Option<&PlayerAntecedents>,
+    function: AggregateFunction,
+    property: ObjectProperty,
+) -> OracleResult<'a, BoundPopulation<QuantityRef>> {
     let (filter, remainder, binding) = read_quantity_population(rest, antecedents);
     let final_remainder = parse_cast_snapshot_suffix(remainder.trim_start())
         .ok()
@@ -2966,6 +2979,48 @@ fn parse_object_property_aggregate<'a>(
         binding.and_then(|()| {
             object_population_aggregate(function, property, your_commanders_in_every_zone(filter))
         }),
+    ))
+}
+
+/// CR 208.1: "the greatest power and/or toughness among <objects>"
+/// (Freelance Muscle) — the largest of every power and every toughness in the
+/// population, i.e. the greater of the greatest power and the greatest
+/// toughness.
+pub fn parse_greatest_power_and_or_toughness(input: &str) -> OracleResult<'_, QuantityExpr> {
+    let (rest, _) = (
+        tag("the "),
+        parse_max_extremum_adjective,
+        tag(" power and/or toughness among "),
+    )
+        .parse(input)?;
+    let (power_rest, power) = object_population_aggregate_tail(
+        input,
+        rest,
+        None,
+        AggregateFunction::Max,
+        ObjectProperty::Power,
+    )?;
+    let (toughness_rest, toughness) = object_population_aggregate_tail(
+        input,
+        rest,
+        None,
+        AggregateFunction::Max,
+        ObjectProperty::Toughness,
+    )?;
+    let (Ok(power), Ok(toughness)) = (power, toughness) else {
+        return Err(oracle_err(input));
+    };
+    if power_rest != toughness_rest {
+        return Err(oracle_err(input));
+    }
+    Ok((
+        power_rest,
+        QuantityExpr::Max {
+            exprs: vec![
+                QuantityExpr::Ref { qty: power },
+                QuantityExpr::Ref { qty: toughness },
+            ],
+        },
     ))
 }
 
@@ -12319,6 +12374,50 @@ mod tests {
                 if aggregate.function() == AggregateFunction::Max
                     && aggregate.property() == ObjectProperty::Power
         ));
+    }
+
+    /// CR 208.1: "the greatest power and/or toughness among …" is the greater
+    /// of the greatest power and the greatest toughness of one population.
+    #[test]
+    fn greatest_power_and_or_toughness_is_the_max_of_both_aggregates() {
+        let (rest, QuantityExpr::Max { exprs }) = parse_greatest_power_and_or_toughness(
+            "the greatest power and/or toughness among other creatures you control",
+        )
+        .unwrap() else {
+            panic!("expected a Max of two aggregates");
+        };
+        assert_eq!(rest, "");
+        let properties: Vec<_> = exprs
+            .iter()
+            .map(|expr| match expr {
+                QuantityExpr::Ref {
+                    qty: QuantityRef::PropertyAggregate(aggregate),
+                } => {
+                    assert_eq!(aggregate.function(), AggregateFunction::Max);
+                    assert_eq!(aggregate.source(), exprs_source(&exprs[0]));
+                    aggregate.property()
+                }
+                other => panic!("expected an aggregate, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            properties,
+            vec![ObjectProperty::Power, ObjectProperty::Toughness]
+        );
+        // A single property keeps the single-aggregate head.
+        assert!(parse_greatest_power_and_or_toughness(
+            "the greatest power among creatures you control"
+        )
+        .is_err());
+    }
+
+    fn exprs_source(expr: &QuantityExpr) -> &CardTypeSetSource {
+        match expr {
+            QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(aggregate),
+            } => aggregate.source(),
+            other => panic!("expected an aggregate, got {other:?}"),
+        }
     }
 
     /// CR 120.1 + CR 608.2h: "damage dealt to ~ this turn by sources they
