@@ -22270,3 +22270,94 @@ fn auratouched_mage_attaches_the_found_aura_while_it_stays() {
 fn auratouched_mage_sends_the_aura_to_hand_once_it_left() {
     assert_eq!(auratouched_mage(true), (Zone::Hand, false, Zone::Graveyard));
 }
+
+const FEATHER: &str = "Flying, lifelink\nWhenever you cast a noncreature spell that targets only Feather, you may choose any number of other creatures that spell could target and pay {2} for each of those creatures. If you do, for each of those creatures, copy that spell. The copy targets that creature. (Copies of permanent spells become tokens.)";
+
+/// Feather, a creature of each player, and a free Giant Growth that targets
+/// Feather, with five mana in the pool for the trigger's payment. `choose_both` picks both (elf, ogre) rather than the elf alone;
+/// `accept` answers the "you may". Returns the powers of (Feather, elf, ogre,
+/// bystander) and the mana left.
+fn feather(accept: bool, choose_both: bool) -> ([i32; 4], u32) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let feather = s
+        .add_creature_from_oracle(P0, "Feather, Radiant Arbiter", 3, 4, FEATHER)
+        .id();
+    let elf = s.add_creature(P0, "Elfo", 1, 1).id();
+    let bystander = s.add_creature(P0, "Passante", 1, 1).id();
+    let ogre = s.add_creature(P1, "Ogro", 2, 2).id();
+    let growth = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Giant Growth",
+            true,
+            "Target creature gets +3/+3 until end of turn.",
+        )
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Green; 5]);
+    runner.cast(growth).target_object(feather).commit();
+    let mut chose = false;
+    for _ in 0..60 {
+        let wf = runner.state().waiting_for.clone();
+        match wf {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept })
+                    .expect("decide o \"may\"");
+            }
+            WaitingFor::ChooseObjectsSelection { eligible, .. } => {
+                // CR 115.1 + CR 707.10d: only creatures the spell could target,
+                // other than Feather, are offered.
+                assert!(
+                    !eligible.contains(&TargetRef::Object(feather)),
+                    "{eligible:?}"
+                );
+                let picked = if choose_both {
+                    vec![elf, ogre]
+                } else {
+                    vec![elf]
+                };
+                chose = true;
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: picked.into_iter().map(TargetRef::Object).collect(),
+                    })
+                    .expect("escolhe as criaturas");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    assert_eq!(chose, accept, "the choice is offered exactly when accepted");
+    let st = runner.state();
+    let power = |id: ObjectId| st.objects[&id].power.expect("power");
+    (
+        [power(feather), power(elf), power(ogre), power(bystander)],
+        st.players[0].mana_pool.total() as u32,
+    )
+}
+
+/// CR 707.10d + CR 608.2c: Feather copia a mágica uma vez para cada criatura
+/// escolhida, e cada cópia mira a sua criatura; paga {2} por criatura.
+#[test]
+fn feather_copies_the_spell_onto_each_chosen_creature() {
+    assert_eq!(feather(true, true), ([6, 4, 5, 1], 1));
+    assert_eq!(feather(true, false), ([6, 4, 2, 1], 3));
+}
+
+/// Controle: recusando o "may", nada é escolhido, pago ou copiado.
+#[test]
+fn feather_declined_copies_nothing() {
+    assert_eq!(feather(false, true), ([6, 1, 2, 1], 5));
+}

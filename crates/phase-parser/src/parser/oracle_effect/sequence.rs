@@ -6895,6 +6895,9 @@ pub(super) fn copy_targets_clause_object(lower: &str) -> Option<TargetFilter> {
         alt((
             value(TargetFilter::SelfRef, alt((tag("~"), tag("this creature")))),
             value(TargetFilter::LastCreated, tag("that token")),
+            // CR 707.10d: under a per-member loop, "that creature" is the
+            // iteration's member (Feather, Radiant Arbiter).
+            value(TargetFilter::ParentTarget, tag("that creature")),
         )),
         opt(tag(".")),
     ))
@@ -7408,13 +7411,21 @@ pub(super) fn apply_clause_continuation(
                 None,
                 super::assembly::OnMiss::Ignore,
             ) {
-                let patched = set_copy_retarget_in_ability(
-                    &mut defs[bound_index],
-                    &CopyRetargetPermission::RetargetTo {
+                // CR 707.10d: "the copy targets that creature" under a loop
+                // over objects (Feather, Radiant Arbiter: "for each of those
+                // creatures, copy that spell") targets each copy at its own
+                // iteration member.
+                let permission = if matches!(target, TargetFilter::ParentTarget)
+                    && defs[bound_index].repeat_for.is_some()
+                {
+                    CopyRetargetPermission::RetargetEachCopyToIterationMember
+                } else {
+                    CopyRetargetPermission::RetargetTo {
                         target: target.clone(),
-                    },
-                    false,
-                );
+                    }
+                };
+                let patched =
+                    set_copy_retarget_in_ability(&mut defs[bound_index], &permission, false);
                 debug_assert!(
                     patched,
                     "CopySpellBearer membership must imply the mutator patches"

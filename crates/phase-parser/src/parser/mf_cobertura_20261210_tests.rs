@@ -1189,3 +1189,101 @@ fn source_still_gate_requires_still_and_reveal_needs_a_type_word() {
     let text = format!("{:?}", top.abilities);
     assert!(!text.contains("Reveal { target: ParentTarget"), "{text}");
 }
+
+/// CR 707.10d + CR 608.2c + CR 115.1: Feather, Radiant Arbiter — choose any
+/// number of other creatures the spell could target, pay {2} for each, then
+/// one copy per chosen creature, each targeting its own creature.
+#[test]
+fn feather_chooses_pays_per_creature_and_copies_onto_each() {
+    use crate::types::ability::{CopyRetargetPermission, FilterProp, QuantityExpr, QuantityRef};
+    use crate::types::identifiers::TrackedSetId;
+    let parsed = parse(
+        "Whenever you cast a noncreature spell that targets only Feather, you may choose any number of other creatures that spell could target and pay {2} for each of those creatures. If you do, for each of those creatures, copy that spell. The copy targets that creature.",
+        "Feather, Radiant Arbiter",
+        &[],
+        &["Creature"],
+        &["Angel"],
+    );
+    let text = format!("{:?}", parsed.triggers);
+    assert!(!text.contains("Unimplemented"), "{text}");
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    let Effect::ChooseObjectsIntoTrackedSet {
+        filter: TargetFilter::Typed(typed),
+        min: 0,
+        max: None,
+        ..
+    } = &*execute.effect
+    else {
+        panic!("{execute:?}");
+    };
+    assert!(typed.properties.contains(&FilterProp::Another));
+    assert!(typed
+        .properties
+        .contains(&FilterProp::CouldBeTargetedByTriggeringSpell));
+    let pay = execute.sub_ability.as_deref().expect("pay");
+    assert!(
+        matches!(
+            &*pay.effect,
+            Effect::PayCost {
+                scale: Some(QuantityExpr::Ref {
+                    qty: QuantityRef::TrackedSetSize
+                }),
+                ..
+            }
+        ),
+        "{pay:?}"
+    );
+    let copy = pay.sub_ability.as_deref().expect("copy");
+    assert!(
+        matches!(
+            &*copy.effect,
+            Effect::CopySpell {
+                target: TargetFilter::TriggeringSource,
+                retarget: CopyRetargetPermission::RetargetEachCopyToIterationMember,
+                ..
+            }
+        ),
+        "{copy:?}"
+    );
+    assert_eq!(
+        copy.repeat_for,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::TrackedSet {
+                    id: TrackedSetId(0)
+                },
+            },
+        })
+    );
+}
+
+/// Control: "for each of those <noun>" whose noun does not restate the
+/// choice's population keeps its prior parse, and "the copy targets that
+/// creature" outside a per-member loop does not become a per-member retarget.
+#[test]
+fn chosen_set_member_loop_needs_a_restating_noun() {
+    let parsed = parse(
+        "Whenever you cast a noncreature spell that targets only ~, you may choose any number of other creatures that spell could target and pay {2} for each of those creatures. If you do, for each of those artifacts, copy that spell.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let text = format!("{:?}", parsed.triggers);
+    assert!(
+        !text.contains("TrackedSet { id: TrackedSetId(0) } } }"),
+        "{text}"
+    );
+    let ivy = parse(
+        "Whenever a player casts a spell that targets only a single creature other than ~, you may copy that spell. The copy targets that creature.",
+        "Probe",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let text = format!("{:?}", ivy.triggers);
+    assert!(
+        !text.contains("RetargetEachCopyToIterationMember"),
+        "{text}"
+    );
+}

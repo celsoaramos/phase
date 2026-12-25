@@ -1949,6 +1949,41 @@ fn admitted_population_producer(clauses: &[ClauseIr]) -> Option<AdmittedPopulati
     None
 }
 
+/// CR 608.2c: "For each of those <noun>, …" directly after an instruction
+/// that chooses objects into the chain's tracked set ("you may choose any
+/// number of other creatures that spell could target and pay {2} for each of
+/// those creatures" — Feather, Radiant Arbiter) repeats the body once per
+/// chosen object, binding that object as the body's object referent. The
+/// noun must restate the choice's own population; anything else keeps its
+/// prior parse.
+#[inline(never)]
+fn strip_for_each_chosen_set_member_prefix(text: &str, clauses: &[ClauseIr]) -> Option<String> {
+    let (anaphor, body) = lower::strip_for_each_population_prefix(text)?;
+    let head = clauses.last()?;
+    if !matches!(head.disposition, ClauseDisposition::Emit { .. }) {
+        return None;
+    }
+    let Effect::ChooseObjectsIntoTrackedSet {
+        filter: TargetFilter::Typed(typed),
+        ..
+    } = &head.parsed.effect
+    else {
+        return None;
+    };
+    let restated = match &anaphor {
+        nom_quantity::PopulationAnaphor::Pronoun => true,
+        nom_quantity::PopulationAnaphor::Restated(TypeFilter::Subtype(subtype)) => {
+            typed.get_subtype() == Some(subtype.as_str())
+        }
+        // non-dispatch: membership in the typed filter's Vec<TypeFilter>
+        nom_quantity::PopulationAnaphor::Restated(type_filter) => {
+            typed.type_filters.contains(type_filter)
+        }
+        nom_quantity::PopulationAnaphor::Tokens => false,
+    };
+    restated.then_some(body)
+}
+
 /// CR 115.1a + CR 601.2c + CR 707.2: "For each of those <noun>, create a token
 /// that's a copy of that <noun>" directly after a "Choose <N> target <noun>"
 /// head (Hate Mirage). The chosen targets are the population, and the
@@ -14761,26 +14796,59 @@ fn try_parse_choose_and_pay_per_object(
     // uppercase mana symbols (`{U}`), but `after_choose_lower` is lowercased.
     let cost_tail = &after_choose[after_choose.len() - cost_tail_lower.len()..];
 
-    // Cost tail structure: <mana cost> " for each " <noun> " chosen this way".
+    // Cost tail structure: <mana cost> " for each " <noun> " chosen this way"
+    // or <mana cost> " for each of those " <noun> (Feather, Radiant Arbiter).
     let (after_cost, base) = nom_primitives::parse_mana_cost(cost_tail).ok()?;
-    // Verify (and discard) the " for each <noun> chosen this way" suffix —
-    // <noun> is redundant with `filter`.
-    let (suffix_rest, ()) = value((), tag::<_, _, OracleError<'_>>(" for each "))
-        .parse(after_cost)
-        .ok()?;
-    let (chosen_rest, _noun) = take_until::<_, _, OracleError<'_>>(" chosen this way")
-        .parse(suffix_rest)
-        .ok()?;
-    value((), tag::<_, _, OracleError<'_>>(" chosen this way"))
-        .parse(chosen_rest)
-        .ok()
-        .filter(|(rest, ())| rest.trim().is_empty())?;
+    // Verify (and discard) the per-chosen-object suffix — <noun> is redundant
+    // with `filter`.
+    let after_cost_lower = after_cost.to_lowercase();
+    all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>(" for each "),
+        alt((
+            value((), (tag("of those "), alpha1, opt(tag(".")))),
+            value(
+                (),
+                (
+                    take_until(" chosen this way"),
+                    tag(" chosen this way"),
+                    opt(tag(".")),
+                ),
+            ),
+        )),
+    ))
+    .parse(after_cost_lower.trim_end())
+    .ok()?;
 
+    // CR 115.1 + CR 707.10d: "<objects> that [the] spell could target"
+    // (Feather, Radiant Arbiter) narrows the population to the objects the
+    // triggering spell could legally target.
+    let (filter_text_orig, could_target) = match all_consuming(pair(
+        take_until::<_, _, OracleError<'_>>(" that "),
+        (
+            tag(" that "),
+            opt(tag("the ")),
+            alt((tag("spell"), tag("ability"))),
+            tag(" could target"),
+        ),
+    ))
+    .parse(filter_text)
+    {
+        Ok((_, (head, _))) => (&filter_text_orig[..head.len()], true),
+        Err(_) => (filter_text_orig, false),
+    };
     // Parse the filter phrase ("tapped blue creatures they control"). The
     // "they control" controller constraint is folded into the TargetFilter.
-    let (filter, filter_rem) = parse_target_with_ctx(filter_text_orig, ctx);
+    let (mut filter, filter_rem) = parse_target_with_ctx(filter_text_orig, ctx);
     if matches!(filter, TargetFilter::None) || !filter_rem.trim().is_empty() {
         return None;
+    }
+    if could_target {
+        let TargetFilter::Typed(typed) = &mut filter else {
+            return None;
+        };
+        typed
+            .properties
+            .push(FilterProp::CouldBeTargetedByTriggeringSpell);
     }
 
     // CR 603.7e: chooser/payer is the affected player of an "each player's
@@ -64340,6 +64408,24 @@ fn parse_effect_chain_ir_body(
             // copy clause reaches `CopyTokenOf` instead of an `Unimplemented` "for"
             // fallback (#5966).
             (None, stripped, None, None, None)
+        } else if let Some(body) = strip_for_each_chosen_set_member_prefix(&text, builder.clauses())
+        {
+            // CR 608.2c: one repetition per object the earlier choice put in
+            // the chain's tracked set — the repeat driver binds each in turn
+            // as `ParentTarget`.
+            (
+                Some(RepeatCount::for_each_prefix(QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCount {
+                        filter: TargetFilter::TrackedSet {
+                            id: TrackedSetId(0),
+                        },
+                    },
+                })),
+                body,
+                None,
+                None,
+                Some(TargetFilter::ParentTarget),
+            )
         } else if let Some(body) =
             strip_for_each_chosen_target_copy_prefix(&text, builder.clauses(), ctx)
         {
