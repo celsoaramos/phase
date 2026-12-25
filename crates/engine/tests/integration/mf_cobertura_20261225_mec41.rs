@@ -1049,6 +1049,38 @@ fn grim_contest_spends_a_shield_on_its_one_source() {
     }
 }
 
+const GRACEFUL_TAKEDOWN: &str = "Any number of target enchanted creatures you control and up to one other target creature you control each deal damage equal to their power to target creature you don't control.";
+
+/// The enchanted lifelink source is the "any number" target, the plain one the "up to one
+/// other" target.
+#[test]
+fn graceful_takedown_lets_the_shield_be_split() {
+    assert_shield_split(
+        |sc| {
+            let (ll, pl, wall) = two_sources(sc, 3, 4);
+            let aura = {
+                let mut b = sc.add_enchantment_from_oracle(P0, "Plain Aura", "Enchant creature");
+                b.with_subtypes(vec!["Aura"]);
+                b.id()
+            };
+            SpellTable {
+                spell: spell_card(sc, "Graceful Takedown", false, GRACEFUL_TAKEDOWN),
+                targets: vec![
+                    TargetRef::Object(ll),
+                    TargetRef::Object(pl),
+                    TargetRef::Object(wall),
+                ],
+                lifelinker: ll,
+                recipient: wall,
+                modes: Vec::new(),
+                attach: Some((aura, ll)),
+            }
+        },
+        3,
+        4,
+    );
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -1073,6 +1105,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Nissa's Judgment", &["Support"], &["Sorcery"], &[], "Support 2. (Put a +1/+1 counter on each of up to two target creatures.)\nChoose up to one target creature an opponent controls. Each creature you control with a +1/+1 counter on it deals damage equal to its power to that creature."),
         ("Rakdos Charm", &[], &["Instant"], &[], "Choose one —\n• Exile target player's graveyard.\n• Destroy target artifact.\n• Each creature deals 1 damage to its controller."),
         ("Grim Contest", &[], &["Instant"], &[], "Choose target creature you control and target creature an opponent controls. Each of those creatures deals damage equal to its toughness to the other."),
+        ("Graceful Takedown", &[], &["Sorcery"], &[], "Any number of target enchanted creatures you control and up to one other target creature you control each deal damage equal to their power to target creature you don't control."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
