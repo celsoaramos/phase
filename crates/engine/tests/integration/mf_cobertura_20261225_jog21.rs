@@ -1680,3 +1680,66 @@ fn killer_hits_the_target_and_each_creature_sharing_a_creature_type() {
     assert_eq!(damage(warrior), 3);
     assert_eq!(damage(elf), 0, "shares no creature type");
 }
+
+// ---------------------------------------------------------------------------
+// Psychic Transfer, Sorcery, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const PSYCHIC_TRANSFER: &str = "If the difference between your life total and target player's \
+life total is 5 or less, exchange life totals with that player.";
+
+/// P0 (20 life) casts Psychic Transfer at P1 (`their_life`). Returns both
+/// life totals after it resolves.
+fn psychic_transfer_lives(their_life: i32) -> (i32, i32) {
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_life(PlayerId(1), their_life);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Psychic Transfer", false, PSYCHIC_TRANSFER)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Player(PlayerId(1))],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    (
+        runner.state().players[0].life,
+        runner.state().players[1].life,
+    )
+}
+
+#[test]
+fn psychic_transfer_exchanges_when_the_difference_is_five_or_less() {
+    // CR 701.12a + CR 608.2c: |20 - 15| = 5, so the totals are exchanged.
+    assert_eq!(psychic_transfer_lives(15), (15, 20));
+}
+
+#[test]
+fn psychic_transfer_does_nothing_when_the_difference_is_larger() {
+    // Control: |20 - 14| = 6, so nothing happens.
+    assert_eq!(psychic_transfer_lives(14), (20, 14));
+}

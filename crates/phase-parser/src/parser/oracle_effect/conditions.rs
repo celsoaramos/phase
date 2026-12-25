@@ -638,17 +638,24 @@ fn strip_routed_leading_conditional(
 /// never binds. Only a "that player" that ends the noun phrase is rewritten
 /// ("to that player." / "that player's"), never one that qualifies another noun
 /// ("creature that player controls"), whose antecedent rules are separate.
+///
+/// The target phrase may also sit inside the condition as a possessive ("If the
+/// difference between your life total and target player's life total is 5 or
+/// less, exchange life totals with that player" — Psychic Transfer), so it is
+/// found at any word boundary of the condition, as a subject ("… has …") or a
+/// possessive ("…'s …").
 fn hoist_condition_target_player(cond_text: &str, body: &str) -> Option<String> {
     let cond_lower = cond_text.to_lowercase();
-    let (_, target_phrase) = terminated(
-        alt((
-            tag::<_, _, OracleError<'_>>("target player"),
-            tag("target opponent"),
-        )),
-        tag(" has "),
-    )
-    .parse(cond_lower.as_str())
-    .ok()?;
+    let target_phrase = nom_primitives::scan_at_word_boundaries(cond_lower.as_str(), |i| {
+        terminated(
+            alt((
+                tag::<_, _, OracleError<'_>>("target player"),
+                tag("target opponent"),
+            )),
+            peek(alt((tag(" has "), tag("'s ")))),
+        )
+        .parse(i)
+    })?;
     let body_lower = body.to_lowercase();
     // Byte offsets are taken on the lowercase copy; refuse a body whose
     // lowercasing changes its length rather than slicing the original wrong.
@@ -14510,6 +14517,37 @@ mod tests {
     };
     use crate::types::counter::{CounterMatch, CounterType};
     use crate::types::player::PlayerCounterKind;
+
+    /// CR 115.1 + CR 608.2c: a possessive "target player's" inside the
+    /// condition announces the player target, so the body's "that player" is
+    /// that target (Psychic Transfer); a subject "target player has" still does.
+    #[test]
+    fn condition_target_player_is_hoisted_from_a_possessive_or_a_subject() {
+        assert_eq!(
+            hoist_condition_target_player(
+                "the difference between your life total and target player's life total is 5 or less",
+                "exchange life totals with that player.",
+            )
+            .as_deref(),
+            Some("exchange life totals with target player.")
+        );
+        assert_eq!(
+            hoist_condition_target_player(
+                "target opponent has exactly 10 life",
+                "~ deals 10 damage to that player.",
+            )
+            .as_deref(),
+            Some("~ deals 10 damage to target opponent.")
+        );
+        // No target phrase in the condition: nothing to hoist.
+        assert_eq!(
+            hoist_condition_target_player(
+                "your life total is 5 or less",
+                "exchange life totals with that player."
+            ),
+            None
+        );
+    }
 
     /// CR 205.4a: a cost-paid supertype predicate consumes the whole property.
     #[test]
