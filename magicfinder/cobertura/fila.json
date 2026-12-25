@@ -450,10 +450,10 @@
   },
   {
    "carta": "Auratouched Mage",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 33,
-   "motivo": "Após a busca, a condição 'If this creature is still on the battlefield, put that Aura card onto the battlefield attached to it' e o ramo 'Otherwise, reveal ... put it into your hand' não são lidos.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "A busca acha a Aura que pode encantar o próprio Mage; se ele ainda está no campo, a Aura entra presa a ele; se saiu, a Aura é revelada e vai para a mão (CR 400.7, CR 608.2c, CR 303.4f).",
+   "branch": "card/mf-cobertura-20261224-cel47"
   },
   {
    "carta": "Primeval Spawn",
@@ -1875,10 +1875,10 @@
   },
   {
    "carta": "Rumbling Ruin",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 247,
-   "motivo": "o número contado na resolução precisa ficar fixo, mas \"não podem bloquear\" é efeito de regra (CR 611.2c) que vale também para criaturas cujo poder caia depois; o motor ou congela o conjunto de criaturas ou relê a quantidade, e não tem a combinação número fixo + conjunto dinâmico.",
-   "branch": "card/mf-cobertura-20261220-cel12"
+   "motivo": "lido e jogado: o número de marcadores +1/+1 é contado na resolução e fica fixo (CR 608.2h); o \"can't block\" vale ao vivo (CR 611.2c) e, como efeito de regra de jogo (CR 613.11), é aplicado depois das camadas de P/T, então compara o poder final de cada criatura, inclusive as que entram ou mudam de poder depois",
+   "branch": "card/mf-cobertura-20261224-cel47"
   },
   {
    "carta": "Grip of Amnesia",
@@ -2168,10 +2168,10 @@
   },
   {
    "carta": "Feather, Radiant Arbiter",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 289,
-   "motivo": "o trecho \"for each of those creatures, copy that spell\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "Escolhe quantas outras criaturas a mágica poderia mirar, paga {2} por cada uma, e a mágica é copiada uma vez por criatura escolhida, cada cópia mirando a sua (CR 115.1, CR 608.2c, CR 707.10d).",
+   "branch": "card/mf-cobertura-20261224-cel47"
   },
   {
    "carta": "Reckless Crew",
@@ -2891,10 +2891,10 @@
   },
   {
    "carta": "Ranar the Ever-Watchful",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 409,
-   "motivo": "o trecho \"The first card you foretell each turn costs {0} to foretell\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "A primeira carta pré-dita no turno não custa nada; a ação de pré-dizer passa a contar no histórico do turno (CR 116.2h, CR 702.143a).",
+   "branch": "card/mf-cobertura-20261224-cel47"
   },
   {
    "carta": "Cruel Entertainment",
