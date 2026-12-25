@@ -2,12 +2,15 @@
 //! with their printed Oracle text, each beside a control case.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
+use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
 
 /// Coverage gaps of the face assembled from the Oracle text.
 fn gaps_with_subtypes(
@@ -112,6 +115,92 @@ fn thief_of_blood_face_has_no_coverage_gap() {
             &["Creature"],
             &["Vampire"],
             THIEF_OF_BLOOD
+        ),
+        Vec::<String>::new()
+    );
+}
+
+// --- Arsenal Thresher -----------------------------------------------------------
+
+const ARSENAL_THRESHER: &str = "As this creature enters, you may reveal any number of other artifact cards from your hand. This creature enters with a +1/+1 counter on it for each card revealed this way.";
+
+/// Arsenal Thresher in hand with {2}{W/B}{U} payable, two artifact cards and a
+/// sorcery card beside it. Reveals the first `reveal` artifact cards (zero
+/// declines the "you may") and returns the Thresher's +1/+1 counters.
+fn thresher_enters(reveal: usize) -> u32 {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for color in [
+        ManaColor::White,
+        ManaColor::Blue,
+        ManaColor::Blue,
+        ManaColor::Blue,
+    ] {
+        sc.add_basic_land(P0, color);
+    }
+    let thresher = sc
+        .add_creature_to_hand_from_oracle(P0, "Arsenal Thresher", 2, 2, ARSENAL_THRESHER)
+        .as_artifact_creature()
+        .with_subtypes(vec!["Construct"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::WhiteBlack, ManaCostShard::Blue],
+            generic: 2,
+        })
+        .id();
+    let relic = sc
+        .add_artifact_to_hand_from_oracle(P0, "Hand Relic", "")
+        .id();
+    let idol = sc
+        .add_artifact_to_hand_from_oracle(P0, "Hand Idol", "")
+        .id();
+    sc.add_spell_to_hand_from_oracle(P0, "Hand Sorcery", false, "Draw a card.");
+    let mut runner = sc.build();
+    if reveal == 0 {
+        runner.cast(thresher).decline_optional().resolve();
+    } else {
+        runner.cast(thresher).accept_optional().resolve();
+        // CR 614.12a: the reveal is chosen as it enters.
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::RevealChoice { .. }
+        ));
+        let revealed = [relic, idol][..reveal].to_vec();
+        runner
+            .act(GameAction::SelectCards { cards: revealed })
+            .expect("reveal choice accepted");
+    }
+    assert_eq!(runner.state().objects[&thresher].zone, Zone::Battlefield);
+    assert_eq!(
+        runner.state().objects[&relic].zone,
+        Zone::Hand,
+        "revealed, not moved"
+    );
+    plus_counters(&runner, thresher)
+}
+
+/// CR 614.1c + CR 614.12a + CR 701.20a: revealing both artifact cards as it
+/// enters makes it enter with two +1/+1 counters; revealing one, with one.
+#[test]
+fn arsenal_thresher_enters_with_a_counter_per_revealed_artifact() {
+    assert_eq!(thresher_enters(2), 2);
+    assert_eq!(thresher_enters(1), 1);
+}
+
+/// Control: declining the reveal leaves it without counters.
+#[test]
+fn arsenal_thresher_declining_the_reveal_enters_without_counters() {
+    assert_eq!(thresher_enters(0), 0);
+}
+
+#[test]
+fn arsenal_thresher_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Arsenal Thresher",
+            &[],
+            &["Artifact", "Creature"],
+            &["Construct"],
+            ARSENAL_THRESHER
         ),
         Vec::<String>::new()
     );
