@@ -9423,6 +9423,17 @@ fn draft_matters_sentence_positive_cases() {
     assert!(is_draft_matters_sentence(
         "If you do, put this card into that booster pack."
     ));
+    // CR 905.2: a reveal followed only by draft procedure records nothing the
+    // game reads (Cogwork Spy, Lore Seeker).
+    assert!(is_draft_matters_sentence(
+        "Reveal this card as you draft it. You may look at the next card drafted from this \
+             booster pack."
+    ));
+    assert!(is_draft_matters_sentence(
+        "Reveal this card as you draft it. After you draft this card, you may add a booster \
+             pack to the draft. (Your next pick is from that booster pack. Pass it to the next \
+             player and it's drafted this draft round.)"
+    ));
     assert!(is_draft_matters_sentence(
         "Each player passes the last card from each booster pack to a player who drafted a \
              card named Canal Dredger."
@@ -9448,6 +9459,11 @@ fn draft_matters_sentence_negative_cases() {
     assert!(!is_draft_matters_sentence(
             "Reveal this card as you draft it. The player to your right chooses a color, you choose another color, then the player to your left chooses a third color."
         ));
+    // A reveal whose guess feeds game text (Spire Phantasm) stays represented.
+    assert!(!is_draft_matters_sentence(
+        "Reveal this card as you draft it. The next time a player drafts a card from this \
+             booster pack, guess that card's name. Then that player reveals the drafted card."
+    ));
     // "draft" appearing mid-sentence is not a draft-procedure line.
     assert!(!is_draft_matters_sentence(
         "Creatures you control get +1/+1."

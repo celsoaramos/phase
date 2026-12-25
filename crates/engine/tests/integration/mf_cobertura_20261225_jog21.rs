@@ -601,3 +601,82 @@ fn march_of_burgeoning_life_targets_only_below_x_and_fetches_the_namesake() {
     // Control: with X = 4 the Giant (3) is legal and its namesake is fetched.
     assert_eq!(march_of_burgeoning_life(4), vec!["Giant".to_string()]);
 }
+
+// ---------------------------------------------------------------------------
+// Cogwork Spy {3} Artifact Creature — Bird Construct 2/1 and Lore Seeker {2}
+// Artifact Creature — Construct 2/2, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const COGWORK_SPY: &str = "Reveal this card as you draft it. You may look at the next card \
+drafted from this booster pack.\nFlying";
+
+const LORE_SEEKER: &str = "Reveal this card as you draft it. After you draft this card, you may \
+add a booster pack to the draft. (Your next pick is from that booster pack. Pass it to the next \
+player and it's drafted this draft round.)";
+
+/// CR 905.2: the draft-only reveal lines carry nothing into the game, so the
+/// Spy is a 2/1 flier and the Seeker a vanilla 2/2. Returns, for the attacker
+/// named, whether P1's 3/3 ground creature may block it, its ability count, and
+/// P1's life after it attacks unblocked.
+fn draft_only_attacker(spy: bool) -> (bool, usize, i32) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(engine::game::scenario::P1, &["Theirs A", "Theirs B"]);
+    let attacker = if spy {
+        let mut b = sc.add_creature(P0, "Cogwork Spy", 2, 1);
+        b.from_oracle_text_with_keywords(&["Flying"], COGWORK_SPY);
+        b.id()
+    } else {
+        sc.add_creature_from_oracle(P0, "Lore Seeker", 2, 2, LORE_SEEKER)
+            .id()
+    };
+    let wall = sc
+        .add_creature(engine::game::scenario::P1, "Ground", 3, 3)
+        .id();
+    let mut runner = sc.build();
+    let obj = &runner.state().objects[&attacker];
+    let abilities =
+        obj.abilities.len() + obj.trigger_definitions.len() + obj.static_definitions.len();
+    let can_block = engine::game::combat::can_block_pair(runner.state(), wall, attacker);
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    runner
+        .declare_attackers(&[(
+            attacker,
+            engine::game::combat::AttackTarget::Player(engine::game::scenario::P1),
+        )])
+        .expect("declare attackers");
+    for _ in 0..30 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::DeclareBlockers {
+                        assignments: Vec::new(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    (can_block, abilities, runner.state().players[1].life)
+}
+
+#[test]
+fn cogwork_spy_is_a_two_one_flier_in_the_game() {
+    // CR 905.2 + CR 702.9b: no game ability from the draft line; flying keeps
+    // the ground creature from blocking.
+    assert_eq!(draft_only_attacker(true), (false, 0, 18));
+}
+
+#[test]
+fn lore_seeker_is_a_vanilla_two_two_in_the_game() {
+    // Control: without flying the ground creature may block it.
+    assert_eq!(draft_only_attacker(false), (true, 0, 18));
+}
