@@ -1006,6 +1006,49 @@ fn rakdos_charm_lets_the_damaged_player_split_the_shield() {
     assert_eq!(life, 19);
 }
 
+const GRIM_CONTEST: &str = "Choose target creature you control and target creature an opponent controls. Each of those creatures deals damage equal to its toughness to the other.";
+
+/// Each recipient meets one source, so a shield is spent on it with no split to ask: P0's 2/5
+/// deals 5 to P1's 1/9, of which the shield of 3 prevents 3, and the 1/9 deals 9 back.
+#[test]
+fn grim_contest_spends_a_shield_on_its_one_source() {
+    for (shield, expected) in [(Some(3), 2), (None, 5)] {
+        let mut sc = GameScenario::new();
+        sc.at_phase(Phase::PreCombatMain);
+        let mine = sc.add_creature(P0, "Tough Striker", 2, 5).id();
+        let theirs = sc.add_creature(P1, "Tall Target", 1, 9).id();
+        let contest = spell_card(&mut sc, "Grim Contest", true, GRIM_CONTEST);
+        let shield_spell = shield.map(|n| shield_spell(&mut sc, n));
+        let mut runner = sc.build();
+        let mut prompts = Vec::new();
+        if let Some(spell) = shield_spell {
+            cast_and_drive(
+                &mut runner,
+                spell,
+                vec![TargetRef::Object(theirs)],
+                &[],
+                Vec::new(),
+                &mut prompts,
+            );
+        }
+        cast_and_drive(
+            &mut runner,
+            contest,
+            vec![TargetRef::Object(mine), TargetRef::Object(theirs)],
+            &[],
+            Vec::new(),
+            &mut prompts,
+        );
+        assert!(prompts.is_empty());
+        assert_eq!(runner.state().objects[&theirs].damage_marked, expected);
+        // The 1/9 deals 9 to the 2/5, which dies (CR 704.5g).
+        assert_eq!(
+            runner.state().objects[&mine].zone,
+            engine::types::zones::Zone::Graveyard
+        );
+    }
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -1029,6 +1072,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Signature Slam", &[], &["Instant"], &[], "Put a +1/+1 counter on target creature you control, then each modified creature you control deals damage equal to its power to target creature you don't control. (Equipment, Auras you control, and counters are modifications.)"),
         ("Nissa's Judgment", &["Support"], &["Sorcery"], &[], "Support 2. (Put a +1/+1 counter on each of up to two target creatures.)\nChoose up to one target creature an opponent controls. Each creature you control with a +1/+1 counter on it deals damage equal to its power to that creature."),
         ("Rakdos Charm", &[], &["Instant"], &[], "Choose one —\n• Exile target player's graveyard.\n• Destroy target artifact.\n• Each creature deals 1 damage to its controller."),
+        ("Grim Contest", &[], &["Instant"], &[], "Choose target creature you control and target creature an opponent controls. Each of those creatures deals damage equal to its toughness to the other."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
