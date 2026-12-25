@@ -125,3 +125,94 @@ fn detection_tower_unused_leaves_hexproof_in_force() {
     assert!(!targets.opponent);
     assert!(targets.own_creature);
 }
+
+// ---------------------------------------------------------------------------
+// Burn at the Stake
+// ---------------------------------------------------------------------------
+
+const BURN_AT_THE_STAKE: &str = "As an additional cost to cast this spell, tap any number of untapped creatures you control.\nBurn at the Stake deals damage to any target equal to three times the number of creatures tapped this way.";
+
+/// P0 controls three untapped creatures and casts Burn at the Stake at P1,
+/// tapping the first `tapped` of them for the additional cost. Returns P1's
+/// life loss and how many of P0's creatures are tapped afterwards.
+fn burn_at_the_stake(tapped: usize) -> (i32, usize) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let creatures: Vec<ObjectId> = ["Bear A", "Bear B", "Bear C"]
+        .into_iter()
+        .map(|name| sc.add_creature(P0, name, 2, 2).id())
+        .collect();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Burn at the Stake", false, BURN_AT_THE_STAKE)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    let life_before = runner.state().players[P1.0 as usize].life;
+    runner
+        .cast(spell)
+        .pay_cost_with(&creatures[..tapped])
+        .target_player(P1)
+        .resolve();
+    let state = runner.state();
+    (
+        life_before - state.players[P1.0 as usize].life,
+        creatures
+            .iter()
+            .filter(|id| state.objects[*id].tapped)
+            .count(),
+    )
+}
+
+/// CR 107.1c + CR 601.2h: two creatures tapped for the cost — 6 damage, and
+/// the third creature stays untapped.
+#[test]
+fn burn_at_the_stake_deals_three_per_creature_tapped_for_its_cost() {
+    assert_eq!(burn_at_the_stake(2), (6, 2));
+    assert_eq!(burn_at_the_stake(3), (9, 3));
+}
+
+/// Control: "any number" includes zero — nothing tapped, no damage.
+#[test]
+fn burn_at_the_stake_with_nothing_tapped_deals_no_damage() {
+    assert_eq!(burn_at_the_stake(0), (0, 0));
+}
+
+/// CR 608.2c: the count is the set Burn at the Stake's own cost tapped, even
+/// when a response resolves first and taps creatures of its own. P0 taps two
+/// creatures for the cost; P1 answers with an instant that taps P1's three
+/// creatures. Returns P1's life loss.
+fn burn_at_the_stake_after_a_tapping_response() -> i32 {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let creatures: Vec<ObjectId> = ["Bear A", "Bear B"]
+        .into_iter()
+        .map(|name| sc.add_creature(P0, name, 2, 2).id())
+        .collect();
+    for name in ["Wolf A", "Wolf B", "Wolf C"] {
+        sc.add_creature(P1, name, 2, 2);
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Burn at the Stake", false, BURN_AT_THE_STAKE)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let response = sc
+        .add_spell_to_hand_from_oracle(P1, "Mass Rest", true, "Tap all creatures you control.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    let life_before = runner.state().players[P1.0 as usize].life;
+    runner
+        .cast(spell)
+        .pay_cost_with(&creatures)
+        .target_player(P1)
+        .commit();
+    runner.act(GameAction::PassPriority).expect("P0 passes");
+    cast(&mut runner, response);
+    drain_stack(&mut runner);
+    life_before - runner.state().players[P1.0 as usize].life
+}
+
+#[test]
+fn burn_at_the_stake_counts_its_own_cost_after_a_response() {
+    assert_eq!(burn_at_the_stake_after_a_tapping_response(), 6);
+}

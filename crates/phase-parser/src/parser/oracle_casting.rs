@@ -310,6 +310,12 @@ pub fn parse_additional_cost_line(lower: &str, raw: &str) -> Option<AdditionalCo
         return Some(AdditionalCost::Choice(costs));
     }
 
+    // CR 107.1c + CR 601.2h: "tap any number of untapped creatures you
+    // control" (Burn at the Stake) taps a freely chosen set as the cost.
+    if let Some(cost) = super::oracle_cost::parse_tap_any_number_spell_cost(body_lower) {
+        return Some(AdditionalCost::Required(cost));
+    }
+
     if let Some(cost) = super::oracle_cost::parse_binary_cost_conjunction_nom_in(
         body_lower,
         CostChannel::SpellAdditionalCost,
@@ -1819,6 +1825,40 @@ Trample";
                 "blight {count}"
             );
         }
+    }
+
+    /// CR 107.1c + CR 601.2h: the mandatory "tap any number of untapped
+    /// creatures you control" cost (Burn at the Stake) is a free selection —
+    /// the aggregate requirement every subset meets — over the controller's
+    /// creatures. The optional "you may" form (Explosive Singularity) keeps
+    /// its own reading.
+    #[test]
+    fn parse_additional_cost_tap_any_number_of_creatures() {
+        let raw = "As an additional cost to cast this spell, tap any number of untapped creatures you control.";
+        let result = parse_additional_cost_line(&raw.to_lowercase(), raw);
+        let Some(AdditionalCost::Required(AbilityCost::TapCreatures {
+            requirement,
+            filter: TargetFilter::Typed(filter),
+        })) = result
+        else {
+            panic!("expected a required TapCreatures cost, got {result:?}");
+        };
+        assert_eq!(
+            requirement,
+            crate::types::ability::TapCreaturesRequirement::total_power_at_least(0)
+        );
+        assert_eq!(filter.controller, Some(ControllerRef::You));
+        assert!(filter.type_filters.contains(&TypeFilter::Creature));
+
+        let optional = "As an additional cost to cast this spell, you may tap any number of untapped creatures you control.";
+        assert!(!matches!(
+            parse_additional_cost_line(&optional.to_lowercase(), optional),
+            Some(AdditionalCost::Required(AbilityCost::TapCreatures { .. }))
+                | Some(AdditionalCost::Optional {
+                    cost: AbilityCost::TapCreatures { .. },
+                    ..
+                })
+        ));
     }
 
     #[test]

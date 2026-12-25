@@ -178,9 +178,11 @@ const BURN_AT_THE_STAKE: &str = "As an additional cost to cast this spell, tap a
 
 const EXPLOSIVE_SINGULARITY: &str = "As an additional cost to cast this spell, you may tap any number of untapped creatures you control. This spell costs {1} less to cast for each creature tapped this way.\nExplosive Singularity deals 10 damage to any target.";
 
-/// CR 601.2h: the cast payment never pays a spell's "tap any number of
-/// untapped creatures you control" additional cost, so the coverage report
-/// names the gap instead of calling these spells supported.
+/// CR 601.2h: the cast payment pays Burn at the Stake's mandatory "tap any
+/// number of untapped creatures you control" cost (a free selection, counted
+/// at resolution), so the card carries no gap. Explosive Singularity's
+/// optional form also reduces the cost per creature tapped, which the cast
+/// payment does not read, so it stays a named gap.
 #[test]
 fn unpaid_spell_tap_cost_is_a_coverage_gap() {
     assert_eq!(
@@ -191,7 +193,7 @@ fn unpaid_spell_tap_cost_is_a_coverage_gap() {
             &[],
             BURN_AT_THE_STAKE
         ),
-        vec!["Cost:spell_tap_effect_cost_unpaid".to_string()]
+        Vec::<String>::new()
     );
     assert_eq!(
         gaps_with_subtypes(
