@@ -278,3 +278,55 @@ fn gaeas_revenge_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+const FIENDSLAYER_PALADIN: Protected = Protected {
+    name: "Fiendslayer Paladin",
+    oracle: "First strike (This creature deals combat damage before creatures without first strike.)\nLifelink (Damage dealt by this creature also causes you to gain that much life.)\nThis creature can't be the target of black or red spells your opponents control.",
+    power: 2,
+    toughness: 2,
+};
+
+/// CR 601.2c + CR 105.2: an opponent's black or red spell can't target the
+/// Paladin; an opponent's blue spell and black ability can.
+#[test]
+fn fiendslayer_paladin_turns_away_an_opponents_black_or_red_spell() {
+    let paladin = &FIENDSLAYER_PALADIN;
+    assert!(!targetable(
+        paladin,
+        P0,
+        Kind::Spell,
+        Some(ManaColor::Black)
+    ));
+    assert!(!targetable(paladin, P0, Kind::Spell, Some(ManaColor::Red)));
+    assert!(targetable(paladin, P0, Kind::Spell, Some(ManaColor::Blue)));
+    assert!(targetable(
+        paladin,
+        P0,
+        Kind::Ability,
+        Some(ManaColor::Black)
+    ));
+}
+
+/// CR 601.2c: the restriction names the opponents' spells; its controller's own
+/// black spell can target it.
+#[test]
+fn fiendslayer_paladin_can_be_targeted_by_its_controllers_black_spell() {
+    assert!(targetable(
+        &FIENDSLAYER_PALADIN,
+        P1,
+        Kind::Spell,
+        Some(ManaColor::Black)
+    ));
+}
+
+#[test]
+fn fiendslayer_paladin_face_has_no_gap() {
+    let gaps = gaps_with_subtypes(
+        FIENDSLAYER_PALADIN.name,
+        &["First strike", "Lifelink"],
+        &["Creature"],
+        &["Human", "Knight"],
+        FIENDSLAYER_PALADIN.oracle,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
