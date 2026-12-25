@@ -8438,17 +8438,21 @@ fn resolve_ref(
         ),
         // CR 603.10a + CR 603.6e: Count attachments present on the leaving object
         // at zone-change time (look-back). Reads the `attachments` snapshot on
-        // the `ZoneChanged` event in `current_trigger_event`, filtered by kind
-        // and optional controller.
+        // the triggering `ZoneChanged` event, filtered by kind and optional
+        // controller. CR 603.4: an intervening "if" is also checked when the
+        // trigger event occurs, before `current_trigger_event` is populated, so
+        // the detection-time event wins over a stale current one.
         QuantityRef::AttachmentsOnLeavingObject {
             kind,
             controller: ctrl,
         } => {
             use crate::types::events::GameEvent;
-            let Some(ev) = state.current_trigger_event.as_ref() else {
+            let Some(ev) =
+                detection_trigger_event().or_else(|| state.current_trigger_event.clone())
+            else {
                 return 0;
             };
-            let GameEvent::ZoneChanged { record, .. } = ev else {
+            let GameEvent::ZoneChanged { record, .. } = &ev else {
                 return 0;
             };
             usize_to_i32_saturating(

@@ -54059,3 +54059,61 @@ fn another_target_player_excludes_the_trigger_event_player() {
         damage.effect
     );
 }
+
+/// CR 603.4 + CR 603.10a: "if an Aura/Equipment you controlled was attached to
+/// it" on a leaves-the-battlefield head is an intervening-if that counts the
+/// leaving object's attachments of that kind and controller (Dawn Evangel).
+/// The clause is consumed only on a head that leaves the battlefield.
+#[test]
+fn attached_on_leaving_intervening_if_reads_the_attachment_snapshot() {
+    use crate::types::ability::AttachmentKind;
+    for (text, kind) in [
+        (
+            "Whenever a creature dies, if an Aura you controlled was attached to it, return target creature card with mana value 2 or less from your graveyard to your hand.",
+            AttachmentKind::Aura,
+        ),
+        (
+            "Whenever a creature dies, if an Equipment you controlled was attached to it, draw a card.",
+            AttachmentKind::Equipment,
+        ),
+    ] {
+        let trigger = parse_trigger_line(text, "Dawn Evangel");
+        assert_eq!(
+            trigger.condition,
+            Some(TriggerCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::AttachmentsOnLeavingObject {
+                        kind,
+                        controller: Some(ControllerRef::You),
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
+            }),
+            "{text}"
+        );
+        assert!(
+            !trigger.execute.as_deref().is_some_and(has_unimplemented),
+            "{text}"
+        );
+    }
+
+    // A head that does not leave the battlefield has no attachment snapshot.
+    let attack = parse_trigger_line(
+        "Whenever a creature attacks, if an Aura you controlled was attached to it, draw a card.",
+        "Not An Evangel",
+    );
+    assert!(
+        !matches!(
+            attack.condition,
+            Some(TriggerCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::AttachmentsOnLeavingObject { .. },
+                },
+                ..
+            })
+        ),
+        "{:?}",
+        attack.condition
+    );
+}

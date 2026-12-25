@@ -1,6 +1,6 @@
 //! Coverage block jog21 (lane A): engine tests that play each card.
 
-use engine::game::scenario::{GameRunner, GameScenario, P0};
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::{AbilityKind, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
@@ -1826,4 +1826,93 @@ fn amzu_insect_gets_counters_equal_to_the_greatest_mana_value_that_left() {
 fn amzu_does_nothing_when_no_card_leaves_the_graveyard() {
     // Control: no card leaves the graveyard, so no Insect is created.
     assert_eq!(amzu_insect_counters("You gain 1 life."), Vec::<u32>::new());
+}
+
+// ---------------------------------------------------------------------------
+// Dawn Evangel, Creature — Human Cleric 2/2, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const DAWN_EVANGEL: &str = "Whenever a creature dies, if an Aura you controlled was attached \
+to it, return target creature card with mana value 2 or less from your graveyard to your hand.";
+
+/// P0 controls Dawn Evangel and a bear, enchanted by an Aura that `aura`
+/// controls (unenchanted when `None`); a two-drop creature card waits in P0's
+/// graveyard. P0 casts a spell destroying the bear. Returns whether the
+/// two-drop came back to hand.
+fn dawn_evangel_returns(aura: Option<engine::types::player::PlayerId>) -> bool {
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Dawn Evangel", 2, 2, DAWN_EVANGEL);
+    let bear = sc.add_creature(P0, "Enchanted Bear", 2, 2).id();
+    let aura_id = sc
+        .add_enchantment_from_oracle(aura.unwrap_or(P0), "Plain Aura", "Enchant creature")
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let two_drop = sc
+        .add_creature_to_graveyard(P0, "Two Drop", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let kill = sc
+        .add_spell_to_hand_from_oracle(P0, "Kill Bear", false, "Destroy target creature.")
+        .id();
+    let mut runner = sc.build();
+    if aura.is_some() {
+        engine::game::effects::attach::attach_to(runner.state_mut(), aura_id, bear);
+    }
+    let card_id = runner.state().objects[&kill].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: kill,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(bear)],
+                    },
+                );
+            }
+            WaitingFor::TriggerTargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(two_drop)],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Graveyard);
+    runner.state().objects[&two_drop].zone == Zone::Hand
+}
+
+#[test]
+fn dawn_evangel_returns_a_card_when_your_aura_was_on_the_dying_creature() {
+    // CR 603.4 + CR 603.10a: the dying bear carried P0's Aura.
+    assert!(dawn_evangel_returns(Some(P0)));
+}
+
+#[test]
+fn dawn_evangel_does_not_trigger_for_an_unenchanted_creature() {
+    // Control: no Aura was attached, so the ability does not trigger.
+    assert!(!dawn_evangel_returns(None));
+}
+
+#[test]
+fn dawn_evangel_does_not_trigger_for_an_opponents_aura() {
+    // Control: the Aura on the dying creature was not one P0 controlled.
+    assert!(!dawn_evangel_returns(Some(P1)));
 }
