@@ -184,6 +184,9 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_as_enters_optional_action_for_counters(&norm_lower, &text) {
         return Some(def);
     }
+    if let Some(def) = parse_as_enters_action_for_each_counters(&norm_lower, &text) {
+        return Some(def);
+    }
 
     // CR 614.1c + CR 608.2c: a line of several sentences whose enters-with
     // sentence names this object or a distributive subset is the enters-with
@@ -1936,6 +1939,117 @@ fn parse_as_enters_optional_action_for_counters(
         },
         None => performed,
     });
+    counters.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(action.sub_ability(counters))
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 614.1c + CR 614.12a + CR 608.2c: "As ~ enters, <action>. It enters with N
+/// <kind> counters on it for each <thing> <verb> this way." — a one-shot action
+/// performed as the permanent enters, whose result count scales the counters it
+/// enters with (Thief of Blood: "remove all counters from all permanents. ~
+/// enters with a +1/+1 counter on it for each counter removed this way";
+/// Mimeoplasm, Revered One: "exile up to X creature cards from your graveyard.
+/// It enters with three +1/+1 counters on it for each creature card exiled this
+/// way").
+///
+/// Lowers to a `Moved` replacement on `SelfRef` whose execute is the action as
+/// the shared imperative parser reads it, chained (as a sequential sibling, the
+/// shape the imperative parser gives a following sentence) to a `PutCounter` on
+/// `SelfRef` whose count is N × the "for each … this way" quantity, read by the
+/// shared for-each quantity parser — the same tracked-set / previous-effect
+/// reference a spell's following sentence gets. The ranged Devour form and the
+/// optional "if you do" form are [`parse_as_enters_sacrifice_for_counters`] and
+/// [`parse_as_enters_optional_action_for_counters`], dispatched first.
+///
+/// The line has two sentences, so it is dispatched above the line-owned
+/// enters-with gate (`is_line_owned_enters_with_clause`).
+fn parse_as_enters_action_for_each_counters(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let (_, (action_text, counter_sentence)) = nom_primitives::split_once_on(rest, ". ").ok()?;
+
+    // The counter sentence: N counters of one kind on this object for each
+    // thing the action produced ("… this way").
+    let (_, ((count, counter_type), clause)) = all_consuming(terminated(
+        preceded(
+            alt((
+                tag::<_, _, OracleError<'_>>("it enters with "),
+                tag("~ enters with "),
+            )),
+            (
+                (
+                    terminated(
+                        alt((
+                            value(1u32, alt((tag("a"), tag("an")))),
+                            nom_primitives::parse_number,
+                        )),
+                        tag(" "),
+                    ),
+                    terminated(
+                        nom_primitives::parse_counter_type_typed,
+                        (
+                            alt((tag(" counters"), tag(" counter"))),
+                            tag(" on it for each "),
+                        ),
+                    ),
+                ),
+                recognize(terminated(take_until(" this way"), tag(" this way"))),
+            ),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(counter_sentence.trim_end())
+    .ok()?;
+    if count == 0 {
+        return None;
+    }
+    let per_thing = crate::parser::oracle_quantity::parse_for_each_clause_expr(clause)?;
+
+    // The action, read whole by the shared imperative parser: one instruction
+    // the count can observe.
+    let action = parse_effect_chain(action_text, AbilityKind::Spell);
+    if action.sub_ability.is_some()
+        || action.condition.is_some()
+        || action.effect.unimplemented_description().is_some()
+    {
+        return None;
+    }
+
+    let count = if count == 1 {
+        per_thing
+    } else {
+        QuantityExpr::Multiply {
+            factor: count as i32,
+            inner: Box::new(per_thing),
+        }
+    };
+    let mut counters = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::PutCounter {
+            counter_type,
+            count,
+            target: TargetFilter::SelfRef,
+        },
+    );
     counters.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
 
     Some(
