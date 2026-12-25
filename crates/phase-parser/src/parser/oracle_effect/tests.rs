@@ -15770,16 +15770,12 @@ fn great_work_chapter_one_damages_the_opponents_creatures() {
     );
 }
 
-/// Verbatim Disorder. Detector P's former corpus witness: "and each player who
-/// controls a white creature" is a qualified player set no splitter consumes,
-/// and the `try_parse_damage` compound-connector guard now declines the
-/// half-parse (2 to the white creatures while silently sparing the players)
-/// instead of representing one audience and reporting the other. Reclaimed by
-/// a future qualified-scope fan-out — the same DamageAll-with-player_filter
-/// shape as the Burns/Great Work target-plus-each work, hung off a scope
-/// anchor rather than an announced target.
+/// Verbatim Disorder. CR 109.4 + CR 109.5: "and each player who controls a
+/// white creature" is the player half of one simultaneous damage event,
+/// restricted by the shared control predicate — one `DamageAll` whose
+/// `player_filter` keeps only the players who control a white creature.
 #[test]
-fn disorder_fails_closed_on_qualified_player_continuation() {
+fn disorder_damages_the_players_who_control_a_white_creature() {
     let parsed = parse_oracle_text(
         "Disorder deals 2 damage to each white creature and each player who controls a white creature.",
         "Disorder",
@@ -15793,11 +15789,32 @@ fn disorder_fails_closed_on_qualified_player_continuation() {
             parsed.abilities
         );
     };
-    assert!(
-        matches!(*ability.effect, Effect::Unimplemented { .. }),
-        "Disorder's dropped continuation must fail closed, got {:?}",
-        ability.effect
-    );
+    let Effect::DamageAll {
+        player_filter:
+            Some(PlayerFilter::ControlsCount {
+                relation,
+                filter,
+                comparator,
+                count,
+            }),
+        ..
+    } = &*ability.effect
+    else {
+        panic!(
+            "Disorder must damage a controller-qualified player set, got {:?}",
+            ability.effect
+        );
+    };
+    assert_eq!(*relation, PlayerRelation::All);
+    assert_eq!(*comparator, Comparator::GE);
+    assert_eq!(**count, QuantityExpr::Fixed { value: 1 });
+    let TargetFilter::Typed(typed) = filter else {
+        panic!("the controlled permanent must be a typed filter, got {filter:?}");
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+    assert!(typed.properties.contains(&FilterProp::HasColor {
+        color: ManaColor::White
+    }));
 }
 
 /// The graveyard cast permission a class-wide grant lowers to, with the grant's

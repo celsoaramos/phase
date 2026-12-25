@@ -32348,31 +32348,17 @@ fn try_parse_compound_object_player_damage(
     // the player set; those cards belong to a different parser class.
     // Deliberately unannotated: which text shapes this function accepts is a
     // property of this parser, and the CR has no rule that governs it.
-    if let Some(c) = after_player_tag.chars().next() {
-        if !(c.is_ascii_punctuation() || c == ' ') {
-            return None;
+    //
+    // CR 109.4 + CR 109.5: the one qualifier read here is the shared control
+    // predicate ("and each player who controls a white creature" — Disorder),
+    // and only when it closes the sentence.
+    let player_filter = match qualified_damage_player_scope(after_player_tag, ctx) {
+        Some(filter) => filter,
+        None => {
+            reject_qualified_player_scope(after_player_tag)?;
+            PlayerFilter::All
         }
-        // Whitespace alone isn't enough — peek at the next word.
-        if c == ' ' {
-            let next = after_player_tag.trim_start();
-            // A bare trailing space + period/comma is fine (already covered by punctuation
-            // peek above), but " who/equal/that/whose/with..." is a qualifier.
-            // The only acceptable post-space content is another sentence (capitalized,
-            // started by punctuation), or the empty tail. We approximate with a tag
-            // probe over the known qualifier words.
-            let mut qualifier = alt((
-                tag::<_, _, OracleError<'_>>("who "),
-                tag("whose "),
-                tag("that "),
-                tag("equal "),
-                tag("with "),
-                tag("without "),
-            ));
-            if qualifier.parse(next).is_ok() {
-                return None;
-            }
-        }
-    }
+    };
 
     if type_phrase.is_empty() {
         return None;
@@ -32409,7 +32395,7 @@ fn try_parse_compound_object_player_damage(
         effect: Effect::DamageAll {
             amount: qty,
             target: object_filter,
-            player_filter: Some(PlayerFilter::All),
+            player_filter: Some(player_filter),
             damage_source: None,
         },
         duration: None,
@@ -32421,6 +32407,55 @@ fn try_parse_compound_object_player_damage(
         unless_pay: None,
         entry_onset: ContinuousEffectOnset::WhenFollowed,
     })
+}
+
+/// CR 109.4 + CR 109.5: "each player who controls <object>" closing a compound
+/// damage sentence — the player half restricted by the shared control
+/// predicate. `None` when the tail is not exactly that predicate.
+fn qualified_damage_player_scope(tail: &str, ctx: &mut ParseContext) -> Option<PlayerFilter> {
+    let (comparator, count, filter, remainder) =
+        lower::parse_controls_permanent_object(tail.trim_start(), ctx)?;
+    let (_, _) = (multispace0::<_, OracleError<'_>>, opt(tag(".")), eof)
+        .parse(remainder)
+        .ok()?;
+    Some(PlayerFilter::ControlsCount {
+        relation: crate::types::ability::PlayerRelation::All,
+        filter,
+        comparator,
+        count: Box::new(count),
+    })
+}
+
+/// The universal "each player" must end at a clause boundary; a relative
+/// clause other than the control predicate restricts the player set to a shape
+/// this parser does not read.
+fn reject_qualified_player_scope(after_player_tag: &str) -> Option<()> {
+    if let Some(c) = after_player_tag.chars().next() {
+        if !(c.is_ascii_punctuation() || c == ' ') {
+            return None;
+        }
+        // Whitespace alone isn't enough — peek at the next word.
+        if c == ' ' {
+            let next = after_player_tag.trim_start();
+            // A bare trailing space + period/comma is fine (already covered by punctuation
+            // peek above), but " who/equal/that/whose/with..." is a qualifier.
+            // The only acceptable post-space content is another sentence (capitalized,
+            // started by punctuation), or the empty tail. We approximate with a tag
+            // probe over the known qualifier words.
+            let mut qualifier = alt((
+                tag::<_, _, OracleError<'_>>("who "),
+                tag("whose "),
+                tag("that "),
+                tag("equal "),
+                tag("with "),
+                tag("without "),
+            ));
+            if qualifier.parse(next).is_ok() {
+                return None;
+            }
+        }
+    }
+    Some(())
 }
 
 /// CR 120.2b + CR 608.2c: Multi-target damage split (Cone of Flame, Banshee,

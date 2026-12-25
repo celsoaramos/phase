@@ -19072,15 +19072,15 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
              fix; a fire here means that opener regressed",
         );
 
-        // FIRES — a QUALIFIED player set. The player conjunct carries a relative
-        // clause restricting it, which no unit here represents, so this stays a
-        // reported residual (Disorder's class).
+        // SILENT — a player set QUALIFIED by the control predicate (Disorder's
+        // class) is now represented: one `DamageAll` whose `player_filter`
+        // keeps only the players who control a white creature.
         assert!(
-            damage_conjunction_fires(
+            !damage_conjunction_fires(
                 "This spell deals 2 damage to each white creature and each player who controls a white creature.",
                 &["Sorcery"],
             ),
-            "a qualified player set is still unrepresented and must be reported"
+            "a control-qualified player set is represented and must not be reported"
         );
 
         // SILENT — a legitimate two-amount CHAIN. The second conjunct begins a
