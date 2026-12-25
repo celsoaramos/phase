@@ -37826,6 +37826,37 @@ fn fused_reveal_hand_and_choose_populates_card_filter() {
 /// mana value X or less from it" (Venarian Glimmer) is the same single choice
 /// from the revealed hand, fused onto the one reveal (no second reveal of the
 /// caster's hand).
+/// CR 205.3m + CR 608.2c: "deals N damage to target creature and each other
+/// creature that shares a creature type with it" (Killer) fans the one damage
+/// instruction out over the target's creature types.
+#[test]
+fn damage_fanout_over_a_shared_creature_type() {
+    let def = parse_effect_chain(
+        "~ deals 3 damage to target creature and each other creature that shares a creature \
+         type with it.",
+        AbilityKind::Spell,
+    );
+    let sub = def
+        .sub_ability
+        .as_deref()
+        .expect("the fan-out follows the target");
+    let Effect::DamageAll {
+        target: TargetFilter::Or { filters },
+        ..
+    } = sub.effect.as_ref()
+    else {
+        panic!("expected a DamageAll fan-out, got {def:#?}");
+    };
+    assert!(
+        filters.iter().any(|f| matches!(f, TargetFilter::Typed(tf)
+        if tf.properties.iter().any(|p| matches!(p, FilterProp::SharesQuality {
+            quality: SharedQuality::CreatureType,
+            ..
+        })))),
+        "{filters:?}"
+    );
+}
+
 /// CR 401.7 + CR 608.2h: "just beneath the top X cards of that library, where
 /// X is <count>" rebinds the depth to the game-state count (Quarry Colossus).
 #[test]

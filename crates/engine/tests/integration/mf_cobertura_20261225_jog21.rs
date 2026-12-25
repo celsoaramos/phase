@@ -1608,3 +1608,75 @@ fn quarry_colossus_with_no_plains_puts_it_on_top() {
     // Control: X is 0 (the Forest is not a Plains), so it goes on top.
     assert_eq!(quarry_colossus_depth(0), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Coward // Killer — the Killer half, Sorcery, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const KILLER: &str = "Killer deals 3 damage to target creature and each other creature that \
+shares a creature type with it.";
+
+#[test]
+fn killer_hits_the_target_and_each_creature_sharing_a_creature_type() {
+    // CR 205.3m + CR 608.2c: the Goblin Warrior target, the other Goblin and
+    // the Warrior (any controller) are dealt 3; the Elf shares no type.
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let killer = sc
+        .add_spell_to_hand_from_oracle(P0, "Killer", false, KILLER)
+        .id();
+    let target = sc
+        .add_creature(PlayerId(1), "Goblin Warrior", 4, 4)
+        .with_subtypes(vec!["Goblin", "Warrior"])
+        .id();
+    let goblin = sc
+        .add_creature(P0, "My Goblin", 4, 4)
+        .with_subtypes(vec!["Goblin"])
+        .id();
+    let warrior = sc
+        .add_creature(PlayerId(1), "Their Warrior", 4, 4)
+        .with_subtypes(vec!["Human", "Warrior"])
+        .id();
+    let elf = sc
+        .add_creature(PlayerId(1), "Their Elf", 4, 4)
+        .with_subtypes(vec!["Elf"])
+        .id();
+    let mut runner = sc.build();
+    // CR 205.3m: the creature-type vocabulary a card database would supply.
+    runner.state_mut().all_creature_types = ["Goblin", "Warrior", "Human", "Elf"]
+        .map(String::from)
+        .to_vec();
+    let card_id = runner.state().objects[&killer].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: killer,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(target)],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let damage = |id| runner.state().objects[&id].damage_marked;
+    assert_eq!(damage(target), 3);
+    assert_eq!(damage(goblin), 3);
+    assert_eq!(damage(warrior), 3);
+    assert_eq!(damage(elf), 0, "shares no creature type");
+}

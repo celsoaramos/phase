@@ -32551,14 +32551,23 @@ fn try_parse_radiance_color_fanout_damage_inner(
         // the primary target's typed filter.
         alt((
             value(
-                false,
+                Some(SharedQuality::Color),
                 (
                     take_until::<_, _, OracleError<'_>>(" that shares a color with it"),
                     tag(" that shares a color with it"),
                 ),
             ),
+            // CR 205.3m: "each other creature that shares a creature type with
+            // it" (Killer) fans out over the target's creature types.
             value(
-                true,
+                Some(SharedQuality::CreatureType),
+                (
+                    take_until(" that shares a creature type with it"),
+                    tag(" that shares a creature type with it"),
+                ),
+            ),
+            value(
+                None,
                 (
                     take_until(" with the same name as that "),
                     tag(" with the same name as that "),
@@ -32575,21 +32584,20 @@ fn try_parse_radiance_color_fanout_damage_inner(
         .parse(i)
     })
     .filter(|(_, rest)| rest.trim().is_empty())
-    .map(|(same_name, _)| same_name);
-    let same_name = matched?;
+    .map(|(shared, _)| shared);
+    let shared = matched?;
 
     // Build the fan-out filter: same object type as the target, restricted to
-    // color-sharers (or same-named objects) of the target, excluding the
-    // target itself.
+    // the objects sharing the named quality with the target (or same-named
+    // objects), excluding the target itself.
     let mut fanout = target_typed.clone();
-    fanout.properties.push(if same_name {
-        FilterProp::SameNameAsParentTarget
-    } else {
-        FilterProp::SharesQuality {
-            quality: SharedQuality::Color,
+    fanout.properties.push(match shared {
+        None => FilterProp::SameNameAsParentTarget,
+        Some(quality) => FilterProp::SharesQuality {
+            quality,
             reference: Some(Box::new(TargetFilter::ParentTarget)),
             relation: SharedQualityRelation::Shares,
-        }
+        },
     });
     fanout.properties.push(FilterProp::DistinctFrom {
         reference: Box::new(TargetFilter::ParentTarget),
