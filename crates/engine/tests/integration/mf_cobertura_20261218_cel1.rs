@@ -23070,3 +23070,102 @@ fn ib_halfheart_sacrificed_goblin_damages_its_blockers() {
     );
     assert_eq!(runner.state().objects[&bystander].damage_marked, 0);
 }
+
+// ---------------------------------------------------------------------------
+// Reyhan, Last of the Abzan: "Whenever a creature you control dies or is put
+// into the command zone, if it had one or more +1/+1 counters on it, you may
+// put that many +1/+1 counters on target creature."
+// CR 903.9b: a commander that would go to its owner's hand may go to the
+// command zone instead; that move from the battlefield is the "put into the
+// command zone" half of the trigger.
+// ---------------------------------------------------------------------------
+
+const REYHAN: &str = "Reyhan enters with three +1/+1 counters on it.\nWhenever a creature you control dies or is put into the command zone, if it had one or more +1/+1 counters on it, you may put that many +1/+1 counters on target creature.";
+
+/// P0 controls Reyhan, a 2/2 commander with two +1/+1 counters and a bystander.
+/// P0 casts "Return target creature to its owner's hand." at the commander and
+/// answers the CR 903.9b question with `index`. Returns the +1/+1 counters on the
+/// bystander once everything has resolved, and the commander's zone.
+fn reyhan_after_bounce(index: usize) -> (u32, Zone) {
+    use engine::types::ability::TargetRef;
+    use engine::types::counter::CounterType;
+    use engine::types::format::FormatConfig;
+
+    let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), 2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    // Printed 0/0; the scenario places it without its entry counters, so give
+    // it a surviving base.
+    scenario.add_creature_from_oracle(P0, "Reyhan", 1, 1, REYHAN);
+    let commander = scenario
+        .add_creature(P0, "Counter Commander", 2, 2)
+        .with_plus_counters(2)
+        .commander()
+        .id();
+    let receiver = scenario.add_creature(P0, "Receiver", 2, 2).id();
+    let bounce = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Bounce",
+            true,
+            "Return target creature to its owner's hand.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+
+    runner.cast(bounce).target_object(commander).resolve();
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        assert!(guard < 40, "the bounce and its triggers did not finish");
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ReplacementChoice { .. } => {
+                runner
+                    .act(GameAction::ChooseReplacement { index })
+                    .expect("answer the commander replacement");
+            }
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(receiver)),
+                    })
+                    .expect("aim Reyhan's trigger at the receiver");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept Reyhan's trigger");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass priority");
+            }
+            _ => break,
+        }
+    }
+    let on_receiver = runner.state().objects[&receiver]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (on_receiver, runner.state().objects[&commander].zone)
+}
+
+#[test]
+fn reyhan_triggers_when_a_bounced_commander_goes_to_the_command_zone() {
+    let (on_receiver, zone) = reyhan_after_bounce(0);
+    assert_eq!(zone, Zone::Command, "index 0 takes the command-zone option");
+    assert_eq!(
+        on_receiver, 2,
+        "Reyhan moves the two counters the commander had"
+    );
+}
+
+#[test]
+fn reyhan_ignores_a_commander_bounced_to_its_owners_hand() {
+    let (on_receiver, zone) = reyhan_after_bounce(1);
+    assert_eq!(zone, Zone::Hand, "index 1 declines the command-zone option");
+    assert_eq!(
+        on_receiver, 0,
+        "a creature returned to hand neither dies nor goes to the command zone"
+    );
+}
