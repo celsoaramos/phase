@@ -56283,18 +56283,35 @@ pub(crate) const DIFFERENCE_ANAPHOR_VARIABLE: &str = "difference";
 /// the sentence into the creation when it is a quoted grant that follows a
 /// single created token in the same chain; anything else ("It has flying.",
 /// "They have …") is left as written.
+///
+/// The plural anaphor "Those creatures have "…"" follows the distributive
+/// "Each player creates a … token" (Elephant Resurgence): one token per player,
+/// and the grant names every one of them — the same token description.
 fn merge_token_quoted_grant_sentence(text: &str) -> Option<String> {
-    const MARKER: &str = " token. it has \"";
     let lower = text.to_ascii_lowercase();
-    let at = lower.find(MARKER)?;
+    let (at, verb, after_quote) =
+        nom_primitives::scan_at_word_boundaries_with_offset(&lower, |i| {
+            preceded(
+                tag("token. "),
+                alt((
+                    value("create", tag("it has \"")),
+                    value(
+                        "creates",
+                        alt((tag("those creatures have \""), tag("those tokens have \""))),
+                    ),
+                )),
+            )
+            .parse(i)
+        })?;
+    let at = at.checked_sub(1)?;
     let sentence_start = lower[..at].rfind(". ").map_or(0, |i| i + 2);
     let sentence = &lower[sentence_start..at];
-    let creates = sentence.split_whitespace().any(|word| word == "create");
+    let creates = sentence.split_whitespace().any(|word| word == verb);
     if !creates {
         return None;
     }
     let token_end = at + " token".len();
-    let quote_start = at + MARKER.len() - 1;
+    let quote_start = lower.len() - after_quote.len() - 1;
     // CR 201.5a: a quoted body that names the card itself ("… fade counters on
     // Saproling Burst") reads the GRANTING object, which only the separate
     // "It has" grant carries; folding it into the token would lose that
