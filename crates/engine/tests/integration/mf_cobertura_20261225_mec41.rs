@@ -1789,3 +1789,47 @@ fn ballista_wielder_leaves_undamaged_creatures_free_to_block() {
         attacker
     ));
 }
+
+const HOODED_HORROR: &str = "This creature can't be blocked as long as defending player controls the most creatures or is tied for the most.";
+
+/// Hooded Horror (P0) plus `extra_mine` more P0 creatures attacks P1, who controls
+/// `theirs` 2/2 creatures, at a three-player table where P2 controls `bystanders`.
+/// Returns whether P1's first creature may block it.
+fn hooded_horror_blockable(extra_mine: usize, theirs: usize, bystanders: usize) -> bool {
+    let p2 = PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let horror = sc
+        .add_creature_from_oracle(P0, "Hooded Horror", 4, 4, HOODED_HORROR)
+        .id();
+    for i in 0..extra_mine {
+        sc.add_creature(P0, &format!("Home Guard {i}"), 1, 1);
+    }
+    let guards: Vec<ObjectId> = (0..theirs)
+        .map(|i| sc.add_creature(P1, &format!("Guard {i}"), 2, 2).id())
+        .collect();
+    for i in 0..bystanders {
+        sc.add_creature(p2, &format!("Bystander {i}"), 1, 1);
+    }
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(horror, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("P0 attacks");
+    engine::game::combat::can_block_pair(runner.state(), guards[0], horror)
+}
+
+/// CR 509.1b + CR 508.5: the defending player leading on creatures among all players, or
+/// tied, makes Hooded Horror unblockable; trailing anyone, the third player included,
+/// leaves it blockable.
+#[test]
+fn hooded_horror_is_unblockable_while_defending_player_leads_or_ties() {
+    assert!(!hooded_horror_blockable(0, 2, 0), "P1 leads 2 to 1");
+    assert!(!hooded_horror_blockable(1, 2, 2), "three-way tie at 2");
+    assert!(hooded_horror_blockable(2, 2, 0), "P0 leads 3 to 2");
+    assert!(hooded_horror_blockable(1, 1, 0), "P0 leads 2 to 1");
+    assert!(
+        hooded_horror_blockable(0, 2, 3),
+        "the third player leads 3 to 2"
+    );
+}

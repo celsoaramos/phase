@@ -648,6 +648,7 @@ fn parse_remaining_state_presence_conditions(input: &str) -> OracleResult<'_, St
         parse_opponent_poison_conditions,
         parse_attack_player_more_life_than_another_opponent,
         parse_defending_player_comparison_conditions,
+        parse_defending_player_controls_the_most_or_tied,
         |i| {
             alt((
                 parse_that_player_unique_lead_condition,
@@ -13437,6 +13438,50 @@ fn parse_attack_player_more_life_than_another_opponent(
                     player: PlayerScope::Opponent {
                         aggregate: AggregateFunction::Min,
                     },
+                },
+            },
+        },
+    ))
+}
+
+/// CR 508.5 + CR 509.1b: "defending player controls the most `<type>` or is
+/// tied for the most" (Hooded Horror). Tied-or-leading is a non-strict
+/// comparison against the greatest count any player controls (the defending
+/// player is among "all players", so a tie meets the maximum exactly).
+fn parse_defending_player_controls_the_most_or_tied(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, type_text) = preceded(
+        tag("defending player controls the most "),
+        take_until::<_, _, OracleError<'_>>(" or is tied for the most"),
+    )
+    .parse(input)?;
+    let (rest, _) = tag(" or is tied for the most").parse(rest)?;
+    let (TargetFilter::Typed(typed), remainder) = parse_type_phrase_folding(type_text.trim())
+    else {
+        return Err(oracle_err(input));
+    };
+    if !remainder.trim().is_empty() || typed.type_filters.is_empty() {
+        return Err(oracle_err(input));
+    }
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(typed.clone().controller(
+                        ControllerRef::DefendingPlayer {
+                            reading: AttackRelationReading::Current,
+                        },
+                    )),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Ref {
+                qty: QuantityRef::ControlledByEachPlayer {
+                    filter: TargetFilter::Typed(typed),
+                    aggregate: AggregateFunction::Max,
+                    relation: PlayerRelation::All,
                 },
             },
         },
