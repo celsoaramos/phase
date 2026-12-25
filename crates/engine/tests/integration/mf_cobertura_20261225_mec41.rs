@@ -924,6 +924,33 @@ fn signature_slam_lets_the_shield_be_split() {
     );
 }
 
+const NISSAS_JUDGMENT: &str = "Support 2. (Put a +1/+1 counter on each of up to two target creatures.)\nChoose up to one target creature an opponent controls. Each creature you control with a +1/+1 counter on it deals damage equal to its power to that creature.";
+
+/// Support puts a counter on each source (3 → 4, 3 → 4); the bystander without one deals none.
+#[test]
+fn nissas_judgment_lets_the_shield_be_split() {
+    assert_shield_split(
+        |sc| {
+            let (ll, pl, wall) = two_sources(sc, 3, 3);
+            sc.add_creature(P0, "Bystander", 5, 5);
+            SpellTable {
+                spell: spell_card(sc, "Nissa's Judgment", false, NISSAS_JUDGMENT),
+                targets: vec![
+                    TargetRef::Object(ll),
+                    TargetRef::Object(pl),
+                    TargetRef::Object(wall),
+                ],
+                lifelinker: ll,
+                recipient: wall,
+                modes: Vec::new(),
+                attach: None,
+            }
+        },
+        4,
+        4,
+    );
+}
+
 /// The faces of the cards above carry no coverage gap: the shared-shield split they once lacked
 /// is offered (CR 615.7).
 #[test]
@@ -945,6 +972,7 @@ fn shared_shield_card_faces_have_no_gap() {
         ("Moonlight Hunt", &[], &["Instant"], &[], "Choose target creature you don't control. Each creature you control that's a Wolf or a Werewolf deals damage equal to its power to that creature."),
         ("Kamahl's Will", &[], &["Instant"], &[], "Choose one. If you control a commander as you cast this spell, you may choose both instead.\n• Until end of turn, any number of target lands you control become 1/1 Elemental creatures with vigilance, indestructible, and haste. They're still lands.\n• Choose target creature you don't control. Each creature you control deals damage equal to its power to that creature."),
         ("Signature Slam", &[], &["Instant"], &[], "Put a +1/+1 counter on target creature you control, then each modified creature you control deals damage equal to its power to target creature you don't control. (Equipment, Auras you control, and counters are modifications.)"),
+        ("Nissa's Judgment", &["Support"], &["Sorcery"], &[], "Support 2. (Put a +1/+1 counter on each of up to two target creatures.)\nChoose up to one target creature an opponent controls. Each creature you control with a +1/+1 counter on it deals damage equal to its power to that creature."),
     ];
     for (name, keywords, types, subtypes, oracle) in faces {
         let gaps = gaps_with_subtypes(name, keywords, types, subtypes, oracle);
