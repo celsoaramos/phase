@@ -180,3 +180,45 @@ fn shanna_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+const THRUN: Protected = Protected {
+    name: "Thrun, Breaker of Silence",
+    oracle: "This spell can't be countered.\nTrample\nThrun can't be the target of nongreen spells your opponents control or abilities from nongreen sources your opponents control.\nDuring your turn, Thrun has indestructible.",
+    power: 5,
+    toughness: 5,
+};
+
+/// CR 601.2c + CR 105.2: an opponent's nongreen spell or ability from a
+/// nongreen source can't target Thrun; a green one can.
+#[test]
+fn thrun_cant_be_targeted_by_opponents_nongreen_sources() {
+    assert!(!targetable(&THRUN, P0, Kind::Spell, Some(ManaColor::Black)));
+    assert!(!targetable(&THRUN, P0, Kind::Ability, None));
+    assert!(targetable(&THRUN, P0, Kind::Spell, Some(ManaColor::Green)));
+    assert!(targetable(
+        &THRUN,
+        P0,
+        Kind::Ability,
+        Some(ManaColor::Green)
+    ));
+}
+
+/// Control: his controller's own nongreen spell can target him.
+#[test]
+fn thrun_can_be_targeted_by_his_controllers_nongreen_spell() {
+    assert!(targetable(&THRUN, P1, Kind::Spell, Some(ManaColor::Black)));
+}
+
+#[test]
+fn thrun_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            THRUN.name,
+            &["Trample"],
+            &["Legendary", "Creature"],
+            &["Troll", "Shaman"],
+            THRUN.oracle
+        ),
+        Vec::<String>::new()
+    );
+}
