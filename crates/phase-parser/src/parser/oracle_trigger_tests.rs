@@ -19339,6 +19339,25 @@ fn trigger_you_collect_evidence() {
 }
 
 #[test]
+fn trigger_you_solve_a_case_watches_any_case_you_control() {
+    // CR 719.3b: "whenever you solve a Case" (Case File Auditor) names any Case
+    // you control, not only the source.
+    let def = parse_trigger_line(
+        "Whenever you solve a Case, draw a card.",
+        "Case File Auditor",
+    );
+    assert_eq!(def.mode, TriggerMode::CaseSolved);
+    assert_eq!(
+        def.valid_card,
+        Some(TargetFilter::Typed(
+            crate::types::ability::TypedFilter::new(crate::types::ability::TypeFilter::Enchantment)
+                .subtype("Case".to_string())
+                .controller(crate::types::ability::ControllerRef::You),
+        ))
+    );
+}
+
+#[test]
 fn trigger_you_proliferate() {
     // Scheming Aspirant (ONE): "Whenever you proliferate, each opponent loses 2 life
     // and you gain 2 life."

@@ -22569,6 +22569,25 @@ fn try_parse_named_trigger_mode(lower: &str) -> Option<(TriggerMode, TriggerDefi
         return Some((TriggerMode::DungeonCompleted, def));
     }
 
+    // CR 719.3a + CR 719.3b: "whenever you solve a Case" (Case File Auditor) —
+    // any Case you control becomes solved, not only the source.
+    if all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        tag("you solve "),
+        tag("a case"),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        def.mode = TriggerMode::CaseSolved;
+        def.valid_card = Some(TargetFilter::Typed(
+            TypedFilter::new(TypeFilter::Enchantment)
+                .subtype("Case".to_string())
+                .controller(ControllerRef::You),
+        ));
+        return Some((TriggerMode::CaseSolved, def));
+    }
+
     // CR 705.2: "Whenever you/a player win(s)/lose(s) a coin flip" — FlippedCoin
     // with result filter.  Decomposed into three independent axes:
     //   1. keyword ("whenever" | "when")

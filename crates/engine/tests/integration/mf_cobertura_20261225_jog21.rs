@@ -1345,3 +1345,74 @@ fn coralhelm_chronicler_offers_nothing_without_a_kicker_card() {
     // Control: flying and plain creatures are not cards with a kicker ability.
     assert!(coralhelm_offered(false).is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Case File Auditor, Creature — Human Detective 1/4, verbatim Scryfall Oracle
+// text.
+// ---------------------------------------------------------------------------
+
+const CASE_FILE_AUDITOR: &str = "When this creature enters and whenever you solve a Case, look \
+at the top six cards of your library. You may reveal an enchantment card from among them and put \
+it into your hand. Put the rest on the bottom of your library in a random order.\nYou may spend \
+mana as though it were mana of any color to cast Case spells.";
+
+/// Case File Auditor on P0's battlefield beside a Case of P0's whose "To solve"
+/// condition ("You have no cards in hand") holds when `hand_empty`. P0 goes to
+/// the end step. Returns the names the Auditor's dig offers (None: no dig).
+fn case_file_auditor_dig(hand_empty: bool) -> Option<Vec<String>> {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PostCombatMain);
+    for i in 0..5 {
+        sc.add_creature_to_library_top(P0, &format!("Bear {i}"), 2, 2);
+    }
+    sc.add_creature_to_library_top(P0, "Enchanted Find", 1, 1)
+        .as_enchantment();
+    sc.add_creature_from_oracle(P0, "Case File Auditor", 1, 4, CASE_FILE_AUDITOR);
+    sc.add_creature(P0, "Test Case", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Case"])
+        .from_oracle_text(
+            "To solve \u{2014} You have no cards in hand.\nSolved \u{2014} {T}: Add {R}.",
+        );
+    if !hand_empty {
+        sc.add_card_to_hand(P0, "Filler Card");
+    }
+    let mut runner = sc.build();
+    runner.advance_to_end_step();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                let mut names: Vec<String> = selectable_cards
+                    .iter()
+                    .map(|id| runner.state().objects[id].name.clone())
+                    .collect();
+                names.sort();
+                return Some(names);
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    None
+}
+
+#[test]
+fn case_file_auditor_digs_when_you_solve_a_case() {
+    // CR 719.3a + CR 719.3b: the Case solves at P0's end step, and "whenever you
+    // solve a Case" offers the enchantment among the top six.
+    assert_eq!(
+        case_file_auditor_dig(true),
+        Some(vec!["Enchanted Find".to_string()])
+    );
+}
+
+#[test]
+fn case_file_auditor_does_not_dig_when_no_case_is_solved() {
+    // Control: the Case's condition fails, it stays unsolved, nothing triggers.
+    assert_eq!(case_file_auditor_dig(false), None);
+}
