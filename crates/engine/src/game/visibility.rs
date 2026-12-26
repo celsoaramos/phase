@@ -6421,6 +6421,8 @@ fn redact_spell_cast_record(record: &mut crate::types::game_state::SpellCastReco
         from_outside_game: _,
         cast_variant: _,
         was_kicked: _,
+        // The sources of spent mana were public when they were tapped.
+        mana_source_subtypes: _,
         spell_object_id,
         // An id-only link kept as-is; stable-id tracking is out of scope.
         prepared_copy_source: _,

@@ -605,8 +605,7 @@ pub(crate) fn nth_qualified_spell_grant(
     else {
         return None;
     };
-    // CR 601.2f: trailing-residue guard (Rain of Riches' "that mana from a
-    // Treasure was spent to cast"; TARDIS Bay's post-timing MV qualifier).
+    // CR 601.2f: trailing-residue guard (TARDIS Bay's post-timing MV qualifier).
     if !nth_qualified_spell_subject_fully_consumed(subject_lower) {
         return None;
     }

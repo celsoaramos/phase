@@ -561,6 +561,8 @@ pub(crate) fn spell_cast_record_for(
         cast_variant,
         // CR 702.33d: Kicker-paid state captured at cast time.
         was_kicked: !obj.kickers_paid.is_empty(),
+        // CR 106.3 + CR 601.2h: what the spent mana came from.
+        mana_source_subtypes: mana_source_subtypes(obj),
         // CR 400.7: stable storage id of the cast object — the canonical
         // history record carries provenance so own-cast exclusion (CR 601.2i)
         // can identify a permanent's own pending cast positionally.
@@ -576,6 +578,20 @@ pub(crate) fn spell_cast_record_for(
         // exile, and that object can only be cast as a prepare spell.
         prepared_copy_source: obj.prepared_copy_source,
     }
+}
+
+/// CR 106.3 + CR 601.2h: the distinct subtypes among the sources whose mana was
+/// spent to cast `obj`.
+fn mana_source_subtypes(obj: &GameObject) -> Vec<String> {
+    let mut subtypes: Vec<String> = Vec::new();
+    for source in &obj.mana_spent_source_snapshots {
+        for subtype in &source.lki.subtypes {
+            if !subtypes.contains(subtype) {
+                subtypes.push(subtype.clone());
+            }
+        }
+    }
+    subtypes
 }
 
 pub fn record_spell_cast_from_zone(
@@ -5002,6 +5018,7 @@ mod tests {
                 from_zone: Zone::Hand,
                 cast_variant: crate::types::game_state::CastingVariant::Normal,
                 was_kicked: false,
+                mana_source_subtypes: Vec::new(),
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
@@ -5042,6 +5059,7 @@ mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -5060,6 +5078,7 @@ mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -5078,6 +5097,7 @@ mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,

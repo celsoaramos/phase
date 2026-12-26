@@ -19028,6 +19028,7 @@ fn latched_property_kind(
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
@@ -21740,6 +21741,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::WasPlayed
         | FilterProp::CastFromZone { .. }
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
@@ -34302,6 +34304,7 @@ pub mod tests {
             from_zone: Zone::Hand,
             cast_variant: crate::types::game_state::CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
@@ -34320,6 +34323,7 @@ pub mod tests {
             from_zone: Zone::Hand,
             cast_variant: crate::types::game_state::CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
@@ -44568,6 +44572,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -44586,6 +44591,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51379,6 +51385,7 @@ pub mod tests {
                 from_zone: Zone::Hand,
                 cast_variant: crate::types::game_state::CastingVariant::Normal,
                 was_kicked: false,
+                mana_source_subtypes: Vec::new(),
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
@@ -51406,6 +51413,7 @@ pub mod tests {
                 from_zone: Zone::Hand,
                 cast_variant: crate::types::game_state::CastingVariant::Normal,
                 was_kicked: false,
+                mana_source_subtypes: Vec::new(),
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
@@ -51434,6 +51442,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51452,6 +51461,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51483,6 +51493,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51501,6 +51512,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51530,6 +51542,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51548,6 +51561,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51566,6 +51580,7 @@ pub mod tests {
                     from_zone: Zone::Hand,
                     cast_variant: crate::types::game_state::CastingVariant::Normal,
                     was_kicked: false,
+                    mana_source_subtypes: Vec::new(),
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
@@ -51595,6 +51610,7 @@ pub mod tests {
                 from_zone: Zone::Hand,
                 cast_variant: crate::types::game_state::CastingVariant::Normal,
                 was_kicked: false,
+                mana_source_subtypes: Vec::new(),
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
