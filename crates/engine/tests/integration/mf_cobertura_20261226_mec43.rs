@@ -2700,6 +2700,61 @@ fn viridian_betrayers_deals_normal_damage_without_poisoned_opponents() {
     assert_eq!(betrayers_hit_p1(0), (19, 0));
 }
 
+const THIEF_OF_BLOOD: &str = "Flying\nAs this creature enters, remove all counters from all permanents. This creature enters with a +1/+1 counter on it for each counter removed this way.";
+
+/// P0 casts Thief of Blood (1/1). P1's creature carries two +1/+1 counters,
+/// P2's creature one -1/-1 counter, and P0's artifact three charge counters
+/// when `counters_on_board`. Returns the Thief's +1/+1 counters and the
+/// counters left on the other permanents.
+fn thief_of_blood_enters(counters_on_board: bool) -> (u32, u32) {
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 55);
+    sc.at_phase(Phase::PreCombatMain);
+    let p1_creature = sc.add_creature(P1, "Grown Bear", 2, 2).id();
+    let p2_creature = sc.add_creature(PlayerId(2), "Shrunk Bear", 3, 3).id();
+    let artifact = sc
+        .add_artifact_from_oracle(P0, "Charged Relic", "{T}: You gain 1 life.")
+        .id();
+    if counters_on_board {
+        sc.with_counter(p1_creature, CounterType::Plus1Plus1, 2);
+        sc.with_counter(p2_creature, CounterType::Minus1Minus1, 1);
+        sc.with_counter(artifact, CounterType::Generic("charge".to_string()), 3);
+    }
+    let thief = sc
+        .add_creature_to_hand(P0, "Thief of Blood", 1, 1)
+        .from_oracle_text_with_keywords(&["Flying"], THIEF_OF_BLOOD)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 6,
+        })
+        .id();
+    sc.with_mana_pool(P0, colorless_pool(6));
+    let mut runner = sc.build();
+    cast_from_hand(&mut runner, thief);
+    let st = runner.state();
+    let left: u32 = [p1_creature, p2_creature, artifact]
+        .iter()
+        .map(|id| st.objects[id].counters.values().sum::<u32>())
+        .sum();
+    let thief_counters = st.objects[&thief]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (thief_counters, left)
+}
+
+#[test]
+fn thief_of_blood_steals_every_counter_on_the_battlefield() {
+    // 2 + 1 + 3 counters of any kind, from all three players' permanents.
+    assert_eq!(thief_of_blood_enters(true), (6, 0));
+}
+
+#[test]
+fn thief_of_blood_enters_bare_on_an_empty_board() {
+    assert_eq!(thief_of_blood_enters(false), (0, 0));
+}
+
 /// P0's Gurzigost (6/8) attacks P1 and is blocked by a 2/4 Wall. When
 /// `activate`, P0 first pays {G}{G} and discards a card for its ability and
 /// says yes to "you may". Returns P1's life after combat, the damage on the
