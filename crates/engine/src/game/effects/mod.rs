@@ -14372,7 +14372,10 @@ fn damage_modification_reads_filter_population(
             value: PreventionFormula::Quantity { quantity: value },
         } => quantity_expr_counts_population_matching(value, leaf),
         DamageModification::PreventionMinus {
-            value: PreventionFormula::Fixed(_) | PreventionFormula::Fraction { .. },
+            value:
+                PreventionFormula::Fixed(_)
+                | PreventionFormula::Fraction { .. }
+                | PreventionFormula::AllBut { .. },
         }
         | DamageModification::Double
         | DamageModification::Triple

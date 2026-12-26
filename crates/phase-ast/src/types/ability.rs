@@ -49782,6 +49782,13 @@ pub enum PreventionFormula {
         denominator: NonZeroU32,
         rounding: RoundingMode,
     },
+    /// CR 615.1a: "prevent all but N of that damage" read from the damage
+    /// event it applies to — everything above `keep` is prevented. The
+    /// one-opportunity form (Forcefield: "the next time … prevent all but 1 of
+    /// that damage"); the continuous form is `PreventionAmount::AllBut`.
+    AllBut {
+        keep: u32,
+    },
 }
 
 impl PreventionFormula {

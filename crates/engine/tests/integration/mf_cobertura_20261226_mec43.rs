@@ -678,3 +678,134 @@ fn jean_luc_parses_without_gaps() {
     )
     .is_empty());
 }
+
+// --- Forcefield ----------------------------------------------------------------
+
+const FORCEFIELD: &str = "{1}: The next time an unblocked creature of your choice would deal combat damage to you this turn, prevent all but 1 of that damage.";
+
+struct ForcefieldBoard {
+    runner: GameRunner,
+    forcefield: ObjectId,
+    big: ObjectId,
+    small: ObjectId,
+}
+
+/// Three players. P0 attacks P1 with a 4/4 and a 3/3 and P2 with a 2/2;
+/// nobody blocks. P1 controls Forcefield and a land, and the game waits in the
+/// declare-blockers step with P1 holding priority.
+fn forcefield_board() -> ForcefieldBoard {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_basic_land(P1, ManaColor::White);
+    let forcefield = sc
+        .add_artifact_from_oracle(P1, "Forcefield", FORCEFIELD)
+        .id();
+    let big = sc.add_creature(P0, "Big Brute", 4, 4).id();
+    let small = sc.add_creature(P0, "Small Brute", 3, 3).id();
+    let third = sc.add_creature(P0, "Third Brute", 2, 2).id();
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (big, AttackTarget::Player(P1)),
+            (small, AttackTarget::Player(P1)),
+            (third, AttackTarget::Player(p2)),
+        ])
+        .expect("attackers declared");
+    for _ in 0..12 {
+        let state = runner.state();
+        match &state.waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+            }
+            WaitingFor::Priority { player }
+                if state.phase == Phase::DeclareBlockers && *player == P1 =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P1)
+            && runner.state().phase == Phase::DeclareBlockers,
+        "P1 holds priority after blockers"
+    );
+    ForcefieldBoard {
+        runner,
+        forcefield,
+        big,
+        small,
+    }
+}
+
+/// P1 activates Forcefield and, as it resolves, chooses `chosen` among the
+/// unblocked creatures; returns the options it was offered.
+fn activate_forcefield(board: &mut ForcefieldBoard, chosen: ObjectId) -> Vec<ObjectId> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    board
+        .runner
+        .act(GameAction::ActivateAbility {
+            source_id: board.forcefield,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("Forcefield activated");
+    let mut offered = Vec::new();
+    for _ in 0..12 {
+        let state = board.runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } if state.stack.is_empty() => return offered,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DamageSourceChoice { options, .. } => {
+                offered = options.clone();
+                GameAction::ChooseDamageSource { source: chosen }
+            }
+            other => engine::ai_support::legal_actions(state)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("no action for {other:?}")),
+        };
+        board.runner.act(action).expect("legal action");
+    }
+    panic!("Forcefield never resolved");
+}
+
+fn life_of(runner: &GameRunner, seat: usize) -> i32 {
+    runner.state().players[seat].life
+}
+
+/// CR 615.1a + CR 609.7b + CR 510.2: P1 chooses the unblocked 4/4; of its
+/// combat damage only 1 is dealt, the 3/3 deals its 3 in full and P2's
+/// attacker is not affected.
+#[test]
+fn forcefield_lets_only_one_damage_of_the_chosen_creature_through() {
+    let mut board = forcefield_board();
+    let (big, small) = (board.big, board.small);
+    let offered = activate_forcefield(&mut board, big);
+    assert!(offered.contains(&big) && offered.contains(&small));
+    board.runner.combat_damage();
+    assert_eq!(life_of(&board.runner, 1), 20 - 1 - 3);
+    assert_eq!(life_of(&board.runner, 2), 20 - 2);
+}
+
+/// Control: without the activation P1 takes all 7.
+#[test]
+fn forcefield_unused_prevents_nothing() {
+    let mut board = forcefield_board();
+    board.runner.combat_damage();
+    assert_eq!(life_of(&board.runner, 1), 20 - 7);
+}
+
+#[test]
+fn forcefield_parses_without_gaps() {
+    assert!(gaps_with_subtypes("Forcefield", &[], &["Artifact"], &[], FORCEFIELD).is_empty());
+}

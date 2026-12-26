@@ -13403,9 +13403,15 @@ fn parse_qualified_chosen_damage_source(subject: &str) -> Option<TargetFilter> {
         // handles "a source of your choice" directly.
         return None;
     }
-    let (rest, _) = tag::<_, _, OracleError<'_>>("source of your choice")
-        .parse(rest.trim_start())
-        .ok()?;
+    // The qualifier either modifies the noun "source" ("a red source of your
+    // choice") or is itself the chosen object's noun phrase ("an unblocked
+    // creature of your choice" — Forcefield); CR 609.7b retains it either way.
+    let (rest, _) = alt((
+        tag::<_, _, OracleError<'_>>("source of your choice"),
+        tag("of your choice"),
+    ))
+    .parse(rest.trim_start())
+    .ok()?;
     if !rest.trim().is_empty() {
         return None;
     }
@@ -43288,6 +43294,52 @@ mod snapshot_tests {
             }
             other => panic!("expected PreventDamage, got {other:?}"),
         }
+    }
+
+    /// CR 609.7b + CR 615.1a: Forcefield — the chosen source is named by its
+    /// own noun phrase ("an unblocked creature of your choice"), and "all but 1
+    /// of that damage" is the event-relative one-opportunity formula, combat
+    /// damage to you only. A bare "creature of your choice" with an unread
+    /// qualifier tail stays unclaimed.
+    #[test]
+    fn forcefield_chooses_an_unblocked_creature_and_keeps_one_damage() {
+        let effect = parse_oneshot_damage_replacement(
+            "the next time an unblocked creature of your choice would deal combat damage to you this turn, prevent all but 1 of that damage",
+            &ParseContext::default(),
+        )
+        .expect("Forcefield must parse");
+        let Effect::CreateDamageReplacement {
+            source_filter,
+            combat_scope,
+            modification,
+            redirect_lifetime,
+            ..
+        } = effect
+        else {
+            panic!("expected CreateDamageReplacement, got {effect:?}");
+        };
+        assert_eq!(combat_scope, Some(CombatDamageScope::CombatOnly));
+        assert_eq!(redirect_lifetime, RedirectionLifetime::OneOpportunity);
+        assert_eq!(
+            modification,
+            Some(DamageModification::PreventionMinus {
+                value: PreventionFormula::AllBut { keep: 1 }
+            })
+        );
+        let Some(TargetFilter::ChosenDamageSource {
+            filter: Some(inner),
+        }) = source_filter
+        else {
+            panic!("expected a qualified chosen source, got {source_filter:?}");
+        };
+        let TargetFilter::Typed(tf) = *inner else {
+            panic!("expected a typed qualifier, got {inner:?}");
+        };
+        assert_eq!(tf.type_filters, vec![TypeFilter::Creature]);
+        assert_eq!(
+            parse_qualified_chosen_damage_source("an unblocked creature of your choice and more"),
+            None
+        );
     }
 
     /// CR 115.10a: the GENERIC (non-source-scoped) one-shot prevention keeps

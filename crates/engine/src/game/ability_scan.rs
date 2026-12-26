@@ -9945,7 +9945,10 @@ fn scan_damage_modification(
         | DamageModification::Triple
         | DamageModification::Minus { value: _ }
         | DamageModification::PreventionMinus {
-            value: PreventionFormula::Fixed(_) | PreventionFormula::Fraction { .. },
+            value:
+                PreventionFormula::Fixed(_)
+                | PreventionFormula::Fraction { .. }
+                | PreventionFormula::AllBut { .. },
         }
         | DamageModification::SetToSourcePower
         | DamageModification::SetTo { value: _ }

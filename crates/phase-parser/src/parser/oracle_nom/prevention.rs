@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till1};
 use nom::combinator::{map, map_opt, opt, rest, value};
-use nom::sequence::{preceded, terminated};
+use nom::sequence::{delimited, preceded, terminated};
 use nom::Parser;
 
 use crate::parser::oracle_nom::error::OracleResult;
@@ -21,6 +21,11 @@ pub fn parse_damage_prevention_formula(input: &str) -> OracleResult<'_, Preventi
         map(
             terminated(parse_number, tag(" of that damage")),
             PreventionFormula::fixed,
+        ),
+        // CR 615.1a: "all but 1 of that damage" (Forcefield).
+        map(
+            delimited(tag("all but "), parse_number, tag(" of that damage")),
+            |keep| PreventionFormula::AllBut { keep },
         ),
         map(
             terminated(parse_number, tag(" damage that")),
@@ -64,6 +69,10 @@ pub fn has_event_relative_prevention_amount(input: &str) -> bool {
         alt((
             tag::<_, _, crate::parser::oracle_nom::error::OracleError<'_>>("x of that damage"),
             tag("half that damage"),
+            value(
+                "all but",
+                (tag("all but "), parse_number, tag(" of that damage")),
+            ),
         ))
         .parse(candidate)
     })
@@ -217,6 +226,17 @@ mod tests {
             .1,
             PreventionFormula::Quantity { .. }
         ));
+        // CR 615.1a: "all but N" keeps N of the event's damage (Forcefield).
+        assert_eq!(
+            parse_damage_prevention_formula("all but 1 of that damage")
+                .unwrap()
+                .1,
+            PreventionFormula::AllBut { keep: 1 }
+        );
+        assert!(has_event_relative_prevention_amount(
+            "prevent all but 1 of that damage."
+        ));
+        assert!(!has_event_relative_prevention_amount("prevent all damage."));
     }
 
     #[test]
