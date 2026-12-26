@@ -3083,6 +3083,8 @@ const ODRIC_MASTER_TACTICIAN: &str = "First strike (This creature deals combat d
 
 const BRUTAL_HORDECHIEF: &str = "Whenever a creature you control attacks, defending player loses 1 life and you gain 1 life.\n{3}{R/W}{R/W}: Creatures your opponents control block this turn if able, and you choose how those creatures block.";
 
+const MASTER_WARCRAFT: &str = "Cast this spell only before attackers are declared.\nYou choose which creatures attack this turn.\nYou choose which creatures block this turn and how those creatures block.";
+
 /// Passes priority (answering ordering prompts) until a declaration prompt
 /// opens, and returns it.
 fn pass_to_declaration(runner: &mut GameRunner) -> engine::types::game_state::WaitingFor {
@@ -3391,6 +3393,144 @@ fn hordechief_face_has_no_coverage_gap() {
             &["Orc", "Warrior"],
             BRUTAL_HORDECHIEF,
         ),
+        Vec::<String>::new()
+    );
+}
+
+struct WarcraftBoard {
+    runner: GameRunner,
+    warcraft: ObjectId,
+    p1_brute: ObjectId,
+    p1_scout: ObjectId,
+    p2_bear: ObjectId,
+}
+
+/// Three players on P1's turn at the beginning of combat. P0 holds Master
+/// Warcraft with four Plains; P1 controls a 4/4 brute and a 1/1 scout; P2
+/// controls a 2/2 bear. P0 gets priority (P1 and P2 have passed).
+fn warcraft_board() -> WarcraftBoard {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 53);
+    sc.at_phase(Phase::BeginCombat);
+    for _ in 0..4 {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    let warcraft = sc
+        .add_spell_to_hand_from_oracle(P0, "Master Warcraft", true, MASTER_WARCRAFT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::RedWhite, ManaCostShard::RedWhite],
+            generic: 2,
+        })
+        .id();
+    let p1_brute = sc.add_creature(P1, "Brute", 4, 4).id();
+    let p1_scout = sc.add_creature(P1, "Scout", 1, 1).id();
+    let p2_bear = sc.add_creature(p2, "Grizzly Bear", 2, 2).id();
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    runner.act(GameAction::PassPriority).expect("P1 passes");
+    runner.act(GameAction::PassPriority).expect("P2 passes");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P0),
+        "P0 holds priority"
+    );
+    WarcraftBoard {
+        runner,
+        warcraft,
+        p1_brute,
+        p1_scout,
+        p2_bear,
+    }
+}
+
+/// CR 101.1 + CR 508.1a + CR 509.1a: Master Warcraft's caster declares the
+/// active player's attacks (from that player's creatures) and then each
+/// defender's blocks.
+#[test]
+fn master_warcraft_caster_declares_attacks_and_blocks() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut board = warcraft_board();
+    board.runner.cast(board.warcraft).resolve();
+    let prompt = pass_to_declaration(&mut board.runner);
+    assert!(
+        matches!(
+            prompt,
+            WaitingFor::DeclareAttackers {
+                player,
+                declaring_for: Some(attacker),
+                ..
+            } if player == P0 && attacker == P1
+        ),
+        "P0 declares P1's attacks, got {prompt:?}"
+    );
+    // P0 sends only the 1/1 scout, at P2, and keeps the brute home.
+    board
+        .runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(board.p1_scout, AttackTarget::Player(p2))],
+            bands: vec![],
+        })
+        .expect("P0 declares P1's attack");
+    let attackers: Vec<ObjectId> = attacking_ids(&board.runner);
+    assert_eq!(attackers, vec![board.p1_scout]);
+    assert!(!attackers.contains(&board.p1_brute));
+    let prompt = pass_to_declaration(&mut board.runner);
+    assert!(
+        matches!(
+            prompt,
+            WaitingFor::DeclareBlockers {
+                player,
+                declaring_for: Some(defender),
+                ..
+            } if player == P0 && defender == p2
+        ),
+        "P0 declares P2's blocks, got {prompt:?}"
+    );
+    board
+        .runner
+        .declare_blockers(&[(board.p2_bear, board.p1_scout)])
+        .expect("P0 declares P2's block");
+    assert_eq!(
+        blocker_pairs(&board.runner),
+        vec![(board.p2_bear, board.p1_scout)]
+    );
+}
+
+/// Control: the active player still declares its own attacks without the
+/// spell.
+#[test]
+fn master_warcraft_uncast_leaves_attacks_to_the_active_player() {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut board = warcraft_board();
+    board.runner.act(GameAction::PassPriority).expect("P0 passes");
+    let prompt = pass_to_declaration(&mut board.runner);
+    assert!(
+        matches!(
+            prompt,
+            WaitingFor::DeclareAttackers {
+                player,
+                declaring_for: None,
+                ..
+            } if player == P1
+        ),
+        "P1 declares, got {prompt:?}"
+    );
+}
+
+#[test]
+fn master_warcraft_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes("Master Warcraft", &[], &["Instant"], &[], MASTER_WARCRAFT),
         Vec::<String>::new()
     );
 }
