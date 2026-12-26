@@ -14048,7 +14048,8 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
             player:
                 PlayerScope::Controller
                 | PlayerScope::RecipientController
-                | PlayerScope::DefendingPlayer { .. },
+                | PlayerScope::DefendingPlayer { .. }
+                | PlayerScope::Opponent { .. },
         } => ("PlayerIsPoisoned", Handled),
         StaticCondition::PlayerIsPoisoned { .. } => ("PlayerIsPoisonedUnboundScope", Unhandled),
         // CR 508.5: same scope rule as the monarch — the layers subject

@@ -2642,6 +2642,64 @@ fn chained_throatseeker_cannot_attack_an_unpoisoned_defender() {
     assert!(!throatseeker_attacks(PlayerId(2)));
 }
 
+const VIRIDIAN_BETRAYERS: &str = "This creature has infect as long as an opponent is poisoned. (It deals damage to creatures in the form of -1/-1 counters and to players in the form of poison counters.)";
+
+/// P0's Viridian Betrayers (1/3) attacks P1 unblocked. `p2_poison` poison
+/// counters sit on P2 beforehand. Returns P1's (life, poison counters).
+fn betrayers_hit_p1(p2_poison: u32) -> (i32, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 54);
+    sc.at_phase(Phase::PreCombatMain);
+    let betrayers = sc
+        .add_creature(P0, "Viridian Betrayers", 1, 3)
+        .from_oracle_text(VIRIDIAN_BETRAYERS)
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().players[2].poison_counters = p2_poison;
+    runner.advance_to_combat();
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(betrayers, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("attack");
+    for _ in 0..40 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+            }
+            WaitingFor::Priority { .. }
+                if matches!(
+                    runner.state().phase,
+                    Phase::EndCombat | Phase::PostCombatMain
+                ) =>
+            {
+                break
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let p1 = &runner.state().players[PlayerId(1).0 as usize];
+    (p1.life, p1.poison_counters)
+}
+
+#[test]
+fn viridian_betrayers_has_infect_when_any_opponent_is_poisoned() {
+    // P2's poison grants infect even though the Betrayers attack P1.
+    assert_eq!(betrayers_hit_p1(1), (20, 1));
+}
+
+#[test]
+fn viridian_betrayers_deals_normal_damage_without_poisoned_opponents() {
+    assert_eq!(betrayers_hit_p1(0), (19, 0));
+}
+
 /// P0's Gurzigost (6/8) attacks P1 and is blocked by a 2/4 Wall. When
 /// `activate`, P0 first pays {G}{G} and discards a card for its ability and
 /// says yes to "you may". Returns P1's life after combat, the damage on the

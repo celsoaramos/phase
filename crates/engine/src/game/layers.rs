@@ -3590,6 +3590,27 @@ fn evaluate_condition_inner(
         // through their team's shared total, matching every other poison read.
         // The subject resolves through the same authority as the monarch
         // identity, so an unanswerable subject reads false (fail closed).
+        // CR 122.1f + CR 102.3: "an opponent is poisoned" (Viridian Betrayers)
+        // aggregates the opponents' poison totals: any opponent for `Max` /
+        // `Sum`, every opponent for `Min`.
+        StaticCondition::PlayerIsPoisoned {
+            player: PlayerScope::Opponent { aggregate },
+        } => {
+            let poisoned: Vec<bool> = crate::game::players::opponents(state, controller)
+                .into_iter()
+                .map(|opponent| crate::game::players::team_poison_total(state, opponent) >= 1)
+                .collect();
+            match aggregate {
+                crate::types::ability::AggregateFunction::Min => {
+                    !poisoned.is_empty() && poisoned.iter().all(|&p| p)
+                }
+                crate::types::ability::AggregateFunction::Max
+                | crate::types::ability::AggregateFunction::Sum
+                | crate::types::ability::AggregateFunction::DistinctCardTypes => {
+                    poisoned.iter().any(|&p| p)
+                }
+            }
+        }
         StaticCondition::PlayerIsPoisoned { player } => {
             designation_player(state, player, controller, source_id, context)
                 .is_some_and(|player| crate::game::players::team_poison_total(state, player) >= 1)
