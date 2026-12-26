@@ -3434,13 +3434,19 @@ fn parse_its_a_card_type_gate_single<'a>(
         // property leg ("a land or double-faced card" — Invasion of Pyrulea)
         // reads through the shared type-phrase grammar as one card filter; the
         // revealed card is tested against all of it. The whole description must
-        // be consumed, so nothing of it is dropped.
+        // be consumed, so nothing of it is dropped. Only a description with a
+        // property leg takes this path: a pure type/subtype disjunction
+        // ("a creature or Vehicle card" — Richlau, Headmaster) keeps declining
+        // as before.
         let description = format!("{type_str} card");
         let (filter, leftover) = crate::parser::oracle_target::parse_type_phrase_folding_with_ctx(
             &description,
             &mut ctx.clone_player_antecedents(),
         );
-        if matches!(filter, TargetFilter::Any) || !leftover.trim().is_empty() {
+        if matches!(filter, TargetFilter::Any)
+            || !leftover.trim().is_empty()
+            || !filter_has_property_leg(&filter)
+        {
             return None;
         }
         return Some((
@@ -3831,6 +3837,18 @@ fn parse_its_a_type_condition(
         Some(condition)
     } else {
         None
+    }
+}
+
+/// CR 712.1: whether a card description carries a property leg (a
+/// `FilterProp`, such as "double-faced") beside its types, on any branch.
+fn filter_has_property_leg(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(typed) => !typed.properties.is_empty(),
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            filters.iter().any(filter_has_property_leg)
+        }
+        _ => false,
     }
 }
 
@@ -22269,6 +22287,18 @@ mod tests {
             panic!("expected subtype Or filter");
         };
         assert_eq!(filters.len(), 4);
+    }
+
+    /// CR 205.2a + CR 205.3: a pure type/subtype disjunction ("it's a creature
+    /// or Vehicle card" — Richlau, Headmaster) has no property leg, so the
+    /// mixed-description path declines it.
+    #[test]
+    fn its_a_type_condition_declines_a_type_and_subtype_disjunction() {
+        assert!(parse_its_a_type_condition(
+            "it's a creature or vehicle card",
+            &mut ParseContext::default(),
+        )
+        .is_none());
     }
 
     /// CR 608.2c + CR 712.1: "it's a land or double-faced card" (Invasion of
