@@ -53790,6 +53790,50 @@ fn unless_they_sacrifice_that_type_names_the_enchanted_permanent() {
     assert!(mismatch.unless_pay.is_none(), "{:?}", mismatch.unless_pay);
 }
 
+/// CR 120.3 + CR 608.2c + CR 615.1: Mishra's War Machine — "If it deals damage
+/// to you this way, tap it" gates on the unless-punished damage having been
+/// dealt, and "it" is the source, not the damaged player.
+#[test]
+fn source_dealt_you_damage_this_way_gates_a_self_tap() {
+    for (name, text) in [
+        (
+            "Mishra's War Machine",
+            "At the beginning of your upkeep, ~ deals 3 damage to you unless you discard a card. If it deals damage to you this way, tap it.",
+        ),
+        (
+            "Minion of Leshrac",
+            "At the beginning of your upkeep, ~ deals 5 damage to you unless you sacrifice a creature other than ~. If ~ deals damage to you this way, tap it.",
+        ),
+    ] {
+        let def = parse_trigger_line(text, name);
+        let execute = def.execute.as_ref().expect("execute");
+        let rider = execute.sub_ability.as_deref().expect("tap rider");
+        assert!(
+            matches!(
+                &*rider.effect,
+                Effect::SetTapState {
+                    target: TargetFilter::SelfRef,
+                    ..
+                }
+            ),
+            "{name}: {:?}",
+            rider.effect
+        );
+        assert!(
+            matches!(
+                rider.condition,
+                Some(AbilityCondition::PreviousEffectAmount {
+                    comparator: Comparator::GT,
+                    rhs: QuantityExpr::Fixed { value: 0 },
+                    ..
+                })
+            ),
+            "{name}: {:?}",
+            rider.condition
+        );
+    }
+}
+
 #[test]
 fn damaged_object_head_hoists_the_damage_history_intervening_if() {
     // CR 603.4 + CR 120.10 + CR 112.1: Aegar, the Freezing Flame — "it" is the

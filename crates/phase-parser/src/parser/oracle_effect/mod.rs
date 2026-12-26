@@ -65910,6 +65910,18 @@ fn parse_effect_chain_ir_body(
         } else {
             (condition, text, false)
         };
+        // CR 120.3 + CR 608.2c: "If <this object> deals damage to you this way,
+        // …" names the source as the gated clause's antecedent (Mishra's War
+        // Machine: "… tap it"), nearer than the damaged player.
+        let (condition, text, source_damage_gate) = if condition.is_none() {
+            match conditions::strip_source_dealt_you_damage_gate(&text) {
+                Some((cond, body)) => (Some(cond), body, true),
+                None => (None, text, false),
+            }
+        } else {
+            (condition, text, false)
+        };
+        let source_gate_named_source = source_gate_named_source || source_damage_gate;
         // CR 602.2a + CR 608.2c + CR 400.7: an activated ability's opening "If
         // <this object> is <zone>, …" gates its resolution on the source
         // incarnation it was activated from (Frenetic Sliver, Durkwood Tracker).
@@ -69427,6 +69439,9 @@ fn parse_effect_chain_ir_body(
             // binding; a mis-scoped bare "it" over a prior typed target
             // (Revelation of Power) still rewrites to the parent target here.
             && !binds_source_counter_pronoun
+            // CR 608.2c: the source-damage gate's subject is the source itself,
+            // the antecedent of the gated clause's bare "it".
+            && !source_damage_gate
             // CR 608.2c + CR 706.2: a guard that only compares the triggering
             // event's amount ("If the roll was 4 or higher") introduces no object,
             // so a bare "it" in the clause it gates keeps the referent the trigger

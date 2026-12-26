@@ -1051,6 +1051,21 @@ pub(super) fn strip_source_still_in_zone_gate(text: &str) -> Option<(AbilityCond
     Some((source_zone_ability_condition(&condition)?, body))
 }
 
+/// CR 120.3 + CR 608.2c: an opening "If <this object> deals damage to you this
+/// way, …" names the ability's source, so the body's "it" is the source
+/// (Mishra's War Machine: "If it deals damage to you this way, tap it").
+pub(super) fn strip_source_dealt_you_damage_gate(text: &str) -> Option<(AbilityCondition, String)> {
+    let (condition_fragment, body) = split_leading_conditional(text)?;
+    let condition_lower = condition_fragment.to_lowercase();
+    let (rest, _) = tag::<_, _, OracleError<'_>>("if ")
+        .parse(condition_lower.trim())
+        .ok()?;
+    Some((
+        parse_source_dealt_you_damage_this_way_condition(rest)?,
+        body,
+    ))
+}
+
 pub(super) fn strip_additional_cost_conditional(text: &str) -> (Option<AbilityCondition>, String) {
     let lower = text.to_lowercase();
 
@@ -13719,6 +13734,27 @@ fn parse_previous_effect_typed_damage_recipient_condition(lower: &str) -> Option
         }
         DamagedThisWayRecipient::Player => None,
     }
+}
+
+/// CR 120.3 + CR 608.2c + CR 615.1: "if <it / ~> deals damage to you this way"
+/// (Mishra's War Machine, Minion of Leshrac: "~ deals N damage to you unless
+/// you … . If it deals damage to you this way, tap it") — the active-voice
+/// twin of "you are dealt damage this way". The preceding instruction is the
+/// source's damage to you, so the rider fires exactly when that instruction
+/// dealt damage: not when the unless cost was paid (no damage event), and not
+/// when prevention reduced it to zero.
+fn parse_source_dealt_you_damage_this_way_condition(lower: &str) -> Option<AbilityCondition> {
+    all_consuming((
+        nom_target::parse_self_reference,
+        tag::<_, _, OracleError<'_>>(" deals damage to you this way"),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(AbilityCondition::PreviousEffectAmount {
+        comparator: Comparator::GT,
+        rhs: QuantityExpr::Fixed { value: 0 },
+        channel: DamageChannel::Total,
+    })
 }
 
 /// CR 701.8a + CR 608.2c: Vohar's drain checks the card discarded by the

@@ -2632,3 +2632,103 @@ fn wand_of_ith_land_card_costs_one_life() {
     assert_eq!(life_of(&runner, 1), 20);
     assert_eq!(runner.state().objects[&card].zone, Zone::Graveyard);
 }
+
+const MISHRAS_WAR_MACHINE: &str = "Banding (Any creatures with banding, and up to one without, can attack in a band. Bands are blocked as a group. If any creatures with banding you control are blocking or being blocked by a creature, you divide that creature's combat damage, not its controller, among any of the creatures it's being blocked by or is blocking.)\nAt the beginning of your upkeep, this creature deals 3 damage to you unless you discard a card. If it deals damage to you this way, tap it.";
+const MINION_OF_LESHRAC: &str = "Protection from black\nAt the beginning of your upkeep, this creature deals 5 damage to you unless you sacrifice a creature other than this creature. If this creature deals damage to you this way, tap it.\n{T}: Destroy target creature or land.";
+
+/// P0 controls `name` (an upkeep "deals N damage to you unless …. If it deals
+/// damage to you this way, tap it" creature) and, optionally, a card in hand
+/// and a second creature. The game moves into P0's upkeep; P0 answers the
+/// unless payment with `pay`. Returns the runner and the creature.
+fn upkeep_unless_tap_run(
+    name: &str,
+    oracle: &str,
+    power: i32,
+    toughness: i32,
+    with_resources: bool,
+    pay: bool,
+) -> (GameRunner, ObjectId, Option<ObjectId>) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::Untap);
+    let source = sc
+        .add_creature_from_oracle(P0, name, power, toughness, oracle)
+        .id();
+    let fodder = with_resources.then(|| {
+        sc.add_card_to_hand(P0, "Spare Card");
+        sc.add_creature(P0, "Fodder", 1, 1).id()
+    });
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    for _ in 0..30 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::UnlessPayment { player, .. } => {
+                assert_eq!(*player, P0);
+                GameAction::PayUnlessCost { pay }
+            }
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(state)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("no action for {other:?}")),
+        };
+        runner.act(action).expect("accepted");
+    }
+    assert_eq!(runner.state().phase, Phase::Upkeep);
+    (runner, source, fodder)
+}
+
+/// CR 120.3 + CR 608.2c: declining the discard, Mishra's War Machine deals 3
+/// damage to its controller and then taps.
+#[test]
+fn mishras_war_machine_taps_after_dealing_its_damage() {
+    let (runner, machine, _) = upkeep_unless_tap_run(
+        "Mishra's War Machine",
+        MISHRAS_WAR_MACHINE,
+        5,
+        5,
+        true,
+        false,
+    );
+    assert_eq!(life_of(&runner, 0), 17);
+    assert!(runner.state().objects[&machine].tapped);
+}
+
+/// Control: paying (discarding a card) means no damage was dealt this way, so
+/// the machine stays untapped.
+#[test]
+fn mishras_war_machine_stays_untapped_when_the_discard_is_paid() {
+    let (runner, machine, _) = upkeep_unless_tap_run(
+        "Mishra's War Machine",
+        MISHRAS_WAR_MACHINE,
+        5,
+        5,
+        true,
+        true,
+    );
+    assert_eq!(life_of(&runner, 0), 20);
+    assert!(
+        runner.state().players[0].hand.is_empty(),
+        "the card was discarded"
+    );
+    assert!(!runner.state().objects[&machine].tapped);
+}
+
+/// CR 118.12a + CR 120.3: with nothing to discard the cost can't be paid; the
+/// damage happens and the machine taps.
+#[test]
+fn mishras_war_machine_with_an_empty_hand_deals_damage_and_taps() {
+    let (runner, machine, _) = upkeep_unless_tap_run(
+        "Mishra's War Machine",
+        MISHRAS_WAR_MACHINE,
+        5,
+        5,
+        false,
+        true,
+    );
+    assert_eq!(life_of(&runner, 0), 17);
+    assert!(runner.state().objects[&machine].tapped);
+}

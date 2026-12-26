@@ -12204,69 +12204,51 @@ fn frightful_delusion_that_player_discard_stays_bound_and_unconditional() {
 }
 
 /// CR 118.12a + CR 608.2c: the honesty rule is class-level — an unless-outcome head
-/// ("If it deals damage to you this way,") that lowers to no condition fails closed,
-/// instead of tapping the creature every upkeep.
+/// that lowers to no condition fails closed, instead of tapping the creature every
+/// upkeep. Mishra's War Machine and Minion of Leshrac ("If it deals damage to you
+/// this way, tap it") now lower to a real gate
+/// (`source_dealt_you_damage_this_way_gates_a_self_tap`); an unrecognized outcome
+/// head on the same shape must still be refused.
 #[test]
 fn unless_outcome_continuation_without_condition_fails_closed() {
-    let cards: [(&str, &str, &[&str], &[&str]); 2] = [
-        (
-            "Mishra's War Machine",
-            "Banding (Any creatures with banding, and up to one without, can attack in a band. \
-             Bands are blocked as a group. If any creatures with banding you control are \
-             blocking or being blocked by a creature, you divide that creature's combat \
-             damage, not its controller, among any of the creatures it's being blocked by or \
-             is blocking.)\nAt the beginning of your upkeep, this creature deals 3 damage to \
-             you unless you discard a card. If it deals damage to you this way, tap it.",
-            &["Banding"],
-            &["Artifact", "Creature"],
-        ),
-        (
-            "Minion of Leshrac",
-            "Protection from black\nAt the beginning of your upkeep, this creature deals 5 \
-             damage to you unless you sacrifice a creature other than this creature. If this \
-             creature deals damage to you this way, tap it.\n{T}: Destroy target creature or \
-             land.",
-            &["Protection"],
-            &["Creature"],
-        ),
-    ];
-    for (name, text, keywords, types) in cards {
-        let parsed = parse_card(text, name, keywords, types);
-        let upkeep = parsed
-            .triggers
+    let text = "At the beginning of your upkeep, this creature deals 3 damage to you \
+                unless you discard a card. If it deals combat damage to you this way, tap it.";
+    let name = "Unrecognized outcome fixture";
+    let parsed = parse_card(text, name, &[], &["Creature"]);
+    let upkeep = parsed
+        .triggers
+        .iter()
+        .find(|t| t.mode == TriggerMode::Phase)
+        .unwrap_or_else(|| panic!("{name}: upkeep trigger"));
+    let defs = chain_defs(upkeep.execute.as_deref().expect("execute"));
+    // Reach guard: the unless-bearing damage clause is in the same chain.
+    assert!(
+        defs.iter()
+            .any(|def| matches!(*def.effect, Effect::DealDamage { .. })
+                && def.unless_pay.is_some()),
+        "{name}: {defs:#?}"
+    );
+    let dropped = defs
+        .iter()
+        .find_map(|def| match &*def.effect {
+            Effect::Unimplemented { name, description }
+                if name == "unless_paid_continuation_dropped" =>
+            {
+                description.as_deref()
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{name}: the tap continuation must fail closed: {defs:#?}"));
+    assert!(
+        dropped.ends_with("deals combat damage to you this way, tap it"),
+        "{name}: {dropped:?}"
+    );
+    assert!(
+        !defs
             .iter()
-            .find(|t| t.mode == TriggerMode::Phase)
-            .unwrap_or_else(|| panic!("{name}: upkeep trigger"));
-        let defs = chain_defs(upkeep.execute.as_deref().expect("execute"));
-        // Reach guard: the unless-bearing damage clause is in the same chain.
-        assert!(
-            defs.iter()
-                .any(|def| matches!(*def.effect, Effect::DealDamage { .. })
-                    && def.unless_pay.is_some()),
-            "{name}: {defs:#?}"
-        );
-        let dropped = defs
-            .iter()
-            .find_map(|def| match &*def.effect {
-                Effect::Unimplemented { name, description }
-                    if name == "unless_paid_continuation_dropped" =>
-                {
-                    description.as_deref()
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{name}: the tap continuation must fail closed: {defs:#?}"));
-        assert!(
-            dropped.ends_with("deals damage to you this way, tap it"),
-            "{name}: {dropped:?}"
-        );
-        assert!(
-            !defs
-                .iter()
-                .any(|def| matches!(*def.effect, Effect::SetTapState { .. })),
-            "{name}: no unconditional tap may survive"
-        );
-    }
+            .any(|def| matches!(*def.effect, Effect::SetTapState { .. })),
+        "{name}: no unconditional tap may survive"
+    );
 }
 
 #[test]
