@@ -4719,9 +4719,10 @@
   },
   {
    "carta": "Firkraag, Cunning Instigator",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 33,
-   "motivo": "\"if that creature had to attack this combat\": não há registro de que a criatura atacou por obrigação (goad/must attack) no combate; precisa marcar o requisito de ataque na declaração"
+   "motivo": "\"if that creature had to attack this combat\" vira intervening-if sobre a criatura que causou o dano: o combate registra, na declaração de ataque, se algum requisito de ataque valia para aquela criatura (CR 508.1d; requisito sobre o jogador, como o do Trove of Temptation, não conta), com leitura por última informação se ela sair do combate. Testado em mesa de 3: atacante obrigado (\"attacks each combat if able\") dá marcador +1/+1 e compra; atacante livre não dá; com os dois causando dano, a recompensa vem uma vez só.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Ravenous Rotbelly",
@@ -8968,8 +8969,9 @@
   },
   {
    "carta": "Combo Attack",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:deal: Two target creatures your team controls each deal damage equal to their power to target creature."
+   "estado": "corrigida",
+   "motivo": "\"Two target creatures your team controls each deal damage equal to their power to target creature\": o escopo de time vira o controlador (fora de Two-Headed Giant, CR 810.2) e cada criatura causa dano igual ao próprio poder. Testado.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Autumn's Veil",
@@ -8984,8 +8986,9 @@
   },
   {
    "carta": "Ghost of Ramirez DePietro",
-   "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'that was discarded or put there from a library'"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"a card in a graveyard that was discarded or put there from a library this turn\" é a união dos dois históricos do turno (CR 701.9a + CR 400.7), e o \"this turn\" fica com o histórico em vez de virar duração; teste de motor com card moído no turno e caso de controle com card antigo no cemitério",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Sail into the West",
@@ -9012,13 +9015,14 @@
   {
    "carta": "Strength of the Tajuru",
    "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'for each time this spell was kicked'"
+   "motivo": "mesmo motivo de Comet Storm: \"choose another target for each time this spell was kicked\" depende do número de chutes, que o motor só conhece depois de abrir os alvos (CR 601.2b vem antes de CR 601.2c); falta reordenar o anúncio do multikicker",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Nihiloor",
    "estado": "bloqueada",
-   "motivo": "\"that player\" é o dono da criatura atacante: falta referência ao dono do objeto que disparou o gatilho, então a perda de vida fica sem jogador",
-   "branch": "card/mf-cobertura-20261225-cel49"
+   "motivo": "duas peças faltando: (1) na entrada, o laço \"for each opponent\" não liga \"target creature that player controls\" ao oponente da volta (o alvo sai como criatura sua); (2) \"Whenever you attack with a creature an opponent owns\" não é lido como gatilho por atacante (CR 508.3a), e \"that player\" precisa ser o dono dessa criatura",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Bargaining Table",
@@ -9029,12 +9033,14 @@
   {
    "carta": "Shape of the Wiitigo",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:otherwise: Otherwise"
+   "motivo": "\"if it attacked or blocked since your last upkeep\": o motor só registra ataque e bloqueio por turno; a janela \"desde a sua última manutenção\" atravessa o turno do oponente e precisa de um registro próprio, zerado na manutenção do controlador (CR 503.1 + CR 603.4)",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Optimus Prime, Autobot Leader",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: When that creature deals combat damage to a player this turn, convert ~"
+   "motivo": "lado convertido: \"The chosen creature gains trample\" depende de o bolster publicar a criatura escolhida para a frase seguinte (hoje o bolster escolhe sem deixar referência e o ganho de atropelar fica sem alvo), e \"When that creature deals combat damage to a player this turn, convert Optimus Prime\" é um gatilho atrasado ligado a essa criatura que o parser não reconhece. A primeira peça só esta carta usa",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Magma Pummeler",
@@ -9120,8 +9126,9 @@
   },
   {
    "carta": "Surgical Extraction",
-   "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'other than a basic land card'"
+   "estado": "corrigida",
+   "motivo": "o alvo \"card other than a basic land card from a graveyard\" agora lê a exclusão de terreno básico no fim da frase; a busca no cemitério, mão e grimório do dono exila todas as cópias. Testado: um terreno básico não pode ser alvo.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Taeko, the Patient Avalanche",
@@ -9154,13 +9161,15 @@
   },
   {
    "carta": "Dennick, Pious Apparition",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever one or more creature cards are put into graveyards from anywher: Whenever one or more creature cards are put into graveyards from anywhere, investigate. This ability triggers only once each turn."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"Whenever one or more creature cards are put into graveyards from anywhere\" dispara uma vez por lote e no máximo uma vez por turno (CR 603.2c), e a substituição de exílio continua valendo; teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Ripples of Potential",
    "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'that had a counter put on them this way'"
+   "motivo": "o proliferar não registra quais permanentes receberam marcador (falta conjunto rastreado no proliferar, CR 701.34a), e \"any number of permanents that had a counter put on them this way\" é escolha feita na resolução, não alvo",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Light Up the Night",
@@ -9176,12 +9185,14 @@
   {
    "carta": "O-Kagachi Made Manifest",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:where_x_binding: ~ gets +X/+0 until end of turn, where X is the mana value of that card"
+   "motivo": "\"where X is the mana value of that card\": \"that card\" é o card que o jogador defensor escolheu no cemitério e que já voltou para a mão (CR 400.7); falta ligar o X a esse card escolhido, e o parser recusa de propósito ler o \"that card\" solto como alvo",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Trial of Agony",
    "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'controlled by the same opponent'"
+   "motivo": "três peças: \"two target creatures controlled by the same opponent\" precisa ler \"same opponent\" (hoje só \"same player\"), \"That player chooses one of those creatures\" vira escolha errada no exílio em vez de escolha do oponente entre os dois alvos, e \"the other can't block this turn\" precisa apontar para o alvo não escolhido",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Misty Salon",
@@ -9238,7 +9249,8 @@
   {
    "carta": "Bell Borca, Spectral Sergeant",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:static_structure: ~'s power is equal to the greatest number noted for it this turn."
+   "motivo": "\"Note the mana value of each card as it's put into exile\" e o poder igual ao maior número anotado no turno: falta o registro de valores anotados por objeto, que se apaga no fim do turno",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Rakdos Charm",
@@ -9276,7 +9288,8 @@
   {
    "carta": "Marchesa, Resolute Monarch",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if you haven't been dealt combat damage since your last turn, you draw a card and you lose 1 life"
+   "motivo": "\"if you haven't been dealt combat damage since your last turn\": o motor não guarda o dano de combate recebido desde o fim do seu último turno (só existe um contador desse tipo para mágicas de oponentes); precisa de um contador por jogador zerado no fim do turno dele (CR 603.4)",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Ral Zarek",
@@ -9292,8 +9305,8 @@
   {
    "carta": "Loot Dispute",
    "estado": "bloqueada",
-   "motivo": "\"attack the player who has the initiative\" pede um filtro de defensor pela iniciativa, irmão do de monarca, com cerca de 25 pontos de uso; fica para quando outra carta precisar",
-   "branch": "card/mf-cobertura-20261225-cel49"
+   "motivo": "\"Whenever you attack the player who has the initiative\": o filtro de defensor só conhece o monarca (CR 725); a iniciativa (CR 726) pede transformar esse filtro em \"quem tem a designação\" com o monarca e a iniciativa como valores, em vez de criar um irmão para uma carta só",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Getaway Barrel",
@@ -9308,8 +9321,9 @@
   },
   {
    "carta": "Desert Were-Worm",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever you attack with creatures with total power 12 or greater: Whenever you attack with creatures with total power 12 or greater for the first time each turn, untap all attacking creatures. After this phase, there is an add"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"Whenever you attack with creatures with total power 12 or greater for the first time each turn\" soma a força dos atacantes declarados (CR 508.1) e só dispara na primeira vez no turno; desvira os atacantes e cria a fase de combate adicional depois desta (CR 500.8); teste de motor com 12 de força e caso de controle abaixo disso",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Lluwen, Imperfect Naturalist",
@@ -9326,7 +9340,8 @@
   {
    "carta": "Sorin, Ravenous Neonate",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:put_counter_tail: Put a lifelink counter on it if you control a white permanent other than that creature or ~"
+   "motivo": "no −6, \"if you control a white permanent other than that creature or Sorin\": a exclusão \"other than that creature\" não é lida na contagem da condição, e a lista \"that creature or ~\" também não; \"that creature\" aponta para o alvo do −6, mas em gatilhos a mesma frase aponta para o objeto do gatilho, então a exclusão precisa saber qual referente vale em cada contexto antes de entrar (CR 608.2c)",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Overseer of Vault 76",
@@ -9341,18 +9356,21 @@
   },
   {
    "carta": "Thrasher Brute",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever ~ or another Warrior your team controls enters: Whenever ~ or another Warrior your team controls enters, target opponent loses 1 life and you gain 1 life."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"another Warrior your team controls enters\" aceita o controlador \"your team\" no filtro do gatilho (CR 102.4); teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Wyll's Reversal",
    "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'or ability with one or more targets'"
+   "motivo": "o alvo \"spell or ability with one or more targets\" sai como só mágica (a parte \"or ability with one or more targets\" sobra), a troca de alvos não fica presa ao alvo escolhido e o d20 ainda precisa somar o maior poder entre suas criaturas; três peças ao mesmo tempo",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "You Cannot Pass!",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:block_history_partner: Destroy target creature that blocked or was blocked by a legendary creature this turn."
+   "motivo": "\"target creature that blocked or was blocked by a legendary creature this turn\": o histórico de bloqueio só liga a relação a um objeto definido (a fonte, um alvo, \"that creature\"); um parceiro descrito por filtro (\"a legendary creature\") precisa de um sujeito de relação novo que avalie o filtro sobre os parceiros registrados no histórico (CR 509.1g + CR 608.2i). Hoje a instrução falha fechada",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Mirror March",
@@ -9368,12 +9386,14 @@
   {
    "carta": "The Tale of Tamiyo",
    "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:structural:targeted_exile_copy_casts_original: Not handled by the engine (structural): targeted_exile_copy_casts_original"
+   "motivo": "o capítulo I–III repete moer dois enquanto os dois cards moídos dividirem um tipo (laço com parada por resultado), e o capítulo IV exila alvos e conjura cópias deles; o motor não tem nenhuma das duas peças",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Comet Storm",
    "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'for each time this spell was kicked'"
+   "motivo": "\"choose another target for each time this spell was kicked\": o motor escolhe os alvos antes de anunciar o multikicker, mas a ordem das regras é o contrário (CR 601.2b anuncia custos adicionais antes de CR 601.2c escolher alvos); com isso o número de alvos por chute ainda é 0 quando os alvos são abertos. Falta reordenar o anúncio do multikicker no fluxo de conjuração",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Kamahl's Will",
@@ -9432,8 +9452,9 @@
   },
   {
    "carta": "Thunderkin Awakener",
-   "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'with toughness less than ~'s toughness'"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"with toughness less than this creature's toughness\" compara com a resistência da fonte, e o card volta virado e atacando, sacrificado no fim do turno (CR 506.3 + CR 603.7); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Rip, Spawn Hunter",
@@ -9470,8 +9491,9 @@
   },
   {
    "carta": "Portent Tracker",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:otherwise: Otherwise"
+   "estado": "corrigida",
+   "motivo": "\"If an opponent protects it\" lê o protetor da batalha alvo (CR 310.9) e o \"Otherwise\" é o complemento: tira marcador de defesa da batalha que um oponente protege e põe na que não enfrenta. Testado nos dois lados.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Mind Funeral",
@@ -9481,8 +9503,9 @@
   },
   {
    "carta": "V.A.T.S.",
-   "estado": "bloqueada",
-   "motivo": "lacuna ParseWarning:target-fallback: choose-target phrase continues past the parsed target 'with equal toughness'"
+   "estado": "corrigida",
+   "motivo": "\"Choose any number of target creatures with equal toughness\" vira restrição de grupo nos alvos (todos com a mesma resistência), e só as criaturas escolhidas são destruídas; testado com a carta inteira.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Channel",
@@ -9502,13 +9525,15 @@
   },
   {
    "carta": "Ugin's Mastery",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever you attack with creatures with total power 6 or greater: Whenever you attack with creatures with total power 6 or greater, you may turn a face-down creature you control face up."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o gatilho de ataque com força total 6 ou mais usa a mesma soma dos atacantes declarados (CR 508.1) e deixa virar para cima uma criatura virada para baixo que você controla; teste de motor com manifesto e caso de controle",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Aboleth Spawn",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:AbilityTriggered { cause: EntersBattlefield { core_types: [Creature], en: Whenever a creature entering under an opponent's control causes a triggered ability of that creature to trigger, you may copy that ability. You may choose new t"
+   "estado": "corrigida",
+   "motivo": "o motor já jogava a carta (testes de cópia do gatilho de entrada já existentes); o aviso da medição era falso porque o registro de gatilhos procurava a chave com \"a creature\" dentro: o tipo do permanente que entra é restrição da carta, lida pelo verificador, e agora fica fora da chave (CR 603.2 + CR 603.6a); teste da medição com o texto Oracle",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Dream Halls",
@@ -9551,7 +9576,8 @@
   {
    "carta": "Living Breakthrough",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: with the same mana value as that spell"
+   "motivo": "\"your opponents can't cast spells with the same mana value as that spell\": \"that spell\" é a mágica do gatilho, mas o parser liga a frase ao alvo da habilidade (que não existe), e o valor de mana precisa ser fixado quando a restrição é criada (CR 611.2c); só esta carta usa a construção",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Lich's Mirror",
@@ -9594,12 +9620,14 @@
   {
    "carta": "Sasaya, Orochi Ascendant",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Reveal your hand: If you have seven or more land cards in your hand, flip Sasaya."
+   "motivo": "\"Reveal your hand:\" é custo de habilidade ativada (CR 602.1), mas o parser não reconhece revelar a mão inteira como custo e lê a linha como mágica; além disso falta a condição \"if you have seven or more land cards in your hand\". Só esta carta usa esse custo",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Sasaya's Essence",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:DynamicQty: Whenever a land you control is tapped for mana, add an additional one mana of any type that land produced for each other land you control with the same name as "
+   "motivo": "lado virado de Sasaya: \"add an additional one mana of any type that land produced for each other land you control with the same name as it\" precisa contar terrenos com o mesmo nome do terreno virado e repetir os tipos que ele produziu (CR 106.12a); o motor não tem essa produção extra dinâmica",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Kyren Toy",
@@ -9625,8 +9653,9 @@
   },
   {
    "carta": "Grinning Totem",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:delayed_unplayed_exile_sweep: No engine handler for Effect:delayed_unplayed_exile_sweep"
+   "estado": "corrigida",
+   "motivo": "o \"if you haven't played it, put it into its owner's graveyard\" no começo da próxima manutenção vira a varredura do card exilado (conjunto rastreado) para o cemitério; testado com o card jogado (fica onde foi) e não jogado (vai ao cemitério).",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Goblin Traprunner",
@@ -9719,8 +9748,9 @@
   },
   {
    "carta": "Masako the Humorless",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: Tapped creatures you control can block as though they were untapped."
+   "estado": "corrigida",
+   "motivo": "\"Tapped creatures you control can block as though they were untapped\" vira uma permissão de bloqueio (CR 509.1a + CR 609.4): criaturas viradas do controlador podem bloquear, e as outras restrições de bloqueio continuam valendo. Testado: com Masako a criatura virada bloqueia, sem Masako o bloqueio é recusado.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Illicit Auction",
@@ -9729,8 +9759,9 @@
   },
   {
    "carta": "Mark of Sakiko",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Duration_UntilEndOfTurn: Enchanted creature has \"Whenever this creature deals combat damage to a player, add that much {G}. Until end of turn, you don't lose this mana as steps and phas"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o gatilho concedido \"add that much {G}\" com a mana que não se esvazia até o fim do turno (CR 106.4 + CR 500.4); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Pair o' Dice Lost",
@@ -9796,8 +9827,9 @@
   },
   {
    "carta": "Coffin Queen",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: When ~ becomes untapped or you lose control of ~, exile that creature"
+   "estado": "corrigida",
+   "motivo": "\"When this creature becomes untapped or you lose control of this creature, exile that creature\": o gatilho atrasado disjuntivo agora lê a perda de controle da própria fonte; testado: fica virada, desvirada (exila) e entregue a outro jogador (exila).",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Timesifter",
@@ -9873,8 +9905,9 @@
   },
   {
    "carta": "White Glove Gourmand",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if another Human died under your control this turn, create a Food token"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if another Human died under your control this turn\" lê as mortes do turno com o tipo e o controlador do momento da morte (CR 700.4 + CR 603.4); teste de motor com Humano e caso de controle com Elfo",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Gor Muldrak, Amphinologist",
@@ -9894,7 +9927,8 @@
   {
    "carta": "Hero of Bretagard",
    "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever one or more cards are put into exile from your hand or a spell : Whenever one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents from the battlefield, put that many"
+   "motivo": "o gatilho em lote \"one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents\" não é lido: falta o gatilho de exílio em lote com as duas origens (mão ou permanentes exilados por algo seu)",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Long List of the Ents",
@@ -9918,8 +9952,9 @@
   },
   {
    "carta": "Vessel of the All-Consuming",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if it has dealt 10 or more damage to that player this turn, they lose the game"
+   "estado": "corrigida",
+   "motivo": "\"if it has dealt 10 or more damage to that player this turn\" soma o dano desta criatura ao jogador do gatilho; testado em mesa de 3: com 10 de dano o jogador perde, com 6 não.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Moorland Rescuer",
@@ -9929,7 +9964,8 @@
   {
    "carta": "Crooked Scales",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: repeat this process"
+   "motivo": "\"repeat this process\" junto do pagamento opcional de {3} a cada volta não é modelado: falta o laço com pagamento por volta",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Heart of Kiran",
@@ -9949,8 +9985,9 @@
   },
   {
    "carta": "Vazi, Keen Negotiator",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:put_counter_tail: put a +1/+1 counter on target creature, then draw a card"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a frase composta foi separada no ponto certo, de modo que cada instrução chega ao seu verbo; teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "The Bears of Littjara",
@@ -10023,7 +10060,8 @@
   {
    "carta": "Journey to the Lost City",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:put_counter_tail: put a +1/+1 counter on it for each creature card among those cards"
+   "motivo": "\"put a +1/+1 counter on it for each creature card among those cards\": a linha do d20 conta o conjunto rastreado mais recente, que já é o da ficha de Lobo criada antes; falta ligar a contagem ao conjunto do exílio da primeira frase (CR 608.2c)",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Fight or Flight",
@@ -10033,12 +10071,14 @@
   {
    "carta": "Smoldering Stagecoach",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: the next instant spell and the next sorcery spell you cast this turn each have cascade"
+   "motivo": "dar cascata à próxima mágica instantânea e à próxima mágica feitiço conjuradas no turno não é modelado: falta a concessão de palavra-chave às próximas mágicas por tipo (CR 702.85a)",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Gideon, Martial Paragon",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:plural_rider_after_mass_tap_population: Those creatures get +1/+1 until end of turn"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"Those creatures get +1/+1\" aponta para as criaturas desviradas pela instrução anterior (CR 608.2c); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Berg Strider",
@@ -10076,7 +10116,8 @@
   {
    "carta": "Devouring Greed",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: Target player loses 2 life plus 2 life for each Spirit sacrificed this way. You gain that much life."
+   "motivo": "\"for each Spirit sacrificed this way\" conta os Spirits sacrificados no custo adicional opcional, mas o lançamento registra esse pagamento como custo genérico, sem a contagem de objetos (CR 601.2h); ligar a contagem pede o fluxo de custo impresso também para o sacrifício opcional, que é o mesmo caminho de Rottenmouth Viper, Torgaar e Dargo, e fica para um lote próprio",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Dimir Strandcatcher",
@@ -10091,13 +10132,15 @@
   },
   {
    "carta": "Infernal Kirin",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: discard all cards with that spell's mana value"
+   "estado": "corrigida",
+   "motivo": "\"discards all cards with that spell's mana value\" dentro do gatilho de conjurar lê o valor de mana da mágica conjurada (não o de um card revelado); testado em mesa de 3: o alvo descarta as cartas de valor 2 e guarda a de 3, o terceiro jogador não é afetado, e mágica que não é Espírito nem Arcana não dispara.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Fire Giant's Fury",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:it deals combat damage to a player: it deals combat damage to a player"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: no gatilho atrasado \"Whenever it deals combat damage to a player this turn\" o \"it\" é o Gigante alvo (CR 603.7c), e os cards exilados podem ser jogados até o fim do seu próximo turno; teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Unpredictable Cyclone",
@@ -10121,8 +10164,9 @@
   },
   {
    "carta": "Path of Mettle",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: double strike, vigilance, and/or haste"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: a lista de habilidades \"first strike, double strike, vigilance, and/or haste\" fica inteira no gatilho de ataque (antes a vírgula partia o gatilho) e vira qualquer uma delas (CR 702.1), e \"each creature that doesn't have first strike, double strike, vigilance, or haste\" vira a falta de todas; teste de motor com dois atacantes e caso de controle",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Metzali, Tower of Triumph",
@@ -10179,8 +10223,9 @@
   },
   {
    "carta": "Barren Glory",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: have no cards in hand"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if you control no permanents other than this enchantment and have no cards in hand\" é intervening-if composto (CR 603.4) e você vence o jogo (CR 104.2b); teste de motor com e sem outro permanente",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Tazri, Stalwart Survivor",
@@ -10220,8 +10265,9 @@
   },
   {
    "carta": "Exile",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: ~ target nonwhite attacking creature. You gain life equal to its toughness."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"You gain life equal to its toughness\" lê a resistência do alvo exilado pela última informação conhecida (CR 608.2h); teste de motor com atacante não branco e caso de controle com branco",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Ink-Treader Nephilim",
@@ -10332,8 +10378,9 @@
   },
   {
    "carta": "Coiling Stalker",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:put_counter_tail: put a +1/+1 counter on target creature you control that doesn't have a +1/+1 counter on it"
+   "estado": "corrigida",
+   "motivo": "lido e jogado; teste de motor com o texto Oracle e caso de controle",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Mana Cache",
@@ -10397,8 +10444,9 @@
   },
   {
    "carta": "Outlaw Stitcher",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:put_counter_tail: put two +1/+1 counters on that token for each spell you've cast this turn other than the first"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"for each spell you've cast this turn other than the first\" é a contagem de mágicas do turno menos uma, sem ficar negativa (CR 601.2); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Raging River",
@@ -10419,8 +10467,9 @@
   },
   {
    "carta": "Alex Wilder, Runaway",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if you cast it from anywhere other than your hand, it gets +2/+0 and gains haste until end of turn"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if you cast it from anywhere other than your hand\" lê a zona de onde a criatura foi conjurada (CR 601.2a + CR 603.4); teste de motor com conjuração da mão e de outra zona",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Call to the Void",
@@ -10563,13 +10612,15 @@
   },
   {
    "carta": "Otherworldly Escort",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: It's a Spirit Detective"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"It's a Spirit Detective. (It's no longer a Human.)\" troca os tipos de criatura em vez de somar (CR 205.1a), ao voltar com quatro marcadores de carga; teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Rayne, Academy Chancellor",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: draw an additional card if ~ is enchanted"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"draw an additional card if Rayne is enchanted\" lê se a fonte está encantada (CR 303.4); teste de motor com e sem Aura",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Sphere of Annihilation",
@@ -10610,7 +10661,8 @@
   {
    "carta": "Serene Sleuth",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: each creature you control is no longer goaded"
+   "motivo": "\"each creature you control is no longer goaded\": falta um efeito que retire a designação de goad (CR 701.15); é efeito novo com todos os pontos de registro",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Tolabow, Loch Rascal",
@@ -10725,8 +10777,9 @@
   },
   {
    "carta": "Lurebound Scarecrow",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:When you control no permanents of the chosen color: When you control no permanents of the chosen color, sacrifice ~."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"When you control no permanents of the chosen color\" é gatilho de estado sobre a cor escolhida ao entrar (CR 603.8); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Turf War",
@@ -10760,8 +10813,9 @@
   },
   {
    "carta": "Vengeful Rebirth",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Return target card from your graveyard to your hand. If you return a nonland card to your hand this way, Vengeful Rebirth deals damage equal to that card's mana"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"If you return a nonland card to your hand this way\" condiciona o dano igual ao valor de mana desse card (CR 608.2c); teste de motor com card não terreno e caso de controle com terreno",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Viridian Betrayers",
@@ -10770,8 +10824,9 @@
   },
   {
    "carta": "Volition Reins",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if enchanted permanent is tapped, untap it"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: em \"if enchanted permanent is tapped, untap it\" o \"it\" é o permanente encantado, não a Aura (CR 303.4 + CR 608.2k); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Laccolith Rig",
@@ -10951,13 +11006,15 @@
   },
   {
    "carta": "Impatience",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if that player didn't cast a spell this turn, ~ deals 2 damage to that player"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if that player didn't cast a spell this turn\" na etapa final de cada jogador lê o histórico do jogador da etapa final, não o do controlador (CR 603.4); teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Spiritualize",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:target creature deals damage: target creature deals damage"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o gatilho atrasado \"whenever target creature deals damage, you gain that much life\" até o fim do turno vigia o alvo da mágica (CR 603.7c); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Swindler's Scheme",
@@ -11013,8 +11070,9 @@
   },
   {
    "carta": "Descendant of Soramaro",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: put them back in any order"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"where X is the number of cards in your hand\" define quantos cards do topo olhar e recolocar em qualquer ordem (CR 401.4); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Temporal Aperture",
@@ -11029,12 +11087,14 @@
   {
    "carta": "Imaginary Threats",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: During that player's next untap step, creatures they control don't untap"
+   "motivo": "\"During that player's next untap step, creatures they control don't untap\": o \"they\" e o \"that player\" precisam apontar para o oponente-alvo da primeira frase, e a restrição de desvirar precisa acabar na etapa de desvirar desse jogador (CR 502.3); o parser ainda liga os dois ao controlador",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Trophy Hunter",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever a creature with flying dealt damage by ~ this turn dies: Whenever a creature with flying dealt damage by ~ this turn dies, put a +1/+1 counter on ~."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"a creature with flying dealt damage by this creature this turn dies\" filtra a criatura que morreu pelo dano recebido desta fonte no turno (CR 700.4 + CR 120.1); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Shah of Naar Isle",
@@ -11092,7 +11152,8 @@
   {
    "carta": "Living Lore",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: As ~ enters, exile an instant or sorcery card from your graveyard."
+   "motivo": "\"As ~ enters, exile an instant or sorcery card from your graveyard\" com P/R igual ao valor de mana do card exilado e conjuração do card exilado sem pagar: falta a substituição de entrada com exílio ligado à criatura (CR 614.1c + CR 607.1)",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Magus of the Mind",
@@ -11128,7 +11189,8 @@
   {
    "carta": "Time to Reflect",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:block_history_partner: Exile target creature that blocked or was blocked by a Zombie this turn."
+   "motivo": "mesma peça de You Cannot Pass!: \"that blocked or was blocked by a Zombie this turn\" pede um parceiro de bloqueio descrito por filtro, que o histórico de bloqueio ainda não representa (CR 509.1g + CR 608.2i)",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Clockwork Steed",
@@ -11197,8 +11259,9 @@
   },
   {
    "carta": "Academic Probation",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: with the chosen name"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o nome escolhido é gravado na restrição quando ela é criada, porque a mágica deixa a pilha e vira outro objeto (CR 400.7 + CR 608.2h), e \"until your next turn\" vira a duração até o próximo turno do controlador; teste de motor com o nome escolhido e caso de controle com outro nome",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Sanity Grinding",
@@ -11217,8 +11280,9 @@
   },
   {
    "carta": "Imaginary Pet",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if you have a card in hand, return ~ to its owner's hand"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if you have a card in hand\" é intervening-if na manutenção (CR 603.4) e a criatura volta para a mão do dono; teste de motor com e sem card na mão",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Atalya, Samite Master",
@@ -11279,8 +11343,9 @@
   },
   {
    "carta": "Mercadian Atlas",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: if you didn't play a land this turn, you may draw a card"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if you didn't play a land this turn\" é intervening-if sobre os terrenos jogados no turno (CR 603.4 + CR 305.2); teste de motor com e sem terreno jogado",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Shield Dancer",
@@ -11362,8 +11427,9 @@
   },
   {
    "carta": "Predatory Advantage",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if that player didn't cast a creature spell this turn, create a 2/2 green Lizard creature token"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if that player didn't cast a creature spell this turn\" lê o histórico do oponente da etapa final (CR 603.4); teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Tsabo's Assassin",
@@ -11409,8 +11475,9 @@
   },
   {
    "carta": "Sarkhan's Whelp",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever you activate an ability of a Sarkhan planeswalker: Whenever you activate an ability of a Sarkhan planeswalker, ~ deals 1 damage to any target."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"Whenever you activate an ability of a Sarkhan planeswalker\" filtra a fonte pelo subtipo (CR 602.1); teste de motor com e sem planeswalker Sarkhan",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Camel",
@@ -11446,8 +11513,9 @@
   },
   {
    "carta": "Demonic Hordes",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:empty: No engine handler for Effect:empty"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"unless you pay {B}{B}{B}, tap this creature and sacrifice a land of an opponent's choice\" pergunta o pagamento na manutenção e, sem ele, um oponente escolhe o terreno (CR 118.12); teste de motor pagando e sem pagar",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Illusionary Terrain",
@@ -11468,8 +11536,9 @@
   },
   {
    "carta": "Grizzled Angler",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: {T}: Mill two cards. Then if there is a colorless creature card in your graveyard, transform this creature."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if there is a colorless creature card in your graveyard\" conta cards no cemitério por cor e tipo (CR 105.2c); teste de motor com e sem criatura incolor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "No Quarter",
@@ -11629,8 +11698,9 @@
   },
   {
    "carta": "Forget",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: draw as many cards as they discarded this way"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"draws as many cards as they discarded this way\" lê os descartados por esta instrução (CR 608.2c); teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Rite of Ruin",
@@ -11651,8 +11721,9 @@
   },
   {
    "carta": "Bull-Rush Bruiser",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if your team controls another Warrior, ~ gains first strike until end of turn"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if your team controls another Warrior\" é intervening-if do ataque (CR 102.4 + CR 603.4), com iniciativa até o fim do turno; teste de motor com e sem outro Guerreiro",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Anti-Magic Aura",
@@ -11676,8 +11747,9 @@
   },
   {
    "carta": "Erebos's Titan",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever a creature card leaves an opponent's graveyard: Whenever a creature card leaves an opponent's graveyard, you may discard a card. If you do, return this card from your graveyard to your hand."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"Whenever a creature card leaves an opponent's graveyard\" dispara no cemitério, com o descarte opcional e a volta para a mão (CR 603.10a); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Flitwing, Lyev Detective",
@@ -11731,8 +11803,9 @@
   },
   {
    "carta": "Circle of Affliction",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever a source of the chosen color deals damage to you: Whenever a source of the chosen color deals damage to you, you may pay {1}. If you do, target player loses 1 life and you gain 1 life."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"Whenever a source of the chosen color deals damage to you\" lê a cor escolhida ao entrar e o pagamento opcional de {1} (CR 603.2); teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Henge Walker",
@@ -11741,8 +11814,9 @@
   },
   {
    "carta": "Paladin of Prahv",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:target creature deals damage: target creature deals damage"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o Forecast cria o gatilho atrasado \"whenever target creature deals damage this turn, you gain that much life\" (CR 702.57a + CR 603.7c); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Kjeldoran Royal Guard",
@@ -11771,8 +11845,9 @@
   },
   {
    "carta": "Hakim, Loreweaver",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: Activate only during your upkeep and only if ~ isn't enchanted"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"only if Hakim isn't enchanted\" é a negação do estado encantado da fonte (CR 303.4), junto da restrição de manutenção; teste de motor com e sem Aura",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Falling Timber",
@@ -11781,8 +11856,9 @@
   },
   {
    "carta": "Rise",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: target creature on the battlefield"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: os dois alvos (card de criatura num cemitério e criatura no campo de batalha) voltam para a mão dos donos (CR 115.1); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Fall",
@@ -11792,8 +11868,9 @@
   },
   {
    "carta": "Heightened Awareness",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: As ~ enters, discard your hand."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"As this enchantment enters, discard your hand\" é substituição de entrada (CR 614.1c) e a compra adicional na etapa de compra segue; teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Peace Talks",
@@ -11853,8 +11930,9 @@
   },
   {
    "carta": "Aurora Champion",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if your team controls another Warrior, tap target creature"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if your team controls another Warrior\" é intervening-if do ataque (CR 102.4 + CR 603.4) e vira a criatura alvo; teste de motor com e sem outro Guerreiro",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Searing Rays",
@@ -11879,13 +11957,15 @@
   },
   {
    "carta": "Trap Runner",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: Activate only during combat after blockers are declared"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"Target unblocked attacking creature becomes blocked\" com a janela \"only during combat after blockers are declared\" (CR 509.1h + CR 602.5b); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Wicked Akuba",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Duration_ThisTurn: {B}: Target player dealt damage by this creature this turn loses 1 life."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"Target player dealt damage by this creature this turn\" restringe o alvo aos jogadores que esta criatura feriu no turno (CR 115.1 + CR 120.1); teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Suppress",
@@ -12005,8 +12085,9 @@
   },
   {
    "carta": "Encase in Ice",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:3_of_4: Flash / Enchant red or green creature"
+   "estado": "corrigida",
+   "motivo": "\"Enchant red or green creature\": a gramática de Encantar lê cores em disjunção; testado: encanta uma criatura verde e não pode mirar uma azul.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Glass Asp",
@@ -12061,8 +12142,9 @@
   },
   {
    "carta": "Dormant Gomazoa",
-   "estado": "bloqueada",
-   "motivo": "lacuna Trigger:Whenever you become the target of a spell: Whenever you become the target of a spell, you may untap ~."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"Whenever you become the target of a spell\" dispara quando o jogador vira alvo de uma mágica (CR 115.1) e desvira a criatura; teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Cloak of Confusion",
@@ -12225,8 +12307,9 @@
   },
   {
    "carta": "Lumengrid Augur",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: {1}, {T}: Target player draws a card, then discards a card. If that player discards an artifact card this way, untap this creature."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"If that player discards an artifact card this way, untap this creature\" lê o card descartado pela instrução (CR 608.2c); teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Guiding Spirit",
@@ -12381,8 +12464,9 @@
   },
   {
    "carta": "Alloy Golem",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:effect_structure: ~ is the chosen color."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"This creature is the chosen color\" lê a cor escolhida ao entrar (CR 105.3); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Firestorm Phoenix",
@@ -12411,8 +12495,9 @@
   },
   {
    "carta": "Domineer",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Enchant artifact creature"
+   "estado": "corrigida",
+   "motivo": "\"Enchant artifact creature\": a gramática de Encantar empilha tipos em conjunção; testado: toma uma criatura artefato e não pode mirar uma criatura comum.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Aether Searcher",
@@ -12427,8 +12512,9 @@
   },
   {
    "carta": "Coral Net",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Enchant green or white creature"
+   "estado": "corrigida",
+   "motivo": "\"Enchant green or white creature\": a gramática de Encantar lê cores em disjunção; testado: entra numa criatura branca e não numa vermelha.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Spiritual Focus",
@@ -12437,8 +12523,9 @@
   },
   {
    "carta": "Urborg Stalker",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if that player controls a nonblack, nonland permanent, ~ deals 1 damage to that player"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if that player controls a nonblack nonland permanent\" na manutenção de cada oponente lê os permanentes desse jogador (CR 603.4); teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Harvest Mage",
@@ -12644,8 +12731,9 @@
   },
   {
    "carta": "Lobotomy",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: Search that player's graveyard, hand, and library for all cards with the same name as the chosen card"
+   "estado": "corrigida",
+   "motivo": "\"the chosen card\" lê o card escolhido na revelação, e \"that player's graveyard, hand, and library\" liga ao jogador alvo em vez de abrir um alvo novo; testado: as três cópias são exiladas, o terreno básico não pode ser escolhido e fica na mão.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Barbarian Guides",
@@ -12702,8 +12790,9 @@
   },
   {
    "carta": "Fungal Shambler",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_verb_arguments: draw a card and that opponent discards a card"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"you draw a card and that opponent discards a card\" aponta para o oponente que recebeu o dano (CR 603.2); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Personal Incarnation",
@@ -12758,8 +12847,9 @@
   },
   {
    "carta": "Controlled Instincts",
-   "estado": "bloqueada",
-   "motivo": "lacuna SilentDrop:1_of_2: Enchant red or green creature"
+   "estado": "corrigida",
+   "motivo": "\"Enchant red or green creature\": a gramática de Encantar lê cores em disjunção; testado: entra numa criatura vermelha e não numa branca.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Rebel Informer",
@@ -12778,8 +12868,9 @@
   },
   {
    "carta": "Spiritual Sanctuary",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if that player controls a Plains, they gain 1 life"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if that player controls a Plains\" na manutenção de cada jogador lê os permanentes do jogador da manutenção (CR 603.4); teste com 3 jogadores",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Daniels, Temporal Agent",
@@ -12788,8 +12879,9 @@
   },
   {
    "carta": "Elder Spawn",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:empty: No engine handler for Effect:empty"
+   "estado": "corrigida",
+   "motivo": "\"unless you sacrifice an Island, sacrifice this creature and it deals 6 damage to you\" vira o custo de \"a menos que\" com sacrifício de Ilha; testado pagando, sem Ilha e recusando.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Mangara's Equity",
@@ -12883,8 +12975,9 @@
   },
   {
    "carta": "Rapid Fire",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: Target creature gains first strike until end of turn. If it doesn't have rampage, that creature gains rampage 2 until end of turn."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"Cast this spell only before blockers are declared\" e \"If it doesn't have rampage, that creature gains rampage 2\" (CR 702.23a); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Fiery Bombardment",
@@ -12961,7 +13054,8 @@
   {
    "carta": "Fyndhorn Druid",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if it was blocked this turn, you gain 4 life"
+   "motivo": "\"When this creature dies, if it was blocked this turn\": o motor registra quem bloqueou neste turno (BlockedThisTurn), mas não quem FOI bloqueado; a condição precisa de um registro por turno dos atacantes bloqueados, lido pela última informação da criatura que morreu (CR 509.1h + CR 603.10a)",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Quenchable Fire",
@@ -13002,8 +13096,9 @@
   },
   {
    "carta": "Sickle Dancer",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if your team controls another Warrior, ~ gets +1/+1 until end of turn"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if your team controls another Warrior\" é intervening-if do ataque (CR 102.4 + CR 603.4); teste de motor com e sem outro Guerreiro",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Unerring Sling",
@@ -13088,8 +13183,9 @@
   },
   {
    "carta": "Discordant Spirit",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:put_counter_tail: put a +1/+1 counter on ~ for each 1 damage dealt to you this turn"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"if it's an opponent's turn\" e \"for each 1 damage dealt to you this turn\" leem o turno ativo e o dano sofrido no turno (CR 603.4 + CR 120.1); teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Erithizon",
@@ -13129,13 +13225,15 @@
   },
   {
    "carta": "Storm Elemental",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Condition_If: {U}, Exile the top card of your library: If the exiled card is a snow land, this creature gets +1/+1 until end of turn."
+   "estado": "corrigida",
+   "motivo": "lido e jogado: \"If the exiled card is a snow land\" lê o card exilado como custo (CR 601.2h) para o +1/+1; teste de motor",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Parallax Inhibitor",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:put_counter_tail: {1}, {T}, Sacrifice ~: Put a fade counter on each permanent with fading you control."
+   "estado": "corrigida",
+   "motivo": "\"Put a fade counter on each permanent with fading you control\" vira colocar marcador em massa filtrado por Fading e controlador; testado com permanentes com Fading dos dois jogadores e um sem.",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Hollow Warrior",
@@ -13209,7 +13307,8 @@
   {
    "carta": "Sea Troll",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: Activate only if ~ blocked or was blocked by a blue creature"
+   "motivo": "\"Activate only if this creature blocked or was blocked by a blue creature this turn\": o histórico de bloqueio não representa um parceiro descrito por filtro (\"a blue creature\"), mesma peça de You Cannot Pass! (CR 509.1g + CR 602.5b)",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Viashino Bey",
@@ -13296,8 +13395,9 @@
   },
   {
    "carta": "Nadu, Winged Wisdom",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: This ability triggers only twice each turn"
+   "estado": "corrigida",
+   "motivo": "lido e jogado: o gatilho concedido às criaturas \"triggers only twice each turn\" conta por criatura (CR 603.2); teste de motor com três alvos no mesmo turno",
+   "branch": "card/mf-cobertura-20261225-cel50"
   },
   {
    "carta": "Secret Summoning",
