@@ -7290,6 +7290,7 @@ fn hoist_unless_pay_modifier(
 
     if let Some(modifier) =
         parse_unless_sacrifice_declared_target(after_unless, &lower[..unless_pos])
+            .or_else(|| parse_unless_sacrifice_enchanted_host(after_unless, condition_lower))
     {
         let cleaned = text[..unless_pos].trim().to_string();
         return (cleaned, Some(modifier));
@@ -8080,6 +8081,57 @@ fn parse_unless_sacrifice_declared_target(
     })?;
     Some(UnlessPayModifier {
         cost: AbilityCost::Sacrifice(SacrificeCost::count(TargetFilter::ParentTarget, 1)),
+        payer: TargetFilter::ParentTargetController,
+    })
+}
+
+/// CR 118.12a + CR 701.21a + CR 303.4b: "At the beginning of the upkeep of
+/// enchanted artifact's controller, ~ deals 2 damage to that player unless
+/// they sacrifice that artifact" (Curse Artifact). The trigger chooses no
+/// target, so "that <type>" can only be the permanent the Aura enchants, named
+/// by the trigger condition; its controller ("they" / "that player") may
+/// sacrifice it instead. The cost is the payer's permanent of that type
+/// enchanted by this Aura, which is exactly the host.
+#[inline(never)]
+fn parse_unless_sacrifice_enchanted_host(
+    after_unless: &str,
+    condition_lower: &str,
+) -> Option<UnlessPayModifier> {
+    let (_, noun) = all_consuming(terminated(
+        preceded(
+            (
+                alt((tag::<_, _, OracleError<'_>>("they "), tag("that player "))),
+                alt((tag("sacrifices "), tag("sacrifice "))),
+                tag("that "),
+            ),
+            alpha1,
+        ),
+        opt(tag(".")),
+    ))
+    .parse(after_unless.trim())
+    .ok()?;
+    // CR 303.4b: the antecedent is the enchanted permanent of the same type.
+    nom_primitives::scan_at_word_boundaries(condition_lower, |i| {
+        (
+            tag::<_, _, OracleError<'_>>("enchanted "),
+            tag(noun),
+            tag("'s controller"),
+        )
+            .parse(i)
+    })?;
+    let phrase = format!("target {noun}");
+    let (filter, remainder) = super::oracle_target::parse_synthetic_target(&phrase);
+    if !remainder.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(typed) = filter else {
+        return None;
+    };
+    let host = typed
+        .controller(ControllerRef::You)
+        .properties(vec![FilterProp::EnchantedBy]);
+    Some(UnlessPayModifier {
+        cost: AbilityCost::Sacrifice(SacrificeCost::count(TargetFilter::Typed(host), 1)),
         payer: TargetFilter::ParentTargetController,
     })
 }

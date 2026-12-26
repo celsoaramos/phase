@@ -53761,6 +53761,35 @@ fn unless_that_player_sacrifices_it_names_the_declared_target() {
     ));
 }
 
+/// CR 118.12a + CR 701.21a + CR 303.4b: Curse Artifact — "upkeep of enchanted
+/// artifact's controller, … unless they sacrifice that artifact": "that
+/// artifact" is the enchanted one, paid by its controller. Without an
+/// enchanted antecedent of that type the clause names nothing.
+#[test]
+fn unless_they_sacrifice_that_type_names_the_enchanted_permanent() {
+    use crate::types::ability::{AbilityCost, SacrificeCost};
+
+    let def = parse_trigger_line(
+        "At the beginning of the upkeep of enchanted artifact's controller, ~ deals 2 damage to that player unless they sacrifice that artifact.",
+        "Curse Artifact",
+    );
+    let unless = def.unless_pay.as_ref().expect("unless cost on the trigger");
+    assert_eq!(unless.payer, TargetFilter::ParentTargetController);
+    let host = TypedFilter::default()
+        .with_type(TypeFilter::Artifact)
+        .controller(ControllerRef::You)
+        .properties(vec![FilterProp::EnchantedBy]);
+    assert_eq!(
+        unless.cost,
+        AbilityCost::Sacrifice(SacrificeCost::count(TargetFilter::Typed(host), 1))
+    );
+    let mismatch = parse_trigger_line(
+        "At the beginning of the upkeep of enchanted creature's controller, ~ deals 2 damage to that player unless they sacrifice that artifact.",
+        "Probe",
+    );
+    assert!(mismatch.unless_pay.is_none(), "{:?}", mismatch.unless_pay);
+}
+
 #[test]
 fn damaged_object_head_hoists_the_damage_history_intervening_if() {
     // CR 603.4 + CR 120.10 + CR 112.1: Aegar, the Freezing Flame — "it" is the

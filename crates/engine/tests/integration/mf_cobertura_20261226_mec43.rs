@@ -2438,3 +2438,117 @@ fn insubordination_reads_the_enchanted_creature_not_any_attacker() {
     );
     assert_eq!(life_of(&runner, 1), 18);
 }
+
+const CURSE_ARTIFACT: &str = "Enchant artifact\nAt the beginning of the upkeep of enchanted artifact's controller, this Aura deals 2 damage to that player unless they sacrifice that artifact.";
+
+struct CurseArtifactRun {
+    runner: GameRunner,
+    asked: Option<engine::types::player::PlayerId>,
+    offered: Vec<ObjectId>,
+    cursed: ObjectId,
+    spare: ObjectId,
+}
+
+/// P1's Curse Artifact on P0's artifact (P0 has a second artifact). The game
+/// moves from the untap step into `active`'s upkeep; if asked, the payer pays
+/// (`pay`) by choosing the first offered artifact.
+fn curse_artifact_run(active: engine::types::player::PlayerId, pay: bool) -> CurseArtifactRun {
+    use engine::game::game_object::AttachTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::Untap);
+    let cursed = sc.add_artifact_from_oracle(P0, "Cursed Idol", "").id();
+    let spare = sc.add_artifact_from_oracle(P0, "Spare Idol", "").id();
+    let aura = {
+        let mut b = sc.add_enchantment_from_oracle(P1, "Curse Artifact", CURSE_ARTIFACT);
+        b.with_subtypes(vec!["Aura"]);
+        b.id()
+    };
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&aura).unwrap().attached_to = Some(AttachTarget::Object(cursed));
+        st.objects.get_mut(&cursed).unwrap().attachments.push(aura);
+        st.active_player = active;
+        st.priority_player = active;
+        engine::game::layers::mark_layers_full(st);
+        engine::game::layers::flush_layers(st);
+    }
+    runner.advance_to_upkeep();
+    let mut asked = None;
+    let mut offered = Vec::new();
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::UnlessPayment { player, .. } => {
+                asked = Some(*player);
+                GameAction::PayUnlessCost { pay }
+            }
+            WaitingFor::WardSacrificeChoice { permanents, .. } => {
+                offered = permanents.clone();
+                GameAction::SelectCards {
+                    cards: vec![permanents[0]],
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    assert_eq!(runner.state().phase, Phase::Upkeep);
+    CurseArtifactRun {
+        runner,
+        asked,
+        offered,
+        cursed,
+        spare,
+    }
+}
+
+/// CR 118.12a + CR 701.21a + CR 303.4b: the enchanted artifact's controller
+/// may sacrifice that artifact (and only it) instead of taking 2 damage.
+#[test]
+fn curse_artifact_controller_sacrifices_the_enchanted_artifact() {
+    let run = curse_artifact_run(P0, true);
+    assert_eq!(
+        run.asked,
+        Some(P0),
+        "the enchanted artifact's controller pays"
+    );
+    assert_eq!(run.offered, vec![run.cursed], "only the enchanted artifact");
+    assert_eq!(
+        run.runner.state().objects[&run.cursed].zone,
+        Zone::Graveyard
+    );
+    assert_eq!(
+        run.runner.state().objects[&run.spare].zone,
+        Zone::Battlefield
+    );
+    assert_eq!(life_of(&run.runner, 0), 20);
+}
+
+#[test]
+fn curse_artifact_deals_two_when_the_controller_keeps_the_artifact() {
+    let run = curse_artifact_run(P0, false);
+    assert_eq!(run.asked, Some(P0));
+    assert_eq!(life_of(&run.runner, 0), 18);
+    assert_eq!(life_of(&run.runner, 1), 20);
+    assert_eq!(
+        run.runner.state().objects[&run.cursed].zone,
+        Zone::Battlefield
+    );
+}
+
+/// Control: the Aura's controller's own upkeep is not the enchanted
+/// artifact's controller's.
+#[test]
+fn curse_artifact_waits_for_the_enchanted_artifacts_controllers_upkeep() {
+    let run = curse_artifact_run(P1, false);
+    assert_eq!(run.asked, None);
+    assert_eq!(life_of(&run.runner, 0), 20);
+    assert_eq!(
+        run.runner.state().objects[&run.cursed].zone,
+        Zone::Battlefield
+    );
+}
