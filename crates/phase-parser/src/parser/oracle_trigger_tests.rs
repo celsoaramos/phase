@@ -12668,6 +12668,11 @@ fn self_etb_retrievals_do_not_inherit_battlefield_origin() {
         if let Effect::ChangeZone { origin, .. } = ability.effect.as_ref() {
             out.push(*origin);
         }
+        // CR 400.11a: an outside-the-game retrieval (Legion Angel) names no
+        // in-game origin zone at all.
+        if let Effect::SearchOutsideGame { .. } = ability.effect.as_ref() {
+            out.push(None);
+        }
         if let Effect::ChooseOneOf { branches, .. } = ability.effect.as_ref() {
             for branch in branches {
                 change_zone_origins(branch, out);
@@ -12697,7 +12702,10 @@ fn self_etb_retrievals_do_not_inherit_battlefield_origin() {
         let def = parse_trigger_line(oracle, name);
         let mut origins = Vec::new();
         change_zone_origins(def.execute.as_deref().expect("ETB execute"), &mut origins);
-        assert!(!origins.is_empty(), "{name}: retrieval must parse as ChangeZone");
+        assert!(
+            !origins.is_empty(),
+            "{name}: retrieval must parse as a zone move"
+        );
         assert!(
             origins.iter().all(|origin| *origin != Some(Zone::Battlefield)),
             "{name}: retrieved card does not come from the triggering source's battlefield zone: {origins:?}"
