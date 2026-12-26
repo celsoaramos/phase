@@ -9,7 +9,7 @@ use crate::parser::oracle_nom::defender_exception::DefenderExceptionSegment;
 use crate::parser::oracle_nom::target::{controller_phrase_among_mixed_case, ControllerPhrase};
 use crate::parser::oracle_target::scope_target_spell_phrase;
 #[allow(unused_imports)]
-use crate::types::ability::AttachmentReferent;
+use crate::types::ability::{AttachmentReferent, ProtectionDoesNotRemove};
 
 /// CR 509.1b / CR 702.111b: "<N> or more creatures" minimum-blocker phrase.
 /// Composed from `parse_number` + `tag(" or more creatures")`.
@@ -1828,13 +1828,20 @@ pub(crate) fn try_split_and_cant_be_attached(text: &str) -> Option<Vec<StaticDef
         def.description = Some(text.to_string());
     }
 
+    // CR 303.4c: "can't be enchanted by other Auras" never bars the Aura
+    // that carries the prohibition (Anti-Magic Aura, Consecrate Land).
+    let other_auras_only = nom_primitives::scan_contains(attach_clause, "by other auras");
     let affected = defs[0].affected.clone()?;
     for mode in modes {
-        defs.push(
-            StaticDefinition::new(mode)
-                .affected(affected.clone())
-                .description(text.to_string()),
-        );
+        let exempts_source = other_auras_only
+            && matches!(&mode, StaticMode::Other(name) if name == "CantBeEnchanted");
+        let mut def = StaticDefinition::new(mode)
+            .affected(affected.clone())
+            .description(text.to_string());
+        if exempts_source {
+            def.protection_does_not_remove = Some(ProtectionDoesNotRemove::Source);
+        }
+        defs.push(def);
     }
     Some(defs)
 }

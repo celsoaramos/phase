@@ -1253,3 +1253,355 @@ fn legion_angel_parses_without_gaps() {
     assert!(!s.contains("Unimplemented"), "{s}"); // allow-noncombinator: Debug-string assertion
     assert!(s.contains("SearchOutsideGame"), "{s}"); // allow-noncombinator: Debug-string assertion
 }
+
+// ---------------------------------------------------------------------------
+// "Can't be the target of <color> spells / abilities from <color> sources":
+// Suq'Ata Firewalker, Mercenary Informer, Rebel Informer, Karplusan Strider,
+// Spellbane Centaur, Dense Foliage, Spectral Shield.
+// ---------------------------------------------------------------------------
+
+const SUQATA_FIREWALKER: &str = "This creature can't be the target of red spells or abilities from red sources.\n{T}: This creature deals 1 damage to any target.";
+const MERCENARY_INFORMER: &str = "This creature can't be the target of black spells or abilities from black sources.\n{2}{W}: Put target nontoken Mercenary on the bottom of its owner's library.";
+const REBEL_INFORMER: &str = "This creature can't be the target of white spells or abilities from white sources.\n{3}: Put target nontoken Rebel on the bottom of its owner's library.";
+const KARPLUSAN_STRIDER: &str = "This creature can't be the target of blue or black spells.";
+const SPELLBANE_CENTAUR: &str =
+    "Creatures you control can't be the targets of blue spells or abilities from blue sources.";
+const DENSE_FOLIAGE: &str = "Creatures can't be the targets of spells.";
+const SPECTRAL_SHIELD: &str =
+    "Enchant creature\nEnchanted creature gets +0/+2 and can't be the target of spells.";
+
+/// How a targeting probe reaches its target slot.
+#[derive(Clone, Copy)]
+enum Probe {
+    /// A zero-cost instant of this color: "deals 1 damage to any target".
+    Spell(ManaColor),
+    /// A creature of this color: "{T}: deals 1 damage to any target".
+    Ability(ManaColor),
+}
+
+/// The creatures a probe of P0's may target, on a board the caller seeds.
+/// `seed` returns the creatures to report on; the probe is added last.
+fn targetable(
+    seed: impl FnOnce(&mut GameScenario) -> Vec<ObjectId>,
+    probe: Probe,
+) -> Vec<ObjectId> {
+    targetable_after(seed, |_| {}, probe)
+}
+
+/// `targetable`, with `after_build` run on the built game before the probe.
+fn targetable_after(
+    seed: impl FnOnce(&mut GameScenario) -> Vec<ObjectId>,
+    after_build: impl FnOnce(&mut GameRunner),
+    probe: Probe,
+) -> Vec<ObjectId> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let watched = seed(&mut sc);
+    let ping = "This deals 1 damage to any target.";
+    let probe_id = match probe {
+        Probe::Spell(color) => sc
+            .add_spell_to_hand_from_oracle(P0, "Probe Bolt", true, ping)
+            .with_mana_cost(ManaCost::zero())
+            .with_color(vec![color])
+            .id(),
+        Probe::Ability(color) => sc
+            .add_creature(P0, "Probe Pinger", 1, 1)
+            .from_oracle_text("{T}: This creature deals 1 damage to any target.")
+            .with_color(vec![color])
+            .id(),
+    };
+    let mut runner = sc.build();
+    after_build(&mut runner);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let action = match probe {
+        Probe::Spell(_) => GameAction::CastSpell {
+            object_id: probe_id,
+            card_id: runner.state().objects[&probe_id].card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+        Probe::Ability(_) => {
+            let turn = runner.state().turn_number;
+            let obj = runner.state_mut().objects.get_mut(&probe_id).unwrap();
+            obj.summoning_sick = false;
+            obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+            GameAction::ActivateAbility {
+                source_id: probe_id,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            }
+        }
+    };
+    runner.act(action).expect("the probe announces");
+    let WaitingFor::TargetSelection { target_slots, .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected a target slot, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let legal: Vec<ObjectId> = target_slots
+        .iter()
+        .flat_map(|slot| slot.legal_targets.iter())
+        .filter_map(|t| match t {
+            engine::types::ability::TargetRef::Object(o) => Some(*o),
+            _ => None,
+        })
+        .collect();
+    watched
+        .into_iter()
+        .filter(|id| legal.contains(id))
+        .collect()
+}
+
+/// Seeds a creature with the given colors and Oracle text for P0, plus a
+/// vanilla bear for P1; returns `[creature, bear]`.
+fn shielded_and_bear(
+    name: &'static str,
+    colors: Vec<ManaColor>,
+    oracle: &'static str,
+) -> impl FnOnce(&mut GameScenario) -> Vec<ObjectId> {
+    move |sc| {
+        let creature = sc
+            .add_creature(P0, name, 2, 2)
+            .from_oracle_text(oracle)
+            .with_color(colors)
+            .id();
+        let bear = sc.add_creature(P1, "Plain Bear", 2, 2).id();
+        vec![creature, bear]
+    }
+}
+
+/// CR 115.4 + CR 702.16a-style quality: red spells and abilities from red
+/// sources can't target Suq'Ata Firewalker; the bear stays targetable and a
+/// blue spell still targets the Firewalker.
+#[test]
+fn suqata_firewalker_turns_away_red_spells_and_red_abilities() {
+    use ManaColor::{Blue, Red};
+    let seed = || shielded_and_bear("Suq'Ata Firewalker", vec![Blue], SUQATA_FIREWALKER);
+    let [walker, bear] = <[ObjectId; 2]>::try_from(targetable(seed(), Probe::Spell(Blue)))
+        .expect("control: a blue spell targets both");
+    assert_eq!(targetable(seed(), Probe::Spell(Red)), vec![bear]);
+    assert_eq!(targetable(seed(), Probe::Ability(Red)), vec![bear]);
+    assert_eq!(targetable(seed(), Probe::Ability(Blue)), vec![walker, bear]);
+}
+
+/// Mercenary Informer turns away black spells and abilities from black
+/// sources only; Rebel Informer turns away white ones only.
+#[test]
+fn the_informers_turn_away_one_color_each() {
+    use ManaColor::{Black, Red, White};
+    let merc = || shielded_and_bear("Mercenary Informer", vec![White], MERCENARY_INFORMER);
+    let [informer, bear] = <[ObjectId; 2]>::try_from(targetable(merc(), Probe::Spell(Red)))
+        .expect("control: a red spell targets both");
+    assert_eq!(targetable(merc(), Probe::Spell(Black)), vec![bear]);
+    assert_eq!(targetable(merc(), Probe::Ability(Black)), vec![bear]);
+    assert_eq!(
+        targetable(merc(), Probe::Spell(White)),
+        vec![informer, bear]
+    );
+
+    let rebel = || shielded_and_bear("Rebel Informer", vec![Black], REBEL_INFORMER);
+    let [informer, bear] = <[ObjectId; 2]>::try_from(targetable(rebel(), Probe::Spell(Black)))
+        .expect("control: a black spell targets both");
+    assert_eq!(targetable(rebel(), Probe::Spell(White)), vec![bear]);
+    assert_eq!(targetable(rebel(), Probe::Ability(White)), vec![bear]);
+    assert_eq!(
+        targetable(rebel(), Probe::Ability(Red)),
+        vec![informer, bear]
+    );
+}
+
+/// Karplusan Strider: blue or black spells can't target it, but an ability
+/// from a blue source can (the text names spells only).
+#[test]
+fn karplusan_strider_turns_away_blue_and_black_spells_only() {
+    use ManaColor::{Black, Blue, Green};
+    let seed = || shielded_and_bear("Karplusan Strider", vec![Green], KARPLUSAN_STRIDER);
+    let [strider, bear] = <[ObjectId; 2]>::try_from(targetable(seed(), Probe::Spell(Green)))
+        .expect("control: a green spell targets both");
+    assert_eq!(targetable(seed(), Probe::Spell(Blue)), vec![bear]);
+    assert_eq!(targetable(seed(), Probe::Spell(Black)), vec![bear]);
+    assert_eq!(
+        targetable(seed(), Probe::Ability(Blue)),
+        vec![strider, bear]
+    );
+}
+
+/// Spellbane Centaur: P0's creatures (the Centaur and an ally) can't be the
+/// targets of blue spells or abilities from blue sources; the opponent's
+/// bear can, and a red spell targets everyone.
+#[test]
+fn spellbane_centaur_shields_only_your_creatures_from_blue() {
+    use ManaColor::{Blue, Green, Red};
+    let seed = || {
+        |sc: &mut GameScenario| {
+            let centaur = sc
+                .add_creature(P0, "Spellbane Centaur", 3, 3)
+                .from_oracle_text(SPELLBANE_CENTAUR)
+                .with_color(vec![Green])
+                .id();
+            let ally = sc.add_creature(P0, "Friendly Bear", 2, 2).id();
+            let bear = sc.add_creature(P1, "Plain Bear", 2, 2).id();
+            vec![centaur, ally, bear]
+        }
+    };
+    let all = targetable(seed(), Probe::Spell(Red));
+    assert_eq!(all.len(), 3, "control: a red spell targets all three");
+    let bear = all[2];
+    assert_eq!(targetable(seed(), Probe::Spell(Blue)), vec![bear]);
+    assert_eq!(targetable(seed(), Probe::Ability(Blue)), vec![bear]);
+}
+
+/// Dense Foliage: no spell can target any creature (either side), while an
+/// ability still can.
+#[test]
+fn dense_foliage_turns_spells_away_from_every_creature() {
+    use ManaColor::Red;
+    let seed = || {
+        |sc: &mut GameScenario| {
+            sc.add_enchantment_from_oracle(P1, "Dense Foliage", DENSE_FOLIAGE);
+            let mine = sc.add_creature(P0, "Friendly Bear", 2, 2).id();
+            let theirs = sc.add_creature(P1, "Plain Bear", 2, 2).id();
+            vec![mine, theirs]
+        }
+    };
+    assert!(targetable(seed(), Probe::Spell(Red)).is_empty());
+    assert_eq!(targetable(seed(), Probe::Ability(Red)).len(), 2);
+}
+
+/// Spectral Shield: the enchanted creature is 2/4 and can't be the target of
+/// spells; abilities still target it, and the unenchanted bear stays a
+/// legal spell target.
+#[test]
+fn spectral_shield_gives_toughness_and_turns_spells_away() {
+    use ManaColor::Red;
+    // Seeds [host, bear, shield]; the shield is attached once the game is
+    // built and is not itself reported on.
+    let seed = || {
+        |sc: &mut GameScenario| {
+            let host = sc.add_creature(P0, "Shielded Bear", 2, 2).id();
+            let bear = sc.add_creature(P1, "Plain Bear", 2, 2).id();
+            let shield = sc
+                .add_enchantment_from_oracle(P0, "Spectral Shield", SPECTRAL_SHIELD)
+                .with_subtypes(vec!["Aura"])
+                .id();
+            vec![host, bear, shield]
+        }
+    };
+    let attach = |runner: &mut GameRunner| {
+        let ids: Vec<ObjectId> = runner.state().battlefield.iter().copied().collect();
+        let named = |name: &str| {
+            *ids.iter()
+                .find(|id| runner.state().objects[id].name == name)
+                .unwrap()
+        };
+        let (shield, host) = (named("Spectral Shield"), named("Shielded Bear"));
+        engine::game::effects::attach::attach_to(runner.state_mut(), shield, host);
+        engine::game::layers::evaluate_layers(runner.state_mut());
+        assert_eq!(runner.state().objects[&host].toughness, Some(4));
+    };
+    let [host, bear] =
+        <[ObjectId; 2]>::try_from(targetable_after(seed(), attach, Probe::Ability(Red)))
+            .expect("abilities target host and bear");
+    assert_eq!(
+        targetable_after(seed(), attach, Probe::Spell(Red)),
+        vec![bear],
+        "spells can't target the enchanted {host:?}"
+    );
+}
+
+const ANTI_MAGIC_AURA: &str = "Enchant creature\nEnchanted creature can't be the target of spells and can't be enchanted by other Auras.";
+
+/// Anti-Magic Aura: spells can't target the enchanted creature (abilities
+/// can); it stays attached through state-based actions — "other Auras" does
+/// not include itself (CR 704.5m) — and another Aura can't be attached to
+/// the creature (CR 303.4c).
+#[test]
+fn anti_magic_aura_turns_spells_and_other_auras_away() {
+    use ManaColor::Red;
+    let seed = || {
+        |sc: &mut GameScenario| {
+            let host = sc.add_creature(P0, "Warded Bear", 2, 2).id();
+            let bear = sc.add_creature(P1, "Plain Bear", 2, 2).id();
+            sc.add_enchantment_from_oracle(P0, "Anti-Magic Aura", ANTI_MAGIC_AURA)
+                .with_subtypes(vec!["Aura"]);
+            sc.add_enchantment_from_oracle(P1, "Second Aura", "Enchant creature")
+                .with_subtypes(vec!["Aura"]);
+            sc.add_creature(P1, "Third Bear", 2, 2);
+            vec![host, bear]
+        }
+    };
+    let attach = |runner: &mut GameRunner| {
+        let named = |runner: &GameRunner, name: &str| {
+            *runner
+                .state()
+                .battlefield
+                .iter()
+                .find(|id| runner.state().objects[id].name == name)
+                .unwrap()
+        };
+        let (aura, host, second, bear) = (
+            named(runner, "Anti-Magic Aura"),
+            named(runner, "Warded Bear"),
+            named(runner, "Second Aura"),
+            named(runner, "Plain Bear"),
+        );
+        engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+        engine::game::effects::attach::attach_to(runner.state_mut(), second, bear);
+        engine::game::layers::evaluate_layers(runner.state_mut());
+        let mut events = Vec::new();
+        engine::game::sba::check_state_based_actions(runner.state_mut(), &mut events);
+        assert_eq!(runner.state().objects[&aura].zone, Zone::Battlefield);
+        assert_eq!(runner.state().objects[&second].zone, Zone::Battlefield);
+        // Moving the other Aura onto the warded creature is refused; it stays
+        // on the bear.
+        engine::game::effects::attach::attach_to(runner.state_mut(), second, host);
+        engine::game::sba::check_state_based_actions(runner.state_mut(), &mut events);
+        let st = runner.state();
+        assert_eq!(
+            st.objects[&second].attached_to,
+            Some(engine::game::game_object::AttachTarget::Object(bear)),
+            "another Aura can't enchant the warded creature"
+        );
+        assert_eq!(st.objects[&aura].zone, Zone::Battlefield);
+        // Control: the same move onto an unwarded creature goes through.
+        let third = named(runner, "Third Bear");
+        engine::game::effects::attach::attach_to(runner.state_mut(), second, third);
+        assert_eq!(
+            runner.state().objects[&second].attached_to,
+            Some(engine::game::game_object::AttachTarget::Object(third))
+        );
+    };
+    let [host, bear] =
+        <[ObjectId; 2]>::try_from(targetable_after(seed(), attach, Probe::Ability(Red)))
+            .expect("abilities target host and bear");
+    assert_eq!(
+        targetable_after(seed(), attach, Probe::Spell(Red)),
+        vec![bear],
+        "spells can't target the enchanted {host:?}"
+    );
+}
+
+#[test]
+fn targeting_shields_parse_without_gaps() {
+    for (name, types, oracle) in [
+        ("Suq'Ata Firewalker", "Creature", SUQATA_FIREWALKER),
+        ("Mercenary Informer", "Creature", MERCENARY_INFORMER),
+        ("Rebel Informer", "Creature", REBEL_INFORMER),
+        ("Karplusan Strider", "Creature", KARPLUSAN_STRIDER),
+        ("Spellbane Centaur", "Creature", SPELLBANE_CENTAUR),
+        ("Dense Foliage", "Enchantment", DENSE_FOLIAGE),
+    ] {
+        let gaps = gaps_with_subtypes(name, &[], &[types], &[], oracle);
+        assert!(gaps.is_empty(), "{name}: {gaps:?}");
+    }
+    for (name, oracle) in [
+        ("Spectral Shield", SPECTRAL_SHIELD),
+        ("Anti-Magic Aura", ANTI_MAGIC_AURA),
+    ] {
+        let gaps = gaps_with_subtypes(name, &["Enchant"], &["Enchantment"], &["Aura"], oracle);
+        assert!(gaps.is_empty(), "{name}: {gaps:?}");
+    }
+}

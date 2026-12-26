@@ -2924,6 +2924,33 @@ fn all_matching_player_protections(
 /// constructing `StaticMode::Other(name.to_string())` on every call would
 /// allocate in potentially hot paths (damage resolution, sacrifice loops).
 fn check_static_other_by_name(state: &GameState, name: &str, context: &StaticCheckContext) -> bool {
+    check_static_other_by_name_exempting(state, name, context, None)
+}
+
+/// CR 303.4c + CR 704.5m: whether an Aura can't enchant `host_id` — a
+/// `CantBeEnchanted` static affects it. "Can't be enchanted by other Auras"
+/// (Anti-Magic Aura, Consecrate Land) never bars the Aura that carries it,
+/// which is marked `ProtectionDoesNotRemove::Source`.
+pub fn aura_cant_enchant(state: &GameState, host_id: ObjectId, aura_id: ObjectId) -> bool {
+    check_static_other_by_name_exempting(
+        state,
+        "CantBeEnchanted",
+        &StaticCheckContext {
+            target_id: Some(host_id),
+            ..Default::default()
+        },
+        Some(aura_id),
+    )
+}
+
+/// `check_static_other_by_name`, skipping a static of `exempt_source` that
+/// exempts its own source (`ProtectionDoesNotRemove::Source`).
+fn check_static_other_by_name_exempting(
+    state: &GameState,
+    name: &str,
+    context: &StaticCheckContext,
+    exempt_source: Option<ObjectId>,
+) -> bool {
     // CR 604.1: O(1) presence gate on the battlefield/command-zone `Other` static
     // authority ONLY. The `transient_grants_other_static_to_context` fall-through below
     // is a separate authority the index does not fold, so wrap the loop rather than
@@ -2936,6 +2963,12 @@ fn check_static_other_by_name(state: &GameState, name: &str, context: &StaticChe
             match &def.mode {
                 StaticMode::Other(s) if s == name => {}
                 _ => continue,
+            }
+            if exempt_source == Some(source_obj.id)
+                && def.protection_does_not_remove
+                    == Some(crate::types::ability::ProtectionDoesNotRemove::Source)
+            {
+                continue;
             }
             if let Some(ref affected) = def.affected {
                 if !static_filter_matches(state, context, affected, source_obj.id) {

@@ -49355,6 +49355,9 @@ pub struct StaticDefinition {
     /// graveyards as a state-based action by *this* protection instance
     /// (Flickering Ward / Pentarch Ward / Ward cycle / Benevolent Blessing).
     /// Other protection instances from the same quality still apply normally.
+    /// CR 303.4c: on a `CantBeEnchanted` attach prohibition, `Source` marks
+    /// "can't be enchanted by other Auras" (Anti-Magic Aura): the Aura that
+    /// carries it stays legal.
     /// `None` = no exemption (ordinary protection). Serde-defaulted so
     /// pre-existing card-data round-trips unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
