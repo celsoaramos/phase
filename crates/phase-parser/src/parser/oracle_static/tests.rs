@@ -3745,6 +3745,11 @@ fn cant_be_attached_static_splits_from_restriction() {
         "the first clause must be preserved alongside CantBeEnchanted, got {:?}",
         defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
     );
+    // CR 303.4c: "by other Auras" exempts the Aura carrying the prohibition.
+    assert_eq!(
+        cant.protection_does_not_remove,
+        Some(crate::types::ability::ProtectionDoesNotRemove::Source)
+    );
 }
 
 /// CR 702.5 + CR 702.6: A compound "can't be equipped or enchanted" tail yields
@@ -3760,12 +3765,17 @@ fn cant_be_attached_static_splits_both_prohibitions() {
         "expected CantBeEquipped, got {:?}",
         defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
     );
-    assert!(
-        defs.iter()
-            .any(|d| d.mode == StaticMode::Other("CantBeEnchanted".to_string())),
-        "expected CantBeEnchanted, got {:?}",
-        defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
-    );
+    let enchanted = defs
+        .iter()
+        .find(|d| d.mode == StaticMode::Other("CantBeEnchanted".to_string()))
+        .unwrap_or_else(|| {
+            panic!(
+                "expected CantBeEnchanted, got {:?}",
+                defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
+            )
+        });
+    // Without "by other Auras" no Aura is exempt.
+    assert_eq!(enchanted.protection_does_not_remove, None);
 }
 
 /// CR 115.1a + CR 601.2c: Spectral Shield — "Enchanted creature gets +0/+2 and

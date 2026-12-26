@@ -5206,10 +5206,7 @@ fn is_restricted_from_source(
     let Some(source) = state.objects.get(&source_id) else {
         return false;
     };
-    super::functioning_abilities::active_static_definitions(state, obj).any(|def| {
-        let crate::types::statics::StaticMode::CantBeTargetedBy { restriction } = &def.mode else {
-            return false;
-        };
+    let matches = |restriction: &crate::types::statics::TargetingRestriction| {
         targeting_restriction_matches(
             restriction,
             source,
@@ -5218,7 +5215,33 @@ fn is_restricted_from_source(
             obj.controller,
             target_filter,
         )
-    })
+    };
+    // 1. `obj`'s own self-referential restriction (Suq'Ata Firewalker), printed
+    // or granted onto it.
+    let own = super::functioning_abilities::active_static_definitions(state, obj).any(|def| {
+        let crate::types::statics::StaticMode::CantBeTargetedBy { restriction } = &def.mode else {
+            return false;
+        };
+        matches!(def.affected, None | Some(TargetFilter::SelfRef)) && matches(restriction)
+    });
+    // 2. CR 604.1: a restriction a functioning static gives other objects —
+    // "Creatures can't be the targets of spells" (Dense Foliage), "Creatures
+    // you control ..." (Spellbane Centaur), "Enchanted creature ..." (Spectral
+    // Shield). The affected filter decides whether `obj` is one of them.
+    own || (super::functioning_abilities::static_kind_present(
+        state,
+        crate::types::statics::StaticModeKind::CantBeTargetedBy,
+    ) && super::functioning_abilities::game_functioning_statics(state).any(
+        |(source_obj, def)| {
+            let crate::types::statics::StaticMode::CantBeTargetedBy { restriction } = &def.mode
+            else {
+                return false;
+            };
+            !matches!(def.affected, None | Some(TargetFilter::SelfRef))
+                && functioning_static_affects_target(state, source_obj, def, obj)
+                && matches(restriction)
+        },
+    ))
 }
 
 /// CR 115.4 + CR 112.1: is the targeting source a spell (rather than an
@@ -5717,40 +5740,7 @@ fn functioning_static_cant_be_targeted_prohibits(
         let crate::types::statics::StaticMode::CantBeTargeted { ref who } = def.mode else {
             return false;
         };
-        let Some(ref filter) = def.affected else {
-            return false;
-        };
-        // CR 109.2 + CR 109.2a: off the battlefield, `obj` can match only a
-        // conjunctive clause of the filter that positively names its zone; a bare
-        // clause means battlefield permanents, whatever its siblings say. A static
-        // with no off-battlefield clause costs one cheap expansion.
-        let applies_to_obj = |filter: &TargetFilter| {
-            crate::game::filter::matches_target_filter(
-                state,
-                obj.id,
-                filter,
-                &crate::game::filter::FilterContext::from_source(state, source_obj.id),
-            )
-        };
-        let filter_applies = if obj.zone == Zone::Battlefield {
-            applies_to_obj(filter)
-        } else {
-            filter
-                .clauses_naming_zone(obj.zone)
-                .iter()
-                .any(applies_to_obj)
-        };
-        filter_applies
-            && super::static_abilities::static_condition_matches_context(
-                state,
-                source_obj.id,
-                source_obj.controller,
-                def,
-                &super::static_abilities::StaticCheckContext {
-                    target_id: Some(obj.id),
-                    ..Default::default()
-                },
-            )
+        functioning_static_affects_target(state, source_obj, def, obj)
             && super::static_abilities::prohibition_scope_matches_player_anchored(
                 who,
                 source_controller,
@@ -5759,6 +5749,51 @@ fn functioning_static_cant_be_targeted_prohibits(
                 state,
             )
     })
+}
+
+/// CR 604.1 + CR 601.2c: whether a functioning static of `source_obj` affects
+/// `obj` as a would-be target: its `affected` filter names `obj` and its
+/// condition holds.
+fn functioning_static_affects_target(
+    state: &GameState,
+    source_obj: &crate::game::game_object::GameObject,
+    def: &crate::types::ability::StaticDefinition,
+    obj: &crate::game::game_object::GameObject,
+) -> bool {
+    let Some(ref filter) = def.affected else {
+        return false;
+    };
+    // CR 109.2 + CR 109.2a: off the battlefield, `obj` can match only a
+    // conjunctive clause of the filter that positively names its zone; a bare
+    // clause means battlefield permanents, whatever its siblings say. A static
+    // with no off-battlefield clause costs one cheap expansion.
+    let applies_to_obj = |filter: &TargetFilter| {
+        crate::game::filter::matches_target_filter(
+            state,
+            obj.id,
+            filter,
+            &crate::game::filter::FilterContext::from_source(state, source_obj.id),
+        )
+    };
+    let filter_applies = if obj.zone == Zone::Battlefield {
+        applies_to_obj(filter)
+    } else {
+        filter
+            .clauses_naming_zone(obj.zone)
+            .iter()
+            .any(applies_to_obj)
+    };
+    filter_applies
+        && super::static_abilities::static_condition_matches_context(
+            state,
+            source_obj.id,
+            source_obj.controller,
+            def,
+            &super::static_abilities::StaticCheckContext {
+                target_id: Some(obj.id),
+                ..Default::default()
+            },
+        )
 }
 
 /// CR 702.16b + CR 608.2h: Full battlefield targeting check taking an optional source name
