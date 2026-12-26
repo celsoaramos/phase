@@ -29074,3 +29074,500 @@ fn heart_of_bogardan() -> (i32, u32, u32, u32) {
 fn heart_of_bogardan_deals_the_last_upkeep_paid_to_a_player_and_their_creatures() {
     assert_eq!(heart_of_bogardan(), (16, 4, 0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Cartas da lacuna que saem limpas na medição: cada uma jogada pelo texto Oracle.
+// ---------------------------------------------------------------------------
+
+/// Respostas fixas para os prompts de um teste: aceita ou recusa "may",
+/// paga ou não o "unless", escolhe alvos na ordem dada e a opção nomeada.
+struct Answers<'a> {
+    accept: bool,
+    pay: bool,
+    targets: &'a [TargetRef],
+    option: Option<&'a str>,
+}
+
+/// Passa a prioridade e responde aos prompts até a pilha esvaziar.
+fn drive(runner: &mut GameRunner, answers: &Answers<'_>) {
+    let mut chosen = 0;
+    for _ in 0..80 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect {
+                accept: answers.accept,
+            },
+            WaitingFor::UnlessPayment { .. } => GameAction::PayUnlessCost { pay: answers.pay },
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                let target = answers.targets.get(chosen).cloned();
+                chosen += 1;
+                GameAction::ChooseTarget { target }
+            }
+            WaitingFor::NamedChoice { options, .. } => {
+                let wanted = answers.option.expect("opção nomeada");
+                let choice = options
+                    .iter()
+                    .find(|option| option.eq_ignore_ascii_case(wanted))
+                    .unwrap_or_else(|| panic!("opção {wanted} fora de {options:?}"))
+                    .clone();
+                GameAction::ChooseOption { choice }
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!("a pilha não esvaziou");
+}
+
+const EYE_OF_SINGULARITY: &str = "When this enchantment enters, destroy each permanent with the same name as another permanent, except for basic lands. They can't be regenerated.\nWhenever a permanent other than a basic land enters, destroy all other permanents with that name. They can't be regenerated.";
+
+/// Mesa de 3: dois Ursos (de P1 e P2), um Lobo de P0 e duas Forests básicas.
+/// Eye of Singularity entra: os Ursos morrem, o Lobo e as Forests ficam. Depois
+/// P0 conjura outro Lobo: o Lobo antigo morre e o novo fica.
+#[test]
+fn eye_of_singularity_destroys_shared_names_then_older_namesakes() {
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    let mut s = GameScenario::new_n_player(3, 31);
+    s.at_phase(Phase::PreCombatMain);
+    let eye = s
+        .add_enchantment_to_hand_from_oracle(P0, "Eye of Singularity", EYE_OF_SINGULARITY)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 3,
+        })
+        .id();
+    let urso_a = s.add_creature(P1, "Urso", 2, 2).id();
+    let urso_b = s.add_creature(PlayerId(2), "Urso", 2, 2).id();
+    let lobo = s.add_creature(P0, "Lobo", 2, 2).id();
+    let forest_a = s.add_basic_land(P1, ManaColor::Green);
+    let forest_b = s.add_basic_land(PlayerId(2), ManaColor::Green);
+    let novo_lobo = s
+        .add_creature_to_hand(P0, "Lobo", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::White,
+            ManaType::White,
+            ManaType::White,
+            ManaType::White,
+            ManaType::Green,
+        ],
+    );
+    let none = Answers {
+        accept: true,
+        pay: false,
+        targets: &[],
+        option: None,
+    };
+    runner.cast(eye).commit();
+    drive(&mut runner, &none);
+    let zone = |runner: &GameRunner, id: ObjectId| runner.state().objects[&id].zone;
+    assert_eq!(zone(&runner, urso_a), Zone::Graveyard, "Urso de P1");
+    assert_eq!(zone(&runner, urso_b), Zone::Graveyard, "Urso de P2");
+    assert_eq!(zone(&runner, lobo), Zone::Battlefield, "nome único fica");
+    assert_eq!(
+        zone(&runner, forest_a),
+        Zone::Battlefield,
+        "terreno básico fica"
+    );
+    assert_eq!(
+        zone(&runner, forest_b),
+        Zone::Battlefield,
+        "terreno básico fica"
+    );
+    assert_eq!(zone(&runner, eye), Zone::Battlefield);
+
+    runner.cast(novo_lobo).commit();
+    drive(&mut runner, &none);
+    assert_eq!(zone(&runner, lobo), Zone::Graveyard, "o Lobo antigo morre");
+    assert_eq!(
+        zone(&runner, novo_lobo),
+        Zone::Battlefield,
+        "o que entrou fica"
+    );
+    assert_eq!(zone(&runner, forest_a), Zone::Battlefield);
+}
+
+const SWINDLERS_SCHEME: &str = "Whenever an opponent casts a spell from their hand, you may reveal the top card of your library. If it shares a card type with that spell, counter that spell and that opponent may cast the revealed card without paying its mana cost.";
+
+/// Mesa de 3: Swindler's Scheme de P0; P1 (no seu turno) conjura uma mágica
+/// instantânea "Draw a card." da mão. O topo do grimório de P0 é `revealed`.
+/// Devolve (P1 comprou?, vida de P1, onde foi parar a carta revelada).
+fn swindlers_scheme(revealed_is_instant: bool) -> (bool, i32, Zone) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new_n_player(3, 37);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Swindler's Scheme", SWINDLERS_SCHEME);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P1, "Saber", true, "Draw a card.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 0,
+        })
+        .id();
+    s.with_library_top(P1, &["Compra de P1"]);
+    let revealed = if revealed_is_instant {
+        s.add_spell_to_library_top(P0, "Vigor", true)
+            .from_oracle_text("You gain 3 life.")
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::White],
+                generic: 0,
+            })
+            .id()
+    } else {
+        s.add_creature_to_library_top(P0, "Ogro", 3, 3).id()
+    };
+    let mut runner = s.build();
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    give_mana(&mut runner, 1, &[ManaType::Blue]);
+    let hand_before = runner.state().players[1].hand.len();
+    runner.cast(spell).commit();
+    drive(
+        &mut runner,
+        &Answers {
+            accept: true,
+            pay: false,
+            targets: &[],
+            option: None,
+        },
+    );
+    let drew = runner.state().players[1].hand.len() == hand_before;
+    (
+        drew,
+        life(&runner, P1),
+        runner.state().objects[&revealed].zone,
+    )
+}
+
+/// Mesmo tipo (mágica instantânea): a mágica de P1 é anulada e P1 conjura a
+/// revelada de graça (ganha 3 de vida); P1 não compra.
+#[test]
+fn swindlers_scheme_counters_a_spell_sharing_a_type_with_the_revealed_card() {
+    assert_eq!(swindlers_scheme(true), (false, 23, Zone::Graveyard));
+}
+
+/// Controle: a revelada é uma criatura, sem tipo em comum; a mágica resolve.
+#[test]
+fn swindlers_scheme_lets_a_spell_of_another_type_resolve() {
+    assert_eq!(swindlers_scheme(false), (true, 20, Zone::Library));
+}
+
+const MANGARAS_EQUITY: &str = "As this enchantment enters, choose black or red.\nAt the beginning of your upkeep, sacrifice this enchantment unless you pay {1}{W}.\nWhenever a creature of the chosen color deals damage to you or a white creature you control, this enchantment deals that much damage to that creature.";
+
+/// P0 conjura Mangara's Equity escolhendo vermelho; no turno de P1, uma
+/// criatura 2/4 de P1 da cor `attacker_color` ataca P0 sem bloqueio.
+/// Devolve (vida de P0, dano marcado no atacante).
+fn mangaras_equity(attacker_color: engine::types::mana::ManaColor) -> (i32, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new_n_player(2, 41);
+    s.at_phase(Phase::PreCombatMain);
+    let equity = s
+        .add_enchantment_to_hand_from_oracle(P0, "Mangara's Equity", MANGARAS_EQUITY)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White, ManaCostShard::White],
+            generic: 1,
+        })
+        .id();
+    let attacker = s
+        .add_creature(P1, "Atacante", 2, 4)
+        .with_color(vec![attacker_color])
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::White, ManaType::White, ManaType::White],
+    );
+    runner.cast(equity).commit();
+    drive(
+        &mut runner,
+        &Answers {
+            accept: true,
+            pay: false,
+            targets: &[],
+            option: Some("red"),
+        },
+    );
+    assert_eq!(runner.state().objects[&equity].zone, Zone::Battlefield);
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P0))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareBlockers { .. }
+        ) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner.declare_blockers(&[]).expect("sem bloqueio");
+    runner.combat_damage();
+    drive(
+        &mut runner,
+        &Answers {
+            accept: true,
+            pay: false,
+            targets: &[],
+            option: None,
+        },
+    );
+    (
+        life(&runner, P0),
+        runner.state().objects[&attacker].damage_marked,
+    )
+}
+
+/// Criatura vermelha (a cor escolhida) causa 2 a P0: Equity devolve 2 a ela.
+#[test]
+fn mangaras_equity_returns_damage_from_a_creature_of_the_chosen_color() {
+    assert_eq!(
+        mangaras_equity(engine::types::mana::ManaColor::Red),
+        (18, 2)
+    );
+}
+
+/// Controle: criatura preta (cor não escolhida) não sofre nada.
+#[test]
+fn mangaras_equity_ignores_a_creature_of_the_other_color() {
+    assert_eq!(
+        mangaras_equity(engine::types::mana::ManaColor::Black),
+        (18, 0)
+    );
+}
+
+const GURZIGOST: &str = "At the beginning of your upkeep, sacrifice this creature unless you put two cards from your graveyard on the bottom of your library.\n{G}{G}, Discard a card: You may have this creature assign its combat damage this turn as though it weren't blocked.";
+
+/// Gurzigost de P0 com `graveyard` cartas no cemitério. Na manutenção, P0
+/// decide `pay`. Devolve (zona do Gurzigost, cartas no cemitério de P0, cartas
+/// no grimório de P0).
+fn gurzigost(graveyard: usize, pay: bool) -> (Zone, usize, usize) {
+    let mut s = GameScenario::new_n_player(2, 43);
+    s.at_phase(Phase::Untap);
+    let beast = s
+        .add_creature_from_oracle(P0, "Gurzigost", 6, 8, GURZIGOST)
+        .id();
+    for i in 0..graveyard {
+        s.add_creature_to_graveyard(P0, &format!("Carta {i}"), 1, 1);
+    }
+    s.with_library_top(P0, &["Topo A", "Topo B", "Topo C"]);
+    let mut runner = s.build();
+    runner.advance_to_upkeep();
+    let mut pending = Vec::new();
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::UnlessPayment { .. } => {
+                runner
+                    .act(GameAction::PayUnlessCost { pay })
+                    .expect("decide");
+            }
+            WaitingFor::PayCost { .. } | WaitingFor::EffectZoneChoice { .. } => {
+                pending.push(format!("{:?}", runner.state().waiting_for));
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("escolhe as cartas");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?} ({pending:?})"),
+        }
+    }
+    let p0 = &runner.state().players[0];
+    (
+        runner.state().objects[&beast].zone,
+        p0.graveyard.len(),
+        p0.library.len(),
+    )
+}
+
+/// Com duas cartas no cemitério, P0 as põe no fundo do grimório e fica com o
+/// Gurzigost.
+#[test]
+fn gurzigost_stays_when_two_graveyard_cards_go_to_the_library_bottom() {
+    assert_eq!(gurzigost(2, true), (Zone::Battlefield, 0, 5));
+}
+
+/// Controle: P0 não paga e sacrifica o Gurzigost.
+#[test]
+fn gurzigost_is_sacrificed_when_the_upkeep_is_not_paid() {
+    assert_eq!(gurzigost(2, false), (Zone::Graveyard, 3, 3));
+}
+
+const CASE_OF_THE_GATEWAY_EXPRESS: &str = "When this Case enters, choose target creature you don't control. Each creature you control deals 1 damage to that creature.\nTo solve — Three or more creatures attacked this turn. (If unsolved, solve at the beginning of your end step.)\nSolved — Creatures you control get +1/+0.";
+
+/// P0 tem três criaturas 1/1 e conjura Case of the Gateway Express mirando a
+/// muralha 0/9 de P1; depois ataca P1 com `attackers` delas. Devolve (dano na
+/// muralha, poder de uma criatura de P0 na etapa final).
+fn case_of_the_gateway_express(attackers: usize) -> (u32, i32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new_n_player(2, 47);
+    s.at_phase(Phase::PreCombatMain);
+    let case = s
+        .add_enchantment_to_hand_from_oracle(P0, "Case of the Gateway Express", "")
+        .with_subtypes(vec!["Case"])
+        .from_oracle_text_with_keywords(&["Solved"], CASE_OF_THE_GATEWAY_EXPRESS)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 1,
+        })
+        .id();
+    let mine: Vec<ObjectId> = (0..3)
+        .map(|i| s.add_creature(P0, &format!("Soldado {i}"), 1, 1).id())
+        .collect();
+    let wall = s.add_creature(P1, "Muralha", 0, 9).id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::White, ManaType::White]);
+    runner.cast(case).commit();
+    drive(
+        &mut runner,
+        &Answers {
+            accept: true,
+            pay: false,
+            targets: &[TargetRef::Object(wall)],
+            option: None,
+        },
+    );
+    let wall_damage = runner.state().objects[&wall].damage_marked;
+    runner.advance_to_combat();
+    let attacks: Vec<_> = mine
+        .iter()
+        .take(attackers)
+        .map(|id| (*id, AttackTarget::Player(P1)))
+        .collect();
+    runner.declare_attackers(&attacks).expect("ataca");
+    for _ in 0..8 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareBlockers { .. }
+        ) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner.declare_blockers(&[]).expect("sem bloqueio");
+    runner.combat_damage();
+    runner.advance_to_end_step();
+    drive(
+        &mut runner,
+        &Answers {
+            accept: true,
+            pay: false,
+            targets: &[],
+            option: None,
+        },
+    );
+    let power = runner.state().objects[&mine[0]].power.unwrap_or_default();
+    (wall_damage, power)
+}
+
+/// Cada uma das três criaturas causa 1 à muralha; três atacam, o caso é
+/// resolvido na etapa final e as criaturas de P0 ganham +1/+0.
+#[test]
+fn case_of_the_gateway_express_pings_and_solves_after_three_attackers() {
+    assert_eq!(case_of_the_gateway_express(3), (3, 2));
+}
+
+/// Controle: só duas atacam; o caso não é resolvido.
+#[test]
+fn case_of_the_gateway_express_stays_unsolved_after_two_attackers() {
+    assert_eq!(case_of_the_gateway_express(2), (3, 1));
+}
+
+const THE_INNER_LIGHT: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Return target green or white creature card from your graveyard to the battlefield.\nII — Choose target creature. Whenever it deals combat damage to a player this turn, you draw that many cards.\nIII — You gain life equal to the greatest power among creatures you control. Create a Treasure token.";
+
+/// The Inner Light de P0 com uma marca de saga: depois da compra entra a
+/// segunda e o capítulo II mira o rinoceronte 3/3 de P0. No combate atacam
+/// as criaturas de `attackers` (0 = rinoceronte, 1 = urso 2/2). Devolve
+/// quantas cartas P0 comprou no combate.
+fn the_inner_light(attackers: &[usize]) -> usize {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(2, 53);
+    s.at_phase(Phase::Upkeep);
+    let saga = s
+        .add_enchantment_from_oracle(P0, "The Inner Light", "")
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text_with_keywords(&["Treasure"], THE_INNER_LIGHT)
+        .id();
+    s.with_counter(saga, engine::types::counter::CounterType::Lore, 1);
+    let rhino = s.add_creature(P0, "Rinoceronte", 3, 3).id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    s.with_library_top(P0, &["C1", "C2", "C3", "C4", "C5", "C6", "C7"]);
+    let mut runner = s.build();
+    runner.advance_to_phase(Phase::PreCombatMain);
+    drive(
+        &mut runner,
+        &Answers {
+            accept: true,
+            pay: false,
+            targets: &[TargetRef::Object(rhino)],
+            option: None,
+        },
+    );
+    assert_eq!(
+        runner.state().objects[&saga]
+            .counters
+            .get(&engine::types::counter::CounterType::Lore)
+            .copied(),
+        Some(2),
+        "o capítulo II foi alcançado"
+    );
+    let hand_before = runner.state().players[0].hand.len();
+    runner.advance_to_combat();
+    let pool = [rhino, bear];
+    let attacks: Vec<_> = attackers
+        .iter()
+        .map(|i| (pool[*i], AttackTarget::Player(P1)))
+        .collect();
+    runner.declare_attackers(&attacks).expect("ataca");
+    for _ in 0..8 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareBlockers { .. }
+        ) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner.declare_blockers(&[]).expect("sem bloqueio");
+    runner.combat_damage();
+    drive(
+        &mut runner,
+        &Answers {
+            accept: true,
+            pay: false,
+            targets: &[],
+            option: None,
+        },
+    );
+    runner.state().players[0].hand.len() - hand_before
+}
+
+/// O rinoceronte escolhido causa 3 de dano de combate a P1: P0 compra 3.
+#[test]
+fn the_inner_light_chapter_two_draws_the_chosen_creatures_combat_damage() {
+    assert_eq!(the_inner_light(&[0]), 3);
+}
+
+/// Controle: só o urso (não escolhido) ataca; P0 não compra.
+#[test]
+fn the_inner_light_chapter_two_ignores_another_creature() {
+    assert_eq!(the_inner_light(&[1]), 0);
+}
