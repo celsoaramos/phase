@@ -1482,6 +1482,7 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }

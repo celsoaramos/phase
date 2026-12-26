@@ -18352,6 +18352,55 @@ fn graveyard_keyword_grant_clause_flashback() {
 /// quoted ability to the permanent itself while it escaped (the persistent
 /// escape marker, CR 702.138b). Any self-reference subject; a trigger or an
 /// activated ability; a trailing clause past the quote is refused.
+/// CR 615.12 + CR 604.1: a bare "Damage can't be prevented." is a static
+/// covering every source (Leyline of Punishment, Everlasting Torment); a
+/// stated duration is a resolving spell's restriction, not this static.
+#[test]
+fn bare_damage_cant_be_prevented_is_a_global_static() {
+    let def = parse_static_line("Damage can't be prevented.").expect("static");
+    assert_eq!(def.mode, StaticMode::DamageCantBePrevented);
+    assert_eq!(def.affected, Some(TargetFilter::Any));
+    assert!(def.condition.is_none());
+    assert!(parse_static_line("Damage can't be prevented this turn.")
+        .is_none_or(|def| def.mode != StaticMode::DamageCantBePrevented));
+}
+
+/// CR 120.3 + CR 702.80a + CR 702.90b: "All damage is dealt [to you] as
+/// though its source had <wither|infect>." names the recipient in `affected`
+/// and keeps a leading gate; a keyword with no damage result is not read.
+#[test]
+fn damage_dealt_as_though_source_had_names_recipient_and_keyword() {
+    use crate::types::keywords::KeywordKind;
+    let def =
+        parse_static_line("All damage is dealt as though its source had wither.").expect("wither");
+    assert_eq!(
+        def.mode,
+        StaticMode::DamageDealtAsThoughSourceHad {
+            keyword: KeywordKind::Wither
+        }
+    );
+    assert_eq!(def.affected, Some(TargetFilter::Any));
+    let def = parse_static_line(
+        "As long as you have 0 or less life, all damage is dealt to you as though its source had infect.",
+    )
+    .expect("infect");
+    assert_eq!(
+        def.mode,
+        StaticMode::DamageDealtAsThoughSourceHad {
+            keyword: KeywordKind::Infect
+        }
+    );
+    assert_eq!(def.affected, Some(TargetFilter::Controller));
+    assert!(matches!(
+        def.condition,
+        Some(StaticCondition::QuantityComparison { .. })
+    ));
+    assert!(
+        parse_static_line("All damage is dealt as though its source had flying.")
+            .is_none_or(|def| !matches!(def.mode, StaticMode::DamageDealtAsThoughSourceHad { .. }))
+    );
+}
+
 #[test]
 fn self_escapes_with_quoted_ability_is_an_escape_gated_self_grant() {
     for (line, trigger) in [

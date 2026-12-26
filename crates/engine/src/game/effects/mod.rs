@@ -14838,6 +14838,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }

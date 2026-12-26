@@ -96,6 +96,15 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // permanents. Not registry-keyed (mirrors the marker cluster).
             | StaticMode::CantBecomeSuspected
             | StaticMode::CantBeAttacked
+            // CR 615.12: runtime enforcement is the prevention gate in
+            // replacement.rs (`source_damage_cant_be_prevented`), which reads the
+            // source's own static and every functioning permanent's static whose
+            // `affected` filter covers the source. Not registry-keyed.
+            | StaticMode::DamageCantBePrevented
+            // CR 120.3 + CR 702.80a + CR 702.90b: runtime enforcement is
+            // `deal_damage::damage_context_for_recipient`, read as each damage
+            // event is applied. Not registry-keyed.
+            | StaticMode::DamageDealtAsThoughSourceHad { .. }
             | StaticMode::ReduceAbilityCost { .. }
             // CR 118.9 + CR 602.2b: runtime enforcement is
             // `casting::activation_cost_with_alternative_keyword_costs`, which

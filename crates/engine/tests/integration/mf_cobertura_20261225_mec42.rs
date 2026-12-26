@@ -547,3 +547,203 @@ fn skyway_robber_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// --- Everlasting Torment / Phyrexian Unlife -------------------------------------
+
+const EVERLASTING_TORMENT: &str = "Players can't gain life.\nDamage can't be prevented.\nAll damage is dealt as though its source had wither. (A source with wither deals damage to creatures in the form of -1/-1 counters.)";
+
+const LEYLINE_OF_PUNISHMENT: &str = "If this card is in your opening hand, you may begin the game with it on the battlefield.\nPlayers can't gain life.\nDamage can't be prevented.";
+
+const PHYREXIAN_UNLIFE: &str = "You don't lose the game for having 0 or less life.\nAs long as you have 0 or less life, all damage is dealt to you as though its source had infect. (Damage is dealt to you in the form of poison counters.)";
+
+const SUNSPINE_LYNX: &str = "Players can't gain life.\nDamage can't be prevented.\nWhen this creature enters, it deals damage to each player equal to the number of nonbasic lands that player controls.";
+
+const TORMENT_BOLT: &str = "Torment Bolt deals 2 damage to any target.";
+
+struct TormentBoard {
+    runner: GameRunner,
+    bolt: ObjectId,
+    gain: ObjectId,
+    bear: ObjectId,
+}
+
+/// Three players. P0 holds a two-damage instant and a three-life sorcery with
+/// mana for both; P1 controls a 3/3 bear; P2 controls "Prevent all damage that
+/// would be dealt to you." P0 controls `enchantment` (printed Oracle) if any.
+fn torment_board(enchantment: Option<(&str, &str)>) -> TormentBoard {
+    let p2 = PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..2 {
+        sc.add_basic_land(P0, ManaColor::Red);
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    if let Some((name, oracle)) = enchantment {
+        sc.add_enchantment_from_oracle(P0, name, oracle);
+    }
+    let bolt = sc
+        .add_spell_to_hand_from_oracle(P0, "Torment Bolt", true, TORMENT_BOLT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let gain = sc
+        .add_spell_to_hand_from_oracle(P0, "Torment Balm", false, "You gain 3 life.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 0,
+        })
+        .id();
+    let bear = sc.add_creature(P1, "Bear", 3, 3).id();
+    sc.add_enchantment_from_oracle(
+        p2,
+        "Personal Ward",
+        "Prevent all damage that would be dealt to you.",
+    );
+    let mut runner = sc.build();
+    engine::game::layers::flush_layers(runner.state_mut());
+    TormentBoard {
+        runner,
+        bolt,
+        gain,
+        bear,
+    }
+}
+
+fn minus_counters(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id]
+        .counters
+        .get(&CounterType::Minus1Minus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn life(runner: &GameRunner, player: PlayerId) -> i32 {
+    runner.state().players[player.0 as usize].life
+}
+
+fn poison(runner: &GameRunner, player: PlayerId) -> u32 {
+    runner.state().players[player.0 as usize].poison_counters
+}
+
+const TORMENT: Option<(&str, &str)> = Some(("Everlasting Torment", EVERLASTING_TORMENT));
+
+/// CR 120.3d + CR 702.80a: under Everlasting Torment the bolt's damage to the
+/// bear is two -1/-1 counters and no marked damage, though the bolt has no
+/// wither.
+#[test]
+fn everlasting_torment_deals_damage_to_creatures_as_minus_counters() {
+    let mut board = torment_board(TORMENT);
+    board
+        .runner
+        .cast(board.bolt)
+        .target_objects(&[board.bear])
+        .resolve();
+    let bear = &board.runner.state().objects[&board.bear];
+    assert_eq!(bear.damage_marked, 0);
+    assert_eq!(minus_counters(&board.runner, board.bear), 2);
+}
+
+/// Control: without it the bolt marks two damage and puts no counters.
+#[test]
+fn without_everlasting_torment_damage_is_marked_on_the_creature() {
+    let mut board = torment_board(None);
+    board
+        .runner
+        .cast(board.bolt)
+        .target_objects(&[board.bear])
+        .resolve();
+    let bear = &board.runner.state().objects[&board.bear];
+    assert_eq!(bear.damage_marked, 2);
+    assert_eq!(minus_counters(&board.runner, board.bear), 0);
+}
+
+/// CR 615.12: under Everlasting Torment P2's prevention shield prevents none of
+/// the bolt; damage to a player is still life loss (wither acts on creatures
+/// only, CR 120.3a). Control: without it the shield prevents all of it.
+#[test]
+fn everlasting_torment_makes_damage_unpreventable() {
+    let p2 = PlayerId(2);
+    for (enchantment, expected) in [(TORMENT, 18), (None, 20)] {
+        let mut board = torment_board(enchantment);
+        board.runner.cast(board.bolt).target_player(p2).resolve();
+        assert_eq!(life(&board.runner, p2), expected, "{enchantment:?}");
+        assert_eq!(poison(&board.runner, p2), 0);
+    }
+}
+
+/// CR 119.7: players can't gain life under Everlasting Torment. Control:
+/// without it the sorcery gains three.
+#[test]
+fn everlasting_torment_players_cant_gain_life() {
+    for (enchantment, expected) in [(TORMENT, 20), (None, 23)] {
+        let mut board = torment_board(enchantment);
+        board.runner.cast(board.gain).resolve();
+        assert_eq!(life(&board.runner, P0), expected, "{enchantment:?}");
+    }
+}
+
+/// CR 615.12 + CR 604.1: Leyline of Punishment's printed "Damage can't be
+/// prevented." is a static of the permanent, not an until-end-of-turn effect:
+/// it still applies on a later turn.
+#[test]
+fn leyline_of_punishment_damage_cant_be_prevented_on_any_turn() {
+    let p2 = PlayerId(2);
+    let mut board = torment_board(Some(("Leyline of Punishment", LEYLINE_OF_PUNISHMENT)));
+    board.runner.state_mut().turn_number += 3;
+    board.runner.cast(board.bolt).target_player(p2).resolve();
+    assert_eq!(life(&board.runner, p2), 18);
+    // Damage to a creature is marked normally: the Leyline gives no wither.
+    let mut board = torment_board(Some(("Leyline of Punishment", LEYLINE_OF_PUNISHMENT)));
+    board
+        .runner
+        .cast(board.bolt)
+        .target_objects(&[board.bear])
+        .resolve();
+    assert_eq!(board.runner.state().objects[&board.bear].damage_marked, 2);
+}
+
+/// CR 120.3b + CR 702.90b: at 0 life, damage dealt to Phyrexian Unlife's
+/// controller is poison counters and costs no life; damage to the bear is
+/// marked as usual (the static names only "you"). Control: above 0 life the
+/// damage is ordinary life loss.
+#[test]
+fn phyrexian_unlife_turns_damage_to_you_into_poison_at_zero_life() {
+    for (start, life_after, poison_after) in [(0, 0, 2), (5, 3, 0)] {
+        let mut board = torment_board(Some(("Phyrexian Unlife", PHYREXIAN_UNLIFE)));
+        board.runner.state_mut().players[0].life = start;
+        board.runner.cast(board.bolt).target_player(P0).resolve();
+        assert_eq!(life(&board.runner, P0), life_after, "start {start}");
+        assert_eq!(poison(&board.runner, P0), poison_after, "start {start}");
+        assert!(
+            !board.runner.state().players[0].is_eliminated,
+            "start {start}"
+        );
+    }
+}
+
+#[test]
+fn damage_rule_modifying_enchantments_have_no_coverage_gap() {
+    for (name, oracle) in [
+        ("Everlasting Torment", EVERLASTING_TORMENT),
+        ("Leyline of Punishment", LEYLINE_OF_PUNISHMENT),
+        ("Phyrexian Unlife", PHYREXIAN_UNLIFE),
+    ] {
+        assert_eq!(
+            gaps_with_subtypes(name, &[], &["Enchantment"], &[], oracle),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        gaps_with_subtypes(
+            "Sunspine Lynx",
+            &[],
+            &["Creature"],
+            &["Elemental", "Cat"],
+            SUNSPINE_LYNX
+        ),
+        Vec::<String>::new()
+    );
+}

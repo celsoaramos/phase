@@ -961,6 +961,67 @@ pub(crate) fn parse_damage_not_removed_during_cleanup(
     )
 }
 
+/// CR 615.12 + CR 604.1: the bare, unscoped "Damage can't be prevented." printed
+/// on a permanent (Leyline of Punishment, Everlasting Torment) — a static that
+/// makes every source's damage unpreventable while the permanent is on the
+/// battlefield. A stated duration ("... this turn", Skullcrack) or any other
+/// tail is a resolving spell's one-shot restriction and declines here.
+pub(crate) fn parse_global_damage_cant_be_prevented(
+    tp: &TextPair,
+    text: &str,
+) -> Option<StaticDefinition> {
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("damage can't be prevented"),
+        opt(tag(".")),
+    ))
+    .parse(tp.lower.trim_end())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::DamageCantBePrevented)
+            .affected(TargetFilter::Any)
+            .description(text.to_string()),
+    )
+}
+
+/// CR 120.3 + CR 702.80a + CR 702.90b + CR 702.90c: "All damage is dealt
+/// [to you] as though its source had <wither|infect>." (Everlasting Torment;
+/// Phyrexian Unlife's gated body). `affected` names the damage RECIPIENT: every
+/// recipient for the bare form, the controller for "to you". Only the
+/// damage-result keywords the damage pipeline consults are accepted, so any
+/// other keyword stays an honest gap.
+pub(crate) fn parse_damage_dealt_as_though_source_had(
+    tp: &TextPair,
+    text: &str,
+) -> Option<StaticDefinition> {
+    use crate::types::keywords::KeywordKind;
+    let (_, (recipient, keyword)) = all_consuming(terminated(
+        preceded(
+            tag::<_, _, OracleError<'_>>("all damage is dealt"),
+            (
+                alt((
+                    value(TargetFilter::Controller, tag(" to you")),
+                    value(TargetFilter::Any, tag("")),
+                )),
+                preceded(
+                    tag(" as though its source had "),
+                    alt((
+                        value(KeywordKind::Wither, tag("wither")),
+                        value(KeywordKind::Infect, tag("infect")),
+                    )),
+                ),
+            ),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(tp.lower.trim_end())
+    .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::DamageDealtAsThoughSourceHad { keyword })
+            .affected(recipient)
+            .description(text.to_string()),
+    )
+}
+
 /// CR 120.6 + CR 704.5g: "Lethal damage dealt to <subject> is determined by their power rather
 /// than their toughness." (Zilortha, Strength Incarnate). Exact grammar on purpose: only the
 /// power-for-toughness substitution is modelled, so any other shape keeps its honest
@@ -1282,6 +1343,15 @@ pub(crate) fn parse_static_line_inner(
     if let Some(def) = parse_damage_not_removed_during_cleanup(&tp, &text) {
         return Some(def);
     }
+    // CR 615.12: "Damage can't be prevented." printed on a permanent.
+    if let Some(def) = parse_global_damage_cant_be_prevented(&tp, &text) {
+        return Some(def);
+    }
+    // CR 120.3 + CR 702.80a + CR 702.90b: "All damage is dealt ... as though its
+    // source had wither/infect."
+    if let Some(def) = parse_damage_dealt_as_though_source_had(&tp, &text) {
+        return Some(def);
+    }
     // CR 120.6 + CR 704.5g: "Lethal damage dealt to [subject] is determined by their power
     // rather than their toughness." (Zilortha, Strength Incarnate).
     if let Some(def) = try_parse_lethal_damage_determined_by_power_static(&text, &lower) {
@@ -1519,6 +1589,26 @@ pub(crate) fn parse_static_line_inner(
                 let effect_lower = split.effect_text.to_lowercase();
                 if let Some(mut def) =
                     try_parse_graveyard_cast_permission(&split.effect_text, &effect_lower)
+                {
+                    if let Some(condition) = parse_static_condition(&split.condition_text) {
+                        attach_leading_condition(&mut def, condition);
+                        def.description = Some(text.to_string());
+                        return Some(def);
+                    }
+                }
+            }
+            // CR 611.3a + CR 120.3 + CR 615.12: "As long as <condition>, all
+            // damage is dealt to you as though its source had infect." (Phyrexian
+            // Unlife). The damage rule-modification statics are end-anchored, so
+            // the canonical rewrite's trailing gate defeats them: parse the
+            // isolated effect clause and attach the gate, only when it is typed.
+            {
+                let effect_lower = split.effect_text.to_lowercase();
+                let tp_effect = TextPair::new(&split.effect_text, &effect_lower);
+                if let Some(mut def) =
+                    parse_damage_dealt_as_though_source_had(&tp_effect, &split.effect_text).or_else(
+                        || parse_global_damage_cant_be_prevented(&tp_effect, &split.effect_text),
+                    )
                 {
                     if let Some(condition) = parse_static_condition(&split.condition_text) {
                         attach_leading_condition(&mut def, condition);

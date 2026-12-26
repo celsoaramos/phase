@@ -9042,7 +9042,22 @@ fn source_damage_cant_be_prevented(state: &GameState, source: ObjectId) -> bool 
             def.mode == crate::types::statics::StaticMode::DamageCantBePrevented
                 && matches!(def.affected, None | Some(TargetFilter::SelfRef))
         })
-    })
+    }) || damage_cant_be_prevented_by_permanent(state, source)
+}
+
+/// CR 615.12 + CR 604.1: a permanent's (or emblem's) functioning static whose
+/// `affected` filter covers this damage source makes the damage unpreventable
+/// (Leyline of Punishment, Everlasting Torment: "Damage can't be prevented.",
+/// `affected = Any`). Read as the damage would be dealt.
+fn damage_cant_be_prevented_by_permanent(state: &GameState, source: ObjectId) -> bool {
+    super::static_abilities::check_static_ability(
+        state,
+        crate::types::statics::StaticMode::DamageCantBePrevented,
+        &super::static_abilities::StaticCheckContext {
+            target_id: Some(source),
+            ..Default::default()
+        },
+    )
 }
 
 /// CR 615.12: the proportional, mandatory self-removal class reads the damage
