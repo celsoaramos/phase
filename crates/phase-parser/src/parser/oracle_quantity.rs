@@ -997,6 +997,52 @@ pub fn parse_cda_quantity(text: &str) -> Option<QuantityExpr> {
     parse_cda_quantity_with_context(text, &mut ctx)
 }
 
+/// "<quantity> plus|minus <quantity or integer>" — the shared binary arithmetic
+/// tail (a negative total clamps to 0 at runtime, CR 107.1b). `wrap_left`
+/// applies a tighter-binding operator to the left operand (a leading
+/// "twice"), so it never swallows the trailing term.
+fn parse_additive_tail(
+    text: &str,
+    ctx: &mut ParseContext,
+    wrap_left: impl Fn(QuantityExpr) -> QuantityExpr,
+) -> Option<QuantityExpr> {
+    for (separator, negate) in [(" plus ", false), (" minus ", true)] {
+        let Ok((_, (left_text, right_text))) = nom_primitives::split_once_on(text, separator)
+        else {
+            continue;
+        };
+        let Some(left) = parse_cda_quantity_with_context(left_text, ctx) else {
+            continue;
+        };
+        let left = wrap_left(left);
+        // Right operand is either another dynamic quantity (→ Sum) or a bare
+        // integer offset (→ Offset).
+        if let Some(right) = parse_cda_quantity_with_context(right_text, ctx) {
+            let right = if negate {
+                QuantityExpr::Multiply {
+                    factor: -1,
+                    inner: Box::new(right),
+                }
+            } else {
+                right
+            };
+            return Some(QuantityExpr::Sum {
+                exprs: vec![left, right],
+            });
+        }
+        if let Ok((rest, n)) = nom_primitives::parse_number(right_text.trim()) {
+            if rest.trim().is_empty() {
+                let offset = if negate { -(n as i32) } else { n as i32 };
+                return Some(QuantityExpr::Offset {
+                    inner: Box::new(left),
+                    offset,
+                });
+            }
+        }
+    }
+    None
+}
+
 pub(crate) fn parse_cda_quantity_with_context(
     text: &str,
     ctx: &mut ParseContext,
@@ -1145,6 +1191,16 @@ pub(crate) fn parse_cda_quantity_with_context(
     // count positions, so `N times <quantity>` has one grammar across CDA and
     // imperative consumers.
     if let Ok((rest, factor)) = parse_count_multiplier(text) {
+        // The multiplier binds tighter than a trailing plus/minus —
+        // "twice the number of age counters on ~ minus 2" (Heart of Bogardan)
+        // is 2×N − 2, not 2×(N − 2).
+        let multiplied = |left: QuantityExpr| QuantityExpr::Multiply {
+            factor,
+            inner: Box::new(left),
+        };
+        if let Some(expr) = parse_additive_tail(rest, ctx, multiplied) {
+            return Some(expr);
+        }
         if let Some(inner) = parse_cda_quantity_with_context(rest, ctx) {
             return Some(QuantityExpr::Multiply {
                 factor,
@@ -1273,7 +1329,7 @@ pub(crate) fn parse_cda_quantity_with_context(
         }
     }
 
-    // CR 107.x: Binary arithmetic over two dynamic quantities, e.g. "the number
+    // Binary arithmetic over two dynamic quantities, e.g. "the number
     // of Caves you control plus the number of Cave cards in your graveyard"
     // (Calamitous Cave-In) or "the number of cards in their hand minus 4"
     // (Bant Charm class). Composes the existing Sum/Multiply/Offset variants
@@ -1285,38 +1341,8 @@ pub(crate) fn parse_cda_quantity_with_context(
     // itself a dynamic quantity, so single refs and unparseable tails fall
     // through untouched. The runtime clamps a negative total to 0 (CR 107.1b),
     // matching the existing "N minus inner" handling.
-    for (separator, negate) in [(" plus ", false), (" minus ", true)] {
-        let Ok((_, (left_text, right_text))) = nom_primitives::split_once_on(text, separator)
-        else {
-            continue;
-        };
-        let Some(left) = parse_cda_quantity_with_context(left_text, ctx) else {
-            continue;
-        };
-        // Right operand is either another dynamic quantity (→ Sum) or a bare
-        // integer offset (→ Offset).
-        if let Some(right) = parse_cda_quantity_with_context(right_text, ctx) {
-            let right = if negate {
-                QuantityExpr::Multiply {
-                    factor: -1,
-                    inner: Box::new(right),
-                }
-            } else {
-                right
-            };
-            return Some(QuantityExpr::Sum {
-                exprs: vec![left, right],
-            });
-        }
-        if let Ok((rest, n)) = nom_primitives::parse_number(right_text.trim()) {
-            if rest.trim().is_empty() {
-                let offset = if negate { -(n as i32) } else { n as i32 };
-                return Some(QuantityExpr::Offset {
-                    inner: Box::new(left),
-                    offset,
-                });
-            }
-        }
+    if let Some(expr) = parse_additive_tail(text, ctx, |left| left) {
+        return Some(expr);
     }
 
     // CR 202.3 + CR 208.2a: "the greatest <prop> among <A> and <B>" where A and B
@@ -8295,6 +8321,33 @@ mod tests {
             }
             other => panic!("Expected Multiply, got {other:?}"),
         }
+    }
+
+    /// A leading "twice" binds tighter than a trailing plus/minus: "twice N
+    /// minus 2" is 2N − 2 (Heart of Bogardan), "twice N plus M" is 2N + M.
+    #[test]
+    fn cda_quantity_twice_binds_before_plus_minus() {
+        let twice = |qty: QuantityExpr| QuantityExpr::Multiply {
+            factor: 2,
+            inner: Box::new(qty),
+        };
+        let creatures = parse_cda_quantity("the number of creatures you control").unwrap();
+        let cards = parse_cda_quantity("the number of cards in your hand").unwrap();
+        assert_eq!(
+            parse_cda_quantity("twice the number of creatures you control minus 2"),
+            Some(QuantityExpr::Offset {
+                inner: Box::new(twice(creatures.clone())),
+                offset: -2,
+            })
+        );
+        assert_eq!(
+            parse_cda_quantity(
+                "twice the number of creatures you control plus the number of cards in your hand"
+            ),
+            Some(QuantityExpr::Sum {
+                exprs: vec![twice(creatures), cards],
+            })
+        );
     }
 
     #[test]

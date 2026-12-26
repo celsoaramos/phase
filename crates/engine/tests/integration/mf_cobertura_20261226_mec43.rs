@@ -1698,3 +1698,71 @@ fn delightful_discovery_ignores_your_own_spells() {
         }
     );
 }
+
+const HEART_OF_BOGARDAN: &str = "Cumulative upkeep {2} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhen a player doesn't pay this enchantment's cumulative upkeep, this enchantment deals X damage to target player or planeswalker and each creature that player or that planeswalker's controller controls, where X is twice the number of age counters on this enchantment minus 2.";
+
+/// Heart of Bogardan under P0 with `age` age counters, at P0's upkeep in a
+/// three-player game; P0 declines the cumulative upkeep and the unpaid
+/// trigger targets P1. Returns the runner and the creatures of P0, P1, P2.
+fn heart_of_bogardan_unpaid(age: u32) -> (GameRunner, [ObjectId; 3]) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 44);
+    sc.at_phase(Phase::Untap);
+    let heart = sc
+        .add_enchantment_from_oracle(P0, "Heart of Bogardan", HEART_OF_BOGARDAN)
+        .id();
+    sc.with_counter(heart, CounterType::Age, age);
+    let mine = sc.add_creature(P0, "Own Giant", 1, 10).id();
+    let theirs = sc.add_creature(P1, "Target Giant", 1, 10).id();
+    let other = sc.add_creature(p2, "Bystander Giant", 1, 10).id();
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    runner.resolve_top();
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::UnlessPayment { player, .. } if player == P0),
+        "reach: P0 is asked to pay; got {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::PayUnlessCost { pay: false })
+        .expect("declining is legal");
+    for _ in 0..6 {
+        match &runner.state().waiting_for {
+            WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Player(P1)],
+                    })
+                    .expect("P1 is a legal target");
+            }
+            _ if runner.state().stack.is_empty() => break,
+            _ => runner.resolve_top(),
+        }
+    }
+    assert_eq!(runner.state().objects[&heart].zone, Zone::Graveyard);
+    (runner, [mine, theirs, other])
+}
+
+#[test]
+fn heart_of_bogardan_deals_twice_its_age_minus_two() {
+    // Third age counter: X = 2×3 − 2 = 4 to P1 and P1's creature only.
+    let (runner, [mine, theirs, other]) = heart_of_bogardan_unpaid(2);
+    let st = runner.state();
+    assert_eq!(st.players[1].life, 16);
+    assert_eq!(st.objects[&theirs].damage_marked, 4);
+    assert_eq!(st.objects[&mine].damage_marked, 0);
+    assert_eq!(st.objects[&other].damage_marked, 0);
+    assert_eq!((st.players[0].life, st.players[2].life), (20, 20));
+}
+
+#[test]
+fn heart_of_bogardan_deals_nothing_at_its_first_age_counter() {
+    // Control: first age counter, X = 2×1 − 2 = 0.
+    let (runner, [_, theirs, _]) = heart_of_bogardan_unpaid(0);
+    let st = runner.state();
+    assert_eq!(st.players[1].life, 20);
+    assert_eq!(st.objects[&theirs].damage_marked, 0);
+}
