@@ -4081,6 +4081,16 @@ fn parse_spell_history_clause(
                     default_controller.clone(),
                     alt((tag("you've cast"), tag("you cast"))),
                 ),
+                // CR 102.3: "your opponents have cast" counts only
+                // the spells the controller's opponents cast (Delightful
+                // Discovery), never the controller's own.
+                value(
+                    CountScope::Opponents,
+                    preceded(
+                        opt(tag("your ")),
+                        alt((tag("opponents have cast"), tag("opponents cast"))),
+                    ),
+                ),
                 // CR 601.2i: a subjectless "spells cast this turn" counts the
                 // spells every player cast ("one plus the number of spells
                 // cast this turn" — Magus of the Mind).
@@ -8996,6 +9006,31 @@ mod tests {
             panic!("spells cast this turn must parse");
         };
         assert_eq!(scope, CountScope::All);
+    }
+
+    /// CR 102.3: "spells your opponents have cast this turn" counts only the
+    /// opponents' spells, in both the CDA and the `for each` positions.
+    #[test]
+    fn spells_your_opponents_have_cast_counts_opponents_only() {
+        for text in [
+            "the number of spells your opponents have cast this turn",
+            "the number of instant spells your opponents have cast this turn",
+        ] {
+            let Some(QuantityExpr::Ref {
+                qty: QuantityRef::SpellsCast { scope, .. },
+            }) = parse_cda_quantity(text)
+            else {
+                panic!("{text} must parse");
+            };
+            assert_eq!(scope, CountScope::Opponents, "{text}");
+        }
+        let Some(QuantityExpr::Ref {
+            qty: QuantityRef::SpellsCast { scope, filter, .. },
+        }) = parse_for_each_clause_expr("spell your opponents have cast this turn")
+        else {
+            panic!("for-each opponents' spells must parse");
+        };
+        assert_eq!((scope, filter), (CountScope::Opponents, None));
     }
 
     #[test]

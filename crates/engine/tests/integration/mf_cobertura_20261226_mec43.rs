@@ -1605,3 +1605,96 @@ fn targeting_shields_parse_without_gaps() {
         assert!(gaps.is_empty(), "{name}: {gaps:?}");
     }
 }
+
+const DELIGHTFUL_DISCOVERY: &str = "This spell costs {1} less to cast for each spell your opponents have cast this turn.\nScry 2, then draw two cards. (To scry 2, look at the top two cards of your library, then put any number of them on the bottom and the rest on top in any order.)";
+
+/// Delightful Discovery on P0's turn in a three-player game after P0 cast one
+/// spell of its own and the opponents cast `opponent_casts` spells between
+/// them. Returns the runner and the Discovery's id.
+fn delightful_discovery_after(
+    opponent_casts: &[engine::types::player::PlayerId],
+) -> (GameRunner, ObjectId) {
+    use engine::types::game_state::CastingVariant;
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new_n_player(3, 43);
+    sc.at_phase(Phase::PreCombatMain);
+    let discovery = sc
+        .add_spell_to_hand_from_oracle(P0, "Delightful Discovery", true, DELIGHTFUL_DISCOVERY)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 4,
+        })
+        .id();
+    let own = sc
+        .add_spell_to_hand_from_oracle(P0, "Own Spell", true, "You gain 1 life.")
+        .id();
+    let opposing: Vec<_> = opponent_casts
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| {
+            sc.add_spell_to_hand_from_oracle(
+                p,
+                &format!("Opposing Spell {i}"),
+                true,
+                "You gain 1 life.",
+            )
+            .id()
+        })
+        .collect();
+    for i in 0..5 {
+        sc.add_card_to_library_top(P0, &format!("Card {i}"));
+    }
+    sc.with_mana_pool(
+        P0,
+        [ManaType::Blue, ManaType::Colorless]
+            .into_iter()
+            .map(|t| ManaUnit::new(t, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    for (&p, id) in opponent_casts.iter().zip(opposing) {
+        let object = runner.state().objects[&id].clone();
+        engine::game::restrictions::record_spell_cast_from_zone(
+            runner.state_mut(),
+            p,
+            &object,
+            Zone::Hand,
+            CastingVariant::Normal,
+        )
+        .expect("an opponent's cast enters the journal");
+    }
+    runner.cast(own).resolve();
+    (runner, discovery)
+}
+
+#[test]
+fn delightful_discovery_costs_one_less_per_opponent_spell_only() {
+    let p2 = engine::types::player::PlayerId(2);
+    let (mut runner, discovery) = delightful_discovery_after(&[P1, p2, p2]);
+    // Three opposing spells take {3} off; P0's own spell takes off nothing.
+    assert_eq!(
+        engine::game::casting::effective_spell_cost(runner.state(), P0, discovery).unwrap(),
+        ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 1,
+        }
+    );
+    let hand_before = runner.state().players[0].hand.len();
+    runner.cast(discovery).resolve();
+    let st = runner.state();
+    assert_eq!(st.objects[&discovery].zone, Zone::Graveyard);
+    assert_eq!(st.players[0].hand.len(), hand_before - 1 + 2, "draws two");
+}
+
+#[test]
+fn delightful_discovery_ignores_your_own_spells() {
+    // Control: only P0 cast a spell this turn — full {4}{U}.
+    let (runner, discovery) = delightful_discovery_after(&[]);
+    assert_eq!(
+        engine::game::casting::effective_spell_cost(runner.state(), P0, discovery).unwrap(),
+        ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 4,
+        }
+    );
+}
