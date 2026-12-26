@@ -4880,6 +4880,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         // Counter-adjacent near-misses: neither keys the pool. `Modified`
         // (CR 700.9) is a three-leg disjunction (counters OR equipped OR
         // enchanted) — its counters leg alone is insufficient to scope a

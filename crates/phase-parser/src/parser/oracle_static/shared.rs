@@ -1519,6 +1519,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary

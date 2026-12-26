@@ -382,6 +382,7 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary

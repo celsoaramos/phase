@@ -2247,6 +2247,12 @@ pub struct SpellCastRecord {
     /// cast-time for per-turn spell-history filters ("first kicked spell each turn").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub was_kicked: bool,
+    /// CR 106.3 + CR 601.2h: every subtype among the sources whose mana was spent
+    /// on this cast, captured at cast-time for per-turn spell-history filters
+    /// ("the first spell you cast each turn that mana from a Treasure was spent
+    /// to cast").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mana_source_subtypes: Vec<String>,
     /// CR 400.7: Storage id of the spell object this record was created for. The
     /// engine keeps ObjectId STABLE across zone changes — `zones::move_to_zone`
     /// never reallocates ids; instead `reset_for_battlefield_entry` bumps the
@@ -2312,6 +2318,7 @@ impl Default for SpellCastRecord {
             from_outside_game: false,
             cast_variant: CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             prepared_copy_source: None,
             linked_exile: Vec::new(),

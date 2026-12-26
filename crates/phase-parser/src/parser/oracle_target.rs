@@ -7668,6 +7668,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::SpentManaFromSubtype { .. }
         | FilterProp::HasManaAbility
         | FilterProp::CouldProduceMana { .. }
         | FilterProp::TopOfLibrary
@@ -12444,6 +12445,21 @@ fn parse_card_action_this_turn_suffix(
             value(
                 ThisTurnCardAction::Surveilled,
                 (alt((tag("you've "), tag("you have "))), tag("surveilled")),
+            ),
+            // CR 702.29a: cycling a card discards it, so "you cycled or
+            // discarded" names the discarded cards (Shadow of the Grave). A
+            // player's own discards are the only ones in that player's graveyard.
+            value(
+                ThisTurnCardAction::Discarded,
+                (
+                    opt(tag("that ")),
+                    alt((tag("you've "), tag("you have "), tag("you "))),
+                    alt((
+                        tag("cycled or discarded"),
+                        tag("discarded or cycled"),
+                        tag("discarded"),
+                    )),
+                ),
             ),
         )),
         tag(" this turn"),

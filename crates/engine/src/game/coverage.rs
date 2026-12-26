@@ -1467,6 +1467,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::HasAdventure => parts.push("with an Adventure".into()),
             FilterProp::DoubleFaced => parts.push("double-faced".into()),
             FilterProp::WasKicked => parts.push("kicked".into()),
+            FilterProp::SpentManaFromSubtype { subtype } => {
+                parts.push(format!("cast with mana from a {subtype}"))
+            }
             FilterProp::HasXInActivationCost => parts.push("with {X} in activation cost".into()),
             FilterProp::HasManaAbility => parts.push("with a mana ability".into()),
             FilterProp::CouldProduceMana { mana } => {

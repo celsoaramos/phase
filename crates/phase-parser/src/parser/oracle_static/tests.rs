@@ -30866,7 +30866,7 @@ fn static_tardis_bay_post_timing_mv_qualifier_declined_to_existing() {
     // phrase ("during each of your turns"), which the shared first-spell parser
     // discards. The keyword-grant trailing-residue guard therefore declines the
     // gated form and falls through to the existing gateless static (no regression,
-    // no MV-blind gate). Tracked coverage gap, like Rain of Riches.
+    // no MV-blind gate). Tracked coverage gap.
     let def = parse_static_line(
         "The first spell you cast during each of your turns with mana value 2 or greater has cascade.",
     )
@@ -30884,11 +30884,10 @@ fn static_tardis_bay_post_timing_mv_qualifier_declined_to_existing() {
 }
 
 #[test]
-fn static_rain_of_riches_treasure_qualifier_declined_to_existing() {
-    // CR 601.2f: Rain of Riches — "that mana from a Treasure was spent to cast" is
-    // unrepresentable and sits in the post-timing discarded region. The trailing-
-    // residue guard declines the gated form (no Treasure-blind gate); the existing
-    // gateless static is preserved (unchanged-broken, not regressed).
+fn static_rain_of_riches_gates_the_first_treasure_paid_spell() {
+    // CR 106.3 + CR 601.2h: "that mana from a Treasure was spent to cast" sits after
+    // the timing phrase and narrows both the granted spell and the spells the
+    // "first … each turn" gate counts.
     let def = parse_static_line(
         "The first spell you cast each turn that mana from a Treasure was spent to cast has cascade.",
     )
@@ -30899,10 +30898,28 @@ fn static_rain_of_riches_treasure_qualifier_declined_to_existing() {
             keyword: Keyword::Cascade,
         }
     );
-    assert_eq!(
-        def.condition, None,
-        "unrepresentable Treasure qualifier must fall through to the gateless static"
-    );
+    let treasure = FilterProp::SpentManaFromSubtype {
+        subtype: "Treasure".to_string(),
+    };
+    let Some(TargetFilter::Typed(affected)) = &def.affected else {
+        panic!("expected Typed affected, got {:?}", def.affected);
+    };
+    assert!(affected.properties.contains(&treasure));
+    let Some(StaticCondition::QuantityComparison {
+        lhs:
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::SpellsCast {
+                        filter: Some(TargetFilter::Typed(counted)),
+                        ..
+                    },
+            },
+        ..
+    }) = &def.condition
+    else {
+        panic!("expected the first-spell gate, got {:?}", def.condition);
+    };
+    assert!(counted.properties.contains(&treasure));
 }
 
 #[test]

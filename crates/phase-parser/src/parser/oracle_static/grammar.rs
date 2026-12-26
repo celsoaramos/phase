@@ -10,6 +10,7 @@ use super::support::*;
 use crate::parser::oracle_effect::parse_effect_chain_with_context_ability_root;
 use crate::parser::oracle_nom::defender_exception;
 use crate::parser::oracle_nom::defender_exception::DefenderExceptionSegment;
+use crate::parser::oracle_nom::error::oracle_err;
 use crate::types::ability::PlayerFilter;
 use crate::types::ability::TurnWindow;
 use nom::character::complete::{alphanumeric1, char, digit1, one_of};
@@ -2727,10 +2728,54 @@ pub(crate) fn parse_nth_qualified_spell_filter(lower: &str) -> NthQualifiedSpell
             filters: vec![a, b],
         },
     };
+    // CR 106.3: "… each turn that mana from a Treasure was spent to cast".
+    let filter = match text_after_first_spell_timing(post) {
+        Some(tail) => match parse_mana_source_spent_to_cast_clause(tail) {
+            Ok((_, subtype)) => with_mana_source_subtype(filter, subtype),
+            Err(_) => filter,
+        },
+        None => filter,
+    };
     NthQualifiedSpell::Supported {
         filter,
         timing,
         ordinal,
+    }
+}
+
+/// The text after the timing phrase of a first-qualified-spell subject.
+fn text_after_first_spell_timing(post: &str) -> Option<&str> {
+    nom_primitives::scan_preceded(post.trim(), parse_first_spell_timing_phrase)
+        .map(|(_, _, after)| after)
+}
+
+/// CR 106.3 + CR 601.2h: " that mana from a <subtype> was spent to cast" at the
+/// head of the text after the timing phrase (Rain of Riches). Returns the
+/// canonical subtype.
+fn parse_mana_source_spent_to_cast_clause(input: &str) -> OracleResult<'_, String> {
+    let (rest, _) = (space0, tag("that mana from "), alt((tag("an "), tag("a ")))).parse(input)?;
+    let (rest, noun) =
+        terminated(take_until(" was spent to cast"), tag(" was spent to cast")).parse(rest)?;
+    match parse_subtype(noun) {
+        Some((subtype, consumed)) if consumed == noun.len() => Ok((rest, subtype)),
+        _ => Err(oracle_err(input)),
+    }
+}
+
+/// Narrow `filter` to spells cast with mana from a source of `subtype`.
+fn with_mana_source_subtype(filter: TargetFilter, subtype: String) -> TargetFilter {
+    let prop = FilterProp::SpentManaFromSubtype { subtype };
+    match filter {
+        TargetFilter::Typed(mut typed) => {
+            typed.properties.push(prop);
+            TargetFilter::Typed(typed)
+        }
+        other => TargetFilter::And {
+            filters: vec![
+                other,
+                TargetFilter::Typed(TypedFilter::card().properties(vec![prop])),
+            ],
+        },
     }
 }
 
@@ -2743,9 +2788,10 @@ pub(crate) fn parse_nth_qualified_spell_filter(lower: &str) -> NthQualifiedSpell
 /// …"). On the keyword-grant path the grant verb was already split off by the
 /// caller, so a clean subject must terminate at the timing phrase. Any trailing
 /// residue means an unrepresentable qualifier sits in the discarded region
-/// (Rain of Riches' "that mana from a Treasure was spent to cast"; TARDIS Bay's
-/// post-timing "with mana value 2 or greater"), so the keyword-grant caller must
-/// decline rather than emit a residue-blind gate.
+/// (TARDIS Bay's post-timing "with mana value 2 or greater"), so the
+/// keyword-grant caller must decline rather than emit a residue-blind gate. The
+/// one post-timing qualifier the filter parser reads is "that mana from a
+/// <subtype> was spent to cast" (Rain of Riches).
 ///
 /// Lives next to the parser whose discard it audits. Called ONLY from the
 /// keyword-grant arm — the cost-modifier consumer legitimately expects trailing
@@ -2758,12 +2804,12 @@ pub(crate) fn nth_qualified_spell_subject_fully_consumed(subject: &str) -> bool 
     let Some((_, post)) = split_first_spell_cast_region(after_prefix) else {
         return false;
     };
-    let Some((_, _, after_timing)) =
-        nom_primitives::scan_preceded(post.trim(), parse_first_spell_timing_phrase)
-    else {
+    let Some(after_timing) = text_after_first_spell_timing(post) else {
         return false;
     };
-    after_timing.trim().is_empty()
+    let residue =
+        parse_mana_source_spent_to_cast_clause(after_timing).map_or(after_timing, |(rest, _)| rest);
+    residue.trim().is_empty()
 }
 
 fn split_first_spell_cast_region(subject: &str) -> Option<(&str, &str)> {
