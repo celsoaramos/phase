@@ -1,5 +1,4 @@
 use crate::support::shared_card_db;
-use engine::ai_support::legal_actions;
 use engine::game::casting::activated_ability_definitions;
 use engine::game::combat::AttackTarget;
 use engine::game::effects::resolve_effect;
@@ -3452,72 +3451,4 @@ fn teyo_attack_direction_survives_imprisoned_in_the_moon() {
         runner.state().combat.as_ref().unwrap().attackers[0].defending_player,
         p2
     );
-}
-
-/// Richlau, Headmaster stopped being a coverage gap when "If it's a … card" started to read
-/// the card's characteristics; this plays the whole ability. Returns the chosen card's
-/// position from the top of P0's library and whether it got +2/+2.
-fn richlau_returns(is_creature: bool) -> (usize, bool) {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PostCombatMain);
-    scenario.add_creature_from_oracle(
-        P0,
-        "Richlau, Headmaster",
-        2,
-        4,
-        "At the beginning of your end step, you may pay {1}. When you do, target artifact card \
-         in your graveyard perpetually gains \"This spell costs {1} less to cast.\" If it's a \
-         creature or Vehicle card, it perpetually gets +2/+2. Put it into your library second \
-         from the top.",
-    );
-    scenario.add_basic_land(P0, ManaColor::White);
-    scenario.with_library_top(P0, &["Island"; 4]);
-    let card = scenario.add_real_card(
-        P0,
-        if is_creature {
-            "Walking Ballista"
-        } else {
-            "Sol Ring"
-        },
-        Zone::Graveyard,
-        shared_card_db().expect("integration card fixture"),
-    );
-    let mut runner = scenario.build();
-    for _ in 0..40 {
-        if runner.state().objects[&card].zone == Zone::Library {
-            let position = runner.state().players[0]
-                .library
-                .iter()
-                .position(|id| *id == card)
-                .expect("the card is in its owner's library");
-            let object = &runner.state().objects[&card];
-            return (position, !object.perpetual_mods.is_empty());
-        }
-        let accept = legal_actions(runner.state())
-            .into_iter()
-            .find(|action| !matches!(action, GameAction::PassPriority));
-        match (&runner.state().waiting_for, accept) {
-            (WaitingFor::Priority { .. }, _) | (_, None) => {
-                runner.act(GameAction::PassPriority).expect("pass");
-            }
-            (WaitingFor::OptionalEffectChoice { .. }, _) => {
-                runner
-                    .act(GameAction::DecideOptionalEffect { accept: true })
-                    .expect("pay {1}");
-            }
-            (_, Some(action)) => {
-                runner.act(action).expect("a listed action is accepted");
-            }
-        }
-    }
-    panic!(
-        "the card never left the graveyard: {:?}",
-        runner.state().waiting_for
-    );
-}
-
-#[test]
-fn richlau_puts_the_card_back_and_grows_only_creatures() {
-    assert_eq!(richlau_returns(true), (1, true));
-    assert_eq!(richlau_returns(false), (1, false));
 }

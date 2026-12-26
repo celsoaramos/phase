@@ -38959,30 +38959,6 @@ fn revealed_card_type_condition_subject<'a>(
                 .as_ref()
                 .map(|snapshot| (snapshot.object_id, Some(&snapshot.lki)))
         })
-        // CR 608.2c: with nothing revealed or moved, "it" in "If it's a creature or
-        // Vehicle card, it perpetually gets +2/+2" (Richlau, Headmaster) is the target the
-        // gated instruction itself acts on.
-        .or_else(|| {
-            // The condition is read either on the gated instruction or on the one before it.
-            let acts_on_the_target = |ability: &ResolvedAbility| {
-                matches!(
-                    ability.effect.target_filter(),
-                    Some(TargetFilter::ParentTarget)
-                )
-            };
-            if !acts_on_the_target(ability)
-                && !ability
-                    .sub_ability
-                    .as_deref()
-                    .is_some_and(acts_on_the_target)
-            {
-                return None;
-            }
-            ability.targets.iter().find_map(|target| match target {
-                TargetRef::Object(id) => Some((*id, None)),
-                TargetRef::Player(_) => None,
-            })
-        })
 }
 
 /// CR 608.2c: a subject-dependent condition whose single resolution-only subject
