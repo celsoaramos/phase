@@ -888,6 +888,10 @@ pub(crate) fn try_parse_cost_modification(
         let (without_chosen, pt_prop) =
             crate::parser::oracle_nom::filter::split_spell_pt_qualifier(without_chosen).ok()?;
         let type_desc = without_chosen
+            // CR 611.2a: "<type> spells you cast this turn cost …" — the duration
+            // after the caster phrase hid the type words from the trims below, so
+            // every spell was reduced (Ballad of the Black Flag, Armor Wars).
+            .trim_end_matches(" this turn") // allow-noncombinator: same trim chain as the lines below.
             .trim_end_matches(" you cast") // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
             .trim_end_matches(" your opponents cast") // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
             .trim_end_matches(" opponents cast") // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
