@@ -14796,6 +14796,26 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             ballot_broker.parse_warnings
         );
 
+        // CR 701.38d: the mandatory form ("you get an additional vote" — Brago's
+        // Representative) matches the forced ballot exactly and carries no
+        // "you may" to warn about.
+        let representative = parse_named(
+            "While voting, you get an additional vote. (The votes can be for different \
+             choices or for the same choice.)",
+            "Brago's Representative",
+            &["Artifact", "Creature"],
+        );
+        assert!(
+            representative
+                .statics
+                .iter()
+                .any(|s| matches!(s.mode, StaticMode::GrantsExtraVote)),
+            "Brago's Representative's static must parse as GrantsExtraVote, got {:#?}",
+            representative.statics
+        );
+        assert!(!any_ability_has_unimplemented(&representative));
+        assert!(!has_swallowed_detector(&representative, "Optional_YouMay"));
+
         let valeyard = parse_named(
             "If an opponent would face a villainous choice, they face that choice an additional \
              time. (They can make the same or different choices.)\n\

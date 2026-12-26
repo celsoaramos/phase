@@ -2880,3 +2880,54 @@ fn skyship_weatherlight_with_nothing_exiled_returns_nothing() {
         (Vec::<String>::new(), vec!["Stranger in Exile".to_string()])
     );
 }
+
+// ---------------------------------------------------------------------------
+// Brago's Representative {2} Artifact Creature — Human Advisor 1/4, verbatim
+// Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const BRAGOS_REPRESENTATIVE: &str = "While voting, you get an additional vote. (The votes can be \
+for different choices or for the same choice.)";
+
+/// P0 casts Bite of the Black Rose against one opponent, optionally with
+/// Brago's Representative. Returns the opponent's bear's zone and hand size.
+fn bite_with_representative(representative: bool, ballots: &[&str]) -> (Zone, usize) {
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Bite of the Black Rose", false, BITE_OF_THE_BLACK_ROSE)
+        .id();
+    if representative {
+        sc.add_creature(P0, "Brago's Representative", 1, 4)
+            .from_oracle_text(BRAGOS_REPRESENTATIVE);
+    }
+    let bear = sc.add_creature(PlayerId(1), "Their Bear", 2, 2).id();
+    for name in ["Card A", "Card B", "Card C"] {
+        sc.add_card_to_hand(PlayerId(1), name);
+    }
+    let mut runner = sc.build();
+    cast_and_settle_vote(&mut runner, spell, ballots);
+    let state = runner.state();
+    (state.objects[&bear].zone, state.players[1].hand.len())
+}
+
+#[test]
+fn bragos_representative_gives_its_controller_a_second_vote() {
+    // CR 701.38d: P0 casts two votes at once; sickness wins 2-1 and the
+    // opponent's bear dies, with no discard.
+    assert_eq!(
+        bite_with_representative(true, &["sickness", "sickness", "psychosis"]),
+        (Zone::Graveyard, 3)
+    );
+}
+
+#[test]
+fn without_bragos_representative_the_same_split_ties() {
+    // One vote each: the tie resolves psychosis; the bear lives and the
+    // opponent discards two.
+    assert_eq!(
+        bite_with_representative(false, &["sickness", "psychosis"]),
+        (Zone::Battlefield, 1)
+    );
+}

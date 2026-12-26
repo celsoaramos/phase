@@ -1593,7 +1593,14 @@ pub(crate) fn parse_static_line_inner(
             (
                 nom::bytes::complete::tag("while voting"),
                 nom::combinator::opt(nom::bytes::complete::tag(",")),
-                nom::bytes::complete::tag(" you may vote an additional time"),
+                // "you get an additional vote" (Brago's Representative) is the
+                // mandatory form: the runtime casts every allocated ballot, so
+                // it reads exactly; the "you may" form's decline is not modeled
+                // and stays flagged by the swallow check.
+                nom::branch::alt((
+                    nom::bytes::complete::tag(" you may vote an additional time"),
+                    nom::bytes::complete::tag(" you get an additional vote"),
+                )),
             ),
         )
         .parse(lower_trim);
