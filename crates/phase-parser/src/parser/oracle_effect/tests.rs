@@ -76991,6 +76991,46 @@ fn suspend_cost_rider_recognized() {
     );
 }
 
+/// CR 118.9: a cast grant whose "rather than paying its mana cost" rider names
+/// a cost the rider parser cannot read (Hama, the Bloodbender: "by waterbending
+/// {X} …, where X is its mana value") is an honest gap, never a cast grant for
+/// the printed mana cost.
+#[test]
+fn unreadable_alt_cost_rider_is_a_gap_not_a_printed_cost_cast() {
+    let hama = crate::parser::oracle::parse_oracle_text(
+        "When Hama enters, target opponent mills three cards. Exile up to one noncreature, nonland card from that player's graveyard. For as long as you control Hama, you may cast the exiled card during your turn by waterbending {X} rather than paying its mana cost, where X is its mana value.",
+        "Hama, the Bloodbender",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Warlock".to_string()],
+    );
+    let s = format!("{:?}", hama.triggers);
+    assert!(
+        s.contains("unrepresentable_alt_cost_rider"), // allow-noncombinator: Debug-string assertion
+        "the waterbend rider is a gap: {s}"
+    );
+    assert!(
+        !s.contains("CastFromZone"), // allow-noncombinator: Debug-string assertion
+        "no cast grant for the printed mana cost: {s}"
+    );
+    // A fixed mana alternative cost is read (Wizard's Spellbook); an {X} the
+    // rider never defines is not.
+    assert_eq!(
+        super::parse_alt_ability_cost_rider(
+            "you may cast the copy by paying {1} rather than paying its mana cost"
+        ),
+        Some(crate::types::ability::AbilityCost::Mana {
+            cost: crate::types::mana::ManaCost::generic(1),
+        }),
+    );
+    assert_eq!(
+        super::parse_alt_ability_cost_rider(
+            "you may cast it by paying {x} rather than paying its mana cost"
+        ),
+        None,
+    );
+}
+
 /// Regression guard for the broadened head guard + body ordering: the discard
 /// (Cruelclaw) and pay-life (Nashi) riders must keep returning their existing
 /// costs unchanged — the suspend body only fires when neither matched.

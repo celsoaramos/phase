@@ -49689,6 +49689,12 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         // CR 118.9 + CR 701.9a: "cast that card by discarding a card rather
         // than paying its mana cost" (The Infamous Cruelclaw).
         let alt_ability_cost = parse_alt_ability_cost_rider(lower);
+        if alt_ability_cost.is_none() && has_alt_cost_rider_phrase(lower) {
+            return Some(Effect::unimplemented(
+                UNREPRESENTABLE_ALT_COST_RIDER_GAP,
+                lower,
+            ));
+        }
         // CR 608.2g + CR 118.9 + CR 118.9b: a bare "cast that card / it without
         // paying its mana cost" with no lingering-permission duration is a
         // resolution-only free cast (Bring to Light tutors a card into the
@@ -50463,6 +50469,14 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             }
         }
         let alt_ability_cost = parse_alt_ability_cost_rider(lower);
+        // CR 118.9: an unreadable alternative cost is a gap, never a cast for
+        // the printed mana cost.
+        if alt_ability_cost.is_none() && has_alt_cost_rider_phrase(lower) {
+            return Some(Effect::unimplemented(
+                UNREPRESENTABLE_ALT_COST_RIDER_GAP,
+                rest,
+            ));
+        }
         // CR 608.2g vs CR 611.2: shared filter-form driver authority. `mode` and
         // `alt_is_some` are no-ops for every current Branch-2 card (all hand-origin
         // Branch-2 casts are `mode==Cast` with the rider inline only on Cruelclaw-
@@ -50871,19 +50885,28 @@ fn parse_with_mana_value_constraint(lower: &str) -> Option<CastPermissionConstra
     Some(CastPermissionConstraint::ManaValue { comparator, value })
 }
 
+/// CR 118.9: alternative-cost riders are templated "rather than [paying] its
+/// mana cost". The verbless "rather than its mana cost" (The Face of Boe:
+/// "pay its suspend cost rather than its mana cost") is a distinct, non-
+/// overlapping surface form — "rather than paying its mana cost" never
+/// contains it contiguously (the intervening "paying " breaks the match).
+fn has_alt_cost_rider_phrase(lower: &str) -> bool {
+    nom_primitives::scan_contains(lower, "rather than paying its mana cost")
+        || nom_primitives::scan_contains(lower, "rather than pay its mana cost")
+        || nom_primitives::scan_contains(lower, "rather than its mana cost")
+}
+
+/// The gap name for a cast grant whose "… rather than paying its mana cost"
+/// rider names a cost `parse_alt_ability_cost_rider` cannot read (Hama, the
+/// Bloodbender: "by waterbending {X} …, where X is its mana value"). Dropping
+/// the rider would grant a cast for the printed mana cost the card never offers.
+const UNREPRESENTABLE_ALT_COST_RIDER_GAP: &str = "unrepresentable_alt_cost_rider";
+
 /// CR 118.9: Parse `<ability-cost> rather than paying its mana cost` from
 /// Oracle text that carries an alternative-casting-cost rider. Shared by
 /// standalone rider clauses and inline `CastFromZone` anaphor arms.
 fn parse_alt_ability_cost_rider(lower: &str) -> Option<crate::types::ability::AbilityCost> {
-    // CR 118.9: alternative-cost riders are templated "rather than [paying] its
-    // mana cost". The verbless "rather than its mana cost" (The Face of Boe:
-    // "pay its suspend cost rather than its mana cost") is a distinct, non-
-    // overlapping surface form — "rather than paying its mana cost" never
-    // contains it contiguously (the intervening "paying " breaks the match).
-    if !nom_primitives::scan_contains(lower, "rather than paying its mana cost")
-        && !nom_primitives::scan_contains(lower, "rather than pay its mana cost")
-        && !nom_primitives::scan_contains(lower, "rather than its mana cost")
-    {
+    if !has_alt_cost_rider_phrase(lower) {
         return None;
     }
     // CR 701.9a: "by discarding a card" — The Infamous Cruelclaw class.
@@ -50926,7 +50949,27 @@ fn parse_alt_ability_cost_rider(lower: &str) -> Option<crate::types::ability::Ab
             keyword: crate::types::keywords::KeywordKind::Suspend,
         });
     }
-    None
+    // CR 118.9: "cast the copy by paying {1} rather than paying its mana cost"
+    // (Wizard's Spellbook) — a fixed mana alternative cost.
+    nom_primitives::scan_at_word_boundaries(lower, parse_by_paying_mana_rather_than)
+        .map(|cost| crate::types::ability::AbilityCost::Mana { cost })
+}
+
+/// CR 118.9: "by paying <mana symbols> rather than paying its mana cost". The
+/// clause arrives lowercased, so the symbols are read from an ASCII-uppercased
+/// copy (`parse_mana_cost` reads printed symbols). An {X} needs a value the
+/// rider never defines, so it is refused and the clause stays a gap.
+fn parse_by_paying_mana_rather_than(input: &str) -> OracleResult<'_, crate::types::mana::ManaCost> {
+    let (rest, _) = tag("by paying ").parse(input)?;
+    let upper = rest.to_ascii_uppercase();
+    let (tail_upper, cost) =
+        nom_primitives::parse_mana_cost(&upper).map_err(|_| oracle_err(rest))?;
+    let tail = &rest[rest.len() - tail_upper.len()..];
+    if cost.has_x() {
+        return Err(oracle_err(tail));
+    }
+    let (tail, _) = tag(" rather than paying its mana cost").parse(tail)?;
+    Ok((tail, cost))
 }
 
 /// CR 107.14 + CR 202.3: "[by] paying an amount of {E} equal to its mana value"
@@ -50978,10 +51021,13 @@ pub(crate) fn try_parse_alt_cost_rider(text: &str) -> Option<crate::types::abili
     // CR 118.9: Combined "you may cast/play that card ... rather than paying"
     // clauses are a single `CastFromZone` with inline `alt_ability_cost`, not a
     // standalone rider folded onto a prior `CastFromZone` (The Infamous Cruelclaw).
+    // CR 707.12: "you may cast the copy by paying {1} rather than paying its
+    // mana cost" (Wizard's Spellbook) is the same inline shape on a copy cast.
     if nom_primitives::scan_contains(trimmed_lower, "cast that card")
         || nom_primitives::scan_contains(trimmed_lower, "play that card")
         || nom_primitives::scan_contains(trimmed_lower, "cast it ")
         || nom_primitives::scan_contains(trimmed_lower, "play it ")
+        || nom_primitives::scan_contains(trimmed_lower, "cast the copy ")
     {
         return None;
     }
