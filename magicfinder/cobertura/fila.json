@@ -63,9 +63,10 @@
   },
   {
    "carta": "Assimilation Assessor",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 2,
-   "motivo": "reaberta: \"exile target opponent's graveyard\" não pede alvo e, com 3 jogadores, exila o cemitério de todos os oponentes (lacuna ChangeZoneAll:untargeted_opponent_pile_assimilate); o teste atual só usa 2 jogadores"
+   "motivo": "\"exile target opponent's graveyard\" agora declara o oponente-alvo e exila só o cemitério dele (com 3 jogadores); ao atacar, assimila o card de criatura exilado com ela; teste joga a carta com controle",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Akroma, Vision of Ixidor",
@@ -1068,10 +1069,10 @@
   },
   {
    "carta": "Karn's Sylex",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 129,
-   "motivo": "o CantPayCost de PayLife não tem a exceção \"abilities that aren't mana abilities\": ActivationExemption::ManaAbilities já existe (CantActivateDuring), mas a checagem de pagar vida como custo (can_pay_life_cast_or_activation_cost / pay_life_as_cast_or_activation_cost, cerca de dez chamadas em casting, casting_costs e cost_payability) não sabe se o custo é de uma habilidade de mana (CR 605.1a); falta levar esse dado até a checagem.",
-   "branch": "card/mf-cobertura-20261224-jog17"
+   "motivo": "o \"can't pay life\" ganhou a exceção das habilidades de mana (CR 605.1a): Arguel's Blood Fast não paga a vida, Mana Confluence paga; o X destrói as não-terrenos de valor X ou menos",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Aurelia's Fury",
@@ -1504,10 +1505,10 @@
   },
   {
    "carta": "Baba Lysaga, Night Witch",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 192,
-   "motivo": "o custo \"Sacrifice up to three permanents\" é lido como sacrificar um objeto qualquer (o custo de sacrifício só tem contagem fixa, sem \"up to\") e a condição \"three or more card types among the sacrificed permanents\" não é lida",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "motivo": "\"{T}, Sacrifice up to three permanents: If there were three or more card types among the sacrificed permanents ...\": custo de 0 a 3 escolhido no pagamento (CR 601.2h + CR 602.2b) e contagem de tipos dos sacrificados pelo registro do custo (CR 608.2h): terreno+encantamento+criatura e artefato-criatura+terreno fazem cada oponente perder 3, você ganhar 3 e comprar 3; criatura+terreno ou nada não fazem nada; quatro é recusado",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Desert Cenote",
@@ -6653,7 +6654,8 @@
    "carta": "Volcano Hellion",
    "estado": "bloqueada",
    "grupo": 497,
-   "motivo": "reaberta: o Oracle atual diz \"This creature has echo {X}, where X is your life total\" e vira concessão de Echo {X} que nunca cobra na manutenção; o teste atual usa o texto antigo \"Echo {X}, where...\". A parte do dano já funciona"
+   "motivo": "\"This creature has echo {X}, where X is your life total\": dá para ligar o X ao total de vida na concessão, mas o eco concedido pelo próprio texto nunca cobra: a marca echo_due (CR 702.30a) só é posta ao entrar ou mudar de controle se a palavra-chave já está entre as impressas, antes das camadas; falta guardar essa marca independente da palavra-chave",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Septic Rats",
@@ -9006,9 +9008,9 @@
   },
   {
    "carta": "Ral Zarek, Guest Lecturer",
-   "estado": "bloqueada",
-   "motivo": "\"Flip five coins. Target opponent skips their next X turns, where X is the number of coins that came up heads\": não existe quantidade \"número de caras\" do lançamento de moedas nem efeito de pular os próximos X turnos",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "\"where X is the number of coins that came up heads\" agora liga o X à contagem de caras depois dos lances; teste em 3 jogadores confere que só o oponente-alvo pula X turnos, com X = caras",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Truth or Tale",
@@ -9037,8 +9039,8 @@
   {
    "carta": "Bargaining Table",
    "estado": "bloqueada",
-   "motivo": "\"{X}, {T}: Draw a card. X is the number of cards in an opponent's hand\": X é a mão de um oponente escolhido, mas \"an opponent's hand\" vira a soma sobre todos os oponentes e o custo {X} não fica preso a esse valor.",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "motivo": "\"X is the number of cards in an opponent's hand\": pela regra da carta o oponente é escolhido ao ativar, antes de fixar o X; o motor não tem escolha de jogador no anúncio de uma ativação (CR 602.2b + CR 601.2b) para ligar o custo {X} à mão dele",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Shape of the Wiitigo",
@@ -9114,8 +9116,8 @@
   {
    "carta": "Evolving Door",
    "estado": "bloqueada",
-   "motivo": "\"Count the colors of the sacrificed creature, then search your library for a creature card that's exactly that many colors plus one\": a contagem de cores da criatura sacrificada como número para o filtro da busca (\"exactly that many colors plus one\") não é lida",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "motivo": "\"Count the colors of the sacrificed creature, then search your library for a creature card that's exactly that many colors plus one\": o filtro de quantidade de cores (FilterProp::ColorCount) só aceita número fixo e a busca precisaria comparar com uma quantidade lida na resolução (cores do sacrificado, pelo registro do custo, mais um); a frase \"Count the colors of X, then\" também não é lida (só \"Count the number of X. ... that number\"); é a única carta com esse formato",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Rosheen, Roaring Prophet",
@@ -9214,9 +9216,9 @@
   },
   {
    "carta": "Misty Salon",
-   "estado": "bloqueada",
-   "motivo": "\"X is the number of unlocked doors among Rooms you control\": o motor não tem contagem de portas destrancadas",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "\"the number of unlocked doors among Rooms you control\" agora é contado (QuantityRef::UnlockedDoorCount); teste destranca a porta com dados reais da carta e confere a ficha 2/2 e 1/1, com Room do oponente fora da conta",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Advice from the Fae",
@@ -9256,9 +9258,9 @@
   },
   {
    "carta": "Corpse Cobble",
-   "estado": "bloqueada",
-   "motivo": "\"the total power of the sacrificed creatures\": o custo adicional \"sacrifice any number of creatures\" sacrifica várias criaturas, mas a resolução só lê o primeiro objeto pago (cost_paid_object); o agregado de poder (PropertyAggregate) não recebe a habilidade e não soma todos os objetos pagos.",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "\"the total power of the sacrificed creatures\" soma todas as criaturas pagas no custo (nova população CostPaidObjects, lida pelo último estado conhecido de cada uma, CR 601.2h + CR 608.2h): 3/3 com marcador e 1/1 dão um Zombie 4/4 com ameaça",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Scaleguard Sentinels",
@@ -9314,9 +9316,9 @@
   },
   {
    "carta": "Ral Zarek",
-   "estado": "bloqueada",
-   "motivo": "\"Take an extra turn after this one for each coin that comes up heads\": o motor roda o efeito uma vez por cara dentro do lançamento de moedas, mas a casa mantém esse quantificador como lacuna de propósito (teste other_for_each_flip_clauses_keep_warning) até a recompensa ler a contagem total de caras, e não existe quantidade \"número de caras\" do lançamento",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "\"Take an extra turn after this one for each coin that comes up heads\" agora é um só turno-extra contado pelas caras, lido depois dos cinco lances (antes a contagem caía e a habilidade rodava dentro do lançamento); teste em 3 jogadores confere 5 lances e turnos extras = caras, todos do controlador",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Thrun, Breaker of Silence",
@@ -9398,9 +9400,9 @@
   },
   {
    "carta": "Mirror March",
-   "estado": "bloqueada",
-   "motivo": "\"For each flip you won, create a token that's a copy\": a cópia é criada a cada lance vencido, não todas juntas com o total de vitórias (CR 603.6a), e um prompt de substituição interrompe o resto da sequência",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "\"For each flip you won\" vira a contagem de vitórias depois da corrida \"até perder\", com as cópias e seus complementos (\"Those tokens gain haste\", exílio no fim do turno) valendo para todas; teste em 3 jogadores confere cópias = vitórias, todas com ímpeto e todas exiladas na etapa final",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Thief of Blood",
@@ -9697,9 +9699,9 @@
   },
   {
    "carta": "Goblin Traprunner",
-   "estado": "bloqueada",
-   "motivo": "\"For each flip you win, create a … token\": a recompensa roda dentro de cada lance vencido (uma ficha por vez) em vez de uma vez com o total de vitórias (CoinFlipsWon); as fichas não entram juntas e a ficha atacante não recebe a escolha de defensor (CR 508.4)",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "\"For each flip you win\" agora é a contagem de lances vencidos lida depois dos três lances: as fichas são criadas todas de uma vez (antes, uma por vitória); teste em 3 jogadores confere fichas = vitórias, viradas e atacando o jogador escolhido, criadas depois do último lance",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Strangling Grasp",
@@ -9726,8 +9728,8 @@
   {
    "carta": "Kamiz, Obscura Oculus",
    "estado": "bloqueada",
-   "motivo": "\"Then choose another attacking creature with lesser power. That creature gains double strike\": falta a escolha (sem alvo) de outra atacante com poder menor que o do alvo, com \"that creature\" ligado a ela",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "motivo": "\"Then choose another attacking creature with lesser power\": o \"lesser power\" relativo ao alvo anterior é recusado de propósito no parser de alvos quando a cadeia já declarou um alvo de objeto, e a prova de que esse alvo é o único (registro de slots declarados) fica indeterminada porque a primeira instrução (\"can't be blocked this turn\") é um efeito contínuo que o registro não numera; falta numerar o alvo de um GenericEffect no registro para ligar o poder ao alvo (CR 608.2c + CR 115.1)",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Plague Reaver",
@@ -9809,9 +9811,9 @@
   },
   {
    "carta": "Pair o' Dice Lost",
-   "estado": "bloqueada",
-   "motivo": "\"Return any number of cards with total mana value X or less from your graveyard to your hand\": a escolha é feita na resolução (WaitingFor::EffectZoneChoice) e o limite de soma (TargetSelectionConstraint::Total) só é aplicado no anúncio de alvos; a escolha na resolução não valida a soma",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "\"Return any number of cards with total mana value X or less ..., where X is the total of those results\": o limite fixado na oferta da escolha pela soma dos dois dados é validado na resposta e nas opções da IA (CR 608.2d); 12+1 é recusado; o conjunto escolhido vai para a mão e a mágica para o exílio",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Megatron, Destructive Force",
@@ -10016,9 +10018,9 @@
   },
   {
    "carta": "Moorland Rescuer",
-   "estado": "bloqueada",
-   "motivo": "\"return any number of other creature cards with total power X or less from your graveyard to the battlefield, where X is this creature's power\": mesmo limite de soma numa escolha feita na resolução, que o motor não valida (só valida no anúncio de alvos)",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "\"return any number of other creature cards with total power X or less\": a soma do conjunto escolhido na resolução é validada (CR 608.2d), X é o poder do Rescuer como estava no campo (CR 608.2h) e \"other\" exclui o próprio card no cemitério (CR 400.7e): poder 4 aceita 3+1 e recusa 3+2; com marcador aceita 3+2; o Rescuer vai para o exílio",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Crooked Scales",
@@ -10330,9 +10332,9 @@
   },
   {
    "carta": "Crazed Firecat",
-   "estado": "bloqueada",
-   "motivo": "\"Put a +1/+1 counter on this creature for each flip you won\": os marcadores entram um por lance vencido, não num único evento com o total de vitórias, então Hardened Scales e afins se aplicam a cada um (CR 614.1a)",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "\"Put a +1/+1 counter on this creature for each flip you won\" agora põe todos os marcadores num só evento, depois da corrida \"até perder\" (antes, um por vitória); teste em 3 jogadores confere marcadores = vitórias, num único evento depois do último lance, e nenhum sem vitória",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Exile",
@@ -10429,9 +10431,9 @@
   },
   {
    "carta": "Soulblast",
-   "estado": "bloqueada",
-   "motivo": "mesmo limite de Corpse Cobble: \"the total power of the sacrificed creatures\" (custo adicional \"sacrifice all creatures you control\") precisa somar todos os objetos pagos, e a resolução só enxerga o primeiro.",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "\"the total power of the sacrificed creatures\" com o custo \"sacrifice all creatures you control\" agora soma todas as sacrificadas pela população CostPaidObjects (CR 601.2h + CR 608.2h): 2/2 e 3/3 sacrificadas dão 5 de dano no alvo; as criaturas do oponente ficam",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Saproling Burst",
@@ -10855,9 +10857,9 @@
   },
   {
    "carta": "Capricious Efreet",
-   "estado": "bloqueada",
-   "motivo": "\"Destroy one of them at random\" não sorteia: o motor destrói todos os alvos herdados do último grupo (o modo aleatório só existe para escolher alvos ao anunciar), e \"them\" deveria abranger os dois grupos de alvos (o seu e os até dois do oponente); o leitor também não lê \"and up to two target\"",
-   "branch": "card/mf-cobertura-20261225-jog20"
+   "estado": "corrigida",
+   "motivo": "\"Destroy one of them at random\" agora sorteia um dos alvos declarados (antes destruía todos), e \"and up to two target\" é lido como segundo alvo de 0 a 2; teste em 3 jogadores confere que só um morre, que cada alvo pode ser o sorteado, que sem alvo do oponente o Efreet se destrói e que alvo que saiu antes não entra no sorteio",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Jester's Scepter",
@@ -13051,9 +13053,9 @@
   },
   {
    "carta": "Dracoplasm",
-   "estado": "bloqueada",
-   "motivo": "\"As this creature enters, sacrifice any number of creatures. This creature's power becomes the total power of those creatures\": sacrificar ao entrar e fixar P/T pela soma dos sacrificados não existe",
-   "branch": "card/mf-cobertura-20261225-jog21"
+   "estado": "corrigida",
+   "motivo": "\"As this creature enters, sacrifice any number of creatures. This creature's power becomes the total power of those creatures and its toughness becomes their total toughness\" vira uma substituição ao entrar (CR 614.1c) que sacrifica e fixa P/T base (CR 613.4b) pela soma do sacrificado, lida uma vez (CR 608.2h): 3/3 com marcador e 1/4 dão 4/7; nada sacrificado dá 0/0 que morre; a bomba {R} soma por cima",
+   "branch": "card/mf-cobertura-20261226-jog23"
   },
   {
    "carta": "Spiritual Sanctuary",
