@@ -578,7 +578,13 @@ fn gain_control_object_targets(
     let live_targets = ability.live_object_targets(state);
     let chosen_objects = super::effect_object_targets(filter, &live_targets);
 
-    if !chosen_objects.is_empty() {
+    // CR 115.10a + CR 608.2d: a described object ("a creature that player
+    // controls") is the one the controller chose while this instruction
+    // resolved; when there was nothing to choose, it changes control of
+    // nothing rather than of every object the description matches.
+    if !chosen_objects.is_empty()
+        || ability.target_choice_timing == crate::types::ability::TargetChoiceTiming::Resolution
+    {
         return chosen_objects;
     }
 

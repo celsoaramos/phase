@@ -67,7 +67,9 @@ pub(super) fn advance_after_cleanup_settlement(
 ///
 /// It does not for counter-placement continuations (Bolster, Gluntch: their
 /// `sub_ability` is an independent trailing clause), nor for a parked
-/// untargeted `TargetOnly` chooser, whose pick is the whole choice (CR 115.10a).
+/// untargeted `TargetOnly` chooser or a described control-change object ("gain
+/// control of a creature that player controls"), whose pick is the whole
+/// choice (CR 115.10a).
 /// A `Stack`-timed `TargetOnly` is an ordinary wrapper and keeps the forward.
 /// Nor for a continuation that reveals the pick (CR 701.20a): revealing shows
 /// the chosen card and leaves it where it is, so the next instruction ("If you
@@ -84,8 +86,10 @@ fn continuation_forwards_unchosen_complement(chain: &ResolvedAbility) -> bool {
                 target: TargetFilter::ParentTarget,
                 ..
             }
-    ) && !(matches!(chain.effect, Effect::TargetOnly { .. })
-        && chain.target_choice_timing == TargetChoiceTiming::Resolution)
+    ) && !(matches!(
+        chain.effect,
+        Effect::TargetOnly { .. } | Effect::GainControl { .. }
+    ) && chain.target_choice_timing == TargetChoiceTiming::Resolution)
 }
 
 /// CR 115.1a + CR 601.2c + CR 702.47d: Dig's selected result cannot replace

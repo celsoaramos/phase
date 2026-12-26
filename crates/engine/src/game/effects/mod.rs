@@ -18780,7 +18780,11 @@ pub(crate) fn awaits_resolution_object_choice(ability: &ResolvedAbility) -> bool
         // populated chooser skip its own legitimate prompt. A chooser that found
         // no candidates retires itself by switching its own timing instead (see
         // the park block in `resolve_chain_body`).
-        Effect::TargetOnly { target } => {
+        //
+        // CR 115.10a + CR 608.2d: "gain control of a creature that player
+        // controls" names a described object, not a target, so the controller
+        // chooses it while the control change is applied.
+        Effect::TargetOnly { target } | Effect::GainControl { target } => {
             !target.is_context_ref()
                 && !target.contains_source_attachment_host()
                 && !ability
@@ -33824,6 +33828,36 @@ fn resolve_chain_body(
                     // inherited absent-referent marker.
                     parked.context.forwarded_result_context = None;
                     return Ok(park_resolution_object_choice(state, ability, parked, legal));
+                }
+            }
+        }
+    }
+
+    // CR 115.10a + CR 608.2d: an untargeted described control-change object
+    // ("For each player who chose fame, gain control of a creature that player
+    // controls", Seize the Spotlight) is chosen by the controller while the
+    // control change is applied. The choice is a plain scan of the live
+    // population, never targeting legality, so hexproof and shroud don't
+    // restrict it. No candidate: the instruction changes control of nothing
+    // (CR 609.3); one candidate is forced; several park the controller's
+    // choice, and the answer binds this instruction's object.
+    if awaits_resolution_object_choice(ability) {
+        if let Effect::GainControl { target } = &ability.effect {
+            let legal = resolution_choice_candidates(state, ability, target, |_| true);
+            match legal.as_slice() {
+                [] => {}
+                [only] => {
+                    let mut bound = ability.clone();
+                    bound.set_unpinned_targets(vec![TargetRef::Object(*only)]);
+                    return resolve_chain_body(state, &bound, events, depth, payment_choice);
+                }
+                _ => {
+                    return Ok(park_resolution_object_choice(
+                        state,
+                        ability,
+                        ability.clone(),
+                        legal,
+                    ));
                 }
             }
         }

@@ -3219,6 +3219,17 @@ pub(super) fn target_choice_timing_for_parsed(
             true
         }
         Effect::CastFromZone { .. } => true,
+        // CR 115.10a + CR 608.2d: "gain control of a creature that player
+        // controls" (Seize the Spotlight) names a described object, chosen by
+        // the controller while the control change is applied; "gain control of
+        // target creature" stays a stack-time target through the guard below.
+        Effect::GainControl { target }
+            if !target.is_context_ref()
+                && !target.contains_source_attachment_host()
+                && !target.denotes_player_target() =>
+        {
+            true
+        }
         _ => false,
     };
     if has_untargeted_resolution_choice {

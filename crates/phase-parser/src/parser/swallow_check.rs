@@ -4137,8 +4137,11 @@ fn detect_dynamic_qty(
     //   CR 701.38a  "For each <choice> vote" (Council's dilemma, Expropriate) —
     //              `Vote { tally_mode: PerVote }` fans each choice's effect out
     //              per vote.
+    //   CR 608.2c + CR 701.38c  "For each player who chose <choice>" (Master of
+    //              Ceremonies, Seize the Spotlight) runs the same per-ballot fan-out,
+    //              one ballot per player who chose.
     // allow-noncombinator: swallow detector marker scan on classified text
-    if cleaned.contains(" vote, ")
+    if (cleaned.contains(" vote, ") || cleaned.contains(" who chose "))
         && evidence.any_effect(|e| {
             matches!(
                 e,
@@ -4250,7 +4253,7 @@ fn detect_dynamic_qty(
     if evidence.any::<AbilityCost>(|c| matches!(c, AbilityCost::PerCounter { .. })) {
         return;
     }
-    //   CR 608.2c + CR 701.38  "For each player who chose <choice>" vote bodies resolve
+    //   CR 608.2c + CR 101.4  friend-or-foe class bodies ("Each friend …") resolve
     //              against the ballot ledger via `PlayerFilter::VotedFor`.
     if evidence.any::<PlayerFilter>(|p| matches!(p, PlayerFilter::VotedFor { .. })) {
         return;
