@@ -85,6 +85,15 @@ fn parse_bare_spell_subject_filter(base: &str) -> Option<TargetFilter> {
             TypedFilter::card().properties(vec![FilterProp::Historic]),
         ));
     }
+    // CR 708.4: "face-down spells" (Goblin Maskmaker) are the spells cast face down.
+    if all_consuming(tag::<_, _, OracleError<'_>>("face-down"))
+        .parse(lower.as_str())
+        .is_ok()
+    {
+        return Some(TargetFilter::Typed(
+            TypedFilter::card().properties(vec![FilterProp::FaceDown]),
+        ));
+    }
     // CR 205.4a: a lone supertype word ("legendary", "snow", ...).
     parse_bare_supertype_spell_filter(&lower)
 }
