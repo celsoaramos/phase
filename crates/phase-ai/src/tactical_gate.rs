@@ -113,6 +113,7 @@ mod mf_flags_1225;
 mod mf_flags_1225b;
 mod mf_flags_1225c;
 mod mf_flags_1225d;
+mod mf_flags_1226;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -723,6 +724,12 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // 25/12/2026 ("jogada ruim do robô" 5120b91b): Angelic Destiny cast with only the
     // opponent's Zombie tokens to enchant. Proof-backed; fails open.
     if let Some(decision) = mf_flags_1225d::assess_aura_gift_to_an_opponent(ctx) {
+        return decision;
+    }
+
+    // 26/12/2026 ("jogada ruim do robô" 2b328b94): Aether Meltdown (-4/-0) spent on a lone
+    // 1/1. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1226::assess_power_aura_on_harmless_creatures(ctx) {
         return decision;
     }
 

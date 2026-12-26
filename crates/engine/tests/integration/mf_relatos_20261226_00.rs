@@ -79,9 +79,10 @@ fn scarlet_spider_counts_the_mana_value_of_the_returned_creature() {
 #[test]
 fn scarlet_spider_cast_for_its_mana_cost_has_no_counters() {
     let (mut runner, spider, returned) = board(4);
-    cast(&mut runner, |action| {
-        matches!(action, GameAction::CastSpell { object_id, .. } if *object_id == spider)
-    });
+    cast(
+        &mut runner,
+        |action| matches!(action, GameAction::CastSpell { object_id, .. } if *object_id == spider),
+    );
     assert_eq!(runner.state().objects[&returned].zone, Zone::Battlefield);
     assert_eq!(counters(&runner, spider), 0);
 }

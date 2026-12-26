@@ -88,6 +88,24 @@ fn is_a_pure_gift(aura: &GameObject) -> bool {
         })
 }
 
+/// Constellation and the like: the Aura entering pays the robot something. Seraph
+/// Sanctuary, on the recorded board, only pays for an Angel.
+pub(super) fn rewards_an_entering_aura(ctx: &PolicyContext<'_>, aura: &GameObject) -> bool {
+    battlefield_active_triggers(ctx.state).any(|(source, active)| {
+        source.controller == ctx.ai_player
+            && active.definition.mode == TriggerMode::ChangesZone
+            && active.definition.destination == Some(Zone::Battlefield)
+            && active.definition.valid_card.as_ref().is_none_or(|filter| {
+                matches_target_filter(
+                    ctx.state,
+                    aura.id,
+                    filter,
+                    &FilterContext::from_source(ctx.state, source.id),
+                )
+            })
+    })
+}
+
 /// `CastSpell` of an Aura that only improves its host, with only opponents' permanents
 /// to enchant.
 pub(super) fn assess_aura_gift_to_an_opponent(ctx: &PolicyContext<'_>) -> Option<GateDecision> {
@@ -115,22 +133,7 @@ pub(super) fn assess_aura_gift_to_an_opponent(ctx: &PolicyContext<'_>) -> Option
     if !only_opponents || super::mf_flags_1124::controls_cast_trigger(ctx.state, ctx.ai_player) {
         return None;
     }
-    // Constellation and the like: the Aura entering pays the robot something. Seraph
-    // Sanctuary, on the recorded board, only pays for an Angel.
-    let rewards_entering = battlefield_active_triggers(ctx.state).any(|(source, active)| {
-        source.controller == ctx.ai_player
-            && active.definition.mode == TriggerMode::ChangesZone
-            && active.definition.destination == Some(Zone::Battlefield)
-            && active.definition.valid_card.as_ref().is_none_or(|filter| {
-                matches_target_filter(
-                    ctx.state,
-                    aura.id,
-                    filter,
-                    &FilterContext::from_source(ctx.state, source.id),
-                )
-            })
-    });
-    if rewards_entering {
+    if rewards_an_entering_aura(ctx, aura) {
         return None;
     }
     if std::env::var_os("MF_GATE_TRACE").is_some() {
