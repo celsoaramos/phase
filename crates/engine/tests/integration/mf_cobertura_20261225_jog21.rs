@@ -2625,3 +2625,75 @@ fn planar_genesis_without_the_land_puts_a_card_into_hand() {
     assert_eq!(state.objects[&land].zone, Zone::Library);
     assert_eq!(library_bottom(&runner, 3).len(), 3);
 }
+
+// ---------------------------------------------------------------------------
+// Rowdy Crew, Creature — Human Pirate 3/3, verbatim Scryfall Oracle text.
+// CR 701.9a + CR 608.2c: the gate reads the two cards the random discard moved.
+// ---------------------------------------------------------------------------
+
+const ROWDY_CREW: &str = "Trample\nWhen this creature enters, draw three cards, then discard \
+two cards at random. If two cards that share a card type are discarded this way, put two +1/+1 \
+counters on this creature.";
+
+/// Casts Rowdy Crew over a library whose top three cards are `library`
+/// (spell cards built by `stage`), resolves the spell and its trigger, and
+/// returns the +1/+1 counters on it and the number of cards discarded.
+fn rowdy_crew_counters(stage: impl FnOnce(&mut GameScenario)) -> (u32, usize) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let crew = sc
+        .add_creature_to_hand_from_oracle(P0, "Rowdy Crew", 3, 3, ROWDY_CREW)
+        .id();
+    stage(&mut sc);
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&crew].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: crew,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("Rowdy Crew is castable");
+    for _ in 0..12 {
+        let state = runner.state();
+        if state.stack.is_empty() && state.objects[&crew].zone == Zone::Battlefield {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass priority");
+    }
+    let state = runner.state();
+    assert_eq!(state.objects[&crew].zone, Zone::Battlefield);
+    assert!(state.stack.is_empty(), "the trigger resolved");
+    let counters = state.objects[&crew]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (counters, state.players[0].graveyard.len())
+}
+
+#[test]
+fn rowdy_crew_discarding_two_creatures_gets_two_counters() {
+    let (counters, discarded) = rowdy_crew_counters(|sc| {
+        for i in 0..3 {
+            sc.add_creature_to_library_top(P0, &format!("Bear {i}"), 2, 2);
+        }
+    });
+    assert_eq!(discarded, 2, "two cards are discarded at random");
+    assert_eq!(counters, 2, "two creature cards share a card type");
+}
+
+#[test]
+fn rowdy_crew_discarding_cards_of_different_types_gets_none() {
+    let (counters, discarded) = rowdy_crew_counters(|sc| {
+        sc.add_creature_to_library_top(P0, "Bear", 2, 2);
+        sc.add_spell_to_library_top(P0, "Shock", true);
+        sc.add_land_to_library_top(P0, "Mountain");
+    });
+    assert_eq!(discarded, 2, "two cards are discarded at random");
+    assert_eq!(
+        counters, 0,
+        "no two of a creature, an instant and a land share a type"
+    );
+}

@@ -3586,7 +3586,9 @@ pub(super) fn strip_milled_shared_quality_conditional(
 }
 
 /// "[N] [nonland] cards that share a [quality] were milled this way"
-/// (Grindstone; Sphinx's Tutelage narrows to nonland cards).
+/// (Grindstone; Sphinx's Tutelage narrows to nonland cards), and the discard
+/// form "… are discarded this way" (Rowdy Crew, CR 701.9a): both read the
+/// cards the preceding instruction moved.
 fn parse_milled_shared_quality_head(i: &str) -> OracleResult<'_, (i32, bool, SharedQuality)> {
     let (i, n) = alt((
         value(2i32, tag("two")),
@@ -3596,7 +3598,12 @@ fn parse_milled_shared_quality_head(i: &str) -> OracleResult<'_, (i32, bool, Sha
     let (i, nonland) = map(opt(tag(" nonland")), |m| m.is_some()).parse(i)?;
     let (i, _) = tag(" cards that share a ").parse(i)?;
     let (i, quality) = crate::parser::oracle_target::parse_shared_quality(i)?;
-    let (i, _) = tag(" were milled this way").parse(i)?;
+    let (i, _) = (
+        alt((tag(" were "), tag(" are "))),
+        alt((tag("milled"), tag("discarded"))),
+        tag(" this way"),
+    )
+        .parse(i)?;
     Ok((i, (n, nonland, quality)))
 }
 
@@ -15211,6 +15218,35 @@ mod tests {
                 "mixed delayed source-zone conditions must not partially lower: {condition:?}"
             );
         }
+    }
+
+    #[test]
+    fn strip_shared_quality_conditional_reads_the_discard_form() {
+        // CR 701.9a: Rowdy Crew — "If two cards that share a card type are
+        // discarded this way, ..." gates on the cards the discard moved.
+        let (cond, rest) = strip_milled_shared_quality_conditional(
+            "if two cards that share a card type are discarded this way, put two +1/+1 counters on this creature",
+        );
+        assert_eq!(rest, "put two +1/+1 counters on this creature");
+        assert!(matches!(
+            cond,
+            Some(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCountBySharedQuality {
+                        filter: TargetFilter::LastZoneChanged,
+                        quality: SharedQuality::CardType,
+                        ..
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 2 },
+            })
+        ));
+        // A verb the gate cannot read stays unrecognized.
+        let (cond, _) = strip_milled_shared_quality_conditional(
+            "if two cards that share a card type are exiled this way, draw a card",
+        );
+        assert!(cond.is_none());
     }
 
     #[test]
