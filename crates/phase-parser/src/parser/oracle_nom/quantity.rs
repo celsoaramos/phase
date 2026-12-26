@@ -6146,8 +6146,10 @@ pub(crate) fn parse_pronoun_characteristic_ref_with_scope(
 /// `EquippedBy`/`EnchantedBy` are source-relative (`game/filter.rs`), so this
 /// reads the board fresh every time the enclosing quantity is resolved — never
 /// a parse-time snapshot — per CR 611.3a (a static ability's continuous effect
-/// isn't locked in).
+/// isn't locked in). The article is optional: "the enchanted creature's
+/// toughness" (Ironclaw Curse) names the same creature.
 fn parse_attached_creature_pt_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (input, _) = opt(tag("the ")).parse(input)?;
     let (rest, attachment_prop) = alt((
         value(FilterProp::EquippedBy, tag("equipped creature's ")),
         value(FilterProp::EnchantedBy, tag("enchanted creature's ")),

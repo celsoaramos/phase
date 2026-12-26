@@ -2018,3 +2018,98 @@ fn flotsam_mills_three_and_investigates() {
         .count();
     assert_eq!(clues, 1);
 }
+
+const IRONCLAW_CURSE: &str = "Enchant creature\nEnchanted creature gets -0/-1.\nEnchanted creature can't block creatures with power equal to or greater than the enchanted creature's toughness.";
+
+struct IronclawBoard {
+    runner: GameRunner,
+    cursed: ObjectId,
+    other: ObjectId,
+    big: ObjectId,
+    small: ObjectId,
+}
+
+/// P0's Ironclaw Curse enchants P1's 2/4 (it becomes 2/3); P0 attacks P1 with
+/// a 3/3 and a 2/2. P1 also controls an uncursed 2/4. The game waits for P1's
+/// blocks.
+fn ironclaw_board() -> IronclawBoard {
+    use engine::game::combat::AttackTarget;
+    use engine::game::game_object::AttachTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let cursed = sc.add_creature(P1, "Cursed Guard", 2, 4).id();
+    let other = sc.add_creature(P1, "Other Guard", 2, 4).id();
+    let big = sc.add_creature(P0, "Big Raider", 3, 3).id();
+    let small = sc.add_creature(P0, "Small Raider", 2, 2).id();
+    let curse = {
+        let mut b = sc.add_enchantment_from_oracle(P0, "Ironclaw Curse", IRONCLAW_CURSE);
+        b.with_subtypes(vec!["Aura"]);
+        b.id()
+    };
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&curse).unwrap().attached_to = Some(AttachTarget::Object(cursed));
+        st.objects.get_mut(&cursed).unwrap().attachments.push(curse);
+        engine::game::layers::mark_layers_full(st);
+        engine::game::layers::flush_layers(st);
+    }
+    assert_eq!(pt(&runner, cursed), (Some(2), Some(3)), "-0/-1");
+    assert_eq!(
+        pt(&runner, other),
+        (Some(2), Some(4)),
+        "only the host shrinks"
+    );
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (big, AttackTarget::Player(P1)),
+            (small, AttackTarget::Player(P1)),
+        ])
+        .expect("attackers declared");
+    for _ in 0..12 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    IronclawBoard {
+        runner,
+        cursed,
+        other,
+        big,
+        small,
+    }
+}
+
+#[test]
+fn ironclaw_curse_stops_blocking_power_at_or_above_the_cursed_toughness() {
+    let mut board = ironclaw_board();
+    // Power 3 is equal to the cursed creature's toughness 3: no block.
+    assert!(
+        board
+            .runner
+            .declare_blockers(&[(board.cursed, board.big)])
+            .is_err(),
+        "the cursed 2/3 can't block the 3/3"
+    );
+    // The uncursed creature still blocks the 3/3, and the cursed one the 2/2.
+    board
+        .runner
+        .declare_blockers(&[(board.other, board.big), (board.cursed, board.small)])
+        .expect("legal blocks");
+}
+
+#[test]
+fn ironclaw_curse_lets_the_cursed_creature_block_smaller_power() {
+    let mut board = ironclaw_board();
+    board
+        .runner
+        .declare_blockers(&[(board.cursed, board.small)])
+        .expect("the cursed 2/3 blocks the 2/2");
+}
