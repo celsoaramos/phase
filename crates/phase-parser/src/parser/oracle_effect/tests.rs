@@ -8005,7 +8005,7 @@ fn effect_damage_all_creature_reduced_was_dealt_damage_clause() {
             assert!(
                 tf.properties
                     .iter()
-                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn)),
+                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn { .. })),
                 "expected WasDealtDamageThisTurn property, got {tf:?}"
             );
         }
@@ -9826,7 +9826,7 @@ fn destroy_target_was_dealt_damage_preserves_relative_clause() {
     assert!(
         tf.properties
             .iter()
-            .any(|prop| matches!(prop, FilterProp::WasDealtDamageThisTurn)),
+            .any(|prop| matches!(prop, FilterProp::WasDealtDamageThisTurn { .. })),
         "expected damage-history target property, got {:?}",
         tf.properties
     );
@@ -9859,7 +9859,7 @@ fn destroy_all_were_dealt_damage_preserves_relative_clause() {
     assert!(
         tf.properties
             .iter()
-            .any(|prop| matches!(prop, FilterProp::WasDealtDamageThisTurn)),
+            .any(|prop| matches!(prop, FilterProp::WasDealtDamageThisTurn { .. })),
         "expected damage-history target property, got {:?}",
         tf.properties
     );
@@ -83611,7 +83611,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan

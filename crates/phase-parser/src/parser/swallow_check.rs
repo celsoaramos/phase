@@ -7853,7 +7853,7 @@ fn detect_duration_this_turn(
     if evidence.any::<FilterProp>(|x| {
         matches!(
             x,
-            FilterProp::WasDealtDamageThisTurn
+            FilterProp::WasDealtDamageThisTurn { .. }
                 | FilterProp::DealtDamageThisTurn { .. }
                 | FilterProp::EnteredThisTurn
                 | FilterProp::ZoneChangedThisTurn { .. }

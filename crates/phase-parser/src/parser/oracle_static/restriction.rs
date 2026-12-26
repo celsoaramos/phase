@@ -4865,7 +4865,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::CastThisTurn { .. }
         | FilterProp::InZone { .. }
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan

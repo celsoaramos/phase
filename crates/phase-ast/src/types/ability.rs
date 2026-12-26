@@ -9108,9 +9108,16 @@ pub enum FilterProp {
         #[serde(default, skip_serializing_if = "is_default_shared_quality_relation")]
         relation: SharedQualityRelation,
     },
-    /// CR 510.1: Object was dealt damage during this turn.
-    /// Checks `damage_marked > 0` (damage persists until cleanup step).
-    WasDealtDamageThisTurn,
+    /// CR 120.1 + CR 120.2: Object was dealt damage during this turn, of the
+    /// damage class `kind` (CR 120.2a combat / CR 120.2b noncombat; `Any`, the
+    /// default and what a bare unit record deserializes to, accepts both).
+    /// Read from the turn's damage ledger (`damage_dealt_this_turn`) by the
+    /// object's identity, so it is a look-back the object's departure keeps
+    /// (CR 608.2h). "If it was dealt noncombat damage this turn" (Grisly Sigil).
+    WasDealtDamageThisTurn {
+        #[serde(default, skip_serializing_if = "is_default_damage_kind")]
+        kind: DamageKindFilter,
+    },
     /// CR 120.1: This object *dealt* damage during this turn — i.e. it was the
     /// SOURCE of a damage event ("target creature ... that dealt damage this
     /// turn", Red Guardian, Super-Soldier). The active-voice counterpart of
@@ -9543,7 +9550,7 @@ impl FilterProp {
             | FilterProp::Historic
             | FilterProp::NotHistoric
             | FilterProp::InAnyZone { .. }
-            | FilterProp::WasDealtDamageThisTurn
+            | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
@@ -10865,7 +10872,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -11149,7 +11156,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
@@ -11474,7 +11481,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::Historic
             | FilterProp::NotHistoric
             | FilterProp::InAnyZone { .. }
-            | FilterProp::WasDealtDamageThisTurn
+            | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
@@ -12199,7 +12206,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
@@ -14956,7 +14963,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
@@ -33605,7 +33612,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
@@ -33898,7 +33905,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan

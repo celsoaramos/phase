@@ -7622,7 +7622,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -12955,12 +12955,7 @@ pub(crate) fn attachment_kinds_filter_prop(
 /// a player scope and are deliberately not handled here.
 fn parse_dealt_damage_clause(input: &str) -> OracleResult<'_, FilterProp> {
     let (input, _) = tag("dealt ").parse(input)?;
-    // CR 120.2a / CR 120.2b: damage-class axis; absent means either class.
-    let (input, kind) = opt(alt((
-        value(DamageKindFilter::CombatOnly, tag("combat ")),
-        value(DamageKindFilter::NoncombatOnly, tag("noncombat ")),
-    )))
-    .parse(input)?;
+    let (input, kind) = parse_damage_kind_prefix(input)?;
     let (input, _) = tag("damage").parse(input)?;
     // CR 120.1: recipient axis; absent leaves the recipient unconstrained, which
     // also admits the object recipients the player scopes below exclude.
@@ -12973,13 +12968,20 @@ fn parse_dealt_damage_clause(input: &str) -> OracleResult<'_, FilterProp> {
     ))
     .parse(input)?;
     let (input, _) = tag(" this turn").parse(input)?;
-    Ok((
-        input,
-        FilterProp::DealtDamageThisTurn {
-            kind: kind.unwrap_or_default(),
-            recipient,
-        },
-    ))
+    Ok((input, FilterProp::DealtDamageThisTurn { kind, recipient }))
+}
+
+/// CR 120.2a / CR 120.2b: the damage-class word before "damage" — "combat " or
+/// "noncombat " — and `Any` when absent (either class).
+pub(crate) fn parse_damage_kind_prefix(input: &str) -> OracleResult<'_, DamageKindFilter> {
+    map(
+        opt(alt((
+            value(DamageKindFilter::CombatOnly, tag("combat ")),
+            value(DamageKindFilter::NoncombatOnly, tag("noncombat ")),
+        ))),
+        Option::unwrap_or_default,
+    )
+    .parse(input)
 }
 
 /// The REDUCED passive relative clause — "dealt damage this turn" appearing
@@ -13012,7 +13014,9 @@ pub(crate) fn parse_bare_was_dealt_damage_suffix(text: &str) -> Option<(FilterPr
         return None;
     }
     Some((
-        FilterProp::WasDealtDamageThisTurn,
+        FilterProp::WasDealtDamageThisTurn {
+            kind: DamageKindFilter::Any,
+        },
         leading_ws + (trimmed.len() - rest.len()),
     ))
 }
@@ -13691,11 +13695,15 @@ pub(crate) fn parse_that_clause_suffix<'a>(
     static VERB_PHRASES: &[(&str, FilterProp)] = &[
         (
             "was dealt damage this turn",
-            FilterProp::WasDealtDamageThisTurn,
+            FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            },
         ),
         (
             "were dealt damage this turn",
-            FilterProp::WasDealtDamageThisTurn,
+            FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            },
         ),
         (
             "entered the battlefield this turn",
@@ -14609,7 +14617,9 @@ fn parse_any_target<'a>(text: &'a str, lower: &str) -> Option<(TargetFilter, &'a
         let mut permanent = TypedFilter::any_target_permanent();
         permanent
             .properties
-            .push(FilterProp::WasDealtDamageThisTurn);
+            .push(FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            });
         return Some((
             TargetFilter::Or {
                 filters: vec![
@@ -16288,7 +16298,9 @@ mod tests {
         };
         assert_eq!(
             permanent.properties,
-            vec![FilterProp::WasDealtDamageThisTurn]
+            vec![FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            }]
         );
         assert_eq!(
             parse_target("any target. Draw"),
@@ -27901,7 +27913,7 @@ mod tests {
             assert!(tf
                 .properties
                 .iter()
-                .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn)));
+                .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn { .. })));
         } else {
             panic!("expected Typed filter, got {filter:?}");
         }
@@ -27924,7 +27936,7 @@ mod tests {
             assert!(
                 tf.properties
                     .iter()
-                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn)),
+                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn { .. })),
                 "expected WasDealtDamageThisTurn in properties: {:?}",
                 tf.properties
             );
@@ -27950,7 +27962,7 @@ mod tests {
             assert!(
                 tf.properties
                     .iter()
-                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn)),
+                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn { .. })),
                 "expected WasDealtDamageThisTurn in properties: {:?}",
                 tf.properties
             );
@@ -27973,7 +27985,7 @@ mod tests {
             assert!(
                 tf.properties
                     .iter()
-                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn)),
+                    .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn { .. })),
                 "Expected WasDealtDamageThisTurn in properties: {:?}",
                 tf.properties
             );
@@ -28014,7 +28026,7 @@ mod tests {
         assert!(
             !tf.properties
                 .iter()
-                .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn)),
+                .any(|p| matches!(p, FilterProp::WasDealtDamageThisTurn { .. })),
             "must NOT collapse to the passive WasDealtDamageThisTurn: {:?}",
             tf.properties
         );

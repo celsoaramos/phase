@@ -534,6 +534,7 @@ fn target_filter_is_player_scoped(filter: &TargetFilter) -> bool {
 #[cfg(test)]
 mod gate_reflexive_rider_tests {
     use super::*;
+    use crate::types::ability::DamageKindFilter;
 
     /// "if that creature wasn't dealt damage this turn" — the reflexive-target
     /// rider shape (`Not{TargetMatchesFilter{use_lki}}`) that anaphors the parent's
@@ -541,9 +542,11 @@ mod gate_reflexive_rider_tests {
     fn reflexive_rider() -> AbilityCondition {
         AbilityCondition::Not {
             condition: Box::new(AbilityCondition::TargetMatchesFilter {
-                filter: TargetFilter::Typed(
-                    TypedFilter::default().properties(vec![FilterProp::WasDealtDamageThisTurn]),
-                ),
+                filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    FilterProp::WasDealtDamageThisTurn {
+                        kind: DamageKindFilter::Any,
+                    },
+                ])),
                 use_lki: true,
                 subject_slot: None,
                 subject: ObjectScope::Target,

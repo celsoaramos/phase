@@ -48,10 +48,10 @@ use crate::types::ability::{
     AbilityDefinition, AbilityKind, AbilityUseTally, AdditionalCostOrigin, AttachCardinality,
     AttachSelection, AttachmentKind, AttackDefenderMatch, CastManaObjectScope, CastManaSpentMetric,
     CastVariantPaid, CoinFlipResult, Comparator, ControllerRef, CostCategory, CountScope,
-    DamageChannel, DieResultCount, DieRollSet, DigSource, Duration, Effect, EffectOutcomeSignal,
-    FilterProp, GuessOutcome, LibraryPosition, ObjectScope, ParsedCondition, PlayerScope, PtStat,
-    PtValueScope, QuantityExpr, QuantityRef, SharedQuality, SourceExclusion, SpentColor,
-    StaticCondition, TargetChoiceTiming, TargetFilter, TargetSelectionMode, TypeFilter,
+    DamageChannel, DamageKindFilter, DieResultCount, DieRollSet, DigSource, Duration, Effect,
+    EffectOutcomeSignal, FilterProp, GuessOutcome, LibraryPosition, ObjectScope, ParsedCondition,
+    PlayerScope, PtStat, PtValueScope, QuantityExpr, QuantityRef, SharedQuality, SourceExclusion,
+    SpentColor, StaticCondition, TargetChoiceTiming, TargetFilter, TargetSelectionMode, TypeFilter,
     TypedFilter,
 };
 use crate::types::card_type::{CoreType, Supertype};
@@ -4661,10 +4661,16 @@ fn parse_reflexive_pt_stat(input: &str) -> OracleResult<'_, PtStat> {
 /// condition tests against the prior clause's first object target.
 fn parse_reflexive_object_property(input: &str) -> OracleResult<'_, FilterProp> {
     alt((
-        // CR 120.6 + CR 120.9: historical "was dealt damage this turn" (Sold Out).
-        value(
-            FilterProp::WasDealtDamageThisTurn,
-            tag("dealt damage this turn"),
+        // CR 120.6 + CR 120.9: historical "was dealt damage this turn" (Sold Out),
+        // with the CR 120.2 damage class when printed ("was dealt noncombat damage
+        // this turn", Grisly Sigil).
+        map(
+            delimited(
+                tag("dealt "),
+                crate::parser::oracle_target::parse_damage_kind_prefix,
+                tag("damage this turn"),
+            ),
+            |kind| FilterProp::WasDealtDamageThisTurn { kind },
         ),
         // CR 110.5: tap status is a permanent's status (Brackish Blunder "if it
         // was tapped"). An off-battlefield incarnation has no live tap status
@@ -22025,7 +22031,12 @@ mod tests {
         let cond = parse_target_reflexive_property_condition_text("it was dealt damage this turn")
             .unwrap();
         let (prop, use_lki) = single_prop(&cond);
-        assert_eq!(*prop, FilterProp::WasDealtDamageThisTurn);
+        assert_eq!(
+            *prop,
+            FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            }
+        );
         assert!(use_lki, "past-tense look-back must use LKI per CR 400.7");
     }
 
@@ -22105,7 +22116,12 @@ mod tests {
             panic!("expected Not, got {cond:?}");
         };
         let (prop, use_lki) = single_prop(condition);
-        assert_eq!(*prop, FilterProp::WasDealtDamageThisTurn);
+        assert_eq!(
+            *prop,
+            FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            }
+        );
         assert!(use_lki, "negated past-tense look-back uses LKI");
     }
 

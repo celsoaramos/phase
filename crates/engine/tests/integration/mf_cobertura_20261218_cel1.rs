@@ -28726,3 +28726,96 @@ fn sea_troll_regenerates_after_a_blue_creature_blocked_it() {
 fn sea_troll_cannot_regenerate_after_a_nonblue_creature_blocked_it() {
     assert!(!sea_troll_can_regenerate(false));
 }
+
+const GRISLY_SIGIL: &str = "Casualty 1 (As you cast this spell, you may sacrifice a creature with power 1 or greater. When you do, copy this spell and you may choose a new target for the copy.)\nChoose target creature or planeswalker. If it was dealt noncombat damage this turn, Grisly Sigil deals 3 damage to it and you gain 3 life. Otherwise, Grisly Sigil deals 1 damage to it and you gain 1 life.";
+
+/// Um 1/8 de P1 sofre 1 de dano antes do Grisly Sigil: de uma mágica de P0
+/// (`noncombat`) ou bloqueando um 2/2 de P0 (dano de combate). P0 conjura o
+/// Sigil nele, recusando Casualty. Devolve o dano marcado no alvo depois do
+/// Sigil, descontado o dano anterior, e a vida de P0.
+fn grisly_sigil(noncombat: bool) -> (u32, i32) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sigil = s
+        .add_spell_to_hand_from_oracle(P0, "Grisly Sigil", false, GRISLY_SIGIL)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black],
+            generic: 0,
+        })
+        .id();
+    let ping = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Spark",
+            true,
+            "Spark deals 1 damage to target creature.",
+        )
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let helper = s.add_creature(P0, "Ajudante", 1, 2).id();
+    let target = s.add_creature(P1, "Alvo", 1, 8).id();
+    let mut runner = s.build();
+    if noncombat {
+        give_mana(&mut runner, 0, &[ManaType::Red]);
+        assert!(try_cast(&mut runner, ping), "conjura Spark");
+        cast_targeting(&mut runner, target);
+    } else {
+        fight(&mut runner, P0, &[helper], &[(target, helper)]);
+    }
+    let before = runner.state().objects[&target].damage_marked;
+    assert_eq!(before, 1, "o alvo sofreu 1 de dano antes do Sigil");
+    runner.state_mut().active_player = P0;
+    give_mana(&mut runner, 0, &[ManaType::Black]);
+    assert!(try_cast(&mut runner, sigil), "conjura Grisly Sigil");
+    cast_targeting(&mut runner, target);
+    assert_eq!(
+        runner.state().objects[&helper].zone,
+        Zone::Battlefield,
+        "Casualty recusado: o Ajudante fica"
+    );
+    (
+        runner.state().objects[&target].damage_marked - before,
+        life(&runner, P0),
+    )
+}
+
+/// Responde os prompts da mágica no topo da pilha até ela resolver: escolhe
+/// `target` como alvo e recusa custos opcionais (Casualty).
+fn cast_targeting(runner: &mut GameRunner, target: ObjectId) {
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(target)),
+                    })
+                    .expect("alvo aceito");
+            }
+            WaitingFor::OptionalCostChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalCost { index: 1 })
+                    .expect("recusa o custo opcional");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    panic!("a mágica não resolveu");
+}
+
+#[test]
+fn grisly_sigil_deals_three_to_a_creature_dealt_noncombat_damage() {
+    assert_eq!(grisly_sigil(true), (3, 23));
+}
+
+#[test]
+fn grisly_sigil_deals_one_to_a_creature_dealt_only_combat_damage() {
+    assert_eq!(grisly_sigil(false), (1, 21));
+}

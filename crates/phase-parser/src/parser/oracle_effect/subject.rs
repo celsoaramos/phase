@@ -20,8 +20,8 @@ use crate::parser::oracle_ir::context::DeclaredSlotRegistry;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
     AbilityDefinition, AbilityKind, ChooseOneOfKind, ChosenSubtypeKind, ColorChangeMode,
-    ContinuousEffectOnset, ContinuousModification, ControllerRef, CopyRecipient, Duration,
-    EachDamageRecipient, Effect, EffectScope, FilterProp, MultiTargetSpec, ObjectScope,
+    ContinuousEffectOnset, ContinuousModification, ControllerRef, CopyRecipient, DamageKindFilter,
+    Duration, EachDamageRecipient, Effect, EffectScope, FilterProp, MultiTargetSpec, ObjectScope,
     PlayerFilter, PlayerRelation, PlayerScope, PtValue, QuantityExpr, StaticCondition,
     StaticDefinition, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
 };
@@ -4641,10 +4641,11 @@ fn parse_subject_application_for(
             TargetFilter::And {
                 filters: vec![
                     TargetFilter::ParentTarget,
-                    TargetFilter::Typed(
-                        TypedFilter::creature()
-                            .properties(vec![FilterProp::WasDealtDamageThisTurn]),
-                    ),
+                    TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                        FilterProp::WasDealtDamageThisTurn {
+                            kind: DamageKindFilter::Any,
+                        },
+                    ])),
                 ],
             },
             false,

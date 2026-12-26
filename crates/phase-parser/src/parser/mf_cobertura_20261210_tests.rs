@@ -3345,3 +3345,44 @@ fn block_partner_by_kind_is_one_block_history_property() {
         );
     }
 }
+
+/// CR 120.2a / CR 120.2b: "if it was dealt noncombat damage this turn" reads the
+/// damage class as part of the same look-back property the bare "was dealt
+/// damage this turn" builds, and the following "Otherwise" sentence is its
+/// opposite branch (Grisly Sigil).
+#[test]
+fn was_dealt_damage_of_a_kind_is_one_parameterized_property() {
+    use crate::types::ability::{DamageKindFilter, FilterProp};
+    let name = "Grisly Sigil";
+    let text = "Casualty 1 (As you cast this spell, you may sacrifice a creature with power 1 or greater. When you do, copy this spell and you may choose a new target for the copy.)\nChoose target creature or planeswalker. If it was dealt noncombat damage this turn, Grisly Sigil deals 3 damage to it and you gain 3 life. Otherwise, Grisly Sigil deals 1 damage to it and you gain 1 life.";
+    let parsed = crate::parser::oracle::parse_oracle_text(
+        text,
+        name,
+        &["Casualty".to_string()],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{name}: {:?}",
+        parsed.parse_warnings
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+    let noncombat = format!(
+        "{:?}",
+        FilterProp::WasDealtDamageThisTurn {
+            kind: DamageKindFilter::NoncombatOnly,
+        }
+    );
+    assert_eq!(debug.matches(&noncombat).count(), 1, "{name}: {parsed:#?}");
+    // A bare record without the kind still deserializes to "any damage".
+    let bare: FilterProp =
+        serde_json::from_str(r#"{"type":"WasDealtDamageThisTurn"}"#).expect("bare record");
+    assert_eq!(
+        bare,
+        FilterProp::WasDealtDamageThisTurn {
+            kind: DamageKindFilter::Any,
+        }
+    );
+}

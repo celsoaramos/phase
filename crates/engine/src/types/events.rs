@@ -933,7 +933,7 @@ impl EventObjectSnapshot {
             FilterProp::TurnedFaceUpThisTurn => Supported,
 
             // ---- embedded per-turn history ----
-            FilterProp::WasDealtDamageThisTurn
+            FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::DealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
             | FilterProp::AttackedThisTurn { .. }

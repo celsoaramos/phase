@@ -408,7 +408,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -1107,7 +1107,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::Renowned
         | FilterProp::IsRingBearer
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ZoneChangedThisTurn { .. }
@@ -1396,7 +1396,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::InAnyZone { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -3512,7 +3512,7 @@ fn filter_prop_contains_input(
             | FilterProp::Historic
             | FilterProp::NotHistoric
             | FilterProp::InAnyZone { .. }
-            | FilterProp::WasDealtDamageThisTurn
+            | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
@@ -4348,7 +4348,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -4966,7 +4966,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -7792,7 +7792,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -11194,7 +11194,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::PairedWith { .. }
             | FilterProp::InAnyZone { .. }
             | FilterProp::SharesQuality { .. }
-            | FilterProp::WasDealtDamageThisTurn
+            | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::DealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
             | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -11844,7 +11844,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::SharesQuality { .. }
-        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
@@ -14476,10 +14476,14 @@ fn matches_filter_prop(
         // `damage_marked` would silently lose the fact for any creature that had
         // regenerated. The damage-event history (CR 120.9 establishes "dealt damage"
         // as the per-source historical record) is the authoritative source.
-        FilterProp::WasDealtDamageThisTurn => state
-            .damage_dealt_this_turn
-            .iter()
-            .any(|record| matches!(record.target, TargetRef::Object(id) if id == object_id)),
+        // CR 120.2a / CR 120.2b: `kind` narrows the ledger to combat or
+        // noncombat damage ("was dealt noncombat damage this turn").
+        FilterProp::WasDealtDamageThisTurn { kind } => {
+            state.damage_dealt_this_turn.iter().any(|record| {
+                matches!(record.target, TargetRef::Object(id) if id == object_id)
+                    && crate::game::quantity::damage_record_matches_kind(record, *kind)
+            })
+        }
         // CR 120.1: active-voice counterpart — this object DEALT damage this turn,
         // i.e. it was the source of a damage event (Red Guardian, Super-Soldier:
         // "target creature ... that dealt damage this turn"). Reads the same
@@ -15311,10 +15315,12 @@ fn zone_change_record_matches_property(
         // target creature. If it was dealt damage this turn, ..." — Sold Out)
         // evaluating against the LKI snapshot reads the same ledger the live
         // evaluator uses, by the snapshot's `object_id`. Mirrors the live arm.
-        FilterProp::WasDealtDamageThisTurn => state
-            .damage_dealt_this_turn
-            .iter()
-            .any(|r| matches!(r.target, TargetRef::Object(id) if id == record.object_id)),
+        FilterProp::WasDealtDamageThisTurn { kind } => {
+            state.damage_dealt_this_turn.iter().any(|r| {
+                matches!(r.target, TargetRef::Object(id) if id == record.object_id)
+                    && crate::game::quantity::damage_record_matches_kind(r, *kind)
+            })
+        }
         // CR 120.1: active-voice look-back — the object DEALT damage this turn.
         // The `damage_dealt_this_turn` ledger is keyed by battlefield ObjectId and
         // survives the object's zone change, so the LKI snapshot reads it by the
@@ -20888,9 +20894,11 @@ mod tests {
         });
         state.objects.get_mut(&creature).unwrap().damage_marked = 0;
 
-        let filter = TargetFilter::Typed(
-            TypedFilter::creature().properties(vec![FilterProp::WasDealtDamageThisTurn]),
-        );
+        let filter = TargetFilter::Typed(TypedFilter::creature().properties(vec![
+            FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            },
+        ]));
         assert!(
             matches_target_filter(&state, creature, &filter, creature),
             "Fatal Blow target must remain legal after the creature regenerates"
@@ -20942,9 +20950,11 @@ mod tests {
         );
 
         // Symmetry check against the passive filter: exactly the opposite.
-        let was_dealt = TargetFilter::Typed(
-            TypedFilter::creature().properties(vec![FilterProp::WasDealtDamageThisTurn]),
-        );
+        let was_dealt = TargetFilter::Typed(TypedFilter::creature().properties(vec![
+            FilterProp::WasDealtDamageThisTurn {
+                kind: DamageKindFilter::Any,
+            },
+        ]));
         assert!(matches_target_filter(&state, victim, &was_dealt, victim));
         assert!(!matches_target_filter(&state, dealer, &was_dealt, dealer));
     }
@@ -32451,7 +32461,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::PairedWith { .. }
             | FilterProp::InAnyZone { .. }
             | FilterProp::SharesQuality { .. }
-            | FilterProp::WasDealtDamageThisTurn
+            | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::DealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
             | FilterProp::ControlledContinuouslySinceTurnBegan
