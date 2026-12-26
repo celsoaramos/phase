@@ -192,7 +192,9 @@ pub(crate) fn object_has_devour_replacement(state: &GameState, id: ObjectId) -> 
 /// "enters with N counters" whose count is a dynamic quantity ("for each
 /// +1/+1 counter among other creatures you control"). Such an entrant must not
 /// count permanents entering in the same simultaneous event, so the mass-entry
-/// loops snapshot the pre-entry battlefield for it, exactly as for Devour.
+/// loops snapshot the pre-entry battlefield for it, exactly as for Devour. An
+/// as-enters action over a population ("turn all other nontoken creatures face
+/// down" — Ixidron) reads the same pre-entry battlefield.
 pub(crate) fn object_has_pre_entry_population_replacement(state: &GameState, id: ObjectId) -> bool {
     state.objects.get(&id).is_some_and(|obj| {
         obj.replacement_definitions.iter_all().any(|def| {
@@ -204,6 +206,12 @@ pub(crate) fn object_has_pre_entry_population_replacement(state: &GameState, id:
                         &*exec.effect,
                         Effect::PutCounter { count, .. }
                             if !matches!(count, crate::types::ability::QuantityExpr::Fixed { .. })
+                    ) || matches!(
+                        &*exec.effect,
+                        Effect::TurnFaceDown {
+                            scope: crate::types::ability::EffectScope::All,
+                            ..
+                        }
                     );
                     current = exec.sub_ability.as_deref();
                 }

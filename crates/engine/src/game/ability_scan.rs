@@ -2840,7 +2840,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::TurnFaceDown { target, profile: _ } => {
+        Effect::TurnFaceDown { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -13911,6 +13911,7 @@ mod tests {
             Effect::TurnFaceDown {
                 target: f(),
                 profile: None,
+                scope: crate::types::ability::EffectScope::Single,
             },
             Effect::MultiplyCounter {
                 counter_type: CounterType::Plus1Plus1,

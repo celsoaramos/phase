@@ -76946,7 +76946,10 @@ fn cyber_conversion_turn_face_down_with_cyberman_body() {
         "Turn target creature face down. It's a 2/2 Cyberman artifact creature.",
         AbilityKind::Spell,
     );
-    let Effect::TurnFaceDown { target, profile } = &*chain.effect else {
+    let Effect::TurnFaceDown {
+        target, profile, ..
+    } = &*chain.effect
+    else {
         panic!("expected TurnFaceDown, got: {:?}", chain.effect);
     };
     assert!(
@@ -76979,7 +76982,10 @@ fn mondassian_colony_ship_turn_face_down_becomes_cyberman_body() {
         "Turn target creature face down. It becomes a 2/2 Cyberman artifact creature.",
         AbilityKind::Spell,
     );
-    let Effect::TurnFaceDown { target, profile } = &*chain.effect else {
+    let Effect::TurnFaceDown {
+        target, profile, ..
+    } = &*chain.effect
+    else {
         panic!("expected TurnFaceDown, got: {:?}", chain.effect);
     };
     assert!(
@@ -77000,6 +77006,59 @@ fn mondassian_colony_ship_turn_face_down_becomes_cyberman_body() {
     );
 }
 
+/// CR 115.10a + CR 708.2a: an "all"/"each" subject is a population with no
+/// target slot; "target" keeps the declared single target.
+#[test]
+fn turn_face_down_population_subject_has_no_target_slot() {
+    for text in [
+        "Turn all other nontoken creatures face down.",
+        "Turn each other creature face down.",
+    ] {
+        let e = parse_effect(text);
+        assert!(
+            matches!(
+                e,
+                Effect::TurnFaceDown {
+                    scope: EffectScope::All,
+                    ..
+                }
+            ),
+            "{text}: {e:?}"
+        );
+        assert_eq!(e.target_filter(), None, "{text}");
+    }
+    let e = parse_effect("Turn target creature face down.");
+    assert!(
+        matches!(
+            e,
+            Effect::TurnFaceDown {
+                scope: EffectScope::Single,
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    assert!(e.target_filter().is_some());
+
+    // CR 614.1c: Ixidron's as-enters instruction is one entry replacement.
+    let parsed = crate::parser::oracle::parse_oracle_text(
+        "As this creature enters, turn all other nontoken creatures face down. (They're 2/2 creatures.)",
+        "Ixidron",
+        &[],
+        &["Creature".to_string()],
+        &["Illusion".to_string()],
+    );
+    assert_eq!(parsed.replacements.len(), 1, "{:?}", parsed.abilities);
+    let execute = parsed.replacements[0].execute.as_deref().expect("execute");
+    assert!(matches!(
+        &*execute.effect,
+        Effect::TurnFaceDown {
+            scope: EffectScope::All,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn self_ref_turn_this_creature_face_down_is_a_resolving_effect() {
     // CR 708.2a: "{cost}: Turn this creature face down" (Mischievous Quanar,
@@ -77013,7 +77072,8 @@ fn self_ref_turn_this_creature_face_down_is_a_resolving_effect() {
             e,
             Effect::TurnFaceDown {
                 target: TargetFilter::SelfRef,
-                profile: Some(_)
+                profile: Some(_),
+                scope: EffectScope::Single,
             }
         ),
         "expected TurnFaceDown {{ SelfRef }}, got: {e:?}"

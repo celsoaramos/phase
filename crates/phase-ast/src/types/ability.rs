@@ -30411,6 +30411,15 @@ pub enum Effect {
         target: TargetFilter,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<FaceDownProfile>,
+        /// CR 115.10a: `Single` turns the declared target (or the referenced
+        /// object) face down; `All` turns every permanent the non-targeting
+        /// population filter matches ("turn all other nontoken creatures face
+        /// down" — Ixidron), enumerated at resolution with no target slot.
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        scope: EffectScope,
     },
     /// CR 500.7: Take an extra turn after this one. The target determines who
     /// takes the extra turn (usually Controller for "take an extra turn"). `count`
@@ -37084,8 +37093,12 @@ impl Effect {
             // CR 708.2a: "Turn target creature face down" (Cyber Conversion)
             // declares a real target as the spell is cast; surface it so the
             // cast-time target slot is built and CR 608.2b re-validates it at
-            // resolution.
-            | Effect::TurnFaceDown { target, .. }
+            // resolution. The `All` scope is a population (arm below).
+            | Effect::TurnFaceDown {
+                target,
+                scope: EffectScope::Single,
+                ..
+            }
             // CR 709.5f-g: the Room is a real declared target ("target Room you
             // control"); surface it so the cast/trigger-time target slot is
             // built and CR 608.2b re-validates it at resolution.
@@ -37414,6 +37427,12 @@ impl Effect {
                 ..
             }
             | Effect::Unsuspect {
+                scope: EffectScope::All,
+                ..
+            }
+            // CR 115.10a: "turn all other nontoken creatures face down" names
+            // no target; the population is enumerated at resolution.
+            | Effect::TurnFaceDown {
                 scope: EffectScope::All,
                 ..
             } => None,
@@ -37789,7 +37808,11 @@ impl Effect {
             | Effect::PutAtLibraryPosition { target, .. }
             | Effect::PutOnTopOrBottom { target, .. }
             | Effect::Goad { target, .. }
-            | Effect::TurnFaceDown { target, .. }
+            | Effect::TurnFaceDown {
+                target,
+                scope: EffectScope::Single,
+                ..
+            }
             | Effect::SetRoomDoorLock { target, .. }
             | Effect::ExtraTurn { target, .. }
             | Effect::GrantExtraLoyaltyActivations { target, .. }
@@ -37985,6 +38008,12 @@ impl Effect {
                 ..
             }
             | Effect::Unsuspect {
+                scope: EffectScope::All,
+                ..
+            }
+            // CR 115.10a: "turn all other nontoken creatures face down" names
+            // no target; the population is enumerated at resolution.
+            | Effect::TurnFaceDown {
                 scope: EffectScope::All,
                 ..
             } => None,

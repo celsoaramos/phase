@@ -861,6 +861,7 @@ mod tests {
             Effect::TurnFaceDown {
                 target: TargetFilter::SpecificObject { id },
                 profile: Some(FaceDownProfile::vanilla_2_2()),
+                scope: crate::types::ability::EffectScope::Single,
             },
             vec![],
             ObjectId(999),

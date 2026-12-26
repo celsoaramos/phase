@@ -19239,12 +19239,21 @@ pub(super) fn parse_imperative_family_ast(
                     if matches!(target, TargetFilter::None) || !remainder.trim().is_empty() {
                         None
                     } else {
+                        // CR 115.10a: an "all"/"each" subject ("turn all other
+                        // nontoken creatures face down" — Ixidron) is a
+                        // population, not a declared target.
+                        let scope = if parse_mass_quantifier(&mid_orig.to_lowercase()).is_ok() {
+                            EffectScope::All
+                        } else {
+                            EffectScope::Single
+                        };
                         Some(ImperativeFamilyAst::TurnFaceDown {
                             target,
                             profile: Some(
                                 crate::types::ability::FaceDownProfile::vanilla_2_2(),
                             ),
                             multi_target,
+                            scope,
                         })
                     }
                 }
@@ -22315,8 +22324,13 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             target,
             profile,
             multi_target,
+            scope,
         } => {
-            let mut clause = parsed_clause(Effect::TurnFaceDown { target, profile });
+            let mut clause = parsed_clause(Effect::TurnFaceDown {
+                target,
+                profile,
+                scope,
+            });
             clause.multi_target = multi_target;
             clause
         }
@@ -22894,7 +22908,12 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
             target,
             profile,
             multi_target: _,
-        } => Effect::TurnFaceDown { target, profile },
+            scope,
+        } => Effect::TurnFaceDown {
+            target,
+            profile,
+            scope,
+        },
         // CR 109.5: a bare "become the monarch" imperative has no printed
         // subject, so the subject is "you". The targeted form
         // ("target opponent becomes the monarch") carries an explicit subject

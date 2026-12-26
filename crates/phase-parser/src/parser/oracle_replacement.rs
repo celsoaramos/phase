@@ -15419,6 +15419,14 @@ fn admitted_one_shot_effect(effect: &Effect) -> bool {
             replacements,
             ..
         } => triggers.is_empty() && replacements.is_empty(),
+        // CR 708.2a + CR 614.1c: "As ~ enters, turn all other nontoken creatures
+        // face down" (Ixidron). A population with no target (CR 115.1: the
+        // replacement declares none); the creatures are face down before the
+        // entrant is on the battlefield, so nothing observes them face up.
+        Effect::TurnFaceDown {
+            scope: EffectScope::All,
+            ..
+        } => true,
         _ => false,
     }
 }

@@ -747,3 +747,109 @@ fn damage_rule_modifying_enchantments_have_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+// --- Ixidron --------------------------------------------------------------------
+
+const IXIDRON: &str = "As this creature enters, turn all other nontoken creatures face down. (They're 2/2 creatures.)\nIxidron's power and toughness are each equal to the number of face-down creatures on the battlefield.";
+
+const ENTRY_WATCHER: &str = "Whenever another creature enters, you gain 1 life.";
+
+struct IxidronBoard {
+    runner: GameRunner,
+    ixidron: ObjectId,
+    nontoken: Vec<ObjectId>,
+    token: ObjectId,
+}
+
+/// Three players: P0 casts Ixidron beside its own 1/1, P1 has a 3/3 that gains
+/// life whenever another creature enters, P2 a 4/4 flier and a token. With
+/// `with_nontoken` false, the token is the only other creature.
+fn ixidron_board(with_nontoken: bool) -> IxidronBoard {
+    let p2 = PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 17);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..5 {
+        sc.add_basic_land(P0, ManaColor::Blue);
+    }
+    let ixidron = sc
+        .add_creature_to_hand_from_oracle(P0, "Ixidron", 0, 0, IXIDRON)
+        .with_subtypes(vec!["Illusion"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 3,
+        })
+        .id();
+    let mut nontoken = Vec::new();
+    if with_nontoken {
+        nontoken.push(sc.add_creature(P0, "Own Elf", 1, 1).id());
+        nontoken.push(
+            sc.add_creature_from_oracle(P1, "Entry Watcher", 3, 3, ENTRY_WATCHER)
+                .id(),
+        );
+        nontoken.push(
+            sc.add_creature(p2, "Sky Flier", 4, 4)
+                .with_keyword(Keyword::Flying)
+                .id(),
+        );
+    }
+    let token = sc.add_creature(p2, "Spirit Token", 1, 1).id();
+    let mut runner = sc.build();
+    runner.state_mut().objects.get_mut(&token).unwrap().is_token = true;
+    runner.cast(ixidron).resolve();
+    IxidronBoard {
+        runner,
+        ixidron,
+        nontoken,
+        token,
+    }
+}
+
+/// CR 708.2a + CR 614.1c: as Ixidron enters, every other nontoken creature
+/// (its controller's and the opponents') becomes a face-down 2/2 with no
+/// abilities; the token stays face up. Ixidron counts the three face-down
+/// creatures. The watcher was face down before Ixidron entered, so its "another
+/// creature enters" ability never triggers (Ixidron ruling).
+#[test]
+fn ixidron_turns_other_nontoken_creatures_face_down_as_it_enters() {
+    let board = ixidron_board(true);
+    let state = board.runner.state();
+    for id in &board.nontoken {
+        let obj = &state.objects[id];
+        assert!(obj.face_down, "{} must be face down", obj.name);
+        assert_eq!(
+            (obj.power, obj.toughness),
+            (Some(2), Some(2)),
+            "{}",
+            obj.name
+        );
+        assert!(!obj.has_keyword(&Keyword::Flying), "{}", obj.name);
+    }
+    let token = &state.objects[&board.token];
+    assert!(!token.face_down, "a token is not turned face down");
+    let ixidron = &state.objects[&board.ixidron];
+    assert_eq!(ixidron.zone, Zone::Battlefield);
+    assert!(!ixidron.face_down, "Ixidron itself stays face up");
+    assert_eq!((ixidron.power, ixidron.toughness), (Some(3), Some(3)));
+    assert_eq!(
+        state.players[1].life, 20,
+        "the face-down watcher never triggers"
+    );
+}
+
+/// Control: with only a token beside it, nothing is turned face down, so
+/// Ixidron is 0/0 and dies (CR 704.5f).
+#[test]
+fn ixidron_beside_only_a_token_turns_nothing_and_dies() {
+    let board = ixidron_board(false);
+    let state = board.runner.state();
+    assert!(!state.objects[&board.token].face_down);
+    assert_eq!(state.objects[&board.ixidron].zone, Zone::Graveyard);
+}
+
+#[test]
+fn ixidron_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes("Ixidron", &[], &["Creature"], &["Illusion"], IXIDRON),
+        Vec::<String>::new()
+    );
+}

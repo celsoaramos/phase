@@ -6673,7 +6673,7 @@ fn rw_effect(
             );
             (p, sc)
         }
-        Effect::TurnFaceDown { target, profile: _ } => obj(StateKind::ObjectPt, target),
+        Effect::TurnFaceDown { target, .. } => obj(StateKind::ObjectPt, target),
         Effect::GenericEffect {
             static_abilities,
             duration,
