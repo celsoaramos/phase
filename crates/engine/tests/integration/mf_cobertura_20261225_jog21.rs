@@ -3292,3 +3292,93 @@ fn weaver_of_lies_cannot_target_a_creature_without_morph_or_itself() {
     assert!(!legal.contains(&TargetRef::Object(weaver)));
     assert!(!runner.state().objects[&vanilla].face_down);
 }
+
+// ---------------------------------------------------------------------------
+// Kefka, Dancing Mad {3}{U}{B}{R} Legendary Creature — Human Wizard 6/6,
+// verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const KEFKA: &str = "During your turn, Kefka has indestructible.\nAt the beginning of your end \
+step, exile a card at random from each opponent's graveyard. You may cast any number of spells \
+from among cards exiled this way without paying their mana costs. Then each player who owns a \
+spell you cast this way loses life equal to its mana value.";
+
+/// Three players; P1's graveyard holds a {3} sorcery (plus `spare` extra
+/// cards), P2's a {2} sorcery. Kefka's end-step trigger offers the exiled
+/// cards; P0 casts those indexed by `cast`. Returns the three life totals and
+/// how many cards each opponent has left in their graveyard.
+fn kefka_three(cast: &[usize], spare: usize) -> ((i32, i32, i32), (usize, usize)) {
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new_n_player(3, 20);
+    sc.at_phase(Phase::PostCombatMain);
+    sc.with_library_top(
+        P0,
+        &["Filler A", "Filler B", "Filler C", "Filler D", "Filler E"],
+    );
+    sc.add_creature_from_oracle(P0, "Kefka, Dancing Mad", 6, 6, KEFKA);
+    let a = {
+        let mut b = sc.add_spell_to_graveyard(P1, "Pricey Draw", false);
+        b.with_mana_cost(ManaCost::generic(3))
+            .from_oracle_text("You draw two cards.");
+        b.id()
+    };
+    let b2 = {
+        let mut b = sc.add_spell_to_graveyard(PlayerId(2), "Cheap Draw", false);
+        b.with_mana_cost(ManaCost::generic(2))
+            .from_oracle_text("You draw a card.");
+        b.id()
+    };
+    for n in 0..spare {
+        sc.add_land_to_graveyard(P1, &format!("Spare Land {n}"));
+    }
+    let ids = [a, b2];
+    let mut picks = cast.iter().map(|i| ids[*i]).collect::<Vec<_>>().into_iter();
+    let mut runner = sc.build();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::CastOffer { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::FreeCastWindowChoice {
+                        selection: picks.next(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. }
+                if runner.state().phase == Phase::End && runner.state().stack.is_empty() =>
+            {
+                break
+            }
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let s = runner.state();
+    (
+        (s.players[0].life, s.players[1].life, s.players[2].life),
+        (s.players[1].graveyard.len(), s.players[2].graveyard.len()),
+    )
+}
+
+#[test]
+fn kefka_each_owner_loses_life_equal_to_their_cast_spells_mana_value() {
+    // CR 202.3 + CR 119.3: P1 loses 3 for the {3} spell, P2 loses 2 for the {2}.
+    assert_eq!(kefka_three(&[0, 1], 0).0, (20, 17, 18));
+}
+
+#[test]
+fn kefka_owner_of_an_uncast_card_loses_nothing() {
+    assert_eq!(kefka_three(&[1], 0).0, (20, 20, 18));
+    assert_eq!(kefka_three(&[], 0).0, (20, 20, 20));
+}
+
+#[test]
+fn kefka_exiles_one_card_from_each_opponents_graveyard() {
+    // P1 has three cards in the graveyard; exactly one leaves it. Whichever was
+    // picked, the declined window leaves every life total alone.
+    let (life, (left_p1, left_p2)) = kefka_three(&[], 2);
+    assert_eq!(life, (20, 20, 20));
+    assert_eq!((left_p1, left_p2), (2, 0));
+}
