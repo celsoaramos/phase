@@ -3986,17 +3986,16 @@ mod tests {
         // filter. Radiant Lotus: a count expression this change does not model.
         // Its pre-existing (wrong, vacuous) filter is left exactly as it was
         // rather than traded for an Unimplemented.
-        for phrase in ["Sacrifice one or more artifacts"] {
-            let cost = parse_oracle_cost(phrase);
-            let AbilityCost::Sacrifice(SacrificeCost { target, .. }) = &cost else {
-                panic!("{phrase:?} must keep its pre-existing Sacrifice cost, got {cost:?}");
-            };
-            assert_eq!(
-                *target,
-                TargetFilter::Typed(TypedFilter::default()),
-                "{phrase:?} is the vacuous-filter seam, unchanged by this fix"
-            );
-        }
+        let phrase = "Sacrifice one or more artifacts";
+        let cost = parse_oracle_cost(phrase);
+        let AbilityCost::Sacrifice(SacrificeCost { target, .. }) = &cost else {
+            panic!("{phrase:?} must keep its pre-existing Sacrifice cost, got {cost:?}");
+        };
+        assert_eq!(
+            *target,
+            TargetFilter::Typed(TypedFilter::default()),
+            "{phrase:?} is the vacuous-filter seam, unchanged by this fix"
+        );
 
         // Baba Lysaga, Night Witch's "up to three permanents" is read: any
         // permanent, zero to three of them (CR 601.2h + CR 602.2b).
