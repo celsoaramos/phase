@@ -15178,6 +15178,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(0)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             blocker_assignments: HashMap::new(),
             blocker_to_attacker: HashMap::new(),

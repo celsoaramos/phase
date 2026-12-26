@@ -8325,6 +8325,9 @@ pub(super) fn strip_player_scope_subject_with_discard_antecedent(
     if scope.is_some() {
         return (scope, stripped);
     }
+    if let Some((scope, stripped)) = strip_source_owner_card_flow_subject(text) {
+        return (Some(scope), stripped);
+    }
     if let Some((scope, stripped)) = strip_dative_player_counter_subject(text) {
         return (Some(scope), stripped);
     }
@@ -8333,6 +8336,39 @@ pub(super) fn strip_player_scope_subject_with_discard_antecedent(
         target_anchor_in_scope,
         discard_antecedent_in_scope,
     )
+}
+
+/// CR 108.3 + CR 109.5: "~'s owner draws a card" (Pendant of Prosperity) — the
+/// owner of the ability's source performs a card-flow instruction (draw,
+/// discard, mill, scry, surveil). The owner is a player scope like "each
+/// opponent": the body is read as the plain imperative, whose "you" is the
+/// scoped player, so a following "then that player …" / "then …" continuation
+/// keeps the same player through the chunk loop's player-scope carry. Only
+/// these player-recipient verbs are taken here; "~'s owner shuffles it …",
+/// "gains control …" and the other source-owner forms keep their own routes.
+fn strip_source_owner_card_flow_subject(text: &str) -> Option<(PlayerFilter, String)> {
+    let lower = text.to_lowercase();
+    let (_, rest) = nom_on_lower(text, &lower, parse_source_owner_card_flow_head)?;
+    Some((PlayerFilter::SourceOwner, subject::deconjugate_verb(rest)))
+}
+
+/// The "~'s owner " subject head of a card-flow instruction, with the verb left
+/// unconsumed for the deconjugation that follows.
+fn parse_source_owner_card_flow_head(i: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        terminated(
+            tag("~'s owner "),
+            peek(alt((
+                tag("draws "),
+                tag("discards "),
+                tag("mills "),
+                tag("scries "),
+                tag("surveils "),
+            ))),
+        ),
+    )
+    .parse(i)
 }
 
 /// CR 122.1: "give <each player | each opponent> <count> <kind> counter(s)" is
@@ -11865,6 +11901,35 @@ pub(super) fn strip_total_target_phrase(text: &str) -> Option<String> {
 /// CR 115.1: a remainder that is exactly a target-set constraint phrase; clause
 /// assembly reads it from the clause text into TargetSelectionConstraint, so the
 /// TargetOnly fallback must not report it as unconsumed.
+/// CR 115.1 + CR 601.2c: "with equal <quality>" after a plural target noun
+/// ("any number of target creatures with equal toughness", V.A.T.S.) relates the
+/// chosen targets to each other — they all have the same value (CR 208.1 for
+/// toughness) — rather than restricting any one of them.
+fn equal_quality_target_bound(input: &str) -> OracleResult<'_, TargetSelectionConstraint> {
+    map(
+        preceded(
+            tag("with equal "),
+            super::super::oracle_target::parse_shared_quality,
+        ),
+        |quality| TargetSelectionConstraint::SharesQualities {
+            qualities: vec![quality],
+            relation: crate::types::ability::SharedQualityRelation::Shares,
+        },
+    )
+    .parse(input)
+}
+
+/// CR 115.1 + CR 601.2c: the target-set relation printed after the target noun
+/// ("target creatures with equal toughness"), found at a word boundary.
+pub(super) fn parse_equal_quality_target_constraint(
+    text: &str,
+) -> Option<TargetSelectionConstraint> {
+    let lower = text.to_lowercase();
+    let (before, constraint, _) =
+        nom_primitives::scan_preceded(&lower, equal_quality_target_bound)?;
+    nom_primitives::scan_contains(before, "target ").then_some(constraint)
+}
+
 pub(super) fn is_assembly_target_set_constraint(remainder: &str) -> bool {
     let lower = remainder.to_lowercase();
     let constraint: OracleResult<'_, ()> = alt((
@@ -11872,6 +11937,7 @@ pub(super) fn is_assembly_target_set_constraint(remainder: &str) -> bool {
         value((), tag(CONTROLLED_BY_SAME_PLAYER)),
         value((), preceded(tag(" "), tag(SAME_ZONE_OWNER_GRAVEYARD))),
         value((), preceded(tag(" "), total_target_bound)),
+        value((), preceded(tag(" "), equal_quality_target_bound)),
     ))
     .parse(lower.as_str());
     matches!(constraint, Ok((rest, ())) if super::imperative::terminal_punctuation_only(rest))

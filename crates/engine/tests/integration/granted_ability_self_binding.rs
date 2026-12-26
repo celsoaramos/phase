@@ -2530,11 +2530,13 @@ mod concretizer_seams {
                 object_id: host,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::PermanentTapped {
                 object_id: other,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
         ];
         let st = runner.state();

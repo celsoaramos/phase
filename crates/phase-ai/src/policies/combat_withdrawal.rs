@@ -203,6 +203,7 @@ mod tests {
                 attack_target: AttackTarget::Player(AI),
                 blocked: true,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             blocker_assignments: HashMap::from([(attacker, vec![blocker])]),
             blocker_to_attacker: HashMap::from([(blocker, vec![attacker])]),

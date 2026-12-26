@@ -2868,6 +2868,10 @@ export type TargetSelectionConstraint =
   // CR 115.1 + CR 601.2c: one target per member of a category (card type,
   // CR 205.2a; color, CR 105.1). Legality comes in `current_legal_targets`.
   | { type: "DistinctCategoryMembers"; category: "Color" | "CardType" }
+  // CR 115.1 + CR 601.2c: the chosen object targets must share (or must not
+  // share) a value of every listed quality. Legality comes in
+  // `current_legal_targets`.
+  | { type: "SharesQualities"; qualities: string[]; relation: SharedQualityRelation }
   // CR 601.2c: the engine checks the chosen targets' property total against
   // `value` with `comparator`. Mana value follows CR 202.3; power follows
   // CR 208.1, with negative values summed as CR 107.1b allows. `value` is an

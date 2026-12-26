@@ -1438,6 +1438,8 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -17363,6 +17365,8 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::AttackedThisTurn { .. }
                 | FilterProp::BlockedThisTurn
                 | FilterProp::FoughtThisTurn
+                | FilterProp::EnlistedThisCombat
+                | FilterProp::HadToAttackThisCombat
                 | FilterProp::ActivatedThisTurn
                 | FilterProp::TurnedFaceUpThisTurn
                 | FilterProp::AttackedOrBlockedThisTurn
@@ -40098,6 +40102,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::LandsPlayedThisTurn { player, .. }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
         | QuantityRef::PlayerActionsThisTurn { player, .. } => {
             player_scope_reads_chosen_target(player, read)
@@ -40619,6 +40624,8 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::CardActionThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn

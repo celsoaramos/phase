@@ -918,6 +918,7 @@ Wilson, Subtle Bear can't be blocked.
             attack_target: AttackTarget::Player(defender),
             blocked: false,
             band_id: None,
+            declaration_basis: Default::default(),
         }
     }
 

@@ -6926,6 +6926,7 @@ mod tests {
             attack_target: engine::game::combat::AttackTarget::Player(PlayerId(1)),
             blocked: false,
             band_id: None,
+            declaration_basis: Default::default(),
         });
         state.combat = Some(combat);
 

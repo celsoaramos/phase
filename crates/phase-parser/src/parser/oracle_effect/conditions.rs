@@ -46,12 +46,13 @@ use crate::types::ability::{
     damage_replacement_source_slot_filter, effect_references_target_player,
     effect_stack_target_declaration_matching, payer_is_declared_target, AbilityCondition,
     AbilityDefinition, AbilityKind, AbilityUseTally, AdditionalCostOrigin, AttachCardinality,
-    AttachSelection, AttackDefenderMatch, CastManaObjectScope, CastManaSpentMetric,
+    AttachSelection, AttachmentKind, AttackDefenderMatch, CastManaObjectScope, CastManaSpentMetric,
     CastVariantPaid, CoinFlipResult, Comparator, ControllerRef, CostCategory, CountScope,
     DamageChannel, DieResultCount, DieRollSet, DigSource, Duration, Effect, EffectOutcomeSignal,
     FilterProp, GuessOutcome, LibraryPosition, ObjectScope, ParsedCondition, PlayerScope, PtStat,
-    PtValueScope, QuantityExpr, QuantityRef, SharedQuality, SpentColor, StaticCondition,
-    TargetChoiceTiming, TargetFilter, TargetSelectionMode, TypeFilter, TypedFilter,
+    PtValueScope, QuantityExpr, QuantityRef, SharedQuality, SourceExclusion, SpentColor,
+    StaticCondition, TargetChoiceTiming, TargetFilter, TargetSelectionMode, TypeFilter,
+    TypedFilter,
 };
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::{CounterMatch, CounterType};
@@ -109,6 +110,25 @@ pub(crate) fn source_saddled_filter() -> TargetFilter {
         properties: vec![FilterProp::IsSaddled],
         ..Default::default()
     })
+}
+
+/// CR 301.5a + CR 303.4: The runtime filter matching a source that has an
+/// attachment of `kind` ("~ is equipped" / "~ is enchanted"). Source-object-wide:
+/// an Aura's host is not restricted to creatures (CR 303.4) and an Equipment's
+/// subtype already implies a creature host (CR 301.5a), so no card-type gate.
+/// `SourceExclusion::Include`: a permanent is never its own attachment. Shared by
+/// `static_condition_to_ability_condition` and the `SourceIsEquipped` /
+/// `SourceIsEnchanted` arms of `static_condition_to_trigger_condition`
+/// (oracle_trigger.rs), so effect gates and intervening-ifs read the same shape.
+pub(crate) fn source_attachment_filter(kind: AttachmentKind) -> TargetFilter {
+    TargetFilter::Typed(
+        TypedFilter::default().properties(vec![FilterProp::HasAttachment {
+            kind,
+            controller: None,
+            exclude_source: SourceExclusion::Include,
+            supertype: None,
+        }]),
+    )
 }
 
 /// CR 722.3a: The runtime filter matching the prepared designation. Shared by
@@ -1744,6 +1764,24 @@ fn strip_this_way_head(
             text[offset..].to_string(),
         );
     }
+    // CR 400.7 + CR 608.2c: "if you return a[n] X to your hand this way,
+    // [body]" — the gate on a preceding return-to-hand instruction (Vengeful
+    // Rebirth). The move publishes the card into `state.last_zone_changed_ids`.
+    if let Ok((after_clause, (filter, _negated, head))) =
+        nom_cond::parse_you_return_to_hand_this_way_head(rest)
+    {
+        let body_lower = strip_reflexive_conditional_body_separator(after_clause);
+        let offset = text.len() - body_lower.len();
+        return (
+            Some(AbilityCondition::ZoneChangedThisWay {
+                filter,
+                destination: Some(Zone::Hand),
+                arrival_controller: None,
+            }),
+            Some(head),
+            text[offset..].to_string(),
+        );
+    }
     // CR 701.17a: "if <player> mills a[n] X this way, [body]" — the gate on
     // a preceding mill instruction (Anowon, the Ruin Thief). The mill's
     // library → graveyard move publishes the milled cards into
@@ -2873,6 +2911,64 @@ fn parse_if_no_revealed_cards_type_conditional(text: &str) -> Option<(AbilityCon
     ))
 }
 
+/// CR 701.20a + CR 608.2c: `"If a <card description> is revealed this way, …"`
+/// whose description names no card type ("If a card with the chosen name is
+/// revealed this way" — Isperia the Inscrutable, Denied!). The preceding reveal
+/// may show a whole hand, so the gate is existential over the chain's revealed
+/// set: at least one revealed card matches the description. Typed descriptions
+/// keep `parse_if_revealed_card_type_conditional`, which runs first.
+fn parse_if_revealed_card_matches_conditional(text: &str) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let pair = TextPair::new(text, &lower);
+    let (desc_lower, _) = (
+        tag::<_, _, OracleError<'_>>("if "),
+        nom_primitives::parse_article,
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let (after_desc_lower, _) = take_until::<_, _, OracleError<'_>>(" is revealed this way")
+        .parse(desc_lower)
+        .ok()?;
+    let (remainder_lower, _) = tag::<_, _, OracleError<'_>>(" is revealed this way")
+        .parse(after_desc_lower)
+        .ok()?;
+    let from_desc = pair.original_remainder(desc_lower)?;
+    let after_desc = pair.original_remainder(after_desc_lower)?;
+    let description = from_desc.strip_suffix(after_desc)?; // allow-noncombinator: split at a TextPair-mapped boundary, as parse_you_reveal_this_way_condition does
+    let (filter, unconsumed) = parse_type_phrase_folding(description);
+    if !unconsumed.trim().is_empty() || !filter_is_nontrivial_card_description(&filter) {
+        return None;
+    }
+    let remainder = pair.original_remainder(remainder_lower)?;
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(filter),
+                    caused_by: None,
+                    destination: None,
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
+/// Whether a parsed card description narrows the revealed cards at all: a bare
+/// "card" (or an unparsed description) would make the gate vacuous.
+fn filter_is_nontrivial_card_description(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            typed.type_filters.iter().any(|t| *t != TypeFilter::Card)
+                || !typed.properties.is_empty()
+        }
+        TargetFilter::Any => false,
+        _ => true,
+    }
+}
+
 /// CR 701.20a + CR 608.2c: `"If <player> didn't reveal a card this way, …"`
 /// (Mind Spike) gates a sub_ability on the preceding reveal publishing no card
 /// at all. The revealed set is the chain's tracked set, so the gate is "that set
@@ -3646,6 +3742,9 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_no_revealed_cards_type_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) = parse_if_revealed_card_matches_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_player_revealed_no_card_conditional(text) {
@@ -10516,6 +10615,15 @@ pub(crate) fn static_condition_to_ability_condition(
             })
         }
         StaticCondition::SourceIsTapped => Some(AbilityCondition::SourceIsTapped),
+        // CR 301.5a + CR 303.4 + CR 608.2c: "… if ~ is equipped/enchanted" as an
+        // effect gate reads the source's attachments at resolution ("You may draw
+        // an additional card if Rayne is enchanted", Rayne, Academy Chancellor).
+        StaticCondition::SourceIsEquipped => Some(AbilityCondition::SourceMatchesFilter {
+            filter: source_attachment_filter(AttachmentKind::Equipment),
+        }),
+        StaticCondition::SourceIsEnchanted => Some(AbilityCondition::SourceMatchesFilter {
+            filter: source_attachment_filter(AttachmentKind::Aura),
+        }),
         // CR 702.171b + CR 601.2b: Bridge the source's saddled designation to the
         // effect-resolution seam. The static-layer predicate (`SourceIsSaddled`)
         // has no dedicated `AbilityCondition` variant, but the designation is a
@@ -10668,8 +10776,6 @@ pub(crate) fn static_condition_to_ability_condition(
         | StaticCondition::SourceInZone { .. }
         | StaticCondition::DefendingPlayerControls { .. }
         | StaticCondition::SourceIsBlocked
-        | StaticCondition::SourceIsEquipped
-        | StaticCondition::SourceIsEnchanted
         | StaticCondition::SourceIsPaired
         | StaticCondition::SourceIsMonstrous
         // CR 701.64b: the harnessed designation gates triggered/static abilities
@@ -12662,17 +12768,39 @@ fn parse_you_controlled_parent_target_condition(lower: &str) -> Option<AbilityCo
 /// resolved against `targets[0]`. `use_lki: false` — the tapped target is still
 /// on the battlefield when the rider resolves, so its live controller is
 /// authoritative (CR 109.4).
+///
+/// CR 310.9 + CR 310.9e: the verb is an axis — "an opponent protects it"
+/// (Portent Tracker: "Choose target battle. If an opponent protects it, …")
+/// reads the battle's protector instead of its controller.
 fn parse_opponent_controls_target(input: &str) -> OracleResult<'_, AbilityCondition> {
-    let (rest, _) = tag("an opponent controls ").parse(input)?;
-    let (rest, _) = alt((tag("that creature"), tag("that permanent"), tag("it"))).parse(rest)?;
+    let (rest, filter) = preceded(
+        tag("an opponent "),
+        alt((
+            value(
+                TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+                tag("controls "),
+            ),
+            value(
+                TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    FilterProp::ProtectorMatches {
+                        controller: ControllerRef::Opponent,
+                    },
+                ])),
+                tag("protects "),
+            ),
+        )),
+    )
+    .parse(input)?;
+    let (rest, _) = alt((
+        tag("that creature"),
+        tag("that permanent"),
+        tag("that battle"),
+        tag("it"),
+    ))
+    .parse(rest)?;
     Ok((
         rest,
-        referent_condition(
-            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
-            ReferentTense::Present,
-            ObjectScope::Target,
-            None,
-        ),
+        referent_condition(filter, ReferentTense::Present, ObjectScope::Target, None),
     ))
 }
 
@@ -12949,6 +13077,9 @@ fn parse_cost_paid_object_definite_noun_form(lower: &str) -> Option<AbilityCondi
         CostPaidPredicate::TypeMatch(tf) => {
             typed = typed.with_type(tf);
         }
+        CostPaidPredicate::SupertypedType(prop, tf) => {
+            typed = typed.with_type(tf).properties(vec![prop]);
+        }
     }
     let condition = AbilityCondition::CostPaidObjectMatchesFilter {
         filter: TargetFilter::Typed(typed),
@@ -13005,6 +13136,9 @@ enum CostPaidPredicate {
     /// (color-set count, named color, or a status like `Suspected`).
     Property(FilterProp),
     TypeMatch(TypeFilter),
+    /// CR 205.4a: "a snow land" — a supertype adjective on a type noun; both
+    /// must hold of the paid object.
+    SupertypedType(FilterProp, TypeFilter),
 }
 
 /// Non-consuming variant of [`parse_cost_paid_object_type_filter`]: matches a
@@ -13081,6 +13215,21 @@ fn parse_cost_paid_object_predicate(rest: &str) -> Option<CostPaidPredicate> {
         return Some(CostPaidPredicate::Property(FilterProp::HasSupertype {
             value,
         }));
+    }
+    // CR 205.4a: "a snow land" (Storm Elemental) — article, supertype, type.
+    let trimmed = rest.trim().trim_end_matches('.').trim_end();
+    if let Ok((type_text, value)) = preceded(
+        alt((tag::<_, _, OracleError<'_>>("a "), tag("an "))),
+        terminated(nom_target::parse_supertype_word, tag(" ")),
+    )
+    .parse(trimmed)
+    {
+        if let Some(type_filter) = parse_article_type_predicate(&format!("a {type_text}")) {
+            return Some(CostPaidPredicate::SupertypedType(
+                FilterProp::HasSupertype { value },
+                type_filter,
+            ));
+        }
     }
     parse_article_type_predicate(rest).map(CostPaidPredicate::TypeMatch)
 }
@@ -14536,16 +14685,24 @@ fn parse_ordinal_word(i: &str) -> OracleResult<'_, u32> {
 /// Composes three independent axes, one `alt` each — no permutation is
 /// enumerated:
 ///   subject: "this is" | "it's" | "it is"
-///   ordinal: `parse_ordinal_word`
+///   ordinal: `parse_ordinal_word`, optionally "first or <Nth>" (at most N)
 ///   tail:    optional " this ability has resolved this turn"
 fn parse_nth_resolution_clause(
     input: &str,
 ) -> OracleResult<'_, (AbilityUseTally, Comparator, u32)> {
     let (rest, _) = alt((tag("this is the "), tag("it's the "), tag("it is the "))).parse(input)?;
     let (rest, n) = parse_ordinal_word(rest)?;
+    // "the first or second time" (Rose Room Treasurer): a run of ordinals that
+    // starts at the first is "at most the last one".
+    let (rest, upper) = opt(preceded(tag(" or "), parse_ordinal_word)).parse(rest)?;
+    let (comparator, n) = match upper {
+        None => (Comparator::EQ, n),
+        Some(upper) if n == 1 && upper > 1 => (Comparator::LE, upper),
+        Some(_) => return Err(oracle_err(input)),
+    };
     let (rest, _) = tag(" time").parse(rest)?;
     let (rest, _) = opt(tag(" this ability has resolved this turn")).parse(rest)?;
-    Ok((rest, (AbilityUseTally::Resolved, Comparator::EQ, n)))
+    Ok((rest, (AbilityUseTally::Resolved, comparator, n)))
 }
 
 /// CR 602.2a: "this ability has been activated [N] or more times this turn"

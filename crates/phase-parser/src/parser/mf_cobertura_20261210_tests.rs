@@ -1355,3 +1355,1814 @@ fn zero_cost_action_form_is_foretell_only() {
         probe.statics
     );
 }
+
+/// CR 120.1 + CR 608.2i: Impact Resonance — X is the largest total one source
+/// dealt to one permanent or player this turn.
+#[test]
+fn impact_resonance_reads_the_greatest_damage_by_a_source_to_one_recipient() {
+    use crate::types::ability::{
+        AggregateFunction, DamageChannel, DamageGroupKey, DamageKindFilter, QuantityRef,
+        TargetFilter,
+    };
+    let parsed = parse(
+        "Impact Resonance deals X damage divided as you choose among any number of target creatures, where X is the greatest amount of damage dealt by a source to a permanent or player this turn.",
+        "Impact Resonance",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let dbg = format!("{:?}", parsed.abilities);
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    let expected = serde_json::to_string(&QuantityRef::DamageDealtThisTurn {
+        source: Box::new(TargetFilter::Any),
+        target: Box::new(TargetFilter::Any),
+        aggregate: AggregateFunction::Max,
+        group_by: Some(DamageGroupKey::SourceAndTarget),
+        damage_kind: DamageKindFilter::Any,
+        channel: DamageChannel::Total,
+    })
+    .unwrap();
+    assert!(dbg.contains(&expected), "{dbg}");
+}
+
+/// Control: the recipient must be named; "by a source this turn" alone is not
+/// this grouping.
+#[test]
+fn greatest_damage_by_a_source_needs_a_recipient() {
+    use crate::parser::oracle_nom::quantity::parse_quantity_ref;
+    assert!(
+        parse_quantity_ref("the greatest amount of damage dealt by a source this turn")
+            .map(|(rest, _)| !rest.is_empty())
+            .unwrap_or(true)
+    );
+    let (rest, _) =
+        parse_quantity_ref("the greatest amount of damage dealt by a source to a player this turn")
+            .unwrap();
+    assert!(rest.is_empty());
+}
+
+/// CR 601.2 + CR 602.2 + CR 603.4: Laboratory Drudge — "if you've cast a spell
+/// from a graveyard or activated an ability of a card in a graveyard this turn"
+/// is the `Or` of the cast history and the graveyard activation journal.
+#[test]
+fn laboratory_drudge_reads_cast_or_activated_from_a_graveyard() {
+    use crate::types::ability::{PlayerScope, QuantityRef};
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "At the beginning of each end step, draw a card if you've cast a spell from a graveyard or activated an ability of a card in a graveyard this turn.",
+        "Laboratory Drudge",
+        &[],
+        &["Creature"],
+        &["Zombie"],
+    );
+    let dbg = format!("{:?}", parsed.triggers);
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    let expected = serde_json::to_string(&QuantityRef::AbilitiesActivatedThisTurn {
+        player: PlayerScope::Controller,
+        source_zone: Some(Zone::Graveyard),
+    })
+    .unwrap();
+    assert!(dbg.contains(r#""condition":{"type":"Or""#), "{dbg}");
+    assert!(dbg.contains(&expected), "{dbg}");
+    assert!(dbg.contains(r#""type":"SpellsCast""#), "{dbg}");
+}
+
+/// The lone activation act reads alone; a lone cast act stays with the plain
+/// cast-history reading (no `Or`).
+#[test]
+fn turn_history_act_alone_and_cast_alone() {
+    use crate::parser::oracle_nom::condition::parse_inner_condition;
+    let (rest, alone) =
+        parse_inner_condition("you've activated an ability of a card in a graveyard this turn")
+            .unwrap();
+    assert!(rest.is_empty());
+    assert!(
+        format!("{alone:?}").contains("AbilitiesActivatedThisTurn"),
+        "{alone:?}"
+    );
+    let (_, cast) =
+        parse_inner_condition("you've cast a spell from a graveyard this turn").unwrap();
+    let dbg = format!("{cast:?}");
+    assert!(dbg.contains("SpellsCast") && !dbg.contains("Or {"), "{dbg}");
+}
+
+/// CR 108.3 + CR 109.5: Pendant of Prosperity — "~'s owner draws a card, then
+/// that player may put a land card from their hand onto the battlefield" is a
+/// source-owner player scope: the draw and the "that player" continuation both
+/// run for the owner, and the land comes from the scoped player's hand.
+#[test]
+fn pendant_of_prosperity_owner_scope_carries_into_that_player() {
+    let parsed = parse(
+        "{2}, {T}: Draw a card, then you may put a land card from your hand onto the battlefield. This artifact's owner draws a card, then that player may put a land card from their hand onto the battlefield.",
+        "Pendant of Prosperity",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    assert_eq!(
+        dbg.matches(r#""player_scope":{"type":"SourceOwner"}"#)
+            .count(),
+        2,
+        "{dbg}"
+    );
+    assert!(
+        dbg.contains(r#""actor":{"Player":{"player":{"type":"ScopedPlayer"}}}"#),
+        "{dbg}"
+    );
+}
+
+/// The same carry for an "each opponent" scope: "then that player discards"
+/// is the iterated opponent, not the controller of a parent target.
+#[test]
+fn each_opponent_then_that_player_is_the_scoped_player() {
+    let parsed = parse(
+        "{T}: Each opponent draws a card, then that player discards a card.",
+        "Test Relic",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        dbg.contains(r#""type":"Discard","count":{"type":"Fixed","value":1},"target":{"type":"ScopedPlayer"}"#),
+        "{dbg}"
+    );
+}
+
+/// Control: other source-owner forms keep their routes — "~'s owner shuffles it
+/// into their library" is not a card-flow player scope.
+#[test]
+fn source_owner_shuffle_is_not_a_player_scope() {
+    let parsed = parse(
+        "{U}: Test Sphinx's owner shuffles it into their library.",
+        "Test Sphinx",
+        &[],
+        &["Creature"],
+        &["Sphinx"],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    assert!(!dbg.contains("SourceOwner"), "{dbg}");
+}
+
+/// Boreas Charger: "choose an opponent who controls more lands than you"
+/// restricts the choice, and the search's "equal to the difference" reads the
+/// chosen player's lands against the controller's, gated on that comparison.
+#[test]
+fn boreas_charger_difference_reads_the_chosen_opponent_comparison() {
+    let parsed = parse(
+        "Flying\nWhen this creature leaves the battlefield, choose an opponent who controls more lands than you. Search your library for a number of Plains cards equal to the difference, reveal those cards, put one of them onto the battlefield tapped and the rest into your hand, then shuffle.",
+        "Boreas Charger",
+        &[],
+        &["Creature"],
+        &["Pegasus"],
+    );
+    let dbg = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    assert!(!dbg.contains(r#""name":"difference""#), "{dbg}");
+    let chosen_lands = r#"{"type":"Ref","qty":{"type":"ObjectCount","filter":{"type":"Typed","type_filters":["Land"],"controller":{"ChosenPlayer":{"index":0}},"properties":[]}}}"#;
+    let your_lands = r#"{"type":"Ref","qty":{"type":"ObjectCount","filter":{"type":"Typed","type_filters":["Land"],"controller":"You","properties":[]}}}"#;
+    assert!(
+        dbg.contains(r#""restriction":{"type":"ControlsCount","relation":{"type":"All"},"filter":{"type":"Typed","type_filters":["Land"],"controller":null,"properties":[]},"comparator":"GT""#),
+        "{dbg}"
+    );
+    assert!(
+        dbg.contains(&format!(
+            r#""count":{{"type":"Difference","left":{chosen_lands},"right":{your_lands}}}"#
+        )),
+        "{dbg}"
+    );
+    assert!(
+        dbg.contains(&format!(
+            r#""condition":{{"type":"QuantityCheck","lhs":{chosen_lands},"comparator":"GT","rhs":{your_lands}}}"#
+        )),
+        "{dbg}"
+    );
+}
+
+/// Control: a search for "a number of … equal to the difference" with no
+/// comparison anywhere to read is an honest gap, not a one-card search.
+#[test]
+fn unbound_difference_search_is_unimplemented() {
+    let parsed = parse(
+        "When this creature enters, search your library for a number of Plains cards equal to the difference, reveal those cards, put them into your hand, then shuffle.",
+        "Test Pegasus",
+        &[],
+        &["Creature"],
+        &["Pegasus"],
+    );
+    let dbg = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        dbg.contains(r#""name":"search","description":"cards equal to the difference""#),
+        "{dbg}"
+    );
+    assert!(!dbg.contains(r#""type":"SearchLibrary""#), "{dbg}");
+}
+
+/// "If a card with the chosen name is revealed this way" (Isperia, Denied!) is
+/// an existential gate over the revealed set; the search heads the gated
+/// sentence, so its "then shuffle" is not gated a second time after the search.
+#[test]
+fn chosen_name_revealed_this_way_gates_the_search_once() {
+    let parsed = parse(
+        "Flying\nWhenever Isperia deals combat damage to a player, choose a card name. That player reveals their hand. If a card with the chosen name is revealed this way, search your library for a creature card with flying, reveal it, put it into your hand, then shuffle.",
+        "Isperia the Inscrutable",
+        &[],
+        &["Creature"],
+        &["Sphinx"],
+    );
+    let dbg = serde_json::to_string(&parsed.triggers).unwrap();
+    let gate = r#""condition":{"type":"QuantityCheck","lhs":{"type":"Ref","qty":{"type":"FilteredTrackedSetSize","filter":{"type":"And","filters":[{"type":"Typed","type_filters":["Card"],"controller":null,"properties":[]},{"type":"HasChosenName"}]}}},"comparator":"GE","rhs":{"type":"Fixed","value":1}}"#;
+    assert_eq!(dbg.matches(gate).count(), 1, "{dbg}");
+    assert!(dbg.contains(r#""type":"Shuffle""#), "{dbg}");
+}
+
+/// Denied!: the counter is gated on the named card being in the revealed hand.
+#[test]
+fn denied_counters_only_when_the_named_card_is_revealed() {
+    let parsed = parse(
+        "Choose a card name, then target spell's controller reveals their hand. If a card with the chosen name is revealed this way, counter that spell.",
+        "Denied!",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        dbg.contains(r#""type":"Counter","target":{"type":"ParentTarget"}},"cost":null,"sub_ability":null,"duration":null,"description":null,"target_prompt":null,"condition":{"type":"QuantityCheck","lhs":{"type":"Ref","qty":{"type":"FilteredTrackedSetSize""#),
+        "{dbg}"
+    );
+}
+
+/// Control: a bare "if a card is revealed this way" names no property, so the
+/// existential gate does not claim it (it would always hold after a reveal).
+#[test]
+fn bare_card_revealed_this_way_is_not_the_existential_gate() {
+    let parsed = parse(
+        "Target player reveals their hand. If a card is revealed this way, you draw a card.",
+        "Test Peek",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!dbg.contains("FilteredTrackedSetSize"), "{dbg}");
+}
+
+/// "You tap an untapped creature an opponent controls" names the tapper
+/// (`valid_source` = something you control); "<permanent> an opponent controls
+/// becomes tapped" names none.
+#[test]
+fn you_tap_names_the_tapper_and_becomes_tapped_does_not() {
+    let you_tap = parse(
+        "Whenever you tap an untapped creature an opponent controls, you gain 1 life.",
+        "Test Warden",
+        &[],
+        &["Creature"],
+        &["Human"],
+    );
+    let becomes = parse(
+        "Whenever a Forest an opponent controls becomes tapped, you gain 1 life.",
+        "Test Leech",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    use crate::types::ability::{ControllerRef, TypedFilter};
+    use crate::types::triggers::TriggerMode;
+    let you_tap_trigger = &you_tap.triggers[0];
+    let becomes_trigger = &becomes.triggers[0];
+    assert_eq!(you_tap_trigger.mode, TriggerMode::Taps);
+    assert_eq!(becomes_trigger.mode, TriggerMode::Taps);
+    assert_eq!(
+        you_tap_trigger.valid_source,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You)
+        ))
+    );
+    assert_eq!(becomes_trigger.valid_source, None);
+}
+
+/// "If it isn't being declared as an attacker" is the negated attack-declaration
+/// tap condition, and the effect after it parses.
+#[test]
+fn not_being_declared_as_an_attacker_gates_the_tap_trigger() {
+    use crate::types::ability::TriggerCondition;
+    for text in [
+        "Whenever a creature an opponent controls becomes tapped, if it isn't being declared as an attacker, you may draw a card.",
+        "Whenever a creature an opponent controls becomes tapped, if it is not being declared as an attacker, put a +1/+1 counter on Test Geist.",
+    ] {
+        let parsed = parse(text, "Test Geist", &[], &["Creature"], &["Spirit"]);
+        let trigger = &parsed.triggers[0];
+        assert_eq!(
+            trigger.condition,
+            Some(TriggerCondition::Not {
+                condition: Box::new(TriggerCondition::ObjectTappedByAttackDeclaration)
+            }),
+            "{text}"
+        );
+        let json = serde_json::to_string(&trigger.execute).unwrap();
+        assert!(!json.contains("Unimplemented"), "{json}");
+    }
+}
+
+/// "If they were attacked this turn by an Assassin you controlled" counts this
+/// turn's declarations of a matching attacker that attacked the event player.
+#[test]
+fn attacked_this_turn_by_a_described_creature_gates_the_trigger() {
+    let parsed = parse(
+        "Whenever a player loses the game, if they were attacked this turn by an Assassin you controlled, you win the game.",
+        "Test Lord",
+        &[],
+        &["Creature"],
+        &["Human", "Assassin"],
+    );
+    let trigger = &parsed.triggers[0];
+    let condition = serde_json::to_string(&trigger.condition).unwrap();
+    for needle in [
+        "\"QuantityComparison\"",
+        "\"AttackedThisTurn\"",
+        "\"scope\":\"All\"",
+        "Assassin",
+        "\"controller\":\"You\"",
+        "\"defender\":\"TriggeringPlayer\"",
+    ] {
+        assert!(condition.contains(needle), "{needle} in {condition}");
+    }
+    let execute = serde_json::to_string(&trigger.execute).unwrap();
+    assert!(!execute.contains("Unimplemented"), "{execute}");
+}
+
+#[test]
+fn look_at_target_face_down_creature_is_a_private_reveal() {
+    let parsed = parse(
+        "{2}{W}: Look at target face-down creature.",
+        "Aven Soulgazer",
+        &[],
+        &["Creature"],
+        &["Bird", "Cleric"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(json.contains(r#""type":"Reveal""#), "{json}");
+    assert!(json.contains(r#""disclosure":"Look""#), "{json}");
+    assert!(json.contains("FaceDown"), "{json}");
+    assert!(!json.contains("Unimplemented"), "{json}");
+
+    // "Reveal target face-down permanent" stays a public reveal.
+    let parsed = parse(
+        "When this creature enters, reveal target face-down permanent.",
+        "Revealer",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(json.contains(r#""type":"Reveal""#), "{json}");
+    assert!(!json.contains("disclosure"), "{json}");
+}
+
+#[test]
+fn first_or_second_resolution_condition_is_at_most_two() {
+    let parsed = parse(
+        "Alliance — Whenever another creature you control enters, create a Treasure token if this is the first or second time this ability has resolved this turn. Otherwise, you may pay {X}. When you do, this creature deals X damage to any target.",
+        "Rose Room Treasurer",
+        &[],
+        &["Creature"],
+        &["Human", "Citizen"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        json.contains(r#""type":"AbilityUseCountThisTurn","comparator":"LE","n":2"#),
+        "{json}"
+    );
+    assert!(!json.contains("Unimplemented"), "{json}");
+    // CR 603.12: the "When you do" reflexive follows only the otherwise
+    // branch, the one that offers the {X} payment.
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(execute.sub_ability.is_none(), "{execute:#?}");
+    let otherwise = execute.else_ability.as_deref().expect("otherwise branch");
+    let reflexive = otherwise.sub_ability.as_deref().expect("reflexive");
+    assert!(
+        matches!(*reflexive.effect, Effect::DealDamage { .. }),
+        "{otherwise:#?}"
+    );
+}
+
+#[test]
+fn event_trigger_after_an_untargeted_choice_watches_the_chosen_set() {
+    let parsed = parse(
+        "At the beginning of combat on your turn, you may discard a card. If you do, choose a creature. Whenever that creature deals combat damage to a player this turn, you draw two cards.",
+        "Azra Oddsmaker",
+        &[],
+        &["Creature"],
+        &["Azra", "Warrior"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    // CR 603.7c: "that creature" names the chosen creature's set, and the
+    // delayed trigger reads the set its creating resolution published.
+    assert!(
+        json.contains(r#""valid_source":{"type":"TrackedSet","id":0}"#),
+        "{json}"
+    );
+    assert!(json.contains(r#""uses_tracked_set":true"#), "{json}");
+}
+
+/// CR 603.4 + CR 702.154c: Aradesh, the Founder — "if it enlisted a creature
+/// this combat" is an intervening-if on the triggering attacker, and "the
+/// creature that attacked" names that attacker.
+#[test]
+fn aradesh_the_founder_gates_on_the_attacker_having_enlisted() {
+    let parsed = parse(
+        "Enlist (As this creature attacks, you may tap a nonattacking creature you control without summoning sickness. When you do, add its power to this creature's until end of turn.)\nWhenever a creature you control attacks, if it enlisted a creature this combat, the creature that attacked gains double strike until end of turn. If that creature's power is 4 or greater, draw a card.",
+        "Aradesh, the Founder",
+        &[crate::types::keywords::Keyword::Enlist],
+        &["Creature"],
+        &["Human", "Soldier"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(
+            r#""condition":{"type":"EventObjectMatchesFilter","filter":{"type":"Typed","type_filters":["Creature"],"controller":null,"properties":[{"type":"EnlistedThisCombat"}]}}"#
+        ),
+        "{json}"
+    );
+    assert!(json.contains(r#""keyword":"DoubleStrike""#), "{json}");
+    assert!(
+        json.contains(r#""target":{"type":"TriggeringSource"}"#),
+        "{json}"
+    );
+}
+
+/// CR 603.4 + CR 208.1: Sigil Captain — "if that creature is 1/1" is an exact
+/// power-and-toughness intervening-if on the entering creature.
+#[test]
+fn sigil_captain_gates_on_the_entering_creature_being_one_one() {
+    let parsed = parse(
+        "Whenever a creature you control enters, if that creature is 1/1, put two +1/+1 counters on it.",
+        "Sigil Captain",
+        &[],
+        &["Creature"],
+        &["Rhino", "Soldier"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    for stat in ["Power", "Toughness"] {
+        let prop = format!(
+            r#"{{"type":"PtComparison","stat":"{stat}","scope":"Current","comparator":"EQ","value":{{"type":"Fixed","value":1}}}}"#
+        );
+        assert!(json.contains(&prop), "{stat}: {json}");
+    }
+    assert!(
+        json.contains(r#""type":"ZoneChangeObjectMatchesFilter""#),
+        "{json}"
+    );
+}
+
+/// CR 603.4 + CR 700.4: Taeko, the Patient Avalanche — "if it didn't die" on a
+/// leaves-the-battlefield trigger is the negated battlefield-to-graveyard move.
+#[test]
+fn taeko_gates_on_the_departure_not_being_a_death() {
+    let parsed = parse(
+        "Taeko enters tapped.\nWhenever another creature you control leaves the battlefield, if it didn't die, scry 1 and put a +1/+1 counter on Taeko.\nWhenever Taeko attacks, you may pay {U/B}. When you do, target attacking creature can't be blocked this turn.",
+        "Taeko, the Patient Avalanche",
+        // Card data lists the Scry keyword action.
+        &["Scry".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Creature"],
+        &["Turtle", "Ninja"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(
+            r#""condition":{"type":"Not","condition":{"type":"ZoneChangeObjectMatchesFilter","origin":"Battlefield","destination":"Graveyard""#
+        ),
+        "{json}"
+    );
+}
+
+/// CR 701.24a: Psychogenic Probe — "a spell or ability causes a player to
+/// shuffle their library" is that player's shuffle event; "that player" is the
+/// shuffling player.
+#[test]
+fn psychogenic_probe_triggers_on_a_player_shuffle() {
+    let parsed = parse(
+        "Whenever a spell or ability causes a player to shuffle their library, this artifact deals 2 damage to that player.",
+        "Psychogenic Probe",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains(r#""mode":"Shuffled""#), "{json}");
+    assert!(
+        json.contains(r#""target":{"type":"TriggeringPlayer"}"#),
+        "{json}"
+    );
+}
+
+/// CR 508.3c + CR 603.2: "Whenever you attack with creatures with total power N
+/// or greater" is the attack declaration whose attackers sum to N power: an
+/// event-time comparison over the attacking creatures you control. Desert
+/// Were-Worm's "for the first time each turn" is its once-per-turn limit.
+#[test]
+fn attack_with_total_power_reads_the_summed_power_of_the_attackers() {
+    for (text, name, keywords, types, subtypes, threshold) in [
+        (
+            "This creature gets +2/+0 for each Mountain you control.\nWhenever you attack with creatures with total power 12 or greater for the first time each turn, untap all attacking creatures. After this phase, there is an additional combat phase.",
+            "Desert Were-Worm",
+            vec![],
+            "Creature",
+            vec!["Dragon", "Wurm"],
+            12,
+        ),
+        (
+            "Whenever you cast a colorless creature spell, manifest the top card of your library. (Put it onto the battlefield face down as a 2/2 creature. Turn it face up any time for its mana cost if it's a creature card.)\nWhenever you attack with creatures with total power 6 or greater, you may turn a face-down creature you control face up.",
+            "Ugin's Mastery",
+            vec!["Manifest".parse::<crate::types::keywords::Keyword>().unwrap()],
+            "Enchantment",
+            vec![],
+            6,
+        ),
+    ] {
+        let parsed = parse(text, name, &keywords, &[types], &subtypes);
+        let json = serde_json::to_string(&parsed.triggers).unwrap();
+        assert!(!json.contains("Unimplemented"), "{name}: {json}");
+        assert!(!json.contains(r#""Unknown""#), "{name}: {json}");
+        assert!(json.contains(r#""mode":"YouAttack""#), "{name}: {json}");
+        assert!(
+            json.contains(r#""type":"PropertyAggregate","function":"Sum","property":"Power""#),
+            "{name}: {json}"
+        );
+        assert!(json.contains(r#"{"type":"Attacking"}"#), "{name}: {json}");
+        let rhs = format!(r#""comparator":"GE","rhs":{{"type":"Fixed","value":{threshold}}}"#);
+        assert!(json.contains(&rhs), "{name}: {json}");
+    }
+}
+
+/// CR 400.1 + CR 603.2c: Dennick, Pious Apparition — "one or more creature cards
+/// are put into graveyards from anywhere" is the batched move of creature cards
+/// to any player's graveyard, limited to once each turn.
+#[test]
+fn dennick_triggers_on_creature_cards_put_into_any_graveyard() {
+    let parsed = parse(
+        "Flying\nWhenever one or more creature cards are put into graveyards from anywhere, investigate. This ability triggers only once each turn. (Create a Clue token. It's an artifact with \"{2}, Sacrifice this token: Draw a card.\")\nIf Dennick would be put into a graveyard from anywhere, exile it instead.",
+        "Dennick, Pious Apparition",
+        &[
+            crate::types::keywords::Keyword::Flying,
+            "Investigate".parse::<crate::types::keywords::Keyword>().unwrap(),
+        ],
+        &["Creature"],
+        &["Spirit", "Soldier"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(!json.contains(r#""Unknown""#), "{json}");
+    assert!(json.contains(r#""mode":"ChangesZoneAll""#), "{json}");
+    assert!(json.contains(r#""destination":"Graveyard""#), "{json}");
+    assert!(json.contains("OncePerTurn"), "{json}");
+    assert!(!json.contains(r#""type":"Owned""#), "{json}");
+}
+
+/// CR 122.1: Coiling Stalker — "target creature you control that doesn't have a
+/// +1/+1 counter on it" is the EQ-0 counter bound on the target.
+#[test]
+fn coiling_stalker_targets_a_creature_without_a_plus_one_counter() {
+    let parsed = parse(
+        "Ninjutsu {1}{G} ({1}{G}, Return an unblocked attacker you control to hand: Put this card onto the battlefield from your hand tapped and attacking.)\nWhenever this creature deals combat damage to a player, put a +1/+1 counter on target creature you control that doesn't have a +1/+1 counter on it.",
+        "Coiling Stalker",
+        &["Ninjutsu".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Creature"],
+        &["Snake", "Ninja"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(r#""comparator":"EQ","count":{"type":"Fixed","value":0}"#),
+        "{json}"
+    );
+    assert!(json.contains("P1P1"), "{json}");
+}
+
+/// CR 601.2h + CR 602.2b: Vazi, Keen Negotiator — "if mana from a Treasure was
+/// spent to cast it or activate it" on "casts a spell or activates an ability"
+/// reads the spell's cast payment on the cast trigger and the activation's
+/// payment on the activation trigger.
+#[test]
+fn vazi_reads_the_payment_of_the_spell_or_activation() {
+    let parsed = parse(
+        "Haste\n{T}: Target opponent creates X Treasure tokens, where X is the number of Treasure tokens you created this turn.\nWhenever an opponent casts a spell or activates an ability, if mana from a Treasure was spent to cast it or activate it, put a +1/+1 counter on target creature, then draw a card.",
+        "Vazi, Keen Negotiator",
+        &[
+            crate::types::keywords::Keyword::Haste,
+            "Treasure".parse::<crate::types::keywords::Keyword>().unwrap(),
+        ],
+        &["Creature"],
+        &["Human", "Advisor"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert_eq!(parsed.triggers.len(), 2, "{json}");
+    for trigger in &parsed.triggers {
+        let one = serde_json::to_string(trigger).unwrap();
+        let (expected, absent) = match trigger.mode {
+            crate::types::triggers::TriggerMode::SpellCast => ("TriggeringSpell", "SelfObject"),
+            crate::types::triggers::TriggerMode::AbilityActivated => {
+                ("TriggeringActivation", "TriggeringSpell")
+            }
+            ref other => panic!("modo inesperado {other:?}: {one}"),
+        };
+        assert!(one.contains(expected), "{one}");
+        assert!(!one.contains(absent), "{one}");
+        assert!(one.contains("FromSource"), "{one}");
+    }
+}
+
+/// CR 608.2c + CR 603.4: "if that player didn't cast a [creature] spell this
+/// turn" on a per-player end-step trigger counts the scoped player's spells
+/// (Impatience, Predatory Advantage); CR 305.1: "if you didn't play a land this
+/// turn" is the land-play history at zero (Mercadian Atlas).
+#[test]
+fn didnt_this_turn_reads_that_player_or_your_land_drop() {
+    for (text, name, types, subtypes, expected) in [
+        (
+            "At the beginning of each player's end step, if that player didn't cast a spell this turn, this enchantment deals 2 damage to that player.",
+            "Impatience",
+            &["Enchantment"][..],
+            &[][..],
+            &["\"SpellsCast\"", "\"ScopedPlayer\""][..],
+        ),
+        (
+            "At the beginning of each opponent's end step, if that player didn't cast a creature spell this turn, create a 2/2 green Lizard creature token.",
+            "Predatory Advantage",
+            &["Enchantment"][..],
+            &[][..],
+            &["\"SpellsCast\"", "\"ScopedPlayer\""][..],
+        ),
+        (
+            "At the beginning of your end step, if you didn't play a land this turn, you may draw a card.",
+            "Mercadian Atlas",
+            &["Artifact"][..],
+            &["Book"][..],
+            &["\"LandsPlayedThisTurn\""][..],
+        ),
+    ] {
+        let parsed = parse(text, name, &[], types, subtypes);
+        let json = serde_json::to_string(&parsed.triggers).unwrap();
+        assert!(!json.contains("Unimplemented"), "{name}: {json}");
+        assert_eq!(parsed.triggers.len(), 1, "{name}: {json}");
+        let condition = serde_json::to_string(&parsed.triggers[0].condition).unwrap();
+        for needle in expected {
+            assert!(condition.contains(needle), "{name}: {condition}");
+        }
+        assert!(
+            condition.contains(r#""comparator":"EQ","rhs":{"type":"Fixed","value":0}"#),
+            "{name}: {condition}"
+        );
+    }
+}
+
+/// CR 402.1: "if you have a card in hand" is hand size ≥ 1 (Imaginary Pet).
+#[test]
+fn a_card_in_hand_is_a_hand_size_of_at_least_one() {
+    let parsed = parse(
+        "At the beginning of your upkeep, if you have a card in hand, return this creature to its owner's hand.",
+        "Imaginary Pet",
+        &[],
+        &["Creature"],
+        &["Illusion"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    let condition = serde_json::to_string(&parsed.triggers[0].condition).unwrap();
+    assert!(condition.contains(r#""type":"HandSize""#), "{condition}");
+    assert!(
+        condition.contains(r#""comparator":"GE","rhs":{"type":"Fixed","value":1}"#),
+        "{condition}"
+    );
+}
+
+/// CR 110.5 + CR 303.4 + CR 301.5: "enchanted permanent is tapped" / "equipped
+/// creature is tapped" read the attached permanent's status, never the Aura's
+/// or Equipment's own (Volition Reins, Sword of the Paruns).
+#[test]
+fn attached_subject_tapped_reads_the_attached_permanent() {
+    let reins = parse(
+        "Enchant permanent\nWhen this Aura enters, if enchanted permanent is tapped, untap it.\nYou control enchanted permanent.",
+        "Volition Reins",
+        &["Enchant".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Enchantment"],
+        &["Aura"],
+    );
+    let json = serde_json::to_string(&reins.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    let condition = serde_json::to_string(&reins.triggers[0].condition).unwrap();
+    assert!(!condition.contains("SourceIsTapped"), "{condition}");
+    assert!(condition.contains("EnchantedBy"), "{condition}");
+    assert!(condition.contains(r#"{"type":"Tapped"}"#), "{condition}");
+
+    let paruns = parse(
+        "As long as equipped creature is tapped, tapped creatures you control get +2/+0.\nAs long as equipped creature is untapped, untapped creatures you control get +0/+2.\n{3}: You may tap or untap equipped creature.\nEquip {3}",
+        "Sword of the Paruns",
+        &["Equip".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Artifact"],
+        &["Equipment"],
+    );
+    let statics = serde_json::to_string(&paruns.statics).unwrap();
+    assert!(!statics.contains("SourceIsTapped"), "{statics}");
+    assert!(statics.contains("EquippedBy"), "{statics}");
+    assert!(statics.contains(r#"{"type":"Untapped"}"#), "{statics}");
+}
+
+/// CR 303.4 + CR 608.2c: "You may draw an additional card if Rayne is
+/// enchanted" gates the extra draw on the source having an Aura attached.
+#[test]
+fn rayne_gates_the_extra_draw_on_being_enchanted() {
+    let parsed = parse(
+        "Whenever you or a permanent you control becomes the target of a spell or ability an opponent controls, you may draw a card. You may draw an additional card if Rayne is enchanted.",
+        "Rayne, Academy Chancellor",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(r#""type":"SourceMatchesFilter""#) && json.contains(r#""kind":"Aura""#),
+        "{json}"
+    );
+}
+
+/// CR 603.4 + CR 109.4: "if that player controls a <type>" on a per-player
+/// upkeep trigger counts the scoped player's permanents (Spiritual Sanctuary,
+/// Urborg Stalker).
+#[test]
+fn that_player_controls_a_type_counts_the_scoped_players_permanents() {
+    for (text, name, types, subtypes) in [
+        (
+            "At the beginning of each player's upkeep, if that player controls a Plains, they gain 1 life.",
+            "Spiritual Sanctuary",
+            &["Enchantment"][..],
+            &[][..],
+        ),
+        (
+            "At the beginning of each player's upkeep, if that player controls a nonblack, nonland permanent, this creature deals 1 damage to that player.",
+            "Urborg Stalker",
+            &["Creature"][..],
+            &["Horror"][..],
+        ),
+    ] {
+        let parsed = parse(text, name, &[], types, subtypes);
+        let json = serde_json::to_string(&parsed.triggers).unwrap();
+        assert!(!json.contains("Unimplemented"), "{name}: {json}");
+        let condition = serde_json::to_string(&parsed.triggers[0].condition).unwrap();
+        assert!(condition.contains(r#""type":"ObjectCount""#), "{name}: {condition}");
+        assert!(condition.contains(r#""controller":"ScopedPlayer""#), "{name}: {condition}");
+        assert!(
+            condition.contains(r#""comparator":"GE","rhs":{"type":"Fixed","value":1}"#),
+            "{name}: {condition}"
+        );
+    }
+}
+
+/// CR 115.1 + CR 603.2e: the plural "you become the target of a spell" is the
+/// same becomes-target event as "becomes the target of a spell" (Dormant
+/// Gomazoa).
+#[test]
+fn you_become_the_target_of_a_spell_is_a_becomes_target_trigger() {
+    let parsed = parse(
+        "Flying\nThis creature enters tapped.\nThis creature doesn't untap during your untap step.\nWhenever you become the target of a spell, you may untap this creature.",
+        "Dormant Gomazoa",
+        &[crate::types::keywords::Keyword::Flying],
+        &["Creature"],
+        &["Jellyfish"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        !json.contains("Unimplemented") && !json.contains("Unknown"),
+        "{json}"
+    );
+    assert!(json.contains(r#""mode":"BecomesTarget""#), "{json}");
+}
+
+/// CR 603.4: "This ability triggers only twice each turn" caps the granted
+/// trigger at two firings per turn (Nadu, Winged Wisdom).
+#[test]
+fn triggers_only_twice_each_turn_is_a_two_firing_cap() {
+    let parsed = parse(
+        "Flying\nCreatures you control have \"Whenever this creature becomes the target of a spell or ability, reveal the top card of your library. If it's a land card, put it onto the battlefield. Otherwise, put it into your hand. This ability triggers only twice each turn.\"",
+        "Nadu, Winged Wisdom",
+        &[crate::types::keywords::Keyword::Flying],
+        &["Creature"],
+        &["Bird", "Wizard"],
+    );
+    let json = serde_json::to_string(&parsed).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(r#""MaxTimesPerTurn","max":2"#)
+            || json.contains(r#""type":"MaxTimesPerTurn","max":2"#),
+        "{json}"
+    );
+}
+
+/// CR 120.1: "for each 1 damage dealt to you this turn" multiplies by the
+/// turn's damage history to the controller (Discordant Spirit).
+#[test]
+fn for_each_one_damage_dealt_to_you_this_turn_reads_the_damage_history() {
+    let parsed = parse(
+        "At the beginning of each end step, if it's an opponent's turn, put a +1/+1 counter on this creature for each 1 damage dealt to you this turn.\nAt the beginning of your end step, remove all +1/+1 counters from this creature.",
+        "Discordant Spirit",
+        &[],
+        &["Creature"],
+        &["Spirit"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains("DamageDealtThisTurn"), "{json}");
+}
+
+/// CR 602.1a + CR 205.3j: "an ability of a Sarkhan planeswalker" narrows an
+/// activation trigger to planeswalkers with that name subtype (Sarkhan's Whelp).
+#[test]
+fn activate_an_ability_of_a_subtyped_planeswalker() {
+    let parsed = parse(
+        "Flying\nWhenever you activate an ability of a Sarkhan planeswalker, this creature deals 1 damage to any target.",
+        "Sarkhan's Whelp",
+        &[crate::types::keywords::Keyword::Flying],
+        &["Creature"],
+        &["Dragon"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        !json.contains("Unknown") && !json.contains("Unimplemented"),
+        "{json}"
+    );
+    assert!(json.contains(r#""mode":"AbilityActivated""#), "{json}");
+    assert!(
+        json.contains("Sarkhan") && json.contains("Planeswalker"),
+        "{json}"
+    );
+}
+
+/// CR 700.4 + CR 120.1 + CR 702.9a: "a creature with flying dealt damage by ~
+/// this turn dies" keeps the dying object's characteristic (Trophy Hunter).
+#[test]
+fn dealt_damage_by_dies_keeps_the_dying_creatures_characteristic() {
+    let parsed = parse(
+        "{1}{G}: This creature deals 1 damage to target creature with flying.\nWhenever a creature with flying dealt damage by this creature this turn dies, put a +1/+1 counter on this creature.",
+        "Trophy Hunter",
+        &[],
+        &["Creature"],
+        &["Human", "Archer"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        !json.contains("Unknown") && !json.contains("Unimplemented"),
+        "{json}"
+    );
+    assert!(json.contains(r#""mode":"ChangesZone""#), "{json}");
+    assert!(json.contains("Flying"), "{json}");
+    assert!(json.contains("DealtDamageBySourceThisTurn"), "{json}");
+}
+
+/// CR 603.10a + CR 400.1: "leaves an opponent's graveyard" scopes the leaving
+/// card to an opponent's graveyard (Erebos's Titan).
+#[test]
+fn leaves_an_opponents_graveyard_is_a_scoped_leave_trigger() {
+    let parsed = parse(
+        "As long as your opponents control no creatures, this creature has indestructible.\nWhenever a creature card leaves an opponent's graveyard, you may discard a card. If you do, return this card from your graveyard to your hand.",
+        "Erebos's Titan",
+        &[],
+        &["Creature"],
+        &["Giant"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        !json.contains("Unknown") && !json.contains("Unimplemented"),
+        "{json}"
+    );
+    assert!(json.contains(r#""controller":"Opponent""#), "{json}");
+    assert!(json.contains("Graveyard"), "{json}");
+}
+
+/// CR 608.2c + CR 603.4: "you control no permanents other than ~ and have no
+/// cards in hand" — the right operand elides the shared "you" (Barren Glory).
+#[test]
+fn intervening_if_conjunction_with_an_elided_you_subject() {
+    let parsed = parse(
+        "At the beginning of your upkeep, if you control no permanents other than this enchantment and have no cards in hand, you win the game.",
+        "Barren Glory",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains("\"And\""), "{json}");
+    assert!(json.contains("HandSize"), "{json}");
+}
+
+/// CR 700.4 + CR 603.4: "another Human died under your control this turn"
+/// counts dead Humans other than the source (White Glove Gourmand).
+#[test]
+fn another_type_died_under_your_control_this_turn() {
+    let parsed = parse(
+        "When this creature enters, create two 1/1 white Human Soldier creature tokens.\nAt the beginning of your end step, if another Human died under your control this turn, create a Food token.",
+        "White Glove Gourmand",
+        &[],
+        &["Creature"],
+        &["Human", "Noble"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains("ZoneChangeCountThisTurn"), "{json}");
+    assert!(json.contains("Another") && json.contains("Human"), "{json}");
+}
+
+/// CR 107.1b: "for each spell you've cast this turn other than the first" is
+/// the spell count minus one, clamped at zero (Outlaw Stitcher).
+#[test]
+fn for_each_spell_cast_other_than_the_first_offsets_by_one() {
+    let parsed = parse(
+        "When this creature enters, create a 2/2 blue and black Zombie Rogue creature token, then put two +1/+1 counters on that token for each spell you've cast this turn other than the first.\nPlot {4}{U} (You may pay {4}{U} and exile this card from your hand. Cast it as a sorcery on a later turn without paying its mana cost. Plot only as a sorcery.)",
+        "Outlaw Stitcher",
+        &["Plot".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Creature"],
+        &["Human", "Warlock"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains("SpellsCast") && json.contains("ClampMin"),
+        "{json}"
+    );
+}
+
+/// CR 508.1 + CR 603.2c: "attack with at least two creatures that have …" is
+/// the GE form of the attacker count (Path of Mettle).
+#[test]
+fn attack_with_at_least_n_creatures_is_a_ge_count() {
+    let parsed = parse(
+        "When Path of Mettle enters, it deals 1 damage to each creature that doesn't have first strike, double strike, vigilance, or haste.\nWhenever you attack with at least two creatures that have first strike, double strike, vigilance, and/or haste, transform Path of Mettle.",
+        "Path of Mettle",
+        &["Transform".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Enchantment"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        !json.contains("Unknown") && !json.contains("Unimplemented"),
+        "{json}"
+    );
+    assert!(json.contains(r#""mode":"YouAttack""#), "{json}");
+    assert!(
+        json.contains("Vigilance") && json.contains("Haste"),
+        "{json}"
+    );
+}
+
+/// CR 115.1a + CR 603.7c: "Until end of turn, whenever target creature deals
+/// damage" targets the creature on cast and the delayed trigger watches it
+/// (Spiritualize).
+#[test]
+fn until_eot_whenever_target_creature_watches_the_announced_target() {
+    let parsed = parse(
+        "Until end of turn, whenever target creature deals damage, you gain that much life.\nDraw a card.",
+        "Spiritualize",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        !json.contains("Unknown") && !json.contains("Unimplemented"),
+        "{json}"
+    );
+    assert!(
+        json.contains("TargetOnly") && json.contains("ParentTarget"),
+        "{json}"
+    );
+    assert!(json.contains(r#""mode":"DamageDone""#), "{json}");
+}
+
+/// CR 201.2 + CR 601.2: "Opponents can't cast spells with the chosen name"
+/// keeps the chosen-name qualifier on the prohibited spells (Academic
+/// Probation).
+#[test]
+fn cant_cast_spells_with_the_chosen_name_keeps_the_qualifier() {
+    let parsed = parse(
+        "Choose one —\n• Choose a nonland card name. Opponents can't cast spells with the chosen name until your next turn.\n• Choose target nonland permanent. Until your next turn, it can't attack or block, and its activated abilities can't be activated.",
+        "Academic Probation",
+        &[],
+        &["Sorcery"],
+        &["Lesson"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains("CastSpells") && json.contains("HasChosenName"),
+        "{json}"
+    );
+}
+
+/// CR 105.2 + CR 608.2c: "if there is a colorless creature card in your
+/// graveyard" counts graveyard cards by color (Grizzled Angler).
+#[test]
+fn there_is_a_colored_card_in_your_graveyard_gates_the_transform() {
+    let parsed = parse(
+        "{T}: Mill two cards. Then if there is a colorless creature card in your graveyard, transform this creature. (To mill two cards, put the top two cards of your library into your graveyard.)",
+        "Grizzled Angler",
+        &[
+            "Transform".parse::<crate::types::keywords::Keyword>().unwrap(),
+            "Mill".parse::<crate::types::keywords::Keyword>().unwrap(),
+        ],
+        &["Creature"],
+        &["Human"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains("Transform") && json.contains("ZoneCardCount") && json.contains("ColorCount"),
+        "{json}"
+    );
+    let swallowed: Vec<_> = parsed
+        .parse_warnings
+        .iter()
+        .filter(|w| format!("{w:?}").contains("SwallowedClause"))
+        .collect();
+    assert!(swallowed.is_empty(), "{swallowed:#?}");
+}
+
+/// CR 121.1 + CR 608.2c: "draws as many cards as they discarded this way"
+/// counts the cards the discard moved (Forget).
+#[test]
+fn draw_as_many_cards_as_discarded_this_way() {
+    let parsed = parse(
+        "Target player discards two cards, then draws as many cards as they discarded this way.",
+        "Forget",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(r#""type":"Draw""#) && json.contains("TrackedSet"),
+        "{json}"
+    );
+}
+
+/// CR 115.1a + CR 603.7c: "Whenever target creature deals damage this turn"
+/// on a forecast activation watches the announced target (Paladin of Prahv).
+#[test]
+fn whenever_target_creature_this_turn_watches_the_announced_target() {
+    let parsed = parse(
+        "Whenever this creature deals damage, you gain that much life.\nForecast — {1}{W}, Reveal this card from your hand: Whenever target creature deals damage this turn, you gain that much life. (Activate only during your upkeep and only once each turn.)",
+        "Paladin of Prahv",
+        &["Forecast".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Creature"],
+        &["Human", "Knight"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        !json.contains("Unknown") && !json.contains("Unimplemented"),
+        "{json}"
+    );
+    assert!(
+        json.contains("TargetOnly") && json.contains("ParentTarget"),
+        "{json}"
+    );
+}
+
+/// CR 303.4 + CR 602.5: "Activate only during your upkeep and only if Hakim
+/// isn't enchanted" gates on the source's Aura attachments (Hakim, Loreweaver).
+#[test]
+fn activate_only_if_the_source_isnt_enchanted() {
+    let parsed = parse(
+        "Flying\n{U}{U}: Return target Aura card from your graveyard to the battlefield attached to Hakim. Activate only during your upkeep and only if Hakim isn't enchanted.\n{U}{U}, {T}: Destroy all Auras attached to Hakim.",
+        "Hakim, Loreweaver",
+        &["Flying".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains("HasAttachment") && json.contains(r#""Not""#),
+        "{json}"
+    );
+}
+
+/// CR 400.6 + CR 608.2c: a verbless second target conjunct takes "return" from
+/// a graveyard-origin primary (Rise).
+#[test]
+fn return_graveyard_card_and_battlefield_creature_to_hands() {
+    let parsed = parse(
+        "Return target creature card from a graveyard and target creature on the battlefield to their owners' hands.",
+        "Rise",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains("Bounce") && json.contains("Graveyard"),
+        "{json}"
+    );
+}
+
+/// CR 105.4 + CR 120.1: "a source of the chosen color deals damage to you"
+/// is a damage trigger filtered by the chosen color (Circle of Affliction).
+#[test]
+fn source_of_the_chosen_color_deals_damage_to_you() {
+    let parsed = parse(
+        "As this enchantment enters, choose a color.\nWhenever a source of the chosen color deals damage to you, you may pay {1}. If you do, target player loses 1 life and you gain 1 life.",
+        "Circle of Affliction",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unknown"), "{json}");
+    assert!(
+        json.contains("DamageDone") && json.contains("IsChosenColor"),
+        "{json}"
+    );
+}
+
+/// CR 208.1 + CR 115.2: a toughness clause after the zone clause stays on the
+/// graveyard target (Thunderkin Awakener).
+#[test]
+fn graveyard_target_keeps_a_trailing_toughness_clause() {
+    let parsed = parse(
+        "Haste\nWhenever this creature attacks, choose target Elemental creature card in your graveyard with toughness less than this creature's toughness. Return that card to the battlefield tapped and attacking. Sacrifice it at the beginning of the next end step.",
+        "Thunderkin Awakener",
+        &["Haste".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Creature"],
+        &["Elemental", "Shaman"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        json.contains("PtComparison") && json.contains("Toughness"),
+        "{json}"
+    );
+    let fallback: Vec<_> = parsed
+        .parse_warnings
+        .iter()
+        .filter(|w| format!("{w:?}").contains("TargetFallback"))
+        .collect();
+    assert!(fallback.is_empty(), "{fallback:#?}");
+}
+
+/// CR 106.4: the mana expiry inside a granted trigger discharges the "until
+/// end of turn" expectation (Mark of Sakiko).
+#[test]
+fn granted_trigger_mana_expiry_is_not_a_swallowed_duration() {
+    let parsed = parse(
+        "Enchant creature\nEnchanted creature has \"Whenever this creature deals combat damage to a player, add that much {G}. Until end of turn, you don't lose this mana as steps and phases end.\"",
+        "Mark of Sakiko",
+        &[],
+        &["Enchantment"],
+        &["Aura"],
+    );
+    let json = serde_json::to_string(&parsed.statics).unwrap();
+    assert!(
+        json.contains("GrantTrigger") && json.contains("EndOfTurn"),
+        "{json}"
+    );
+    let swallowed: Vec<_> = parsed
+        .parse_warnings
+        .iter()
+        .filter(|w| format!("{w:?}").contains("SwallowedClause"))
+        .collect();
+    assert!(swallowed.is_empty(), "{swallowed:#?}");
+}
+
+/// CR 608.2c + CR 611.2c: "Untap all creatures you control. Those creatures
+/// get +1/+1 until end of turn" pumps the same population (Gideon, Martial
+/// Paragon).
+#[test]
+fn those_creatures_after_a_filter_only_mass_untap_is_a_mass_pump() {
+    let parsed = parse(
+        "+2: Untap all creatures you control. Those creatures get +1/+1 until end of turn.\n0: Until end of turn, Gideon becomes a 5/5 Human Soldier creature with indestructible that's still a planeswalker. Prevent all damage that would be dealt to him this turn.\n−10: Creatures you control get +2/+2 until end of turn. Tap all creatures your opponents control.",
+        "Gideon, Martial Paragon",
+        &[],
+        &["Planeswalker"],
+        &["Gideon"],
+    );
+    let json = serde_json::to_string(&parsed.abilities[0]).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains("PumpAll"), "{json}");
+}
+
+/// CR 701.13a: on the card named Exile, the leading verb is the keyword action,
+/// not a self-reference.
+#[test]
+fn card_named_exile_keeps_its_exile_verb() {
+    let parsed = parse(
+        "Exile target nonwhite attacking creature. You gain life equal to its toughness.",
+        "Exile",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains(r#""destination":"Exile""#), "{json}");
+}
+
+/// CR 119.3: "loses 2 life plus 2 life for each Spirit sacrificed this way"
+/// offsets the counted amount by the fixed one (Devouring Greed).
+#[test]
+fn life_amount_plus_a_counted_life_amount() {
+    let parsed = parse(
+        "As an additional cost to cast this spell, you may sacrifice any number of Spirits.\nTarget player loses 2 life plus 2 life for each Spirit sacrificed this way. You gain that much life.",
+        "Devouring Greed",
+        &[],
+        &["Sorcery"],
+        &["Arcane"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains("LoseLife") && json.contains("Offset"),
+        "{json}"
+    );
+}
+
+/// CR 608.2c + CR 603.7c: "Whenever it deals combat damage to a player this
+/// turn" after a targeted pump watches that target (Fire Giant's Fury).
+#[test]
+fn whenever_it_this_turn_after_a_target_watches_that_target() {
+    let parsed = parse(
+        "Target Giant you control gets +2/+2 and gains trample until end of turn. Whenever it deals combat damage to a player this turn, exile that many cards from the top of your library. Until the end of your next turn, you may play those cards.",
+        "Fire Giant's Fury",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        !json.contains("Unknown") && !json.contains("Unimplemented"),
+        "{json}"
+    );
+    assert!(
+        json.contains("DamageDone") && json.contains("ParentTarget"),
+        "{json}"
+    );
+}
+
+/// CR 603.4 + CR 601.2: "if you cast it from anywhere other than your hand"
+/// requires a cast that did not come from the hand (Alex Wilder, Runaway).
+#[test]
+fn cast_from_anywhere_other_than_your_hand_is_cast_and_not_from_hand() {
+    let parsed = parse(
+        "Whenever Alex Wilder or another creature you control enters, if you cast it from anywhere other than your hand, it gets +2/+0 and gains haste until end of turn.\nEscape—{2}{R}, Exile three other cards from your graveyard. (You may cast this card from your graveyard for its escape cost.)",
+        "Alex Wilder, Runaway",
+        &["Escape".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Creature"],
+        &["Human", "Hero", "Villain"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(r#""And""#) && json.contains("WasCast") && json.contains(r#""Not""#),
+        "{json}"
+    );
+}
+
+/// CR 614.1c + CR 701.9a: "As this enchantment enters, discard your hand" is an
+/// as-enters instruction (Heightened Awareness).
+#[test]
+fn as_enters_discard_your_hand_is_a_replacement() {
+    let parsed = parse(
+        "As this enchantment enters, discard your hand.\nAt the beginning of your draw step, draw an additional card.",
+        "Heightened Awareness",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.replacements).unwrap();
+    assert!(
+        json.contains("Discard") && json.contains("HandSize"),
+        "{json}"
+    );
+    let all = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!all.contains("Unimplemented"), "{all}");
+}
+
+/// CR 701.20e: a library look whose where-X counts the hand stays a library
+/// look, not a look at the hand (Descendant of Soramaro).
+#[test]
+fn look_at_top_x_where_x_counts_the_hand_is_a_library_look() {
+    let parsed = parse(
+        "{1}{U}: Look at the top X cards of your library, where X is the number of cards in your hand, then put them back in any order.",
+        "Descendant of Soramaro",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        !json.contains("RevealHand") && !json.contains("Unimplemented"),
+        "{json}"
+    );
+    assert!(json.contains("Dig") && json.contains("HandSize"), "{json}");
+}
+
+/// CR 118.12: a fronted "unless you pay {B}{B}{B}, <instructions>" gates the
+/// instructions like the trailing form (Demonic Hordes).
+#[test]
+fn fronted_unless_you_pay_gates_the_following_instructions() {
+    let parsed = parse(
+        "{T}: Destroy target land.\nAt the beginning of your upkeep, unless you pay {B}{B}{B}, tap this creature and sacrifice a land of an opponent's choice.",
+        "Demonic Hordes",
+        &[],
+        &["Creature"],
+        &["Demon"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains("SetTapState") && json.contains("Sacrifice"),
+        "{json}"
+    );
+    assert!(parsed.triggers[0].unless_pay.is_some(), "{json}");
+}
+
+/// CR 115.1 + CR 120.1: "target player dealt damage by this creature this
+/// turn" narrows the player slot to the source's damage recipients (Wicked Akuba).
+#[test]
+fn target_player_dealt_damage_by_this_creature_this_turn() {
+    let parsed = parse(
+        "{B}: Target player dealt damage by this creature this turn loses 1 life.",
+        "Wicked Akuba",
+        &[],
+        &["Creature"],
+        &["Spirit"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        json.contains("PlayerMatching") && json.contains("OpponentDealtDamage"),
+        "{json}"
+    );
+    assert!(json.contains("SelfRef"), "{json}");
+    let warnings = format!("{:?}", parsed.parse_warnings);
+    assert!(!warnings.contains("SwallowedClause"), "{warnings}");
+}
+
+/// CR 102.4: "if your team controls another Warrior" is a presence condition
+/// over your team's permanents (Aurora Champion).
+#[test]
+fn your_team_controls_another_is_a_presence_condition() {
+    let parsed = parse(
+        "Whenever this creature attacks, if your team controls another Warrior, tap target creature.",
+        "Aurora Champion",
+        &[],
+        &["Creature"],
+        &["Elf", "Warrior"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains("YourTeam") && json.contains("Warrior"),
+        "{json}"
+    );
+}
+
+/// CR 509.1 + CR 506.1: "Activate only during combat after blockers are
+/// declared" gates activation to the declare blockers step onward (Trap Runner).
+#[test]
+fn activate_only_during_combat_after_blockers_are_declared() {
+    let parsed = parse(
+        "{T}: Target unblocked attacking creature becomes blocked. Activate only during combat after blockers are declared. (This ability works on creatures that can't be blocked.)",
+        "Trap Runner",
+        &[],
+        &["Creature"],
+        &["Human", "Soldier"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains("CurrentPhaseIs")
+            && json.contains("DeclareBlockers")
+            && json.contains("EndCombat"),
+        "{json}"
+    );
+}
+
+/// CR 702.23a: "If it doesn't have rampage" names the keyword without its
+/// number and gates the grant (Rapid Fire).
+#[test]
+fn doesnt_have_rampage_without_its_number_is_a_keyword_kind_check() {
+    let parsed = parse(
+        "Cast this spell only before blockers are declared.\nTarget creature gains first strike until end of turn. If it doesn't have rampage, that creature gains rampage 2 until end of turn. (Whenever the creature becomes blocked, it gets +2/+2 until end of turn for each creature blocking it beyond the first.)",
+        "Rapid Fire",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        json.contains("WithoutKeywordKind") && json.contains("Rampage"),
+        "{json}"
+    );
+    let warnings = format!("{:?}", parsed.parse_warnings);
+    assert!(!warnings.contains("SwallowedClause"), "{warnings}");
+}
+
+/// CR 608.2c: "you draw a card and that opponent discards a card" splits at
+/// the "that opponent" subject (Fungal Shambler).
+#[test]
+fn and_that_opponent_starts_a_new_instruction() {
+    let parsed = parse(
+        "Trample\nWhenever this creature deals damage to an opponent, you draw a card and that opponent discards a card.",
+        "Fungal Shambler",
+        &["Trample".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Creature"],
+        &["Fungus", "Beast"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(r#""type":"Draw""#) && json.contains(r#""type":"Discard""#),
+        "{json}"
+    );
+}
+
+/// CR 205.4a: "If the exiled card is a snow land" tests both the supertype and
+/// the card type of the object exiled to pay the cost (Storm Elemental).
+#[test]
+fn exiled_card_is_a_snow_land_checks_supertype_and_type() {
+    let parsed = parse(
+        "Flying\n{U}, Exile the top card of your library: Tap target creature with flying.\n{U}, Exile the top card of your library: If the exiled card is a snow land, this creature gets +1/+1 until end of turn.",
+        "Storm Elemental",
+        &["Flying".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Creature"],
+        &["Elemental"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        json.contains("CostPaidObjectMatchesFilter")
+            && json.contains("Snow")
+            && json.contains("Land"),
+        "{json}"
+    );
+    let warnings = format!("{:?}", parsed.parse_warnings);
+    assert!(!warnings.contains("SwallowedClause"), "{warnings}");
+}
+
+/// CR 603.8 + CR 105.4: "When you control no permanents of the chosen color"
+/// is a state trigger whose filter reads the chosen color (Lurebound Scarecrow).
+#[test]
+fn control_no_permanents_of_the_chosen_color_is_a_state_trigger() {
+    let parsed = parse(
+        "As this creature enters, choose a color.\nWhen you control no permanents of the chosen color, sacrifice this creature.",
+        "Lurebound Scarecrow",
+        &[],
+        &["Artifact", "Creature"],
+        &["Scarecrow"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        json.contains("StateCondition")
+            && json.contains("ControlsNone")
+            && json.contains("IsChosenColor"),
+        "{json}"
+    );
+}
+
+/// CR 613.1e: "This creature is the chosen color" is a self-affecting Layer-5
+/// static (Alloy Golem).
+#[test]
+fn self_is_the_chosen_color_is_a_static() {
+    let parsed = parse(
+        "As this creature enters, choose a color.\nThis creature is the chosen color. (It's still an artifact.)",
+        "Alloy Golem",
+        &[],
+        &["Artifact", "Creature"],
+        &["Golem"],
+    );
+    let json = serde_json::to_string(&parsed.statics).unwrap();
+    assert!(
+        json.contains("AddChosenColor") && json.contains("SelfRef"),
+        "{json}"
+    );
+    let abilities = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!abilities.contains("Unimplemented"), "{abilities}");
+}
+
+#[test]
+fn you_return_a_nonland_card_to_your_hand_this_way_gates_the_damage() {
+    let text = "Return target card from your graveyard to your hand. If you return a nonland card to your hand this way, Vengeful Rebirth deals damage equal to that card's mana value to any target.\nExile Vengeful Rebirth.";
+    let parsed = parse(text, "Vengeful Rebirth", &[], &["Sorcery"], &[]);
+    let debug = format!("{:?}", parsed.abilities);
+    assert!(debug.contains("ZoneChangedThisWay"), "{debug}");
+    assert!(debug.contains("\"destination\":\"Hand\""), "{debug}");
+}
+
+/// CR 701.9a + CR 400.7: "a card in a graveyard that was discarded or put there
+/// from a library this turn" is the union of the two histories, and "this turn"
+/// stays with the history instead of becoming a duration (Ghost of Ramirez
+/// DePietro).
+#[test]
+fn graveyard_card_discarded_or_put_there_from_a_library_this_turn() {
+    use crate::types::keywords::{Keyword, PartnerType};
+    let parsed = parse(
+        "Ghost of Ramirez DePietro can't be blocked by creatures with toughness 3 or greater.\nWhenever Ghost of Ramirez DePietro deals combat damage to a player, choose up to one target card in a graveyard that was discarded or put there from a library this turn. Put that card into its owner's hand.\nPartner (You can have two commanders if both have partner.)",
+        "Ghost of Ramirez DePietro",
+        &[Keyword::Partner(PartnerType::Generic)],
+        &["Creature"],
+        &["Spirit", "Pirate"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains("\"AnyOf\""), "{json}");
+    assert!(
+        json.contains("{\"type\":\"CardActionThisTurn\",\"action\":\"Discarded\"}"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"type\":\"ZoneChangedThisTurn\",\"from\":\"Library\",\"to\":\"Graveyard\""),
+        "{json}"
+    );
+    assert!(!json.contains("\"UntilEndOfTurn\""), "{json}");
+}
+
+/// CR 115.1 + CR 601.2c + CR 208.1: "any number of target creatures with equal
+/// toughness" is a relation among the chosen targets — a target-set constraint
+/// — not a restriction on any single creature (V.A.T.S.).
+#[test]
+fn targets_with_equal_toughness_share_the_quality() {
+    use crate::types::ability::{SharedQuality, SharedQualityRelation};
+    use crate::types::game_state_kinds::TargetSelectionConstraint;
+    use crate::types::keywords::Keyword;
+    let parsed = parse(
+        "Split second (As long as this spell is on the stack, players can't cast spells or activate abilities that aren't mana abilities.)\nChoose any number of target creatures with equal toughness. Destroy the chosen creatures.",
+        "V.A.T.S.",
+        &[Keyword::SplitSecond],
+        &["Instant"],
+        &[],
+    );
+    let spell = &parsed.abilities[0];
+    assert_eq!(
+        spell.target_constraints,
+        vec![TargetSelectionConstraint::SharesQualities {
+            qualities: vec![SharedQuality::Toughness],
+            relation: SharedQualityRelation::Shares,
+        }]
+    );
+    assert!(spell.multi_target.is_some(), "{spell:?}");
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains("\"Destroy\""), "{json}");
+}
+
+/// CR 109.1 + CR 205.4a: "target card in a graveyard other than a basic land
+/// card" removes basic land cards from the target population; the negation of
+/// the supertype-and-type conjunction is a whole-filter `Not` (Surgical
+/// Extraction, Extirpate, Kotose).
+#[test]
+fn target_card_other_than_a_basic_land_card_excludes_the_type_phrase() {
+    let parsed = parse(
+        "({B/P} can be paid with either {B} or 2 life.)\nChoose target card in a graveyard other than a basic land card. Search its owner's graveyard, hand, and library for any number of cards with the same name as that card and exile them. Then that player shuffles.",
+        "Surgical Extraction",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let Effect::TargetOnly { target } = &*parsed.abilities[0].effect else {
+        panic!("expected TargetOnly, got {:?}", parsed.abilities[0].effect);
+    };
+    let TargetFilter::And { filters } = target else {
+        panic!("expected And[card in graveyard, Not(basic land)], got {target:?}");
+    };
+    let debug = format!("{filters:?}");
+    assert!(debug.contains("Not"), "{debug}");
+    assert!(debug.contains("Basic"), "{debug}");
+    assert!(debug.contains("Graveyard"), "{debug}");
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+}
+
+/// CR 310.9 + CR 310.9e: "If an opponent protects it" reads the target battle's
+/// protector; the "Otherwise" branch is its complement (Portent Tracker).
+#[test]
+fn an_opponent_protects_it_reads_the_battle_protector() {
+    let parsed = parse(
+        "{T}: Untap target land.\n{T}: Choose target battle. If an opponent protects it, remove a defense counter from it. Otherwise, put a defense counter on it. Activate only as a sorcery.",
+        "Portent Tracker",
+        &[],
+        &["Creature"],
+        &["Satyr", "Scout"],
+    );
+    let json = serde_json::to_string(&parsed.abilities[1]).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains("\"ProtectorMatches\""), "{json}");
+    assert!(json.contains("\"RemoveCounter\""), "{json}");
+    assert!(json.contains("\"PutCounter\""), "{json}");
+    assert!(!json.contains("\"SelfRef\""), "{json}");
+}
+
+/// CR 105.2 + CR 205.2a + CR 702.5a: an Enchant leg may list colors in
+/// disjunction ("red or green creature" — Encase in Ice) or stack card types in
+/// conjunction ("artifact creature" — Domineer).
+#[test]
+fn enchant_leg_reads_a_color_disjunction_and_a_type_conjunction() {
+    use crate::types::ability::{FilterProp, TargetFilter, TypeFilter};
+    use crate::types::mana::ManaColor;
+    let parsed = parse(
+        "Enchant red or green creature\nEnchanted creature doesn't untap during its controller's untap step.",
+        "Controlled Instincts",
+        &["Enchant".parse::<crate::types::keywords::Keyword>().unwrap()],
+        &["Enchantment"],
+        &["Aura"],
+    );
+    let enchant = parsed
+        .extracted_keywords
+        .iter()
+        .find_map(|k| match k {
+            crate::types::keywords::Keyword::Enchant(f) => Some(f.clone()),
+            _ => None,
+        })
+        .expect("enchant keyword");
+    let TargetFilter::Typed(typed) = enchant else {
+        panic!("{enchant:?}");
+    };
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+    assert_eq!(
+        typed.properties,
+        vec![FilterProp::AnyOf {
+            props: vec![
+                FilterProp::HasColor {
+                    color: ManaColor::Red
+                },
+                FilterProp::HasColor {
+                    color: ManaColor::Green
+                },
+            ]
+        }]
+    );
+
+    let parsed = parse(
+        "Enchant artifact creature\nYou control enchanted artifact creature.",
+        "Domineer",
+        &["Enchant"
+            .parse::<crate::types::keywords::Keyword>()
+            .unwrap()],
+        &["Enchantment"],
+        &["Aura"],
+    );
+    let enchant = parsed
+        .extracted_keywords
+        .iter()
+        .find_map(|k| match k {
+            crate::types::keywords::Keyword::Enchant(f) => Some(f.clone()),
+            _ => None,
+        })
+        .expect("enchant keyword");
+    let TargetFilter::Typed(typed) = enchant else {
+        panic!("{enchant:?}");
+    };
+    assert_eq!(
+        typed.type_filters,
+        vec![TypeFilter::Artifact, TypeFilter::Creature]
+    );
+}
+
+/// CR 603.7a + CR 400.7: Grinning Totem — the "if you haven't played it" gate
+/// is redundant with a sweep of the exiled card (a played card is a new
+/// object), so the delayed upkeep body moves the tracked exiled card from exile
+/// to its owner's graveyard instead of an unbound graveyard move.
+#[test]
+fn unplayed_exiled_card_gate_reads_as_a_bound_exile_sweep() {
+    let parsed = parse(
+        "{2}, {T}, Sacrifice this artifact: Search target opponent's library for a card and exile it. Then that player shuffles. Until the beginning of your next upkeep, you may play that card. At the beginning of your next upkeep, if you haven't played it, put it into its owner's graveyard.",
+        "Grinning Totem",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains(r#""type":"ChangeZoneAll","origin":"Exile","destination":"Graveyard","target":{"type":"TrackedSet""#), "{json}");
+}
+
+/// CR 201.2a + CR 701.23a: Lobotomy — "the chosen card" names the card the
+/// reveal choice published, so the multi-zone same-name exile is read.
+#[test]
+fn same_name_as_the_chosen_card_reads_the_multi_zone_exile() {
+    let parsed = parse(
+        "Target player reveals their hand, then you choose a card other than a basic land card from it. Search that player's graveyard, hand, and library for all cards with the same name as the chosen card and exile them. Then that player shuffles.",
+        "Lobotomy",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains("SameNameAsParentTarget"), "{json}");
+}
+
+/// CR 603.7c + CR 603.10d: Coffin Queen — "When ~ becomes untapped or you lose
+/// control of ~" is a self-disjunctive delayed trigger whose second leg is the
+/// source's control change from its controller's side.
+#[test]
+fn self_disjunctive_delayed_trigger_reads_losing_control_of_the_source() {
+    let parsed = parse(
+        "You may choose not to untap this creature during your untap step.\n{2}{B}, {T}: Put target creature card from a graveyard onto the battlefield under your control. When this creature becomes untapped or you lose control of this creature, exile that creature.",
+        "Coffin Queen",
+        &[],
+        &["Creature"],
+        &["Zombie", "Wizard"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains("Untaps"), "{json}");
+    assert!(json.contains("ChangesController"), "{json}");
+}
+
+/// CR 120.1 + CR 603.4: Vessel of the All-Consuming — "if it has dealt 10 or
+/// more damage to that player this turn" sums the source's damage to the
+/// trigger's damaged player (`ScopedPlayer`).
+#[test]
+fn source_dealt_n_or_more_damage_to_that_player_this_turn_condition() {
+    let parsed = parse(
+        "Trample\nWhenever this creature deals damage, put a +1/+1 counter on it.\nWhenever this creature deals damage to a player, if it has dealt 10 or more damage to that player this turn, they lose the game.",
+        "Vessel of the All-Consuming",
+        &[crate::types::keywords::Keyword::Trample],
+        &["Enchantment", "Creature"],
+        &["Ogre", "Shaman"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(json.contains("DamageDealtThisTurn"), "{json}");
+    assert!(json.contains("ScopedPlayer"), "{json}");
+    assert!(json.contains("LoseTheGame"), "{json}");
+}
+
+/// CR 608.2k + CR 202.3: Infernal Kirin — "discards all cards with that
+/// spell's mana value" in a cast trigger reads the cast spell's mana value
+/// (`ObjectManaValue { EventSource }`), not a revealed card's.
+#[test]
+fn discard_all_cards_with_that_spells_mana_value_reads_the_event_spell() {
+    let parsed = parse(
+        "Flying\nWhenever you cast a Spirit or Arcane spell, target player reveals their hand and discards all cards with that spell's mana value.",
+        "Infernal Kirin",
+        &[crate::types::keywords::Keyword::Flying],
+        &["Creature"],
+        &["Kirin", "Spirit"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(r#""type":"ObjectManaValue","scope":{"type":"EventSource"}"#),
+        "{json}"
+    );
+    assert!(json.contains(r#""type":"Discard""#), "{json}");
+}
+
+/// CR 509.1a + CR 609.4: "Tapped creatures you control can block as though
+/// they were untapped." (Masako the Humorless) is a block permission static.
+#[test]
+fn tapped_creatures_can_block_as_though_untapped() {
+    let face = parse(
+        "Flash\nTapped creatures you control can block as though they were untapped.",
+        "Masako the Humorless",
+        &[crate::types::keywords::Keyword::Flash],
+        &["Creature"],
+        &["Human", "Advisor"],
+    );
+    let json = serde_json::to_string(&face.statics).unwrap();
+    assert!(json.contains("CanBlockWhileTapped"), "{json}");
+    assert!(json.contains("Tapped"), "{json}");
+    assert!(!format!("{face:?}").contains("Unimplemented"));
+}
+
+/// CR 508.1d + CR 603.4: "if that creature had to attack this combat"
+/// (Firkraag, Cunning Instigator) is an intervening-if on the creature that dealt
+/// the combat damage.
+#[test]
+fn had_to_attack_this_combat_is_an_intervening_if_on_the_damage_source() {
+    let face = parse(
+        "Flying, haste\nWhenever one or more Dragons you control attack an opponent, goad target creature that player controls.\nWhenever a creature deals combat damage to one of your opponents, if that creature had to attack this combat, you put a +1/+1 counter on Firkraag and you draw a card.",
+        "Firkraag, Cunning Instigator",
+        &[
+            crate::types::keywords::Keyword::Flying,
+            crate::types::keywords::Keyword::Haste,
+        ],
+        &["Creature"],
+        &["Dragon"],
+    );
+    let json = serde_json::to_string(&face.triggers).unwrap();
+    assert!(json.contains("HadToAttackThisCombat"), "{json}");
+    assert!(!format!("{face:?}").contains("Unimplemented"), "{face:#?}");
+}

@@ -1409,6 +1409,8 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             },
             FilterProp::BlockedThisTurn => parts.push("blocked this turn".into()),
             FilterProp::FoughtThisTurn => parts.push("fought this turn".into()),
+            FilterProp::EnlistedThisCombat => parts.push("enlisted a creature this combat".into()),
+            FilterProp::HadToAttackThisCombat => parts.push("had to attack this combat".into()),
             FilterProp::ActivatedThisTurn => parts.push("activated this turn".into()),
             FilterProp::TurnedFaceUpThisTurn => parts.push("turned face up this turn".into()),
             FilterProp::AttackedOrBlockedThisTurn => {
@@ -2416,6 +2418,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 None => "ungrouped".to_string(),
                 Some(crate::types::ability::DamageGroupKey::SourceId) => "by-source".to_string(),
                 Some(crate::types::ability::DamageGroupKey::Target) => "by-target".to_string(),
+                Some(crate::types::ability::DamageGroupKey::SourceAndTarget) => {
+                    "by-source-and-target".to_string()
+                }
             };
             let kind = match damage_kind {
                 crate::types::ability::DamageKindFilter::Any => "",
@@ -2446,6 +2451,10 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player } => {
             format!("loyalty abilities activated this turn ({player:?})")
         }
+        QuantityRef::AbilitiesActivatedThisTurn {
+            player,
+            source_zone,
+        } => format!("abilities activated this turn ({player:?}, from {source_zone:?})"),
         QuantityRef::CardsCycled {
             scope,
             window,
@@ -3502,7 +3511,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         // CR 710.4: the flipping permanent is the effect's single reported target.
         | Effect::FlipPermanent { target }
         | Effect::Shuffle { target }
-        | Effect::Reveal { target }
+        | Effect::Reveal { target, .. }
         | Effect::Regenerate { target, .. }
         | Effect::RemoveAllDamage { target } => {
             d.push(("target".into(), fmt_target(target)));
@@ -5786,6 +5795,7 @@ fn fmt_trigger_condition(
             format!("dealt damage this turn by {}", fmt_target(source))
         }
         TC::FirstTimeObjectTappedThisTurn => "first time tapped this turn".into(),
+        TC::ObjectTappedByAttackDeclaration => "tapped by being declared as an attacker".into(),
         TC::FirstTimeObjectCountersAddedThisTurn => {
             "first time counters put on it this turn".into()
         }
@@ -10056,7 +10066,8 @@ fn trigger_mode_is_supported(
     trigger_registry: &HashMap<TriggerMode, crate::game::triggers::TriggerMatcher>,
 ) -> bool {
     !matches!(mode, TriggerMode::Unknown(_))
-        && (trigger_registry.contains_key(mode)
+        && (trigger_registry
+            .contains_key(&crate::game::trigger_matchers::trigger_registry_key(mode))
             || matches!(
                 mode,
                 TriggerMode::StateCondition | TriggerMode::AsSetInMotion
@@ -10072,7 +10083,8 @@ fn delayed_trigger_mode_is_supported(
     mode: &TriggerMode,
     trigger_registry: &HashMap<TriggerMode, crate::game::triggers::TriggerMatcher>,
 ) -> bool {
-    !matches!(mode, TriggerMode::Unknown(_)) && trigger_registry.contains_key(mode)
+    !matches!(mode, TriggerMode::Unknown(_))
+        && trigger_registry.contains_key(&crate::game::trigger_matchers::trigger_registry_key(mode))
 }
 
 /// CR 603.7: the trigger definitions a delayed trigger this effect creates is
@@ -11618,7 +11630,9 @@ fn is_card_supported(
     // Check triggers
     for trig in &face.triggers {
         if matches!(&trig.mode, TriggerMode::Unknown(_))
-            || !trigger_registry.contains_key(&trig.mode)
+            || !trigger_registry.contains_key(&crate::game::trigger_matchers::trigger_registry_key(
+                &trig.mode,
+            ))
         {
             return false;
         }
@@ -12925,6 +12939,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::DealtDamageThisTurnBySource { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
+        | TriggerCondition::ObjectTappedByAttackDeclaration
         | TriggerCondition::FirstTimeObjectCountersAddedThisTurn
         | TriggerCondition::FirstTimeObjectCountersOfTypeAddedThisTurn { .. }
         | TriggerCondition::WasType { .. }
@@ -13148,6 +13163,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::SpellsCastThisGame { .. }
         | QuantityRef::CounterAddedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
@@ -13809,6 +13825,8 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. } => {
             ("LoyaltyAbilitiesActivatedThisTurn", Handled)
         }
+        // CR 602.2: resolved live over the per-player activation journal.
+        QuantityRef::AbilitiesActivatedThisTurn { .. } => ("AbilitiesActivatedThisTurn", Handled),
         QuantityRef::CardsCycled { .. } => ("CardsCycled", Handled),
         QuantityRef::SpellsCastThisGame { .. } => ("SpellsCastThisGame", Handled),
         QuantityRef::CounterAddedThisTurn { .. } => ("CounterAddedThisTurn", Handled),
@@ -15656,6 +15674,11 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             StaticMode::CanBlockShadow => {
                 effective_lower.contains("can block creatures with shadow")
                     && effective_lower.contains("as though")
+            }
+            // CR 509.1a + CR 609.4: "can block as though they were untapped".
+            StaticMode::CanBlockWhileTapped => {
+                effective_lower.contains("can block as though")
+                    && effective_lower.contains("untapped")
             }
             // CR 614.1b + CR 614.10: "Skip your [step] step" is a
             // step-specific replacement effect, so coverage must match the

@@ -3677,6 +3677,7 @@ mod tests {
         ResolvedAbility::new(
             Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                disclosure: Default::default(),
             },
             object_ids.iter().copied().map(TargetRef::Object).collect(),
             object_ids[0],

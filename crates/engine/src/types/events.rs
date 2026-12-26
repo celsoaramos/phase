@@ -101,6 +101,24 @@ pub struct LibrarySearchCardView {
     pub back_face: Option<LibrarySearchCardFaceView>,
 }
 
+/// CR 508.1f: what a `GameEvent::PermanentTapped` tap was part of. Declaring a
+/// creature as an attacker taps it without being a cost ("attacking simply
+/// causes creatures to become tapped"), and some triggers exclude that tap.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TapOccasion {
+    /// Any tap other than an attack declaration.
+    #[default]
+    Other,
+    /// CR 508.1f: the active player tapping a creature it declares as an attacker.
+    AttackDeclaration,
+}
+
+impl TapOccasion {
+    pub fn is_other(&self) -> bool {
+        matches!(self, TapOccasion::Other)
+    }
+}
+
 /// CR 605.1a + CR 605.1b + CR 605.4a: Records whether a `ManaAdded` event was
 /// produced by tapping a mana source, and whether the coupled `TapsForMana`
 /// triggered mana abilities have already been resolved.
@@ -902,6 +920,10 @@ impl EventObjectSnapshot {
             // CR 701.14a: the fight ledger is keyed by the subject's own
             // incarnation, which the snapshot carries (look-back arm in filter.rs).
             FilterProp::FoughtThisTurn => Supported,
+            // CR 702.154c: the enlist ledger is keyed by the attacker's own
+            // incarnation, which the snapshot carries (look-back arm in filter.rs).
+            FilterProp::EnlistedThisCombat => Supported,
+            FilterProp::HadToAttackThisCombat => Supported,
             // CR 602.2: the departed activation tally is keyed by the departing
             // incarnation, which the snapshot carries.
             FilterProp::ActivatedThisTurn => Supported,
@@ -1622,6 +1644,11 @@ pub enum GameEvent {
         /// that was tapped. `None` on legacy events.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         incarnation: Option<u64>,
+        /// CR 508.1f: whether this tap is the one declaring the creature as an
+        /// attacker ("if it isn't being declared as an attacker" — Verity
+        /// Circle, Rhoda, Geist Avenger).
+        #[serde(default, skip_serializing_if = "TapOccasion::is_other")]
+        occasion: TapOccasion,
     },
     /// CR 701.43a: A permanent was exerted by `player`, either as an optional
     /// attack cost (CR 701.43d) or as part of an activated ability's cost.
@@ -2810,6 +2837,7 @@ impl GameEvent {
             object_id,
             caused_by,
             incarnation: state.objects.get(&object_id).map(|obj| obj.incarnation),
+            occasion: TapOccasion::Other,
         }
     }
 }

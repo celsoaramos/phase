@@ -6090,6 +6090,7 @@ mod tests {
                     object_id: id,
                     caused_by: None,
                     incarnation: Some(state.objects[&id].incarnation),
+                    occasion: Default::default(),
                 }
             }
         });
@@ -6225,6 +6226,7 @@ mod tests {
                 object_id: named,
                 caused_by: None,
                 incarnation: Some(3),
+                occasion: Default::default(),
             },
             GameEvent::TurnedFaceUp {
                 object_id: named,
@@ -6535,6 +6537,7 @@ mod tests {
             object_id: ObjectId(9),
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
 
         assert_eq!(extract_source_from_event(&milled), Some(ObjectId(7)));
@@ -6596,6 +6599,7 @@ mod tests {
                 object_id: ObjectId(9),
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             }),
             None
         );

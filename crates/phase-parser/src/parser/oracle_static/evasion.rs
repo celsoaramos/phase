@@ -3794,6 +3794,44 @@ pub(crate) fn parse_block_shadow_as_though(
     )
 }
 
+/// CR 509.1a + CR 609.4: parse "<subject> can block as though <they were | it
+/// were> untapped" (Masako the Humorless: "Tapped creatures you control can
+/// block as though they were untapped.") into a `StaticMode::CanBlockWhileTapped`
+/// on `affected`. Declines (graceful fall-through) when the tail is not exactly
+/// the untapped permission or the subject is not a continuous subject.
+#[inline(never)]
+pub(crate) fn parse_block_as_though_untapped(
+    tp: &TextPair<'_>,
+    description: &str,
+) -> Option<StaticDefinition> {
+    type VE<'a> = OracleError<'a>;
+
+    let (subject_prefix, after_block) = nom_primitives::scan_split_at_phrase(tp.lower, |i| {
+        tag::<_, _, VE>("can block as though ").parse(i)
+    })?;
+    let (rest, _) = (
+        tag::<_, _, VE>("can block as though "),
+        alt((tag("they were"), tag("it were"))),
+        tag(" untapped"),
+        opt(tag(".")),
+        space0,
+    )
+        .parse(after_block)
+        .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+
+    let subject_original = tp.original[..subject_prefix.len()].trim();
+    let affected = parse_continuous_subject_filter(subject_original)?;
+
+    Some(
+        StaticDefinition::new(StaticMode::CanBlockWhileTapped)
+            .affected(affected)
+            .description(description.to_string()),
+    )
+}
+
 /// CR 509.1b + CR 609.4 + CR 702.9b + CR 702.17b: parse "<subject> can block
 /// <attackers> as though <it|they> had reach" (Dragon Hunter: "This creature
 /// can block Dragons as though it had reach.") into a

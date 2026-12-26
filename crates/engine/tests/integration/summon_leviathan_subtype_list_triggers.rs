@@ -633,32 +633,38 @@ fn printed_trigger_json(oracle: &str, name: &str, types: &[&str], subtypes: &[&s
     serde_json::to_string(&parsed.triggers).expect("serialize")
 }
 
-/// D7 rows: "it" as a damage source under a bare "becomes blocked" fails
-/// closed — in a conditional sub-clause (Ib Halfheart) and in "have it deal"
-/// (Laccolith Rig). Reach guard: each parses a `BecomesBlocked` trigger.
+/// D7 row: "it" as a damage source under a bare "becomes blocked" fails
+/// closed in "have it deal" (Laccolith Rig), whose amount reads an object.
+/// Reach guard: it parses a `BecomesBlocked` trigger.
 #[test]
-fn blocked_attacker_damage_source_fails_closed_in_subclause_and_have_it_deal() {
-    for (name, oracle, types, subtypes) in [
-        (
-            "Ib Halfheart, Goblin Tactician",
-            "Whenever another Goblin you control becomes blocked, sacrifice it. If you do, it deals 4 damage to each creature blocking it.\nSacrifice two Mountains: Create two 1/1 red Goblin creature tokens.",
-            &["Creature"][..],
-            &["Goblin", "Advisor"][..],
-        ),
-        (
-            "Laccolith Rig",
-            "Enchant creature\nWhenever enchanted creature becomes blocked, you may have it deal damage equal to its power to target creature. If you do, the first creature assigns no combat damage this turn.",
-            &["Enchantment"][..],
-            &["Aura"][..],
-        ),
-    ] {
-        let json = printed_trigger_json(oracle, name, types, subtypes);
-        assert!(json.contains("\"BecomesBlocked\""), "{name}: {json}");
-        assert!(
-            json.contains("\"blocked_attacker_damage_source\""),
-            "{name}: {json}"
-        );
-    }
+fn blocked_attacker_damage_source_fails_closed_in_have_it_deal() {
+    let json = printed_trigger_json(
+        "Enchant creature\nWhenever enchanted creature becomes blocked, you may have it deal damage equal to its power to target creature. If you do, the first creature assigns no combat damage this turn.",
+        "Laccolith Rig",
+        &["Enchantment"],
+        &["Aura"],
+    );
+    assert!(json.contains("\"BecomesBlocked\""), "{json}");
+    assert!(
+        json.contains("\"blocked_attacker_damage_source\""),
+        "{json}"
+    );
+}
+
+/// CR 608.2h: in a conditional sub-clause after the attacker was sacrificed
+/// (Ib Halfheart), the fixed-amount damage still binds the blocked attacker,
+/// dealt from its last known information.
+#[test]
+fn blocked_attacker_damage_source_binds_after_the_attacker_is_sacrificed() {
+    let json = printed_trigger_json(
+        "Whenever another Goblin you control becomes blocked, sacrifice it. If you do, it deals 4 damage to each creature blocking it.\nSacrifice two Mountains: Create two 1/1 red Goblin creature tokens.",
+        "Ib Halfheart, Goblin Tactician",
+        &["Creature"],
+        &["Goblin", "Advisor"],
+    );
+    assert!(json.contains("\"BecomesBlocked\""), "{json}");
+    assert!(json.contains("\"BlockedAttacker\""), "{json}");
+    assert!(!json.contains("Unimplemented"), "{json}");
 }
 
 /// D7, delayed-synthetic row (labelled synthetic: no printed card has this

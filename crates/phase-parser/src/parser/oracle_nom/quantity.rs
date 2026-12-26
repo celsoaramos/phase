@@ -46,9 +46,9 @@ use crate::types::ability::{
     AggregateFunction, AttachmentReferent, BlockPairDirection, CardTypeSetSource,
     CastManaObjectScope, CastManaSpentMetric, ColorTallyUnit, CombatRelation,
     CombatRelationSubject, Comparator, ControllerRef, CountBinding, CountScope, DamageChannel,
-    DamageKindFilter, DevotionColors, FilterProp, LetterQuery, NameStickerSet, ObjectProperty,
-    ObjectScope, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat,
-    QuantityExpr, QuantityRef, RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter,
+    DamageGroupKey, DamageKindFilter, DevotionColors, FilterProp, LetterQuery, NameStickerSet,
+    ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate,
+    PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter,
     ThisWayCause, TrackedAnaphorSource, TurnJournalKind, TurnStartValue, TypeFilter, TypedFilter,
     ZoneRef,
 };
@@ -1203,6 +1203,33 @@ fn parse_antecedent_excess_damage_ref(input: &str) -> OracleResult<'_, QuantityR
     .parse(input)
 }
 
+/// CR 120.1 + CR 608.2i: "the greatest amount of damage dealt by a source to a
+/// permanent or player this turn" (Impact Resonance) — the largest total that
+/// one source dealt to one recipient this turn, read from the turn's damage
+/// history grouped by the (source, recipient) pair.
+fn parse_greatest_damage_by_a_source_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = tag("the ").parse(input)?;
+    let (rest, _) = parse_max_extremum_adjective(rest)?;
+    let (rest, _) = tag(" amount of damage dealt by a source to ").parse(rest)?;
+    let (rest, target) = alt((
+        value(TargetFilter::Any, tag("a permanent or player")),
+        value(TargetFilter::Player, tag("a player")),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" this turn").parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::DamageDealtThisTurn {
+            source: Box::new(TargetFilter::Any),
+            target: Box::new(target),
+            aggregate: AggregateFunction::Max,
+            group_by: Some(DamageGroupKey::SourceAndTarget),
+            damage_kind: DamageKindFilter::Any,
+            channel: DamageChannel::Total,
+        },
+    ))
+}
+
 /// CR 608.2c + CR 608.2i: "the greatest number of cards a player discarded this
 /// way" — a look-back read of the completed discard instruction whose
 /// SUPERLATIVE names the cross-player reduction. Windfall, Jace's Archivist,
@@ -1563,6 +1590,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // "excess" channel wins over a plain damage reading.
             parse_excess_damage_ref,
             parse_antecedent_excess_damage_ref,
+            parse_greatest_damage_by_a_source_ref,
             // CR 500.1: must precede `parse_the_number_of` and the life-total
             // arms so the turn-start moment is not left behind unparsed.
             parse_turn_start_snapshot_ref,
@@ -4266,6 +4294,11 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::NotHistoric
         | FilterProp::HasSupertype { .. }
         | FilterProp::NotSupertype { .. }
+        // CR 105.2: color is a characteristic every card has in every zone
+        // (Grizzled Angler: "a colorless creature card in your graveyard").
+        | FilterProp::HasColor { .. }
+        | FilterProp::NotColor { .. }
+        | FilterProp::ColorCount { .. }
         | FilterProp::Cmc {
             value: QuantityExpr::Fixed { .. },
             ..
@@ -4320,9 +4353,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::OtherThanEarlierTargets
         | FilterProp::OtherThanTriggerObject
         | FilterProp::TriggerBatchMember
-        | FilterProp::HasColor { .. }
         | FilterProp::PowerGTSource
-        | FilterProp::ColorCount { .. }
         | FilterProp::CardTypeCount { .. }
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::IsChosenCreatureType
@@ -4334,7 +4365,6 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::HasSingleTarget
         | FilterProp::Modal
         | FilterProp::PrepareSpell
-        | FilterProp::NotColor { .. }
         | FilterProp::Suspected
         | FilterProp::Renowned
         | FilterProp::IsRingBearer
@@ -4360,6 +4390,8 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -4579,7 +4611,11 @@ fn parse_zone_card_population<'a>(
             matches!(&filter, TargetFilter::Typed(TypedFilter { properties, .. })
                 if is_admissible_zone_card_count_filter(&filter)
                     && properties.iter().any(|property| matches!(property,
-                        FilterProp::HasSupertype { .. } | FilterProp::NotSupertype { .. })))
+                        FilterProp::HasSupertype { .. }
+                            | FilterProp::NotSupertype { .. }
+                            | FilterProp::HasColor { .. }
+                            | FilterProp::NotColor { .. }
+                            | FilterProp::ColorCount { .. })))
         };
         if !remainder.trim().is_empty() || !admissible {
             return Err(oracle_err(input));
@@ -5725,6 +5761,22 @@ fn parse_for_each_one_damage_dealt(input: &str) -> OracleResult<'_, QuantityRef>
     .parse(rest)
 }
 
+/// CR 120.1: "1 damage dealt to you this turn" — the per-point multiplier of a
+/// "for each 1 damage dealt to you this turn" clause reads the turn's damage
+/// history, not a triggering event (Discordant Spirit's end-step growth). The
+/// literal "this turn" separates it from the event-scoped
+/// `parse_for_each_one_damage_dealt` ("… dealt to them").
+fn parse_for_each_one_damage_dealt_to_you_this_turn(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        damage_dealt_to_you_this_turn(TargetFilter::Any),
+        (
+            alt((tag("1 damage "), tag("one damage "))),
+            tag("dealt to you this turn"),
+        ),
+    )
+    .parse(input)
+}
+
 /// Parse "your life total".
 fn parse_life_total_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     value(
@@ -6069,6 +6121,23 @@ fn parse_attached_creature_pt_ref(input: &str) -> OracleResult<'_, QuantityRef> 
     ))
 }
 
+/// CR 120.1: every kind of damage `source` dealt to the controller this turn.
+fn damage_dealt_to_you_this_turn(source: TargetFilter) -> QuantityRef {
+    QuantityRef::DamageDealtThisTurn {
+        source: Box::new(source),
+        target: Box::new(TargetFilter::And {
+            filters: vec![
+                TargetFilter::Player,
+                TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::You)),
+            ],
+        }),
+        aggregate: AggregateFunction::Sum,
+        group_by: None,
+        damage_kind: DamageKindFilter::Any,
+        channel: DamageChannel::Total,
+    }
+}
+
 /// Parse damage-history references such as Chandra's Incinerator's
 /// "total amount of noncombat damage dealt to your opponents this turn" and
 /// Knollspine Dragon's "damage dealt to target opponent this turn".
@@ -6136,19 +6205,8 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
                 opt(tag(" this turn")),
                 opt(parse_damage_source_type_qualifier),
             ),
-            |(_, _, _, _, source)| QuantityRef::DamageDealtThisTurn {
-                source: Box::new(source.unwrap_or(TargetFilter::Any)),
-                target: Box::new(TargetFilter::And {
-                    filters: vec![
-                        TargetFilter::Player,
-                        TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::You)),
-                    ],
-                }),
-                aggregate: AggregateFunction::Sum,
-                group_by: None,
-                damage_kind: DamageKindFilter::Any,
-
-                channel: DamageChannel::Total,
+            |(_, _, _, _, source)| {
+                damage_dealt_to_you_this_turn(source.unwrap_or(TargetFilter::Any))
             },
         ),
         value(
@@ -8381,6 +8439,7 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
                 parse_for_each_one_life_changed_this_turn,
                 parse_for_each_one_life_changed,
                 parse_for_each_one_damage_dealt,
+                parse_for_each_one_damage_dealt_to_you_this_turn,
             )),
             alt((
                 parse_for_each_life_change_players,
@@ -8944,6 +9003,12 @@ pub(crate) fn parse_mana_spent_payment_subject(
     alt((
         preceded(tag("spent to cast "), parse_mana_spent_self_subject),
         parse_spent_to_activate_this_ability,
+        // CR 602.2b + CR 603.2: "spent to activate it" — "it" is the activated
+        // ability the trigger event names (Vazi, Keen Negotiator).
+        value(
+            CastManaObjectScope::TriggeringActivation,
+            tag("spent to activate it"),
+        ),
     ))
     .parse(input)
 }

@@ -2250,6 +2250,7 @@ fn declined_search_broadcast_binds_alternatives_exclusions_and_properties() {
                 AbilityKind::Spell,
                 Effect::Reveal {
                     target: TargetFilter::SpecificObject { id: prior },
+                    disclosure: Default::default(),
                 },
             )
             .sub_ability(search);

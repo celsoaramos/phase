@@ -1302,6 +1302,12 @@ fn parse_keyword_match(text: &str) -> Option<KeywordMatch> {
             | "miracle"
             | "modular"
             | "suspend"
+            | "rampage"
+            | "bushido"
+            | "frenzy"
+            | "absorb"
+            | "fading"
+            | "vanishing"
             | "kicker"
     ) {
         let kind = match text {
@@ -1324,6 +1330,16 @@ fn parse_keyword_match(text: &str) -> Option<KeywordMatch> {
             // CR 702.62a: "card that has suspend" (Ecstatic Beauty) names the
             // keyword whatever its time-counter count and cost.
             "suspend" => KeywordKind::Suspend, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
+            // CR 702.23a / CR 702.45a / CR 702.68a / CR 702.64a / CR 702.32a /
+            // CR 702.63a: "Rampage N", "Bushido N", "Frenzy N", "Absorb N",
+            // "Fading N" and "Vanishing N" named without N ("if it doesn't have
+            // rampage" — Rapid Fire) name the keyword whatever its number.
+            "rampage" => KeywordKind::Rampage, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
+            "bushido" => KeywordKind::Bushido, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
+            "frenzy" => KeywordKind::Frenzy, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
+            "absorb" => KeywordKind::Absorb, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
+            "fading" => KeywordKind::Fading, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
+            "vanishing" => KeywordKind::Vanishing, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
             // CR 702.33a: "a card with a kicker ability" (Coralhelm Chronicler,
             // Murasa Sproutling) names the keyword whatever its kicker cost.
             "kicker" => KeywordKind::Kicker, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
@@ -1440,13 +1456,29 @@ pub fn parse_enchant_qualified_type_leg(input: &str) -> OracleResult<'_, TypedFi
     ))
     .parse(input)?;
     // CR 105.2 + CR 702.5a: a color adjective ("green creature", "nonblack
-    // creature" — Wurmweaver Coil, Call to Serve).
+    // creature" — Wurmweaver Coil, Call to Serve), or a disjunction of colors
+    // ("red or green creature" — Encase in Ice, Coral Net): the Aura may
+    // enchant a creature of ANY listed color.
     let (input, color) = opt(terminated(
         alt((
             map(preceded(parse_non_prefix, parse_color), |color| {
                 FilterProp::NotColor { color }
             }),
-            map(parse_color, |color| FilterProp::HasColor { color }),
+            map(
+                (parse_color, many0(preceded(tag(" or "), parse_color))),
+                |(first, rest)| {
+                    if rest.is_empty() {
+                        FilterProp::HasColor { color: first }
+                    } else {
+                        FilterProp::AnyOf {
+                            props: std::iter::once(first)
+                                .chain(rest)
+                                .map(|color| FilterProp::HasColor { color })
+                                .collect(),
+                        }
+                    }
+                },
+            ),
         )),
         space1,
     ))
@@ -1461,6 +1493,14 @@ pub fn parse_enchant_qualified_type_leg(input: &str) -> OracleResult<'_, TypedFi
     let (input, excluded_subtype) = opt(parse_enchant_negated_subtype_prefix).parse(input)?;
     let (input, type_filter) = parse_enchant_type_leg(input)?;
     let mut typed = TypedFilter::new(type_filter);
+    // CR 205.2a + CR 702.5a: further card types in the same leg are a
+    // conjunction ("artifact creature" — Domineer): the object must have
+    // every one of them.
+    let (input, conjunct_types) =
+        many0(preceded(space1, parse_enchant_conjunct_core_type)).parse(input)?;
+    for conjunct in conjunct_types {
+        typed = typed.with_type(conjunct);
+    }
     if let Some(excluded) = excluded_subtype {
         typed = typed.with_type(excluded);
     }
@@ -1471,6 +1511,25 @@ pub fn parse_enchant_qualified_type_leg(input: &str) -> OracleResult<'_, TypedFi
         .chain(supertype.map(|value| FilterProp::HasSupertype { value }))
         .collect();
     Ok((input, typed.properties(properties)))
+}
+
+/// CR 205.2a: a core permanent type that may follow another in one Enchant
+/// leg ("artifact creature"). Word-bounded, so "creature card" or "land you
+/// control" never reads a second type.
+fn parse_enchant_conjunct_core_type(input: &str) -> OracleResult<'_, TypeFilter> {
+    terminated(
+        alt((
+            value(TypeFilter::Creature, tag("creature")),
+            value(TypeFilter::Artifact, tag("artifact")),
+            value(TypeFilter::Land, tag("land")),
+            value(TypeFilter::Enchantment, tag("enchantment")),
+            value(TypeFilter::Planeswalker, tag("planeswalker")),
+        )),
+        peek(not(take_while_m_n(1, 1, |c: char| {
+            c.is_ascii_alphanumeric()
+        }))),
+    )
+    .parse(input)
 }
 
 /// CR 702.5a + CR 205.3a: A negated canonical subtype adjective restricts

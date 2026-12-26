@@ -2670,14 +2670,6 @@ pub(crate) fn parse_subject_is_color(
         _ => parse_continuous_subject_filter(subject)?,
     };
 
-    // CR 604.3: a self-referential color line ("~ is colorless") is a
-    // characteristic-defining ability owned by `parse_self_subject_is_color_cda`
-    // (it sets `characteristic_defining` and functions in all zones). Decline so
-    // it is never emitted as a plain Layer-5 static.
-    if matches!(affected, TargetFilter::SelfRef) {
-        return None;
-    }
-
     // CR 105.3: "the chosen color" [+ optional additive retain-suffix] reads the
     // source's chosen color attribute. Bare form → set/replace
     // ([`ColorChangeMode::Set`], Shimmerwilds Growth / Shifting Sky). Additive
@@ -2704,6 +2696,10 @@ pub(crate) fn parse_subject_is_color(
     .ok()
     .map(|(_, mode)| mode);
 
+    // CR 613.1e + CR 604.3a: "~ is the chosen color" (Alloy Golem) reads a
+    // choice made as the permanent entered, so it is a Layer-5 effect of the
+    // permanent itself, not a characteristic-defining ability — the chosen color
+    // does not exist outside the battlefield.
     if let Some(mode) = chosen_color_mode {
         return Some(
             StaticDefinition::continuous()
@@ -2711,6 +2707,14 @@ pub(crate) fn parse_subject_is_color(
                 .modifications(vec![ContinuousModification::AddChosenColor { mode }])
                 .description(description.to_string()),
         );
+    }
+
+    // CR 604.3: a self-referential color line ("~ is colorless") is a
+    // characteristic-defining ability owned by `parse_self_subject_is_color_cda`
+    // (it sets `characteristic_defining` and functions in all zones). Decline so
+    // it is never emitted as a plain Layer-5 static.
+    if matches!(affected, TargetFilter::SelfRef) {
+        return None;
     }
 
     // Fixed colors / "all colors" / "colorless" (CR 105.1 / CR 105.2 / CR 105.2c),

@@ -1,4 +1,6 @@
-use crate::types::ability::{Effect, EffectError, EffectKind, ResolvedAbility, TargetFilter};
+use crate::types::ability::{
+    CardDisclosure, Effect, EffectError, EffectKind, ResolvedAbility, TargetFilter,
+};
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
 
@@ -26,9 +28,9 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let target = match &ability.effect {
-        Effect::Reveal { target } => target.clone(),
-        _ => TargetFilter::SelfRef,
+    let (target, disclosure) = match &ability.effect {
+        Effect::Reveal { target, disclosure } => (target.clone(), *disclosure),
+        _ => (TargetFilter::SelfRef, CardDisclosure::Reveal),
     };
 
     // CR 608.2c + 603.10a: Delegate to the unified 3-tier dispatch so a
@@ -52,12 +54,23 @@ pub fn resolve(
         // condition and `it` pronoun resolve to the just-revealed permanent.
         super::record_revealed_result(state, object_ids.clone());
 
-        events.push(GameEvent::CardsRevealed {
-            player: ability.controller,
-            occurrences: state.disclosed_occurrences(&object_ids),
-            card_ids: object_ids,
-            card_names,
-        });
+        match disclosure {
+            CardDisclosure::Reveal => events.push(GameEvent::CardsRevealed {
+                player: ability.controller,
+                occurrences: state.disclosed_occurrences(&object_ids),
+                card_ids: object_ids,
+                card_names,
+            }),
+            // CR 701.20e: looking shows the card only to the specified player —
+            // the instruction's controller (and whoever controls them, CR 723.4). It is
+            // recorded as that player's knowledge of this exact object, which is
+            // what lets them see a face-down permanent another player controls
+            // (CR 708.5 forbids it otherwise); nothing is published to the table.
+            CardDisclosure::Look => state.remember_card_identities(
+                crate::game::turn_control::decision_audience_for_player(state, ability.controller),
+                &object_ids,
+            ),
+        }
     }
 
     events.push(GameEvent::EffectResolved {
@@ -92,6 +105,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::Reveal {
                 target: TargetFilter::SelfRef,
+                disclosure: Default::default(),
             },
             vec![],
             obj,
@@ -145,6 +159,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::Reveal {
                 target: TargetFilter::SelfRef,
+                disclosure: Default::default(),
             },
             // Simulate chain target propagation from a parent that targeted
             // `other`. SelfRef must override and reveal the source instead.
@@ -194,6 +209,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                disclosure: Default::default(),
             },
             vec![TargetRef::Object(revealed)],
             source,
@@ -230,6 +246,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::Reveal {
                 target: TargetFilter::SelfRef,
+                disclosure: Default::default(),
             },
             vec![],
             obj,

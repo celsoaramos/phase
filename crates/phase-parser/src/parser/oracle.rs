@@ -1035,6 +1035,7 @@ fn try_parse_opening_hand_reveal_delayed_trigger(
         AbilityKind::BeginGame,
         Effect::Reveal {
             target: TargetFilter::SelfRef,
+            disclosure: Default::default(),
         },
     )
     .sub_ability(delayed)
@@ -3141,6 +3142,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::DungeonsCompleted
@@ -7936,8 +7938,7 @@ impl<'a> DocEmitter<'a> {
         };
         let old_id = source.id().item;
         fight.sub_link = SubAbilityLink::SequentialSibling;
-        instruction.description = match (fight.description.take(), instruction.description.take())
-        {
+        instruction.description = match (fight.description.take(), instruction.description.take()) {
             (Some(first), Some(second)) => Some(format!("{first}\n{second}")),
             (first, second) => first.or(second),
         };
@@ -16259,6 +16260,26 @@ fn parse_activation_timing_restriction(phrase: &str) -> Option<Vec<ActivationRes
             if tail.trim().is_empty() {
                 return Some(vec![ActivationRestriction::DuringCombat, window]);
             }
+        }
+    }
+    // CR 509.1 + CR 506.1: "during combat after blockers are declared" (Trap
+    // Runner) — blockers are declared at the start of the declare blockers step,
+    // so the window is that step through the end of combat.
+    if let Ok((tail, ())) = value(
+        (),
+        (
+            tag::<_, _, OracleError<'_>>("during combat after blockers "),
+            alt((tag("are declared"), tag("have been declared"))),
+        ),
+    )
+    .parse(lower.as_str())
+    {
+        if tail.trim().is_empty() {
+            return Some(vec![named_step_activation_restriction(vec![
+                Phase::DeclareBlockers,
+                Phase::CombatDamage,
+                Phase::EndCombat,
+            ])]);
         }
     }
     // CR 602.5: "if <condition>" gate (Lightning Storm "if ~ is on the stack").

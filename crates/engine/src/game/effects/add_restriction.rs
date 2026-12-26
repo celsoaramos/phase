@@ -1,7 +1,7 @@
 use crate::types::ability::{
     Effect, EffectError, EffectKind, FilterProp, GameRestriction, PossessionAxis,
     ProhibitedActivity, ResolvedAbility, RestrictionExpiry, RestrictionPlayerScope,
-    RestrictionScope, TargetFilter,
+    RestrictionScope, TargetFilter, TypedFilter,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -155,6 +155,31 @@ fn fill_runtime_fields(
                     };
                 }
             }
+        }
+    }
+
+    // CR 608.2h + CR 400.7: "spells with the chosen name" (Academic Probation)
+    // names the card name the resolving ability chose. A spell's choice lives on
+    // the spell, which becomes a new object once it leaves the stack, so the name
+    // is read now and bound into the restriction.
+    if let GameRestriction::ProhibitActivity {
+        activity: ProhibitedActivity::CastSpells {
+            spell_filter: Some(filter),
+        },
+        ..
+    } = restriction
+    {
+        let chosen_name = state.objects.get(&ability.source_id).and_then(|source| {
+            source
+                .chosen_attributes
+                .iter()
+                .find_map(|attribute| match attribute {
+                    crate::types::ability::ChosenAttribute::CardName(name) => Some(name.clone()),
+                    _ => None,
+                })
+        });
+        if let Some(name) = chosen_name {
+            bind_chosen_name(filter, &name);
         }
     }
 
@@ -433,6 +458,29 @@ fn snapshot_parent_target_name(filter: &mut TargetFilter, name: &str) {
                 snapshot_parent_target_name(filter, name);
             }
         }
+        _ => {}
+    }
+}
+
+/// Replace every `HasChosenName` leg of `filter` with the name it reads, as the
+/// typed name property the cast-prohibition matcher reads.
+fn bind_chosen_name(filter: &mut TargetFilter, name: &str) {
+    match filter {
+        TargetFilter::HasChosenName => {
+            *filter = TargetFilter::Typed(TypedFilter {
+                type_filters: Vec::new(),
+                controller: None,
+                properties: vec![FilterProp::Named {
+                    name: name.to_string(),
+                }],
+            });
+        }
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            filters
+                .iter_mut()
+                .for_each(|leg| bind_chosen_name(leg, name));
+        }
+        TargetFilter::Not { filter } => bind_chosen_name(filter, name),
         _ => {}
     }
 }

@@ -2149,7 +2149,8 @@ fn rewrite_first_transparent_parent_reveal_to_top(def: &mut AbilityDefinition) -
     if matches!(
         def.effect.as_ref(),
         Effect::Reveal {
-            target: TargetFilter::ParentTarget
+            target: TargetFilter::ParentTarget,
+            ..
         }
     ) {
         *def.effect = Effect::RevealTop {
@@ -3897,18 +3898,23 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
             return None;
         }
         // CR 608.2c: "~'s controller sacrifices it, then draws two cards" (Soul
-        // Ransom) / "~'s owner draws a card, then that player may put …"
-        // (Pendant of Prosperity) — the continuation belongs to the source's
-        // controller or owner, a player the chain anchor cannot carry into a
-        // split chunk. Splitting would hand the continuation to the ability's
-        // controller, so keep it glued to its subject (like the Vulcan Mind-Meld
-        // guard above).
-        if alt((
-            tag::<_, _, OracleError<'_>>("~'s controller "),
-            tag("~'s owner "),
-        ))
-        .parse(current_lower.as_str())
-        .is_ok()
+        // Ransom) — the continuation belongs to the source's controller, a
+        // player the chain anchor cannot carry into a split chunk. Splitting
+        // would hand the continuation to the ability's controller, so keep it
+        // glued to its subject (like the Vulcan Mind-Meld guard above). The
+        // source OWNER of a card-flow instruction ("~'s owner draws a card,
+        // then that player may put …", Pendant of Prosperity) is a player
+        // scope (`strip_source_owner_card_flow_subject`), which the chunk loop
+        // carries into the continuation, so that form splits normally.
+        if tag::<_, _, OracleError<'_>>("~'s controller ")
+            .parse(current_lower.as_str())
+            .is_ok()
+            || (tag::<_, _, OracleError<'_>>("~'s owner ")
+                .parse(current_lower.as_str())
+                .is_ok()
+                && super::lower::strip_player_scope_subject(&current_lower, false)
+                    .0
+                    .is_none())
         {
             return None;
         }
@@ -5564,7 +5570,21 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
         value((), tag("their controller ")),
         // Sword trigger patterns
         value((), tag("you untap ")),
-        value((), tag("that player ")),
+        // CR 608.2c: "you draw a card and that opponent discards a card"
+        // (Fungal Shambler) — "that opponent" is the opponent-named twin of
+        // "that player". A life leg ("you lose 1 life and that opponent gains 1
+        // life", Game of Chaos) stays one clause so the swallowed-life-pair
+        // fence still reports it.
+        value(
+            (),
+            alt((
+                tag("that player "),
+                terminated(
+                    tag("that opponent "),
+                    not(alt((tag("gains "), tag("loses ")))),
+                ),
+            )),
+        ),
     )))
     .or(alt((
         // CR 608.2k: "it [conjugated-verb]" is always subject + predicate, never a
@@ -16669,8 +16689,10 @@ mod tests {
         );
     }
 
-    /// CR 608.2c: a ", then" continuation of a source-possessive player head
-    /// stays glued to that head (Soul Ransom; Pendant of Prosperity).
+    /// CR 608.2c: a ", then" continuation of a source-controller player head
+    /// stays glued to that head (Soul Ransom). A source-owner card-flow head is
+    /// a player scope the chunk loop carries, so it splits (Pendant of
+    /// Prosperity).
     #[test]
     fn source_possessive_player_head_keeps_then_continuation() {
         assert_eq!(
@@ -16682,7 +16704,8 @@ mod tests {
                 "~'s owner draws a card, then that player may put a land card from their hand onto the battlefield"
             ),
             vec![
-                "~'s owner draws a card, then that player may put a land card from their hand onto the battlefield"
+                "~'s owner draws a card",
+                "that player may put a land card from their hand onto the battlefield"
             ]
         );
     }

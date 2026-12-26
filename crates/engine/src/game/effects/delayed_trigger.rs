@@ -2067,6 +2067,24 @@ fn bind_tracked_set_to_condition(condition: &mut DelayedTriggerCondition, real_i
         | DelayedTriggerCondition::WhenLeavesPlayFiltered { filter, .. }
         | DelayedTriggerCondition::WhenEntersBattlefield { filter, .. }
         | DelayedTriggerCondition::WhenDiesOrExiled { filter, .. } => filter,
+        // CR 603.7c: an event trigger whose object filter names the creating
+        // resolution's set watches exactly those objects. Only the explicit set
+        // sentinel is bound here; a bare `ParentTarget` in an event filter keeps
+        // naming the parent's targets (bound by the contextual pass).
+        DelayedTriggerCondition::WheneverEvent { trigger, .. } => {
+            let trigger = trigger.as_mut();
+            for filter in [
+                &mut trigger.valid_card,
+                &mut trigger.valid_source,
+                &mut trigger.valid_target,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                bind_explicit_tracked_set_sentinel(filter, real_id);
+            }
+            return;
+        }
         _ => return,
     };
 
@@ -2074,6 +2092,23 @@ fn bind_tracked_set_to_condition(condition: &mut DelayedTriggerCondition, real_i
         *filter = TargetFilter::TrackedSet { id: real_id };
     } else {
         bind_tracked_set_subject_filter(filter, real_id);
+    }
+}
+
+/// CR 603.7c: replace only the `TrackedSet(0)` sentinel (possibly nested in
+/// `And`/`Or`/`Not`) with the creating resolution's set.
+fn bind_explicit_tracked_set_sentinel(filter: &mut TargetFilter, real_id: TrackedSetId) {
+    match filter {
+        TargetFilter::TrackedSet {
+            id: TrackedSetId(0),
+        } => *filter = TargetFilter::TrackedSet { id: real_id },
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            for child in filters {
+                bind_explicit_tracked_set_sentinel(child, real_id);
+            }
+        }
+        TargetFilter::Not { filter } => bind_explicit_tracked_set_sentinel(filter, real_id),
+        _ => {}
     }
 }
 
@@ -3360,6 +3395,7 @@ mod tests {
             object_id: ObjectId(7),
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         });
         assert_eq!(triggering_source_destination_zone(&state), None);
     }

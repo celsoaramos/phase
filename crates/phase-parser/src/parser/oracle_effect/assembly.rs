@@ -2195,6 +2195,39 @@ fn chain_nodes(defs: &[AbilityDefinition]) -> impl Iterator<Item = &AbilityDefin
 /// assembled clause. A `TargetOnly` head only announces the targets ("You and
 /// target opponent each gain control of …"); the instruction that acts — and
 /// publishes the affected set — is its sub-ability chain.
+/// CR 603.7c + CR 608.2c: rebind a delayed event trigger's bare `ParentTarget`
+/// object filters ("that creature") to the chain set an untargeted choice
+/// published, and record that the delayed trigger reads that set.
+fn bind_event_trigger_anaphor_to_chosen_set(effect: &mut Effect) {
+    let Effect::CreateDelayedTrigger {
+        condition: DelayedTriggerCondition::WheneverEvent { trigger, .. },
+        ..
+    } = effect
+    else {
+        return;
+    };
+    let trigger = trigger.as_mut();
+    let mut rebound = false;
+    for filter in [
+        &mut trigger.valid_card,
+        &mut trigger.valid_source,
+        &mut trigger.valid_target,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if matches!(filter, TargetFilter::ParentTarget) {
+            *filter = TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            };
+            rebound = true;
+        }
+    }
+    if rebound {
+        effect.refresh_delayed_creation_demand(Some(crate::types::identifiers::TrackedSetId(0)));
+    }
+}
+
 fn def_publishes_tracked_set_from_resolution(def: &AbilityDefinition) -> bool {
     if !matches!(&*def.effect, Effect::TargetOnly { .. }) {
         return publishes_tracked_set_from_resolution(&def.effect);
@@ -2260,6 +2293,26 @@ fn mass_tap_state_population(effect: &Effect) -> bool {
             ..
         }
     )
+}
+
+/// CR 608.2c: the population filter of a mass tap/untap, when re-reading it
+/// after the tap/untap still names the same objects — i.e. the filter reads no
+/// tap state ("untap all creatures you control", not "tap all untapped
+/// creatures").
+fn mass_tap_state_rider_population(effect: &Effect) -> Option<TargetFilter> {
+    let Effect::SetTapState {
+        scope: EffectScope::All,
+        target: target @ TargetFilter::Typed(typed),
+        ..
+    } = effect
+    else {
+        return None;
+    };
+    typed
+        .properties
+        .iter()
+        .all(|prop| !matches!(prop, FilterProp::Tapped | FilterProp::Untapped))
+        .then(|| target.clone())
 }
 
 /// CR 611.2a + CR 608.2c: the mass counterpart of a "those creatures get +N/+M"
@@ -2545,6 +2598,7 @@ fn bind_reveal_it_to_prior_draw(
             target: TargetFilter::TrackedSet {
                 id: crate::types::identifiers::TrackedSetId(0),
             },
+            disclosure: Default::default(),
         };
     }
 }
@@ -4743,6 +4797,11 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         {
             def = def.target_constraint(constraint);
         }
+        if let Some(constraint) = super::lower::parse_equal_quality_target_constraint(
+            clause_ir.source.fragment().unwrap_or_default(),
+        ) {
+            def = def.target_constraint(constraint);
+        }
         if let Some(constraint) = parse_distinct_category_target_constraint(
             clause_ir.source.fragment().unwrap_or_default(),
         ) {
@@ -5025,26 +5084,59 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                             .collect();
                         current_defs.extend(fanout_riders);
                     } else if mass_tap_state_population(&antecedent.effect) {
-                        // CR 608.2c: the antecedent is a mass tap/untap population
-                        // that no `ParentTarget` Pump binding can represent, whether
-                        // the rider's subject is 'they'/'those …' or the singular
-                        // 'it'/'that …' (a grant binds it through the published
-                        // selection; a pump does not), so the rider fails closed.
+                        // CR 608.2c + CR 611.2c: "Untap all creatures you control.
+                        // Those creatures get +1/+1 until end of turn" (Gideon,
+                        // Martial Paragon) — when the mass population's filter
+                        // does not read tap state, the creatures the untap acted on
+                        // are exactly the filter's matches at this resolution, so
+                        // the plural rider is a `PumpAll` over the same filter
+                        // (whose affected set is locked in as it resolves).
+                        let rider_population = plural_subject
+                            .then(|| mass_tap_state_rider_population(&antecedent.effect))
+                            .flatten();
+                        // CR 608.2c: otherwise the antecedent is a mass tap/untap
+                        // population that no `ParentTarget` Pump binding can
+                        // represent, whether the rider's subject is 'they'/'those …'
+                        // or the singular 'it'/'that …' (a grant binds it through
+                        // the published selection; a pump does not), so the rider
+                        // fails closed.
                         for current in &mut current_defs {
-                            if matches!(
-                                &*current.effect,
-                                Effect::Pump {
-                                    target: TargetFilter::ParentTarget,
-                                    ..
-                                }
-                            ) {
-                                *current.effect = Effect::unimplemented(
-                                    "plural_rider_after_mass_tap_population",
-                                    clause_ir.source.fragment().unwrap_or_default(),
-                                );
+                            if let Effect::Pump {
+                                power,
+                                toughness,
+                                target: TargetFilter::ParentTarget,
+                            } = &*current.effect
+                            {
+                                *current.effect = match &rider_population {
+                                    Some(population) => Effect::PumpAll {
+                                        power: power.clone(),
+                                        toughness: toughness.clone(),
+                                        target: population.clone(),
+                                    },
+                                    None => Effect::unimplemented(
+                                        "plural_rider_after_mass_tap_population",
+                                        clause_ir.source.fragment().unwrap_or_default(),
+                                    ),
+                                };
                             }
                         }
                     }
+                }
+            }
+            // CR 603.7c + CR 608.2c: "Choose a creature. Whenever that creature
+            // deals combat damage …" — an untargeted choice names no parent
+            // target, so the event trigger's anaphor names the chosen set.
+            if env
+                .resolve(&defs, AntecedentSelector::LastEmitted, None, OnMiss::Ignore)
+                .is_some_and(|index| {
+                    matches!(
+                        &*defs[index].effect,
+                        Effect::ChooseObjectsIntoTrackedSet { .. }
+                    )
+                })
+            {
+                for current in &mut current_defs {
+                    bind_event_trigger_anaphor_to_chosen_set(&mut current.effect);
                 }
             }
             // CR 603.7: Scan ALL prior clauses for a tracked-set publisher — an
@@ -5760,8 +5852,24 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // resolves after either branch (for example, Wedding Announcement's
             // three-counter transform also follows its Human-token branch).
             if chain.sub_link == SubAbilityLink::SequentialSibling {
+                // CR 603.12: a "When you do" reflexive is not independent — it
+                // keys off the action the resolution offered. When only the
+                // otherwise branch offers one ("Otherwise, you may pay {X}. When
+                // you do, …" — Rose Room Treasurer), the reflexive follows that
+                // branch alone.
+                let reflexive_follows_only_else =
+                    matches!(chain.condition, Some(AbilityCondition::WhenYouDo))
+                        && !branch_offers_reflexive_action(&prev)
+                        && prev
+                            .else_ability
+                            .as_deref()
+                            .is_some_and(branch_offers_reflexive_action);
                 if let Some(else_chain) = prev.else_ability.as_mut() {
                     append_to_deepest_sub_ability(else_chain, Some(Box::new(chain.clone())));
+                }
+                if reflexive_follows_only_else {
+                    chain = prev;
+                    continue;
                 }
             }
             if prev.sub_ability.is_some() {
@@ -6112,6 +6220,9 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2d: gate the whole "if they guessed wrong/right" branch, including
     // any "and ..." continuation steps.
     super::propagate_guess_branch_condition_to_continuations(&mut result);
+    // CR 701.23a + CR 608.2c: a gated search's own delivery and shuffle are
+    // decided by the search's gate, once.
+    super::drop_regated_search_continuation_conditions(&mut result);
     // CR 110.2 + CR 608.2c: "an opponent gains control of them" — fail closed
     // where the runtime cannot hand control to the chosen player.
     super::fail_closed_chosen_recipient_gain_control(&mut result);
@@ -6445,6 +6556,20 @@ pub(super) fn bind_repeat_directives(root: &mut AbilityDefinition) -> bool {
 // would stay green. Naming them means C5's diff has to VISIBLY keep calling them.
 //
 // C4 is pure code motion: bodies are byte-identical, call order is unchanged.
+
+/// CR 603.12: whether a branch's own instruction chain (its `sub_ability`
+/// links, not its otherwise branch) offers an action a "When you do" reflexive
+/// can key off: an optional instruction or a cost payment.
+fn branch_offers_reflexive_action(def: &AbilityDefinition) -> bool {
+    let mut cursor = Some(def);
+    while let Some(node) = cursor {
+        if node.optional || matches!(&*node.effect, Effect::PayCost { .. }) {
+            return true;
+        }
+        cursor = node.sub_ability.as_deref();
+    }
+    false
+}
 
 /// R1 — CR 608.2c + CR 601.2b: the ELSE-SIDE half of `FoldSearchIntoElse`.
 ///
@@ -8296,9 +8421,10 @@ mod arena_tests {
     }
 
     /// CR 608.2c: an intervening mass untap clause is the antecedent of "those
-    /// creatures", not the older Radiance population — so the rider must not be
-    /// bound to Rally's color fan-out, and (the referent being a mass population
-    /// `ParentTarget` cannot name) fails closed.
+    /// creatures", not the older Radiance population — so the rider is never
+    /// bound to Rally's color fan-out. Fork: the intervening untap's filter
+    /// ("all creatures you control") reads no tap state, so the rider is a
+    /// `PumpAll` over that same filter (Gideon, Martial Paragon's shape).
     #[test]
     fn plural_rider_after_intervening_population_ignores_older_radiance() {
         let text = "Untap target creature and each other creature that shares a color with it. Untap all creatures you control. Those creatures get +2/+0 until end of turn.";
@@ -8310,17 +8436,28 @@ mod arena_tests {
             &[],
         );
         let effects = chain_effects(&parsed.abilities[0]);
-        assert!(
-            !effects
-                .iter()
-                .any(|effect| matches!(effect, Effect::PumpAll { .. })),
-            "the older color fan-out must not be the antecedent: {effects:?}"
+        let pumps: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::PumpAll { target, .. } => Some(target),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pumps.len(), 1, "one mass rider expected: {effects:?}");
+        let TargetFilter::Typed(typed) = pumps[0] else {
+            panic!("typed rider population expected: {effects:?}");
+        };
+        assert_eq!(
+            typed.controller,
+            Some(crate::types::ability::ControllerRef::You),
+            "the rider must read the intervening untap's population: {effects:?}"
         );
         assert!(
-            effects
+            !typed
+                .properties
                 .iter()
-                .any(|effect| effect.unimplemented_description().is_some()),
-            "the unrepresentable referent must fail honestly: {effects:?}"
+                .any(|prop| matches!(prop, FilterProp::SharesQuality { .. })),
+            "the older color fan-out must not be the antecedent: {effects:?}"
         );
     }
 

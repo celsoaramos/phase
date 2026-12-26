@@ -332,6 +332,10 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // Diffusion). Runtime enforcement is in combat.rs via `can_block_shadow_attacker`,
     // consulted by both validate_blockers_for_player and can_block_pair.
     registry.insert(StaticMode::CanBlockShadow, handle_rule_mod);
+    // CR 509.1a + CR 609.4: CanBlockWhileTapped — tapped creatures it covers may
+    // block (Masako the Humorless). Enforced in combat.rs via
+    // `blocker_barred_by_tapped`.
+    registry.insert(StaticMode::CanBlockWhileTapped, handle_rule_mod);
     // CR 510.1a: AssignNoCombatDamage — creature assigns no combat damage.
     // Runtime enforcement is in combat_damage.rs::combat_damage_amount().
     registry.insert(StaticMode::AssignNoCombatDamage, handle_rule_mod);

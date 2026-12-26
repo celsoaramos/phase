@@ -50708,6 +50708,12 @@ impl GameState {
             for reference in combat
                 .attacking_incarnations_this_combat
                 .iter()
+                .chain(
+                    combat
+                        .enlisted_attackers_this_combat
+                        .iter()
+                        .flat_map(|v| v.iter()),
+                )
                 .chain(combat.attacked_permanents.values())
                 .chain(
                     combat
@@ -51097,6 +51103,13 @@ impl GameState {
                 std::mem::take(&mut combat.attacking_incarnations_this_combat),
                 &mut |reference| rank_incarnation(reference),
             );
+            if let Some(enlisted) = combat.enlisted_attackers_this_combat.as_mut() {
+                for reference in enlisted.iter_mut() {
+                    rank_incarnation(reference);
+                }
+                enlisted.sort();
+                enlisted.dedup();
+            }
             for reference in combat.attacked_permanents.values_mut() {
                 rank_incarnation(reference);
             }
@@ -51778,6 +51791,7 @@ impl GameState {
             let crate::game::combat::CombatState {
                 // RANKED:
                 attacking_incarnations_this_combat: _,
+                enlisted_attackers_this_combat: _,
                 attacked_permanents: _,
                 creature_blocked_attackers_this_combat: _,
                 removed_attacker_defenders: _,
@@ -66618,6 +66632,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         object_id: pyromancer,
                         caused_by: None,
                         incarnation: Some(incarnation),
+                        occasion: Default::default(),
                     }),
                     description: None,
                     source_name: String::new(),
@@ -68481,6 +68496,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         crate::game::combat::RemovedAttackerDefender {
                             attacker: reference,
                             defending_player: PlayerId(1),
+                            declaration_basis: Default::default(),
                         },
                     ],
                     ..CombatState::default()
@@ -69820,6 +69836,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     object_id: x,
                     caused_by: None,
                     incarnation: Some(named),
+                    occasion: Default::default(),
                 }),
             );
             state
@@ -70809,6 +70826,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 object_id: pyromancer,
                 caused_by: None,
                 incarnation: Some(incarnation),
+                occasion: Default::default(),
             };
             let context = ResolvingTriggerContext {
                 event: kind.is_multiple_of(2).then(|| tapped.clone()),
@@ -71111,6 +71129,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         object_id: pyromancer,
                         caused_by: None,
                         incarnation: Some(incarnation),
+                        occasion: Default::default(),
                     }),
                     effect_description: None,
                     remaining: Vec::new(),
@@ -71185,6 +71204,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 object_id: ObjectId(50),
                 caused_by: None,
                 incarnation: Some(3),
+                occasion: Default::default(),
             },
             None,
         ));

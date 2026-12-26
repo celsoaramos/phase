@@ -202,6 +202,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: true,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         };
@@ -412,6 +413,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(0)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         };
@@ -472,6 +474,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         });
@@ -527,6 +530,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(0)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         };
@@ -605,6 +609,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(0)),
                 blocked: true,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         };
@@ -665,6 +670,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: true,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         };
@@ -875,6 +881,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         });
@@ -924,6 +931,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         });

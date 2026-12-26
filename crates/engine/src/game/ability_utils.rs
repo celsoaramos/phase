@@ -2486,7 +2486,8 @@ fn constraint_can_prune_prefix(constraint: &TargetSelectionConstraint) -> bool {
         TargetSelectionConstraint::DifferentTargetPlayers
         | TargetSelectionConstraint::ObjectControllers { .. }
         | TargetSelectionConstraint::SameZoneOwner { .. }
-        | TargetSelectionConstraint::DistinctCategoryMembers { .. } => true,
+        | TargetSelectionConstraint::DistinctCategoryMembers { .. }
+        | TargetSelectionConstraint::SharesQualities { .. } => true,
     }
 }
 
@@ -7941,6 +7942,8 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -14290,6 +14293,42 @@ fn validate_occurrence_constraints(
                         ));
                     }
                     SharedQualityRelation::DoesNotShare | SharedQualityRelation::Shares => {}
+                }
+            }
+            // CR 115.1 + CR 601.2c: "target creatures with equal toughness"
+            // (CR 208.1) / "two target permanents that share a card type" — the
+            // chosen objects must have one value of each quality in common
+            // (`Shares`), or no two of them may (`DoesNotShare`). Both hold on
+            // every prefix of a legal set, so a target that breaks the relation
+            // is refused as soon as it is picked.
+            TargetSelectionConstraint::SharesQualities {
+                qualities,
+                relation,
+            } => {
+                let Some(state) = state else {
+                    continue;
+                };
+                let ids: Vec<ObjectId> = occurrences
+                    .iter()
+                    .filter_map(|(target, _)| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                let holds = qualities.iter().all(|quality| match relation {
+                    SharedQualityRelation::Shares => {
+                        super::filter::objects_have_common_quality_value(state, &ids, quality)
+                    }
+                    SharedQualityRelation::DoesNotShare => {
+                        super::effects::search_library::selection_has_distinct_quality(
+                            state, &ids, quality,
+                        )
+                    }
+                });
+                if !holds {
+                    return Err(EngineError::InvalidAction(format!(
+                        "Selected object targets must {relation:?} {qualities:?}"
+                    )));
                 }
             }
             // CR 115.1 + CR 601.2c: one target per category member — "up to one

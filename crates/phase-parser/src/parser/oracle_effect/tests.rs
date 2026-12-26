@@ -3560,24 +3560,24 @@ fn each_deals_damage_equal_to_power_all_in_scope_cards() {
     }
 }
 
-// CR 810: Combo Attack's "two target creatures *your team* controls" must
-// FAIL CLOSED (Unimplemented), not silently collapse to "you control" —
-// Two-Headed Giant team control is not the caster's controller, so parsing
-// it as one-player targeting would damage the wrong objects. Guards against
-// re-introducing the team→you normalization.
+// CR 810: Combo Attack's "two target creatures *your team* controls" keeps
+// the TEAM scope (`ControllerRef::YourTeam`, resolved through team membership)
+// and never collapses to "you control" — in Two-Headed Giant a teammate's
+// creature is a legal source. Guards against re-introducing the team→you
+// normalization.
 #[test]
-fn each_deals_damage_team_scope_fails_closed_not_mistargeted() {
+fn each_deals_damage_team_scope_keeps_the_team_controller() {
+    use crate::types::ability::{ControllerRef, TargetFilter};
     let effect = parse_effect(
-            "Two target creatures your team controls each deal damage equal to their power to target creature.",
-        );
-    assert!(
-        !matches!(effect, Effect::EachDealsDamageEqualToPower { .. }),
-        "team-scope source must not be parsed as the each-deals effect, got {effect:?}"
+        "Two target creatures your team controls each deal damage equal to their power to target creature.",
     );
-    assert!(
-        matches!(effect, Effect::Unimplemented { .. }),
-        "team-scope line must fall through to Unimplemented, got {effect:?}"
-    );
+    let Effect::EachDealsDamageEqualToPower { sources, .. } = &effect else {
+        panic!("team-scope line must parse to the each-deals effect, got {effect:?}");
+    };
+    let TargetFilter::Typed(typed) = sources else {
+        panic!("typed sources expected, got {sources:?}");
+    };
+    assert_eq!(typed.controller, Some(ControllerRef::YourTeam));
 }
 
 // CR 701.20a: a comma+or disjunctive reveal-until filter list ("X card, a Y,
@@ -3665,6 +3665,7 @@ fn reveal_the_card_backref_lowers_to_reveal_parent_target() {
             effect,
             Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                disclosure: Default::default(),
             },
             "back-reference reveal `{text}` must lower to Reveal {{ ParentTarget }}, got {effect:?}",
         );
@@ -3688,6 +3689,7 @@ fn reveal_the_card_backref_does_not_hijack_compound_clauses() {
             effect,
             Effect::Reveal {
                 target: TargetFilter::ParentTarget,
+                disclosure: Default::default(),
             },
             "compound reveal `{text}` must NOT collapse into the bare back-reference \
              Reveal {{ ParentTarget }}, got {effect:?}",
@@ -41582,11 +41584,17 @@ fn parse_choose_filter_object_phrase_arms() {
         ("r10_may_choose_restriction", "you may choose a card from it with mana value 3 or greater", typed(vec![], vec![mv(Comparator::GE, 3)])),
         // `among those` + head noun "cards" (Break Expectations).
         ("r11_among_those_cards", "you choose a card from among those cards. exile that card.", typed(vec![TypeFilter::Card], vec![])),
-        // Lobotomy: the object split stops at the first " card from ". This pins the
-        // split only. "other than a basic land" is dropped downstream by
-        // `parse_search_filter` (pre-existing, same at BASE); this expectation changes
-        // when that exclusion is parsed.
-        ("r12_descriptor_contains_card", "you choose a card other than a basic land card from it.", typed(vec![TypeFilter::Card], vec![])),
+        // Lobotomy: the object split stops at the first " card from ". Fork: the
+        // trailing "other than a basic land card" is now read as a CR 205.4a
+        // type exclusion (the same second pass Surgical Extraction's target uses).
+        ("r12_descriptor_contains_card", "you choose a card other than a basic land card from it.", TargetFilter::And {
+            filters: vec![
+                typed(vec![TypeFilter::Card], vec![]),
+                TargetFilter::Not {
+                    filter: Box::new(typed(vec![TypeFilter::Land], vec![FilterProp::HasSupertype { value: crate::types::card_type::Supertype::Basic }])),
+                },
+            ],
+        }),
         // Word boundary: "items" is not the anaphor `it`; the fallback reads the phrase.
         ("r13_word_boundary_items", "you choose a card from items", typed(vec![TypeFilter::Card], vec![])),
         // First probe (5.3a): "," boundary leaf. BASE: Typed { type_filters: [Subtype("A")], properties: [] }.
@@ -82410,10 +82418,9 @@ fn possessive_search_zone_lists_remain_unimplemented() {
             "Invasive Surgery",
             "Counter target sorcery spell.\nDelirium — If there are four or more card types among cards in your graveyard, search the graveyard, hand, and library of that spell's controller for any number of cards with the same name as that spell, exile those cards, then that player shuffles.",
         ),
-        (
-            "Lobotomy",
-            "Target player reveals their hand, then you choose a card other than a basic land card from it. Search that player's graveyard, hand, and library for all cards with the same name as the chosen card and exile them. Then that player shuffles.",
-        ),
+        // Fork: Lobotomy left this list — "the chosen card" now names the card
+        // its reveal choice publishes, so its mandatory "all cards" sweep lowers
+        // to `ChangeZoneAll { SameNameAsParentTarget }` (never SearchLibrary).
         (
             "Reap Intellect",
             "Target opponent reveals their hand. You choose up to X nonland cards from it and exile them. For each card exiled this way, search that player's graveyard, hand, and library for any number of cards with the same name as that card and exile them. Then that player shuffles.",
@@ -83835,6 +83842,8 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -112207,8 +112216,7 @@ mod targeted_opponent_optional_tests {
     ///
     /// Discriminators: the new arm must return true for the third-person verb and
     /// the may-modal, and must stay false for a target-opponent noun phrase with
-    /// no predicate (`"target opponent"`), a sibling subject (`"that opponent"`),
-    /// and a set-scoped noun phrase (`"all other creatures"`). The paired positive
+    /// no predicate (`"target opponent"`) and a set-scoped noun phrase (`"all other creatures"`). The paired positive
     /// is the pre-existing continuous arm (`"target opponent gains 3 life"`),
     /// proving the fixture reaches the splitter rather than short-circuiting.
     #[test]
@@ -112228,8 +112236,11 @@ mod targeted_opponent_optional_tests {
         assert!(starts_bare_and_clause("target opponent may draw a card"));
         // Hostile negatives: no predicate, a different subject, a set-scoped noun.
         assert!(!starts_bare_and_clause("target opponent"));
-        assert!(!starts_bare_and_clause("that opponent discards a card"));
         assert!(!starts_bare_and_clause("all other creatures"));
+        // Fork: "that opponent <verb>" is the opponent-named twin of the
+        // pre-existing "that player <verb>" arm (Fungal Shambler's "you draw a
+        // card and that opponent discards a card"), so it splits too.
+        assert!(starts_bare_and_clause("that opponent discards a card"));
     }
 
     /// V2 (SHAPE) — CR 608.2c: the targeted-optional conjunct splits off as its
@@ -116225,13 +116236,8 @@ fn reveal_hand_conjunct_without_grammar_is_an_explicit_gap() {
             &[],
             &["discard all cards that are rare or mythic rare"],
         ),
-        (
-            "Infernal Kirin",
-            "Creature",
-            "Flying\nWhenever you cast a Spirit or Arcane spell, target player reveals their hand and discards all cards with that spell's mana value.",
-            &["Flying"],
-            &["discard all cards with that spell's mana value"],
-        ),
+        // Fork: Infernal Kirin left this list — inside its cast trigger "that
+        // spell's mana value" reads the event spell (`ObjectManaValue { EventSource }`).
         (
             "Rakdos Augermage",
             "Creature",
@@ -116940,12 +116946,14 @@ fn discard_all_unrepresentable_nouns_stay_gaps() {
     );
 }
 
-/// P2 (SHAPE). CR 608.2c + CR 202.3: Infernal Kirin's "cards with that spell's mana
-/// value" parses as a noun, but its demonstrative mana-value read can name a revealed
-/// card instead of the cast spell, so the arm refuses it and the clause stays a gap.
-/// Semantics remain unsupported.
+/// CR 608.2k + CR 202.3: Infernal Kirin's "cards with that spell's mana value"
+/// inside its cast trigger names the cast spell, so the discard reads
+/// `ObjectManaValue { EventSource }` — never the generic demonstrative read, which
+/// after the reveal could name a revealed card and which the noun grammar alone
+/// still produces (and the arm still refuses outside a triggered body).
+/// Fork: this replaced the upstream test that pinned the clause as a gap.
 #[test]
-fn infernal_kirin_spell_mana_value_noun_stays_a_gap() {
+fn infernal_kirin_spell_mana_value_noun_reads_the_event_spell() {
     let parsed = parse_oracle_text(
         "Flying\nWhenever you cast a Spirit or Arcane spell, target player reveals their hand and discards all cards with that spell's mana value.",
         "Infernal Kirin",
@@ -116954,7 +116962,6 @@ fn infernal_kirin_spell_mana_value_noun_stays_a_gap() {
         &[],
     );
     assert_eq!(parsed.triggers.len(), 1, "{:#?}", parsed.triggers);
-    // REACH-GUARD: the cast trigger's reveal parsed and its next node is the gap.
     assert_eq!(
         parsed.triggers[0].mode,
         crate::types::triggers::TriggerMode::SpellCast
@@ -116972,18 +116979,31 @@ fn infernal_kirin_spell_mana_value_noun_stays_a_gap() {
         .sub_ability
         .as_deref()
         .expect("the reveal must have a next node");
-    assert_eq!(
-        child.effect.unimplemented_description(),
-        Some("discard all cards with that spell's mana value")
-    );
+    let Effect::Discard {
+        filter: Some(filter),
+        ..
+    } = &*child.effect
+    else {
+        panic!("the reveal's next node is the discard: {:?}", child.effect);
+    };
+    let event_spell_mana_value = |prop: &FilterProp| {
+        matches!(
+            prop,
+            FilterProp::Cmc {
+                comparator: Comparator::EQ,
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectManaValue {
+                        scope: ObjectScope::EventSource,
+                    },
+                },
+            }
+        )
+    };
     assert!(
-        !all_card_defs(&parsed)
-            .iter()
-            .any(|d| matches!(&*d.effect, Effect::Discard { .. })),
-        "no discard is lowered"
+        crate::types::ability::filter_contains_filter_prop(filter, &event_spell_mana_value),
+        "{filter:?}"
     );
-    // The noun itself parses — it is the referent refusal, not the noun grammar,
-    // that keeps the clause a gap.
+    // The bare noun grammar keeps the demonstrative read that the arm refuses.
     let noun = imperative::parse_discard_card_filter("cards with that spell's mana value")
         .expect("the demonstrative mana-value noun parses as a card filter");
     assert!(
@@ -121813,7 +121833,11 @@ fn each_player_target_fanout_parser_parity_rows() {
 Whenever a creature deals combat damage to a player, if that player controls one or more lands with contested counters on them, that creature's controller gains control of one of those lands of their choice and untaps it."#,
             ["Enchantment"].as_slice(),
             [].as_slice(),
-            "9b85b0fa80da453fa51e83626d52e7c1984758b1ed8bedb820871b584314c38e",
+            // Fork: the "if that player controls one or more lands with contested
+            // counters on them" intervening-if is read (a ScopedPlayer land
+            // count; the damaged player per `extract_player_from_event`), so the
+            // row hashes that parse.
+            "4560ed1b54912099ac23cecd46bd491c7e7cbbb3219a9f558d632f7304eee014",
         ),
         (
             "Desecrate Reality",
@@ -126368,7 +126392,8 @@ fn reveal_it_after_a_draw_reveals_the_drawn_card() {
             matches!(
                 &*reveal.effect,
                 Effect::Reveal {
-                    target: TargetFilter::TrackedSet { .. }
+                    target: TargetFilter::TrackedSet { .. },
+                    ..
                 }
             ),
             "{text}: {:?}",
