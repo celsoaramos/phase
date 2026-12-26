@@ -924,6 +924,9 @@ impl EventObjectSnapshot {
             // incarnation, which the snapshot carries (look-back arm in filter.rs).
             FilterProp::EnlistedThisCombat => Supported,
             FilterProp::HadToAttackThisCombat => Supported,
+            // CR 509.1g: the block ledgers are keyed by the subject's own
+            // incarnation, which the snapshot carries (look-back arm in filter.rs).
+            FilterProp::BlockedWithPartner { .. } => Supported,
             // CR 602.2: the departed activation tally is keyed by the departing
             // incarnation, which the snapshot carries.
             FilterProp::ActivatedThisTurn => Supported,

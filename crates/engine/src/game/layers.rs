@@ -5961,6 +5961,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn

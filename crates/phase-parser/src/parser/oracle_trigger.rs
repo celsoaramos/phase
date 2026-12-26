@@ -13107,6 +13107,20 @@ fn parse_zone_change_object_filter_predicate(
         map(
             alt((
                 value(FilterProp::Blocking, tag("blocking")),
+                // CR 509.1g + CR 608.2h: "if it was blocked this turn" (Fyndhorn
+                // Druid) — the dying attacker's own block history, read from the
+                // turn's block ledger by its departing incarnation.
+                map(
+                    preceded(
+                        tag("blocked"),
+                        crate::parser::oracle_target::parse_history_window,
+                    ),
+                    |scope| FilterProp::BlockedWithPartner {
+                        direction: BlockPairDirection::SubjectIsBlocker,
+                        scope,
+                        partner: Box::new(TargetFilter::Any),
+                    },
+                ),
                 map_attachment_kind_filter_prop,
             )),
             |prop| vec![prop],

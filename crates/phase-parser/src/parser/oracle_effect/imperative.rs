@@ -32344,6 +32344,9 @@ mod tests {
             // Fork: Surgical Extraction's "other than a basic land card" is now a
             // whole-filter type exclusion and V.A.T.S.'s "with equal toughness"
             // a group target constraint, so neither leaves a remainder.
+            // Fork: Comet Storm's "then choose another target for each time this
+            // spell was kicked" now folds into the first declaration as a counted
+            // target set, so it leaves no remainder.
             (
                 "Oath of Mages",
                 "At the beginning of each player's upkeep, that player chooses target player who has more life than they do and is their opponent. The first player may have this enchantment deal 1 damage to the second player.",
@@ -32359,14 +32362,6 @@ mod tests {
                 strings(&["Sorcery"]),
                 strings(&[]),
                 "controlled by the same opponent",
-            ),
-            (
-                "Comet Storm",
-                "Multikicker {1} (You may pay an additional {1} any number of times as you cast this spell.)\nChoose any target, then choose another target for each time this spell was kicked. Comet Storm deals X damage to each of them.",
-                strings(&["multikicker"]),
-                strings(&["Instant"]),
-                strings(&[]),
-                "for each time this spell was kicked",
             ),
             (
                 "Capricious Efreet",

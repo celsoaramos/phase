@@ -83622,6 +83622,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn

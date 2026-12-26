@@ -19014,6 +19014,7 @@ fn latched_property_kind(
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -21748,6 +21749,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn

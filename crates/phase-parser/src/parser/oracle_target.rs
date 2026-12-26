@@ -2,10 +2,10 @@ use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till, take_till1, take_until, take_while1};
 use nom::character::complete::{multispace0, multispace1, one_of, satisfy, space0, space1};
 use nom::combinator::{
-    all_consuming, cut, eof, map, map_opt, not, opt, peek, success, value, verify,
+    all_consuming, cut, eof, map, map_opt, not, opt, peek, recognize, success, value, verify,
 };
 use nom::multi::{many0, many_till};
-use nom::sequence::{delimited, preceded, terminated};
+use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::Parser;
 
 use crate::types::ability::AttackRelationReading;
@@ -7633,6 +7633,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -8780,10 +8781,9 @@ pub(crate) enum HistoryPartner {
     /// those creatures").
     Subject(CombatRelationSubjectWord),
     /// An indefinite filter phrase ("a Zombie", "a legendary creature"): any creature
-    /// of a kind, not one object. No relation represents it yet, so like `Unbound` it
-    /// fails its instruction closed (Time to Reflect, You Cannot Pass!); it is kept
-    /// distinct because a filter-subject relation could represent it, which an unbound
-    /// partner cannot.
+    /// of a kind, not one object (Time to Reflect, You Cannot Pass!). The postnominal
+    /// suffix reads it as `FilterProp::BlockedWithPartner`, its partner phrase taken
+    /// by `parse_block_history_described_partner`.
     Filter,
     /// Any other phrase no subject word covers ("target Wall", "another creature").
     Unbound,
@@ -8792,7 +8792,7 @@ pub(crate) enum HistoryPartner {
 /// CR 511.3 + CR 500.8: " this combat" / " this turn", with a word boundary after it.
 /// "This combat" ends when the combat phase does, and a turn can add combat
 /// phases, so "this combat" is narrower than "this turn".
-fn parse_history_window(input: &str) -> OracleResult<'_, CombatHistoryScope> {
+pub(crate) fn parse_history_window(input: &str) -> OracleResult<'_, CombatHistoryScope> {
     terminated(
         preceded(
             tag(" "),
@@ -8876,39 +8876,122 @@ pub(crate) fn parse_block_history_clause(input: &str) -> OracleResult<'_, BlockH
                 scope,
             },
         ),
-        preceded(
-            tag("that "),
-            alt((
-                map(
-                    preceded(
-                        (tag("blocked or "), parse_blocked_passive_head),
-                        parse_history_partner,
-                    ),
-                    |(partner, scope)| BlockHistoryClause {
-                        direction: BlockPairDirection::Either,
-                        partner,
-                        scope,
-                    },
-                ),
-                map(
-                    preceded(parse_blocked_passive_head, parse_history_partner),
-                    |(partner, scope)| BlockHistoryClause {
-                        direction: BlockPairDirection::SubjectIsBlocker,
-                        partner,
-                        scope,
-                    },
-                ),
-                map(
-                    preceded(tag("blocked "), parse_history_partner),
-                    |(partner, scope)| BlockHistoryClause {
-                        direction: BlockPairDirection::CandidateIsBlocker,
-                        partner,
-                        scope,
-                    },
-                ),
-            )),
+        map(
+            (parse_block_history_relative_head, parse_history_partner),
+            |(direction, (partner, scope))| BlockHistoryClause {
+                direction,
+                partner,
+                scope,
+            },
         ),
     ))
+    .parse(input)
+}
+
+/// CR 509.1g: the relative head of a block-history clause with a partner, and the
+/// direction it names relative to that partner: "that blocked or was blocked by "
+/// (either), "that was blocked by " (the partner blocked), "that blocked " (the
+/// candidate blocked).
+fn parse_block_history_relative_head(input: &str) -> OracleResult<'_, BlockPairDirection> {
+    preceded(tag("that "), parse_block_history_verb_head).parse(input)
+}
+
+/// CR 509.1g: the verb head of a block-history predicate with a partner, without
+/// its relative pronoun — shared by the relative clause and the source predicate
+/// of an activation restriction ("~ blocked or was blocked by …", Sea Troll).
+fn parse_block_history_verb_head(input: &str) -> OracleResult<'_, BlockPairDirection> {
+    alt((
+        value(
+            BlockPairDirection::Either,
+            (tag("blocked or "), parse_blocked_passive_head),
+        ),
+        value(
+            BlockPairDirection::SubjectIsBlocker,
+            parse_blocked_passive_head,
+        ),
+        value(BlockPairDirection::CandidateIsBlocker, tag("blocked ")),
+    ))
+    .parse(input)
+}
+
+/// CR 509.1g + CR 608.2i: a block-history clause whose partner is described by kind
+/// ("that blocked or was blocked by a legendary creature this turn" — You Cannot
+/// Pass!; "… by a Zombie this turn" — Time to Reflect). Returns the direction, the
+/// partner's noun phrase after its indefinite article, and the window. The same
+/// clause classifies as `HistoryPartner::Filter` in `parse_block_history_clause`.
+fn parse_block_history_described_partner(
+    input: &str,
+) -> OracleResult<'_, (BlockPairDirection, &str, CombatHistoryScope)> {
+    let (rest, direction) = parse_block_history_verb_head(input)?;
+    let (rest, _) = alt((tag("a "), tag("an "))).parse(rest)?;
+    let (rest, phrase) = recognize(pair(
+        parse_partner_word,
+        many0(preceded(
+            not(parse_history_window),
+            preceded(tag(" "), parse_partner_word),
+        )),
+    ))
+    .parse(rest)?;
+    let (rest, scope) = parse_history_window(rest)?;
+    Ok((rest, (direction, phrase, scope)))
+}
+
+/// CR 509.1g + CR 608.2i: a block-history clause whose partner is described by
+/// kind ("that blocked or was blocked by a Zombie this turn") or not named at
+/// all ("that blocked or was blocked this turn") as one
+/// `FilterProp::BlockedWithPartner`, with the bytes of `text` it consumed. The
+/// single reader for both the postnominal suffix and the relative-clause table
+/// (`parse_that_clause_suffix`, which the trailing-duration guard consults).
+pub(crate) fn parse_block_partner_by_kind_clause(text: &str) -> Option<(FilterProp, usize)> {
+    let (predicate, _) = tag::<_, _, OracleError<'_>>("that ").parse(text).ok()?;
+    let (prop, consumed) = parse_block_partner_by_kind_predicate(predicate)?;
+    Some((prop, text.len() - predicate.len() + consumed))
+}
+
+/// CR 509.1g + CR 608.2i: the predicate of [`parse_block_partner_by_kind_clause`]
+/// without its relative pronoun: "blocked or was blocked [by a <kind>] <window>".
+/// Also the source predicate of an activation restriction ("Activate only if ~
+/// blocked or was blocked by a blue creature this turn", Sea Troll).
+pub(crate) fn parse_block_partner_by_kind_predicate(text: &str) -> Option<(FilterProp, usize)> {
+    if let Ok((rest, (direction, phrase, scope))) = parse_block_history_described_partner(text) {
+        let (partner, leftover) = parse_type_phrase_folding(phrase);
+        if !leftover.trim().is_empty() || leftover.len() == phrase.len() {
+            return None;
+        }
+        return Some((
+            FilterProp::BlockedWithPartner {
+                direction,
+                scope,
+                partner: Box::new(partner),
+            },
+            text.len() - rest.len(),
+        ));
+    }
+    let (rest, (direction, scope)) = parse_block_history_unpartnered(text).ok()?;
+    Some((
+        FilterProp::BlockedWithPartner {
+            direction,
+            scope,
+            partner: Box::new(TargetFilter::Any),
+        },
+        text.len() - rest.len(),
+    ))
+}
+
+/// CR 509.1g + CR 608.2i: a block-history clause that names no partner — "that
+/// blocked or was blocked this turn" (Heat Stroke), "that was blocked this turn".
+/// ("That blocked this turn" alone is the blocker-side `FilterProp::BlockedThisTurn`.)
+fn parse_block_history_unpartnered(
+    input: &str,
+) -> OracleResult<'_, (BlockPairDirection, CombatHistoryScope)> {
+    let passive = || (alt((tag("was"), tag("were"))), tag(" blocked"));
+    pair(
+        alt((
+            value(BlockPairDirection::Either, (tag("blocked or "), passive())),
+            value(BlockPairDirection::SubjectIsBlocker, passive()),
+        )),
+        parse_history_window,
+    )
     .parse(input)
 }
 
@@ -8960,14 +9043,16 @@ pub(crate) fn population_drops_block_history_clause(
     while let Some((_, clause, rest)) =
         nom_primitives::scan_preceded(remaining, parse_block_history_clause)
     {
-        let HistoryPartner::Subject(word) = clause.partner else {
-            return true;
-        };
-        let Some(subject) = bind(word) else {
-            return true;
+        let partner = match clause.partner {
+            HistoryPartner::Subject(word) => match bind(word) {
+                Some(subject) => BlockHistoryPartnerKey::Subject(subject),
+                None => return true,
+            },
+            HistoryPartner::Filter => BlockHistoryPartnerKey::Described,
+            HistoryPartner::Unbound => return true,
         };
         match available.iter().position(|key| {
-            key.direction == clause.direction && key.scope == clause.scope && key.subject == subject
+            key.direction == clause.direction && key.scope == clause.scope && key.partner == partner
         }) {
             Some(index) => {
                 available.swap_remove(index);
@@ -8988,13 +9073,22 @@ pub(crate) fn history_clause_subject(
     resolve_relation_subject(word, CombatClauseKind::History, ctx)
 }
 
-/// One restricting history relation: the direction, window and subject a
-/// `BlockPairing` filter carries.
+/// One restricting history relation: the direction, window and partner a
+/// block-history filter carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BlockHistoryKey {
     pub(crate) direction: BlockPairDirection,
     pub(crate) scope: CombatHistoryScope,
-    pub(crate) subject: CombatRelationSubject,
+    pub(crate) partner: BlockHistoryPartnerKey,
+}
+
+/// The partner of a [`BlockHistoryKey`]: a definite subject the relation binds
+/// (`FilterProp::CombatRelation`), or a partner described by kind
+/// (`FilterProp::BlockedWithPartner` — "a Zombie", "a legendary creature").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockHistoryPartnerKey {
+    Subject(CombatRelationSubject),
+    Described,
 }
 
 /// CR 608.2i: the distinct `BlockPairing` history relations that restrict `filter`'s
@@ -9020,7 +9114,20 @@ pub(crate) fn restricting_block_pairings(filter: &TargetFilter) -> Vec<BlockHist
                         let key = BlockHistoryKey {
                             direction: *direction,
                             scope: *scope,
-                            subject: *subject,
+                            partner: BlockHistoryPartnerKey::Subject(*subject),
+                        };
+                        if !keys.contains(&key) {
+                            keys.push(key);
+                        }
+                    }
+                    if let FilterProp::BlockedWithPartner {
+                        direction, scope, ..
+                    } = prop
+                    {
+                        let key = BlockHistoryKey {
+                            direction: *direction,
+                            scope: *scope,
+                            partner: BlockHistoryPartnerKey::Described,
                         };
                         if !keys.contains(&key) {
                             keys.push(key);
@@ -9147,6 +9254,11 @@ fn resolve_relation_subject(
 /// unconsumed for the swallow audit to report. `game::filter` evaluates both
 /// relations and every subject.
 fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(FilterProp, usize)> {
+    if let Ok((clause, _)) = tag::<_, _, OracleError<'_>>(" ").parse(text) {
+        if let Some((prop, consumed)) = parse_block_partner_by_kind_clause(clause) {
+            return Some((prop, 1 + consumed));
+        }
+    }
     if let Ok((rest, clause)) = preceded(tag(" "), parse_block_history_clause).parse(text) {
         let HistoryPartner::Subject(word) = clause.partner else {
             return None;
@@ -9188,6 +9300,42 @@ fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(Filte
             }
         };
         return Some((prop, text.len() - rest.len()));
+    }
+    // CR 509.1g + CR 506.4: "[that's] blocking <a creature of a kind>" — the
+    // candidates currently blocking a creature the phrase describes ("target
+    // creature that's blocking equipped creature", Plasma Caster). The definite
+    // subject words are the `BlockingSource` / pairing forms above and below.
+    if let Ok((partner_text, ())) = value(
+        (),
+        (
+            tag::<_, _, OracleError<'_>>(" "),
+            opt(alt((tag("that's "), tag("that is ")))),
+            tag("blocking "),
+            not(parse_source_subject_word),
+            not(tag("or ")),
+        ),
+    )
+    .parse(text)
+    {
+        let (partner, rest) = parse_type_phrase_folding(partner_text);
+        let at_boundary = peek(alt((
+            value((), eof::<_, OracleError<'_>>),
+            value((), one_of(" ,.")),
+        )))
+        .parse(rest)
+        .is_ok();
+        let names_creature = matches!(&partner, TargetFilter::Typed(typed)
+            if typed.type_filters.contains(&TypeFilter::Creature));
+        if rest.len() < partner_text.len() && at_boundary && names_creature {
+            return Some((
+                FilterProp::BlockedWithPartner {
+                    direction: BlockPairDirection::CandidateIsBlocker,
+                    scope: CombatHistoryScope::Now,
+                    partner: Box::new(partner),
+                },
+                text.len() - rest.len(),
+            ));
+        }
     }
     let (rest, (form, word)) = preceded(tag(" "), parse_block_pairing_clause)
         .parse(text)
@@ -13074,6 +13222,12 @@ pub(crate) fn parse_that_clause_suffix<'a>(
     let ctx = ctx.unwrap_or(&default_ctx);
     let trimmed = text.trim_start();
     let leading_ws = text.len() - trimmed.len();
+
+    // CR 509.1g + CR 608.2i: "that blocked or was blocked [by a <kind>] this
+    // turn" (Heat Stroke, You Cannot Pass!, Time to Reflect).
+    if let Some((prop, consumed)) = parse_block_partner_by_kind_clause(trimmed) {
+        return Some((vec![prop], leading_ws + consumed));
+    }
 
     // CR 303.4b + CR 701.3a: "that's attached to a creature" tests the
     // object the attachment is on, independently of the attachment's type.

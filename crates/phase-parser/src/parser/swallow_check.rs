@@ -7862,6 +7862,7 @@ fn detect_duration_this_turn(
                 | FilterProp::FoughtThisTurn
                 | FilterProp::EnlistedThisCombat
                 | FilterProp::HadToAttackThisCombat
+                | FilterProp::BlockedWithPartner { .. }
                 | FilterProp::ActivatedThisTurn
                 | FilterProp::TurnedFaceUpThisTurn
                 | FilterProp::AttackedOrBlockedThisTurn
@@ -19921,8 +19922,9 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         );
 
         // A single-target instruction: the filter-phrase partner of the printed cards and,
-        // as the control, an unbound partner. The recognizer tells them apart, and both
-        // fail closed: the filter form is not exempt.
+        // as the control, an unbound partner. The recognizer tells them apart: the filter
+        // form is represented by `FilterProp::BlockedWithPartner`, the unbound one fails
+        // closed.
         for (name, text, partner) in [
             (
                 "Time to Reflect",
@@ -19949,6 +19951,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             .unwrap_or_else(|| panic!("{name}: reach guard — the recognizer must find the clause"));
             assert_eq!(clause.partner, partner, "{name}");
             // Detector Q has no exemption: with no evidence it reports either partner.
+            let represented = partner == crate::parser::oracle_target::HistoryPartner::Filter;
             let mut diagnostics = Vec::new();
             super::detect_combat_history_relation(
                 &cleaned,
@@ -19962,6 +19965,24 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             );
 
             let parsed = parse_named(text, name, &["Instant"]);
+            if represented {
+                assert!(
+                    !unbound(&parsed) && !any_ability_has_unimplemented(&parsed),
+                    "{name}: the described partner is represented; {:?}",
+                    parsed.abilities
+                );
+                assert!(
+                    format!("{:?}", parsed.abilities).contains("BlockedWithPartner"),
+                    "{name}: {:?}",
+                    parsed.abilities
+                );
+                assert!(
+                    !has_swallowed_detector(&parsed, "CombatHistoryRelation"),
+                    "{name}: {:?}",
+                    parsed.parse_warnings
+                );
+                continue;
+            }
             assert!(
                 unbound(&parsed),
                 "{name}: the instruction must fail closed; {:?}",

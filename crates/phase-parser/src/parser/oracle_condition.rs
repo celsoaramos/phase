@@ -4,7 +4,7 @@ use crate::parser::oracle_nom::error::OracleError;
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_until};
 use nom::character::complete::{multispace0, one_of};
-use nom::combinator::{all_consuming, opt, value};
+use nom::combinator::{all_consuming, eof, opt, value};
 use nom::sequence::terminated;
 use nom::Parser;
 
@@ -626,6 +626,34 @@ fn parse_source_condition(text: &str) -> Option<ParsedCondition> {
     .is_err()
     {
         return None;
+    }
+    // CR 602.5 + CR 509.1g: "~ blocked or was blocked by a blue creature this
+    // turn" (Sea Troll) — the source's own block history with a partner of a
+    // kind. `StaticCondition` carries no block-history predicate, so the shared
+    // grammar cannot produce it.
+    if let Ok((predicate, ())) = value(
+        (),
+        alt((tag::<_, _, OracleError<'_>>("~ "), tag("this creature "))),
+    )
+    .parse(text)
+    {
+        if let Some((prop, consumed)) =
+            super::oracle_target::parse_block_partner_by_kind_predicate(predicate)
+        {
+            let ends = (
+                multispace0::<_, OracleError<'_>>,
+                opt(tag(".")),
+                multispace0,
+                eof,
+            )
+                .parse(&predicate[consumed..])
+                .is_ok();
+            if ends {
+                return Some(ParsedCondition::SourceMatchesFilter {
+                    filter: TargetFilter::Typed(TypedFilter::default().properties(vec![prop])),
+                });
+            }
+        }
     }
     // Zone-based source conditions: "from your graveyard", "[subject] in your graveyard",
     // "in exile", "from your hand", etc. Delegate to the shared zone-phrase scanner so

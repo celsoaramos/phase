@@ -419,6 +419,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -957,6 +958,11 @@ fn filter_prop_characteristic_reads_at(
         FilterProp::DifferentNameFrom { filter } => CharacteristicKinds::NAME_TEXT
             .union(CharacteristicKinds::CONTROLLER)
             .union(target_filter_characteristic_reads_at(filter, depth)),
+        // CR 509.1g: the block ledger is not layer-writable; the partner's kind
+        // ("a legendary creature", "a Zombie") is read through its own filter.
+        FilterProp::BlockedWithPartner { partner, .. } => {
+            target_filter_characteristic_reads_at(partner, depth)
+        }
 
         // ---- CR 613.1g (layer 7): power/toughness reads. ----
         // CR 208 + CR 613.4b: `Base` scope reads base P/T, which layers 7a/7b
@@ -1401,6 +1407,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -3310,6 +3317,15 @@ fn filter_prop_contains_input(
                 object_information_available,
                 slot_context,
             ),
+            FilterProp::BlockedWithPartner { partner, .. } => filter_contains_input(
+                partner,
+                predicate,
+                raw_reference,
+                scalar_filter,
+                population_leaf,
+                object_information_available,
+                slot_context,
+            ),
             FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
                 filter_contains_input(
                     reference,
@@ -4342,6 +4358,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -4960,6 +4977,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -7785,6 +7803,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -11186,6 +11205,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
+            | FilterProp::BlockedWithPartner { .. }
             | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
@@ -11835,6 +11855,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -12697,6 +12718,86 @@ fn matches_combat_relation(
         })
 }
 
+/// CR 509.1g + CR 608.2i + CR 400.7: does `candidate` have a block partner,
+/// paired with it in `direction` (read relative to the partner) within
+/// `scope`, that is of the kind `partner` names? The partner is read live while
+/// it is the same object on the battlefield, otherwise from the last known
+/// information its battlefield departure row holds (CR 608.2h); a partner with
+/// neither fails closed. `partner: Any` asks only for the pairing.
+fn matches_blocked_with_partner(
+    state: &GameState,
+    candidate: ObjectIncarnationRef,
+    direction: BlockPairDirection,
+    scope: crate::types::ability::CombatHistoryScope,
+    partner: &TargetFilter,
+    source: &SourceContext<'_>,
+) -> bool {
+    use crate::types::ability::CombatHistoryScope;
+    let pairs: Vec<combat::BlockHistoryPair> = match scope {
+        CombatHistoryScope::ThisTurn => state
+            .creature_blocked_attackers_this_turn
+            .iter()
+            .copied()
+            .collect(),
+        CombatHistoryScope::ThisCombat => state.combat.as_ref().map_or_else(Vec::new, |combat| {
+            combat
+                .creature_blocked_attackers_this_combat
+                .iter()
+                .copied()
+                .collect()
+        }),
+        // CR 506.1: no block ledger is kept per past combat (see
+        // `GameState::creature_blocked_attacker`).
+        CombatHistoryScope::LastCombat => Vec::new(),
+        // CR 509.1g: the live pairing, by the current incarnations.
+        CombatHistoryScope::Now => state.combat.as_ref().map_or_else(Vec::new, |combat| {
+            combat
+                .blocker_to_attacker
+                .iter()
+                .flat_map(|(blocker, attackers)| {
+                    attackers.iter().filter_map(move |attacker| {
+                        let blocker = state.objects.get(blocker)?;
+                        let attacker = state.objects.get(attacker)?;
+                        Some(combat::BlockHistoryPair {
+                            blocker: ObjectIncarnationRef::from_object(blocker),
+                            attacker: ObjectIncarnationRef::from_object(attacker),
+                        })
+                    })
+                })
+                .collect()
+        }),
+    };
+    let ctx = match source.controller {
+        Some(controller) => FilterContext::from_source_with_controller(source.id, controller),
+        None => FilterContext::from_source(state, source.id),
+    };
+    let partner_matches = |other: ObjectIncarnationRef| {
+        if matches!(partner, TargetFilter::Any) {
+            return true;
+        }
+        let live = other.is_current(state)
+            && state
+                .objects
+                .get(&other.object_id)
+                .is_some_and(|object| object.zone == Zone::Battlefield);
+        if live {
+            return matches_target_filter(state, other.object_id, partner, &ctx);
+        }
+        crate::types::game_state::exact_battlefield_departure_row(state, other).is_some_and(|row| {
+            matches_target_filter_on_zone_change_record(state, row, partner, &ctx)
+        })
+    };
+    pairs.iter().any(|pair| {
+        let blocked = pair.attacker == candidate && partner_matches(pair.blocker);
+        let blocking = || pair.blocker == candidate && partner_matches(pair.attacker);
+        match direction {
+            BlockPairDirection::SubjectIsBlocker => blocked,
+            BlockPairDirection::CandidateIsBlocker => blocking(),
+            BlockPairDirection::Either => blocked || blocking(),
+        }
+    })
+}
+
 /// CR 509.1g + CR 506.4 + CR 608.2h: does the current block pairing `pair`,
 /// one side of which is `subject`, hold for a combat-relation filter?
 ///
@@ -13557,6 +13658,20 @@ fn matches_filter_prop(
             ObjectIncarnationRef::from_object(obj),
             *relation,
             *subject,
+            source,
+        ),
+        // CR 509.1g + CR 608.2i + CR 400.7: a recorded block pair, as this object,
+        // whose other creature is of the named kind.
+        FilterProp::BlockedWithPartner {
+            direction,
+            scope,
+            partner,
+        } => matches_blocked_with_partner(
+            state,
+            ObjectIncarnationRef::from_object(obj),
+            *direction,
+            *scope,
+            partner,
             source,
         ),
         // CR 509.1h: blocked/unblocked reads the permanent `blocked` flag, not the
@@ -15098,6 +15213,20 @@ fn zone_change_record_matches_property(
                         matches_combat_relation(state, candidate, *relation, *subject, source)
                     })
         }
+        // CR 509.1g + CR 608.2h: the block-history ledgers survive the candidate's
+        // departure; answer from the record's own departing incarnation (Fyndhorn
+        // Druid's "if it was blocked this turn" as it dies). A record without one
+        // fails closed.
+        FilterProp::BlockedWithPartner {
+            direction,
+            scope,
+            partner,
+        } => record
+            .trigger_source_context()
+            .map(|context| context.identity.reference)
+            .is_some_and(|candidate| {
+                matches_blocked_with_partner(state, candidate, *direction, *scope, partner, source)
+            }),
         // CR 702.122c + CR 608.2h: the crew ledger survives the candidate's
         // departure; answer from the record's own departing incarnation. A record
         // without one fails closed.
@@ -32332,6 +32461,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
             | FilterProp::HadToAttackThisCombat
+            | FilterProp::BlockedWithPartner { .. }
             | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn

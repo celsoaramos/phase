@@ -33255,6 +33255,37 @@ fn try_parse_target_subject_multi_target_damage_chain(
 ///
 /// Each bare continuation inherits the `put` verb and is parsed by the same
 /// counter-placement building block as the primary segment.
+/// CR 601.2c + CR 115.1d: "[then] choose another target [noun] for each <count>"
+/// — the continuation of a choose-target instruction that announces one more
+/// target of the same kind per counted unit. Returns the target the phrase
+/// names (to be matched against the preceding declaration) and the per-unit
+/// count. The count is any "for each" quantity (`parse_for_each_clause_expr`).
+fn parse_choose_another_target_per_count(text: &str) -> Option<(TargetFilter, QuantityExpr)> {
+    let lower = text.to_lowercase();
+    let (rest, _) = (
+        opt(tag::<_, _, OracleError<'_>>("then ")),
+        tag("choose another "),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let (count_text, noun) = terminated(
+        take_until::<_, _, OracleError<'_>>(" for each "),
+        tag(" for each "),
+    )
+    .parse(rest)
+    .ok()?;
+    tag::<_, _, OracleError<'_>>("target").parse(noun).ok()?;
+    let (filter, leftover) = crate::parser::oracle_target::parse_target(noun);
+    if !leftover.trim().is_empty() {
+        return None;
+    }
+    // allow-noncombinator: structural trailing punctuation cleanup.
+    let count = crate::parser::oracle_quantity::parse_for_each_clause_expr(
+        count_text.trim_end_matches('.').trim_end(),
+    )?;
+    Some((filter, count))
+}
+
 fn try_parse_multi_target_counter_chain(
     text: &str,
     ctx: &mut ParseContext,
@@ -37085,12 +37116,13 @@ mod instruction_drops_block_partner_tests {
     /// Parser shape only. CR 608.2c + CR 608.2i: an "each <type> ... explores"
     /// population reaches the guard through the shared mass-population accessor,
     /// so a history clause its filter does not carry fails the instruction closed
-    /// instead of leaving every creature to explore. Hand-built: no printed card
-    /// puts a history clause on an explore population.
+    /// instead of leaving every creature to explore; a partner described by kind
+    /// ("a Zombie") is carried by `FilterProp::BlockedWithPartner`. Hand-built: no
+    /// printed card puts a history clause on an explore population.
     #[test]
     fn explore_population_with_an_unbound_partner_fails_closed() {
         let def = parse_effect_chain(
-            "Each creature that was blocked by a Zombie this turn explores.",
+            "Each creature that was blocked by target Wall this turn explores.",
             AbilityKind::Spell,
         );
         assert!(
@@ -37099,6 +37131,25 @@ mod instruction_drops_block_partner_tests {
                 Effect::Unimplemented { name, .. } if name == "block_history_partner"
             ),
             "{def:?}"
+        );
+        let described = parse_effect_chain(
+            "Each creature that was blocked by a Zombie this turn explores.",
+            AbilityKind::Spell,
+        );
+        assert!(
+            matches!(
+                &*described.effect,
+                Effect::ExploreAll { filter: TargetFilter::Typed(typed) }
+                    if typed.properties.iter().any(|prop| matches!(
+                        prop,
+                        FilterProp::BlockedWithPartner {
+                            direction: BlockPairDirection::SubjectIsBlocker,
+                            scope: CombatHistoryScope::ThisTurn,
+                            ..
+                        }
+                    ))
+            ),
+            "{described:?}"
         );
         // Reach guard: without the clause the same subject parses as an explore population.
         let bare = parse_effect_chain("Each creature explores.", AbilityKind::Spell);
@@ -37275,8 +37326,9 @@ mod instruction_drops_block_partner_tests {
 
     /// CR 608.2c + CR 611.2c: a broadcast grant keeps its population in its statics'
     /// `affected`. Ride Down's bound partner ("that creature", the earlier target)
-    /// binds. Synthetic: an "each creature" grant over a partner that names no
-    /// bound object (an indefinite "a Zombie", or "one of those creatures" in a
+    /// binds, and so does a partner described by kind ("a Zombie", carried by
+    /// `FilterProp::BlockedWithPartner`). Synthetic: an "each creature" grant over
+    /// a partner that names no bound object ("one of those creatures" in a
     /// standalone parse with no announced creature targets as its antecedent)
     /// parses its population bare, so it fails closed instead of granting trample
     /// to every creature. No printed card has these shapes; Ride Down is the
@@ -37315,7 +37367,16 @@ mod instruction_drops_block_partner_tests {
             "Ride Down's grant carries its partner: {grant:?}"
         );
 
-        for partner in ["a Zombie", "one of those creatures"] {
+        let described = parse_effect_chain(
+            "Each creature that was blocked by a Zombie this turn gains trample until end of turn.",
+            AbilityKind::Spell,
+        );
+        assert!(
+            format!("{:?}", described.effect).contains("BlockedWithPartner")
+                && !matches!(&*described.effect, Effect::Unimplemented { .. }),
+            "a Zombie: {described:?}"
+        );
+        for partner in ["one of those creatures"] {
             let text = format!(
                 "Each creature that was blocked by {partner} this turn gains trample until end of turn."
             );
@@ -62540,6 +62601,38 @@ pub(crate) fn pending_tracked_set_before_roll(
 /// Kept out of line, returning a box, so the chain parser's own frame stays
 /// small: nested chains run on bounded stacks.
 #[inline(never)]
+/// CR 705.2: the outcome a preceding single-flip branch stub leaves open — the
+/// lose outcome after "If you win the flip, …" and the win outcome after "If you
+/// lose the flip, …" — and whether that printed outcome acted on the source, so
+/// the open outcome's bare "it" names the same source (as in the
+/// "If you lose the flip" fold). `None` when the last emitted clause is not such
+/// a stub: a bare "Flip a coin." carries no outcome, and a flip with both
+/// outcomes leaves none open.
+fn open_coin_flip_outcome(clauses: &[ClauseIr]) -> Option<(CoinFlipResult, bool)> {
+    let previous = clauses
+        .iter()
+        .rev()
+        .find(|clause| !matches!(clause.disposition, ClauseDisposition::Continue { .. }))?;
+    let Effect::FlipCoins {
+        flips,
+        win_effect,
+        lose_effect,
+        ..
+    } = &previous.parsed.effect
+    else {
+        return None;
+    };
+    if !flips.is_single_flip() {
+        return None;
+    }
+    let (open, printed) = match (win_effect, lose_effect) {
+        (Some(printed), None) => (CoinFlipResult::Lost, printed),
+        (None, Some(printed)) => (CoinFlipResult::Won, printed),
+        _ => return None,
+    };
+    Some((open, definition_targets_self_source(printed)))
+}
+
 fn parse_coin_flip_outcome(
     text: &str,
     next_sentence: Option<&str>,
@@ -64233,6 +64326,48 @@ fn parse_effect_chain_ir_body(
                     .replace_with_gap("search_result_condition");
                 continue;
             }
+            // CR 705.2 + CR 608.2c: the outcomes of one flip are exclusive branches,
+            // so "If you win the flip, A. Otherwise, B." makes B the outcome the
+            // preceding branch left open (Plasma Caster). Emitted as the same
+            // branch-only stub an "If you lose the flip, B." sentence produces, for
+            // `consolidate_die_and_coin_defs` to merge into the flip.
+            if let Some((open_outcome, previous_acts_on_source)) =
+                open_coin_flip_outcome(builder.clauses())
+            {
+                let (mut branch_def, _) = parse_coin_flip_outcome(
+                    else_text,
+                    None,
+                    kind,
+                    ctx,
+                    chain_chosen_player_scope.as_ref(),
+                    chain_chosen_player_count,
+                    damage_context,
+                );
+                if previous_acts_on_source {
+                    rewrite_else_parent_target_to_self_ref(&mut branch_def);
+                }
+                let (win_effect, lose_effect) = match open_outcome {
+                    CoinFlipResult::Won => (Some(branch_def), None),
+                    CoinFlipResult::Lost => (None, Some(branch_def)),
+                };
+                builder
+                    .clause(
+                        normalized_text,
+                        parsed_clause(Effect::FlipCoins {
+                            flips: CoinFlipRun::single(),
+                            win_effect,
+                            lose_effect,
+                            flipper: TargetFilter::Controller,
+                        }),
+                        chunk.boundary_after,
+                        ClauseDisposition::Emit {
+                            followup: None,
+                            intrinsic: None,
+                        },
+                    )
+                    .push();
+                continue;
+            }
             // CR 608.2c: The else-branch is parsed as its own chain, so its anaphors
             // must inherit the referent established BEFORE the paired conditional it
             // is the else of. Walk the outer chain past that one conditional
@@ -64935,6 +65070,25 @@ fn parse_effect_chain_ir_body(
                         .where_x_expression(inherited_where_x_expression)
                         .where_x_player_antecedents(inherited_where_x_antecedents)
                         .push();
+                    continue;
+                }
+            }
+        }
+
+        // CR 601.2c + CR 115.1d: "Choose any target, then choose another target for
+        // each time this spell was kicked" (Comet Storm, Strength of the Tajuru) —
+        // the second instruction adds to the SAME target declaration, one more
+        // target per counted unit. Fold it into the preceding choose clause as one
+        // exact target count, so "each of them" names every chosen target.
+        if let Some((filter, count)) = parse_choose_another_target_per_count(normalized_text) {
+            if let Some(prev) = builder.last_mut() {
+                if prev.parsed.multi_target.is_none()
+                    && matches!(&prev.parsed.effect, Effect::TargetOnly { target } if *target == filter)
+                {
+                    prev.parsed.multi_target = Some(MultiTargetSpec::exact(QuantityExpr::Sum {
+                        exprs: vec![QuantityExpr::Fixed { value: 1 }, count],
+                    }));
+                    prev.boundary = chunk.boundary_after;
                     continue;
                 }
             }

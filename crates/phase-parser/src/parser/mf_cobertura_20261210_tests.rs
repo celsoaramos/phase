@@ -3166,3 +3166,182 @@ fn had_to_attack_this_combat_is_an_intervening_if_on_the_damage_source() {
     assert!(json.contains("HadToAttackThisCombat"), "{json}");
     assert!(!format!("{face:?}").contains("Unimplemented"), "{face:#?}");
 }
+
+/// CR 601.2c + CR 115.1d + CR 702.33d: "Choose any target, then choose another
+/// target for each time this spell was kicked" (Comet Storm, Strength of the
+/// Tajuru) is ONE target declaration whose exact count is one plus the kick
+/// count, and "each of them" names every chosen target.
+#[test]
+fn choose_another_target_for_each_kick_is_one_counted_declaration() {
+    use crate::types::ability::{QuantityExpr, QuantityRef};
+    for (name, text, typed) in [
+        (
+            "Comet Storm",
+            "Multikicker {1} (You may pay an additional {1} any number of times as you cast this spell.)\nChoose any target, then choose another target for each time this spell was kicked. Comet Storm deals X damage to each of them.",
+            false,
+        ),
+        (
+            "Strength of the Tajuru",
+            "Multikicker {1} (You may pay an additional {1} any number of times as you cast this spell.)\nChoose target creature, then choose another target creature for each time this spell was kicked. Put X +1/+1 counters on each of them.",
+            true,
+        ),
+    ] {
+        let parsed = crate::parser::oracle::parse_oracle_text(
+            text,
+            name,
+            &["Multikicker".to_string()],
+            &["Instant".to_string()],
+            &[],
+        );
+        assert!(parsed.parse_warnings.is_empty(), "{name}: {:?}", parsed.parse_warnings);
+        let head = &parsed.abilities[0];
+        let Effect::TargetOnly { target } = head.effect.as_ref() else {
+            panic!("{name}: the head must stay the choose declaration: {head:#?}");
+        };
+        assert_eq!(matches!(target, TargetFilter::Typed(_)), typed, "{name}: {target:?}");
+        let spec = head.multi_target.as_ref().expect("counted target declaration");
+        let one_plus_kicks = QuantityExpr::Sum {
+            exprs: vec![
+                QuantityExpr::Fixed { value: 1 },
+                QuantityExpr::Ref {
+                    qty: QuantityRef::KickerCount,
+                },
+            ],
+        };
+        assert_eq!(spec.min, one_plus_kicks, "{name}");
+        assert_eq!(spec.max.as_ref(), Some(&one_plus_kicks), "{name}");
+        let tail = head.sub_ability.as_deref().expect("the effect on each of them");
+        assert!(
+            !matches!(tail.effect.as_ref(), Effect::TargetOnly { .. }),
+            "{name}: the second choose must fold into the first: {tail:#?}"
+        );
+        assert!(!format!("{parsed:?}").contains("Unimplemented"), "{name}");
+    }
+}
+
+/// CR 509.1g + CR 608.2i: a block partner described by kind ("a legendary
+/// creature", "a Zombie", "equipped creature") or not named at all ("that
+/// blocked or was blocked this turn", "if it was blocked this turn") is one
+/// `FilterProp::BlockedWithPartner`, with the direction read relative to the
+/// partner and the window the clause names.
+#[test]
+fn block_partner_by_kind_is_one_block_history_property() {
+    use crate::types::ability::{BlockPairDirection, CombatHistoryScope, FilterProp};
+    fn props(parsed: &crate::parser::oracle::ParsedAbilities) -> Vec<FilterProp> {
+        let text = serde_json::to_value(parsed).expect("serializable");
+        let mut found = Vec::new();
+        fn walk(value: &serde_json::Value, found: &mut Vec<FilterProp>) {
+            match value {
+                serde_json::Value::Object(map) => {
+                    if map.get("type").and_then(|t| t.as_str()) == Some("BlockedWithPartner") {
+                        found.push(serde_json::from_value(value.clone()).expect("a FilterProp"));
+                    }
+                    map.values().for_each(|v| walk(v, found));
+                }
+                serde_json::Value::Array(items) => items.iter().for_each(|v| walk(v, found)),
+                _ => {}
+            }
+        }
+        walk(&text, &mut found);
+        found
+    }
+    for (name, text, types, subtypes, keywords, direction, scope, any_partner) in [
+        (
+            "You Cannot Pass!",
+            "Destroy target creature that blocked or was blocked by a legendary creature this turn.",
+            "Instant",
+            "",
+            "",
+            BlockPairDirection::Either,
+            CombatHistoryScope::ThisTurn,
+            false,
+        ),
+        (
+            "Time to Reflect",
+            "Exile target creature that blocked or was blocked by a Zombie this turn.",
+            "Instant",
+            "",
+            "",
+            BlockPairDirection::Either,
+            CombatHistoryScope::ThisTurn,
+            false,
+        ),
+        (
+            "Heat Stroke",
+            "At end of combat, destroy each creature that blocked or was blocked this turn.",
+            "Enchantment",
+            "",
+            "",
+            BlockPairDirection::Either,
+            CombatHistoryScope::ThisTurn,
+            true,
+        ),
+        (
+            "Fyndhorn Druid",
+            "When this creature dies, if it was blocked this turn, you gain 4 life.",
+            "Creature",
+            "Elf",
+            "",
+            BlockPairDirection::SubjectIsBlocker,
+            CombatHistoryScope::ThisTurn,
+            true,
+        ),
+        (
+            "Sea Troll",
+            "{U}: Regenerate this creature. Activate only if this creature blocked or was blocked by a blue creature this turn.",
+            "Creature",
+            "Troll",
+            "Regenerate",
+            BlockPairDirection::Either,
+            CombatHistoryScope::ThisTurn,
+            false,
+        ),
+        (
+            "Plasma Caster",
+            "Equipped creature gets +1/+1.\nWhenever equipped creature attacks, you get {E}{E} (two energy counters).\nPay {E}{E}: Choose target creature that's blocking equipped creature. Flip a coin. If you win the flip, exile the chosen creature. Otherwise, this Equipment deals 1 damage to it.\nEquip {2}",
+            "Artifact",
+            "Equipment",
+            "Equip",
+            BlockPairDirection::CandidateIsBlocker,
+            CombatHistoryScope::Now,
+            false,
+        ),
+    ] {
+        let keywords: Vec<String> = keywords
+            .split_terminator(',')
+            .map(str::to_string)
+            .collect();
+        let subtypes: Vec<String> = subtypes
+            .split_terminator(',')
+            .map(str::to_string)
+            .collect();
+        let parsed = crate::parser::oracle::parse_oracle_text(
+            text,
+            name,
+            &keywords,
+            &[types.to_string()],
+            &subtypes,
+        );
+        assert!(parsed.parse_warnings.is_empty(), "{name}: {:?}", parsed.parse_warnings);
+        assert!(
+            !format!("{parsed:?}").contains("Unimplemented"),
+            "{name}: {parsed:#?}"
+        );
+        let found = props(&parsed);
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        let FilterProp::BlockedWithPartner {
+            direction: d,
+            scope: s,
+            partner,
+        } = &found[0]
+        else {
+            unreachable!()
+        };
+        assert_eq!((*d, *s), (direction, scope), "{name}");
+        assert_eq!(
+            matches!(partner.as_ref(), TargetFilter::Any),
+            any_partner,
+            "{name}: {partner:?}"
+        );
+    }
+}

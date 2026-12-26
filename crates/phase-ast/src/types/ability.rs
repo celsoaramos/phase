@@ -9204,6 +9204,23 @@ pub enum FilterProp {
     /// combat" — Firkraag, Cunning Instigator). Checks the attacker's declaration
     /// basis in `CombatState`, by exact incarnation.
     HadToAttackThisCombat,
+    /// CR 509.1g + CR 608.2i + CR 400.7: the candidate was in a block pair
+    /// recorded within `scope` whose OTHER creature matches `partner`.
+    /// `direction` reads relative to the partner, as in `CombatRelation`:
+    /// `SubjectIsBlocker` — the partner blocked the candidate ("was blocked by a
+    /// Zombie"); `CandidateIsBlocker` — the candidate blocked the partner;
+    /// `Either` — "blocked or was blocked by a legendary creature this turn"
+    /// (You Cannot Pass!). With `partner: Any` the clause names no kind
+    /// ("that blocked or was blocked this turn", Heat Stroke; "if it was blocked
+    /// this turn", Fyndhorn Druid). A DEFINITE partner (the source, a target, an
+    /// anaphor) is `CombatRelation`; this is the partner described by kind. The
+    /// partner is read live while it is the same object on the battlefield,
+    /// otherwise from its last known information (CR 608.2h).
+    BlockedWithPartner {
+        direction: BlockPairDirection,
+        scope: CombatHistoryScope,
+        partner: Box<TargetFilter>,
+    },
     /// CR 602.2: one of the permanent's activated abilities (loyalty or not) was
     /// activated this turn — "planeswalker that was activated this turn" (Cut
     /// Short). Reads the per-turn activation tally keyed by the activating
@@ -9431,6 +9448,7 @@ impl FilterProp {
             // Reference/comparison sub-filters: the inner filter is compared
             // against, not a membership restriction — see the fn docs.
             FilterProp::DifferentNameFrom { .. }
+            | FilterProp::BlockedWithPartner { .. }
             | FilterProp::DistinctFrom { .. }
             | FilterProp::PairedWith { .. }
             | FilterProp::SharesQuality { .. }
@@ -10843,6 +10861,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
@@ -11012,6 +11031,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         // CR 303.4 + CR 702.5: the referenced host an Aura "could enchant".
         FilterProp::CanEnchant { target } => recurse(target),
         FilterProp::DifferentNameFrom { filter } => recurse(filter),
+        FilterProp::BlockedWithPartner { partner, .. } => recurse(partner),
         // CR 109.1 + CR 120.3: the object-identity reference.
         FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
             recurse(reference)
@@ -11341,6 +11361,7 @@ pub fn filter_prop_grammar_any(
         || match prop {
             FilterProp::CanEnchant { target } => filter_grammar_any(target, visit),
             FilterProp::DifferentNameFrom { filter } => filter_grammar_any(filter, visit),
+            FilterProp::BlockedWithPartner { partner, .. } => filter_grammar_any(partner, visit),
             FilterProp::DistinctFrom { reference } | FilterProp::PairedWith { reference } => {
                 filter_grammar_any(reference, visit)
             }
@@ -11974,6 +11995,15 @@ pub fn rewrite_filter_prop<C>(
         ),
         FilterProp::DifferentNameFrom { filter } => rewrite_filter_props(
             filter,
+            rewrite_node,
+            rewrite,
+            post_property,
+            complete,
+            object_information_available,
+            slot_context,
+        ),
+        FilterProp::BlockedWithPartner { partner, .. } => rewrite_filter_props(
+            partner,
             rewrite_node,
             rewrite,
             post_property,
@@ -14795,6 +14825,9 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         }
         FilterProp::DifferentNameFrom { filter } => {
             target_filter_has_unsupported_selected_ref(filter, true)
+        }
+        FilterProp::BlockedWithPartner { partner, .. } => {
+            target_filter_has_unsupported_selected_ref(partner, true)
         }
         // R2: a direct `ParentTarget` reference reads the parked channel;
         // any other selected reference runs the nested scan, which drops
@@ -32667,6 +32700,9 @@ fn filter_prop_target_slot_filter(
         crate::types::ability::FilterProp::DifferentNameFrom { filter } => {
             filter_target_slot_filter(filter)
         }
+        crate::types::ability::FilterProp::BlockedWithPartner { partner, .. } => {
+            filter_target_slot_filter(partner)
+        }
         crate::types::ability::FilterProp::SharesQuality { reference, .. } => {
             reference.as_deref().and_then(filter_target_slot_filter)
         }
@@ -33470,6 +33506,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         // These nested filters and quantity thresholds do not receive the outer
         // recipient. Do not walk their payloads.
         FilterProp::DifferentNameFrom { .. }
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::Targets { .. }
@@ -33856,6 +33893,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::DifferentNameFrom { .. }
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::DistinctFrom { .. }
         | FilterProp::PairedWith { .. }
         | FilterProp::InAnyZone { .. }
@@ -34514,6 +34552,15 @@ fn normalized_filter_prop(prop: FilterProp) -> FilterProp {
     match prop {
         FilterProp::DifferentNameFrom { filter } => FilterProp::DifferentNameFrom {
             filter: Box::new(filter.normalized()),
+        },
+        FilterProp::BlockedWithPartner {
+            direction,
+            scope,
+            partner,
+        } => FilterProp::BlockedWithPartner {
+            direction,
+            scope,
+            partner: Box::new(partner.normalized()),
         },
         FilterProp::DistinctFrom { reference } => FilterProp::DistinctFrom {
             reference: Box::new(reference.normalized()),

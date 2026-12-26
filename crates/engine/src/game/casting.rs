@@ -1440,6 +1440,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -17367,6 +17368,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::FoughtThisTurn
                 | FilterProp::EnlistedThisCombat
                 | FilterProp::HadToAttackThisCombat
+                | FilterProp::BlockedWithPartner { .. }
                 | FilterProp::ActivatedThisTurn
                 | FilterProp::TurnedFaceUpThisTurn
                 | FilterProp::AttackedOrBlockedThisTurn
@@ -25474,6 +25476,17 @@ pub(crate) fn requires_additional_cost_declaration_before_targets(
     // target selection.
     let mut node = Some(ability);
     while let Some(current) = node {
+        // CR 601.2b + CR 601.2c + CR 702.33d: a target count that reads how many
+        // times the spell was kicked ("choose another target for each time this
+        // spell was kicked" — Comet Storm, Strength of the Tajuru) is fixed by
+        // the kicker announcement, which precedes the choice of targets.
+        if current.multi_target.as_ref().is_some_and(|spec| {
+            std::iter::once(&spec.min)
+                .chain(spec.max.as_ref())
+                .any(|count| count.any_ref(&mut |qty| matches!(qty, QuantityRef::KickerCount)))
+        }) {
+            return true;
+        }
         if let Some(sub_ability) = current.sub_ability.as_deref() {
             if matches!(
                 sub_ability.condition,
@@ -40626,6 +40639,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
         | FilterProp::HadToAttackThisCombat
+        | FilterProp::BlockedWithPartner { .. }
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn

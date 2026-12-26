@@ -8390,10 +8390,16 @@ fn resolve_ref(
             .filter(|_| ctx.entering.is_none())
             .map(|source| usize_to_i32_saturating(source.source_read(state).kickers_paid().len()))
             .or_else(|| {
-                state
+                // CR 601.2b + CR 702.33d: while the spell is still being cast, its
+                // kicks are announced on the cast's ability context; the stack
+                // object is stamped only once the cast completes. A target count
+                // read before that (Comet Storm) sees the announced kicks.
+                let stamped = state
                     .objects
                     .get(&ctx.self_object())
-                    .map(|object| usize_to_i32_saturating(object.kickers_paid.len()))
+                    .map_or(0, |object| object.kickers_paid.len());
+                let announced = ability.map_or(0, |ability| ability.context.kickers_paid.len());
+                Some(usize_to_i32_saturating(stamped.max(announced)))
             })
             .unwrap_or(0),
         QuantityRef::AdditionalCostPaymentCount => ctx

@@ -28113,3 +28113,616 @@ fn firkraag_ignores_a_creature_that_attacked_freely() {
 fn firkraag_rewards_only_the_creature_that_had_to_attack_when_both_hit() {
     assert_eq!(firkraag_had_to_attack(true, true), (1, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Comet Storm / Strength of the Tajuru — "Choose any target, then choose
+// another target for each time this spell was kicked": o multikicker é
+// anunciado antes dos alvos (CR 601.2b antes de CR 601.2c) e cada chute abre
+// mais um alvo da mesma declaração.
+// ---------------------------------------------------------------------------
+
+const COMET_STORM: &str = "Multikicker {1} (You may pay an additional {1} any number of times as you cast this spell.)\nChoose any target, then choose another target for each time this spell was kicked. Comet Storm deals X damage to each of them.";
+const STRENGTH_OF_THE_TAJURU: &str = "Multikicker {1} (You may pay an additional {1} any number of times as you cast this spell.)\nChoose target creature, then choose another target creature for each time this spell was kicked. Put X +1/+1 counters on each of them.";
+
+/// Conjura `spell` com X = 2, chutado `kicks` vezes, escolhendo `targets` na
+/// ordem em que o motor pede. Devolve quantos alvos o motor pediu.
+fn cast_multikicked(
+    runner: &mut GameRunner,
+    spell: ObjectId,
+    kicks: u32,
+    targets: &[TargetRef],
+) -> usize {
+    use engine::types::game_state::CastPaymentMode;
+    let card = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id: card,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("conjura");
+    let mut paid = 0;
+    let mut chosen = 0;
+    for _ in 0..60 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalCostChoice { .. } => {
+                let pay = paid < kicks;
+                if pay {
+                    paid += 1;
+                }
+                GameAction::DecideOptionalCost {
+                    index: if pay { 0 } else { 1 },
+                }
+            }
+            WaitingFor::TargetSelection { .. } => {
+                let target = targets
+                    .get(chosen)
+                    .cloned()
+                    .expect("o motor pediu um alvo a mais do que os chutes abrem");
+                chosen += 1;
+                GameAction::ChooseTarget {
+                    target: Some(target),
+                }
+            }
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 2 },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("prompt inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert_eq!(paid, kicks, "cada chute foi oferecido antes dos alvos");
+    chosen
+}
+
+/// Mesa de 3: P0 conjura Comet Storm chutada `kicks` vezes contra `targets`
+/// (escolhidos entre P1, P2 e uma muralha 0/5 de P1). Devolve (alvos pedidos,
+/// vida de P1, vida de P2, dano na muralha).
+fn comet_storm(kicks: u32, pick: &[usize]) -> (usize, i32, i32, u32) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new_n_player(3, 23);
+    s.at_phase(Phase::PreCombatMain);
+    let storm = s
+        .add_spell_to_hand_from_oracle(P0, "Comet Storm", true, "")
+        .from_oracle_text_with_keywords(&["Multikicker"], COMET_STORM)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red, ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let wall = s.add_creature(P1, "Muralha", 0, 5).id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &vec![ManaType::Red; 4 + kicks as usize]);
+    let pool = [
+        TargetRef::Player(P1),
+        TargetRef::Player(PlayerId(2)),
+        TargetRef::Object(wall),
+    ];
+    let targets: Vec<TargetRef> = pick.iter().map(|i| pool[*i].clone()).collect();
+    let asked = cast_multikicked(&mut runner, storm, kicks, &targets);
+    (
+        asked,
+        life(&runner, P1),
+        life(&runner, PlayerId(2)),
+        runner.state().objects[&wall].damage_marked,
+    )
+}
+
+#[test]
+fn comet_storm_kicked_twice_deals_x_to_three_chosen_targets() {
+    assert_eq!(comet_storm(2, &[0, 1, 2]), (3, 18, 18, 2));
+}
+
+/// Controle: sem chute, só um alvo é declarado; o resto da mesa fica intacto.
+#[test]
+fn comet_storm_unkicked_declares_a_single_target() {
+    assert_eq!(comet_storm(0, &[1]), (1, 20, 18, 0));
+}
+
+/// Mesa de 3: P0 conjura Strength of the Tajuru chutada `kicks` vezes, com
+/// três criaturas suas na mesa. Devolve (alvos pedidos, marcadores +1/+1 em
+/// cada criatura).
+fn strength_of_the_tajuru(kicks: u32) -> (usize, Vec<u32>) {
+    use engine::types::mana::ManaCostShard;
+    use engine::types::CounterType;
+    let mut s = GameScenario::new_n_player(3, 29);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Strength of the Tajuru", true, "")
+        .from_oracle_text_with_keywords(&["Multikicker"], STRENGTH_OF_THE_TAJURU)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Green, ManaCostShard::Green],
+            generic: 0,
+        })
+        .id();
+    let bears: Vec<ObjectId> = (0..3)
+        .map(|i| s.add_creature(P0, &format!("Urso {i}"), 2, 2).id())
+        .collect();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &vec![ManaType::Green; 4 + kicks as usize]);
+    let targets: Vec<TargetRef> = bears
+        .iter()
+        .take(1 + kicks as usize)
+        .map(|id| TargetRef::Object(*id))
+        .collect();
+    let asked = cast_multikicked(&mut runner, spell, kicks, &targets);
+    let counters = bears
+        .iter()
+        .map(|id| {
+            runner.state().objects[id]
+                .counters
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0)
+        })
+        .collect();
+    (asked, counters)
+}
+
+#[test]
+fn strength_of_the_tajuru_kicked_once_grows_two_chosen_creatures() {
+    assert_eq!(strength_of_the_tajuru(1), (2, vec![2, 2, 0]));
+}
+
+/// Controle: sem chute, só a primeira criatura recebe os X marcadores.
+#[test]
+fn strength_of_the_tajuru_unkicked_grows_a_single_creature() {
+    assert_eq!(strength_of_the_tajuru(0), (1, vec![2, 0, 0]));
+}
+
+// ---------------------------------------------------------------------------
+// Histórico de bloqueio com parceiro descrito por tipo — Fyndhorn Druid ("if it
+// was blocked this turn"), Heat Stroke ("each creature that blocked or was
+// blocked this turn"), You Cannot Pass! ("… by a legendary creature this
+// turn") e Time to Reflect ("… by a Zombie this turn"). CR 509.1g + CR 608.2i.
+// ---------------------------------------------------------------------------
+
+const FYNDHORN_DRUID: &str =
+    "When this creature dies, if it was blocked this turn, you gain 4 life.";
+const HEAT_STROKE: &str =
+    "At end of combat, destroy each creature that blocked or was blocked this turn.";
+const YOU_CANNOT_PASS: &str =
+    "Destroy target creature that blocked or was blocked by a legendary creature this turn.";
+const TIME_TO_REFLECT: &str =
+    "Exile target creature that blocked or was blocked by a Zombie this turn.";
+
+/// O jogador ativo `attacker_side` declara `attacks` contra o outro jogador, o
+/// defensor declara `blocks` e o combate termina; a partida para na segunda
+/// fase principal com a pilha vazia.
+fn fight(
+    runner: &mut GameRunner,
+    attacker_side: PlayerId,
+    attacks: &[ObjectId],
+    blocks: &[(ObjectId, ObjectId)],
+) {
+    use engine::game::combat::AttackTarget;
+    let defender = if attacker_side == P0 { P1 } else { P0 };
+    runner.state_mut().active_player = attacker_side;
+    for id in attacks {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(id)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    runner.advance_to_combat();
+    let declared: Vec<_> = attacks
+        .iter()
+        .map(|id| (*id, AttackTarget::Player(defender)))
+        .collect();
+    runner.declare_attackers(&declared).expect("ataca");
+    for _ in 0..8 {
+        if runner.waiting_for_kind() == "DeclareBlockers" {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner.declare_blockers(blocks).expect("bloqueia");
+    runner.combat_damage();
+    resolve_stack(runner);
+    runner.advance_to_phase(Phase::PostCombatMain);
+    resolve_stack(runner);
+}
+
+/// Fyndhorn Druid morre em combate. `attacking`: ela ataca e um 3/3 a bloqueia;
+/// senão ela bloqueia um 3/3 atacante. Devolve a vida de P0 (dono da Druid).
+fn fyndhorn_druid_dies(attacking: bool) -> i32 {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let druid = s
+        .add_creature_from_oracle(P0, "Fyndhorn Druid", 2, 2, FYNDHORN_DRUID)
+        .id();
+    let ogre = s.add_creature(P1, "Ogro", 3, 3).id();
+    let mut runner = s.build();
+    if attacking {
+        fight(&mut runner, P0, &[druid], &[(ogre, druid)]);
+    } else {
+        fight(&mut runner, P1, &[ogre], &[(druid, ogre)]);
+    }
+    assert_eq!(
+        runner.state().objects[&druid].zone,
+        Zone::Graveyard,
+        "a Druid morreu"
+    );
+    life(&runner, P0)
+}
+
+#[test]
+fn fyndhorn_druid_gains_life_when_it_dies_after_being_blocked() {
+    assert_eq!(fyndhorn_druid_dies(true), 24);
+}
+
+/// Controle: ela morreu bloqueando, não bloqueada — a condição é falsa.
+#[test]
+fn fyndhorn_druid_gains_nothing_when_it_died_blocking() {
+    assert_eq!(fyndhorn_druid_dies(false), 20);
+}
+
+#[test]
+fn heat_stroke_destroys_only_creatures_that_blocked_or_were_blocked() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Heat Stroke", HEAT_STROKE);
+    let blocked = s.add_creature(P0, "Atacante bloqueado", 2, 2).id();
+    let unblocked = s.add_creature(P0, "Atacante livre", 2, 2).id();
+    let wall = s.add_creature(P1, "Muralha", 0, 5).id();
+    let idle = s.add_creature(P1, "Parado", 2, 2).id();
+    let mut runner = s.build();
+    fight(&mut runner, P0, &[blocked, unblocked], &[(wall, blocked)]);
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    assert_eq!(zone(blocked), Zone::Graveyard, "foi bloqueado");
+    assert_eq!(zone(wall), Zone::Graveyard, "bloqueou");
+    assert_eq!(
+        zone(unblocked),
+        Zone::Battlefield,
+        "atacou sem ser bloqueado"
+    );
+    assert_eq!(zone(idle), Zone::Battlefield, "ficou fora do combate");
+}
+
+/// P0 ataca com uma criatura lendária e uma comum; P1 bloqueia cada uma com um
+/// 0/5. Depois do combate P0 conjura `spell` (de custo {W}) e tenta como alvo
+/// o bloqueador escolhido por `target_blocker_of_partner`. Devolve se o alvo
+/// foi aceito e a zona final de cada bloqueador (do parceiro, do comum).
+fn block_partner_spell(
+    name: &str,
+    oracle: &str,
+    partner_subtypes: &[&str],
+    legendary_partner: bool,
+    target_blocker_of_partner: bool,
+) -> (bool, Zone, Zone) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, name, true, oracle)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 0,
+        })
+        .id();
+    let partner = {
+        let mut b = s.add_creature(P0, "Parceiro", 2, 2);
+        if legendary_partner {
+            b.as_legendary();
+        }
+        if !partner_subtypes.is_empty() {
+            b.with_subtypes(partner_subtypes.to_vec());
+        }
+        b.id()
+    };
+    let plain = s.add_creature(P0, "Comum", 2, 2).id();
+    let partner_blocker = s.add_creature(P1, "Bloqueador do parceiro", 0, 5).id();
+    let plain_blocker = s.add_creature(P1, "Bloqueador do comum", 0, 5).id();
+    let mut runner = s.build();
+    fight(
+        &mut runner,
+        P0,
+        &[partner, plain],
+        &[(partner_blocker, partner), (plain_blocker, plain)],
+    );
+    give_mana(&mut runner, 0, &[ManaType::White]);
+    let target = if target_blocker_of_partner {
+        partner_blocker
+    } else {
+        plain_blocker
+    };
+    assert!(try_cast(&mut runner, spell), "conjura {name}");
+    let mut accepted = true;
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                if runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(target)),
+                    })
+                    .is_err()
+                {
+                    accepted = false;
+                    break;
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    (accepted, zone(partner_blocker), zone(plain_blocker))
+}
+
+#[test]
+fn you_cannot_pass_destroys_a_creature_that_blocked_a_legendary_creature() {
+    assert_eq!(
+        block_partner_spell("You Cannot Pass!", YOU_CANNOT_PASS, &[], true, true),
+        (true, Zone::Graveyard, Zone::Battlefield)
+    );
+}
+
+/// Controle: o bloqueador da criatura comum não é alvo legal.
+#[test]
+fn you_cannot_pass_cannot_target_a_creature_that_blocked_a_nonlegendary_creature() {
+    let (_, _, plain) = block_partner_spell("You Cannot Pass!", YOU_CANNOT_PASS, &[], true, false);
+    assert_eq!(
+        plain,
+        Zone::Battlefield,
+        "o bloqueador do comum não pode ser alvo"
+    );
+}
+
+#[test]
+fn time_to_reflect_exiles_a_creature_that_blocked_a_zombie() {
+    assert_eq!(
+        block_partner_spell("Time to Reflect", TIME_TO_REFLECT, &["Zombie"], false, true),
+        (true, Zone::Exile, Zone::Battlefield)
+    );
+}
+
+/// Controle: o bloqueador da criatura que não é Zumbi não é alvo legal.
+#[test]
+fn time_to_reflect_cannot_target_a_creature_that_blocked_a_non_zombie() {
+    let (_, _, plain) = block_partner_spell(
+        "Time to Reflect",
+        TIME_TO_REFLECT,
+        &["Zombie"],
+        false,
+        false,
+    );
+    assert_eq!(
+        plain,
+        Zone::Battlefield,
+        "o bloqueador do comum não pode ser alvo"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Plasma Caster — "Choose target creature that's blocking equipped creature.
+// Flip a coin. If you win the flip, exile the chosen creature. Otherwise, this
+// Equipment deals 1 damage to it." CR 509.1g + CR 705.2.
+// ---------------------------------------------------------------------------
+
+const PLASMA_CASTER: &str = "Equipped creature gets +1/+1.\nWhenever equipped creature attacks, you get {E}{E} (two energy counters).\nPay {E}{E}: Choose target creature that's blocking equipped creature. Flip a coin. If you win the flip, exile the chosen creature. Otherwise, this Equipment deals 1 damage to it.\nEquip {2}";
+
+/// P0 ataca com o portador do Plasma Caster e com outro 2/2; P1 bloqueia cada
+/// um com um 0/5. Já no passo de bloqueio, P0 paga {E}{E} mirando o bloqueador
+/// do portador (`target_bearer_blocker`) ou o outro. Devolve se o alvo foi
+/// aceito, a zona e o dano marcado do bloqueador do portador e do outro.
+fn plasma_caster(seed: u64, target_bearer_blocker: bool) -> (bool, (Zone, u32), (Zone, u32)) {
+    use engine::game::combat::AttackTarget;
+    use engine::game::game_object::AttachTarget;
+    let mut s = GameScenario::new_n_player(2, seed);
+    s.at_phase(Phase::PreCombatMain);
+    let caster = s
+        .add_artifact_from_oracle(P0, "Plasma Caster", "")
+        .with_subtypes(vec!["Equipment"])
+        .from_oracle_text_with_keywords(&["Equip"], PLASMA_CASTER)
+        .id();
+    let bearer = s.add_creature(P0, "Portador", 2, 2).id();
+    let other = s.add_creature(P0, "Outro", 2, 2).id();
+    let bearer_blocker = s.add_creature(P1, "Bloqueador do portador", 0, 5).id();
+    let other_blocker = s.add_creature(P1, "Bloqueador do outro", 0, 5).id();
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state.objects.get_mut(&caster).unwrap().attached_to = Some(AttachTarget::Object(bearer));
+        state
+            .objects
+            .get_mut(&bearer)
+            .unwrap()
+            .attachments
+            .push(caster);
+        state.layers_dirty.mark_full();
+        for id in [bearer, other] {
+            state.objects.get_mut(&id).unwrap().summoning_sick = false;
+        }
+    }
+    runner.state_mut().active_player = P0;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (bearer, AttackTarget::Player(P1)),
+            (other, AttackTarget::Player(P1)),
+        ])
+        .expect("ataca");
+    for _ in 0..12 {
+        if runner.waiting_for_kind() == "DeclareBlockers" {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    assert_eq!(
+        runner.state().players[0].energy,
+        2,
+        "o ataque deu {{E}}{{E}}"
+    );
+    runner
+        .declare_blockers(&[(bearer_blocker, bearer), (other_blocker, other)])
+        .expect("bloqueia");
+    for _ in 0..8 {
+        if matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P0)
+            && runner.state().stack.is_empty()
+        {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    let index = runner.state().objects[&caster]
+        .abilities
+        .iter()
+        .position(|ability| format!("{:?}", ability.cost).contains("Energy"))
+        .expect("a habilidade de energia");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: caster,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    let target = if target_bearer_blocker {
+        bearer_blocker
+    } else {
+        other_blocker
+    };
+    let mut accepted = true;
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                if runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(target)),
+                    })
+                    .is_err()
+                {
+                    accepted = false;
+                    break;
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let read = |id: ObjectId| {
+        let blocker = &runner.state().objects[&id];
+        (blocker.zone, blocker.damage_marked)
+    };
+    (accepted, read(bearer_blocker), read(other_blocker))
+}
+
+/// Em sementes diferentes a moeda dá os dois resultados: ganhando, o bloqueador
+/// do portador é exilado; perdendo, leva 1 de dano. Nunca as duas coisas.
+#[test]
+fn plasma_caster_exiles_or_pings_the_creature_blocking_equipped_creature() {
+    let outcomes: Vec<_> = (1..=12).map(|seed| plasma_caster(seed, true)).collect();
+    for outcome in &outcomes {
+        assert!(
+            matches!(
+                outcome,
+                (
+                    true,
+                    (Zone::Exile, _) | (Zone::Battlefield, 1),
+                    (Zone::Battlefield, 0)
+                )
+            ),
+            "{outcome:?}"
+        );
+    }
+    assert!(
+        outcomes.iter().any(|o| o.1 .0 == Zone::Exile),
+        "{outcomes:?}"
+    );
+    assert!(
+        outcomes.iter().any(|o| o.1 .0 == Zone::Battlefield),
+        "{outcomes:?}"
+    );
+}
+
+/// Controle: o bloqueador da outra criatura atacante não é alvo legal.
+#[test]
+fn plasma_caster_cannot_target_a_creature_blocking_another_attacker() {
+    let (_, _, other) = plasma_caster(1, false);
+    assert_eq!(
+        other,
+        (Zone::Battlefield, 0),
+        "só um bloqueador da criatura equipada pode ser alvo"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Sea Troll — "{U}: Regenerate this creature. Activate only if this creature
+// blocked or was blocked by a blue creature this turn." CR 602.5 + CR 509.1g.
+// ---------------------------------------------------------------------------
+
+const SEA_TROLL: &str = "{U}: Regenerate this creature. Activate only if this creature blocked or was blocked by a blue creature this turn.";
+
+/// O Sea Troll de P0 ataca e um 0/4 de P1 (azul se `blue_blocker`) o bloqueia.
+/// Ainda no passo de bloqueio P0, com {U}, tenta ativar a regeneração.
+fn sea_troll_can_regenerate(blue_blocker: bool) -> bool {
+    use engine::game::combat::AttackTarget;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let troll = s
+        .add_creature(P0, "Sea Troll", 2, 1)
+        .from_oracle_text_with_keywords(&["Regenerate"], SEA_TROLL)
+        .id();
+    let blocker = {
+        let mut b = s.add_creature(P1, "Bloqueador", 0, 4);
+        if blue_blocker {
+            b.with_color(vec![ManaColor::Blue]);
+        }
+        b.id()
+    };
+    let mut runner = s.build();
+    runner.state_mut().active_player = P0;
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&troll)
+        .unwrap()
+        .summoning_sick = false;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(troll, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if runner.waiting_for_kind() == "DeclareBlockers" {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner
+        .declare_blockers(&[(blocker, troll)])
+        .expect("bloqueia");
+    for _ in 0..8 {
+        if matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P0) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    give_mana(&mut runner, 0, &[ManaType::Blue]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: troll,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .is_ok()
+}
+
+#[test]
+fn sea_troll_regenerates_after_a_blue_creature_blocked_it() {
+    assert!(sea_troll_can_regenerate(true));
+}
+
+/// Controle: bloqueado por criatura que não é azul, a ativação é recusada.
+#[test]
+fn sea_troll_cannot_regenerate_after_a_nonblue_creature_blocked_it() {
+    assert!(!sea_troll_can_regenerate(false));
+}
