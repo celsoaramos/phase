@@ -15065,6 +15065,49 @@ fn trigger_opponent_casts_from_anywhere_other_than_hand() {
     );
 }
 
+/// CR 601.2 + CR 608.2c: after a third-person spell-cast head, "that
+/// opponent" / "they" name the player who cast the spell. Swindler's Scheme's
+/// caster of "the revealed card" is that player (not a defending player), and
+/// the card is the one revealed (`LastRevealed`); Mana Breach's "a land they
+/// control" is the caster's land.
+#[test]
+fn spell_cast_head_binds_that_opponent_to_the_caster() {
+    let def = parse_trigger_line(
+        "Whenever an opponent casts a spell from their hand, you may reveal the top card of your library. If it shares a card type with that spell, counter that spell and that opponent may cast the revealed card without paying its mana cost.",
+        "Swindler's Scheme",
+    );
+    let mut node = def.execute.as_deref();
+    let mut cast = None;
+    while let Some(ability) = node {
+        if let Effect::CastFromZone { caster, target, .. } = &*ability.effect {
+            cast = Some((
+                caster.clone(),
+                target.clone(),
+                ability.optional_player.clone(),
+            ));
+        }
+        node = ability.sub_ability.as_deref();
+    }
+    let (caster, target, optional_player) = cast.expect("a cast instruction");
+    assert_eq!(caster, TargetFilter::TriggeringPlayer);
+    assert_eq!(target, TargetFilter::LastRevealed);
+    assert_eq!(optional_player, Some(TargetFilter::TriggeringPlayer));
+
+    let def = parse_trigger_line(
+        "Whenever a player casts a spell, that player returns a land they control to its owner's hand.",
+        "Mana Breach",
+    );
+    let execute = def.execute.as_deref().expect("execute");
+    let Effect::Bounce {
+        target: TargetFilter::Typed(land),
+        ..
+    } = &*execute.effect
+    else {
+        panic!("expected a bounce, got {:?}", execute.effect);
+    };
+    assert_eq!(land.controller, Some(ControllerRef::TriggeringPlayer));
+}
+
 /// CR 601.2a — positive cast-origin form. Snapcaster-class triggers
 /// must parse as `Equals(Graveyard)`.
 #[test]

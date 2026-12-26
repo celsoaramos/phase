@@ -49386,6 +49386,10 @@ enum CastAnaphor {
     /// with no earlier object referent it names the trigger's source (see
     /// `cast_pronoun_names_trigger_source`).
     It,
+    /// "the revealed card" — the card the chain revealed last
+    /// (`TargetFilter::LastRevealed`; Swindler's Scheme). Behaves as `Other`
+    /// otherwise.
+    Revealed,
     /// Every other anaphor; keeps `TargetFilter::ParentTarget`.
     Other,
 }
@@ -49714,6 +49718,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                 ),
                 value(CastAnaphor::Other, tag("those cards")),
                 value(CastAnaphor::PluralCardsExiled, tag("cards exiled")),
+                value(CastAnaphor::Revealed, tag("the revealed card")),
                 value(CastAnaphor::Other, tag("that card")),
                 // Fork (MagicFinder) — CR 608.2c: "cast the card without paying
                 // its mana cost" (Master of Predicaments) names the card chosen
@@ -49822,6 +49827,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             CardPlayMode::Play => match matched_anaphor {
                 CastAnaphor::SingularExiledCard
                 | CastAnaphor::Other
+                | CastAnaphor::Revealed
                 | CastAnaphor::It
                 | CastAnaphor::OneOfLinked => without_paying,
                 CastAnaphor::PluralCardsExiled | CastAnaphor::OneOfBatch => false,
@@ -49844,7 +49850,10 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                     constraint.is_none()
                         && !without_paying
                         && mode == CardPlayMode::Cast
-                        && matches!(matched_anaphor, CastAnaphor::Other | CastAnaphor::It)
+                        && matches!(
+                            matched_anaphor,
+                            CastAnaphor::Other | CastAnaphor::Revealed | CastAnaphor::It
+                        )
                 }
             };
         let one_cast_window = resolves_now && without_paying;
@@ -49944,11 +49953,18 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             CastAnaphor::PluralCardsExiled => {
                 parse_host_anchored_exiled_cards_tail(after_anaphor).is_ok()
             }
-            CastAnaphor::OneOfBatch | CastAnaphor::Other | CastAnaphor::It => false,
+            CastAnaphor::OneOfBatch
+            | CastAnaphor::Other
+            | CastAnaphor::Revealed
+            | CastAnaphor::It => false,
             CastAnaphor::OneOfLinked => true,
         };
         let target = if names_trigger_source {
             TargetFilter::SelfRef
+        } else if matches!(matched_anaphor, CastAnaphor::Revealed) {
+            // CR 701.20a + CR 608.2c: "the revealed card" is the card an earlier
+            // instruction of this resolution revealed.
+            TargetFilter::LastRevealed
         } else if anchors_to_source_exile_ledger {
             linked_one_of_target.unwrap_or_else(|| {
                 resolve_singular_exiled_card_target(

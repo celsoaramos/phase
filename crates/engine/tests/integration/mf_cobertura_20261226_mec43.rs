@@ -1903,3 +1903,232 @@ fn without_bloodcaster_activation_no_life_is_offered() {
     assert!(!offered_life_alternative(&runner));
     assert_ne!(runner.state().objects[&first].zone, Zone::Stack);
 }
+
+const SWINDLERS_SCHEME: &str = "Whenever an opponent casts a spell from their hand, you may reveal the top card of your library. If it shares a card type with that spell, counter that spell and that opponent may cast the revealed card without paying its mana cost.";
+
+struct SchemeRun {
+    runner: GameRunner,
+    opp_spell: ObjectId,
+    revealed: ObjectId,
+    /// Who answered each optional prompt, in order.
+    deciders: Vec<engine::types::player::PlayerId>,
+}
+
+/// Three players. P0 controls Swindler's Scheme; P1 (the active player) casts
+/// a {1} sorcery from hand. P0's library top is a sorcery when `top_shares`,
+/// else a creature card. Every "you may" is accepted.
+fn swindlers_scheme_run(top_shares: bool) -> SchemeRun {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new_n_player(3, 46);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Swindler's Scheme", SWINDLERS_SCHEME);
+    for i in 0..3 {
+        sc.add_card_to_library_top(P0, &format!("Filler {i}"));
+        sc.add_card_to_library_top(P1, &format!("P1 Card {i}"));
+    }
+    let revealed = if top_shares {
+        sc.add_spell_to_library_top(P0, "Revealed Sorcery", false)
+            .from_oracle_text("You gain 3 life.")
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: 5,
+            })
+            .id()
+    } else {
+        sc.add_creature_to_library_top(P0, "Revealed Beast", 3, 3)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: 2,
+            })
+            .id()
+    };
+    let opp_spell = sc
+        .add_spell_to_hand_from_oracle(P1, "Opponent Sorcery", false, "Draw a card.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 1,
+        })
+        .id();
+    sc.with_mana_pool(
+        P1,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = P1;
+        st.priority_player = P1;
+        st.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    let card_id = runner.state().objects[&opp_spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: opp_spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("P1 casts");
+    let mut deciders = Vec::new();
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                deciders.push(*player);
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::Priority { .. }
+                if runner
+                    .state()
+                    .stack
+                    .iter()
+                    .any(|e| e.source_id != opp_spell && e.id != opp_spell) =>
+            {
+                GameAction::PassPriority
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("answer");
+    }
+    SchemeRun {
+        runner,
+        opp_spell,
+        revealed,
+        deciders,
+    }
+}
+
+#[test]
+fn swindlers_scheme_counters_a_shared_type_and_the_caster_casts_the_revealed_card() {
+    use engine::types::player::PlayerId;
+    let run = swindlers_scheme_run(true);
+    let st = run.runner.state();
+    assert_eq!(
+        st.objects[&run.opp_spell].zone,
+        Zone::Graveyard,
+        "countered"
+    );
+    assert_eq!(
+        run.deciders,
+        vec![P0, P1],
+        "P0 chooses to reveal; the caster chooses to cast the revealed card"
+    );
+    // The revealed sorcery was cast (by the caster, for free) and resolved:
+    // its controller gained the life, and it went to its owner's graveyard.
+    assert_eq!(st.objects[&run.revealed].zone, Zone::Graveyard);
+    assert_eq!(st.players[1].life, 23, "the caster controlled it");
+    assert_eq!(st.players[0].life, 20);
+    assert_eq!(st.players[PlayerId(2).0 as usize].life, 20);
+}
+
+#[test]
+fn swindlers_scheme_leaves_the_spell_when_no_type_is_shared() {
+    let run = swindlers_scheme_run(false);
+    let st = run.runner.state();
+    assert_eq!(run.deciders, vec![P0], "only the reveal is offered");
+    assert_eq!(st.objects[&run.revealed].zone, Zone::Library);
+    assert_ne!(
+        st.objects[&run.opp_spell].zone,
+        Zone::Graveyard,
+        "the sorcery was not countered (still on the stack or resolving)"
+    );
+}
+
+const MANA_BREACH: &str =
+    "Whenever a player casts a spell, that player returns a land they control to its owner's hand.";
+
+/// Mana Breach under P0; the active player `caster` casts a {1} sorcery. Each
+/// of the three players controls one land. Returns the runner and the lands.
+fn mana_breach_cast(caster: engine::types::player::PlayerId) -> (GameRunner, Vec<ObjectId>) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Mana Breach", MANA_BREACH);
+    let lands: Vec<ObjectId> = (0..3)
+        .map(|p| sc.add_basic_land(PlayerId(p), ManaColor::Green))
+        .collect();
+    for p in 0..3 {
+        sc.add_card_to_library_top(PlayerId(p), &format!("Card {p}"));
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(caster, "Cheap Sorcery", false, "Draw a card.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 1,
+        })
+        .id();
+    sc.with_mana_pool(
+        caster,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = caster;
+        st.priority_player = caster;
+        st.waiting_for = WaitingFor::Priority { player: caster };
+    }
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast");
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.iter().any(|e| e.id != spell) => {
+                GameAction::PassPriority
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("answer");
+    }
+    (runner, lands)
+}
+
+#[test]
+fn mana_breach_returns_a_land_of_the_opponent_who_cast() {
+    let (runner, lands) = mana_breach_cast(P1);
+    let zones: Vec<Zone> = lands
+        .iter()
+        .map(|l| runner.state().objects[l].zone)
+        .collect();
+    assert_eq!(
+        zones,
+        vec![Zone::Battlefield, Zone::Hand, Zone::Battlefield],
+        "only the caster's (P1's) land is returned"
+    );
+}
+
+#[test]
+fn mana_breach_returns_its_controllers_land_when_they_cast() {
+    // Control: P0 casts, so P0 returns its own land.
+    let (runner, lands) = mana_breach_cast(P0);
+    let zones: Vec<Zone> = lands
+        .iter()
+        .map(|l| runner.state().objects[l].zone)
+        .collect();
+    assert_eq!(
+        zones,
+        vec![Zone::Hand, Zone::Battlefield, Zone::Battlefield]
+    );
+}

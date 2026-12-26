@@ -1285,6 +1285,28 @@ fn resolve_as_caster(
         target_ids = vec![ability.source_id];
     }
 
+    // CR 701.20a + CR 608.2c: an explicit "the revealed card" names the card
+    // this resolution revealed even when another instruction stands between the
+    // reveal and the cast ("reveal the top card … counter that spell and that
+    // opponent may cast the revealed card" — Swindler's Scheme), where the
+    // reveal's immediate-child hand-off (`inject_last_revealed_targets`) never
+    // reaches this instruction. Revealed cards still in a library are read from
+    // the published reveal window; revealed cards in hand open the hand
+    // selection below.
+    if target_ids.is_empty() && matches!(target_filter, TargetFilter::LastRevealed) {
+        target_ids = state
+            .last_revealed_ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                state
+                    .objects
+                    .get(id)
+                    .is_some_and(|object| object.zone == Zone::Library)
+            })
+            .collect();
+    }
+
     if target_ids.is_empty() {
         if let Some(source_zone) = target_filter.extract_in_zone() {
             // CR 608.2g: an untargeted free graveyard cast is picked while this

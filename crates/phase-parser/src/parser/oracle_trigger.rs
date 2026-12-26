@@ -2050,6 +2050,19 @@ fn condition_introduces_destroying_source_player(cond_lower: &str) -> bool {
     .is_some()
 }
 
+/// CR 601.2 + CR 603.2: the head is a spell-cast event by a third-person
+/// player ("whenever an opponent casts", "whenever a player casts",
+/// "whenever another player casts").
+fn condition_introduces_spell_caster_player(cond_lower: &str) -> bool {
+    (
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        alt((tag("an opponent"), tag("a player"), tag("another player"))),
+        tag(" casts "),
+    )
+        .parse(cond_lower)
+        .is_ok()
+}
+
 fn condition_introduces_target_player(cond_lower: &str) -> bool {
     /// CR 120.3: "deals [combat] damage to a player" — damage dealt to a player
     /// causes that player to lose life (CR 120.3a) and introduces the damaged
@@ -2304,6 +2317,12 @@ pub(crate) fn relative_player_scope_for_condition(cond_lower: &str) -> Option<Co
         // controls destroys …, … target permanent that opponent controls"
         // (Karmic Justice) — "that opponent" is the destroying source's
         // controller, delivered by `extract_player_from_event`'s destroy arm.
+        Some(ControllerRef::TriggeringPlayer)
+    } else if condition_introduces_spell_caster_player(cond_lower) {
+        // CR 601.2 + CR 603.2 + CR 608.2c: "Whenever an opponent casts a spell
+        // …, … that opponent may cast …" (Swindler's Scheme) — "that
+        // opponent"/"that player" is the player who cast the spell, the
+        // spell-cast event's player.
         Some(ControllerRef::TriggeringPlayer)
     } else if condition_introduces_target_player(cond_lower) {
         Some(ControllerRef::TargetPlayer)
