@@ -29113,11 +29113,49 @@ fn drive(runner: &mut GameRunner, answers: &Answers<'_>) {
                     .clone();
                 GameAction::ChooseOption { choice }
             }
+            WaitingFor::OrderTriggers { .. } => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ordem legal"),
             other => panic!("prompt inesperado: {other:?}"),
         };
         runner.act(action).expect("ação aceita");
     }
     panic!("a pilha não esvaziou");
+}
+
+/// Passa a vez de agir para `player` (como se fosse o turno dele).
+fn hand_turn_to(runner: &mut GameRunner, player: PlayerId) {
+    let state = runner.state_mut();
+    state.active_player = player;
+    state.priority_player = player;
+    state.waiting_for = WaitingFor::Priority { player };
+}
+
+/// Declara os ataques, deixa todos sem bloqueio e passa pelo dano de combate.
+fn attack_unblocked(
+    runner: &mut GameRunner,
+    attacks: &[(ObjectId, engine::game::combat::AttackTarget)],
+) {
+    runner.advance_to_combat();
+    runner.declare_attackers(attacks).expect("ataca");
+    for _ in 0..12 {
+        match runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            WaitingFor::Priority { .. }
+                if matches!(
+                    runner.state().phase,
+                    Phase::DeclareAttackers | Phase::DeclareBlockers
+                ) =>
+            {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    runner.combat_damage();
 }
 
 const EYE_OF_SINGULARITY: &str = "When this enchantment enters, destroy each permanent with the same name as another permanent, except for basic lands. They can't be regenerated.\nWhenever a permanent other than a basic land enters, destroy all other permanents with that name. They can't be regenerated.";
@@ -29226,8 +29264,7 @@ fn swindlers_scheme(revealed_is_instant: bool) -> (bool, i32, Zone) {
         s.add_creature_to_library_top(P0, "Ogro", 3, 3).id()
     };
     let mut runner = s.build();
-    runner.state_mut().active_player = P1;
-    runner.state_mut().priority_player = P1;
+    hand_turn_to(&mut runner, P1);
     give_mana(&mut runner, 1, &[ManaType::Blue]);
     let hand_before = runner.state().players[1].hand.len();
     runner.cast(spell).commit();
@@ -29299,23 +29336,8 @@ fn mangaras_equity(attacker_color: engine::types::mana::ManaColor) -> (i32, u32)
         },
     );
     assert_eq!(runner.state().objects[&equity].zone, Zone::Battlefield);
-    runner.state_mut().active_player = P1;
-    runner.state_mut().priority_player = P1;
-    runner.advance_to_combat();
-    runner
-        .declare_attackers(&[(attacker, AttackTarget::Player(P0))])
-        .expect("ataca");
-    for _ in 0..8 {
-        if matches!(
-            runner.state().waiting_for,
-            WaitingFor::DeclareBlockers { .. }
-        ) {
-            break;
-        }
-        runner.act(GameAction::PassPriority).expect("passa");
-    }
-    runner.declare_blockers(&[]).expect("sem bloqueio");
-    runner.combat_damage();
+    hand_turn_to(&mut runner, P1);
+    attack_unblocked(&mut runner, &[(attacker, AttackTarget::Player(P0))]);
     drive(
         &mut runner,
         &Answers {
@@ -29446,34 +29468,14 @@ fn case_of_the_gateway_express(attackers: usize) -> (u32, i32) {
         },
     );
     let wall_damage = runner.state().objects[&wall].damage_marked;
-    runner.advance_to_combat();
     let attacks: Vec<_> = mine
         .iter()
         .take(attackers)
         .map(|id| (*id, AttackTarget::Player(P1)))
         .collect();
-    runner.declare_attackers(&attacks).expect("ataca");
-    for _ in 0..8 {
-        if matches!(
-            runner.state().waiting_for,
-            WaitingFor::DeclareBlockers { .. }
-        ) {
-            break;
-        }
-        runner.act(GameAction::PassPriority).expect("passa");
-    }
-    runner.declare_blockers(&[]).expect("sem bloqueio");
-    runner.combat_damage();
+    attack_unblocked(&mut runner, &attacks);
     runner.advance_to_end_step();
-    drive(
-        &mut runner,
-        &Answers {
-            accept: true,
-            pay: false,
-            targets: &[],
-            option: None,
-        },
-    );
+    runner.advance_until_stack_empty();
     let power = runner.state().objects[&mine[0]].power.unwrap_or_default();
     (wall_damage, power)
 }
@@ -29530,24 +29532,12 @@ fn the_inner_light(attackers: &[usize]) -> usize {
         "o capítulo II foi alcançado"
     );
     let hand_before = runner.state().players[0].hand.len();
-    runner.advance_to_combat();
     let pool = [rhino, bear];
     let attacks: Vec<_> = attackers
         .iter()
         .map(|i| (pool[*i], AttackTarget::Player(P1)))
         .collect();
-    runner.declare_attackers(&attacks).expect("ataca");
-    for _ in 0..8 {
-        if matches!(
-            runner.state().waiting_for,
-            WaitingFor::DeclareBlockers { .. }
-        ) {
-            break;
-        }
-        runner.act(GameAction::PassPriority).expect("passa");
-    }
-    runner.declare_blockers(&[]).expect("sem bloqueio");
-    runner.combat_damage();
+    attack_unblocked(&mut runner, &attacks);
     drive(
         &mut runner,
         &Answers {

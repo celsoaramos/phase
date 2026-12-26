@@ -23930,14 +23930,15 @@ impl AbilityCost {
             }
             | Effect::GainControl {
                 target: filter @ TargetFilter::Typed(_),
-            }
+            } => Some(filter),
             // CR 118.3 + CR 400.3: "put a card from your graveyard on the bottom of your
-            // library" (Anurid Scavenger) — one chosen card per leg, to its owner's library.
-            | Effect::PutAtLibraryPosition {
-                count: QuantityExpr::Fixed { value: 1 },
+            // library" (Anurid Scavenger) — one chosen card per leg, to its owner's
+            // library; "put two cards …" (Gurzigost) is one chosen card per card named.
+            Effect::PutAtLibraryPosition {
+                count: QuantityExpr::Fixed { value },
                 target: filter @ TargetFilter::Typed(_),
                 ..
-            } => Some(filter),
+            } if *value >= 1 => Some(filter),
             _ => None,
         }
     }

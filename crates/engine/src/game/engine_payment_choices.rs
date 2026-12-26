@@ -2512,15 +2512,33 @@ fn chosen_object_effect_legs(cost: &AbilityCost) -> Option<(&Effect, u32)> {
             _ => None,
         }
     }
-    match cost {
+    let (effect, repetitions) = match cost {
         AbilityCost::Composite { costs } => {
             let (first, rest) = costs.split_first()?;
             let effect = leg_effect(first)?;
             rest.iter()
                 .all(|leg| leg == first)
-                .then(|| (effect, u32::try_from(costs.len()).unwrap_or(u32::MAX)))
+                .then(|| (effect, u32::try_from(costs.len()).unwrap_or(u32::MAX)))?
         }
-        leaf => leg_effect(leaf).map(|effect| (effect, 1)),
+        leaf => (leg_effect(leaf)?, 1),
+    };
+    Some((
+        effect,
+        repetitions.saturating_mul(chosen_objects_per_leg(effect)),
+    ))
+}
+
+/// CR 118.3 + CR 400.3: how many objects one leg of a chosen-object effect cost
+/// names — "put two cards from your graveyard on the bottom of your library"
+/// (Gurzigost) is two separate choices of one card each; every other leg acts on
+/// the single object chosen for it.
+fn chosen_objects_per_leg(effect: &Effect) -> u32 {
+    match effect {
+        Effect::PutAtLibraryPosition {
+            count: crate::types::ability::QuantityExpr::Fixed { value },
+            ..
+        } => u32::try_from(*value).unwrap_or(1).max(1),
+        _ => 1,
     }
 }
 
@@ -2535,12 +2553,13 @@ fn apply_chosen_object_effect(
     object: ObjectId,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EngineError> {
-    let leg = ResolvedAbility::new(
-        effect.clone(),
-        vec![TargetRef::Object(object)],
-        source_id,
-        payer,
-    );
+    // CR 118.3: each leg acts on exactly the one object chosen for it, so a
+    // multi-card library placement moves only that card here.
+    let mut effect = effect.clone();
+    if let Effect::PutAtLibraryPosition { count, .. } = &mut effect {
+        *count = crate::types::ability::QuantityExpr::Fixed { value: 1 };
+    }
+    let leg = ResolvedAbility::new(effect, vec![TargetRef::Object(object)], source_id, payer);
     effects::resolve_effect(state, &leg, events)
         .map_err(|e| EngineError::InvalidAction(format!("{e:?}")))?;
     // CR 613.1b: a control change takes effect through the layer system, so the
