@@ -33255,6 +33255,35 @@ fn try_parse_target_subject_multi_target_damage_chain(
 ///
 /// Each bare continuation inherits the `put` verb and is parsed by the same
 /// counter-placement building block as the primary segment.
+/// CR 122.1: "this ability can't cause the total number of <kind> counters on
+/// ~ to be greater than <N>" — the ceiling on the source's counters of one kind
+/// that the preceding counter placement must respect. Returns the kind and N.
+fn parse_self_counter_total_cap(text: &str) -> Option<(CounterType, i32)> {
+    let lower = text.to_lowercase();
+    let (_, (kind, cap)) = all_consuming(terminated(
+        pair(
+            preceded(
+                tag::<_, _, OracleError<'_>>("this ability can't cause the total number of "),
+                terminated(
+                    nom_primitives::parse_counter_type_typed,
+                    tag(" counters on "),
+                ),
+            ),
+            preceded(
+                pair(
+                    alt((tag("~"), tag("this creature"), tag("it"))),
+                    tag(" to be greater than "),
+                ),
+                nom_primitives::parse_number,
+            ),
+        ),
+        opt(char('.')),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some((kind, i32::try_from(cap).ok()?))
+}
+
 /// CR 601.2c + CR 115.1d: "[then] choose another target [noun] for each <count>"
 /// — the continuation of a choose-target instruction that announces one more
 /// target of the same kind per counted unit. Returns the target the phrase
@@ -65071,6 +65100,43 @@ fn parse_effect_chain_ir_body(
                         .where_x_player_antecedents(inherited_where_x_antecedents)
                         .push();
                     continue;
+                }
+            }
+        }
+
+        // CR 122.1 + CR 608.2c: "This ability can't cause the total number of
+        // +1/+0 counters on ~ to be greater than N" (Clockwork Beast, Avian, Swarm,
+        // Steed) caps the preceding "put up to X <kind> counters on ~": the chosen
+        // number can't exceed N minus the counters of that kind already there.
+        if let Some((cap_kind, cap)) = parse_self_counter_total_cap(normalized_text) {
+            if let Some(prev) = builder.last_mut() {
+                if let Effect::PutCounter {
+                    counter_type,
+                    count: QuantityExpr::UpTo { max },
+                    target: TargetFilter::SelfRef,
+                } = prev.parsed.effect.as_mut()
+                {
+                    if *counter_type == cap_kind {
+                        let room = QuantityExpr::ClampMin {
+                            inner: Box::new(QuantityExpr::Difference {
+                                left: Box::new(QuantityExpr::Fixed { value: cap }),
+                                right: Box::new(QuantityExpr::Ref {
+                                    qty: QuantityRef::CountersOn {
+                                        scope: ObjectScope::Source,
+                                        counter_type: Some(cap_kind),
+                                    },
+                                }),
+                            }),
+                            minimum: 0,
+                        };
+                        let printed =
+                            std::mem::replace(max.as_mut(), QuantityExpr::Fixed { value: 0 });
+                        **max = QuantityExpr::Min {
+                            exprs: vec![printed, room],
+                        };
+                        prev.boundary = chunk.boundary_after;
+                        continue;
+                    }
                 }
             }
         }

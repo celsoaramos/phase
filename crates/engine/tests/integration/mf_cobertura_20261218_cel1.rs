@@ -28949,3 +28949,61 @@ fn winnow_destroys_a_permanent_sharing_its_name_and_draws() {
 fn winnow_spares_a_uniquely_named_permanent_and_still_draws() {
     assert_eq!(winnow(false), (Zone::Battlefield, 1));
 }
+
+const CLOCKWORK_BEAST: &str = "This creature enters with seven +1/+0 counters on it.\nAt end of combat, if this creature attacked or blocked this combat, remove a +1/+0 counter from it.\n{X}, {T}: Put up to X +1/+0 counters on this creature. This ability can't cause the total number of +1/+0 counters on this creature to be greater than seven. Activate only during your upkeep.";
+
+/// Clockwork Beast com `before` marcadores +1/+0 ativa a terceira habilidade
+/// na manutenção de P0 com X = `x`, pondo o máximo permitido. Devolve os
+/// marcadores +1/+0 no fim.
+fn clockwork_beast(before: u32, x: u32) -> u32 {
+    use engine::types::counter::parse_counter_type;
+    let plus_one_zero = parse_counter_type("+1/+0");
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Upkeep);
+    let beast = s
+        .add_creature_from_oracle(P0, "Clockwork Beast", 0, 4, CLOCKWORK_BEAST)
+        .id();
+    let mut runner = s.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&beast).unwrap();
+        obj.summoning_sick = false;
+        obj.counters.insert(plus_one_zero.clone(), before);
+    }
+    give_mana(&mut runner, 0, &vec![ManaType::Colorless; x as usize]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: beast,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a habilidade de X");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseXValue { .. } => {
+                runner
+                    .act(GameAction::ChooseX { value: x })
+                    .expect("anuncia X");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    runner.state().objects[&beast]
+        .counters
+        .get(&plus_one_zero)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[test]
+fn clockwork_beast_stops_adding_counters_at_seven() {
+    assert_eq!(clockwork_beast(5, 4), 7);
+}
+
+#[test]
+fn clockwork_beast_adds_up_to_x_below_its_ceiling() {
+    assert_eq!(clockwork_beast(5, 1), 6);
+}

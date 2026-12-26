@@ -3484,3 +3484,61 @@ fn another_permanent_with_the_same_name_gates_the_target() {
         "{name}: the draw is unconditional"
     );
 }
+
+/// CR 122.1: "This ability can't cause the total number of +1/+0 counters on ~
+/// to be greater than N" caps the preceding "put up to X" on the source at N
+/// minus the counters of that kind already there (Clockwork Beast, Avian, Swarm,
+/// Steed).
+#[test]
+fn self_counter_ceiling_caps_the_up_to_placement() {
+    use crate::types::ability::{QuantityExpr, QuantityRef};
+    for (name, text, cap) in [
+        (
+            "Clockwork Beast",
+            "This creature enters with seven +1/+0 counters on it.\nAt end of combat, if this creature attacked or blocked this combat, remove a +1/+0 counter from it.\n{X}, {T}: Put up to X +1/+0 counters on this creature. This ability can't cause the total number of +1/+0 counters on this creature to be greater than seven. Activate only during your upkeep.",
+            7,
+        ),
+        (
+            "Clockwork Swarm",
+            "This creature enters with four +1/+0 counters on it.\nThis creature can't be blocked by Walls.\nAt end of combat, if this creature attacked or blocked this combat, remove a +1/+0 counter from it.\n{X}, {T}: Put up to X +1/+0 counters on this creature. This ability can't cause the total number of +1/+0 counters on this creature to be greater than four. Activate only during your upkeep.",
+            4,
+        ),
+    ] {
+        let parsed = crate::parser::oracle::parse_oracle_text(
+            text,
+            name,
+            &[],
+            &["Artifact".to_string(), "Creature".to_string()],
+            &[],
+        );
+        assert!(parsed.parse_warnings.is_empty(), "{name}: {:?}", parsed.parse_warnings);
+        assert!(
+            !format!("{parsed:?}").contains("Unimplemented"),
+            "{name}: {parsed:#?}"
+        );
+        let activated = parsed
+            .abilities
+            .iter()
+            .find(|a| matches!(*a.effect, Effect::PutCounter { .. }))
+            .expect("the placement");
+        let Effect::PutCounter {
+            count: QuantityExpr::UpTo { max },
+            ..
+        } = activated.effect.as_ref()
+        else {
+            panic!("{name}: {activated:#?}");
+        };
+        let QuantityExpr::Min { exprs } = max.as_ref() else {
+            panic!("{name}: {max:?}");
+        };
+        assert!(
+            matches!(&exprs[0], QuantityExpr::Ref { qty: QuantityRef::Variable { .. } }),
+            "{name}: {exprs:?}"
+        );
+        assert!(
+            format!("{:?}", exprs[1]).contains(&format!("Fixed {{ value: {cap} }}")),
+            "{name}: {exprs:?}"
+        );
+        assert!(activated.sub_ability.is_none(), "{name}: the cap is not its own instruction");
+    }
+}
