@@ -2701,6 +2701,17 @@ pub(crate) fn recover_terminal_resolution_rest_on_restore(
         }
     }
 
+    // CR 608.2n + CR 603.3d: a published window may still hold the carrier of a
+    // resolution that finished before it opened — a venture whose room ability
+    // went on the stack, a "when you do" trigger whose target was just chosen.
+    // The next action retires it before doing anything else, so a game saved in
+    // that window is sound; retire it here the same way. One that is not
+    // finished, that still owes its spell's final part, or that no stack pop
+    // installed (`resolving_stack_metadata` records the pop) is refused below.
+    if state.stack_resolution_session.is_none() && state.resolving_stack_metadata.is_some() {
+        retire_resolution_finished_before_action(state);
+    }
+
     if matches!(state.waiting_for, WaitingFor::Priority { .. })
         && state.stack_resolution_session.is_none()
         && (state.resolving_stack_entry.is_some() || state.pending_resolution_completion.is_some())

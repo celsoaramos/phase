@@ -6,17 +6,16 @@
 //! CR 406.3: a player instructed to look at cards and then exile them face down
 //! may continue to look at them. The look-then-exile fold keeps the
 //! controller's look via a conceal on the just-published exiled set — without
-//! it the cards are redacted even from their controller. Scope: look access
-//! only. This test declines the trailing cast offer; accepted-cast
-//! resolution-time selection (one eligible spell onto the stack during
-//! resolution, CR 608.2g) is a separate pre-existing defect, still open.
+//! it the cards are redacted even from their controller. CR 608.2g: the
+//! trailing free cast is made as the trigger resolves, one eligible spell from
+//! a one-cast window over the cards exiled with Scarlet Witch.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::visibility::filter_state_for_viewer;
-use engine::types::ability::{CastingPermission, ExileGrantCostProvenance};
+use engine::types::ability::{CastingPermission, TargetRef};
 use engine::types::actions::GameAction;
-use engine::types::game_state::{ExileLinkKind, WaitingFor};
+use engine::types::game_state::{CastOfferKind, ExileLinkKind, WaitingFor};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 use engine::types::ObjectId;
@@ -76,6 +75,15 @@ fn scarlet_witch_exile_keeps_controller_look_but_hides_from_opponent() {
                     .act(GameAction::DecideOptionalEffect { accept: false })
                     .expect("decline the cast");
             }
+            WaitingFor::CastOffer {
+                kind: CastOfferKind::FreeCastWindow { .. },
+                ..
+            } => {
+                declined += 1;
+                runner
+                    .act(GameAction::FreeCastWindowChoice { selection: None })
+                    .expect("decline the cast");
+            }
             other => panic!("unexpected prompt while driving Scarlet's trigger: {other:?}"),
         }
     }
@@ -126,15 +134,14 @@ fn scarlet_witch_exile_keeps_controller_look_but_hides_from_opponent() {
 /// CR 406.3b: "A player may cast such a spell only if they are allowed to
 /// look at the face-down card in exile and if the resulting spell has the
 /// specified qualities." Real Lightning Bolt + Shock (noncreature spells)
-/// sit atop the controller's library. Under the standing
-/// `PER_OBJECT_LINGERING` driver (F2, still open) "reach" means the accept
-/// writes the without-paying grant on each of them — this test accepts and
-/// asserts both grants, not a resolution-time selection (which F2 covers).
+/// sit atop the controller's library. CR 608.2g: both are offered in a
+/// one-cast window as the trigger resolves; P0 casts Lightning Bolt at P1 and
+/// Shock stays in exile with no lingering grant ("a ... spell" is one cast).
 /// Concealment emits no zone moves, so a fix that only preserves the ledger
 /// or the pile read — but not the current resolution's exile batch — leaves
-/// both grants missing and fails here.
+/// both spells out of the window and fails here.
 #[test]
-fn scarlet_witch_first_hit_accept_grants_both_exiled_spells() {
+fn scarlet_witch_first_hit_offers_both_exiled_spells_for_one_cast() {
     let Some(db) = shared_card_db() else {
         return;
     };
@@ -180,15 +187,44 @@ fn scarlet_witch_first_hit_accept_grants_both_exiled_spells() {
             } => {
                 assert_eq!(player, P0, "the offer goes to Scarlet's controller");
                 assert_eq!(source_id, scarlet, "the offer comes from Scarlet Witch");
-                accepted += 1;
                 runner
                     .act(GameAction::DecideOptionalEffect { accept: true })
                     .expect("accept the cast");
             }
+            WaitingFor::CastOffer {
+                player,
+                kind:
+                    CastOfferKind::FreeCastWindow {
+                        mut candidates,
+                        remaining_casts,
+                        ..
+                    },
+                ..
+            } => {
+                assert_eq!(player, P0, "the offer goes to Scarlet's controller");
+                assert_eq!(remaining_casts, Some(1), "one spell is cast");
+                candidates.sort();
+                let mut both = vec![bolt, shock];
+                both.sort();
+                assert_eq!(candidates, both, "both exiled spells are offered");
+                accepted += 1;
+                runner
+                    .act(GameAction::FreeCastWindowChoice {
+                        selection: Some(bolt),
+                    })
+                    .expect("cast Lightning Bolt");
+            }
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Player(P1)),
+                    })
+                    .expect("Lightning Bolt targets P1");
+            }
             other => panic!("unexpected prompt while driving Scarlet's trigger: {other:?}"),
         }
     }
-    assert_eq!(accepted, 1, "the optional cast was offered exactly once");
+    assert_eq!(accepted, 1, "the free cast was offered exactly once");
     assert!(
         runner.state().stack.is_empty(),
         "resolution returns to an empty stack"
@@ -199,33 +235,25 @@ fn scarlet_witch_first_hit_accept_grants_both_exiled_spells() {
     );
 
     let state = runner.state();
-    for id in [bolt, shock] {
-        assert_eq!(
-            state.objects[&id].zone,
-            Zone::Exile,
-            "both top cards are exiled"
-        );
-        assert!(
-            state.objects[&id].face_down,
-            "exiled cards are face down (CR 406.3)"
-        );
-        assert!(
-            state.objects[&id]
-                .casting_permissions
-                .iter()
-                .any(|permission| matches!(
-                    permission,
-                    CastingPermission::ExileWithAltCost {
-                        cost,
-                        cost_provenance: ExileGrantCostProvenance::Alternative,
-                        granted_to: Some(grantee),
-                        source_id: Some(source),
-                        ..
-                    } if *grantee == P0
-                        && *source == scarlet
-                        && *cost == engine::types::mana::ManaCost::zero()
-                )),
-            "the existing lingering driver receives this first-hit candidate"
-        );
-    }
+    assert_eq!(
+        state.players[1].life, 14,
+        "3 combat damage, then Lightning Bolt resolved at P1"
+    );
+    assert_eq!(state.objects[&bolt].zone, Zone::Graveyard);
+    assert_eq!(
+        state.objects[&shock].zone,
+        Zone::Exile,
+        "Shock stays exiled"
+    );
+    assert!(
+        state.objects[&shock].face_down,
+        "Shock stays face down (CR 406.3)"
+    );
+    assert!(
+        !state.objects[&shock]
+            .casting_permissions
+            .iter()
+            .any(|permission| matches!(permission, CastingPermission::ExileWithAltCost { .. })),
+        "the one cast was spent: Shock keeps no lingering grant"
+    );
 }

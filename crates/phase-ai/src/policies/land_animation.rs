@@ -7,17 +7,19 @@
 //! requirements, and combat value.
 
 use engine::game::game_object;
-use engine::types::ability::{Effect, ManaProduction};
+use engine::types::ability::{AbilityCost, Effect, ManaProduction};
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::game_state::GameState;
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
+use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 
 use super::activation::turn_only;
 use super::context::PolicyContext;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
+use crate::features::aristocrats::filter_references_creature_you_control;
 use crate::features::DeckFeatures;
 
 /// Penalty applied by the `is_only_source_of_color` arm.
@@ -178,6 +180,16 @@ impl TacticalPolicy for LandAnimationPolicy {
             return PolicyVerdict::reject(PolicyReason::new("land_animation_summoning_sick"));
         }
 
+        // MagicFinder "jogada ruim do robô" 4d86989e, revisited on 25/12/2026: Restless
+        // Anchorage animated in the robot's own end step.
+        if crate::manland::animation_ends_this_turn(ability_def)
+            && no_combat_left_this_turn(ctx.state)
+            && ctx.state.stack.is_empty()
+            && !can_spend_a_creature(ctx)
+        {
+            return PolicyVerdict::reject(PolicyReason::new("land_animation_no_combat_left"));
+        }
+
         // Check if this is the only source of a critical color
         let is_critical_color_source = is_only_source_of_color(ctx, *source_id);
         if is_critical_color_source {
@@ -195,6 +207,47 @@ impl TacticalPolicy for LandAnimationPolicy {
             reason: PolicyReason::new("land_animation_score"),
         }
     }
+}
+
+/// CR 508.1 + CR 509.1 + CR 514.2: attackers and blockers have been declared (or can no
+/// longer be) and no extra phase is owed, so a creature that lasts until end of turn
+/// neither attacks nor blocks.
+fn no_combat_left_this_turn(state: &GameState) -> bool {
+    state.extra_phases.is_empty()
+        && matches!(
+            state.phase,
+            Phase::EndCombat | Phase::PostCombatMain | Phase::End
+        )
+}
+
+/// Whether the AI controls something a creature pays for outside combat: a "sacrifice a
+/// creature" cost, or a permanent creatures tap for (crew, saddle, station). Then the
+/// animated land may still be worth having. A permanent that sacrifices itself (Map,
+/// Treasure) is not one.
+fn can_spend_a_creature(ctx: &PolicyContext<'_>) -> bool {
+    fn sacrifices_a_creature(cost: &AbilityCost) -> bool {
+        match cost {
+            AbilityCost::Sacrifice(cost) => filter_references_creature_you_control(&cost.target),
+            AbilityCost::Composite { costs } => costs.iter().any(sacrifices_a_creature),
+            _ => false,
+        }
+    }
+    ctx.state.battlefield.iter().any(|id| {
+        ctx.state.objects.get(id).is_some_and(|object| {
+            object.controller == ctx.ai_player
+                && (object
+                    .abilities
+                    .iter()
+                    .filter_map(|ability| ability.cost.as_ref())
+                    .any(sacrifices_a_creature)
+                    || object.keywords.iter().any(|keyword| {
+                        matches!(
+                            keyword,
+                            Keyword::Crew { .. } | Keyword::Saddle(..) | Keyword::Station
+                        )
+                    }))
+        })
+    })
 }
 
 /// Check if this land is the only source of a critical color for the AI.
@@ -978,6 +1031,36 @@ mod tests {
         }
         let verdict = verdict_at(runner.state(), vault, index);
         assert_ne!(reason_kind(&verdict), "land_animation_summoning_sick");
+    }
+
+    /// Flag 4d86989e: once combat is over, "until end of turn" buys nothing.
+    #[test]
+    fn mutavault_is_not_animated_after_combat() {
+        let after = |phase: Phase, player: PlayerId, outlet: bool| {
+            let (mut runner, vault, index) =
+                oracle_board("Mutavault", MUTAVAULT, &[(ManaColor::Green, 2)]);
+            let s = runner.state_mut();
+            s.phase = phase;
+            s.active_player = player;
+            if outlet {
+                s.objects
+                    .get_mut(&vault)
+                    .unwrap()
+                    .keywords
+                    .push(Keyword::Station);
+            }
+            reason_kind(&verdict_at(runner.state(), vault, index)).to_string()
+        };
+        for player in [P0, P1] {
+            for phase in [Phase::PostCombatMain, Phase::End] {
+                assert_eq!(after(phase, player, false), "land_animation_no_combat_left");
+                assert_ne!(after(phase, player, true), "land_animation_no_combat_left");
+            }
+            assert_ne!(
+                after(Phase::PreCombatMain, player, false),
+                "land_animation_no_combat_left"
+            );
+        }
     }
 
     /// An opponent's until-end-of-turn effect on `target`, timestamped after

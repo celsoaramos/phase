@@ -19030,6 +19030,16 @@ fn finalize_cast_with_phyrexian_choices_inner(
                 .linked_exile
                 .clone_from(&pending.linked_exile);
         }
+        // CR 400.7d + CR 608.2k: the creature returned to pay this alternative
+        // cost is the spell's cost-paid object ("the mana value of the returned
+        // creature", Scarlet Spider, Ben Reilly). Captured while it is still on
+        // the battlefield (CR 608.2h).
+        publish_cost_move_paid_objects(
+            state,
+            &mut resume_pending,
+            &[returned_creature],
+            "a creature returned for Sneak or Web-slinging must exist while its cost is paid",
+        );
         return finish_cost_object_moves(
             state,
             player,

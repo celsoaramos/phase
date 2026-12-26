@@ -4041,6 +4041,9 @@ fn parse_target_demonstrative_subject(
 enum TargetAnaphorSubject {
     Demonstrative(AnaphorNoun, DemonstrativeRoute),
     PronounIt,
+    /// CR 115.1: "that target" names the chain's declared target, whatever
+    /// kind it is ("any target" may be a player, for which no type matches).
+    ThatTarget,
 }
 
 /// CR 110.4: Checks whether a `TypeFilter` can occur on a permanent on the battlefield.
@@ -4134,6 +4137,7 @@ fn parse_target_type_membership_condition<'a>(
             preceded(tag("that "), parse_demonstrative_noun),
             |(noun, route)| TargetAnaphorSubject::Demonstrative(noun, route),
         ),
+        value(TargetAnaphorSubject::ThatTarget, tag("that target")),
         value(TargetAnaphorSubject::PronounIt, tag("it")),
     ))
     .parse(input)?;
@@ -4187,6 +4191,18 @@ fn parse_target_type_membership_condition<'a>(
                 || slot_zone_class(slot) != AnaphorZoneClass::BattlefieldPermanent
                 || condition_remainder_contains_card_word(rest)
             {
+                return Err(oracle_err(input));
+            }
+        }
+        TargetAnaphorSubject::ThatTarget => {
+            // CR 115.1 + CR 608.2c: "It deals X plus 1 damage instead if that
+            // target is a creature or planeswalker" (Light Up the Night) tests the
+            // declared target as the spell resolves. The phrase itself names a
+            // target the chain declared — "any target" included, which is no
+            // object filter, so `declared_object_target` is not required; a
+            // player chosen for it matches no type (CR 115.1). Present tense
+            // only: the current state of the target is read.
+            if matches!(tense, ReferentTense::Past) {
                 return Err(oracle_err(input));
             }
         }
@@ -8944,6 +8960,22 @@ pub(crate) fn parse_phase_name_set(
         value(vec![Phase::EndCombat], tag("end of combat step")),
         value(vec![Phase::End], tag("end step")),
         value(vec![Phase::Cleanup], tag("cleanup step")),
+        // CR 506.1: bare "combat" names the whole combat phase ("You can't
+        // activate this ability during combat", Djinn of Infinite Deceits).
+        // Last, so every "combat …" step name above wins first.
+        value(
+            vec![
+                Phase::BeginCombat,
+                Phase::DeclareAttackers,
+                Phase::DeclareBlockers,
+                Phase::CombatDamage,
+                Phase::EndCombat,
+            ],
+            terminated(
+                tag("combat"),
+                nom::combinator::not(nom::character::complete::alpha1),
+            ),
+        ),
     ))
     .parse(input)
 }
@@ -20780,6 +20812,31 @@ mod tests {
             })
             .collect();
         assert_eq!(subtypes, vec!["Mutant", "Ninja", "Turtle"]);
+    }
+
+    /// CR 115.1 + CR 608.2c: "that target is a creature or planeswalker" (Light
+    /// Up the Night) tests the declared target's current types, even when the
+    /// declared slot is "any target" (no object filter); the past tense is not
+    /// claimed.
+    #[test]
+    fn target_type_membership_that_target_reads_present_types() {
+        let cond = parse_target_type_membership_condition_text(
+            "that target is a creature or planeswalker",
+            None,
+        );
+        let Some(AbilityCondition::TargetMatchesFilter {
+            filter: TargetFilter::Or { filters },
+            use_lki: false,
+            ..
+        }) = cond
+        else {
+            panic!("expected an Or over creature/planeswalker, got {cond:?}");
+        };
+        assert_eq!(filters.len(), 2);
+        assert!(
+            parse_target_type_membership_condition_text("that target was a creature", None)
+                .is_none()
+        );
     }
 
     /// CR 400.7 + CR 608.2c: past-tense "that creature was a Goblin" reads LKI.

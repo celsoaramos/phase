@@ -2397,6 +2397,7 @@ fn turn_face_down_effect_conceals_the_printing() {
         Effect::TurnFaceDown {
             target: TargetFilter::SelfRef,
             profile: None,
+            scope: engine::types::ability::EffectScope::Single,
         },
         vec![],
         bear,

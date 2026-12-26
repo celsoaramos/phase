@@ -8456,6 +8456,39 @@ fn static_opponent_spells_cost_more_during_your_turn() {
     ));
 }
 
+/// CR 613.4c + CR 611.3a: "<subject> gets +A/+B. It gets +C/+D instead as long
+/// as <condition>" reads its condition through the shared static-condition
+/// authority — the base bonus is gated by `Not(cond)`, the instead bonus by
+/// `cond` (Precipitous Drop, Mind Carver, So Tiny).
+#[test]
+fn bonus_instead_as_long_as_reads_any_static_condition() {
+    let defs = parse_static_line_multi(
+        "Enchanted creature gets -2/-2. It gets -5/-5 instead as long as you've completed a dungeon.",
+    );
+    let conditions: Vec<_> = defs.iter().map(|d| d.condition.clone()).collect();
+    assert_eq!(
+        conditions,
+        vec![
+            Some(StaticCondition::Not {
+                condition: Box::new(StaticCondition::CompletedADungeon),
+            }),
+            Some(StaticCondition::CompletedADungeon),
+        ]
+    );
+    let defs = parse_static_line_multi(
+        "Equipped creature gets +1/+0. It gets +3/+1 instead as long as an opponent has eight or more cards in their graveyard.",
+    );
+    assert_eq!(defs.len(), 2, "{defs:?}");
+    assert!(matches!(
+        &defs[1].condition,
+        Some(StaticCondition::QuantityComparison {
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 8 },
+            ..
+        })
+    ));
+}
+
 /// CR 604.1: a LEADING "during turns other than yours, " / "during your turn, "
 /// timing clause on a cost modifier lowers to the negated / affirmative
 /// `StaticCondition` instead of being dropped (Geyser Drake, Naiad of Hidden
@@ -18346,6 +18379,102 @@ fn graveyard_keyword_grant_clause_flashback() {
         }
         other => panic!("expected instant/sorcery graveyard filter, got {other:?}"),
     }
+}
+
+/// CR 702.138d: "[This permanent] escapes with \"[ability]\"" grants the
+/// quoted ability to the permanent itself while it escaped (the persistent
+/// escape marker, CR 702.138b). Any self-reference subject; a trigger or an
+/// activated ability; a trailing clause past the quote is refused.
+/// CR 615.12 + CR 604.1: a bare "Damage can't be prevented." is a static
+/// covering every source (Leyline of Punishment, Everlasting Torment); a
+/// stated duration is a resolving spell's restriction, not this static.
+#[test]
+fn bare_damage_cant_be_prevented_is_a_global_static() {
+    let def = parse_static_line("Damage can't be prevented.").expect("static");
+    assert_eq!(def.mode, StaticMode::DamageCantBePrevented);
+    assert_eq!(def.affected, Some(TargetFilter::Any));
+    assert!(def.condition.is_none());
+    assert!(parse_static_line("Damage can't be prevented this turn.")
+        .is_none_or(|def| def.mode != StaticMode::DamageCantBePrevented));
+}
+
+/// CR 120.3 + CR 702.80a + CR 702.90b: "All damage is dealt [to you] as
+/// though its source had <wither|infect>." names the recipient in `affected`
+/// and keeps a leading gate; a keyword with no damage result is not read.
+#[test]
+fn damage_dealt_as_though_source_had_names_recipient_and_keyword() {
+    use crate::types::keywords::KeywordKind;
+    let def =
+        parse_static_line("All damage is dealt as though its source had wither.").expect("wither");
+    assert_eq!(
+        def.mode,
+        StaticMode::DamageDealtAsThoughSourceHad {
+            keyword: KeywordKind::Wither
+        }
+    );
+    assert_eq!(def.affected, Some(TargetFilter::Any));
+    let def = parse_static_line(
+        "As long as you have 0 or less life, all damage is dealt to you as though its source had infect.",
+    )
+    .expect("infect");
+    assert_eq!(
+        def.mode,
+        StaticMode::DamageDealtAsThoughSourceHad {
+            keyword: KeywordKind::Infect
+        }
+    );
+    assert_eq!(def.affected, Some(TargetFilter::Controller));
+    assert!(matches!(
+        def.condition,
+        Some(StaticCondition::QuantityComparison { .. })
+    ));
+    assert!(
+        parse_static_line("All damage is dealt as though its source had flying.")
+            .is_none_or(|def| !matches!(def.mode, StaticMode::DamageDealtAsThoughSourceHad { .. }))
+    );
+}
+
+#[test]
+fn self_escapes_with_quoted_ability_is_an_escape_gated_self_grant() {
+    for (line, trigger) in [
+        (
+            "~ escapes with \"Whenever ~ deals combat damage to a player, draw a card.\"",
+            true,
+        ),
+        ("This creature escapes with \"{T}: Add {G}.\"", false),
+    ] {
+        let def = parse_static_line(line).unwrap_or_else(|| panic!("{line}"));
+        assert_eq!(def.affected, Some(TargetFilter::SelfRef), "{line}");
+        assert_eq!(
+            def.condition,
+            Some(StaticCondition::CastVariantPaid {
+                variant: crate::types::ability::CastVariantPaid::Escape,
+            }),
+            "{line}"
+        );
+        let grants_trigger = def
+            .modifications
+            .iter()
+            .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. }));
+        let grants_ability = def
+            .modifications
+            .iter()
+            .any(|m| matches!(m, ContinuousModification::GrantAbility { .. }));
+        assert_eq!(
+            (grants_trigger, grants_ability),
+            (trigger, !trigger),
+            "{line}"
+        );
+    }
+    assert!(
+        parse_static_line("~ escapes with \"{T}: Add {G}.\" and it gains haste.").is_none_or(
+            |def| def.condition
+                != Some(StaticCondition::CastVariantPaid {
+                    variant: crate::types::ability::CastVariantPaid::Escape,
+                })
+        ),
+        "a clause past the quote is not part of the grant"
+    );
 }
 
 #[test]

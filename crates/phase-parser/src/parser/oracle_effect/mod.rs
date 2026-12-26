@@ -27581,6 +27581,12 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
     let numeric_ast = imperative::parse_numeric_imperative_ast(numeric_base, &numeric_base_lower);
     let quantity_ctx = for_each_quantity_context(base_no_duration, numeric_ast.as_ref(), ctx);
 
+    if let Some(clause) =
+        try_parse_draw_for_each_another_target_player(for_each_clause, numeric_ast.as_ref(), ctx)
+    {
+        return Some(clause);
+    }
+
     // Parse the "for each" clause into a QuantityExpr. Try the full clause
     // before stripping duration-like suffixes: "this turn" is part of
     // counter-history quantities, not an effect duration.
@@ -27609,6 +27615,7 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
                     effect,
                     base_duration.or(census_duration),
                     for_each_clause_target_controller_filter(census_clause),
+                    ctx,
                 ),
                 None => parsed_clause(Effect::unimplemented(
                     "counter_kinds_pronoun_antecedent",
@@ -27661,7 +27668,7 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
         let effect =
             imperative::lower_numeric_imperative_effect(ast.with_for_each_quantity(quantity));
         let effect = thread_for_each_subject(effect, base_no_duration, ctx);
-        let mut clause = parsed_for_each_quantity_effect(effect, duration, reference_target);
+        let mut clause = parsed_for_each_quantity_effect(effect, duration, reference_target, ctx);
         // CR 115.6 + CR 601.2c: this producer threads the subject and lowers
         // directly, bypassing `lower_clause_ast`, so it makes the same fixup
         // call the clause junction makes — P5 write gate, announced
@@ -27960,6 +27967,62 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
     None
 }
 
+/// CR 115.3 + CR 115.4 + CR 601.2c: "Draw a card for each creature target player
+/// controls, then draw a card for each creature another target player controls"
+/// (Biomantic Mastery). "Another target player" is a second target that must
+/// differ from the player already chosen, so the clause announces its own
+/// player slot and counts that player's permanents. Declines without an earlier
+/// player target, and for every effect other than the controller's draw, whose
+/// slot carries no distinctness.
+#[inline(never)]
+fn try_parse_draw_for_each_another_target_player(
+    for_each_clause: &str,
+    numeric_ast: Option<&NumericImperativeAst>,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    if !ctx.chain_prior_targeted_player {
+        return None;
+    }
+    let (_, population) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" another target player controls"),
+        (tag(" another target player controls"), opt(tag("."))),
+    ))
+    .parse(for_each_clause.trim_end())
+    .ok()?;
+    let quantity = super::oracle_quantity::parse_for_each_clause_expr(&format!(
+        "{population} target player controls"
+    ))?;
+    let effect = imperative::lower_numeric_imperative_effect(
+        numeric_ast?.clone().with_for_each_quantity(quantity),
+    );
+    if !matches!(
+        effect,
+        Effect::Draw {
+            target: TargetFilter::Controller,
+            ..
+        }
+    ) {
+        return None;
+    }
+    Some(parsed_for_each_quantity_effect(
+        effect,
+        None,
+        // A bare untyped "other than earlier targets" is the CR 115.4 any-target
+        // shape; the player leg keeps this slot to players.
+        Some(TargetFilter::And {
+            filters: vec![
+                TargetFilter::PlayerMatching {
+                    player: Box::new(PlayerFilter::All),
+                },
+                TargetFilter::Typed(
+                    TypedFilter::default().properties(vec![FilterProp::OtherThanEarlierTargets]),
+                ),
+            ],
+        }),
+        ctx,
+    ))
+}
+
 fn for_each_clause_target_controller_filter(for_each_clause: &str) -> Option<TargetFilter> {
     nom_primitives::scan_at_word_boundaries(for_each_clause, |input| {
         alt((
@@ -27980,16 +28043,24 @@ fn parsed_for_each_quantity_effect(
     mut effect: Effect,
     duration: Option<Duration>,
     reference_target: Option<TargetFilter>,
+    ctx: &mut ParseContext,
 ) -> ParsedEffectClause {
     if let Some(target) = reference_target {
         bind_search_library_for_each_antecedent(&mut effect, &target, "");
-        if matches!(
-            effect,
-            Effect::Draw {
-                target: TargetFilter::Controller,
-                ..
+        if let Effect::Draw {
+            target: TargetFilter::Controller,
+            count,
+        } = &mut effect
+        {
+            // CR 115.1 + CR 608.2c: the phrase says "target" once, and the head
+            // below announces that player. The count names the announced player
+            // instead of announcing a second target for the same word.
+            let group = ChosenGroupId::declared_player(ctx.next_declared_player_group);
+            ctx.next_declared_player_group += 1;
+            for named in [ControllerRef::TargetPlayer, ControllerRef::TargetOpponent] {
+                rewrite_quantity_controller(count, named, ControllerRef::DeclaredPlayer { group });
             }
-        ) {
+            ctx.clause_declared_group = Some(group);
             let mut sub_ability = AbilityDefinition::new(AbilityKind::Spell, effect);
             sub_ability.duration = duration;
             return ParsedEffectClause {
@@ -50234,11 +50305,11 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     // the printed cap therefore stays unenforced, a known rules deviation
     // from CR 608.2c's "a spell" = one cast, exactly as on the base.
     //
-    // KNOWN RESIDUAL (pre-existing, deliberately NOT closed here): the singular
-    // members that state NO duration (Jeleva, Kylox's Voltstrider, Kaho, Tasha,
-    // Shell of the Last Kappa, Skyway Robber, Scarlet Witch) and any cap other than
-    // one still receive a per-object permission over the whole accumulated exile
-    // link with no shared budget. Their permission has no lifetime either, which is
+    // KNOWN RESIDUAL (pre-existing, deliberately NOT closed here): the PAID
+    // singular members that state NO duration (Kylox's Voltstrider) and any cap
+    // other than one still receive a per-object permission over the whole
+    // accumulated exile link with no shared budget. The FREE singular members
+    // with no duration are cast during resolution (see the driver below). Their permission has no lifetime either, which is
     // a separate defect from the cap; refusing them here would trade one silent rules
     // error for a large coverage loss on a class this change does not touch.
     if has_from_among_cards_exiled_with_self(rest) {
@@ -50289,6 +50360,31 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                             budget: LingeringCastBudget::SharedSingleCast,
                         },
                         bounds,
+                    )
+                })
+                .unwrap_or(CastFromZoneDriver::PER_OBJECT_LINGERING)
+        } else if mode == CardPlayMode::Cast
+            && without_paying
+            && ctx.stated_clause_duration.is_none()
+            && !clause_states_a_duration(rest)
+        {
+            // CR 608.2g + CR 607.2a: a FREE grant of exactly one cast that
+            // states no duration ("you may cast A spell from among cards exiled
+            // with ~ without paying its mana cost" — Skyway Robber, Court of
+            // Locthwain) is cast as the ability resolves, from the source's
+            // linked exile: a one-cast resolution window over that pool. A
+            // lingering permission would let a sorcery wait for a later
+            // priority window it may never legally reach (a combat-damage
+            // trigger) and would drop the one-cast bound.
+            from_among_batch_bounds(rest)
+                .filter(ResolutionCastWindow::is_exactly_one_cast)
+                .and_then(|bounds| {
+                    CastFromZoneDriver::for_batch_bounds(
+                        CastMechanism::ResolutionWindow,
+                        ResolutionCastWindow {
+                            pool: crate::types::ability::ResolutionCastPool::SourceLinked,
+                            ..bounds
+                        },
                     )
                 })
                 .unwrap_or(CastFromZoneDriver::PER_OBJECT_LINGERING)

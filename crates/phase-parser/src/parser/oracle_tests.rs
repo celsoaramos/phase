@@ -3293,6 +3293,60 @@ fn combat_damage_window_activation_gate_maps_to_before_combat_damage() {
     );
 }
 
+/// CR 602.5 + CR 500.1: "You can't activate this ability during <phase or
+/// step>" negates the named window (Djinn of Infinite Deceits: "during
+/// combat", the bare name of the whole combat phase).
+#[test]
+fn cant_activate_during_window_negates_the_phase_set() {
+    let combat = vec![
+        Phase::BeginCombat,
+        Phase::DeclareAttackers,
+        Phase::DeclareBlockers,
+        Phase::CombatDamage,
+        Phase::EndCombat,
+    ];
+    for (text, phases) in [
+        (
+            "{T}: Draw a card. You can't activate this ability during combat.",
+            combat,
+        ),
+        (
+            "{T}: Draw a card. You can't activate this ability during the end step.",
+            vec![Phase::End],
+        ),
+        // A player-scoped window names whose turn as well; not read here.
+        (
+            "{T}: Draw a card. You can't activate this ability during your upkeep.",
+            vec![],
+        ),
+    ] {
+        let r = parse(text, "Probe", &[], &["Artifact"], &[]);
+        assert_eq!(r.abilities.len(), 1, "got {:#?}", r.abilities);
+        let ability = &r.abilities[0];
+        let negated = ability
+            .activation_restrictions
+            .iter()
+            .find_map(|restriction| match restriction {
+                ActivationRestriction::RequiresCondition {
+                    condition: Some(ParsedCondition::Not { condition }),
+                } => match condition.as_ref() {
+                    ParsedCondition::CurrentPhaseIs { phases } => Some(phases.clone()),
+                    _ => None,
+                },
+                _ => None,
+            });
+        if phases.is_empty() {
+            assert!(negated.is_none(), "{text:?}: {ability:?}");
+        } else {
+            assert_eq!(negated, Some(phases), "{text:?}");
+            assert!(
+                ability.sub_ability.is_none(),
+                "{text:?}: the restriction is not an effect"
+            );
+        }
+    }
+}
+
 #[test]
 fn legacy_play_this_ability_as_sorcery_records_activation_restriction() {
     let r = parse(
@@ -40037,11 +40091,12 @@ fn tibalt_as_enters_emblem_parses_as_moved_self_replacement() {
     );
 }
 
-/// Gate negative (CR 614.12a): Phylactery Lich's as-enters body puts a counter
-/// on an artifact you control — an object effect outside the kind allowlist — so
-/// its frame line keeps its prior `replacement_structure` gap.
+/// CR 122.1 + CR 614.12: Phylactery Lich's as-enters body puts a counter on an
+/// artifact its controller chooses among those they control. It is admitted as
+/// a `Moved` self-to-battlefield replacement whose counter placement chooses at
+/// resolution (no target, CR 115.1), so the frame line has no gap.
 #[test]
-fn phylactery_lich_as_enters_object_effect_body_keeps_prior_shape() {
+fn phylactery_lich_as_enters_counter_on_chosen_artifact_is_a_replacement() {
     let oracle = "Indestructible\nAs this creature enters, put a phylactery counter on an artifact you control.\nWhen you control no permanents with phylactery counters on them, sacrifice this creature.";
     let line = "As this creature enters, put a phylactery counter on an artifact you control.";
     let parsed = parse_oracle_text(
@@ -40051,52 +40106,44 @@ fn phylactery_lich_as_enters_object_effect_body_keeps_prior_shape() {
         &["Creature".into()],
         &["Zombie".into()],
     );
+    let moved = parsed
+        .replacements
+        .iter()
+        .find(|repl| repl.event == ReplacementEvent::Moved)
+        .unwrap_or_else(|| panic!("{:?}", parsed.replacements));
+    let execute = moved.execute.as_ref().expect("the placement executes");
+    assert!(matches!(
+        &*execute.effect,
+        Effect::PutCounter {
+            target: TargetFilter::Typed(_),
+            ..
+        }
+    ));
     assert!(
         !parsed
-            .replacements
+            .abilities
             .iter()
-            .any(|repl| repl.event == ReplacementEvent::Moved),
-        "{:?}",
-        parsed.replacements
-    );
-    assert!(
-        parsed.abilities.iter().any(|ability| matches!(
-            &*ability.effect,
-            Effect::Unimplemented { name, .. } if name == "replacement_structure"
-        )),
+            .any(|ability| matches!(&*ability.effect, Effect::Unimplemented { .. })),
         "{:?}",
         parsed.abilities
     );
-    // Reach-guard: the frame is recognized and the arm itself declines the body,
-    // while the admitted twin is accepted.
     assert!(is_as_self_enters_frame(&normalized_lower_frame_line(
         line,
         "Phylactery Lich"
     )));
-    assert!(parse_as_enters_one_shot_replacement(line, "Phylactery Lich").is_none());
-    assert!(parse_as_enters_one_shot_replacement(AS_ENTERS_LOSE_TWO, "Phylactery Lich").is_some());
+    assert!(parse_as_enters_one_shot_replacement(line, "Phylactery Lich").is_some());
 }
 
 /// The static-shaped routing site runs before Priority 8. Static-shaped frame
-/// lines (Thief of Blood's population counter removal, Arsenal Thresher's
-/// optional reveal) are declined by the one-shot gate and reach Priority 8.
+/// lines (Arsenal Thresher's optional reveal, Thief of Blood's population
+/// counter removal) are declined by the one-shot gate and reach Priority 8.
 /// CR 614.1c + CR 608.2c: there the frame's instruction and the source
-/// enters-with sentence are two instructions; one replacement cannot carry
-/// both, and the counter count depends on the frame's result ("removed this
-/// way" / "revealed this way"), so the whole line is one `enters_with_clause`
-/// gap, never a counter replacement that drops the frame's instruction.
+/// enters-with sentence are one replacement that performs the instruction and
+/// then counts its result ("revealed this way" / "removed this way"), never a
+/// counter replacement that drops the frame's instruction.
 #[test]
-fn static_shaped_as_enters_lines_are_one_enters_with_clause_gap() {
+fn static_shaped_as_enters_lines_are_one_action_then_counters_replacement() {
     for (name, oracle, line, description, keywords, types, subtypes) in [
-        (
-            "Thief of Blood",
-            "Flying\nAs this creature enters, remove all counters from all permanents. This creature enters with a +1/+1 counter on it for each counter removed this way.",
-            "As this creature enters, remove all counters from all permanents. This creature enters with a +1/+1 counter on it for each counter removed this way.",
-            "As ~ enters, remove all counters from all permanents. ~ enters with a +1/+1 counter on it for each counter removed this way.",
-            vec!["Flying".to_string()],
-            vec!["Creature".to_string()],
-            vec!["Vampire".to_string()],
-        ),
         (
             "Arsenal Thresher",
             "As this creature enters, you may reveal any number of other artifact cards from your hand. This creature enters with a +1/+1 counter on it for each card revealed this way.",
@@ -40106,24 +40153,36 @@ fn static_shaped_as_enters_lines_are_one_enters_with_clause_gap() {
             vec!["Artifact".to_string(), "Creature".to_string()],
             vec!["Construct".to_string()],
         ),
+        (
+            "Thief of Blood",
+            "Flying\nAs this creature enters, remove all counters from all permanents. This creature enters with a +1/+1 counter on it for each counter removed this way.",
+            "As this creature enters, remove all counters from all permanents. This creature enters with a +1/+1 counter on it for each counter removed this way.",
+            "As ~ enters, remove all counters from all permanents. ~ enters with a +1/+1 counter on it for each counter removed this way.",
+            vec!["Flying".to_string()],
+            vec!["Creature".to_string()],
+            vec!["Vampire".to_string()],
+        ),
     ] {
         let parsed = parse_oracle_text(oracle, name, &keywords, &types, &subtypes);
+        assert_eq!(parsed.replacements.len(), 1, "{name}");
+        let replacement = &parsed.replacements[0];
+        assert_eq!(replacement.event, ReplacementEvent::Moved, "{name}");
+        assert_eq!(replacement.description.as_deref(), Some(description), "{name}");
+        let execute = replacement.execute.as_deref().expect("execute");
         assert!(
-            parsed
-                .replacements
-                .iter()
-                .all(|repl| repl.event != ReplacementEvent::Moved),
-            "{name}: no replacement may carry half of the line, got {:?}",
-            parsed.replacements
+            !matches!(&*execute.effect, Effect::PutCounter { .. }),
+            "{name}: the frame's instruction leads, got {:?}",
+            execute.effect
         );
         assert!(
-            parsed.abilities.iter().any(|ability| matches!(
-                &*ability.effect,
-                Effect::Unimplemented { name, description: Some(text) }
-                    if name == "enters_with_clause" && text == description
+            execute.sub_ability.as_deref().is_some_and(|counters| matches!(
+                &*counters.effect,
+                Effect::PutCounter {
+                    target: TargetFilter::SelfRef,
+                    ..
+                }
             )),
-            "{name}: the whole line is one enters_with_clause gap, got {:?}",
-            parsed.abilities
+            "{name}: the counters follow the instruction"
         );
         // Reach-guard: the static-shaped routing site sees the frame and the gate declines the body.
         assert!(
@@ -45629,6 +45688,69 @@ fn as_enters_optional_reveal_counter_gate_accepts_an_or_if_condition() {
         conditions[1],
         AbilityCondition::QuantityCheck { .. }
     ));
+}
+
+/// CR 614.1c + CR 608.2c: "As ~ enters, <action>. It enters with N <counter>
+/// counters on it for each <noun> <verb> this way" performs the action as the
+/// permanent enters, then counts what that action did (Thief of Blood's
+/// removed counters, Mimeoplasm's exiled creature cards).
+#[test]
+fn as_enters_action_then_counters_for_each_thing_done_this_way() {
+    let thief = parse_oracle_text(
+        "Flying\nAs this creature enters, remove all counters from all permanents. This creature enters with a +1/+1 counter on it for each counter removed this way.",
+        "Thief of Blood",
+        &["Flying".to_string()],
+        &["Creature".to_string()],
+        &["Vampire".to_string()],
+    );
+    assert_eq!(thief.replacements.len(), 1);
+    let execute = thief.replacements[0].execute.as_deref().expect("execute");
+    assert!(matches!(&*execute.effect, Effect::RemoveCounter { .. }));
+    let counters = execute.sub_ability.as_deref().expect("counter rider");
+    assert_eq!(counters.sub_link, SubAbilityLink::SequentialSibling);
+    assert!(matches!(
+        &*counters.effect,
+        Effect::PutCounter {
+            counter_type: CounterType::Plus1Plus1,
+            count: QuantityExpr::Ref {
+                qty: QuantityRef::PreviousEffectAmount { .. }
+            },
+            target: TargetFilter::SelfRef,
+        }
+    ));
+
+    let mimeoplasm = parse_oracle_text(
+        "As Mimeoplasm enters, exile up to X creature cards from your graveyard. It enters with three +1/+1 counters on it for each creature card exiled this way.",
+        "Mimeoplasm, Revered One",
+        &[],
+        &["Legendary".to_string(), "Creature".to_string()],
+        &["Ooze".to_string()],
+    );
+    assert_eq!(mimeoplasm.replacements.len(), 1);
+    let execute = mimeoplasm.replacements[0]
+        .execute
+        .as_deref()
+        .expect("execute");
+    assert!(matches!(
+        &*execute.effect,
+        Effect::ChangeZone {
+            origin: Some(Zone::Graveyard),
+            destination: Zone::Exile,
+            ..
+        }
+    ));
+    let counters = execute.sub_ability.as_deref().expect("counter rider");
+    let Effect::PutCounter {
+        count: QuantityExpr::Multiply { factor: 3, .. },
+        target: TargetFilter::SelfRef,
+        ..
+    } = &*counters.effect
+    else {
+        panic!(
+            "expected three counters per exiled card, got {:?}",
+            counters.effect
+        );
+    };
 }
 
 /// CR 608.2c + CR 701.8a: "Destroy any of them that are <type>" / "each of

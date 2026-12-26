@@ -2859,7 +2859,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::TurnFaceDown { target, profile: _ } => {
+        Effect::TurnFaceDown { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -9634,6 +9634,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
@@ -13937,6 +13938,7 @@ mod tests {
             Effect::TurnFaceDown {
                 target: f(),
                 profile: None,
+                scope: crate::types::ability::EffectScope::Single,
             },
             Effect::MultiplyCounter {
                 counter_type: CounterType::Plus1Plus1,

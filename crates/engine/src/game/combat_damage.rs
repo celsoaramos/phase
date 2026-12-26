@@ -990,6 +990,18 @@ pub(crate) fn assess_combat_impact(
     else {
         return CombatImpact::Indeterminate;
     };
+    // CR 120.3 + CR 702.80a: a rule-modifying static may give this exchange
+    // wither or infect damage results even though neither creature has them.
+    let attacker_context = crate::game::effects::deal_damage::damage_context_for_recipient(
+        state,
+        &attacker_context,
+        &TargetRef::Object(blocker.object_id),
+    );
+    let blocker_context = crate::game::effects::deal_damage::damage_context_for_recipient(
+        state,
+        &blocker_context,
+        &TargetRef::Object(attacker.object_id),
+    );
     if attacker_context.has_deathtouch
         || blocker_context.has_deathtouch
         || attacker_context.has_wither
@@ -1858,8 +1870,19 @@ pub fn forecast_defender_damage(
         let Some(context) = DamageContext::from_source(step_state, attacker_id) else {
             return;
         };
+        // CR 120.3b + CR 702.90b: damage dealt to the defending player "as
+        // though its source had infect" (Phyrexian Unlife) is poison too.
+        let has_infect = context.has_infect
+            || crate::game::combat::defending_player_for_attacker(step_state, attacker_id)
+                .is_some_and(|defender| {
+                    crate::game::effects::deal_damage::damage_dealt_as_though_source_had(
+                        step_state,
+                        &TargetRef::Player(defender),
+                        crate::types::keywords::KeywordKind::Infect,
+                    )
+                });
         result.damage += amount;
-        if context.has_infect {
+        if has_infect {
             result.poison += amount;
         } else {
             result.life_loss += amount;

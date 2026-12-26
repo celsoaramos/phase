@@ -111,6 +111,9 @@ mod mf_flags_1224c;
 mod mf_flags_1224d;
 mod mf_flags_1225;
 mod mf_flags_1225b;
+mod mf_flags_1225c;
+mod mf_flags_1225d;
+mod mf_flags_1226;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -658,6 +661,14 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         return decision;
     }
 
+    // 25/12/2026 (flags d9e2c5a6, 1e9bd33a, e74c7277): Spawning Pit fed for a counter
+    // nothing needed yet, and Mind Stone cast with a four-drop's mana. Both fail open.
+    if let Some(decision) = mf_flags_1225c::assess_sacrifice_for_currency(ctx)
+        .or_else(|| mf_flags_1225c::assess_rock_before_the_big_creature(ctx))
+    {
+        return decision;
+    }
+
     // 25/11/2026 ("jogada ruim do robô" e8ee3d01, 3d498e2e): Wirewood Symbiote
     // bounced an Elf to untap a creature when nothing of the robot's was tapped, and
     // Magus of the Candelabra untapped lands that were already untapped. An untap
@@ -707,6 +718,18 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // its enters energy. A harmful Aura with no opponent permanent to enchant hurts
     // the robot. Proof-backed; fails open.
     if let Some(decision) = mf_flags_1125b::assess_self_harmful_aura(ctx) {
+        return decision;
+    }
+
+    // 25/12/2026 ("jogada ruim do robô" 5120b91b): Angelic Destiny cast with only the
+    // opponent's Zombie tokens to enchant. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1225d::assess_aura_gift_to_an_opponent(ctx) {
+        return decision;
+    }
+
+    // 26/12/2026 ("jogada ruim do robô" 2b328b94): Aether Meltdown (-4/-0) spent on a lone
+    // 1/1. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1226::assess_power_aura_on_harmless_creatures(ctx) {
         return decision;
     }
 
@@ -1754,6 +1777,11 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     // 25/12/2026 (flag fd7e9778): Chaos Warp on the robot's own commander while an
     // opposing permanent was a legal target.
     if mf_flags_1225::reject_own_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 25/12/2026 (flag 7871705e): Lava Dart on a one-mana Elf while Priest of Titania,
+    // making five, was a legal target.
+    if mf_flags_1225c::reject_target(ctx, target) {
         return Some(GateDecision::Reject);
     }
     None

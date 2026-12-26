@@ -13711,7 +13711,9 @@ fn effect_fields_read_filter_population(
             ..
         } => has_filter(target) || object_source.as_ref().is_some_and(has_filter),
         Effect::TurnFaceUp { target } => has_filter(target),
-        Effect::TurnFaceDown { target, profile } => {
+        Effect::TurnFaceDown {
+            target, profile, ..
+        } => {
             has_filter(target) || profile.as_ref().is_some_and(has_face_down)
         }
         Effect::ExtraTurn { target, .. } => has_filter(target),
@@ -14840,6 +14842,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CantBeCopied
         | StaticMode::CantChooseAsCastTarget { .. }
         | StaticMode::DamageCantBePrevented
+        | StaticMode::DamageDealtAsThoughSourceHad { .. }
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
