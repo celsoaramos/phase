@@ -2732,3 +2732,26 @@ fn mishras_war_machine_with_an_empty_hand_deals_damage_and_taps() {
     assert_eq!(life_of(&runner, 0), 17);
     assert!(runner.state().objects[&machine].tapped);
 }
+
+/// CR 120.3 + CR 608.2c: Minion of Leshrac — keeping the other creature costs
+/// 5 life and taps the Minion; sacrificing it spares both.
+#[test]
+fn minion_of_leshrac_taps_only_when_it_deals_damage() {
+    let (runner, minion, fodder) =
+        upkeep_unless_tap_run("Minion of Leshrac", MINION_OF_LESHRAC, 5, 5, true, false);
+    assert_eq!(life_of(&runner, 0), 15);
+    assert!(runner.state().objects[&minion].tapped);
+    assert_eq!(
+        runner.state().objects[&fodder.unwrap()].zone,
+        Zone::Battlefield
+    );
+
+    let (runner, minion, fodder) =
+        upkeep_unless_tap_run("Minion of Leshrac", MINION_OF_LESHRAC, 5, 5, true, true);
+    assert_eq!(life_of(&runner, 0), 20);
+    assert!(!runner.state().objects[&minion].tapped);
+    assert_eq!(
+        runner.state().objects[&fodder.unwrap()].zone,
+        Zone::Graveyard
+    );
+}
