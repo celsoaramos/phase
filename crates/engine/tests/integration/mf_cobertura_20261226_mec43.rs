@@ -599,3 +599,82 @@ fn lichs_mirror_does_not_save_another_player() {
 fn lichs_mirror_parses_without_gaps() {
     assert!(gaps_with_subtypes("Lich's Mirror", &[], &["Artifact"], &[], LICHS_MIRROR).is_empty());
 }
+
+// --- Jean-Luc, Mon Capitaine -------------------------------------------------
+
+const JEAN_LUC: &str = "Flying\nFederation — Faeries you control enter with an additional +1/+1 counter on them for each creature type among non-Borg creatures you already control.";
+
+/// Three players. P0 controls Jean-Luc (Human Officer), an Elf Warrior and a
+/// Borg Drone, and holds a {U} Faerie and a {U} Bear with an Island; P2
+/// controls a Merfolk Wizard. Returns the runner, the Faerie and the Bear.
+fn jean_luc_board() -> (GameRunner, ObjectId, ObjectId) {
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_basic_land(P0, ManaColor::Blue);
+    sc.add_creature_from_oracle(P0, "Jean-Luc, Mon Capitaine", 5, 3, JEAN_LUC)
+        .with_subtypes(vec!["Human", "Officer"]);
+    sc.add_creature(P0, "Elf Scout", 1, 1)
+        .with_subtypes(vec!["Elf", "Warrior"]);
+    sc.add_creature(P0, "Borg Drone", 2, 2)
+        .with_subtypes(vec!["Borg", "Drone"]);
+    sc.add_creature(p2, "Rival Merfolk", 1, 1)
+        .with_subtypes(vec!["Merfolk", "Wizard"]);
+    let blue = || ManaCost::Cost {
+        shards: vec![ManaCostShard::Blue],
+        generic: 0,
+    };
+    let faerie = sc
+        .add_creature_to_hand(P0, "Sprite", 1, 1)
+        .with_subtypes(vec!["Faerie"])
+        .with_mana_cost(blue())
+        .id();
+    let bear = sc
+        .add_creature_to_hand(P0, "Bear Cub", 2, 2)
+        .with_subtypes(vec!["Bear"])
+        .with_mana_cost(blue())
+        .id();
+    let mut runner = sc.build();
+    // CR 205.3m: the creature-type list the card database supplies in a real
+    // game (the scenario starts with none).
+    runner.state_mut().all_creature_types = [
+        "Bear", "Borg", "Drone", "Elf", "Faerie", "Human", "Merfolk", "Officer", "Warrior",
+        "Wizard",
+    ]
+    .map(String::from)
+    .to_vec();
+    (runner, faerie, bear)
+}
+
+/// CR 614.1c + CR 205.3m: the Faerie enters with one +1/+1 counter per
+/// creature type among P0's non-Borg creatures already on the battlefield —
+/// Human, Officer, Elf, Warrior: four. The Borg Drone, the opponent's Merfolk
+/// Wizard and the entering Faerie itself add nothing.
+#[test]
+fn jean_luc_counts_the_creature_types_already_under_your_control() {
+    let (mut runner, faerie, _) = jean_luc_board();
+    runner.cast(faerie).resolve();
+    assert_eq!(runner.state().objects[&faerie].zone, Zone::Battlefield);
+    assert_eq!(plus_counters(&runner, faerie), 4);
+}
+
+/// Control: a non-Faerie creature enters without counters.
+#[test]
+fn jean_luc_ignores_a_creature_that_is_not_a_faerie() {
+    let (mut runner, _, bear) = jean_luc_board();
+    runner.cast(bear).resolve();
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+    assert_eq!(plus_counters(&runner, bear), 0);
+}
+
+#[test]
+fn jean_luc_parses_without_gaps() {
+    assert!(gaps_with_subtypes(
+        "Jean-Luc, Mon Capitaine",
+        &["Flying"],
+        &["Creature"],
+        &["Human", "Officer"],
+        JEAN_LUC
+    )
+    .is_empty());
+}
