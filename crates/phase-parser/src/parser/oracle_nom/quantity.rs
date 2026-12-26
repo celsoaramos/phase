@@ -9459,6 +9459,16 @@ fn parse_number_of_object_colors_tail(input: &str) -> OracleResult<'_, QuantityR
     let (rest, scope) = alt((
         value(ObjectScope::EventSource, tag("colors that spell is")),
         value(ObjectScope::Recipient, tag("colors it is")),
+        // CR 608.2c + CR 608.2h: "colors that creature was" (Bound) — the
+        // object a preceding instruction acted on, read as it last existed.
+        value(
+            ObjectScope::Demonstrative,
+            (
+                tag("colors that "),
+                alt((tag("creature"), tag("permanent"))),
+                alt((tag(" was"), tag(" is"))),
+            ),
+        ),
         |i| {
             let (rest, _) = tag("colors of ").parse(i)?;
             let (rest, scope) = parse_object_prepositional_scope(rest)?;
@@ -14600,6 +14610,24 @@ mod tests {
             }
         );
         assert_eq!(rest, "");
+    }
+
+    /// CR 608.2c + CR 608.2h: "the number of colors that creature was" (Bound)
+    /// names the object an earlier instruction acted on.
+    #[test]
+    fn parse_number_of_colors_that_creature_was() {
+        use crate::types::ability::{ColorCountPool, ObjectScope};
+        let (rest, q) = parse_quantity_ref("the number of colors that creature was").unwrap();
+        assert_eq!(
+            q,
+            QuantityRef::ObjectColorCount {
+                scope: ObjectScope::Demonstrative,
+                among: ColorCountPool::AllColors,
+            }
+        );
+        assert_eq!(rest, "");
+        // A noun the demonstrative arm does not name is not read as one.
+        assert!(parse_quantity_ref("the number of colors that player was").is_err());
     }
 
     /// CR 105.1 + CR 601.2f + CR 115.1: generalized "color of <object>" for-each.

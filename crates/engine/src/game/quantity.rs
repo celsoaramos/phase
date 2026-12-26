@@ -10020,7 +10020,10 @@ fn resolve_object_color_count(
     // CR 608.2c: an anaphoric "it" reads the object an earlier instruction of
     // the same ability introduced; without one, it is the trigger-event source
     // ("whenever you cast a spell, … for each of the chosen colors it is").
-    if scope == ObjectScope::Anaphoric {
+    // A demonstrative ("the number of colors that creature was" — Bound) has
+    // the same antecedent, read as it last existed (CR 608.2h): the
+    // sacrificed creature's colors, not the graveyard card's.
+    if matches!(scope, ObjectScope::Anaphoric | ObjectScope::Demonstrative) {
         return match ability.and_then(|a| a.effect_context_object.as_ref()) {
             Some(snapshot) => distinct_color_count(&snapshot.lki.colors, pool),
             None => resolve_object_color_count(

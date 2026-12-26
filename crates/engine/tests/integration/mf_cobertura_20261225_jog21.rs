@@ -3007,3 +3007,83 @@ fn magister_of_worth_tied_vote_destroys_every_other_creature() {
         ]
     );
 }
+
+// ---------------------------------------------------------------------------
+// Bound (left half of Bound // Determined) {3}{B}{G} Instant, verbatim
+// Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const BOUND: &str = "Sacrifice a creature. Return up to X cards from your graveyard to your \
+hand, where X is the number of colors that creature was. Exile this card.";
+
+/// P0 casts Bound with one creature of `colors` and four cards in the
+/// graveyard, then tries to return `picks` of them. Returns whether that pick
+/// was accepted, the cards in hand afterwards, and the creature's zone.
+fn bound(colors: Vec<ManaColor>, picks: usize) -> (bool, usize, Zone) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..5 {
+        sc.add_basic_land(P0, ManaColor::Black);
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Bound", true, BOUND)
+        .id();
+    let creature = sc
+        .add_creature(P0, "Painted Bear", 2, 2)
+        .with_color(colors)
+        .id();
+    let graveyard: Vec<ObjectId> = ["Old A", "Old B", "Old C", "Old D"]
+        .iter()
+        .map(|name| sc.add_spell_to_graveyard(P0, name, true).id())
+        .collect();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let mut accepted = true;
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            WaitingFor::EffectZoneChoice { .. } => {
+                let cards = graveyard[..picks].to_vec();
+                if runner.act(GameAction::SelectCards { cards }).is_err() {
+                    accepted = false;
+                    break;
+                }
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let state = runner.state();
+    (
+        accepted,
+        state.players[0].hand.len(),
+        state.objects[&creature].zone,
+    )
+}
+
+#[test]
+fn bound_returns_as_many_cards_as_the_sacrificed_creature_had_colors() {
+    // CR 608.2h: the sacrificed creature's colors are read as it last
+    // existed; two colors allow two cards back, not three.
+    let two = vec![ManaColor::White, ManaColor::Blue];
+    assert_eq!(bound(two.clone(), 2), (true, 2, Zone::Graveyard));
+    assert!(!bound(two, 3).0, "a third card is over X");
+}
+
+#[test]
+fn bound_with_a_mono_colored_or_colorless_creature_returns_fewer() {
+    assert_eq!(bound(vec![ManaColor::Green], 1), (true, 1, Zone::Graveyard));
+    assert!(!bound(vec![ManaColor::Green], 2).0);
+    assert_eq!(bound(vec![], 0), (true, 0, Zone::Graveyard));
+}
