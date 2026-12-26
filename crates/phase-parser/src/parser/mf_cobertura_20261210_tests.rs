@@ -3386,3 +3386,101 @@ fn was_dealt_damage_of_a_kind_is_one_parameterized_property() {
         }
     );
 }
+
+/// CR 201.2a + CR 608.2c: "If it has the same name as a card in your graveyard"
+/// after a reveal gates on the revealed card through the shared same-name
+/// frame, and "Otherwise" is its else branch (Candles of Leng).
+#[test]
+fn revealed_card_sharing_a_name_is_a_revealed_card_condition() {
+    use crate::types::ability::{AbilityCondition, FilterProp, SharedQuality};
+    let name = "Candles of Leng";
+    let text = "{4}, {T}: Reveal the top card of your library. If it has the same name as a card in your graveyard, put it into your graveyard. Otherwise, draw a card.";
+    let parsed =
+        crate::parser::oracle::parse_oracle_text(text, name, &[], &["Artifact".to_string()], &[]);
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{name}: {:?}",
+        parsed.parse_warnings
+    );
+    assert!(
+        !format!("{parsed:?}").contains("Unimplemented"),
+        "{name}: {parsed:#?}"
+    );
+    let gate = parsed.abilities[0]
+        .sub_ability
+        .as_deref()
+        .expect("the conditional move");
+    let Some(AbilityCondition::RevealedHasCardType {
+        card_types,
+        subtype_filter: Some(filter),
+        ..
+    }) = &gate.condition
+    else {
+        panic!("{name}: {gate:#?}");
+    };
+    assert!(card_types.is_empty(), "{name}");
+    let TargetFilter::Typed(typed) = filter.as_ref() else {
+        panic!("{name}: {filter:?}");
+    };
+    assert!(
+        matches!(
+            typed.properties.as_slice(),
+            [FilterProp::SharesQuality {
+                quality: SharedQuality::Name,
+                reference: Some(_),
+                ..
+            }]
+        ),
+        "{name}: {typed:?}"
+    );
+    assert!(
+        gate.else_ability.is_some(),
+        "{name}: Otherwise is the else branch"
+    );
+}
+
+/// CR 201.2 + CR 608.2c: the trailing "if another permanent with the same name
+/// is on the battlefield" gates the destroy on its target through the shared
+/// same-name reference, keeping "another" (Winnow).
+#[test]
+fn another_permanent_with_the_same_name_gates_the_target() {
+    use crate::types::ability::{AbilityCondition, FilterProp, SharedQuality};
+    let name = "Winnow";
+    let text = "Destroy target nonland permanent if another permanent with the same name is on the battlefield.\nDraw a card.";
+    let parsed =
+        crate::parser::oracle::parse_oracle_text(text, name, &[], &["Instant".to_string()], &[]);
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{name}: {:?}",
+        parsed.parse_warnings
+    );
+    assert!(
+        !format!("{parsed:?}").contains("Unimplemented"),
+        "{name}: {parsed:#?}"
+    );
+    let destroy = &parsed.abilities[0];
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        ..
+    }) = &destroy.condition
+    else {
+        panic!("{name}: {destroy:#?}");
+    };
+    let [FilterProp::SharesQuality {
+        quality: SharedQuality::Name,
+        reference: Some(reference),
+        ..
+    }] = typed.properties.as_slice()
+    else {
+        panic!("{name}: {typed:?}");
+    };
+    assert!(
+        format!("{reference:?}").contains("Another"),
+        "{name}: {reference:?}"
+    );
+    let draw = destroy.sub_ability.as_deref().expect("Draw a card");
+    assert!(
+        draw.condition.is_none(),
+        "{name}: the draw is unconditional"
+    );
+}

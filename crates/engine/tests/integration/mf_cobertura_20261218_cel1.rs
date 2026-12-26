@@ -28819,3 +28819,133 @@ fn grisly_sigil_deals_three_to_a_creature_dealt_noncombat_damage() {
 fn grisly_sigil_deals_one_to_a_creature_dealt_only_combat_damage() {
     assert_eq!(grisly_sigil(false), (1, 21));
 }
+
+const CANDLES_OF_LENG: &str = "{4}, {T}: Reveal the top card of your library. If it has the same name as a card in your graveyard, put it into your graveyard. Otherwise, draw a card.";
+
+/// P0 ativa Candles of Leng com "Ogro" no topo do grimório e `graveyard_name`
+/// no cemitério. Devolve a zona final do Ogro.
+fn candles_of_leng(graveyard_name: &str) -> Zone {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let candles = s
+        .add_artifact_from_oracle(P0, "Candles of Leng", CANDLES_OF_LENG)
+        .id();
+    s.add_creature_to_library_top(P0, "Enchimento", 1, 1);
+    let top = s.add_creature_to_library_top(P0, "Ogro", 3, 3).id();
+    s.add_creature_to_graveyard(P0, graveyard_name, 2, 2);
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 4]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: candles,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa Candles of Leng");
+    resolve_stack(&mut runner);
+    runner.state().objects[&top].zone
+}
+
+#[test]
+fn candles_of_leng_mills_a_revealed_card_sharing_a_graveyard_name() {
+    assert_eq!(candles_of_leng("Ogro"), Zone::Graveyard);
+}
+
+#[test]
+fn candles_of_leng_draws_a_revealed_card_with_a_new_name() {
+    assert_eq!(candles_of_leng("Elfo"), Zone::Hand);
+}
+
+const DECORATED_CHAMPION: &str =
+    "Whenever another Warrior your team controls enters, put a +1/+1 counter on this creature.";
+
+/// Mesa de 3 jogadores, sem times: P0 controla Decorated Champion e
+/// `controller` conjura uma criatura (Guerreiro se `warrior`). Devolve os
+/// marcadores +1/+1 do Champion.
+fn decorated_champion(controller: PlayerId, warrior: bool) -> u32 {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let champion = s
+        .add_creature_from_oracle(P0, "Decorated Champion", 2, 2, DECORATED_CHAMPION)
+        .with_subtypes(vec!["Elf", "Warrior"])
+        .id();
+    let newcomer = {
+        let mut b = s.add_creature_to_hand(controller, "Recém-chegado", 2, 2);
+        b.with_mana_cost(ManaCost::generic(1));
+        if warrior {
+            b.with_subtypes(vec!["Human", "Warrior"]);
+        }
+        b.id()
+    };
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = controller;
+        st.priority_player = controller;
+        st.waiting_for = WaitingFor::Priority { player: controller };
+    }
+    give_mana(&mut runner, controller.0 as usize, &[ManaType::Colorless]);
+    assert!(try_cast(&mut runner, newcomer), "conjura a criatura");
+    resolve_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&newcomer].zone,
+        Zone::Battlefield,
+        "a criatura entrou"
+    );
+    runner.state().objects[&champion]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[test]
+fn decorated_champion_grows_when_your_warrior_enters() {
+    assert_eq!(decorated_champion(P0, true), 1);
+}
+
+#[test]
+fn decorated_champion_ignores_an_opponents_warrior_and_your_non_warrior() {
+    assert_eq!(decorated_champion(P1, true), 0, "Guerreiro de oponente");
+    assert_eq!(decorated_champion(P0, false), 0, "não Guerreiro seu");
+}
+
+const WINNOW: &str = "Destroy target nonland permanent if another permanent with the same name is on the battlefield.\nDraw a card.";
+
+/// P0 conjura Winnow num "Ogro" de P1; `twin` põe outro "Ogro" sob P0.
+/// Devolve a zona final do alvo e o tamanho da mão de P0 depois.
+fn winnow(twin: bool) -> (Zone, usize) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Winnow", true, WINNOW)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 0,
+        })
+        .id();
+    let target = s.add_creature(P1, "Ogro", 3, 3).id();
+    s.add_creature(P1, "Elfo", 1, 1);
+    if twin {
+        s.add_creature(P0, "Ogro", 3, 3);
+    }
+    s.with_library_top(P0, &["Compra"]);
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::White]);
+    assert!(try_cast(&mut runner, spell), "conjura Winnow");
+    cast_targeting(&mut runner, target);
+    let hand = runner.state().players[0].hand.len();
+    (runner.state().objects[&target].zone, hand)
+}
+
+#[test]
+fn winnow_destroys_a_permanent_sharing_its_name_and_draws() {
+    assert_eq!(winnow(true), (Zone::Graveyard, 1));
+}
+
+#[test]
+fn winnow_spares_a_uniquely_named_permanent_and_still_draws() {
+    assert_eq!(winnow(false), (Zone::Battlefield, 1));
+}

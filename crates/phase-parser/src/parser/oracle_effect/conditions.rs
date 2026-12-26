@@ -7318,6 +7318,28 @@ fn has_anaphoric_free_cast_ceiling(lower: &str) -> bool {
     .is_ok()
 }
 
+/// CR 201.2 + CR 109.2: "another <type phrase> with the same name is on the
+/// battlefield" — the referent shares a name with another permanent of the
+/// described kind. Returns the referent filter; the reference keeps its
+/// "another" so the compared object never satisfies it by itself.
+fn parse_another_same_name_exists_condition(text: &str) -> Option<TargetFilter> {
+    tag::<_, _, OracleError<'_>>("another ").parse(text).ok()?;
+    let (reference, rest) = crate::parser::oracle_target::parse_type_phrase_folding(text);
+    all_consuming(terminated(
+        tag::<_, _, OracleError<'_>>(" with the same name is on the battlefield"),
+        opt(char('.')),
+    ))
+    .parse(rest)
+    .ok()?;
+    Some(TargetFilter::Typed(TypedFilter::default().properties(
+        vec![FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(Box::new(reference)),
+            relation: crate::types::ability::SharedQualityRelation::Shares,
+        }],
+    )))
+}
+
 /// Strip a trailing "<effect> if <condition>" rider into a clause-level gate,
 /// also naming the recognizer family ([`LeadingConditionRoute`]) that produced
 /// it, so the chain parser applies the same route-specific binding guard it
@@ -7466,6 +7488,18 @@ pub(super) fn strip_routed_suffix_conditional(
             None,
         );
         return (general(cond), text[..if_pos].trim().to_string());
+    }
+    // Fork (MagicFinder) — CR 201.2 + CR 608.2c: "Destroy target nonland
+    // permanent if another permanent with the same name is on the battlefield"
+    // (Winnow). The target shares its name with another object of the described
+    // population as the instruction resolves; the shared same-name reference
+    // excludes the compared target itself ("another").
+    if !ctx.in_trigger {
+        if let Some(filter) = parse_another_same_name_exists_condition(condition_text) {
+            let cond =
+                referent_condition(filter, ReferentTense::Present, ObjectScope::Target, None);
+            return (general(cond), text[..if_pos].trim().to_string());
+        }
     }
     if !condition_text_is_rehomeable(condition_text) {
         return (None, text.to_string());
@@ -11759,21 +11793,32 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
 
     // CR 201.4 + CR 201.2a + CR 608.2c: "that card has the chosen name" — the card just
     // revealed matches the name chosen earlier in the same ability (Dementia
-    // Sliver, Cursed Scroll, Mise).
-    if let Ok((rest, _)) = (
-        alt((tag::<_, _, OracleError<'_>>("that card"), tag("it"))),
-        tag(" has the chosen name"),
+    // Sliver, Cursed Scroll, Mise) — or "it has the same name as <reference>",
+    // the revealed card sharing a name with a described object (Candles of Leng:
+    // "a card in your graveyard"), through the shared same-name frame.
+    if let Ok((rest, name_filter)) = preceded(
+        pair(
+            alt((tag::<_, _, OracleError<'_>>("that card"), tag("it"))),
+            tag(" "),
+        ),
+        alt((
+            value(TargetFilter::HasChosenName, tag("has the chosen name")),
+            map(
+                |i| crate::parser::oracle_effect::parse_search_name_reference_suffix(i, None),
+                |prop| TargetFilter::Typed(TypedFilter::default().properties(vec![prop])),
+            ),
+        )),
     )
-        .parse(lower.as_str())
+    .parse(lower.as_str())
     {
         if rest.trim().is_empty() {
             // The referent is the revealed card, not a target: the condition
             // reads `last_revealed_ids` through `RevealedHasCardType`, with no
-            // card-type constraint and the chosen-name filter.
+            // card-type constraint and the name filter.
             return Some(AbilityCondition::RevealedHasCardType {
                 card_types: vec![],
                 additional_filter: None,
-                subtype_filter: Some(Box::new(TargetFilter::HasChosenName)),
+                subtype_filter: Some(Box::new(name_filter)),
             });
         }
     }
