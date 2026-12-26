@@ -1355,3 +1355,370 @@ fn zero_cost_action_form_is_foretell_only() {
         probe.statics
     );
 }
+
+/// CR 120.1 + CR 608.2i: Impact Resonance — X is the largest total one source
+/// dealt to one permanent or player this turn.
+#[test]
+fn impact_resonance_reads_the_greatest_damage_by_a_source_to_one_recipient() {
+    use crate::types::ability::{
+        AggregateFunction, DamageChannel, DamageGroupKey, DamageKindFilter, QuantityRef,
+        TargetFilter,
+    };
+    let parsed = parse(
+        "Impact Resonance deals X damage divided as you choose among any number of target creatures, where X is the greatest amount of damage dealt by a source to a permanent or player this turn.",
+        "Impact Resonance",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let dbg = format!("{:?}", parsed.abilities);
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    let expected = serde_json::to_string(&QuantityRef::DamageDealtThisTurn {
+        source: Box::new(TargetFilter::Any),
+        target: Box::new(TargetFilter::Any),
+        aggregate: AggregateFunction::Max,
+        group_by: Some(DamageGroupKey::SourceAndTarget),
+        damage_kind: DamageKindFilter::Any,
+        channel: DamageChannel::Total,
+    })
+    .unwrap();
+    assert!(dbg.contains(&expected), "{dbg}");
+}
+
+/// Control: the recipient must be named; "by a source this turn" alone is not
+/// this grouping.
+#[test]
+fn greatest_damage_by_a_source_needs_a_recipient() {
+    use crate::parser::oracle_nom::quantity::parse_quantity_ref;
+    assert!(
+        parse_quantity_ref("the greatest amount of damage dealt by a source this turn")
+            .map(|(rest, _)| !rest.is_empty())
+            .unwrap_or(true)
+    );
+    let (rest, _) =
+        parse_quantity_ref("the greatest amount of damage dealt by a source to a player this turn")
+            .unwrap();
+    assert!(rest.is_empty());
+}
+
+/// CR 601.2 + CR 602.2 + CR 603.4: Laboratory Drudge — "if you've cast a spell
+/// from a graveyard or activated an ability of a card in a graveyard this turn"
+/// is the `Or` of the cast history and the graveyard activation journal.
+#[test]
+fn laboratory_drudge_reads_cast_or_activated_from_a_graveyard() {
+    use crate::types::ability::{PlayerScope, QuantityRef};
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "At the beginning of each end step, draw a card if you've cast a spell from a graveyard or activated an ability of a card in a graveyard this turn.",
+        "Laboratory Drudge",
+        &[],
+        &["Creature"],
+        &["Zombie"],
+    );
+    let dbg = format!("{:?}", parsed.triggers);
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    let expected = serde_json::to_string(&QuantityRef::AbilitiesActivatedThisTurn {
+        player: PlayerScope::Controller,
+        source_zone: Some(Zone::Graveyard),
+    })
+    .unwrap();
+    assert!(dbg.contains(r#""condition":{"type":"Or""#), "{dbg}");
+    assert!(dbg.contains(&expected), "{dbg}");
+    assert!(dbg.contains(r#""type":"SpellsCast""#), "{dbg}");
+}
+
+/// The lone activation act reads alone; a lone cast act stays with the plain
+/// cast-history reading (no `Or`).
+#[test]
+fn turn_history_act_alone_and_cast_alone() {
+    use crate::parser::oracle_nom::condition::parse_inner_condition;
+    let (rest, alone) =
+        parse_inner_condition("you've activated an ability of a card in a graveyard this turn")
+            .unwrap();
+    assert!(rest.is_empty());
+    assert!(
+        format!("{alone:?}").contains("AbilitiesActivatedThisTurn"),
+        "{alone:?}"
+    );
+    let (_, cast) =
+        parse_inner_condition("you've cast a spell from a graveyard this turn").unwrap();
+    let dbg = format!("{cast:?}");
+    assert!(dbg.contains("SpellsCast") && !dbg.contains("Or {"), "{dbg}");
+}
+
+/// CR 108.3 + CR 109.5: Pendant of Prosperity — "~'s owner draws a card, then
+/// that player may put a land card from their hand onto the battlefield" is a
+/// source-owner player scope: the draw and the "that player" continuation both
+/// run for the owner, and the land comes from the scoped player's hand.
+#[test]
+fn pendant_of_prosperity_owner_scope_carries_into_that_player() {
+    let parsed = parse(
+        "{2}, {T}: Draw a card, then you may put a land card from your hand onto the battlefield. This artifact's owner draws a card, then that player may put a land card from their hand onto the battlefield.",
+        "Pendant of Prosperity",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    assert_eq!(
+        dbg.matches(r#""player_scope":{"type":"SourceOwner"}"#)
+            .count(),
+        2,
+        "{dbg}"
+    );
+    assert!(
+        dbg.contains(r#""actor":{"Player":{"player":{"type":"ScopedPlayer"}}}"#),
+        "{dbg}"
+    );
+}
+
+/// The same carry for an "each opponent" scope: "then that player discards"
+/// is the iterated opponent, not the controller of a parent target.
+#[test]
+fn each_opponent_then_that_player_is_the_scoped_player() {
+    let parsed = parse(
+        "{T}: Each opponent draws a card, then that player discards a card.",
+        "Test Relic",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        dbg.contains(r#""type":"Discard","count":{"type":"Fixed","value":1},"target":{"type":"ScopedPlayer"}"#),
+        "{dbg}"
+    );
+}
+
+/// Control: other source-owner forms keep their routes — "~'s owner shuffles it
+/// into their library" is not a card-flow player scope.
+#[test]
+fn source_owner_shuffle_is_not_a_player_scope() {
+    let parsed = parse(
+        "{U}: Test Sphinx's owner shuffles it into their library.",
+        "Test Sphinx",
+        &[],
+        &["Creature"],
+        &["Sphinx"],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    assert!(!dbg.contains("SourceOwner"), "{dbg}");
+}
+
+/// Boreas Charger: "choose an opponent who controls more lands than you"
+/// restricts the choice, and the search's "equal to the difference" reads the
+/// chosen player's lands against the controller's, gated on that comparison.
+#[test]
+fn boreas_charger_difference_reads_the_chosen_opponent_comparison() {
+    let parsed = parse(
+        "Flying\nWhen this creature leaves the battlefield, choose an opponent who controls more lands than you. Search your library for a number of Plains cards equal to the difference, reveal those cards, put one of them onto the battlefield tapped and the rest into your hand, then shuffle.",
+        "Boreas Charger",
+        &[],
+        &["Creature"],
+        &["Pegasus"],
+    );
+    let dbg = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!dbg.contains("Unimplemented"), "{dbg}");
+    assert!(!dbg.contains(r#""name":"difference""#), "{dbg}");
+    let chosen_lands = r#"{"type":"Ref","qty":{"type":"ObjectCount","filter":{"type":"Typed","type_filters":["Land"],"controller":{"ChosenPlayer":{"index":0}},"properties":[]}}}"#;
+    let your_lands = r#"{"type":"Ref","qty":{"type":"ObjectCount","filter":{"type":"Typed","type_filters":["Land"],"controller":"You","properties":[]}}}"#;
+    assert!(
+        dbg.contains(r#""restriction":{"type":"ControlsCount","relation":{"type":"All"},"filter":{"type":"Typed","type_filters":["Land"],"controller":null,"properties":[]},"comparator":"GT""#),
+        "{dbg}"
+    );
+    assert!(
+        dbg.contains(&format!(
+            r#""count":{{"type":"Difference","left":{chosen_lands},"right":{your_lands}}}"#
+        )),
+        "{dbg}"
+    );
+    assert!(
+        dbg.contains(&format!(
+            r#""condition":{{"type":"QuantityCheck","lhs":{chosen_lands},"comparator":"GT","rhs":{your_lands}}}"#
+        )),
+        "{dbg}"
+    );
+}
+
+/// Control: a search for "a number of … equal to the difference" with no
+/// comparison anywhere to read is an honest gap, not a one-card search.
+#[test]
+fn unbound_difference_search_is_unimplemented() {
+    let parsed = parse(
+        "When this creature enters, search your library for a number of Plains cards equal to the difference, reveal those cards, put them into your hand, then shuffle.",
+        "Test Pegasus",
+        &[],
+        &["Creature"],
+        &["Pegasus"],
+    );
+    let dbg = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        dbg.contains(r#""name":"search","description":"cards equal to the difference""#),
+        "{dbg}"
+    );
+    assert!(!dbg.contains(r#""type":"SearchLibrary""#), "{dbg}");
+}
+
+/// "If a card with the chosen name is revealed this way" (Isperia, Denied!) is
+/// an existential gate over the revealed set; the search heads the gated
+/// sentence, so its "then shuffle" is not gated a second time after the search.
+#[test]
+fn chosen_name_revealed_this_way_gates_the_search_once() {
+    let parsed = parse(
+        "Flying\nWhenever Isperia deals combat damage to a player, choose a card name. That player reveals their hand. If a card with the chosen name is revealed this way, search your library for a creature card with flying, reveal it, put it into your hand, then shuffle.",
+        "Isperia the Inscrutable",
+        &[],
+        &["Creature"],
+        &["Sphinx"],
+    );
+    let dbg = serde_json::to_string(&parsed.triggers).unwrap();
+    let gate = r#""condition":{"type":"QuantityCheck","lhs":{"type":"Ref","qty":{"type":"FilteredTrackedSetSize","filter":{"type":"And","filters":[{"type":"Typed","type_filters":["Card"],"controller":null,"properties":[]},{"type":"HasChosenName"}]}}},"comparator":"GE","rhs":{"type":"Fixed","value":1}}"#;
+    assert_eq!(dbg.matches(gate).count(), 1, "{dbg}");
+    assert!(dbg.contains(r#""type":"Shuffle""#), "{dbg}");
+}
+
+/// Denied!: the counter is gated on the named card being in the revealed hand.
+#[test]
+fn denied_counters_only_when_the_named_card_is_revealed() {
+    let parsed = parse(
+        "Choose a card name, then target spell's controller reveals their hand. If a card with the chosen name is revealed this way, counter that spell.",
+        "Denied!",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        dbg.contains(r#""type":"Counter","target":{"type":"ParentTarget"}},"cost":null,"sub_ability":null,"duration":null,"description":null,"target_prompt":null,"condition":{"type":"QuantityCheck","lhs":{"type":"Ref","qty":{"type":"FilteredTrackedSetSize""#),
+        "{dbg}"
+    );
+}
+
+/// Control: a bare "if a card is revealed this way" names no property, so the
+/// existential gate does not claim it (it would always hold after a reveal).
+#[test]
+fn bare_card_revealed_this_way_is_not_the_existential_gate() {
+    let parsed = parse(
+        "Target player reveals their hand. If a card is revealed this way, you draw a card.",
+        "Test Peek",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let dbg = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!dbg.contains("FilteredTrackedSetSize"), "{dbg}");
+}
+
+/// "You tap an untapped creature an opponent controls" names the tapper
+/// (`valid_source` = something you control); "<permanent> an opponent controls
+/// becomes tapped" names none.
+#[test]
+fn you_tap_names_the_tapper_and_becomes_tapped_does_not() {
+    let you_tap = parse(
+        "Whenever you tap an untapped creature an opponent controls, you gain 1 life.",
+        "Test Warden",
+        &[],
+        &["Creature"],
+        &["Human"],
+    );
+    let becomes = parse(
+        "Whenever a Forest an opponent controls becomes tapped, you gain 1 life.",
+        "Test Leech",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    use crate::types::ability::{ControllerRef, TypedFilter};
+    use crate::types::triggers::TriggerMode;
+    let you_tap_trigger = &you_tap.triggers[0];
+    let becomes_trigger = &becomes.triggers[0];
+    assert_eq!(you_tap_trigger.mode, TriggerMode::Taps);
+    assert_eq!(becomes_trigger.mode, TriggerMode::Taps);
+    assert_eq!(
+        you_tap_trigger.valid_source,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You)
+        ))
+    );
+    assert_eq!(becomes_trigger.valid_source, None);
+}
+
+/// "If it isn't being declared as an attacker" is the negated attack-declaration
+/// tap condition, and the effect after it parses.
+#[test]
+fn not_being_declared_as_an_attacker_gates_the_tap_trigger() {
+    use crate::types::ability::TriggerCondition;
+    for text in [
+        "Whenever a creature an opponent controls becomes tapped, if it isn't being declared as an attacker, you may draw a card.",
+        "Whenever a creature an opponent controls becomes tapped, if it is not being declared as an attacker, put a +1/+1 counter on Test Geist.",
+    ] {
+        let parsed = parse(text, "Test Geist", &[], &["Creature"], &["Spirit"]);
+        let trigger = &parsed.triggers[0];
+        assert_eq!(
+            trigger.condition,
+            Some(TriggerCondition::Not {
+                condition: Box::new(TriggerCondition::ObjectTappedByAttackDeclaration)
+            }),
+            "{text}"
+        );
+        let json = serde_json::to_string(&trigger.execute).unwrap();
+        assert!(!json.contains("Unimplemented"), "{json}");
+    }
+}
+
+/// "If they were attacked this turn by an Assassin you controlled" counts this
+/// turn's declarations of a matching attacker that attacked the event player.
+#[test]
+fn attacked_this_turn_by_a_described_creature_gates_the_trigger() {
+    let parsed = parse(
+        "Whenever a player loses the game, if they were attacked this turn by an Assassin you controlled, you win the game.",
+        "Test Lord",
+        &[],
+        &["Creature"],
+        &["Human", "Assassin"],
+    );
+    let trigger = &parsed.triggers[0];
+    let condition = serde_json::to_string(&trigger.condition).unwrap();
+    for needle in [
+        "\"QuantityComparison\"",
+        "\"AttackedThisTurn\"",
+        "\"scope\":\"All\"",
+        "Assassin",
+        "\"controller\":\"You\"",
+        "\"defender\":\"TriggeringPlayer\"",
+    ] {
+        assert!(condition.contains(needle), "{needle} in {condition}");
+    }
+    let execute = serde_json::to_string(&trigger.execute).unwrap();
+    assert!(!execute.contains("Unimplemented"), "{execute}");
+}
+
+#[test]
+fn look_at_target_face_down_creature_is_a_private_reveal() {
+    let parsed = parse(
+        "{2}{W}: Look at target face-down creature.",
+        "Aven Soulgazer",
+        &[],
+        &["Creature"],
+        &["Bird", "Cleric"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(json.contains(r#""type":"Reveal""#), "{json}");
+    assert!(json.contains(r#""disclosure":"Look""#), "{json}");
+    assert!(json.contains("FaceDown"), "{json}");
+    assert!(!json.contains("Unimplemented"), "{json}");
+
+    // "Reveal target face-down permanent" stays a public reveal.
+    let parsed = parse(
+        "When this creature enters, reveal target face-down permanent.",
+        "Revealer",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(json.contains(r#""type":"Reveal""#), "{json}");
+    assert!(!json.contains("disclosure"), "{json}");
+}

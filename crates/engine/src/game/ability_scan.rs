@@ -1995,7 +1995,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             }
             acc
         }
-        Effect::Reveal { target } => {
+        Effect::Reveal { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -4256,7 +4256,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc
         }
         QuantityRef::DescendedThisTurn => Axes::history_of(HistoryMember::PlayerDescendedThisTurn),
-        QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player } => {
+        QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. } => {
             let mut acc = Axes {
                 event: false,
                 sibling: SiblingReads::None,
@@ -5980,6 +5981,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             acc
         }
         TriggerCondition::FirstTimeObjectTappedThisTurn => Axes::NONE,
+        TriggerCondition::ObjectTappedByAttackDeclaration => Axes::NONE,
         TriggerCondition::WasType { card_type: _ } => Axes::NONE,
         TriggerCondition::LifeTotalGE { minimum: _ } => Axes {
             event: false,

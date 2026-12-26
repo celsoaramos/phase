@@ -8247,6 +8247,7 @@ pub(super) fn commit_attack_declaration(
                     object_id: id,
                     caused_by: None,
                     incarnation: Some(obj.incarnation),
+                    occasion: crate::types::events::TapOccasion::AttackDeclaration,
                 });
             }
         }

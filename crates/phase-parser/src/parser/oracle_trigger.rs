@@ -10145,6 +10145,62 @@ fn parse_first_time_tapped_intervening_if(input: &str) -> OracleResult<'_, Trigg
     Ok((rest, TriggerCondition::FirstTimeObjectTappedThisTurn))
 }
 
+/// CR 508.1f + CR 603.4: "if it isn't being declared as an attacker" —
+/// intervening-if excluding the tap of declaring the tapped creature as an
+/// attacker from a "becomes tapped" trigger (Verity Circle, Rhoda, Geist
+/// Avenger). The subject binds to the object carried by the `PermanentTapped`
+/// event.
+fn parse_not_declared_attacker_intervening_if(input: &str) -> OracleResult<'_, TriggerCondition> {
+    let (rest, _) = tag("if ").parse(input)?;
+    let (rest, _) = alt((tag("that creature"), tag("that permanent"), tag("it"))).parse(rest)?;
+    let (rest, _) = alt((tag(" isn't"), tag(" is not"))).parse(rest)?;
+    let (rest, _) = tag(" being declared as an attacker").parse(rest)?;
+    Ok((
+        rest,
+        TriggerCondition::Not {
+            condition: Box::new(TriggerCondition::ObjectTappedByAttackDeclaration),
+        },
+    ))
+}
+
+/// CR 508.6 + CR 603.4: "if they were attacked this turn by <creature>" — the
+/// player the trigger event names (the player who lost the game, for Ramses,
+/// Assassin Lord) was attacked this turn by a creature matching the
+/// description as it was declared ("an Assassin you controlled"). Counts this
+/// turn's attack declarations whose declaration-time snapshot matches and
+/// that attacked that player directly (a planeswalker or battle attack does
+/// not attack its player, CR 506.3).
+fn parse_attacked_this_turn_by_intervening_if(input: &str) -> OracleResult<'_, TriggerCondition> {
+    let (rest, _) = tag("if ").parse(input)?;
+    let (rest, _) = alt((tag("they were"), tag("that player was"))).parse(rest)?;
+    let (rest, _) = tag(" attacked this turn by ").parse(rest)?;
+    let (rest, _) = opt(alt((tag("an "), tag("a ")))).parse(rest)?;
+    let (attacker, after) = parse_type_phrase_folding(rest);
+    let TargetFilter::Typed(mut typed) = attacker else {
+        return Err(oracle_err(input));
+    };
+    if after.len() == rest.len() || typed == TypedFilter::default() {
+        return Err(oracle_err(input));
+    }
+    peek(alt((tag(","), eof))).parse(after)?;
+    typed.properties.push(FilterProp::AttackedThisTurn {
+        defender: Some(ControllerRef::TriggeringPlayer),
+    });
+    Ok((
+        after,
+        TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::AttackedThisTurn {
+                    scope: CountScope::All,
+                    filter: Some(TargetFilter::Typed(typed)),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+    ))
+}
+
 /// CR 122.1 + CR 603.4: "if it's the first time counters have been put on that
 /// creature/permanent this turn" — intervening-if gating a counter trigger on the
 /// triggering object's first counter placement of the turn (Stalwart Successor).
@@ -11003,6 +11059,28 @@ fn extract_if_condition_with_card_name(
     // triggering-object-referential, so it cannot lower through a StaticCondition.
     if let Some((before, condition, rest)) =
         scan_preceded(&lower, parse_first_time_tapped_intervening_if)
+    {
+        let pos = before.len();
+        let clause_len = lower.len() - before.len() - rest.len();
+        return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
+    }
+
+    // CR 508.6 + CR 603.4: "if they were attacked this turn by <creature>" —
+    // event-player-referential (the player the trigger names), so it cannot
+    // lower through a StaticCondition.
+    if let Some((before, condition, rest)) =
+        scan_preceded(&lower, parse_attacked_this_turn_by_intervening_if)
+    {
+        let pos = before.len();
+        let clause_len = lower.len() - before.len() - rest.len();
+        return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
+    }
+
+    // CR 508.1f + CR 603.4: "if it isn't being declared as an attacker" — the
+    // triggering tap must not be the attack declaration's (Verity Circle).
+    // Event-object-referential, so it cannot lower through a StaticCondition.
+    if let Some((before, condition, rest)) =
+        scan_preceded(&lower, parse_not_declared_attacker_intervening_if)
     {
         let pos = before.len();
         let clause_len = lower.len() - before.len() - rest.len();
@@ -26284,6 +26362,12 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         def.mode = TriggerMode::Taps;
         def.valid_card = Some(TargetFilter::Typed(
             TypedFilter::creature().controller(ControllerRef::Opponent),
+        ));
+        // CR 701.26a + CR 109.5: "you tap" names who taps it — the tap must be
+        // caused by something you control, unlike "<permanent> becomes tapped",
+        // which any tap satisfies.
+        def.valid_source = Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
         ));
         def.batched = batched;
         return Some((TriggerMode::Taps, def));

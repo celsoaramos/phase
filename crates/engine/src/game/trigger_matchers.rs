@@ -3571,38 +3571,22 @@ pub(super) fn match_taps(
         ..
     } = event
     {
-        // If valid_card is set, check the tapped object matches (e.g. "opponent's creature")
-        if trigger.valid_card.is_some() {
-            if !valid_card_matches(trigger, state, *object_id, source_context) {
+        // CR 701.26a + CR 109.5: "you tap <permanent>" names the tapper — the
+        // tap must be caused by an object `valid_source` admits (one you
+        // control). "<permanent> becomes tapped" carries no source and is
+        // satisfied by any tap, including a player tapping their own
+        // permanent for mana or to attack.
+        if trigger.valid_source.is_some() {
+            let Some(cause_id) = caused_by else {
+                return false;
+            };
+            if !valid_source_matches(trigger, state, *cause_id, source_context) {
                 return false;
             }
-            // CR 701.26: "you tap an untapped creature an opponent controls" requires
-            // an external cause. Only apply caused_by gating when the trigger explicitly
-            // filters for opponent-controlled objects.
-            let requires_opponent = matches!(
-                &trigger.valid_card,
-                Some(TargetFilter::Typed(TypedFilter {
-                    controller: Some(ControllerRef::Opponent),
-                    ..
-                }))
-            );
-            if requires_opponent {
-                match caused_by {
-                    Some(cause_id) => {
-                        // The cause must be controlled by the trigger's controller
-                        let trigger_controller = source_context.source_read(state).controller();
-                        let cause_controller = state.objects.get(cause_id).map(|o| o.controller);
-                        if Some(trigger_controller) != cause_controller {
-                            return false;
-                        }
-                    }
-                    None => {
-                        // Self-initiated tap — doesn't qualify as "you tap opponent's creature"
-                        return false;
-                    }
-                }
-            }
-            true
+        }
+        // If valid_card is set, check the tapped object matches (e.g. "opponent's creature")
+        if trigger.valid_card.is_some() {
+            valid_card_matches(trigger, state, *object_id, source_context)
         } else {
             *object_id == source_id
         }
@@ -18435,12 +18419,17 @@ mod tests {
         trigger.valid_card = Some(TargetFilter::Typed(
             TypedFilter::creature().controller(ControllerRef::Opponent),
         ));
+        // "you tap": the tap's cause must be something you control.
+        trigger.valid_source = Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ));
 
         // Tapped by your effect — should fire
         let event = GameEvent::PermanentTapped {
             object_id: opp_creature,
             caused_by: Some(your_source),
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(match_taps(
             &event,
@@ -18475,12 +18464,17 @@ mod tests {
         trigger.valid_card = Some(TargetFilter::Typed(
             TypedFilter::creature().controller(ControllerRef::Opponent),
         ));
+        // "you tap": the tap's cause must be something you control.
+        trigger.valid_source = Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ));
 
         // Self-initiated tap (e.g. mana ability) — should NOT fire
         let event = GameEvent::PermanentTapped {
             object_id: opp_creature,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(!match_taps(
             &event,
@@ -18521,6 +18515,7 @@ mod tests {
             object_id: own_creature,
             caused_by: Some(trigger_src),
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(!match_taps(
             &event,
@@ -18562,6 +18557,7 @@ mod tests {
             object_id: any_creature,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(match_taps(
             &event,
@@ -18582,6 +18578,7 @@ mod tests {
             object_id: any_creature,
             caused_by: Some(opp_source),
             incarnation: None,
+            occasion: Default::default(),
         };
         assert!(match_taps(
             &event2,
@@ -18589,6 +18586,63 @@ mod tests {
             &test_trigger_source_context(&state, trigger_src),
             &state
         ));
+    }
+
+    /// CR 701.26a: "<permanent> an opponent controls becomes tapped" (Lifetap,
+    /// Verity Circle) names no tapper — an opponent tapping their own
+    /// permanent satisfies it; "you tap" (a `valid_source`) refuses a tap an
+    /// opponent's object caused.
+    #[test]
+    fn opponent_permanent_becomes_tapped_fires_on_any_tap() {
+        let mut state = setup();
+        let trigger_src = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Lifetap".to_string(),
+            Zone::Battlefield,
+        );
+        let opp_creature = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(1),
+            "Bear".to_string(),
+            Zone::Battlefield,
+        );
+        let opp_source = create_object(
+            &mut state,
+            CardId(3),
+            PlayerId(1),
+            "Opp Source".to_string(),
+            Zone::Battlefield,
+        );
+        if let Some(obj) = state.objects.get_mut(&opp_creature) {
+            obj.card_types.core_types.push(CoreType::Creature);
+        }
+        let mut trigger = make_trigger(TriggerMode::Taps);
+        trigger.valid_card = Some(TargetFilter::Typed(
+            TypedFilter::creature().controller(ControllerRef::Opponent),
+        ));
+        let context = test_trigger_source_context(&state, trigger_src);
+        for caused_by in [None, Some(opp_source)] {
+            let event = GameEvent::PermanentTapped {
+                object_id: opp_creature,
+                caused_by,
+                incarnation: None,
+                occasion: Default::default(),
+            };
+            assert!(match_taps(&event, &trigger, &context, &state));
+        }
+        trigger.valid_source = Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ));
+        let event = GameEvent::PermanentTapped {
+            object_id: opp_creature,
+            caused_by: Some(opp_source),
+            incarnation: None,
+            occasion: Default::default(),
+        };
+        assert!(!match_taps(&event, &trigger, &context, &state));
     }
 
     // ── Work Item 6: Expend ───────────────────────────────────────

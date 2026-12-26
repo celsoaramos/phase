@@ -7734,6 +7734,7 @@ fn detect_duration_this_turn(
                 | QuantityRef::AttackedThisTurn { .. }
                 | QuantityRef::DescendedThisTurn
                 | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+                | QuantityRef::AbilitiesActivatedThisTurn { .. }
                 | QuantityRef::CounterAddedThisTurn { .. }
                 | QuantityRef::CardsDiscardedThisTurn { .. }
                 | QuantityRef::TokensCreatedThisTurn { .. }

@@ -13558,7 +13558,7 @@ fn effect_fields_read_filter_population(
             ..
         } => has_filter(target) || has_filter(card_filter),
         Effect::RevealFromHand { filter, .. } => has_filter(filter),
-        Effect::Reveal { target } => has_filter(target),
+        Effect::Reveal { target, .. } => has_filter(target),
         Effect::RevealTop { player, .. } => has_filter(player),
         Effect::ExileTop { player, actor, .. } => {
             // CR 608.2c: the controller and the library's owner carry no filter
@@ -14531,6 +14531,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::FirstTimeObjectTappedThisTurn
+        | TriggerCondition::ObjectTappedByAttackDeclaration
         | TriggerCondition::FirstTimeObjectCountersAddedThisTurn
         | TriggerCondition::FirstTimeObjectCountersOfTypeAddedThisTurn { .. }
         | TriggerCondition::WasType { .. }
@@ -15704,7 +15705,7 @@ pub(crate) fn published_revealed_ids(
         // handed, which only an earlier instruction of this resolution can
         // have bound (an unbound `ParentTarget` would resolve through
         // fallbacks the runtime never takes).
-        Effect::Reveal { target } => match targets {
+        Effect::Reveal { target, .. } => match targets {
             HypotheticalTargets::EstablishedByEarlierInstruction => {
                 Some(resolved_effect_object_ids(state, node, target))
             }
@@ -45776,7 +45777,7 @@ mod tests {
             Effect::RevealTop { player: TargetFilter::ParentTarget, count: 1 },
             Effect::RevealHand { target: TargetFilter::ParentTarget, card_filter: TargetFilter::Any, count: Some(QuantityExpr::Fixed { value: 1 }), selection: Default::default(), choice_optional: false, reveal: true, cardinality: crate::types::ability::ObjectSelectionCardinality::SINGLE },
             Effect::ExileFromTopUntil { player: TargetFilter::ParentTarget, until: UntilCondition::NextMatches { filter: TargetFilter::Any, count: QuantityExpr::Fixed { value: 1 } } },
-            Effect::Reveal { target: TargetFilter::SpecificObject { id: ObjectId(7) } },
+            Effect::Reveal { target: TargetFilter::SpecificObject { id: ObjectId(7) }, disclosure: Default::default() },
             serde_json::from_value(serde_json::json!({"type":"Token", "name":"Independent token", "power":{"type":"Fixed","value":1}, "toughness":{"type":"Fixed","value":1}})).unwrap(),
         ] {
             let producer = declined_search_test_ability(effect).sub_ability(dependent.clone());
@@ -45797,6 +45798,7 @@ mod tests {
         let mut dependent_producer = declined_search_test_search();
         dependent_producer.effect = Effect::Reveal {
             target: TargetFilter::ParentTarget,
+            disclosure: Default::default(),
         };
         assert!(
             prepare_declined_search_node(&GameState::new_two_player(42), &dependent_producer)
@@ -46005,6 +46007,7 @@ mod tests {
         let prior = ResolvedAbility::new(
             Effect::Reveal {
                 target: TargetFilter::SpecificObject { id: old },
+                disclosure: Default::default(),
             },
             vec![],
             source,
@@ -46304,6 +46307,7 @@ mod tests {
                 node(
                     Effect::Reveal {
                         target: TargetFilter::ParentTarget,
+                        disclosure: Default::default(),
                     },
                     vec![TargetRef::Object(own[1])],
                 ),
@@ -46315,6 +46319,7 @@ mod tests {
                 node(
                     Effect::Reveal {
                         target: TargetFilter::ParentTarget,
+                        disclosure: Default::default(),
                     },
                     vec![TargetRef::Object(own[1])],
                 ),
@@ -46796,6 +46801,7 @@ mod tests {
                     object_id: tapped,
                     caused_by: None,
                     incarnation: None,
+                    occasion: Default::default(),
                 },
                 TapStateChange::Untap => GameEvent::PermanentUntapped { object_id: tapped },
             };
@@ -50685,6 +50691,7 @@ mod tests {
             object_id: creature,
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         }];
         let referent = parent_referent_context_from_events(&state, &events, true)
             .expect("a single tapped creature must be captured as the anaphoric referent");
@@ -50729,11 +50736,13 @@ mod tests {
                 object_id: a,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::PermanentTapped {
                 object_id: b,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
         ];
         assert!(
@@ -50870,11 +50879,13 @@ mod tests {
                 object_id: creature,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
             GameEvent::PermanentTapped {
                 object_id: creature,
                 caused_by: None,
                 incarnation: None,
+                occasion: Default::default(),
             },
         ];
         let referent = parent_referent_context_from_events(&state, &events, true)

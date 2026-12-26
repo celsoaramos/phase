@@ -46,9 +46,9 @@ use crate::types::ability::{
     AggregateFunction, AttachmentReferent, BlockPairDirection, CardTypeSetSource,
     CastManaObjectScope, CastManaSpentMetric, ColorTallyUnit, CombatRelation,
     CombatRelationSubject, Comparator, ControllerRef, CountBinding, CountScope, DamageChannel,
-    DamageKindFilter, DevotionColors, FilterProp, LetterQuery, NameStickerSet, ObjectProperty,
-    ObjectScope, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat,
-    QuantityExpr, QuantityRef, RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter,
+    DamageGroupKey, DamageKindFilter, DevotionColors, FilterProp, LetterQuery, NameStickerSet,
+    ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate,
+    PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter,
     ThisWayCause, TrackedAnaphorSource, TurnJournalKind, TurnStartValue, TypeFilter, TypedFilter,
     ZoneRef,
 };
@@ -1203,6 +1203,33 @@ fn parse_antecedent_excess_damage_ref(input: &str) -> OracleResult<'_, QuantityR
     .parse(input)
 }
 
+/// CR 120.1 + CR 608.2i: "the greatest amount of damage dealt by a source to a
+/// permanent or player this turn" (Impact Resonance) — the largest total that
+/// one source dealt to one recipient this turn, read from the turn's damage
+/// history grouped by the (source, recipient) pair.
+fn parse_greatest_damage_by_a_source_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = tag("the ").parse(input)?;
+    let (rest, _) = parse_max_extremum_adjective(rest)?;
+    let (rest, _) = tag(" amount of damage dealt by a source to ").parse(rest)?;
+    let (rest, target) = alt((
+        value(TargetFilter::Any, tag("a permanent or player")),
+        value(TargetFilter::Player, tag("a player")),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" this turn").parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::DamageDealtThisTurn {
+            source: Box::new(TargetFilter::Any),
+            target: Box::new(target),
+            aggregate: AggregateFunction::Max,
+            group_by: Some(DamageGroupKey::SourceAndTarget),
+            damage_kind: DamageKindFilter::Any,
+            channel: DamageChannel::Total,
+        },
+    ))
+}
+
 /// CR 608.2c + CR 608.2i: "the greatest number of cards a player discarded this
 /// way" — a look-back read of the completed discard instruction whose
 /// SUPERLATIVE names the cross-player reduction. Windfall, Jace's Archivist,
@@ -1563,6 +1590,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // "excess" channel wins over a plain damage reading.
             parse_excess_damage_ref,
             parse_antecedent_excess_damage_ref,
+            parse_greatest_damage_by_a_source_ref,
             // CR 500.1: must precede `parse_the_number_of` and the life-total
             // arms so the turn-start moment is not left behind unparsed.
             parse_turn_start_snapshot_ref,

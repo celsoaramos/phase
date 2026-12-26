@@ -3798,6 +3798,39 @@ pub(super) fn propagate_guess_branch_condition_to_continuations(ability: &mut Ab
     }
 }
 
+/// CR 701.23a + CR 608.2c: a gated search skips its continuation steps when its
+/// condition is false, and the delivery and "then shuffle" that follow a search
+/// complete that one search instruction. Gating them on the SAME condition again
+/// only re-reads it after the search has replaced what it reads (the set a
+/// reveal published: Isperia the Inscrutable's "If a card with the chosen name
+/// is revealed this way, search …, then shuffle"). The gate is decided once, at
+/// the search; drop the repeats down its continuation run, stopping at a
+/// differently gated step or an independent sibling instruction.
+pub(super) fn drop_regated_search_continuation_conditions(ability: &mut AbilityDefinition) {
+    if let (Effect::SearchLibrary { .. }, Some(gate)) =
+        (ability.effect.as_ref(), ability.condition.clone())
+    {
+        let mut node = ability.sub_ability.as_deref_mut();
+        while let Some(step) = node {
+            if step.sub_link != SubAbilityLink::ContinuationStep {
+                break;
+            }
+            match &step.condition {
+                Some(condition) if *condition == gate => step.condition = None,
+                Some(_) => break,
+                None => {}
+            }
+            node = step.sub_ability.as_deref_mut();
+        }
+    }
+    if let Some(sub) = ability.sub_ability.as_mut() {
+        drop_regated_search_continuation_conditions(sub);
+    }
+    if let Some(els) = ability.else_ability.as_mut() {
+        drop_regated_search_continuation_conditions(els);
+    }
+}
+
 pub(super) fn rewrite_cost_paid_object_quantities_in_definition(ability: &mut AbilityDefinition) {
     rewrite_cost_paid_object_quantities(&mut ability.effect);
     if let Some(sub_ability) = ability.sub_ability.as_mut() {
@@ -13790,7 +13823,6 @@ fn try_parse_distinct_card_types_from_revealed(tp: TextPair<'_>) -> Option<Parse
         ),
     };
 
-
     Some(ParsedEffectClause {
         history: Vec::new(),
         damage_source_subject: None,
@@ -16221,9 +16253,14 @@ fn try_parse_choose_player_to_verb(
         Some(ChoiceType::NumberRange { .. })
     );
     let after_player = if let ChoiceType::Opponent { restriction, .. } = &mut choice_type {
+        // CR 109.4 + CR 109.5 + CR 608.2d: "choose an opponent who controls
+        // more lands than you" (Boreas Charger) narrows the pick to opponents
+        // the shared comparative control predicate admits.
         match parse_opponent_most_life_restriction(after_player)
             .or_else(|_| parse_opponent_not_attacked_by_source_last_combat(after_player))
-        {
+            .or_else(|_| {
+                preceded(tag(" "), |i| parse_controls_more_than_anchor(i, ctx)).parse(after_player)
+            }) {
             Ok((rest, filter)) => {
                 *restriction = Some(Box::new(filter));
                 // "at random" precedes the Hellkite's relative clause and was
@@ -21993,6 +22030,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::SpellsCastThisGame { .. }
         | QuantityRef::CounterAddedThisTurn { .. }
@@ -27382,6 +27420,12 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
     let numeric_ast = imperative::parse_numeric_imperative_ast(numeric_base, &numeric_base_lower);
     let quantity_ctx = for_each_quantity_context(base_no_duration, numeric_ast.as_ref(), ctx);
 
+    if let Some(clause) =
+        try_parse_draw_for_each_another_target_player(for_each_clause, numeric_ast.as_ref(), ctx)
+    {
+        return Some(clause);
+    }
+
     // Parse the "for each" clause into a QuantityExpr. Try the full clause
     // before stripping duration-like suffixes: "this turn" is part of
     // counter-history quantities, not an effect duration.
@@ -27410,6 +27454,7 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
                     effect,
                     base_duration.or(census_duration),
                     for_each_clause_target_controller_filter(census_clause),
+                    ctx,
                 ),
                 None => parsed_clause(Effect::unimplemented(
                     "counter_kinds_pronoun_antecedent",
@@ -27462,7 +27507,7 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
         let effect =
             imperative::lower_numeric_imperative_effect(ast.with_for_each_quantity(quantity));
         let effect = thread_for_each_subject(effect, base_no_duration, ctx);
-        let mut clause = parsed_for_each_quantity_effect(effect, duration, reference_target);
+        let mut clause = parsed_for_each_quantity_effect(effect, duration, reference_target, ctx);
         // CR 115.6 + CR 601.2c: this producer threads the subject and lowers
         // directly, bypassing `lower_clause_ast`, so it makes the same fixup
         // call the clause junction makes — P5 write gate, announced
@@ -27761,6 +27806,62 @@ fn try_parse_for_each_effect(text: &str, ctx: &mut ParseContext) -> Option<Parse
     None
 }
 
+/// CR 115.3 + CR 115.4 + CR 601.2c: "Draw a card for each creature target player
+/// controls, then draw a card for each creature another target player controls"
+/// (Biomantic Mastery). "Another target player" is a second target that must
+/// differ from the player already chosen, so the clause announces its own
+/// player slot and counts that player's permanents. Declines without an earlier
+/// player target, and for every effect other than the controller's draw, whose
+/// slot carries no distinctness.
+#[inline(never)]
+fn try_parse_draw_for_each_another_target_player(
+    for_each_clause: &str,
+    numeric_ast: Option<&NumericImperativeAst>,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    if !ctx.chain_prior_targeted_player {
+        return None;
+    }
+    let (_, population) = all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(" another target player controls"),
+        (tag(" another target player controls"), opt(tag("."))),
+    ))
+    .parse(for_each_clause.trim_end())
+    .ok()?;
+    let quantity = super::oracle_quantity::parse_for_each_clause_expr(&format!(
+        "{population} target player controls"
+    ))?;
+    let effect = imperative::lower_numeric_imperative_effect(
+        numeric_ast?.clone().with_for_each_quantity(quantity),
+    );
+    if !matches!(
+        effect,
+        Effect::Draw {
+            target: TargetFilter::Controller,
+            ..
+        }
+    ) {
+        return None;
+    }
+    Some(parsed_for_each_quantity_effect(
+        effect,
+        None,
+        // A bare untyped "other than earlier targets" is the CR 115.4 any-target
+        // shape; the player leg keeps this slot to players.
+        Some(TargetFilter::And {
+            filters: vec![
+                TargetFilter::PlayerMatching {
+                    player: Box::new(PlayerFilter::All),
+                },
+                TargetFilter::Typed(
+                    TypedFilter::default().properties(vec![FilterProp::OtherThanEarlierTargets]),
+                ),
+            ],
+        }),
+        ctx,
+    ))
+}
+
 fn for_each_clause_target_controller_filter(for_each_clause: &str) -> Option<TargetFilter> {
     nom_primitives::scan_at_word_boundaries(for_each_clause, |input| {
         alt((
@@ -27781,16 +27882,24 @@ fn parsed_for_each_quantity_effect(
     mut effect: Effect,
     duration: Option<Duration>,
     reference_target: Option<TargetFilter>,
+    ctx: &mut ParseContext,
 ) -> ParsedEffectClause {
     if let Some(target) = reference_target {
         bind_search_library_for_each_antecedent(&mut effect, &target, "");
-        if matches!(
-            effect,
-            Effect::Draw {
-                target: TargetFilter::Controller,
-                ..
+        if let Effect::Draw {
+            target: TargetFilter::Controller,
+            count,
+        } = &mut effect
+        {
+            // CR 115.1 + CR 608.2c: the phrase says "target" once, and the head
+            // below announces that player. The count names the announced player
+            // instead of announcing a second target for the same word.
+            let group = ChosenGroupId::declared_player(ctx.next_declared_player_group);
+            ctx.next_declared_player_group += 1;
+            for named in [ControllerRef::TargetPlayer, ControllerRef::TargetOpponent] {
+                rewrite_quantity_controller(count, named, ControllerRef::DeclaredPlayer { group });
             }
-        ) {
+            ctx.clause_declared_group = Some(group);
             let mut sub_ability = AbilityDefinition::new(AbilityKind::Spell, effect);
             sub_ability.duration = duration;
             return ParsedEffectClause {
@@ -28309,6 +28418,14 @@ fn kinds_census_controller_effect(
     let effect = imperative::lower_numeric_imperative_effect(ast.with_for_each_quantity(census));
     let effect = thread_for_each_subject(effect, base, ctx);
     census_recipient_is_controller(&effect).then_some(effect)
+}
+
+/// CR 608.2c: a chunk whose subject is the bare player anaphor "that player".
+fn starts_that_player_subject(text: &str) -> bool {
+    nom_on_lower(text, &text.to_lowercase(), |i| {
+        value((), tag::<_, _, OracleError<'_>>("that player ")).parse(i)
+    })
+    .is_some()
 }
 
 /// CR 121.1 / CR 119.3 / CR 701.22a / CR 701.25a / CR 701.17a: The bare
@@ -32769,6 +32886,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::AttackedThisTurn { .. }
             | QuantityRef::DescendedThisTurn
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+            | QuantityRef::AbilitiesActivatedThisTurn { .. }
             | QuantityRef::CardsCycled { .. }
             | QuantityRef::SpellsCastThisGame { .. }
             | QuantityRef::CounterAddedThisTurn { .. }
@@ -33979,6 +34097,7 @@ fn try_parse_reveal_card_from_hand_or_library_top(text: &str) -> Option<ParsedEf
         AbilityKind::Spell,
         Effect::Reveal {
             target: TargetFilter::ParentTarget,
+            disclosure: Default::default(),
         },
     );
     Some(ParsedEffectClause {
@@ -44974,9 +45093,10 @@ fn blocked_attacker_damage_clause(
     };
     // CR 608.2h: an earlier instruction in the chain may move the attacker
     // first ("sacrifice it. If you do, it deals 4 damage to each creature
-    // blocking it", Ib Halfheart); the blockers it had then are last known
-    // information this binding does not read, so that shape stays a gap.
-    if !fixed_amount || ctx.chain_prior_publishers != ChainPriorPublishers::Absent {
+    // blocking it", Ib Halfheart). The attacker then deals the damage as it
+    // last existed on the battlefield, and "each creature blocking it" reads
+    // the block pairings on its departure row (`current_block_pair_holds`).
+    if !fixed_amount {
         return unbindable_damage_source_clause(original_clause);
     }
     match &mut clause.effect {
@@ -56605,6 +56725,59 @@ fn rebind_gendered_source_pronoun(condition: Option<&AbilityCondition>, text: St
     out
 }
 
+/// CR 608.2c + CR 109.4: the comparison "choose an opponent who controls more
+/// ⟨type⟩ than you" (Boreas Charger) establishes, read against the chosen
+/// player: their count of that type versus the restriction's own threshold.
+/// A later "the difference" takes these two operands.
+/// `chosen` is the chain's chosen-player scope the choice bound; the last
+/// player choice in the chain must carry a greater-than control restriction.
+fn chosen_player_comparison(
+    clauses: &[ClauseIr],
+    chosen: Option<&ControllerRef>,
+) -> Option<AbilityCondition> {
+    let chosen @ ControllerRef::ChosenPlayer { .. } = chosen? else {
+        return None;
+    };
+    let restriction =
+        clauses
+            .iter()
+            .rev()
+            .find_map(|clause| match &clause.parsed.effect {
+                Effect::Choose {
+                    choice_type:
+                        ChoiceType::Opponent { restriction, .. }
+                        | ChoiceType::Player { restriction, .. },
+                    ..
+                } => Some(restriction.as_deref()),
+                _ => None,
+            })??;
+    let PlayerFilter::ControlsCount {
+        filter: TargetFilter::Typed(typed),
+        comparator: Comparator::GT,
+        count,
+        ..
+    } = restriction
+    else {
+        return None;
+    };
+    Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(typed.clone().controller(chosen.clone())),
+            },
+        },
+        comparator: Comparator::GT,
+        rhs: (**count).clone(),
+    })
+}
+
+/// Whether `effect`'s own count slot is the deferred "the difference" placeholder.
+fn effect_holds_difference_anaphor(effect: &Effect) -> bool {
+    effect
+        .count_expr()
+        .is_some_and(is_difference_anaphor_placeholder)
+}
+
 /// Construct the deferred "the difference" count placeholder (see
 /// [`DIFFERENCE_ANAPHOR_VARIABLE`]).
 pub(crate) fn difference_anaphor_placeholder() -> QuantityExpr {
@@ -56744,6 +56917,7 @@ fn resolve_difference_anaphor_in_effect(effect: &mut Effect, bound: Option<&Quan
         }
         Effect::Token { .. } => ("create", "tokens equal to the difference"),
         Effect::LoseLife { .. } if bound.is_some() => ("lose", "life equal to the difference"),
+        Effect::SearchLibrary { .. } => ("search", "cards equal to the difference"),
         _ => return,
     };
     let is_placeholder = effect
@@ -66154,9 +66328,20 @@ fn parse_effect_chain_ir_body(
             }
         };
         let pending_player_scope_for_clause = pending_player_scope.take();
+        // CR 608.2c + CR 109.5: a ", then that player …" continuation of a
+        // player-scoped instruction ("~'s owner draws a card, then that player
+        // may put a land card …", Pendant of Prosperity) names the same scoped
+        // player as an elided subject would, so it carries the scope too and
+        // its "that player" reads as the iterated player.
+        let continues_scoped_player_anaphor = chunk_idx
+            .checked_sub(1)
+            .and_then(|prev| chunks.get(prev))
+            .is_some_and(|prev| prev.boundary_after == Some(ClauseBoundary::Then))
+            && starts_that_player_subject(&text);
         let carried_player_scope = if player_scope.is_none()
-            && !sequence::starts_clause_text(&text)
-            && sequence::starts_clause_text_or_conjugated(&text)
+            && ((!sequence::starts_clause_text(&text)
+                && sequence::starts_clause_text_or_conjugated(&text))
+                || continues_scoped_player_anaphor)
         {
             builder
                 .clauses()
@@ -68092,6 +68277,7 @@ fn parse_effect_chain_ir_body(
         // is downgraded to an honest `Unimplemented` rather than a silently-zero
         // effect. The condition may live on the chunk (`condition`) or on the
         // clause itself (`clause.condition`) — read whichever is set.
+        let mut chosen_comparison_gate = None;
         {
             let effective_condition = condition.as_ref().or(clause.condition.as_ref());
             // ONLY bind here (never downgrade). A bare "the difference" whose
@@ -68102,10 +68288,30 @@ fn parse_effect_chain_ir_body(
             // before the trigger seam runs, breaking every difference-counter
             // trigger. A spell's difference operands always ride the same clause
             // (Hit the Mother Lode), so `Some(bound)` is the only case to handle.
+            // CR 608.2c + CR 109.4: with no comparison on this clause, "the
+            // difference" may read the restriction of the chain's player choice
+            // ("choose an opponent who controls more lands than you" — Boreas
+            // Charger). That comparison also gates the clause: with no eligible
+            // opponent nobody is chosen, so there is no difference to act on.
+            let mut chosen_comparison = None;
             if let Some(bound) = effective_condition
                 .and_then(conditions::difference_expr)
                 .or(repeat_for_difference)
+                .or_else(|| {
+                    let comparison = chosen_player_comparison(
+                        builder.clauses(),
+                        chain_chosen_player_scope.as_ref(),
+                    )?;
+                    let bound = conditions::difference_expr(&comparison);
+                    chosen_comparison = Some(comparison);
+                    bound
+                })
             {
+                if let Some(comparison) = chosen_comparison.take() {
+                    if effect_holds_difference_anaphor(&clause.effect) {
+                        chosen_comparison_gate = Some(comparison);
+                    }
+                }
                 resolve_difference_anaphor_in_effect(&mut clause.effect, Some(&bound));
                 if let Some(spec) = clause.multi_target.as_mut() {
                     bind_difference_anaphor_in_multi_target(spec, &bound);
@@ -68131,6 +68337,9 @@ fn parse_effect_chain_ir_body(
                     rebind_event_context_amount_counts_in_ability(sub, gate_qty);
                 }
             }
+        }
+        if let Some(comparison) = chosen_comparison_gate {
+            clause.condition.get_or_insert(comparison);
         }
         // CR 508.4 + CR 701.42: the shared leading-condition pass owns the live
         // attacking/ownership predicates, while the bare Meld body parser owns

@@ -11688,6 +11688,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::DungeonsCompleted
@@ -12600,6 +12601,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::DungeonsCompleted
@@ -15159,6 +15161,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::PlayerActionsThisTurn { player, .. }
@@ -17084,6 +17087,19 @@ pub enum QuantityRef {
     /// `GameState::loyalty_abilities_activated_this_turn` and incremented in
     /// `finalize_loyalty_activation`.
     LoyaltyAbilitiesActivatedThisTurn { player: PlayerScope },
+    /// CR 602.2 + CR 603.4: Number of activated abilities (other than mana
+    /// abilities, which are not journaled) the scoped player has activated this
+    /// turn, optionally only those whose source was in `source_zone` when the
+    /// ability was announced — "activated an ability of a card in a graveyard
+    /// this turn" (Laboratory Drudge). Reads the per-player activation journal
+    /// (`GameState::abilities_activated_this_turn_by_player`), whose records
+    /// carry the announcement zone, so a cost that exiles the card from the
+    /// graveyard still counts as a graveyard activation.
+    AbilitiesActivatedThisTurn {
+        player: PlayerScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_zone: Option<crate::types::zones::Zone>,
+    },
     /// CR 117.1 + CR 601.2: Number of spells cast this game by players in
     /// `scope`, optionally filtered by spell characteristics (mirrors
     /// `SpellsCast`).
@@ -17398,6 +17414,7 @@ impl QuantityRef {
             | QuantityRef::LandsPlayedThisTurn { player, .. }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+            | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
             | QuantityRef::CardsDiscardedThisTurn { player }
             | QuantityRef::TokensCreatedThisTurn { player, .. }
             | QuantityRef::PlayerActionsThisTurn { player, .. } => Some(player),
@@ -17654,6 +17671,7 @@ impl QuantityRef {
             | QuantityRef::DescendedThisTurn
             | QuantityRef::CardsCycled { .. }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+            | QuantityRef::AbilitiesActivatedThisTurn { .. }
             | QuantityRef::CardsDrawnLastTurn { .. }
             | QuantityRef::TurnStartSnapshot { .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
@@ -17703,6 +17721,7 @@ impl QuantityRef {
             | QuantityRef::LandsPlayedThisTurn { player, .. }
             | QuantityRef::PlayerChosenNumber { player }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+            | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
             | QuantityRef::CardsDiscardedThisTurn { player }
             | QuantityRef::TokensCreatedThisTurn { player, .. }
             | QuantityRef::PlayerActionsThisTurn { player, .. } => Some(player),
@@ -17893,6 +17912,13 @@ pub enum DamageGroupKey {
     /// thresholds, where the axis is exact. A future per-object-incarnation axis
     /// belongs to a separate variant.
     Target,
+    /// CR 120.1 + CR 608.2i: Group records by the (source, recipient) PAIR — "the
+    /// greatest amount of damage dealt by a source to a permanent or player this
+    /// turn" (Impact Resonance). Each partition is everything one source dealt
+    /// to one recipient this turn; `Max` picks the largest such pair, so one
+    /// source's hits on different recipients never add up, and neither do
+    /// different sources' hits on one recipient.
+    SourceAndTarget,
 }
 
 /// A measurable property of a game object for aggregate queries.
@@ -18707,7 +18733,8 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. } | QuantityRef::PlayerChosenNumber { .. }
-        | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
+        | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::TokensCreatedThisTurn { .. } | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::SacrificedThisTurn { .. } | QuantityRef::BattlefieldEntriesThisTurn { .. }
         // Populations, filters, journals, and aggregates.
@@ -24912,6 +24939,25 @@ fn is_default_library_shuffle_mode(mode: &LibraryShuffleMode) -> bool {
     mode.is_per_object()
 }
 
+/// CR 701.20a + CR 701.20e: who an object disclosure shows the card to.
+/// Revealing shows it to all players; looking at it shows it only to the
+/// specified player — the controller of the instruction. Looking otherwise
+/// follows the same rules as revealing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum CardDisclosure {
+    /// CR 701.20a: show the card to all players.
+    #[default]
+    Reveal,
+    /// CR 701.20e: show the card only to the instruction's controller.
+    Look,
+}
+
+impl CardDisclosure {
+    pub fn is_reveal(&self) -> bool {
+        matches!(self, CardDisclosure::Reveal)
+    }
+}
+
 /// CR 701.20a + CR 608.2c: How the *set* of matching cards found by an
 /// [`Effect::RevealUntil`] is dispensed once the until-loop terminates.
 ///
@@ -28654,12 +28700,16 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on_decline: Option<Box<AbilityDefinition>>,
     },
-    /// CR 701.20: Reveal a specific object (resolved from `target`) to all players.
+    /// CR 701.20: Reveal a specific object (resolved from `target`) to all players,
+    /// or, with `disclosure: Look`, show it only to the ability's controller
+    /// (CR 701.20e — "Look at target face-down creature").
     /// Distinct from `RevealHand` (zone-wide) and `RevealTop` (library depth-N).
     /// Per CR 701.20b, revealing does not move the card.
     Reveal {
         #[serde(default = "default_target_filter_self_ref")]
         target: TargetFilter,
+        #[serde(default, skip_serializing_if = "CardDisclosure::is_reveal")]
+        disclosure: CardDisclosure,
     },
     /// CR 101.4 + CR 608.2c: Publish the numbers `players` secretly chose earlier
     /// in this resolution — "then all players reveal those numbers
@@ -33045,6 +33095,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::LandsPlayedThisTurn { player, .. }
         | QuantityRef::PlayerChosenNumber { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
+        | QuantityRef::AbilitiesActivatedThisTurn { player, .. }
         | QuantityRef::CardsDiscardedThisTurn { player }
         | QuantityRef::TokensCreatedThisTurn { player, .. }
         | QuantityRef::PlayerActionsThisTurn { player, .. }
@@ -46162,6 +46213,13 @@ pub enum TriggerCondition {
     /// resolution; the count model lets the resolution-time re-check stay correct.
     FirstTimeObjectTappedThisTurn,
 
+    /// CR 508.1f + CR 603.4: True iff the triggering `PermanentTapped` event is
+    /// the tap of declaring that creature as an attacker. Negated, it is "if it
+    /// isn't being declared as an attacker" (Verity Circle, Rhoda, Geist
+    /// Avenger). Read from the event, so the resolution-time re-check sees the
+    /// same tap.
+    ObjectTappedByAttackDeclaration,
+
     /// CR 122.1 + CR 603.4: True iff the triggering object (the permanent that
     /// received one or more counters) has had counters put on it exactly once so
     /// far this turn — i.e. this is the first time. Read from
@@ -46747,6 +46805,7 @@ impl TriggerCondition {
             | TriggerCondition::DealtDamageBySourceThisTurn
             | TriggerCondition::DealtDamageThisTurnBySource { .. }
             | TriggerCondition::FirstTimeObjectTappedThisTurn
+            | TriggerCondition::ObjectTappedByAttackDeclaration
             | TriggerCondition::FirstTimeObjectCountersAddedThisTurn
             | TriggerCondition::WasType { .. }
             | TriggerCondition::LifeTotalGE { .. }
@@ -46904,6 +46963,7 @@ impl TriggerCondition {
             | TriggerCondition::DealtDamageBySourceThisTurn
             | TriggerCondition::DealtDamageThisTurnBySource { .. }
             | TriggerCondition::FirstTimeObjectTappedThisTurn
+            | TriggerCondition::ObjectTappedByAttackDeclaration
             | TriggerCondition::FirstTimeObjectCountersAddedThisTurn
             | TriggerCondition::FirstTimeObjectCountersOfTypeAddedThisTurn { .. }
             | TriggerCondition::WasType { .. }

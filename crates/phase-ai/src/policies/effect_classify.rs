@@ -1951,7 +1951,7 @@ fn trigger_mode_polarity_for_host(
 
 /// The filter names the permanent the source is attached to ("enchanted
 /// creature" / "equipped creature").
-fn filter_is_attached_host(filter: &TargetFilter) -> bool {
+pub(crate) fn filter_is_attached_host(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::AttachedTo => true,
         TargetFilter::Typed(typed) => typed.properties.iter().any(|p| {

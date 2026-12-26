@@ -40,13 +40,13 @@ use crate::types::phase::Phase;
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
 
+pub use crate::game::effects::choose_and_sacrifice_rest::keeper_choice_baseline;
 /// The engine owns copy-source enumeration: which zone the filter names
 /// (`FilterProp::InZone`, battlefield by default), the `ExiledCardByIndex`
 /// resolution, the source exclusion, and the mana-value ceiling. Surfaced here
 /// beside the other copy accessors so AI policies ask that single authority
 /// instead of re-deriving a battlefield scan.
 pub use crate::game::engine_replacement::find_copy_targets;
-pub use crate::game::effects::choose_and_sacrifice_rest::keeper_choice_baseline;
 pub(crate) use candidates::power_threshold_witness;
 pub(crate) use candidates::retarget_response_exists;
 pub use candidates::{
@@ -2251,6 +2251,12 @@ fn ordinary_pass_recommended(
     // non-mana triggers, and issue #544 sac-for-mana on an opponent's turn are
     // held below by the same engine-authoritative legality predicates.
     if !on_own_turn {
+        // Every rung below this point holds on a meaningful flat action, and the
+        // caller already has that list: read it before the castability sweep and
+        // before simulating every mana source (a large board pays for each one).
+        if flat_actions_have_meaningful_priority(state, actions) {
+            return false;
+        }
         let probe: &_ = cast_probe.get_or_insert_with(|| {
             crate::game::casting::PriorityCastProbe::from_flushed_state(state.clone(), player)
         });
@@ -2293,6 +2299,10 @@ fn ordinary_pass_recommended(
     }
 
     if on_own_turn {
+        // The final hold below is the same answer; see the opposing-turn rung.
+        if flat_actions_have_meaningful_priority(state, actions) {
+            return false;
+        }
         let probe: &_ = cast_probe.get_or_insert_with(|| {
             crate::game::casting::PriorityCastProbe::from_flushed_state(state.clone(), player)
         });
@@ -2311,9 +2321,8 @@ fn ordinary_pass_recommended(
     // no downstream use is not a meaningful priority window — let auto-pass fire.
     // Short-circuit order preserves perf: the followup scan runs only when the
     // flat list is not already meaningful AND a sac-for-mana source is present.
-    let holds = flat_actions_have_meaningful_priority(state, actions)
-        || *grouped_mana_priority
-            .get_or_insert_with(|| grouped_mana_requires_priority(state, player))
+    let holds = *grouped_mana_priority
+        .get_or_insert_with(|| grouped_mana_requires_priority(state, player))
         || {
             // Short-circuit: only sweep (or reuse the rung-5 sweep) when the flat
             // list is not already meaningful AND a sac-for-mana source is present.

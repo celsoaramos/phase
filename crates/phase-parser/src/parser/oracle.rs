@@ -1034,6 +1034,7 @@ fn try_parse_opening_hand_reveal_delayed_trigger(
         AbilityKind::BeginGame,
         Effect::Reveal {
             target: TargetFilter::SelfRef,
+            disclosure: Default::default(),
         },
     )
     .sub_ability(delayed)
@@ -3140,6 +3141,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::DescendedThisTurn
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::PlayerActionsThisTurn { .. }
         | QuantityRef::DungeonsCompleted

@@ -2166,10 +2166,15 @@ pub(crate) enum HandRevealImperativeAst {
     RevealBackRef,
     /// CR 701.20: Reveal a specific object selected by a target phrase —
     /// "Reveal target face-down permanent" (Hauntwoods Shrieker). Lowers to
-    /// `Effect::Reveal { target }`. Distinct from `RevealBackRef` (anaphoric
-    /// "it"/"that card") and `RevealAll`/`RevealPartial` (hand reveals): this
-    /// reveals a battlefield/zone object chosen via the targeting pipeline.
-    RevealObject { target: TargetFilter },
+    /// `Effect::Reveal { target, disclosure }`. Distinct from `RevealBackRef`
+    /// (anaphoric "it"/"that card") and `RevealAll`/`RevealPartial` (hand
+    /// reveals): this reveals a battlefield/zone object chosen via the targeting
+    /// pipeline. CR 701.20e: `disclosure: Look` is "Look at target face-down
+    /// creature" (Aven Soulgazer) — shown only to the controller.
+    RevealObject {
+        target: TargetFilter,
+        disclosure: crate::types::ability::CardDisclosure,
+    },
 }
 
 /// What an `assimilate` instruction acts on. The two printed reminder texts

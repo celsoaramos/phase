@@ -2843,6 +2843,64 @@ fn parse_if_no_revealed_cards_type_conditional(text: &str) -> Option<(AbilityCon
     ))
 }
 
+/// CR 701.20a + CR 608.2c: `"If a <card description> is revealed this way, …"`
+/// whose description names no card type ("If a card with the chosen name is
+/// revealed this way" — Isperia the Inscrutable, Denied!). The preceding reveal
+/// may show a whole hand, so the gate is existential over the chain's revealed
+/// set: at least one revealed card matches the description. Typed descriptions
+/// keep `parse_if_revealed_card_type_conditional`, which runs first.
+fn parse_if_revealed_card_matches_conditional(text: &str) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let pair = TextPair::new(text, &lower);
+    let (desc_lower, _) = (
+        tag::<_, _, OracleError<'_>>("if "),
+        nom_primitives::parse_article,
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let (after_desc_lower, _) = take_until::<_, _, OracleError<'_>>(" is revealed this way")
+        .parse(desc_lower)
+        .ok()?;
+    let (remainder_lower, _) = tag::<_, _, OracleError<'_>>(" is revealed this way")
+        .parse(after_desc_lower)
+        .ok()?;
+    let from_desc = pair.original_remainder(desc_lower)?;
+    let after_desc = pair.original_remainder(after_desc_lower)?;
+    let description = from_desc.strip_suffix(after_desc)?; // allow-noncombinator: split at a TextPair-mapped boundary, as parse_you_reveal_this_way_condition does
+    let (filter, unconsumed) = parse_type_phrase_folding(description);
+    if !unconsumed.trim().is_empty() || !filter_is_nontrivial_card_description(&filter) {
+        return None;
+    }
+    let remainder = pair.original_remainder(remainder_lower)?;
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(filter),
+                    caused_by: None,
+                    destination: None,
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
+/// Whether a parsed card description narrows the revealed cards at all: a bare
+/// "card" (or an unparsed description) would make the gate vacuous.
+fn filter_is_nontrivial_card_description(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            typed.type_filters.iter().any(|t| *t != TypeFilter::Card)
+                || !typed.properties.is_empty()
+        }
+        TargetFilter::Any => false,
+        _ => true,
+    }
+}
+
 /// CR 701.20a + CR 608.2c: `"If <player> didn't reveal a card this way, …"`
 /// (Mind Spike) gates a sub_ability on the preceding reveal publishing no card
 /// at all. The revealed set is the chain's tracked set, so the gate is "that set
@@ -3610,6 +3668,9 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_no_revealed_cards_type_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) = parse_if_revealed_card_matches_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_player_revealed_no_card_conditional(text) {

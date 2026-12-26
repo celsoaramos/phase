@@ -15388,6 +15388,7 @@ mod attacked_referent_recipient_tests {
             object_id: triggering_creature,
             caused_by: None,
             incarnation: Some(triggering_old),
+            occasion: Default::default(),
         });
         let mut ability = stamped(each_player(Some(DamageSource::TriggeringSource)), source);
         ability.trigger_source = host_latch;

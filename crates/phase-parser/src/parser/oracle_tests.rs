@@ -10286,7 +10286,8 @@ fn devourer_of_destiny_opening_hand_reveal_creates_first_upkeep_dig() {
     assert!(matches!(
         &*begin_game.effect,
         Effect::Reveal {
-            target: TargetFilter::SelfRef
+            target: TargetFilter::SelfRef,
+            ..
         }
     ));
 
@@ -45816,7 +45817,8 @@ fn eladamri_reveals_a_card_from_hand_or_library_top() {
         matches!(
             &*reveal.effect,
             Effect::Reveal {
-                target: TargetFilter::ParentTarget
+                target: TargetFilter::ParentTarget,
+                ..
             }
         ),
         "{:?}",

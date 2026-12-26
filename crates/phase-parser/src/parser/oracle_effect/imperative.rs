@@ -59,8 +59,8 @@ use crate::parser::oracle_static::{
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AttachCardinality,
-    AttachSelection, AttachmentReferent, BounceSelection, CardSelectionMode, CategoryChooserScope,
-    ChoiceType, Chooser, CoinFlipResult, CoinFlipRun, ContinuousEffectOnset,
+    AttachSelection, AttachmentReferent, BounceSelection, CardDisclosure, CardSelectionMode,
+    CategoryChooserScope, ChoiceType, Chooser, CoinFlipResult, CoinFlipRun, ContinuousEffectOnset,
     ContinuousModification, ControlWindow, ControllerRef, CopyRetargetPermission, CountBinding,
     CountScope, CounterAdjustment, CounterKindChooser, CounterKindDomain, DigSource, DoorLockOp,
     Duration, Effect, EffectScope, ExtraPhaseAnchor, ExtraPhaseRecipient, FaceDownProfile,
@@ -5951,6 +5951,26 @@ pub(super) fn parse_hand_reveal_ast(
         }
     }
 
+    // CR 701.20e: "Look at target <object>" — the targeted object is shown only
+    // to the instruction's controller ("Look at target face-down creature" —
+    // Aven Soulgazer, Smoke Teller). The "target" determiner and an object
+    // filter distinguish it from the hand looks handled below; "hand" forms keep
+    // their RevealHand path.
+    if !nom_primitives::scan_contains(lower, "hand") {
+        if let Some((_, after_target)) = nom_on_lower(text, lower, |input| {
+            value((), (tag("look at "), peek(tag("target ")))).parse(input)
+        }) {
+            let (target, remainder) =
+                parse_target_with_ctx(after_target, &mut ctx.clone_player_antecedents());
+            if terminal_punctuation_only(remainder) && is_battlefield_object_class_filter(&target) {
+                return Some(HandRevealImperativeAst::RevealObject {
+                    target,
+                    disclosure: CardDisclosure::Look,
+                });
+            }
+        }
+    }
+
     if nom_on_lower(text, lower, |input| value((), tag("look at ")).parse(input)).is_some()
         && nom_primitives::scan_contains(lower, "hand")
     {
@@ -6068,7 +6088,10 @@ pub(super) fn parse_hand_reveal_ast(
     {
         let (target, _) = parse_target_with_ctx(after_reveal, &mut ctx.clone_player_antecedents());
         if !matches!(target, TargetFilter::None) {
-            return Some(HandRevealImperativeAst::RevealObject { target });
+            return Some(HandRevealImperativeAst::RevealObject {
+                target,
+                disclosure: CardDisclosure::Reveal,
+            });
         }
     }
 
@@ -6370,9 +6393,12 @@ pub(super) fn lower_hand_reveal_ast(ast: HandRevealImperativeAst) -> Effect {
         // ParentTarget binds at runtime to the parent ability's affected IDs.
         HandRevealImperativeAst::RevealBackRef => Effect::Reveal {
             target: TargetFilter::ParentTarget,
+            disclosure: Default::default(),
         },
         // CR 701.20: Reveal a targeted object (Hauntwoods Shrieker).
-        HandRevealImperativeAst::RevealObject { target } => Effect::Reveal { target },
+        HandRevealImperativeAst::RevealObject { target, disclosure } => {
+            Effect::Reveal { target, disclosure }
+        }
         HandRevealImperativeAst::UnreadableAnyNumberFilter { fragment } => {
             Effect::unimplemented("reveal_any_number_card_filter", fragment)
         }
@@ -29705,7 +29731,7 @@ mod tests {
         let ast = parse_imperative_family_ast(text, &lower, &mut ParseContext::default())
             .expect("reveal target object should parse");
         match lower_imperative_family_effect(ast) {
-            Effect::Reveal { target } => {
+            Effect::Reveal { target, .. } => {
                 assert!(
                     matches!(
                         &target,

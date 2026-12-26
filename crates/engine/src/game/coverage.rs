@@ -2401,6 +2401,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 None => "ungrouped".to_string(),
                 Some(crate::types::ability::DamageGroupKey::SourceId) => "by-source".to_string(),
                 Some(crate::types::ability::DamageGroupKey::Target) => "by-target".to_string(),
+                Some(crate::types::ability::DamageGroupKey::SourceAndTarget) => {
+                    "by-source-and-target".to_string()
+                }
             };
             let kind = match damage_kind {
                 crate::types::ability::DamageKindFilter::Any => "",
@@ -2431,6 +2434,10 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player } => {
             format!("loyalty abilities activated this turn ({player:?})")
         }
+        QuantityRef::AbilitiesActivatedThisTurn {
+            player,
+            source_zone,
+        } => format!("abilities activated this turn ({player:?}, from {source_zone:?})"),
         QuantityRef::CardsCycled {
             scope,
             window,
@@ -3487,7 +3494,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         // CR 710.4: the flipping permanent is the effect's single reported target.
         | Effect::FlipPermanent { target }
         | Effect::Shuffle { target }
-        | Effect::Reveal { target }
+        | Effect::Reveal { target, .. }
         | Effect::Regenerate { target, .. }
         | Effect::RemoveAllDamage { target } => {
             d.push(("target".into(), fmt_target(target)));
@@ -5771,6 +5778,7 @@ fn fmt_trigger_condition(
             format!("dealt damage this turn by {}", fmt_target(source))
         }
         TC::FirstTimeObjectTappedThisTurn => "first time tapped this turn".into(),
+        TC::ObjectTappedByAttackDeclaration => "tapped by being declared as an attacker".into(),
         TC::FirstTimeObjectCountersAddedThisTurn => {
             "first time counters put on it this turn".into()
         }
@@ -12936,6 +12944,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::DealtDamageThisTurnBySource { .. }
         | TriggerCondition::FirstTimeObjectTappedThisTurn
+        | TriggerCondition::ObjectTappedByAttackDeclaration
         | TriggerCondition::FirstTimeObjectCountersAddedThisTurn
         | TriggerCondition::FirstTimeObjectCountersOfTypeAddedThisTurn { .. }
         | TriggerCondition::WasType { .. }
@@ -13159,6 +13168,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::AttackedThisTurn { .. }
         | QuantityRef::DescendedThisTurn
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
+        | QuantityRef::AbilitiesActivatedThisTurn { .. }
         | QuantityRef::SpellsCastThisGame { .. }
         | QuantityRef::CounterAddedThisTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
@@ -13820,6 +13830,8 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. } => {
             ("LoyaltyAbilitiesActivatedThisTurn", Handled)
         }
+        // CR 602.2: resolved live over the per-player activation journal.
+        QuantityRef::AbilitiesActivatedThisTurn { .. } => ("AbilitiesActivatedThisTurn", Handled),
         QuantityRef::CardsCycled { .. } => ("CardsCycled", Handled),
         QuantityRef::SpellsCastThisGame { .. } => ("SpellsCastThisGame", Handled),
         QuantityRef::CounterAddedThisTurn { .. } => ("CounterAddedThisTurn", Handled),

@@ -3360,6 +3360,7 @@ mod tests {
             object_id: ObjectId(7),
             caused_by: None,
             incarnation: None,
+            occasion: Default::default(),
         });
         assert_eq!(triggering_source_destination_zone(&state), None);
     }

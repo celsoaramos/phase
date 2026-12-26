@@ -10161,6 +10161,10 @@ fn parse_spell_history_condition(input: &str) -> OracleResult<'_, StaticConditio
     alt((
         parse_you_drew_cards_in_window,
         parse_opponent_drew_cards_this_turn,
+        // CR 601.2 + CR 602.2 + CR 603.4: "you've cast a spell from a graveyard
+        // or activated an ability of a card in a graveyard this turn" — before
+        // the plain cast reading so the disjunction is not left behind.
+        parse_you_cast_or_activated_this_turn,
         // "you cast another spell this turn" / "you cast a [type] spell this turn"
         parse_you_cast_spell_this_turn,
         // CR 606.1 + CR 603.4: "you activated a loyalty ability of a planeswalker this turn"
@@ -10183,6 +10187,82 @@ fn parse_spell_history_condition(input: &str) -> OracleResult<'_, StaticConditio
             },
             tag("a spell was warped this turn"),
         ),
+    ))
+    .parse(input)
+}
+
+/// CR 601.2 + CR 602.2 + CR 603.4: a this-turn history check over what the
+/// controller did, as one act or two joined by "or" that share the subject and
+/// the trailing "this turn": "you've cast a spell from a graveyard or activated
+/// an ability of a card in a graveyard this turn" (Laboratory Drudge). Each act
+/// is one quantity test; a disjunction is their `Or`. A lone cast act is left to
+/// `parse_you_cast_spell_this_turn`, so this arm claims only a disjunction or a
+/// lone activation act.
+fn parse_you_cast_or_activated_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) =
+        alt((value((), (parse_youve, tag(" "))), value((), tag("you ")))).parse(input)?;
+    let (rest, (first, first_is_activation)) = parse_turn_history_act(rest)?;
+    let (rest, second) = opt(preceded(tag(" or "), parse_turn_history_act)).parse(rest)?;
+    let (rest, _) = tag(" this turn").parse(rest)?;
+    let condition = match second {
+        Some((second, _)) => StaticCondition::Or {
+            conditions: vec![first, second],
+        },
+        None if first_is_activation => first,
+        None => {
+            return Err(nom::Err::Error(nom::error::Error::new(
+                input,
+                nom::error::ErrorKind::Fail,
+            )))
+        }
+    };
+    Ok((rest, condition))
+}
+
+/// One act of [`parse_you_cast_or_activated_this_turn`], with whether it is the
+/// activation act. CR 602.2: "activated an ability of a card in a graveyard"
+/// counts journaled activations announced from a graveyard; CR 601.2: "cast
+/// <spell phrase>" counts this turn's casts matching the spell-history filter.
+fn parse_turn_history_act(input: &str) -> OracleResult<'_, (StaticCondition, bool)> {
+    alt((
+        value(
+            (
+                make_quantity_ge(
+                    QuantityRef::AbilitiesActivatedThisTurn {
+                        player: PlayerScope::Controller,
+                        source_zone: Some(Zone::Graveyard),
+                    },
+                    1,
+                ),
+                true,
+            ),
+            tag("activated an ability of a card in a graveyard"),
+        ),
+        |i| {
+            let (i, _) = tag("cast ").parse(i)?;
+            let (i, spell_text) =
+                alt((take_until(" or activated "), take_until(" this turn"))).parse(i)?;
+            let Some(filter) = parse_spell_history_filter_with_optional_article(spell_text) else {
+                return Err(nom::Err::Error(nom::error::Error::new(
+                    i,
+                    nom::error::ErrorKind::Fail,
+                )));
+            };
+            Ok((
+                i,
+                (
+                    make_quantity_ge(
+                        QuantityRef::SpellsCast {
+                            scope: CountScope::Controller,
+                            filter: Some(filter),
+                            window: TurnWindow::ThisTurn,
+                        },
+                        1,
+                    ),
+                    false,
+                ),
+            ))
+        },
     ))
     .parse(input)
 }
