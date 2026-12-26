@@ -461,6 +461,14 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- "If <permanent phrase> would be destroyed, instead {effect}" ---
+    if let Some(def) =
+        parse_filtered_destroy_instead_replacement_with_provenance(&norm_lower, &normalized, &text)
+    {
+        *history = def.history;
+        return Some(def.value);
+    }
+
     // --- "If ~ would die, {effect}" ---
     let self_would_die = nom_primitives::scan_contains(&norm_lower, "~ would die")
         && !nom_primitives::scan_contains(&norm_lower, "dealt damage by ~ would die this turn");
@@ -2096,6 +2104,57 @@ fn parse_enchanted_land_destroy_sacrifice_replacement_with_provenance(
         value: ReplacementDefinition::new(ReplacementEvent::Destroy)
             .valid_card(TargetFilter::AttachedTo)
             .execute(execute)
+            .description(original_text.to_string()),
+        history: lowered.history,
+    })
+}
+
+/// CR 614.1a + CR 701.8a: a destruction replacement watching a population of
+/// permanents — "If <permanent phrase> would be destroyed, instead <effect>"
+/// (Dr. McCoy, Surly Surgeon: "If another creature you control with a +1/+1
+/// counter on it would be destroyed, instead remove all +1/+1 counters from it
+/// and all damage already dealt to it is healed"). The subject is a whole type
+/// phrase; the effect chain replaces the destruction and reads "it" as the
+/// permanent that would have been destroyed (CR 608.2c). Self subjects (`~`)
+/// and the attached-object form ("enchanted land") have their own parsers.
+fn parse_filtered_destroy_instead_replacement_with_provenance(
+    norm_lower: &str,
+    normalized: &str,
+    original_text: &str,
+) -> Option<Lowered<ReplacementDefinition>> {
+    let (effect_lower, subject) = preceded(
+        tag::<_, _, OracleError<'_>>("if "),
+        terminated(
+            take_until(" would be destroyed, instead "),
+            tag(" would be destroyed, instead "),
+        ),
+    )
+    .parse(norm_lower)
+    .ok()?;
+    let subject = nom_primitives::parse_article
+        .parse(subject)
+        .map_or(subject, |(rest, _)| rest)
+        .trim();
+    if nom_primitives::scan_contains(subject, "~") {
+        return None;
+    }
+    let (filter, subject_rest) = parse_type_phrase_folding(subject);
+    if matches!(filter, TargetFilter::Any) || !subject_rest.trim().is_empty() {
+        return None;
+    }
+    let effect_text = normalized
+        .get(norm_lower.len() - effect_lower.len()..)?
+        .trim_end()
+        .trim_end_matches('.');
+    if effect_text.is_empty() {
+        return None;
+    }
+    let lowered =
+        super::oracle_effect::parse_effect_chain_with_provenance(effect_text, AbilityKind::Spell);
+    Some(Lowered {
+        value: ReplacementDefinition::new(ReplacementEvent::Destroy)
+            .valid_card(filter)
+            .execute(lowered.value)
             .description(original_text.to_string()),
         history: lowered.history,
     })
@@ -21488,6 +21547,56 @@ mod tests {
             }
             other => panic!("expected Effect::RemoveCounter, got {other:?}"),
         }
+    }
+
+    /// CR 614.1a + CR 701.8a + CR 120.6: a destruction replacement over a
+    /// population of permanents — "If <permanent phrase> would be destroyed,
+    /// instead <effect>" (Dr. McCoy, Surly Surgeon). The subject is the whole
+    /// type phrase (another creature you control with a +1/+1 counter); the
+    /// effect chain keeps both instructions, and "it" binds the permanent
+    /// whose destruction is replaced.
+    #[test]
+    fn filtered_destroy_instead_reads_subject_and_whole_effect_chain() {
+        let def = parse_replacement_line(
+            "If another creature you control with a +1/+1 counter on it would be destroyed, instead remove all +1/+1 counters from it and all damage already dealt to it is healed.",
+            "Dr. McCoy, Surly Surgeon",
+        )
+        .expect("filtered destroy replacement should parse");
+        assert_eq!(def.event, ReplacementEvent::Destroy);
+        let Some(TargetFilter::Typed(filter)) = &def.valid_card else {
+            panic!("expected a typed subject, got {:?}", def.valid_card);
+        };
+        assert_eq!(filter.type_filters, vec![TypeFilter::Creature]);
+        assert_eq!(filter.controller, Some(ControllerRef::You));
+        assert!(filter.properties.contains(&FilterProp::Another));
+        assert!(filter
+            .properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::Counters { .. })));
+        let execute = def.execute.as_ref().expect("execute present");
+        assert!(matches!(
+            &*execute.effect,
+            Effect::RemoveCounter {
+                counter_type: Some(CounterType::Plus1Plus1),
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        ));
+        let heal = execute.sub_ability.as_ref().expect("heal clause kept");
+        assert_eq!(
+            *heal.effect,
+            Effect::RemoveAllDamage {
+                target: TargetFilter::SelfRef
+            }
+        );
+
+        // A self subject keeps its own parser.
+        let own = parse_replacement_line(
+            "If ~ would be destroyed, exile it instead.",
+            "Destroy Guard",
+        )
+        .expect("self destroy replacement");
+        assert_eq!(own.valid_card, Some(TargetFilter::SelfRef));
     }
 
     #[test]

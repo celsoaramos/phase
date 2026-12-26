@@ -209,8 +209,8 @@ use self::sequence::{
 };
 use self::subject::{
     parse_dealt_damage_this_way_subject, try_parse_each_deals_damage_equal_to_power,
-    try_parse_each_source_deals_damage, try_parse_subject_predicate_ast,
-    try_parse_targeted_controller_gain_life,
+    try_parse_each_source_deals_damage, try_parse_marked_damage_healed,
+    try_parse_subject_predicate_ast, try_parse_targeted_controller_gain_life,
 };
 use crate::parser::oracle_ir::ast::*;
 use crate::parser::oracle_ir::context::{
@@ -17403,6 +17403,10 @@ fn parse_effect_clause_inner_with_damage_context(
     // `EachSourceDealsDamage` clause, or a fail-closed `Unimplemented` for the
     // deferred attachment-host recipient (Aura Barbs clause 2).
     if let Some(clause) = try_parse_each_source_deals_damage(text, ctx) {
+        return clause;
+    }
+
+    if let Some(clause) = try_parse_marked_damage_healed(text, ctx) {
         return clause;
     }
 

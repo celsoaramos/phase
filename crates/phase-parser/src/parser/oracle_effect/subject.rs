@@ -10681,6 +10681,35 @@ fn parse_extra_other_source(input: &str) -> Option<(TargetFilter, &str)> {
     Some((filter, rest))
 }
 
+/// CR 120.6 + CR 608.2c: "all damage already dealt to <it> is healed" /
+/// "all damage marked on <it> is healed" — the passive statement that clears an
+/// object's marked damage (Dr. McCoy, Surly Surgeon's destruction replacement:
+/// "instead remove all +1/+1 counters from it and all damage already dealt to it
+/// is healed"). The object pronoun names the clause's antecedent through the
+/// shared pronoun authority. "All other damage" (Wolverine, Fierce Fighter) is
+/// a different relation — it excludes the damage being dealt — and declines here.
+pub(super) fn try_parse_marked_damage_healed(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("all damage "),
+        alt((tag("already dealt to "), tag("marked on "))),
+        verify(
+            nom_primitives::parse_object_recipient_pronoun_number,
+            |number: &AnaphorNumber| matches!(number, AnaphorNumber::Singular),
+        ),
+        tag(" is healed"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(super::parsed_clause(Effect::RemoveAllDamage {
+        target: resolve_it_pronoun(ctx),
+    }))
+}
+
 /// CR 120.1 + CR 608.2c: "each <object-class filter> [you control] deals N damage
 /// to <recipient>" — every matching object is its OWN damage source. Produces
 /// `Effect::EachSourceDealsDamage` so per-source iteration survives, instead of the
@@ -16306,6 +16335,37 @@ mod tests {
             )),
             "toughness-only clause must not touch base power, got {mods:?}",
         );
+    }
+
+    /// CR 120.6: "all damage already dealt to it / marked on it is healed"
+    /// clears the antecedent's marked damage; "all other damage" (which keeps
+    /// the damage being dealt) and a plural antecedent decline.
+    #[test]
+    fn marked_damage_healed_clause_reads_the_singular_antecedent() {
+        for text in [
+            "all damage already dealt to it is healed",
+            "All damage marked on it is healed.",
+        ] {
+            let mut ctx = ParseContext::default();
+            let clause = try_parse_marked_damage_healed(text, &mut ctx).expect(text);
+            assert_eq!(
+                clause.effect,
+                Effect::RemoveAllDamage {
+                    target: TargetFilter::SelfRef
+                }
+            );
+        }
+        for text in [
+            "all other damage already dealt to it is healed",
+            "all damage already dealt to them is healed",
+            "all damage already dealt to it is healed and you draw a card",
+        ] {
+            let mut ctx = ParseContext::default();
+            assert!(
+                try_parse_marked_damage_healed(text, &mut ctx).is_none(),
+                "{text}"
+            );
+        }
     }
 
     // -----------------------------------------------------------------------

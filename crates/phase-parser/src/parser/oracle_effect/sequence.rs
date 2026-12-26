@@ -5462,6 +5462,17 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
         (),
         (opt(tag("the ")), tag("attacking player loses ")),
     ))
+    // CR 120.6 + CR 608.2c: "remove all +1/+1 counters from it and all damage
+    // already dealt to it is healed" (Dr. McCoy, Surly Surgeon) — the passive
+    // heal statement is its own instruction, never a noun-phrase continuation
+    // of the counter removal (`try_parse_marked_damage_healed`).
+    .or(value(
+        (),
+        (
+            tag("all damage "),
+            alt((tag("already dealt to "), tag("marked on "))),
+        ),
+    ))
     // CR 608.2c: "mill a card and choose an opponent at random" (Ursine
     // Monstrosity) — the random choice is its own instruction; narrow to the
     // random-opponent shape so "choose" noun continuations stay intact.
