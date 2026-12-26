@@ -3195,9 +3195,20 @@ fn choose_another_target_for_each_kick_is_one_counted_declaration() {
         );
         assert!(parsed.parse_warnings.is_empty(), "{name}: {:?}", parsed.parse_warnings);
         let head = &parsed.abilities[0];
-        let Effect::TargetOnly { target } = head.effect.as_ref() else {
-            panic!("{name}: the head must stay the choose declaration: {head:#?}");
+        // "Deals X damage to each of them" folds into the declaration as one
+        // damage instruction over every declared target (players included).
+        let target = match head.effect.as_ref() {
+            Effect::TargetOnly { target } | Effect::DealDamage { target, .. } => target,
+            _ => panic!("{name}: the head must stay the declaration: {head:#?}"),
         };
+        assert_eq!(
+            matches!(head.effect.as_ref(), Effect::DealDamage { .. }),
+            !typed,
+            "{name}: {head:#?}"
+        );
+        if !typed {
+            assert!(head.sub_ability.is_none(), "{name}: {head:#?}");
+        }
         assert_eq!(matches!(target, TargetFilter::Typed(_)), typed, "{name}: {target:?}");
         let spec = head.multi_target.as_ref().expect("counted target declaration");
         let one_plus_kicks = QuantityExpr::Sum {
@@ -3210,11 +3221,13 @@ fn choose_another_target_for_each_kick_is_one_counted_declaration() {
         };
         assert_eq!(spec.min, one_plus_kicks, "{name}");
         assert_eq!(spec.max.as_ref(), Some(&one_plus_kicks), "{name}");
-        let tail = head.sub_ability.as_deref().expect("the effect on each of them");
-        assert!(
-            !matches!(tail.effect.as_ref(), Effect::TargetOnly { .. }),
-            "{name}: the second choose must fold into the first: {tail:#?}"
-        );
+        if typed {
+            let tail = head.sub_ability.as_deref().expect("the effect on each of them");
+            assert!(
+                !matches!(tail.effect.as_ref(), Effect::TargetOnly { .. }),
+                "{name}: the second choose must fold into the first: {tail:#?}"
+            );
+        }
         assert!(!format!("{parsed:?}").contains("Unimplemented"), "{name}");
     }
 }

@@ -71287,6 +71287,7 @@ fn parse_effect_chain_ir_body(
     let mut clauses = builder.finish();
     commit_inherited_search_delivery(&mut clauses, &search_delivery_evidence);
     try_fold_loses_other_sibling(&mut clauses);
+    fold_counted_declaration_into_each_damage(&mut clauses);
     bind_quantity_damage_source_anaphors(&mut clauses);
 
     let mut ir = EffectChainIr {
@@ -71431,6 +71432,63 @@ fn try_fold_loses_other_sibling(clauses: &mut Vec<ClauseIr>) {
             grants.insert(0, ContinuousModification::RemoveAllAbilities);
         }
         clauses.remove(i + 1);
+        i += 1;
+    }
+}
+
+/// CR 601.2c + CR 115.1d + CR 120.1: a counted target declaration ("Choose any
+/// target, then choose another target for each time this spell was kicked")
+/// followed by "~ deals N damage to each of them" is one damage instruction over
+/// every declared target — the same shape as "~ deals N damage to each of up to
+/// two targets". Fold the damage into the declaration so the targets are
+/// announced as the damage's own target slots (players included) and each one
+/// is dealt the damage.
+fn fold_counted_declaration_into_each_damage(clauses: &mut Vec<ClauseIr>) {
+    let mut i = 0;
+    while i + 1 < clauses.len() {
+        let foldable = matches!(&clauses[i].parsed.effect, Effect::TargetOnly { .. })
+            && clauses[i].parsed.multi_target.is_some()
+            && clauses[i + 1].condition.is_none()
+            && clauses[i + 1].parsed.sub_ability.is_none()
+            && matches!(
+                &clauses[i + 1].parsed.effect,
+                Effect::DamageAll {
+                    target: TargetFilter::ParentTarget,
+                    player_filter: None,
+                    damage_source: None,
+                    ..
+                }
+            );
+        if !foldable {
+            i += 1;
+            continue;
+        }
+        let Effect::DamageAll { amount, .. } = &clauses[i + 1].parsed.effect else {
+            unreachable!("checked above");
+        };
+        let amount = amount.clone();
+        let Effect::TargetOnly { target } = &clauses[i].parsed.effect else {
+            unreachable!("checked above");
+        };
+        let target = target.clone();
+        clauses[i].parsed.effect = Effect::DealDamage {
+            amount,
+            target,
+            damage_source: None,
+            excess: None,
+        };
+        clauses[i].boundary = clauses[i + 1].boundary;
+        clauses.remove(i + 1);
+        // The declaration no longer feeds a later reader of its chosen group
+        // unless another clause still reads it.
+        if let Some(group) = clauses[i].declares_chosen_clause {
+            if !clauses
+                .iter()
+                .any(|clause| clause.reads_chosen_clause == Some(group))
+            {
+                clauses[i].declares_chosen_clause = None;
+            }
+        }
         i += 1;
     }
 }
