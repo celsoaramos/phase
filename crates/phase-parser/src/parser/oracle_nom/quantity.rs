@@ -1709,15 +1709,30 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
     .or(alt((
         parse_target_power_ref,
         parse_target_life_ref,
-        parse_basic_land_type_count,
+        alt((
+            parse_basic_land_type_count,
+            parse_unlocked_door_count,
+            parse_coin_flip_count,
+        )),
         // Bare suffix form — reachable when a parent combinator has already
         // consumed "there are N " (see `parse_there_are_conditions`). Anaphoric
         // "they control" binds to a target player here (not a for-each scope).
         |i| {
-            parse_basic_land_types_among_lands_controlled_by_ref(
-                i,
-                &PlayerAntecedents::basic_land_type_count(),
-            )
+            alt((
+                |i| {
+                    parse_basic_land_types_among_lands_controlled_by_ref(
+                        i,
+                        &PlayerAntecedents::basic_land_type_count(),
+                    )
+                },
+                |i| {
+                    parse_unlocked_doors_among_rooms_controlled_by_ref(
+                        i,
+                        &PlayerAntecedents::basic_land_type_count(),
+                    )
+                },
+            ))
+            .parse(i)
         },
         parse_devotion_ref,
         parse_chroma_devotion_ref,
@@ -1973,9 +1988,23 @@ pub(crate) fn parse_static_linked_exile_pt_ref(input: &str) -> OracleResult<'_, 
         ))
         .parse(i)
     };
+    // CR 607.2b: the plural pile — "the total power of the exiled cards"
+    // (Sutured Ghoul) — sums the same linked-exile pile.
+    let plural_referent = |i| {
+        alt((
+            tag("the exiled creature cards"),
+            tag("the exiled cards"),
+            tag("the exiled creatures"),
+        ))
+        .parse(i)
+    };
     let (rest, prop) = alt((
         preceded((referent, tag("'s ")), property),
         terminated(preceded(tag("the "), property), (tag(" of "), referent)),
+        terminated(
+            preceded(tag("the total "), property),
+            (tag(" of "), plural_referent),
+        ),
     ))
     .parse(input)?;
     Ok((
@@ -2979,6 +3008,21 @@ fn parse_object_property_aggregate<'a>(
                     },
                 )
                 .expect("tracked populations support every aggregate property"),
+            )),
+        ));
+    }
+    // CR 601.2h + CR 608.2h: "the total power of the sacrificed creatures"
+    // (Corpse Cobble, Soulblast) / "the total mana value of the discarded
+    // cards" (Nahiri's Wrath) — the pre-nominal participle names the objects
+    // this spell's or ability's own cost paid, the plural of the singular
+    // "the sacrificed creature" cost referent. Effect-produced sets say "this
+    // way" and are read above.
+    if let (None, Ok((cost_rest, ()))) = (antecedents, parse_cost_paid_objects_population(rest)) {
+        return Ok((
+            cost_rest,
+            Ok(QuantityRef::PropertyAggregate(
+                PropertyAggregate::new(function, property, CardTypeSetSource::CostPaidObjects)
+                    .expect("cost-paid populations support every aggregate property"),
             )),
         ));
     }
@@ -5321,6 +5365,12 @@ fn parse_source_arms(
     alt((
         parse_cards_prefixed_source,
         parse_turn_journal_source,
+        // CR 601.2h + CR 608.2h: "the sacrificed permanents" — the objects
+        // this spell's or ability's own cost paid (Baba Lysaga, Night Witch).
+        value(
+            CardTypeSetSource::CostPaidObjects,
+            parse_cost_paid_objects_population,
+        ),
         |i| parse_objects_source(i, grammar, extent),
     ))
     .parse(input)
@@ -6135,8 +6185,10 @@ pub(crate) fn parse_pronoun_characteristic_ref_with_scope(
 /// `EquippedBy`/`EnchantedBy` are source-relative (`game/filter.rs`), so this
 /// reads the board fresh every time the enclosing quantity is resolved — never
 /// a parse-time snapshot — per CR 611.3a (a static ability's continuous effect
-/// isn't locked in).
+/// isn't locked in). The article is optional: "the enchanted creature's
+/// toughness" (Ironclaw Curse) names the same creature.
 fn parse_attached_creature_pt_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (input, _) = opt(tag("the ")).parse(input)?;
     let (rest, attachment_prop) = alt((
         value(FilterProp::EquippedBy, tag("equipped creature's ")),
         value(FilterProp::EnchantedBy, tag("enchanted creature's ")),
@@ -6969,6 +7021,28 @@ fn parse_chosen_revealed_object_phrase(input: &str) -> OracleResult<'_, ()> {
 /// CR 118.1 + CR 701.26a: "tapped" — the creature tapped to pay a cost ("Tap an
 /// untapped creature you control: … the tapped creature's power", Unerring
 /// Sling).
+/// CR 601.2h + CR 608.2h: "the <cost participle> <plural noun>" — the objects
+/// a cost paid ("the sacrificed creatures", "the discarded cards"). Only the
+/// participles of costs that move or bind several objects are admitted;
+/// "the exiled cards" stays the tracked-set anaphor.
+fn parse_cost_paid_objects_population(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("the "),
+            alt((tag("sacrificed "), tag("discarded "), tag("tapped "))),
+            alt((
+                tag("creatures"),
+                tag("permanents"),
+                tag("cards"),
+                tag("artifacts"),
+                tag("lands"),
+            )),
+        ),
+    )
+    .parse(input)
+}
+
 fn parse_cost_paid_participle_noun(input: &str) -> OracleResult<'_, ()> {
     let (rest, _) = alt((
         alt((
@@ -7546,6 +7620,60 @@ fn parse_basic_land_type_count(input: &str) -> OracleResult<'_, QuantityRef> {
         },
     )
     .parse(input)
+}
+
+/// CR 709.5c + CR 709.5j: the bare suffix "unlocked door[s] among Rooms
+/// <controller> control[s]" — each unlocked half of such a Room is one door.
+/// Shared by the "the number of …" quantity and the "there are N …"
+/// condition form, like the domain suffix above.
+fn parse_unlocked_doors_among_rooms_controlled_by_ref<'a>(
+    input: &'a str,
+    antecedents: &PlayerAntecedents,
+) -> OracleResult<'a, QuantityRef> {
+    let (rest, _) = tag("unlocked door").parse(input)?;
+    let (rest, _) = opt(tag("s")).parse(rest)?;
+    let (rest, _) = tag(" among rooms ").parse(rest)?;
+    let (rest, controller) = controller_you_or_they(rest, antecedents)?;
+    Ok((rest, QuantityRef::UnlockedDoorCount { controller }))
+}
+
+/// Parse "the number of unlocked doors among Rooms you control" (Misty Salon).
+fn parse_unlocked_door_count(input: &str) -> OracleResult<'_, QuantityRef> {
+    preceded(tag("the number of "), |i| {
+        parse_unlocked_doors_among_rooms_controlled_by_ref(
+            i,
+            &PlayerAntecedents::basic_land_type_count(),
+        )
+    })
+    .parse(input)
+}
+
+/// CR 705.2: the coins a resolution's flips counted — "flip(s) you won|win"
+/// (Mirror March, Goblin Traprunner) and, for a flip that cares only about
+/// heads or tails, "coin(s) that come(s)|came up heads" (Ral Zarek), which the
+/// engine records the same way as a won flip.
+pub(crate) fn parse_coin_flip_count_noun(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::CoinFlipsWon,
+        alt((
+            (
+                alt((tag("flips"), tag("flip"))),
+                tag(" you "),
+                alt((tag("won"), tag("win"))),
+            ),
+            (
+                alt((tag("coins that "), tag("coin that "))),
+                alt((tag("comes up"), tag("come up"), tag("came up"))),
+                tag(" heads"),
+            ),
+        )),
+    )
+    .parse(input)
+}
+
+/// Parse "the number of coins that came up heads" (Ral Zarek, Guest Lecturer).
+fn parse_coin_flip_count(input: &str) -> OracleResult<'_, QuantityRef> {
+    preceded(tag("the number of "), parse_coin_flip_count_noun).parse(input)
 }
 
 /// Parse devotion references.
@@ -12795,15 +12923,21 @@ mod tests {
         }
 
         // Rejections: "the cards sacrificed" names no "this way" set, so it
-        // is refused by both the quantity head and the event-context path;
-        // the pre-nominal "the total power of the sacrificed cards" has no
-        // agent position and binds no tracked set through this head either.
+        // is refused by both the quantity head and the event-context path.
         assert!(parse_quantity_ref("the cards sacrificed").is_err());
         assert!(
             crate::parser::oracle_quantity::parse_event_context_quantity("the cards sacrificed")
                 .is_none()
         );
-        assert!(parse_quantity_ref("the total power of the sacrificed cards").is_err());
+        // The pre-nominal "the total power of the sacrificed cards" has no
+        // agent position and binds no tracked set: CR 601.2h, it names the
+        // objects the cost paid.
+        let (_, q) = parse_quantity_ref("the total power of the sacrificed cards").unwrap();
+        assert!(matches!(
+            q,
+            QuantityRef::PropertyAggregate(ref aggregate)
+                if matches!(aggregate.source(), CardTypeSetSource::CostPaidObjects)
+        ));
 
         // Hostile: "an opponent" is not a leaf in the agent grammar — only
         // the closed you/they set composes — so the interposed agent
@@ -12813,6 +12947,45 @@ mod tests {
                 .is_err(),
             "an opponent in the agent position must refuse (NON-CLAIM, M3)"
         );
+    }
+
+    /// CR 601.2h + CR 608.2h: "the total <property> of the <cost participle>
+    /// <plural noun>" aggregates every object the cost paid (Corpse Cobble,
+    /// Soulblast, Nahiri's Wrath); "the exiled cards" stays the tracked set.
+    #[test]
+    fn cost_participle_plural_aggregates_the_cost_paid_objects() {
+        for (text, property) in [
+            (
+                "the total power of the sacrificed creatures",
+                ObjectProperty::Power,
+            ),
+            (
+                "the total mana value of the discarded cards",
+                ObjectProperty::ManaValue,
+            ),
+            (
+                "the total power of the tapped creatures",
+                ObjectProperty::Power,
+            ),
+        ] {
+            let (rest, q) = parse_quantity_ref(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            let QuantityRef::PropertyAggregate(aggregate) = q else {
+                panic!("{text}: expected an aggregate");
+            };
+            assert_eq!(aggregate.function(), AggregateFunction::Sum, "{text}");
+            assert_eq!(aggregate.property(), property, "{text}");
+            assert!(
+                matches!(aggregate.source(), CardTypeSetSource::CostPaidObjects),
+                "{text}"
+            );
+        }
+        let (_, q) = parse_quantity_ref("the total power of the exiled cards").unwrap();
+        assert!(matches!(
+            q,
+            QuantityRef::PropertyAggregate(ref aggregate)
+                if matches!(aggregate.source(), CardTypeSetSource::TrackedSet { .. })
+        ));
     }
 
     /// CR 702.167c + CR 105.1: "the number of colors among the exiled cards used
@@ -18267,6 +18440,29 @@ mod tests {
         assert_eq!(qty, back);
     }
 
+    /// CR 709.5c + CR 709.5j: "the number of unlocked doors among Rooms you
+    /// control" (Misty Salon) and the bare suffix the "there are N …"
+    /// condition reaches (Rampaging Soulrager) both read the unlocked-door
+    /// count of the controller's Rooms.
+    #[test]
+    fn test_parse_unlocked_door_count() {
+        for phrase in [
+            "the number of unlocked doors among rooms you control",
+            "unlocked doors among rooms you control",
+        ] {
+            let (rest, q) = parse_quantity_ref(phrase)
+                .unwrap_or_else(|e| panic!("{phrase:?} should parse, got {e:?}"));
+            assert_eq!(
+                q,
+                QuantityRef::UnlockedDoorCount {
+                    controller: ControllerRef::You,
+                },
+                "{phrase:?}"
+            );
+            assert_eq!(rest, "", "{phrase:?}");
+        }
+    }
+
     #[test]
     fn test_parse_basic_land_type_count() {
         let (rest, q) =
@@ -18804,6 +19000,24 @@ mod tests {
             assert_eq!(q, linked_exile_property_aggregate(property), "{phrase}");
         }
         assert!(parse_linked_exile_pt_ref("the exiled creature card's name").is_err());
+    }
+
+    /// CR 607.2b: on a static, the plural "the total power|toughness of the
+    /// exiled cards" sums the same linked-exile pile (Sutured Ghoul).
+    #[test]
+    fn static_linked_exile_pt_ref_reads_the_plural_total() {
+        for (phrase, property) in [
+            ("the total power of the exiled cards", ObjectProperty::Power),
+            (
+                "the total toughness of the exiled creature cards",
+                ObjectProperty::Toughness,
+            ),
+        ] {
+            let (rest, q) = parse_static_linked_exile_pt_ref(phrase).unwrap();
+            assert_eq!(rest, "", "{phrase}");
+            assert_eq!(q, linked_exile_property_aggregate(property), "{phrase}");
+        }
+        assert!(parse_static_linked_exile_pt_ref("the total power of the exiled card").is_err());
     }
 
     #[test]

@@ -1315,6 +1315,28 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                 ));
             }
         }
+        // CR 601.2h + CR 602.2b: "sacrifice up to N [filter]" — the payer
+        // chooses zero to N eligible permanents as the cost is paid (Baba
+        // Lysaga, Night Witch).
+        if let Some((count, rest_after_up_to)) = nom_on_lower(rest, &rest_lower, |i| {
+            preceded(
+                tag("up to "),
+                terminated(nom_primitives::parse_number, tag(" ")),
+            )
+            .parse(i)
+        }) {
+            let filter_text = rest_after_up_to.trim().trim_end_matches('.');
+            let target_phrase = format!("target {filter_text}");
+            let (filter, remainder) = parse_synthetic_target(&target_phrase);
+            if remainder.trim().is_empty() {
+                return AbilityCost::Sacrifice(SacrificeCost::new(
+                    filter,
+                    SacrificeRequirement::ObjectCount {
+                        bounds: crate::types::ability::CostObjectCount::at_most(count),
+                    },
+                ));
+            }
+        }
         // CR 701.21a: only permanents the payer controls can be sacrificed, so "all <filter>" names every such permanent; no count is chosen.
         if nom_on_lower(rest, &rest_lower, |i| value((), tag("all ")).parse(i)).is_some() {
             return match parse_sacrifice_cost_filter(rest) {
@@ -3961,23 +3983,40 @@ mod tests {
         );
 
         // EXEMPTION 1 — the grammar read nothing, so nothing was lost from a
-        // filter. Radiant Lotus and Baba Lysaga, Night Witch: count expressions
-        // this change does not model. Their pre-existing (wrong, vacuous) filter
-        // is left exactly as it was rather than traded for an Unimplemented.
-        for phrase in [
-            "Sacrifice one or more artifacts",
-            "Sacrifice up to three permanents",
-        ] {
-            let cost = parse_oracle_cost(phrase);
-            let AbilityCost::Sacrifice(SacrificeCost { target, .. }) = &cost else {
-                panic!("{phrase:?} must keep its pre-existing Sacrifice cost, got {cost:?}");
-            };
-            assert_eq!(
-                *target,
-                TargetFilter::Typed(TypedFilter::default()),
-                "{phrase:?} is the vacuous-filter seam, unchanged by this fix"
-            );
-        }
+        // filter. Radiant Lotus: a count expression this change does not model.
+        // Its pre-existing (wrong, vacuous) filter is left exactly as it was
+        // rather than traded for an Unimplemented.
+        let phrase = "Sacrifice one or more artifacts";
+        let cost = parse_oracle_cost(phrase);
+        let AbilityCost::Sacrifice(SacrificeCost { target, .. }) = &cost else {
+            panic!("{phrase:?} must keep its pre-existing Sacrifice cost, got {cost:?}");
+        };
+        assert_eq!(
+            *target,
+            TargetFilter::Typed(TypedFilter::default()),
+            "{phrase:?} is the vacuous-filter seam, unchanged by this fix"
+        );
+
+        // Baba Lysaga, Night Witch's "up to three permanents" is read: any
+        // permanent, zero to three of them (CR 601.2h + CR 602.2b).
+        let baba = parse_oracle_cost("Sacrifice up to three permanents");
+        let AbilityCost::Sacrifice(SacrificeCost {
+            target,
+            requirement,
+        }) = &baba
+        else {
+            panic!("expected a Sacrifice cost, got {baba:?}");
+        };
+        assert!(
+            matches!(target, TargetFilter::Typed(tf) if tf.type_filters == vec![TypeFilter::Permanent]),
+            "{target:?}"
+        );
+        assert_eq!(
+            *requirement,
+            SacrificeRequirement::ObjectCount {
+                bounds: crate::types::ability::CostObjectCount::AtMost { count: 3 }
+            }
+        );
 
         // EXEMPTION 2 — the tail opens a NEW CLAUSE, so it is a second cost and
         // not a narrower object.
@@ -5383,6 +5422,19 @@ mod tests {
             requirement("Sacrifice any number of creatures"),
             SacrificeRequirement::Variable
         );
+        // CR 601.2h + CR 602.2b: "up to N" is a range from zero to N.
+        for (text, count) in [
+            ("Sacrifice up to three permanents", 3),
+            ("Sacrifice up to two creatures", 2),
+        ] {
+            assert_eq!(
+                requirement(text),
+                SacrificeRequirement::ObjectCount {
+                    bounds: crate::types::ability::CostObjectCount::AtMost { count }
+                },
+                "{text}"
+            );
+        }
         assert!(matches!(
             parse_single_cost("Sacrifice all creatures you control that are quantically entangled"),
             AbilityCost::Unimplemented { .. }

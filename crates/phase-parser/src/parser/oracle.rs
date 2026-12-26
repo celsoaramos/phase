@@ -341,6 +341,17 @@ fn parse_replacement_sentence_sequence_ir(
     if sentences.len() < 2 {
         return Ok(None);
     }
+    // CR 608.2c: a later sentence counting what an earlier one did ("… for
+    // each creature card exiled this way", Mimeoplasm, Revered One) reads that
+    // instruction's result, so the sentences are one ability, never
+    // independent replacements: the line is read whole.
+    if sentences
+        .iter()
+        .skip(1)
+        .any(|sentence| scan_contains(&sentence.to_lowercase(), "this way"))
+    {
+        return Ok(None);
+    }
 
     let mut replacements = Some(Vec::with_capacity(sentences.len()));
     let mut sentences = sentences.into_iter().peekable();
@@ -3110,6 +3121,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -3192,6 +3204,10 @@ fn characteristic_source_uses_filter_prop(
                 | CardTypeSetSource::AnyOf { .. } => false,
                 CardTypeSetSource::TargetedObjects { slot } => target_filter_uses_filter_prop(
                     &crate::types::ability::CardTypeSetSource::targeted_objects_filter(slot),
+                    pred,
+                ),
+                CardTypeSetSource::CostPaidObjects => target_filter_uses_filter_prop(
+                    &crate::types::ability::CardTypeSetSource::cost_paid_objects_filter(),
                     pred,
                 ),
             };

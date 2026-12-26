@@ -6483,7 +6483,11 @@ impl CastingPermission {
     /// `UntilEndOfTurn`; every other permission has no deferred start.
     pub fn open_stated_window(&mut self) {
         match self {
-            Self::PlayFromExile { starts, .. } => *starts = PlayPermissionStart::Immediately,
+            Self::PlayFromExile { starts, .. } => {
+                if *starts == PlayPermissionStart::GranteeNextTurn {
+                    *starts = PlayPermissionStart::Immediately;
+                }
+            }
             Self::ExileWithAltCost { .. }
             | Self::ExileWithAltAbilityCost { .. }
             | Self::AdventureCreature
@@ -6582,7 +6586,7 @@ impl CastingPermission {
 
 /// CR 611.2a: when a [`CastingPermission::PlayFromExile`] grant's stated
 /// window opens.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlayPermissionStart {
     /// The grant authorizes plays as soon as it exists.
     #[default]
@@ -6593,6 +6597,15 @@ pub enum PlayPermissionStart {
     /// `Duration::UntilEndOfNextTurnOf { player: PlayerScope::Controller }`,
     /// whose turn-start arming opens it (`layers::arm_grantee_next_turn_casting_permissions`).
     GranteeNextTurn,
+    /// CR 611.2a + CR 508.6: "During any turn you attacked with a Rogue, you
+    /// may cast that card" (Robber of the Rich, Goblin Researcher, Neyali,
+    /// Boros Strike-Captain). No duration is stated, so the permission lasts
+    /// for the rest of the game; the window is open during each turn in which
+    /// `condition` holds for the grantee, evaluated with the grant's source
+    /// whenever a play is attempted. Unlike `Duration::ForAsLongAs`, a false
+    /// condition never ends the grant: it opens again on any later turn the
+    /// condition becomes true.
+    DuringTurnsWhere { condition: Box<StaticCondition> },
 }
 
 impl PlayPermissionStart {
@@ -11768,6 +11781,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -11851,6 +11865,9 @@ fn card_type_set_source_grammar_any(
         // `targeted_objects_filter` authority — never a hardcoded constant.
         CardTypeSetSource::TargetedObjects { slot } => {
             filter_grammar_any(&CardTypeSetSource::targeted_objects_filter(slot), visit)
+        }
+        CardTypeSetSource::CostPaidObjects => {
+            filter_grammar_any(&CardTypeSetSource::cost_paid_objects_filter(), visit)
         }
         CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => false,
     }
@@ -12695,6 +12712,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -12814,8 +12832,9 @@ pub fn rewrite_card_type_set_source_filter_props<C>(
         // targeted-objects population's filter is derived canonically per
         // read via `targeted_objects_filter`, never stored on the source.
         // The slot's own filter lives in the ability's target specs and is
-        // rewritten through its own path.
-        CardTypeSetSource::TargetedObjects { .. } => {}
+        // rewritten through its own path. A cost-paid population stores no
+        // filter either.
+        CardTypeSetSource::TargetedObjects { .. } | CardTypeSetSource::CostPaidObjects => {}
     }
 }
 
@@ -14677,6 +14696,15 @@ pub enum CardTypeSetSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slot: Option<usize>,
     },
+    /// CR 601.2h + CR 602.2b + CR 608.2h: every object the RESOLVING spell's
+    /// or ability's own cost paid ("the sacrificed creatures", Corpse Cobble;
+    /// "the discarded cards", Nahiri's Wrath), read from the payment-time
+    /// snapshots in `ResolvedAbility::cost_paid_objects` — the objects left
+    /// their zone to pay the cost, so their last known information answers.
+    /// The plural mirror of `TargetFilter::CostPaidObject` (which names only
+    /// the first paid object); with no resolving ability in scope the
+    /// population is empty — fail-closed, never a census.
+    CostPaidObjects,
     /// CR 109.2: The union of two or more populations — "among \<A\> and \<B\>" /
     /// "among \<A\> and/or \<B\>".
     ///
@@ -14713,6 +14741,15 @@ impl CardTypeSetSource {
             None => TargetFilter::ParentTarget,
             Some(index) => TargetFilter::ParentTargetSlot { index: *index },
         }
+    }
+
+    /// CR 601.2h + CR 608.2h: the canonical [`TargetFilter`] a
+    /// [`CardTypeSetSource::CostPaidObjects`] population denotes for every
+    /// filter-routed classifier (binding divergence, cost-paid routing, census
+    /// profiles, zone extraction) — the cost-paid referent, so the answers
+    /// cannot drift from the singular referent's.
+    pub fn cost_paid_objects_filter() -> TargetFilter {
+        TargetFilter::CostPaidObject
     }
 
     /// Shared source admission: a member filter on a triggering-batch leaf
@@ -14756,6 +14793,7 @@ impl CardTypeSetSource {
                 | CardTypeSetSource::Zone { .. }
                 | CardTypeSetSource::ExiledBySource
                 | CardTypeSetSource::TargetedObjects { .. }
+                | CardTypeSetSource::CostPaidObjects
                 | CardTypeSetSource::AnyOf { .. }
                 // The journal matches spell-cast snapshots without an
                 // ability in scope either way, so its filter cannot
@@ -15375,6 +15413,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         }
         QuantityRef::TargetZoneCardCount { scope, .. }
         | QuantityRef::BasicLandTypeCount { controller: scope }
+        | QuantityRef::UnlockedDoorCount { controller: scope }
         | QuantityRef::CommanderManaValue { owner: scope, .. } => {
             controller_ref_is_selected_dependent(scope, false)
         }
@@ -15453,7 +15492,8 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
 /// `TargetedObjects` itself reads `ability.targets` there.
 fn source_has_unsupported_selected_ref_nested(source: &CardTypeSetSource) -> bool {
     match source {
-        CardTypeSetSource::TargetedObjects { .. } => true,
+        // The resolving ability's cost-paid records are equally absent there.
+        CardTypeSetSource::TargetedObjects { .. } | CardTypeSetSource::CostPaidObjects => true,
         CardTypeSetSource::TrackedSet { filter, .. } => filter
             .as_ref()
             .is_some_and(|member| target_filter_has_unsupported_selected_ref(member, true)),
@@ -15514,6 +15554,7 @@ enum CardTypeSetSourceRepr {
         #[serde(default)]
         slot: Option<usize>,
     },
+    CostPaidObjects,
     AnyOf {
         sources: UnionSources,
     },
@@ -15546,6 +15587,7 @@ impl From<CardTypeSetSourceRepr> for CardTypeSetSource {
             CardTypeSetSourceRepr::TargetedObjects { slot } => {
                 CardTypeSetSource::TargetedObjects { slot }
             }
+            CardTypeSetSourceRepr::CostPaidObjects => CardTypeSetSource::CostPaidObjects,
             CardTypeSetSourceRepr::AnyOf { sources } => CardTypeSetSource::AnyOf { sources },
         }
     }
@@ -15666,6 +15708,8 @@ impl CardTypeSetSource {
                 CardTypeSetSource::TargetedObjects { slot } => {
                     CardTypeSetSource::targeted_objects_filter(slot).references_cost_paid_object()
                 }
+                // CR 601.2h: the population IS the cost-paid objects.
+                CardTypeSetSource::CostPaidObjects => true,
                 CardTypeSetSource::Zone { .. }
                 | CardTypeSetSource::ExiledBySource
                 | CardTypeSetSource::AnyOf { .. } => false,
@@ -15752,6 +15796,9 @@ impl CardTypeSetSource {
             // that could drift from the filter's answer.
             CardTypeSetSource::TargetedObjects { slot } => {
                 CardTypeSetSource::targeted_objects_filter(slot).population_zones()
+            }
+            CardTypeSetSource::CostPaidObjects => {
+                CardTypeSetSource::cost_paid_objects_filter().population_zones()
             }
             // Unreachable through the walker; empty rather than a panic so a
             // future direct caller degrades instead of crashing a game.
@@ -16749,6 +16796,11 @@ pub enum QuantityRef {
     /// CR 305.6: Count distinct basic land types (Plains/Island/Swamp/Mountain/Forest)
     /// among lands controlled by the referenced player. Used by Domain.
     BasicLandTypeCount { controller: ControllerRef },
+    /// CR 709.5c + CR 709.5j: Count unlocked doors (halves with an unlocked
+    /// designation) among Room permanents controlled by the referenced player;
+    /// a fully unlocked Room counts twice ("the number of unlocked doors among
+    /// Rooms you control" — Misty Salon, Rampaging Soulrager).
+    UnlockedDoorCount { controller: ControllerRef },
     /// CR 608.2c: Count of objects moved by the preceding effect in the sub_ability chain.
     /// Only valid during sub-ability chain resolution; returns 0 outside that context.
     /// The caller (token resolver) is responsible for consuming the tracked set after use.
@@ -17628,6 +17680,7 @@ impl QuantityRef {
             | QuantityRef::ExiledCardPower { .. }
             | QuantityRef::ZoneCardCount { .. }
             | QuantityRef::BasicLandTypeCount { .. }
+            | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
             | QuantityRef::FilteredTrackedSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
@@ -17802,6 +17855,7 @@ impl QuantityRef {
             | QuantityRef::DeployedBossCount
             | QuantityRef::ExiledCardPower { .. }
             | QuantityRef::BasicLandTypeCount { .. }
+            | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
             | QuantityRef::ExiledFromHandThisResolution
             // CR 608.2c: the resolution's placed-sticker record, not an object.
@@ -17935,6 +17989,7 @@ impl QuantityRef {
             | QuantityRef::ExiledCardPower { .. }
             | QuantityRef::ZoneCardCount { .. }
             | QuantityRef::BasicLandTypeCount { .. }
+            | QuantityRef::UnlockedDoorCount { .. }
             | QuantityRef::TrackedSetSize
             | QuantityRef::FilteredTrackedSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
@@ -18925,7 +18980,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::CardsCycled { .. }
         | QuantityRef::SpellsCastThisGame { .. } | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::TargetZoneCardCount { .. } | QuantityRef::Devotion { .. }
-        | QuantityRef::BasicLandTypeCount { .. } | QuantityRef::CardsExiledBySource { .. } | QuantityRef::DeployedBossCount
+        | QuantityRef::BasicLandTypeCount { .. } | QuantityRef::UnlockedDoorCount { .. } | QuantityRef::CardsExiledBySource { .. } | QuantityRef::DeployedBossCount
         // Numbers, counters on players, and resolution/turn records.
         | QuantityRef::LifeAboveStarting | QuantityRef::LifeBelowStarting | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount | QuantityRef::TriggeringScryBottomCount
@@ -22176,8 +22231,18 @@ pub enum BeholdCostAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum CostObjectCount {
-    Exactly { count: u32 },
-    AtLeast { count: u32 },
+    Exactly {
+        count: u32,
+    },
+    AtLeast {
+        count: u32,
+    },
+    /// CR 601.2h + CR 602.2b: "up to N" — the payer chooses any number of
+    /// objects from zero to N as the cost is paid (Baba Lysaga, Night Witch's
+    /// "Sacrifice up to three permanents").
+    AtMost {
+        count: u32,
+    },
 }
 
 impl Default for CostObjectCount {
@@ -22199,9 +22264,14 @@ impl CostObjectCount {
         }
     }
 
+    pub fn at_most(count: u32) -> Self {
+        Self::AtMost { count }
+    }
+
     pub fn min_count(self) -> usize {
         match self {
             Self::Exactly { count } | Self::AtLeast { count } => count.max(1) as usize,
+            Self::AtMost { .. } => 0,
         }
     }
 
@@ -22209,6 +22279,7 @@ impl CostObjectCount {
         match self {
             Self::Exactly { count } => count.max(1) as usize,
             Self::AtLeast { .. } => eligible_count,
+            Self::AtMost { count } => eligible_count.min(count as usize),
         }
     }
 }
@@ -22493,7 +22564,7 @@ impl SacrificeRequirement {
                 bounds: CostObjectCount::Exactly { count },
             } => Some(*count),
             Self::ObjectCount {
-                bounds: CostObjectCount::AtLeast { .. },
+                bounds: CostObjectCount::AtLeast { .. } | CostObjectCount::AtMost { .. },
             }
             | Self::Variable
             | Self::Aggregate { .. }
@@ -32842,6 +32913,8 @@ fn characteristic_source_target_slot_filter(
             // emits this population behind a proven target-set publisher, so
             // no dangling read can reach this arm.
             CardTypeSetSource::TargetedObjects { .. } => None,
+            // CR 601.2h: cost-paid objects are no announced target slot.
+            CardTypeSetSource::CostPaidObjects => None,
             CardTypeSetSource::Zone { .. }
             | CardTypeSetSource::ExiledBySource
             | CardTypeSetSource::AnyOf { .. } => None,
@@ -33259,6 +33332,9 @@ pub fn card_type_set_source_recipient_read(source: &CardTypeSetSource) -> Recipi
         CardTypeSetSource::TargetedObjects { slot } => {
             filter_recipient_read(&CardTypeSetSource::targeted_objects_filter(slot))
         }
+        CardTypeSetSource::CostPaidObjects => {
+            filter_recipient_read(&CardTypeSetSource::cost_paid_objects_filter())
+        }
     }
 }
 
@@ -33471,6 +33547,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -35263,19 +35340,26 @@ impl TargetFilter {
     /// of the Stars: hand + graveyard + permanents). Ordinary private-zone
     /// wheels retain explicit origins and do not use this shape.
     pub fn is_all_player_owner_shuffle_population(&self) -> bool {
-        let TargetFilter::Or { filters } = self else {
-            return false;
-        };
-        if filters.len() < 2 {
-            return false;
-        }
+        matches!(
+            self.owner_shuffle_population_player(),
+            Some(ControllerRef::ScopedPlayer)
+        )
+    }
 
-        let is_scoped_private_zone = |filter: &TargetFilter| {
-            matches!(
-                filter,
+    /// CR 701.24c + CR 108.3: the player of a mixed-zone owner population —
+    /// one player's private zones (hand, graveyard) together with every
+    /// permanent that same player owns, at least one of each. `ScopedPlayer`
+    /// is the iterated player of a compound all-player shuffle
+    /// ([`Self::is_all_player_owner_shuffle_population`]); `You` is the
+    /// ability's controller ("shuffle your hand, your graveyard, and all
+    /// permanents you own into your library", Lich's Mirror). `None` for any
+    /// other shape, including operands naming different players.
+    pub fn owner_shuffle_population_player(&self) -> Option<&ControllerRef> {
+        fn private_zone_player(filter: &TargetFilter) -> Option<&ControllerRef> {
+            match filter {
                 TargetFilter::Typed(TypedFilter {
                     type_filters,
-                    controller: Some(ControllerRef::ScopedPlayer),
+                    controller: Some(player),
                     properties,
                 }) if type_filters.is_empty()
                     && matches!(
@@ -35283,28 +35367,47 @@ impl TargetFilter {
                         [FilterProp::InZone {
                             zone: Zone::Hand | Zone::Graveyard
                         }]
-                    )
-            )
-        };
-        let is_owned_permanent = |filter: &TargetFilter| {
-            matches!(
-                filter,
+                    ) =>
+                {
+                    Some(player)
+                }
+                _ => None,
+            }
+        }
+        fn owned_permanent_player(filter: &TargetFilter) -> Option<&ControllerRef> {
+            match filter {
                 TargetFilter::Typed(TypedFilter {
                     type_filters,
                     controller: None,
                     properties,
-                }) if type_filters.as_slice() == [TypeFilter::Permanent]
-                    && properties.as_slice() == [FilterProp::Owned {
-                        controller: ControllerRef::ScopedPlayer,
-                    }]
-            )
-        };
+                }) if type_filters.as_slice() == [TypeFilter::Permanent] => {
+                    match properties.as_slice() {
+                        [FilterProp::Owned { controller }] => Some(controller),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
 
-        filters
-            .iter()
-            .all(|filter| is_scoped_private_zone(filter) || is_owned_permanent(filter))
-            && filters.iter().any(is_scoped_private_zone)
-            && filters.iter().any(is_owned_permanent)
+        let TargetFilter::Or { filters } = self else {
+            return None;
+        };
+        if filters.len() < 2 {
+            return None;
+        }
+        let player = filters.iter().find_map(owned_permanent_player)?;
+        let same_player = |filter: &TargetFilter| {
+            private_zone_player(filter)
+                .or_else(|| owned_permanent_player(filter))
+                .is_some_and(|operand| operand == player)
+        };
+        (matches!(player, ControllerRef::ScopedPlayer | ControllerRef::You)
+            && filters.iter().all(same_player)
+            && filters
+                .iter()
+                .any(|filter| private_zone_player(filter).is_some()))
+        .then_some(player)
     }
 
     /// CR 508.3d + CR 508.5a: True when this filter denotes a PLAYER population
@@ -49576,6 +49679,9 @@ pub struct StaticDefinition {
     /// graveyards as a state-based action by *this* protection instance
     /// (Flickering Ward / Pentarch Ward / Ward cycle / Benevolent Blessing).
     /// Other protection instances from the same quality still apply normally.
+    /// CR 303.4c: on a `CantBeEnchanted` attach prohibition, `Source` marks
+    /// "can't be enchanted by other Auras" (Anti-Magic Aura): the Aura that
+    /// carries it stays legal.
     /// `None` = no exemption (ordinary protection). Serde-defaulted so
     /// pre-existing card-data round-trips unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -50015,6 +50121,13 @@ pub enum PreventionFormula {
         numerator: u32,
         denominator: NonZeroU32,
         rounding: RoundingMode,
+    },
+    /// CR 615.1a: "prevent all but N of that damage" read from the damage
+    /// event it applies to — everything above `keep` is prevented. The
+    /// one-opportunity form (Forcefield: "the next time … prevent all but 1 of
+    /// that damage"); the continuous form is `PreventionAmount::AllBut`.
+    AllBut {
+        keep: u32,
     },
 }
 

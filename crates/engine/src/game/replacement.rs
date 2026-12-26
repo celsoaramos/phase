@@ -2106,6 +2106,9 @@ fn replacement_cost_description(cost: &AbilityCost) -> String {
             } => {
                 format!("Sacrifice creatures with total power {value} ({comparator:?} constraint)")
             }
+            crate::types::ability::SacrificeRequirement::ObjectCount {
+                bounds: crate::types::ability::CostObjectCount::AtMost { count },
+            } => format!("Sacrifice up to {count} permanents"),
             crate::types::ability::SacrificeRequirement::ObjectCount { bounds: crate::types::ability::CostObjectCount::AtLeast { .. } }
             | crate::types::ability::SacrificeRequirement::Variable => {
                 "Unsupported sacrifice cost".to_string()
@@ -3337,6 +3340,8 @@ fn resolve_prevention_formula(
             };
             Some(quotient.min(u64::from(u32::MAX)) as u32)
         }
+        // CR 615.1a: "all but N of that damage" prevents the event's excess over N.
+        PreventionFormula::AllBut { keep } => Some(damage_amount.saturating_sub(*keep)),
     }
 }
 
@@ -5011,19 +5016,28 @@ fn destroy_applier(
     state: &mut GameState,
     events: &mut Vec<GameEvent>,
 ) -> ApplyResult {
-    // Check if this replacement is a regeneration shield
-    let is_regen = state
+    let definition = state
         .objects
         .get(&rid.source)
-        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
-        .is_some_and(|repl| {
-            matches!(
-                repl.shield_kind,
-                crate::types::ability::ShieldKind::Regeneration
-            )
-        });
+        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid));
+    // Check if this replacement is a regeneration shield
+    let is_regen = definition.is_some_and(|repl| {
+        matches!(
+            repl.shield_kind,
+            crate::types::ability::ShieldKind::Regeneration
+        )
+    });
 
     if !is_regen {
+        // CR 614.1a + CR 701.8a: any other destruction replacement with an action
+        // ("If ~ would be destroyed, exile it instead"; Dr. McCoy, Surly Surgeon's
+        // "instead remove all +1/+1 counters from it and all damage already dealt
+        // to it is healed") substitutes that action for the destruction: the
+        // permanent is not destroyed, and the action runs as the replacement's
+        // continuation against the permanent that would have been destroyed.
+        if definition.is_some_and(|repl| repl.execute.is_some()) {
+            return ApplyResult::Prevented;
+        }
         return ApplyResult::Modified(event);
     }
 
@@ -13990,24 +14004,16 @@ impl EventModifiers {
 /// object (its destination redirect) rather than selecting other objects by
 /// type during resolution (`Typed` — Ulamog's Despoiler moves opponents' exiled
 /// cards as the creature enters; the creature's own move is untouched).
-fn change_zone_moves_event_object(effect: &Effect) -> bool {
-    !matches!(
-        effect,
-        Effect::ChangeZone { target, .. } if selects_objects_by_characteristics(target)
-    )
-}
-
-/// CR 614.6 + CR 608.2c: a filter that names objects by their characteristics
-/// (a `Typed` filter, or a union/intersection of them: "an instant or sorcery
-/// card from your graveyard", Living Lore) selects other objects; it never
-/// names the replaced event's own object.
-pub(crate) fn selects_objects_by_characteristics(filter: &TargetFilter) -> bool {
-    match filter {
-        TargetFilter::Typed(_) => true,
-        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
-            !filters.is_empty() && filters.iter().all(selects_objects_by_characteristics)
+///
+/// CR 614.1c + CR 607.2b: a disjunction of populations ("exile an instant or
+/// sorcery card from your graveyard", Living Lore) selects other objects too;
+/// the shared enumerable-population predicate answers for it.
+pub(super) fn change_zone_moves_event_object(effect: &Effect) -> bool {
+    match effect {
+        Effect::ChangeZone { target, .. } => {
+            !(matches!(target, TargetFilter::Typed(_)) || target.names_enumerable_population())
         }
-        _ => false,
+        _ => true,
     }
 }
 
@@ -15484,6 +15490,14 @@ fn apply_single_replacement(
         ProposedEvent::Damage { source_id, .. } => Some(*source_id),
         _ => None,
     };
+    // CR 614.1a + CR 608.2c: the permanent whose destruction a replacement
+    // substitutes. A replaced destruction's action ("remove all +1/+1 counters
+    // from it") reads "it" as that permanent, the same affected-object source
+    // the `Modified` arm gives a zone-change continuation.
+    let replaced_destruction_object = match &proposed {
+        ProposedEvent::Destroy { object_id, .. } => Some(*object_id),
+        _ => None,
+    };
     let proposed_event_target = match &proposed {
         ProposedEvent::Damage { target, .. } => Some(target.clone()),
         ProposedEvent::LifeGain { player_id, .. } => Some(TargetRef::Player(*player_id)),
@@ -15950,7 +15964,7 @@ fn apply_single_replacement(
                 if let Some(post) = mandatory_post_effect {
                     let drain = mandatory_post_drain(
                         post,
-                        rid.source,
+                        replaced_destruction_object.unwrap_or(rid.source),
                         // CR 109.5: same authority as the Modified arm — the
                         // prevention rider's "you" is the shield's controller.
                         // Here `source` is already the shield, so this agrees
@@ -17448,9 +17462,9 @@ fn damage_commute_class(modification: &DamageModification) -> CommuteClass {
         // keep the affected player's CR 616.1 ordering choice.
         DamageModification::PreventionMinus { value } => match value {
             PreventionFormula::Fixed(_) => CommuteClass::Subtractive,
-            PreventionFormula::Quantity { .. } | PreventionFormula::Fraction { .. } => {
-                CommuteClass::NonCommuting
-            }
+            PreventionFormula::Quantity { .. }
+            | PreventionFormula::Fraction { .. }
+            | PreventionFormula::AllBut { .. } => CommuteClass::NonCommuting,
         },
         DamageModification::SetToSourcePower
         | DamageModification::SetTo { .. }

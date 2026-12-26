@@ -13442,6 +13442,17 @@ fn parse_there_are_conditions_with_quantity(
     input: &str,
     parse_quantity: for<'a> fn(&'a str) -> OracleResult<'a, QuantityRef>,
 ) -> OracleResult<'_, StaticCondition> {
+    // CR 601.2h + CR 608.2h: the past tense ("if there were three or more card
+    // types among the sacrificed permanents") reads a set already fixed when the
+    // cost was paid, so it is accepted only over the cost-paid population.
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("there were ").parse(input) {
+        let (rest, (comparator, n)) = parse_cardinality_threshold(rest)?;
+        let (rest, qty) = parse_quantity(rest)?;
+        if !quantity_reads_cost_paid_objects(&qty) {
+            return Err(oracle_err(input));
+        }
+        return Ok((rest, make_quantity_comparison(qty, comparator, n)));
+    }
     let (rest, _) = tag("there are ").parse(input)?;
     let (rest, (comparator, n)) = parse_cardinality_threshold(rest)?;
     match parse_filtered_zone_card_count(rest) {
@@ -13477,6 +13488,20 @@ fn parse_there_are_conditions_with_quantity(
             n,
         ),
     ))
+}
+
+/// Whether `qty` reads only the objects the ability's own cost paid.
+fn quantity_reads_cost_paid_objects(qty: &QuantityRef) -> bool {
+    matches!(
+        qty,
+        QuantityRef::DistinctCardTypes {
+            source: CardTypeSetSource::CostPaidObjects
+        }
+    ) || matches!(
+        qty,
+        QuantityRef::PropertyAggregate(aggregate)
+            if matches!(aggregate.source(), CardTypeSetSource::CostPaidObjects)
+    )
 }
 
 fn parse_cardinality_threshold(input: &str) -> OracleResult<'_, (Comparator, u32)> {
@@ -23040,6 +23065,37 @@ mod tests {
             .is_err(),
             "mixed prefix + at-least GE must be refused"
         );
+    }
+
+    /// CR 601.2h + CR 608.2h: the past tense reads the set the cost already
+    /// paid; over a live zone it is refused, since "there were" names no
+    /// fixed moment there.
+    #[test]
+    fn there_were_reads_only_the_cost_paid_population() {
+        let (rest, c) = parse_inner_condition(
+            "there were three or more card types among the sacrificed permanents",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        assert!(
+            matches!(
+                c,
+                StaticCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::DistinctCardTypes {
+                            source: CardTypeSetSource::CostPaidObjects,
+                        },
+                    },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: 3 },
+                }
+            ),
+            "{c:?}"
+        );
+        assert!(parse_inner_condition(
+            "there were four or more card types among cards in your graveyard"
+        )
+        .map_or(true, |(rest, _)| !rest.is_empty()));
     }
 
     #[test]

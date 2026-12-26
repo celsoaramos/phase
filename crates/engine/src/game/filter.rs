@@ -3950,6 +3950,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
@@ -4078,6 +4079,21 @@ fn card_type_set_source_contains_input(
             // routed through the single `targeted_objects_filter` authority.
             CardTypeSetSource::TargetedObjects { slot } => {
                 let canonical = CardTypeSetSource::targeted_objects_filter(slot);
+                scalar_filter(&canonical, object_information_available, slot_context)
+                    || filter_contains_input(
+                        &canonical,
+                        predicate,
+                        raw_reference,
+                        scalar_filter,
+                        population_leaf,
+                        object_information_available,
+                        slot_context,
+                    )
+            }
+            // CR 601.2h + CR 608.2h: same routing through the cost-paid
+            // population's canonical filter.
+            CardTypeSetSource::CostPaidObjects => {
+                let canonical = CardTypeSetSource::cost_paid_objects_filter();
                 scalar_filter(&canonical, object_information_available, slot_context)
                     || filter_contains_input(
                         &canonical,
@@ -5970,6 +5986,9 @@ pub fn context_free_prop_matches_face(face: &CardFace, prop: &FilterProp) -> Opt
         // today — so the `None` default is unreachable rather than lossy. A future
         // caller that needs them must add explicit arms here instead of relying on
         // the fail-closed default.
+        // CR 201.2: the printed name, as "a card you own named Legion Angel
+        // from outside the game" reads it against a sideboard face.
+        FilterProp::Named { name } => Some(card_names_match(&face.name, name)),
         // CR 111.1 + CR 108.2: a bare face is a card definition, never a token.
         FilterProp::Token => Some(false),
         FilterProp::NonToken | FilterProp::RepresentedByCard => Some(true),
@@ -12139,6 +12158,23 @@ fn source_is_current_object(
     object_matches_trigger_source(state, object_id, source.id, source.trigger_source)
 }
 
+/// CR 400.7e: a zone-change trigger finds the new object its source became
+/// in the public zone it moved to, so that card is still "this" object and
+/// never one of the "other" ones (Moorland Rescuer's "When this creature dies,
+/// return any number of other creature cards from your graveyard").
+fn is_source_departure_successor(
+    state: &GameState,
+    source: &SourceContext<'_>,
+    object_id: ObjectId,
+) -> bool {
+    source.ability.is_some_and(|ability| {
+        ability.source_id == object_id
+            && state.objects.get(&object_id).is_some_and(|object| {
+                ability.is_own_departure_successor_in(state, object.zone, None)
+            })
+    })
+}
+
 fn object_matches_trigger_source(
     state: &GameState,
     object_id: ObjectId,
@@ -14223,7 +14259,10 @@ fn matches_filter_prop(
         // recipient when it belongs to the reference population
         // (`object_shares_quality_with_reference_filter`).
         FilterProp::Another => source.recipient_id.map_or_else(
-            || !source_is_current_object(state, source, object_id),
+            || {
+                !source_is_current_object(state, source, object_id)
+                    && !is_source_departure_successor(state, source, object_id)
+            },
             |recipient| object_id != recipient,
         ),
         // CR 702.95b: An unpaired creature is one that is not paired.

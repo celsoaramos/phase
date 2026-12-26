@@ -46,6 +46,7 @@ use super::mana_payment;
 use super::mana_sources;
 use super::mana_sources::{mana_color_to_type, mana_type_to_color};
 use super::sacrifice;
+use super::static_abilities::LifeCostPurpose;
 use super::zone_pipeline::{self, ZoneMoveRequest, ZoneMoveResult};
 
 /// CR 605.3a + CR 601.2h: Distinguishes whether the cost-payability check
@@ -5501,8 +5502,15 @@ fn continue_mana_ability_cost_payment_in_node(
         // CR 118.3b + CR 119.4 + CR 616.1: Paying life is a life-loss event,
         // so competing replacements may pause this activation before the
         // payment is applied. Preserve its exact suffix and ordering player.
-        match life_costs::pay_life_as_cast_or_activation_cost(state, pending.player, amount, events)
-        {
+        // CR 605.1a: a mana ability's life cost, so a "can't pay life" static
+        // exempting mana abilities (Karn's Sylex) lets it through.
+        match life_costs::pay_life_as_cast_or_activation_cost_for(
+            state,
+            pending.player,
+            amount,
+            LifeCostPurpose::ManaAbility,
+            events,
+        ) {
             PayLifeCostResult::Paid { .. } => {}
             PayLifeCostResult::PaidWithDeferredSubstitution { .. } => {
                 pause_mana_ability_cost_payment(
@@ -6172,7 +6180,14 @@ fn pay_life_cost(
     // CR 118.3 + CR 119.4 + CR 119.8: Delegate to the single-authority helper
     // so mana-ability life costs honor the replacement pipeline and the
     // CantLoseLife lock identically to every other pay-life path.
-    match life_costs::pay_life_as_cast_or_activation_cost(state, player, amount, events) {
+    // CR 605.1a: a mana ability's life cost (Karn's Sylex exempts it).
+    match life_costs::pay_life_as_cast_or_activation_cost_for(
+        state,
+        player,
+        amount,
+        LifeCostPurpose::ManaAbility,
+        events,
+    ) {
         PayLifeCostResult::Paid { .. } => Ok(ManaAbilityCostComponentProgress::Complete),
         // CR 118.3b + CR 616.1: in both deferred outcomes the life-loss event
         // belongs to the replacement pipeline, which delivers it, exactly as
@@ -11727,6 +11742,7 @@ mod tests {
                 cost: CostPaymentProhibition::Sacrifice {
                     filter: TargetFilter::Typed(TypedFilter::creature()),
                 },
+                exemption: crate::types::statics::ActivationExemption::None,
             }));
     }
 
@@ -18049,6 +18065,7 @@ mod tests {
                 cost: CostPaymentProhibition::Sacrifice {
                     filter: TargetFilter::Typed(TypedFilter::creature()),
                 },
+                exemption: crate::types::statics::ActivationExemption::None,
             }));
 
         let pending = PendingManaAbility {

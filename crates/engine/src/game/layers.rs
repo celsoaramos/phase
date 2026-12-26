@@ -5194,6 +5194,9 @@ fn characteristic_source_reads_life_total(source: &CardTypeSetSource) -> bool {
                 CardTypeSetSource::TargetedObjects { slot } => target_filter_reads_life_total(
                     &CardTypeSetSource::targeted_objects_filter(slot),
                 ),
+                CardTypeSetSource::CostPaidObjects => {
+                    target_filter_reads_life_total(&CardTypeSetSource::cost_paid_objects_filter())
+                }
             };
         });
     // A truncated walk claims the read: one redundant recompute beats a stale
@@ -5317,6 +5320,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::ControlledByEachPlayer { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::EnteredThisTurn { .. }
@@ -5773,6 +5777,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }

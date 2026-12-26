@@ -14249,6 +14249,23 @@ fn validate_target_constraints(
     validate_occurrence_constraints(state, &occurrences, constraints, ability)
 }
 
+/// CR 608.2d + CR 107.3: whether a resolution-time selection of `chosen`
+/// objects keeps every aggregate budget offered with the choice. The caps are
+/// fixed when the choice is offered, so no ability context is read here; the
+/// totals use the same signed, current-or-departing characteristics the
+/// announcement-time check reads.
+pub(crate) fn validate_selection_budget(
+    state: &GameState,
+    chosen: &[ObjectId],
+    constraints: &[TargetSelectionConstraint],
+) -> Result<(), EngineError> {
+    if constraints.is_empty() {
+        return Ok(());
+    }
+    let targets: Vec<TargetRef> = chosen.iter().copied().map(TargetRef::Object).collect();
+    validate_target_constraints(Some(state), &targets, constraints, None)
+}
+
 /// CR 115.3 + CR 601.2c: the group restrictions over a list of target
 /// occurrences. Every object read goes through [`constraint_member`].
 fn validate_occurrence_constraints(

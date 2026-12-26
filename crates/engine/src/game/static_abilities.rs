@@ -17,8 +17,8 @@ use crate::types::identifiers::ObjectId;
 use crate::types::keywords::Keyword;
 use crate::types::player::PlayerId;
 use crate::types::statics::{
-    CombatAloneAction, CombatAloneRequirement, CostPaymentProhibition, CrewAction,
-    CrewContributionKind, DefendingPlayerAnchorPolarity, ProhibitionScope, StaticMode,
+    ActivationExemption, CombatAloneAction, CombatAloneRequirement, CostPaymentProhibition,
+    CrewAction, CrewContributionKind, DefendingPlayerAnchorPolarity, ProhibitionScope, StaticMode,
     StaticModeKind,
 };
 use crate::types::zones::Zone;
@@ -2012,13 +2012,45 @@ fn ignore_hexproof_beneficiary_allows(
     }
 }
 
+/// CR 605.1a: What a life cost is paid for, as a "can't pay life" static's
+/// `ActivationExemption` reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LifeCostPurpose {
+    /// A spell being cast, or an activated ability that isn't a mana ability.
+    SpellOrAbility,
+    /// A mana ability's cost (CR 605.1a).
+    ManaAbility,
+}
+
+/// CR 605.1a: Whether `exemption` lets a cost paid for `purpose` through.
+fn activation_exemption_covers(exemption: ActivationExemption, purpose: LifeCostPurpose) -> bool {
+    match (exemption, purpose) {
+        (ActivationExemption::ManaAbilities, LifeCostPurpose::ManaAbility) => true,
+        (ActivationExemption::None, _)
+        | (ActivationExemption::ManaAbilities, LifeCostPurpose::SpellOrAbility) => false,
+    }
+}
+
 /// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b: Check whether a static
-/// ability prohibits `player_id` from paying life as a cost.
+/// ability prohibits `player_id` from paying life as a cost of a spell or a
+/// non-mana ability (see `player_cant_pay_life_as_cost_for`).
+pub fn player_cant_pay_life_as_cost(state: &GameState, player_id: PlayerId) -> bool {
+    player_cant_pay_life_as_cost_for(state, player_id, LifeCostPurpose::SpellOrAbility)
+}
+
+/// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b: Check whether a static
+/// ability prohibits `player_id` from paying life as a cost paid for
+/// `purpose`. CR 605.1a: a static exempting mana abilities (Karn's Sylex)
+/// doesn't stop a mana ability's life cost.
 ///
 /// This is cost-scoped and deliberately separate from `CantLoseLife`, which
 /// also prevents damage/life-loss events. Paying 0 life remains legal under
 /// CR 119.4b and is handled by callers before consulting this predicate.
-pub fn player_cant_pay_life_as_cost(state: &GameState, player_id: PlayerId) -> bool {
+pub fn player_cant_pay_life_as_cost_for(
+    state: &GameState,
+    player_id: PlayerId,
+    purpose: LifeCostPurpose,
+) -> bool {
     // CR 604.1: O(1) presence gate — no CantPayCost static means no prohibition.
     if !static_kind_present(state, StaticModeKind::CantPayCost) {
         return false;
@@ -2030,7 +2062,9 @@ pub fn player_cant_pay_life_as_cost(state: &GameState, player_id: PlayerId) -> b
             StaticMode::CantPayCost {
                 who,
                 cost: CostPaymentProhibition::PayLife,
-            } if prohibition_scope_matches_player(who, player_id, source_obj.id, state)
+                exemption,
+            } if !activation_exemption_covers(*exemption, purpose)
+                && prohibition_scope_matches_player(who, player_id, source_obj.id, state)
         )
     })
 }
@@ -2079,6 +2113,7 @@ pub(crate) fn player_cant_pay_sacrifice_cost(
         let StaticMode::CantPayCost {
             who,
             cost: CostPaymentProhibition::Sacrifice { filter },
+            ..
         } = &def.mode
         else {
             return false;
@@ -2924,6 +2959,33 @@ fn all_matching_player_protections(
 /// constructing `StaticMode::Other(name.to_string())` on every call would
 /// allocate in potentially hot paths (damage resolution, sacrifice loops).
 fn check_static_other_by_name(state: &GameState, name: &str, context: &StaticCheckContext) -> bool {
+    check_static_other_by_name_exempting(state, name, context, None)
+}
+
+/// CR 303.4c + CR 704.5m: whether an Aura can't enchant `host_id` — a
+/// `CantBeEnchanted` static affects it. "Can't be enchanted by other Auras"
+/// (Anti-Magic Aura, Consecrate Land) never bars the Aura that carries it,
+/// which is marked `ProtectionDoesNotRemove::Source`.
+pub fn aura_cant_enchant(state: &GameState, host_id: ObjectId, aura_id: ObjectId) -> bool {
+    check_static_other_by_name_exempting(
+        state,
+        "CantBeEnchanted",
+        &StaticCheckContext {
+            target_id: Some(host_id),
+            ..Default::default()
+        },
+        Some(aura_id),
+    )
+}
+
+/// `check_static_other_by_name`, skipping a static of `exempt_source` that
+/// exempts its own source (`ProtectionDoesNotRemove::Source`).
+fn check_static_other_by_name_exempting(
+    state: &GameState,
+    name: &str,
+    context: &StaticCheckContext,
+    exempt_source: Option<ObjectId>,
+) -> bool {
     // CR 604.1: O(1) presence gate on the battlefield/command-zone `Other` static
     // authority ONLY. The `transient_grants_other_static_to_context` fall-through below
     // is a separate authority the index does not fold, so wrap the loop rather than
@@ -2936,6 +2998,12 @@ fn check_static_other_by_name(state: &GameState, name: &str, context: &StaticChe
             match &def.mode {
                 StaticMode::Other(s) if s == name => {}
                 _ => continue,
+            }
+            if exempt_source == Some(source_obj.id)
+                && def.protection_does_not_remove
+                    == Some(crate::types::ability::ProtectionDoesNotRemove::Source)
+            {
+                continue;
             }
             if let Some(ref affected) = def.affected {
                 if !static_filter_matches(state, context, affected, source_obj.id) {

@@ -66,6 +66,12 @@ pub enum NextSpellModifier {
     EntersWithCounter {
         counter_type: crate::types::counter::CounterType,
     },
+    /// CR 118.9 + CR 601.2b: "Rather than pay the mana cost of the next spell
+    /// you cast this turn, you may pay <cost>" (Marshland Bloodcaster: life
+    /// equal to that spell's mana value). An optional alternative cost offered
+    /// for the next qualifying spell; the modifier is used up by that cast
+    /// whether or not the alternative is chosen.
+    AlternativeCost { cost: super::ability::AbilityCost },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

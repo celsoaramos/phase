@@ -1,5 +1,3 @@
-use std::ops::ControlFlow;
-
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till1, take_until};
 use nom::character::complete::{multispace0, multispace1, satisfy};
@@ -62,8 +60,6 @@ use crate::types::ability::{
     TargetChoiceTiming, TargetFilter, TargetSelectionMode, TokenCreationMember, TypeFilter,
     TypedFilter,
 };
-use crate::types::ability_visit::nodes_mut::visit_ability_def;
-use crate::types::ability_visit::DefinitionNodeMut;
 use crate::types::counter::CounterType;
 use crate::types::game_state_kinds::{DistributionUnit, TargetSelectionConstraint};
 use crate::types::identifiers::TrackedSetId;
@@ -2610,78 +2606,6 @@ pub(super) fn refuse_cast_rider_on_lingering_grant(def: &mut AbilityDefinition) 
     for mode in def.mode_abilities.iter_mut() {
         refuse_cast_rider_on_lingering_grant(mode);
     }
-}
-
-/// The honest-gap name for a resolution-timed zone selection that carries an
-/// aggregate budget constraint no resolution-time authority enforces.
-pub(super) const UNENFORCED_AGGREGATE_RESOLUTION_SELECTION_GAP: &str =
-    "unenforced_aggregate_resolution_selection";
-
-/// CR 608.2d + CR 115.1: refuse a resolution-timed `ChangeZone`
-/// selection whose aggregate budget constraint has no enforcement channel.
-///
-/// The constraint is AGGREGATE: `TargetSelectionConstraint::Total`
-/// bounds the COMBINED value of one characteristic across the whole chosen set
-/// (mana value per CR 202.3, power per CR 208.1), so it can
-/// never be folded into the per-card filter the resolution prompt is built from.
-/// Its only ENFORCEMENT site is
-/// `game::ability_utils::validate_target_constraints`, which runs on the
-/// target-ANNOUNCEMENT paths (CR 115.1 + CR 601.2c) and on the stateless
-/// legal-target enumeration; a `TargetChoiceTiming::Resolution` pick reaches
-/// neither. On the resolution route, `game::effects::change_zone` builds
-/// `WaitingFor::EffectZoneChoice` carrying cardinality and the zone/destination
-/// parameters but no aggregate budget, and `game::engine_resolution_choices`'
-/// `SelectCards` arm validates count, distinctness and set membership — neither
-/// file references `target_constraints` at all. CR 608.2d's "the player can't
-/// choose an option that's illegal" is therefore unenforceable for this clause:
-/// at starting intensity 3, two eligible mana-value-2 creature cards satisfy the
-/// per-card filter and the 0+-card cardinality while totalling 4.
-///
-/// Reporting such a card `supported` would claim a cap the engine cannot honor,
-/// so the clause is refused until the typed constraint reaches and is enforced
-/// by resolution selection. Keyed on the SHAPE — a resolution-timed `ChangeZone`
-/// zone selection carrying an aggregate budget in `target_constraints` — never on
-/// a card name, so every carrier of the shape stays honestly red.
-///
-/// `ChangeZone` alone, deliberately: it is the effect that opens the interactive
-/// `EffectZoneChoice` selection this gate is about. The mass sweep
-/// (`ChangeZoneAll`) selects nothing and so has no set for an aggregate budget to
-/// bound, and a stack-timed `ChangeZone` is a declared target set, where
-/// `validate_target_constraints` DOES enforce the cap.
-pub(super) fn refuse_unenforced_aggregate_resolution_selection(def: &mut AbilityDefinition) {
-    // The walk is the engine's single complete definition traversal
-    // (`types/ability_visit.rs`), never a second one written here: it descends
-    // `sub_ability` / `else_ability` / `mode_abilities` AND every definition an
-    // effect payload carries (a delayed trigger's body, a token's abilities, a
-    // granted static, a mode branch), which is the full set of definitions this
-    // refusal must reach.
-    //
-    // The scope is deliberately the entry point's default
-    // `ResolutionScope::IncludeRegisteredLater`, not `OwnResolutionOnly`: a
-    // registered-later ability is still EXECUTED by this definition, so an
-    // aggregate budget with no enforcement channel hiding in one is refused
-    // exactly as its chain-link sibling is. Narrowing the scope would leave
-    // those payloads silently claiming a cap nothing enforces.
-    // `ControlFlow::Break` is the walk's early-exit channel and is unused here:
-    // the refusal visits every node.
-    let _ = visit_ability_def(def, &mut |node: DefinitionNodeMut<'_>| {
-        if let DefinitionNodeMut::Ability(node) = node {
-            let aggregate_budget_selection =
-                matches!(node.target_choice_timing, TargetChoiceTiming::Resolution)
-                    && matches!(&*node.effect, Effect::ChangeZone { .. })
-                    && node.target_constraints.iter().any(|constraint| {
-                        matches!(constraint, TargetSelectionConstraint::Total { .. })
-                    });
-            if aggregate_budget_selection {
-                let fragment = node.description.clone().unwrap_or_else(|| {
-                    "return any number of cards with total mana value X or less".to_string()
-                });
-                *node.effect =
-                    Effect::unimplemented(UNENFORCED_AGGREGATE_RESOLUTION_SELECTION_GAP, fragment);
-            }
-        }
-        ControlFlow::Continue(())
-    });
 }
 
 /// Find a targeted reveal fan-out or a coordinated reveal with its scoped reader.
@@ -7273,7 +7197,9 @@ pub(super) fn consolidate_die_and_coin_defs(defs: &mut Vec<AbilityDefinition>, _
                 flips: CoinFlipRun::UntilLoss { .. },
                 ..
             }
-        ) && defs.get(i + 1).is_some_and(|next| next.condition.is_none())
+        ) && defs
+            .get(i + 1)
+            .is_some_and(|next| next.condition.is_none() && !counts_won_flips(next))
         {
             let mut head = defs.remove(i + 1);
             absorb_last_created_riders(defs, i, &mut head);
@@ -7282,9 +7208,9 @@ pub(super) fn consolidate_die_and_coin_defs(defs: &mut Vec<AbilityDefinition>, _
             }
         }
 
-        // CR 705: Consolidate a multi-flip run with its following effect clause — the
-        // "for each heads …" / "skips their next X turns where X is the number of
-        // coins that came up heads" sentence. Like the until-loss run, trailing
+        // CR 705: Consolidate a multi-flip run with its following effect clause
+        // (unless that clause counts the run's flips — "for each coin that comes
+        // up heads", "the number of coins that came up heads"). Like the until-loss run, trailing
         // `LastCreated` riders must join the per-head chain, rather than apply
         // only to the final token created by the loop. A single flip ("Flip a coin.
         // Draw a card.") must NOT absorb its following clause: that clause is a
@@ -7295,7 +7221,9 @@ pub(super) fn consolidate_die_and_coin_defs(defs: &mut Vec<AbilityDefinition>, _
                 win_effect: None,
                 lose_effect: None,
                 flipper,
-            } if !flips.is_single_flip() && i + 1 < defs.len() => {
+            } if !flips.is_single_flip()
+                && defs.get(i + 1).is_some_and(|next| !counts_won_flips(next)) =>
+            {
                 Some((flips.clone(), flipper.clone()))
             }
             _ => None,
@@ -7313,6 +7241,23 @@ pub(super) fn consolidate_die_and_coin_defs(defs: &mut Vec<AbilityDefinition>, _
 
         i += 1;
     }
+}
+
+/// CR 705.2 + CR 608.2c: whether `def` is scaled by the run's won flips
+/// ("For each flip you win, create a … token" — Goblin Traprunner; "put a
+/// +1/+1 counter on ~ for each flip you won" — Crazed Firecat). Such a clause
+/// is one instruction performed once, after the run, with that count — never
+/// a per-win branch the run repeats.
+fn counts_won_flips(def: &AbilityDefinition) -> bool {
+    let mut reads = false;
+    let mut visit = |expr: &QuantityExpr| {
+        reads |= expr.any_ref(&mut |qty| matches!(qty, QuantityRef::CoinFlipsWon));
+    };
+    if let Some(repeat_for) = &def.repeat_for {
+        visit(repeat_for);
+    }
+    def.effect.for_each_quantity_expr(&mut visit);
+    reads
 }
 
 /// Capitalize the first letter of a string (for subtype names).
@@ -7675,55 +7620,6 @@ mod difference_binding_tests {
         assert_eq!(repeat_for, Some(RepeatCount::for_each_prefix(tracked())));
         assert_eq!(rest, "that player gains 2 life.");
     }
-}
-
-/// CR 705.2: Strip the redundant coin-flip win quantifier from a win clause,
-/// whether it leads (`"for each flip you won, create …"` — Mirror March) or
-/// trails (`"put a +1/+1 counter on ~ for each flip you won"` — Crazed
-/// Firecat). Unlike `strip_for_each_prefix`, this carries NO iteration count:
-/// `FlipCoins` already runs its `win_effect` once per win
-/// (`complete_run` for an until-loss run), so lifting the count into a `repeat_for` loop (or a
-/// counter-count multiplier) would double-apply it. Dropping the quantifier
-/// lets the bare imperative reach its own combinator. The `"flip(s) you won"`
-/// noun is not a countable `parse_for_each_clause` clause, so neither
-/// `strip_for_each_prefix` nor a verb's for-each suffix can consume it.
-/// Anchored nom strips at word boundaries — never a substring dispatch.
-pub(crate) fn strip_redundant_flip_win_quantifier(text: &str) -> Option<String> {
-    // ASCII folding keeps `lower` byte-aligned with `text`, so the trailing
-    // form's `cut` offset is a valid boundary in the original casing.
-    let lower = text.to_ascii_lowercase();
-    if let Some(((), rest)) = nom_on_lower(text, &lower, |i| {
-        value((), terminated(parse_flip_win_quantifier, tag(", "))).parse(i)
-    }) {
-        return Some(rest.to_string());
-    }
-    // Trailing form: try the quantifier at each " for each " boundary and
-    // accept it only when nothing but terminal punctuation follows.
-    let mut search = lower.as_str();
-    while let Ok((at, _)) = take_until::<_, _, OracleError<'_>>(" for each ").parse(search) {
-        if let Ok((_, (_, (), period, _))) = (
-            tag::<_, _, OracleError<'_>>(" "),
-            parse_flip_win_quantifier,
-            opt(tag(".")),
-            eof,
-        )
-            .parse(at)
-        {
-            let cut = lower.len() - at.len();
-            return Some(format!("{}{}", &text[..cut], period.unwrap_or_default()));
-        }
-        search = &at[1..];
-    }
-    None
-}
-
-/// CR 705.2: `"for each flip(s) you won|win"` — the per-win quantifier noun.
-fn parse_flip_win_quantifier(input: &str) -> OracleResult<'_, ()> {
-    let (input, _) = tag("for each ").parse(input)?;
-    let (input, _) = alt((tag("flips"), tag("flip"))).parse(input)?;
-    let (input, _) = tag(" you ").parse(input)?;
-    let (input, _) = alt((tag("won"), tag("win"))).parse(input)?;
-    Ok((input, ()))
 }
 
 /// CR 107.1: Parse an anchored `for each <clause>` multiplier for an effect's
@@ -12023,14 +11919,10 @@ fn total_target_bound(input: &str) -> OracleResult<'_, (ObjectProperty, Quantity
 }
 
 fn scan_total_target_bound(lower: &str) -> Option<(&str, (ObjectProperty, QuantityExpr), &str)> {
-    let (before, (property, value), after) =
-        nom_primitives::scan_preceded(lower, total_target_bound)?;
-    // CR 601.2c + CR 608.2d: signed totals are supported for declared
-    // targets. A descriptor-only power budget needs a resolution choice.
-    if property == ObjectProperty::Power && !nom_primitives::scan_contains(before, "target ") {
-        return None;
-    }
-    Some((before, (property, value), after))
+    // CR 601.2c + CR 608.2d: the budget binds a declared target set at
+    // announcement and a resolution-time selection when the choice is made;
+    // both checks read the same signed totals.
+    nom_primitives::scan_preceded(lower, total_target_bound)
 }
 
 pub(super) fn strip_total_target_phrase(text: &str) -> Option<String> {
@@ -19022,10 +18914,9 @@ mod tests {
         parse_enter_counters_clause_body, parse_where_x_quantity_expression,
         parse_where_x_quantity_expression_with_owner,
         patch_choose_from_zone_counter_continuation_target, relink_gated_token_referent_consumers,
-        relink_gated_tracked_set_consumers, strip_redundant_flip_win_quantifier,
-        strip_repeat_count_suffix, strip_return_destination_ext_with_remainder,
-        strip_temporal_prefix, strip_temporal_suffix, strip_terminal_where_x,
-        strip_trailing_duration, strip_trailing_where_x,
+        relink_gated_tracked_set_consumers, strip_repeat_count_suffix,
+        strip_return_destination_ext_with_remainder, strip_temporal_prefix, strip_temporal_suffix,
+        strip_terminal_where_x, strip_trailing_duration, strip_trailing_where_x,
         value_quantity_clause_owns_this_turn_suffix, ControlClausePossessor,
     };
     use crate::parser::oracle_ir::ast::parsed_clause;
@@ -19412,60 +19303,6 @@ mod tests {
             strip_repeat_count_suffix(unreadable),
             (None, unreadable.to_string()),
         );
-    }
-
-    #[test]
-    fn strip_redundant_flip_win_quantifier_accepts_number_and_tense_variants() {
-        for prefix in [
-            "For each flip you won, ",
-            "For each flips you won, ",
-            "For each flip you win, ",
-            "For each flips you win, ",
-        ] {
-            assert_eq!(
-                strip_redundant_flip_win_quantifier(&format!("{prefix}draw a card.")),
-                Some("draw a card.".to_string()),
-                "must strip {prefix:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn strip_redundant_flip_win_quantifier_accepts_trailing_form() {
-        // CR 705.2: the per-win quantifier may trail the win clause (Crazed
-        // Firecat); the loop already repeats the clause, so it is dropped.
-        for suffix in [
-            " for each flip you won",
-            " for each flips you won",
-            " for each flip you win",
-        ] {
-            for period in ["", "."] {
-                assert_eq!(
-                    strip_redundant_flip_win_quantifier(&format!(
-                        "Put a +1/+1 counter on ~{suffix}{period}"
-                    )),
-                    Some(format!("Put a +1/+1 counter on ~{period}")),
-                    "must strip {suffix:?}{period:?}"
-                );
-            }
-        }
-        // The cut is computed on the folded text, so a character whose
-        // full-Unicode lowercase changes byte length must not shift it.
-        assert_eq!(
-            strip_redundant_flip_win_quantifier(
-                "Put a +1/+1 counter on İstanbul Ward for each flip you won."
-            ),
-            Some("Put a +1/+1 counter on İstanbul Ward.".to_string())
-        );
-        // Only a quantifier that ends the clause is redundant; a countable
-        // for-each or a quantifier with following text is left alone.
-        for text in [
-            "Put a +1/+1 counter on ~ for each creature you control",
-            "Put a +1/+1 counter on ~ for each flip you won this turn",
-            "Put a +1/+1 counter on ~ for each flip you lost",
-        ] {
-            assert_eq!(strip_redundant_flip_win_quantifier(text), None, "{text}");
-        }
     }
 
     fn gated_token_creator_for_relink() -> AbilityDefinition {

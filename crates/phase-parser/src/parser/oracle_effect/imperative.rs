@@ -101,22 +101,35 @@ fn parse_extra_turn(input: &str) -> OracleResult<'_, QuantityExpr> {
     all_consuming(terminated(
         preceded(
             (alt((tag("takes"), tag("take"))), space1),
-            terminated(
-                alt((
-                    value(QuantityExpr::Fixed { value: 1 }, tag("an extra turn")),
-                    map_res(
-                        (
-                            nom_primitives::parse_number,
-                            space1,
-                            alt((tag("extra turns"), tag("extra turn"))),
+            alt((
+                // CR 500.7 + CR 608.2c: "an extra turn after this one for each
+                // <set>" — one extra turn per counted element, all created by
+                // this one instruction (Ral Zarek's heads count).
+                map_opt(
+                    preceded(tag("an extra turn after this one for each "), rest),
+                    |clause: &str| {
+                        crate::parser::oracle_quantity::parse_for_each_clause_expr(
+                            clause.trim_end_matches('.'),
+                        )
+                    },
+                ),
+                terminated(
+                    alt((
+                        value(QuantityExpr::Fixed { value: 1 }, tag("an extra turn")),
+                        map_res(
+                            (
+                                nom_primitives::parse_number,
+                                space1,
+                                alt((tag("extra turns"), tag("extra turn"))),
+                            ),
+                            |(value, _, _)| {
+                                i32::try_from(value).map(|value| QuantityExpr::Fixed { value })
+                            },
                         ),
-                        |(value, _, _)| {
-                            i32::try_from(value).map(|value| QuantityExpr::Fixed { value })
-                        },
-                    ),
-                )),
-                (space1, tag("after this one")),
-            ),
+                    )),
+                    (space1, tag("after this one")),
+                ),
+            )),
         ),
         opt(tag(".")),
     ))
@@ -2638,9 +2651,8 @@ pub(super) fn aggregate_return_choice_cardinality(
     // Claim only the budgets the subset lowering enforces: a literal total, read
     // by the same parser the lowering uses, on a battlefield return. A dynamic
     // "total mana value X" budget stays on the shared target-constraint path
-    // (`lower::parse_total_target_constraint`), whose resolution
-    // refusal (`lower::refuse_unenforced_aggregate_resolution_selection`) owns
-    // that class.
+    // (`lower::parse_total_target_constraint`), which the resolution-time
+    // selection enforces when the choice is made (CR 608.2d).
     strip_return_choice_constraint(target_text)?;
     if destination?.zone != Zone::Battlefield {
         return None;
@@ -5692,7 +5704,7 @@ fn parse_search_outside_game_ast(
     // (filter_text, destination, source_pool, reveal) — extracted into a
     // type alias so the parser's return type stays under the
     // clippy::type_complexity threshold.
-    type OutsideGameParseFields<'a> = (&'a str, Zone, OutsideGameSourcePool, bool);
+    type OutsideGameParseFields<'a> = (&'a str, Option<&'a str>, Zone, OutsideGameSourcePool, bool);
     fn parse_clause<'a>(
         input: &'a str,
     ) -> Result<(&'a str, OutsideGameParseFields<'a>), nom::Err<OracleError<'a>>> {
@@ -5712,8 +5724,17 @@ fn parse_search_outside_game_ast(
         // adjective) captures an empty filter region that lowers to
         // `TargetFilter::Any`; typed forms ("sorcery card …") capture the
         // adjective with a trailing space that the filter parser trims.
-        let (rest, filter_text) = take_until("card you own from outside the game").parse(rest)?;
-        let (rest, _) = tag("card you own from outside the game").parse(rest)?;
+        let (rest, filter_text) = take_until("card you own").parse(rest)?;
+        let (rest, _) = tag("card you own").parse(rest)?;
+        // CR 201.2: "a card you own named Legion Angel from outside the game"
+        // (Legion Angel) — the name qualifier sits between "you own" and the
+        // outside-the-game source.
+        let (rest, name) = opt(preceded(
+            tag(" named "),
+            take_until(" from outside the game"),
+        ))
+        .parse(rest)?;
+        let (rest, _) = tag(" from outside the game").parse(rest)?;
         // Optional face-up exile disjunction. Re-uses the same filter phrase
         // (Karn and Coax both repeat the filter literally in both branches);
         // we discard the second filter_text since the outside-game one is
@@ -5743,6 +5764,7 @@ fn parse_search_outside_game_ast(
             rest,
             (
                 filter_text,
+                name,
                 destination.unwrap_or(Zone::Hand),
                 source_pool,
                 reveal,
@@ -5763,8 +5785,14 @@ fn parse_search_outside_game_ast(
         Ok((rest, ()))
     }
 
-    let (_, (filter_text, destination, source_pool, reveal)) = parse_clause(lower).ok()?;
-    let filter = super::search::parse_search_filter(filter_text, ctx);
+    let (_, (filter_text, name, destination, source_pool, reveal)) = parse_clause(lower).ok()?;
+    // The search filter authority reads the "card named X" template itself.
+    let filter = match name {
+        Some(name) => {
+            super::search::parse_search_filter(&format!("{filter_text}card named {name}"), ctx)
+        }
+        None => super::search::parse_search_filter(filter_text, ctx),
+    };
     Some(SearchCreationImperativeAst::SearchOutsideGame {
         filter,
         count: QuantityExpr::Fixed { value: 1 },
@@ -9819,12 +9847,27 @@ fn try_parse_two_targets(rest: &str, ctx: &mut ParseContext) -> Option<ChooseImp
     // target's type/quantity phrase.
     fn parse_connector(input: &str) -> nom::IResult<&str, Option<MultiTargetSpec>, E<'_>> {
         alt((
-            value(
-                Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 })),
-                tag("and up to one target "),
-            ),
+            map(preceded(tag("and "), parse_up_to_count), |count| {
+                Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: count }))
+            }),
             value(None, alt((tag("and target "), tag("and another target ")))),
         ))
+        .parse(input)
+    }
+    // CR 115.1d + CR 601.2c: "up to N target(s) " — the second slot's own
+    // cardinality ("up to one target creature", "up to two target nonland
+    // permanents" — Capricious Efreet).
+    fn parse_up_to_count(input: &str) -> nom::IResult<&str, i32, E<'_>> {
+        map_res(
+            preceded(
+                tag("up to "),
+                terminated(
+                    nom_primitives::parse_number,
+                    (tag(" target"), opt(tag("s")), tag(" ")),
+                ),
+            ),
+            i32::try_from,
+        )
         .parse(input)
     }
 
@@ -9859,7 +9902,15 @@ fn try_parse_two_targets(rest: &str, ctx: &mut ParseContext) -> Option<ChooseImp
     // `(remainder, matched)` so we bind the first element.
     let (after_and_orig, _) = tag::<_, _, E>("and ").parse(match_start_orig).ok()?;
     let target_b_text = if target_b_multi_target.is_some() {
-        tag::<_, _, E>("up to one ").parse(after_and_orig).ok()?.0
+        let lower_after_and = after_and_orig.to_ascii_lowercase();
+        let (lower_target, _) = (
+            tag::<_, _, E>("up to "),
+            nom_primitives::parse_number,
+            tag(" "),
+        )
+            .parse(lower_after_and.as_str())
+            .ok()?;
+        &after_and_orig[after_and_orig.len() - lower_target.len()..]
     } else {
         after_and_orig
     };
@@ -13710,6 +13761,9 @@ pub(super) enum SerialShuffleOperand {
     OwnedPermanents,
 }
 
+/// A zone operand may repeat the list's possessive ("your hand, your
+/// graveyard, and all permanents you own", Lich's Mirror) or leave it to the
+/// first operand ("their hand, graveyard, and …", Sway of the Stars).
 fn parse_serial_shuffle_operand(
     input: &str,
 ) -> nom::IResult<&str, SerialShuffleOperand, OracleError<'_>> {
@@ -13721,10 +13775,15 @@ fn parse_serial_shuffle_operand(
                 alt((tag("they own"), tag("you own"))),
             ),
         ),
-        value(SerialShuffleOperand::Zone(Zone::Hand), tag("hand")),
-        value(
-            SerialShuffleOperand::Zone(Zone::Graveyard),
-            tag("graveyard"),
+        preceded(
+            opt(terminated(parse_possessive_determiner, tag(" "))),
+            alt((
+                value(SerialShuffleOperand::Zone(Zone::Hand), tag("hand")),
+                value(
+                    SerialShuffleOperand::Zone(Zone::Graveyard),
+                    tag("graveyard"),
+                ),
+            )),
         ),
     ))
     .parse(input)
@@ -13789,9 +13848,16 @@ pub(super) fn continues_serial_shuffle_subjects(current: &str, remainder: &str) 
 /// uses, so `ChangeZoneAll` freezes one complete population.
 fn parse_serial_subjects_to_library(lower: &str) -> Option<TargetFilter> {
     let (input, _) = tag::<_, _, OracleError<'_>>("shuffle ").parse(lower).ok()?;
-    let (input, _) = parse_possessive_determiner(input).ok()?;
+    let (input, possessor) = parse_possessive_determiner(input).ok()?;
     let (input, _) = tag::<_, _, OracleError<'_>>(" ").parse(input).ok()?;
     let (input, operands) = parse_serial_shuffle_operands(input).ok()?;
+    // CR 108.3: "all permanents you own" names the acting player — the
+    // ability's controller for "your" (Lich's Mirror), each scoped player for
+    // "their" (Sway of the Stars, under a per-player scope).
+    let owner = match possessor {
+        TargetFilter::Controller => ControllerRef::You,
+        _ => ControllerRef::ScopedPlayer,
+    };
     let (input, _) = tag::<_, _, OracleError<'_>>(" into ").parse(input).ok()?;
     let (input, _) = parse_possessive_determiner(input).ok()?;
     let (input, _) = tag::<_, _, OracleError<'_>>(" library").parse(input).ok()?;
@@ -13811,7 +13877,7 @@ fn parse_serial_subjects_to_library(lower: &str) -> Option<TargetFilter> {
                 type_filters: vec![TypeFilter::Permanent],
                 controller: None,
                 properties: vec![FilterProp::Owned {
-                    controller: ControllerRef::ScopedPlayer,
+                    controller: owner.clone(),
                 }],
             }),
         })
@@ -15285,6 +15351,24 @@ pub(super) fn parse_destroy_ast(
         if super::target_span_dropped_this_way_anaphor(rest, &target) {
             return None;
         }
+        // CR 205.4c + CR 608.2c: "destroy each permanent …, except for basic
+        // lands" (Eye of Singularity) subtracts the excepted descriptor from
+        // the population.
+        let (target, _rem) =
+            match crate::parser::oracle_target::parse_except_for_descriptor_subset(_rem, ctx) {
+                Some((subset, after)) => (
+                    TargetFilter::And {
+                        filters: vec![
+                            target,
+                            TargetFilter::Not {
+                                filter: Box::new(subset),
+                            },
+                        ],
+                    },
+                    after,
+                ),
+                None => (target, _rem),
+            };
         #[cfg(debug_assertions)]
         assert_no_compound_remainder(_rem, text);
         return Some(ZoneCounterImperativeAst::Destroy { target, all: true });
@@ -15606,6 +15690,37 @@ fn target_possessive_zone(rest_lower: &str) -> Option<Zone> {
         .parse(i)
     }
     inner(rest_lower).ok().map(|(_, zone)| zone)
+}
+
+/// CR 115.1 + CR 400.12: the whole operand "target opponent's <zone>" (a
+/// single declared opponent) as the cards that player owns in that zone, with
+/// the opponent as the instruction's target. Returns `None` unless the phrase
+/// is the entire operand.
+fn target_opponent_zone_population(zone_lower: &str) -> Option<(Zone, TargetFilter)> {
+    let (_, zone) = all_consuming(terminated(
+        preceded(
+            tag::<_, _, OracleError<'_>>("target opponent's "),
+            alt((
+                value(Zone::Graveyard, tag("graveyard")),
+                value(Zone::Library, tag("library")),
+                value(Zone::Hand, tag("hand")),
+            )),
+        ),
+        (space0, opt(tag(".")), space0),
+    ))
+    .parse(zone_lower)
+    .ok()?;
+    let filter = TargetFilter::Typed(TypedFilter {
+        type_filters: vec![TypeFilter::Card],
+        controller: None,
+        properties: vec![
+            FilterProp::Owned {
+                controller: ControllerRef::TargetOpponent,
+            },
+            FilterProp::InZone { zone },
+        ],
+    });
+    Some((zone, filter))
 }
 
 /// CR 400.12 + CR 115.1: Match a "[card|cards] of [a player]'s library" suffix
@@ -16499,6 +16614,22 @@ pub(super) fn parse_exile_ast(
         || starts_with_possessive(zone_lower, "", "library")
         || starts_with_possessive(zone_lower, "", "hand")
         || head_zone.is_some();
+    // CR 115.1 + CR 400.12: "exile target opponent's graveyard/hand/library"
+    // targets one opponent and moves only that player's cards; it is the same
+    // population as "all cards from target opponent's <zone>". The bare target
+    // reader returns the opponent as a controller-scoped filter, which a mass
+    // move would read as every opponent's zone with no target.
+    if zone_multi_target.is_none() {
+        if let Some((zone, filter)) = target_opponent_zone_population(zone_lower) {
+            return Some(ZoneCounterImperativeAst::Exile {
+                origin: Some(zone),
+                target: filter,
+                all: true,
+                enter_with_counters: vec![],
+                multi_target: None,
+            });
+        }
+    }
     if mass_zone {
         let (target, _rem) =
             ctx.with_player_antecedents(|scoped| parse_target_with_ctx(zone_text, scoped));
@@ -16823,6 +16954,13 @@ pub(super) fn that_player_library_filter(ctx: &ParseContext) -> TargetFilter {
     }
     if matches!(ctx.relative_player_scope, Some(ControllerRef::TargetPlayer)) {
         return TargetFilter::TriggeringPlayer;
+    }
+    // CR 506.2 + CR 508.5: an attack trigger whose body names "defending
+    // player" (Robber of the Rich: "if defending player has more cards in hand
+    // than you, exile the top card of their library") makes that player the
+    // antecedent of "their library".
+    if let Some(ControllerRef::DefendingPlayer { reading }) = &ctx.relative_player_scope {
+        return TargetFilter::DefendingPlayer { reading: *reading };
     }
     // "that player" binds to the player named by the trigger condition. No CR covers this:
     // CR 608.2k is the anaphora rule but its subject is a specific untargeted OBJECT, and
@@ -26402,6 +26540,42 @@ mod tests {
         );
     }
 
+    /// CR 201.2 + CR 400.11a: a "named X" qualifier between "card you own" and
+    /// "from outside the game" (Legion Angel) is a name filter on the pool, and
+    /// composes with a type word ("a creature card you own named ...").
+    #[test]
+    fn parse_outside_game_named_card_reveal() {
+        for (text, name, typed) in [
+            (
+                "reveal a card you own named legion angel from outside the game and put it into your hand",
+                "legion angel",
+                false,
+            ),
+            (
+                "reveal a creature card you own named fire and ice from outside the game and put it into your hand",
+                "fire and ice",
+                true,
+            ),
+        ] {
+            let Effect::SearchOutsideGame {
+                filter: TargetFilter::Typed(filter),
+                reveal: true,
+                destination: Zone::Hand,
+                ..
+            } = super::super::parse_effect(text)
+            else {
+                panic!("expected a named outside-game reveal for {text:?}");
+            };
+            assert!(
+                filter.properties.contains(&FilterProp::Named {
+                    name: name.to_string()
+                }),
+                "{text:?} -> {filter:?}"
+            );
+            assert_eq!(typed, filter.type_filters.contains(&TypeFilter::Creature));
+        }
+    }
+
     #[test]
     fn parse_outside_game_wish_reveal_to_hand() {
         let ability = super::super::parse_effect_chain(
@@ -32672,14 +32846,6 @@ mod tests {
                 "controlled by the same opponent",
             ),
             (
-                "Capricious Efreet",
-                "At the beginning of your upkeep, choose target nonland permanent you control and up to two target nonland permanents you don't control. Destroy one of them at random.",
-                strings(&[]),
-                strings(&["Creature"]),
-                strings(&["Efreet"]),
-                "and up to two target nonland permanents you don't control",
-            ),
-            (
                 "Keeper of the Dead",
                 "{B}, {T}: Choose target opponent who has at least two fewer creature cards in their graveyard than you do as you activate this ability. Destroy target nonblack creature that player controls.",
                 strings(&[]),
@@ -33197,17 +33363,50 @@ mod tests {
         );
     }
 
+    /// CR 115.1d + CR 601.2c: the second slot keeps its own printed count —
+    /// "up to two target nonland permanents you don't control" (Capricious
+    /// Efreet) is a zero-to-two slot, never an up-to-one slot.
     #[test]
-    fn optional_dependent_second_slot_does_not_accept_two_targets() {
-        let text = "choose target opponent and up to two target creatures they control";
-        let lower = text.to_lowercase();
-        assert!(
-            !matches!(
-                parse_choose_ast(text, &lower, &mut ParseContext::default()),
-                Some(ChooseImperativeAst::TwoTargets { .. })
+    fn optional_second_slot_keeps_its_printed_up_to_count() {
+        for (text, count) in [
+            (
+                "choose target opponent and up to two target creatures they control",
+                2,
             ),
-            "the up-to-one connector must not consume a different cardinality"
-        );
+            (
+                "choose target nonland permanent you control and up to two target nonland permanents you don't control",
+                2,
+            ),
+            (
+                "choose target opponent and up to three target creatures they control",
+                3,
+            ),
+        ] {
+            let lower = text.to_lowercase();
+            let Some(ChooseImperativeAst::TwoTargets {
+                target_a_multi_target,
+                target_b,
+                target_b_multi_target,
+                ..
+            }) = parse_choose_ast(text, &lower, &mut ParseContext::default())
+            else {
+                panic!("{text}: expected TwoTargets");
+            };
+            assert_eq!(
+                target_a_multi_target,
+                Some(MultiTargetSpec::exact(QuantityExpr::Fixed { value: 1 })),
+                "{text}"
+            );
+            assert_eq!(
+                target_b_multi_target,
+                Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: count })),
+                "{text}"
+            );
+            assert!(
+                matches!(*target_b, TargetFilter::Typed(_)),
+                "{text}: {target_b:?}"
+            );
+        }
     }
 
     #[test]
@@ -34440,6 +34639,25 @@ mod tests {
     /// Regression: "shuffle their hand and graveyard into their library"
     /// (Echo of Eons after subject-stripping + deconjugation) must still route
     /// to `ChangeZoneAllToLibrary`, NOT the descriptive-target path.
+    /// CR 701.24c + CR 400.3: a serial shuffle list that repeats the
+    /// possessive on each zone ("your hand, your graveyard, and all permanents
+    /// you own", Lich's Mirror) is the same population as the bare list.
+    #[test]
+    fn serial_shuffle_operands_accept_a_repeated_possessive() {
+        let repeated = parse_serial_subjects_to_library(
+            "shuffle your hand, your graveyard, and all permanents you own into your library",
+        );
+        let bare = parse_serial_subjects_to_library(
+            "shuffle your hand, graveyard, and all permanents you own into your library",
+        );
+        assert!(repeated.is_some());
+        assert_eq!(repeated, bare);
+        assert!(parse_serial_subjects_to_library(
+            "shuffle your hand, your library, and all permanents you own into your library"
+        )
+        .is_none());
+    }
+
     #[test]
     fn parse_shuffle_their_hand_and_graveyard_into_their_library() {
         let text = "shuffle their hand and graveyard into their library";

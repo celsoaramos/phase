@@ -2656,6 +2656,21 @@ pub(super) fn spell_alternative_costs_matching(
                 once_per_turn_source: granted.once_per_turn_source,
             }),
     );
+    // CR 118.9 + CR 601.2b: a pending next-spell grant's alternative cost
+    // (Marshland Bloodcaster), offered last. It replaces the mana cost a cast
+    // would otherwise pay, so it reaches the same casts the spell's own
+    // printed alternative does.
+    if self_option_reaches_cast {
+        offered.extend(
+            super::casting::pending_next_spell_alternative_cost(state, player, object_id)
+                .filter(|cost| include_cost(cost))
+                .map(|cost| PayableSpellAlternativeCost {
+                    cost,
+                    timing_permission: None,
+                    once_per_turn_source: None,
+                }),
+        );
+    }
     // CR 118.9a: an accepted Choice carries only the cost and the grant slot it
     // spends, so alternatives equal in both are one election (Bringer's own
     // {W}{U}{B}{R}{G} and Fist of Suns').
@@ -10751,8 +10766,10 @@ fn surface_next_interactive_activation_cost_leg(
 
     if let Some(sacrifice) = super::casting::find_non_self_sacrifice_cost(cost) {
         match &sacrifice.requirement {
+            // CR 602.2b + CR 601.2h: an "up to N" activation cost is chosen as
+            // it is paid, like "any number".
             SacrificeRequirement::ObjectCount {
-                bounds: CostObjectCount::Exactly { .. },
+                bounds: CostObjectCount::Exactly { .. } | CostObjectCount::AtMost { .. },
             }
             | SacrificeRequirement::Variable => {}
             SacrificeRequirement::All => {
@@ -15798,7 +15815,7 @@ fn pay_additional_cost_with_source(
             let target = &cost.target;
             match &cost.requirement {
                 SacrificeRequirement::ObjectCount {
-                    bounds: CostObjectCount::Exactly { .. },
+                    bounds: CostObjectCount::Exactly { .. } | CostObjectCount::AtMost { .. },
                 }
                 | SacrificeRequirement::Variable => {}
                 SacrificeRequirement::ObjectCount {
@@ -32216,6 +32233,7 @@ mod tests {
                                     TypedFilter::creature().into()
                                 },
                             },
+                            exemption: crate::types::statics::ActivationExemption::None,
                         });
                 }
                 let mut runner = scenario.build();

@@ -805,6 +805,8 @@ function describeNextSpellModifier(
       return t("badges.pendingEntersWithCounter", {
         counter: formatCounterType(modifier.counter_type),
       });
+    case "AlternativeCost":
+      return t("badges.pendingAlternativeCost");
   }
 }
 
