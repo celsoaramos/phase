@@ -432,17 +432,36 @@ pub fn player_is_legal_target_with_source_name(
 /// construction; a nested `And`/`Or` leg fails `is_player_scope` and therefore
 /// fails CLOSED (no legal targets, CR 603.3d) rather than being enumerated with
 /// half its restriction dropped.
+///
+/// An [`is_earlier_target_exclusion`] leg is also admitted: it states no object
+/// characteristic, so "another target player" stays a player population.
 fn denotes_player_predicate_target(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::PlayerMatching { .. } => true,
         TargetFilter::And { filters } => {
-            filters.iter().all(TargetFilter::is_player_scope)
+            filters
+                .iter()
+                .all(|leg| leg.is_player_scope() || is_earlier_target_exclusion(leg))
                 && filters
                     .iter()
                     .any(|leg| matches!(leg, TargetFilter::PlayerMatching { .. }))
         }
         _ => false,
     }
+}
+
+/// CR 115.3 + CR 115.4: a leg that only says "other than the targets already
+/// chosen" ("another target player"). The slot authority
+/// (`ability_utils::legal_targets_for_selected_slot`) removes the earlier
+/// choices; the leg itself restricts neither players nor objects.
+fn is_earlier_target_exclusion(filter: &TargetFilter) -> bool {
+    matches!(
+        filter,
+        TargetFilter::Typed(tf)
+            if tf.type_filters.is_empty()
+                && tf.controller.is_none()
+                && matches!(tf.properties.as_slice(), [FilterProp::OtherThanEarlierTargets])
+    )
 }
 
 fn find_legal_targets_with_context(

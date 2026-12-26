@@ -22561,6 +22561,16 @@ pub(crate) fn validate_owed_spell_final_part_coherence(state: &GameState) -> Res
     validate_final_part_at_boundary(state, None)
 }
 
+/// CR 608.2g + CR 601.2: a spell being cast while an ability resolves (Velomachus
+/// Lorehold, cascade) is one of that ability's unfinished instructions until it is cast.
+/// Its target, mode, X and cost prompts carry the `PendingCast` themselves, so
+/// `resolution_instructions_are_done`, which reads the parked one, does not see it.
+/// CR 712.11b: choosing the face comes before any `PendingCast` exists.
+fn waits_on_a_cast_step(state: &GameState) -> bool {
+    state.waiting_for.has_pending_cast()
+        || matches!(state.waiting_for, WaitingFor::ModalFaceChoice { .. })
+}
+
 fn validate_final_part_at_boundary(
     state: &GameState,
     casting_parent: Option<ObjectId>,
@@ -22759,6 +22769,7 @@ fn validate_final_part_at_boundary(
             StackReportDebt::Instructions { entry: id }
                 if entry.id == id
                     && (casting_parent == Some(id)
+                        || waits_on_a_cast_step(state)
                         || !crate::game::engine::resolution_instructions_are_done(state)) => {}
             StackReportDebt::SpellDelivery {
                 spell,

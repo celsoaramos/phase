@@ -54076,7 +54076,13 @@ fn effect_draw_for_each_tapped_creature_target_opponent_controls() {
                     filter: TargetFilter::Typed(typed),
                 },
         } => {
-            assert_eq!(typed.controller, Some(ControllerRef::TargetOpponent));
+            // CR 115.1: the count names the player the head announces; a
+            // `TargetOpponent` here would announce a second target.
+            let group = def.declares_chosen_group.expect("the head tags its player");
+            assert_eq!(
+                typed.controller,
+                Some(ControllerRef::DeclaredPlayer { group })
+            );
             assert!(
                 typed
                     .type_filters
