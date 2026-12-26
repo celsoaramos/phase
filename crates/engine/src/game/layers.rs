@@ -36,6 +36,7 @@ use crate::game::quantity::{
 use crate::game::speed::{effective_speed, has_max_speed};
 #[cfg(test)]
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::RetainedAbilityClass;
 use crate::types::ability::{
     filter_grammar_any, player_filter_grammar_any, quantity_expr_uses_recipient, AbilityCost,
     AbilityDefinition, AbilityKind, ActivationRestriction, AttachmentKind, AttachmentReferent,
@@ -1814,6 +1815,9 @@ pub(crate) fn evaluate_condition_with_recipient(
 fn designation_is_held(state: &GameState, designation: Designation) -> bool {
     match designation {
         Designation::Monarch => !eval_no_monarch(state),
+        // CR 726.1: no vacancy rule — a condition on the initiative is simply
+        // false for everyone while nobody has it.
+        Designation::Initiative => true,
     }
 }
 
@@ -7419,7 +7423,7 @@ fn modification_characteristic_writes_at(
         // CR 613.1f + CR 604.3: removing all abilities also strips
         // characteristic-defining abilities, so it can second-order rewrite any
         // kind the stripped CDA was defining.
-        ContinuousModification::RemoveAllAbilities => CharacteristicKinds::ALL,
+        ContinuousModification::RemoveAllAbilities { .. } => CharacteristicKinds::ALL,
 
         // ---- CR 613.1a + CR 707.9b (layer 1): copy effects. ----
         // A copy effect replaces the copiable values wholesale — name, mana
@@ -12716,7 +12720,7 @@ fn depends_on(a: &ActiveContinuousEffect, b: &ActiveContinuousEffect, _state: &G
             | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
             | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
             | ContinuousModification::GrantTrigger { .. }
-            | ContinuousModification::RemoveAllAbilities
+            | ContinuousModification::RemoveAllAbilities { .. }
             | ContinuousModification::AddStaticMode { .. }
             | ContinuousModification::GrantStaticAbility { .. }
             | ContinuousModification::RetainPrintedTriggerFromSource { .. }
@@ -14581,18 +14585,16 @@ fn apply_continuous_effect_filtered(
     let modification = stamped_modification
         .as_ref()
         .unwrap_or(&effect.modification);
-    // CR 613.1b + CR 725.5: pre-read the monarch for designation-anchored
+    // CR 613.1b + CR 725.5: pre-read the holder for designation-anchored
     // control — a `Copy` scalar read before the per-recipient loop (same
     // pattern as `all_creature_types` above), so the apply arm below never
     // borrows `state` under the `obj` mutable borrow. Conditional like the
     // other pre-reads: only designation-anchored effects pay for it.
-    let designation_monarch = if matches!(
-        effect.modification,
-        ContinuousModification::ChangeControllerToDesignation { .. }
-    ) {
-        state.monarch
-    } else {
-        None
+    let designation_holder = match effect.modification {
+        ContinuousModification::ChangeControllerToDesignation { designation } => {
+            state.designation_holder(designation)
+        }
+        _ => None,
     };
 
     for &id in affected_ids {
@@ -14875,11 +14877,40 @@ fn apply_continuous_effect_filtered(
                     }
                 }
             }
-            ContinuousModification::RemoveAllAbilities => {
-                Arc::make_mut(&mut obj.abilities).clear();
-                // CR 613.1f: every ability added after this removal is granted.
-                obj.granted_abilities_from = Some(0);
-                obj.trigger_definitions.clear();
+            ContinuousModification::RemoveAllAbilities { except } => {
+                match except {
+                    None => {
+                        Arc::make_mut(&mut obj.abilities).clear();
+                        // CR 613.1f: every ability added after this removal is granted.
+                        obj.granted_abilities_from = Some(0);
+                        obj.trigger_definitions.clear();
+                    }
+                    // CR 613.1f + CR 605.1a + CR 605.1b: "loses all abilities
+                    // except mana abilities" (Blood Sun) keeps the activated and
+                    // triggered mana abilities, in their order. The kept slots
+                    // that were characteristic stay the characteristic prefix;
+                    // a kept granted one stays granted.
+                    Some(RetainedAbilityClass::Mana) => {
+                        let granted_from = obj.granted_abilities_from;
+                        let mut kept_characteristic = 0;
+                        let mut index = 0;
+                        Arc::make_mut(&mut obj.abilities).retain(|ability| {
+                            let keep = ability.kind == AbilityKind::Activated
+                                && crate::types::ability::is_mana_ability(ability);
+                            if keep && granted_from.is_none_or(|from| index < from) {
+                                kept_characteristic += 1;
+                            }
+                            index += 1;
+                            keep
+                        });
+                        obj.granted_abilities_from = Some(kept_characteristic);
+                        obj.trigger_definitions.retain(|entry| {
+                            crate::game::mana_abilities::is_triggered_mana_ability_definition(
+                                entry.definition(),
+                            )
+                        });
+                    }
+                }
                 // CR 613.1f + CR 611.2c: Layer 6 removes the object's ABILITIES.
                 // A rule effect that a resolved spell or ability stored here as a
                 // replacement or static definition (`is_resolution_installed`) is
@@ -15223,15 +15254,11 @@ fn apply_continuous_effect_filtered(
             // The holder is the LIVE designation pre-read above — deliberately
             // NOT `effect.controller` (the holder changes without the source
             // changing, so a queued snapshot would go stale). CR 725.5: a
-            // vacant designation is a no-op, never a default. Exhaustive over
-            // `Designation`: a future leaf breaks the build here by design.
-            ContinuousModification::ChangeControllerToDesignation { designation } => {
-                match designation {
-                    Designation::Monarch => {
-                        if let Some(monarch) = designation_monarch {
-                            obj.controller = monarch;
-                        }
-                    }
+            // vacant designation is a no-op, never a default. The holder comes
+            // from `GameState::designation_holder`, exhaustive over `Designation`.
+            ContinuousModification::ChangeControllerToDesignation { .. } => {
+                if let Some(holder) = designation_holder {
+                    obj.controller = holder;
                 }
             }
             // CR 305.7: Setting a land's subtype removes all old land subtypes
@@ -15522,7 +15549,7 @@ pub(crate) fn apply_type_or_color_modification(
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::SetDynamicPower { .. }
         | ContinuousModification::SetDynamicToughness { .. }
         | ContinuousModification::SetPowerDynamic { .. }
@@ -18375,7 +18402,9 @@ mod tests {
             obj.static_definitions.push(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::SpecificObject { id: host })
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
             obj.base_static_definitions = obj.static_definitions.as_slice().to_vec().into();
         }
@@ -18489,7 +18518,7 @@ mod tests {
         install_test_static_modification(
             &mut state,
             recipient,
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
             true,
         );
         // CR 613.1f + CR 611.2c: A later ability removal leaves installed rule effects.
@@ -18651,7 +18680,11 @@ mod tests {
                 definition: Box::new(draw_ability(2)),
             },
         );
-        install_until_end_of_turn(&mut state, host, ContinuousModification::RemoveAllAbilities);
+        install_until_end_of_turn(
+            &mut state,
+            host,
+            ContinuousModification::RemoveAllAbilities { except: None },
+        );
         install_until_end_of_turn(
             &mut state,
             host,
@@ -22520,7 +22553,9 @@ mod tests {
             card.with_static_definition(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::SpecificObject { id: target })
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
         }
         let mut state = scenario.build().state().clone();
@@ -22555,7 +22590,9 @@ mod tests {
         {
             let def = StaticDefinition::continuous()
                 .affected(TargetFilter::SpecificObject { id: bear })
-                .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+                .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                    except: None,
+                }]);
             state
                 .objects
                 .get_mut(&suppressor)
@@ -22605,7 +22642,9 @@ mod tests {
         {
             let def = StaticDefinition::continuous()
                 .affected(TargetFilter::SpecificObject { id: anthem_source })
-                .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+                .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                    except: None,
+                }]);
             state
                 .objects
                 .get_mut(&suppressor)
@@ -23009,7 +23048,9 @@ mod tests {
             card.with_static_definition(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::SpecificObject { id: target })
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
             card.id()
         };
@@ -29098,7 +29139,9 @@ mod tests {
             obj.static_definitions.push(
                 StaticDefinition::continuous()
                     .affected(TargetFilter::Typed(TypedFilter::land()))
-                    .modifications(vec![ContinuousModification::RemoveAllAbilities]),
+                    .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    }]),
             );
         }
 
@@ -35534,7 +35577,7 @@ mod tests {
                 StaticDefinition::continuous()
                     .affected(enchanted_creature)
                     .modifications(vec![
-                        ContinuousModification::RemoveAllAbilities,
+                        ContinuousModification::RemoveAllAbilities { except: None },
                         ContinuousModification::SetCardTypes {
                             core_types: vec![CoreType::Creature],
                         },
@@ -38004,7 +38047,7 @@ mod tests {
             ContinuousModification::GrantReplacement {
                 replacement: Box::new(ReplacementDefinition::new(ReplacementEvent::DamageDone)),
             },
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
             ContinuousModification::AddStaticMode {
                 mode: StaticMode::Continuous,
             },

@@ -12856,7 +12856,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 CounterLosesAbilitiesRider::Gate(source_filter) => {
                     Some(ContinuationAst::CounterSourceStatic {
                         source_static: Box::new(StaticDefinition::continuous().modifications(
-                            vec![crate::types::ability::ContinuousModification::RemoveAllAbilities],
+                            vec![crate::types::ability::ContinuousModification::RemoveAllAbilities { except: None }],
                         )),
                         source_filter,
                         duration: None,

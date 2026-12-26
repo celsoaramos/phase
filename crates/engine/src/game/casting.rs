@@ -26120,7 +26120,7 @@ fn transient_preserves_cast_offer_targets(
             | GrantAllTriggeredAbilitiesOf { .. }
             | GrantTrigger { .. }
             | GrantReplacement { .. }
-            | RemoveAllAbilities
+            | RemoveAllAbilities { .. }
             | AddType { .. }
             | RemoveType { .. }
             | AddSubtype { .. }

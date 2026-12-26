@@ -204,7 +204,7 @@ fn dynamic_power_value(modification: &ContinuousModification) -> Option<&Quantit
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -14803,7 +14803,7 @@ fn static_cards_in_graveyards_lose_all_abilities() {
     );
     assert_eq!(
         def.modifications,
-        vec![ContinuousModification::RemoveAllAbilities]
+        vec![ContinuousModification::RemoveAllAbilities { except: None }]
     );
 }
 
@@ -14909,7 +14909,7 @@ fn static_creature_tokens_you_control_lose_all_abilities_and_have_base_pt() {
     );
     assert!(def
         .modifications
-        .contains(&ContinuousModification::RemoveAllAbilities));
+        .contains(&ContinuousModification::RemoveAllAbilities { except: None }));
     assert!(def
         .modifications
         .contains(&ContinuousModification::SetPower { value: 3 }));
@@ -23602,7 +23602,7 @@ fn darksteel_mutation_full_modification_set() {
         }),
         "expected SetCardTypes[Artifact,Creature], got {mods:?}"
     );
-    assert!(mods.contains(&ContinuousModification::RemoveAllAbilities));
+    assert!(mods.contains(&ContinuousModification::RemoveAllAbilities { except: None }));
     assert!(mods.contains(&ContinuousModification::RemoveAllSubtypes {
         set: crate::types::card_type::SubtypeSet::Creature,
     }));
@@ -23627,7 +23627,7 @@ fn darksteel_mutation_full_modification_set() {
         "RemoveAllSubtypes must precede AddSubtype(Insect): {mods:?}"
     );
     assert!(
-        pos(&ContinuousModification::RemoveAllAbilities)
+        pos(&ContinuousModification::RemoveAllAbilities { except: None })
             < pos(&ContinuousModification::AddKeyword {
                 keyword: Keyword::Indestructible,
             }),
@@ -23671,7 +23671,7 @@ fn lignify_subtype_only_with_base_pt_type_change() {
     }));
     assert!(mods.contains(&ContinuousModification::SetPower { value: 0 }));
     assert!(mods.contains(&ContinuousModification::SetToughness { value: 4 }));
-    assert!(mods.contains(&ContinuousModification::RemoveAllAbilities));
+    assert!(mods.contains(&ContinuousModification::RemoveAllAbilities { except: None }));
     // CR 613.7 written-order: RemoveAllSubtypes must precede AddSubtype so the
     // granted creature type survives the subtype wipe.
     let pos = |m: &ContinuousModification| mods.iter().position(|x| x == m).unwrap();
@@ -23764,7 +23764,7 @@ fn enchanted_is_type_with_base_pt_preserves_trailing_keyword_clause() {
     assert!(mods.contains(&ContinuousModification::AddKeyword {
         keyword: Keyword::Flying,
     }));
-    assert!(mods.contains(&ContinuousModification::RemoveAllAbilities));
+    assert!(mods.contains(&ContinuousModification::RemoveAllAbilities { except: None }));
     assert!(mods.contains(&ContinuousModification::SetPower { value: 2 }));
     assert!(mods.contains(&ContinuousModification::SetToughness { value: 2 }));
 }
@@ -25297,7 +25297,7 @@ fn imprisoned_in_the_moon_becomes_colorless_land_with_granted_mana_ability() {
     );
     let remove_idx = mods
         .iter()
-        .position(|m| matches!(m, ContinuousModification::RemoveAllAbilities))
+        .position(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. }))
         .expect("must strip the permanent's own abilities (issue #4770)");
     let grant_idx = mods
         .iter()
@@ -25352,7 +25352,7 @@ fn minimus_containment_becomes_treasure_artifact_with_granted_mana_ability() {
     );
     let remove_idx = mods
         .iter()
-        .position(|m| matches!(m, ContinuousModification::RemoveAllAbilities))
+        .position(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. }))
         .expect("must strip the permanent's own abilities");
     let grant_idx = mods
         .iter()
@@ -25558,7 +25558,7 @@ fn sugar_coat_becomes_colorless_food_artifact_with_granted_ability() {
     );
     let remove_idx = mods
         .iter()
-        .position(|m| matches!(m, ContinuousModification::RemoveAllAbilities))
+        .position(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. }))
         .expect("must strip the permanent's own abilities");
     let grant_idx = mods
         .iter()
@@ -26309,7 +26309,7 @@ fn enchanted_permanent_loses_abilities_becomes_land() {
     assert_eq!(def.mode, StaticMode::Continuous);
     assert!(def
         .modifications
-        .contains(&ContinuousModification::RemoveAllAbilities));
+        .contains(&ContinuousModification::RemoveAllAbilities { except: None }));
     // NOTE: This was previously asserting AddType{Land} (broken behavior).
     // After the !is_additive fix, non-additive "is a colorless land"
     // correctly emits SetCardTypes (CR 205.1a replacement).
@@ -26332,7 +26332,7 @@ fn enchanted_creature_loses_abilities_becomes_insect() {
     .unwrap();
     assert_eq!(def.mode, StaticMode::Continuous);
     let mods = &def.modifications;
-    assert!(mods.contains(&ContinuousModification::RemoveAllAbilities));
+    assert!(mods.contains(&ContinuousModification::RemoveAllAbilities { except: None }));
     assert!(mods.contains(&ContinuousModification::SetPower { value: 0 }));
     assert!(mods.contains(&ContinuousModification::SetToughness { value: 1 }));
     // CR 205.1a + CR 613.1d: non-additive → SetCardTypes, not AddType.
@@ -26383,7 +26383,7 @@ fn enchanted_creature_is_blue_frog() {
     .unwrap();
     assert_eq!(def.mode, StaticMode::Continuous);
     let mods = &def.modifications;
-    assert!(mods.contains(&ContinuousModification::RemoveAllAbilities));
+    assert!(mods.contains(&ContinuousModification::RemoveAllAbilities { except: None }));
     assert!(
         mods.contains(&ContinuousModification::SetCardTypes {
             core_types: vec![crate::types::card_type::CoreType::Creature],
@@ -26448,7 +26448,7 @@ fn witness_protection_replaces_colors_types_subtypes_name_and_abilities() {
     )
     .unwrap();
     let mods = &def.modifications;
-    assert!(mods.contains(&ContinuousModification::RemoveAllAbilities));
+    assert!(mods.contains(&ContinuousModification::RemoveAllAbilities { except: None }));
     assert!(mods.contains(&ContinuousModification::SetCardTypes {
         core_types: vec![crate::types::card_type::CoreType::Creature],
     }));
@@ -32287,7 +32287,7 @@ fn static_enchanted_creature_loses_abilities_and_cant_attack_or_block() {
         def.mode == StaticMode::Continuous
             && def
                 .modifications
-                .contains(&ContinuousModification::RemoveAllAbilities)
+                .contains(&ContinuousModification::RemoveAllAbilities { except: None })
     }));
     assert!(defs
         .iter()
@@ -36627,7 +36627,7 @@ fn aura_it_continuation_binds_to_enchanted_creature() {
         .iter()
         .find(|d| {
             d.modifications
-                .contains(&ContinuousModification::RemoveAllAbilities)
+                .contains(&ContinuousModification::RemoveAllAbilities { except: None })
         })
         .expect("the 'It has defender and loses all abilities' static must be present");
     assert!(it_static
@@ -39704,28 +39704,31 @@ fn static_nonlegendary_creatures_enchanted_player_controls_base_pt_and_lose_type
 }
 
 /// CR 613.1f: "has/have no abilities" (Xu-Ifit, Osteoharmonist's rider) is the
-/// "has" form of ability removal and yields `LossMember::Abilities`; the
+/// "has" form of ability removal and yields `LossMember::Abilities { except: None }`; the
 /// existing "loses all ..." arm and the empty scan are unchanged.
 #[test]
 fn loss_enumeration_reads_has_no_abilities() {
     assert_eq!(
         parse_loss_enumeration("has no abilities").expect("has form"),
-        ("", vec![LossMember::Abilities])
+        ("", vec![LossMember::Abilities { except: None }])
     );
     assert_eq!(
         parse_loss_enumeration("have no abilities").expect("have form"),
-        ("", vec![LossMember::Abilities])
+        ("", vec![LossMember::Abilities { except: None }])
     );
     assert_eq!(
         scan_loss_enumeration("is a skeleton in addition to its other types and has no abilities"),
-        vec![LossMember::Abilities]
+        vec![LossMember::Abilities { except: None }]
     );
     assert!(parse_continuous_modifications("and has no abilities")
-        .contains(&ContinuousModification::RemoveAllAbilities));
+        .contains(&ContinuousModification::RemoveAllAbilities { except: None }));
     // Positive: the "loses all" arm still reads.
     assert_eq!(
         scan_loss_enumeration("loses all land types and abilities"),
-        vec![LossMember::LandTypes, LossMember::Abilities]
+        vec![
+            LossMember::LandTypes,
+            LossMember::Abilities { except: None }
+        ]
     );
     // Hostile: empty input and the filter phrase yield nothing.
     assert!(scan_loss_enumeration("").is_empty());
@@ -39758,7 +39761,7 @@ fn no_abilities_filter_is_not_ability_removal() {
         );
         assert!(
             !def.modifications
-                .contains(&ContinuousModification::RemoveAllAbilities),
+                .contains(&ContinuousModification::RemoveAllAbilities { except: None }),
             "{text}: {:?}",
             def.modifications
         );
@@ -39775,7 +39778,10 @@ fn no_abilities_filter_is_not_ability_removal() {
 fn scan_loss_enumeration_recognizes_land_types() {
     assert_eq!(
         scan_loss_enumeration("loses all land types and abilities"),
-        vec![LossMember::LandTypes, LossMember::Abilities]
+        vec![
+            LossMember::LandTypes,
+            LossMember::Abilities { except: None }
+        ]
     );
     let modifications = parse_continuous_modifications("loses all land types and abilities");
     assert!(
@@ -39785,7 +39791,7 @@ fn scan_loss_enumeration_recognizes_land_types() {
         "must remove all land types, got {modifications:?}"
     );
     assert!(
-        modifications.contains(&ContinuousModification::RemoveAllAbilities),
+        modifications.contains(&ContinuousModification::RemoveAllAbilities { except: None }),
         "must remove all abilities, got {modifications:?}"
     );
 }
@@ -39805,7 +39811,7 @@ fn static_lithoform_blight_loses_land_types_and_abilities() {
     assert_eq!(def.mode, StaticMode::Continuous);
     assert!(
         def.modifications
-            .contains(&ContinuousModification::RemoveAllAbilities),
+            .contains(&ContinuousModification::RemoveAllAbilities { except: None }),
         "must remove all abilities, got {:?}",
         def.modifications
     );
@@ -39861,7 +39867,7 @@ fn static_alpine_moon_loses_land_types_and_abilities() {
     }
     assert!(
         def.modifications
-            .contains(&ContinuousModification::RemoveAllAbilities),
+            .contains(&ContinuousModification::RemoveAllAbilities { except: None }),
         "must remove all abilities, got {:?}",
         def.modifications
     );
@@ -42148,7 +42154,7 @@ fn inverted_bare_self_declines_attached_subject_ray_of_frost() {
     assert!(
         defs.iter().any(|d| d
             .modifications
-            .contains(&ContinuousModification::RemoveAllAbilities)),
+            .contains(&ContinuousModification::RemoveAllAbilities { except: None })),
         "the enchanted creature must still lose its abilities: {defs:#?}"
     );
 }

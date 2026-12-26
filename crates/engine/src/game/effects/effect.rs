@@ -2586,7 +2586,7 @@ fn defended_scope_uses_source_controller_anchor(
         // CR 508.6: source-OBJECT relative like `Owner` — the history belongs to
         // the permanent carrying the restriction, not to its controller.
         | AttackTargetFilter::PlayerAttackedBySourceThisTurn
-        | AttackTargetFilter::Monarch => false,
+        | AttackTargetFilter::DesignationHolder { .. } => false,
     }
 }
 
@@ -2977,7 +2977,12 @@ mod tests {
                         AttackTargetFilter::PlayerOrPlaneswalker,
                     ),
                     (StaticMode::CantAttack, AttackTargetFilter::Owner),
-                    (StaticMode::CantAttack, AttackTargetFilter::Monarch),
+                    (
+                        StaticMode::CantAttack,
+                        AttackTargetFilter::DesignationHolder {
+                            designation: crate::types::ability::Designation::Monarch,
+                        },
+                    ),
                 ]
                 .into_iter()
                 .map(
@@ -3030,7 +3035,12 @@ mod tests {
                     Some(PlayerId(0))
                 ),
                 (Some(AttackTargetFilter::Owner), None),
-                (Some(AttackTargetFilter::Monarch), None),
+                (
+                    Some(AttackTargetFilter::DesignationHolder {
+                        designation: crate::types::ability::Designation::Monarch
+                    }),
+                    None
+                ),
             ]
         );
 
@@ -3847,7 +3857,7 @@ mod tests {
                 TypedFilter::creature().controller(ControllerRef::TargetPlayer),
             ))
             .modifications(vec![
-                ContinuousModification::RemoveAllAbilities,
+                ContinuousModification::RemoveAllAbilities { except: None },
                 ContinuousModification::SetPower { value: 0 },
                 ContinuousModification::SetToughness { value: 2 },
             ]);
@@ -3878,7 +3888,7 @@ mod tests {
         );
         assert!(tce
             .modifications
-            .contains(&ContinuousModification::RemoveAllAbilities));
+            .contains(&ContinuousModification::RemoveAllAbilities { except: None }));
         assert!(tce
             .modifications
             .contains(&ContinuousModification::SetPower { value: 0 }));

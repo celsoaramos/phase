@@ -15002,7 +15002,7 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::SetToughness { .. }
         | ContinuousModification::GrantAbility { .. }
         | ContinuousModification::GrantReplacement { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -86262,7 +86262,7 @@ mod with_entry_effect_tests {
             ContinuousModification::AddSubtype {
                 subtype: "Skeleton".to_string(),
             },
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
         ]
     }
 
@@ -86414,9 +86414,12 @@ mod with_entry_effect_tests {
     #[test]
     fn return_as_aura_with_removal_under_self_return() {
         for grants in [
-            vec![ContinuousModification::RemoveAllAbilities, grant_ability()],
             vec![
-                ContinuousModification::RemoveAllAbilities,
+                ContinuousModification::RemoveAllAbilities { except: None },
+                grant_ability(),
+            ],
+            vec![
+                ContinuousModification::RemoveAllAbilities { except: None },
                 grant_static_ability(),
             ],
         ] {
@@ -86444,7 +86447,7 @@ mod with_entry_effect_tests {
             self_return(),
             with_entry(generic(
                 TargetFilter::SelfRef,
-                vec![ContinuousModification::RemoveAllAbilities],
+                vec![ContinuousModification::RemoveAllAbilities { except: None }],
             )),
         );
         assert_eq!(view(&instruction), EntrantAbilities::RemovedWithEntry);
@@ -86459,7 +86462,7 @@ mod with_entry_effect_tests {
             targeted_return(),
             with_entry(generic(
                 TargetFilter::SelfRef,
-                vec![ContinuousModification::RemoveAllAbilities],
+                vec![ContinuousModification::RemoveAllAbilities { except: None }],
             )),
         );
         assert_eq!(view(&instruction), EntrantAbilities::Retained);
@@ -86473,7 +86476,7 @@ mod with_entry_effect_tests {
         let instruction = chained(
             targeted_return(),
             with_entry(return_as_aura(vec![
-                ContinuousModification::RemoveAllAbilities,
+                ContinuousModification::RemoveAllAbilities { except: None },
                 grant_ability(),
             ])),
         );
@@ -86561,7 +86564,7 @@ mod with_entry_effect_tests {
             self_return(),
             node(generic(
                 TargetFilter::SelfRef,
-                vec![ContinuousModification::RemoveAllAbilities],
+                vec![ContinuousModification::RemoveAllAbilities { except: None }],
             )),
         );
         assert_eq!(derive(&instruction), None);
@@ -87150,7 +87153,7 @@ mod with_entry_effect_tests {
             )),
             with_entry(generic(
                 TargetFilter::ParentTarget,
-                vec![ContinuousModification::RemoveAllAbilities],
+                vec![ContinuousModification::RemoveAllAbilities { except: None }],
             )),
         ]);
         assert_eq!(derive(&instruction), carried(skeleton_with_no_abilities()));

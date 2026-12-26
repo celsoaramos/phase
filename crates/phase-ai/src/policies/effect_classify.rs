@@ -2283,7 +2283,7 @@ pub(crate) fn modification_polarity(m: &ContinuousModification) -> EffectPolarit
         | ContinuousModification::AddSubtype { .. } => EffectPolarity::Beneficial,
         ContinuousModification::GrantTrigger { trigger } => granted_trigger_polarity(trigger),
         ContinuousModification::RemoveKeyword { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::RemoveSubtype { .. } => EffectPolarity::Harmful,
         // SetPower/SetToughness, SetColor, etc. are contextual — could go either way.
@@ -2632,7 +2632,7 @@ fn modification_rides_a_trick(modification: &ContinuousModification) -> bool {
             | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
             | ContinuousModification::GrantTrigger { .. }
             | ContinuousModification::GrantReplacement { .. }
-            | ContinuousModification::RemoveAllAbilities
+            | ContinuousModification::RemoveAllAbilities { .. }
             | ContinuousModification::AddType { .. }
             | ContinuousModification::RemoveType { .. }
             | ContinuousModification::AddSubtype { .. }

@@ -1350,7 +1350,7 @@ impl EntrantAbilities {
                 if effect
                     .modifications
                     .iter()
-                    .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities)) =>
+                    .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. })) =>
             {
                 Self::RemovedWithEntry
             }
@@ -3133,7 +3133,7 @@ mod tests {
             ContinuousModification::AddSubtype {
                 subtype: "Skeleton".to_string(),
             },
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
         ]);
         let value = serde_json::to_value(&removed).expect("serializes");
         assert!(

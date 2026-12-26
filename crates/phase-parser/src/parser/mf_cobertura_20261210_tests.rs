@@ -5066,3 +5066,61 @@ fn teferis_reproach_binds_every_clause_to_the_target_opponent() {
     );
     assert!(!json.contains(r#""controller":"You""#), "{json}");
 }
+
+/// CR 508.1a + CR 726.1: "Whenever you attack the player who has the
+/// initiative" names the defender by the designation they hold, like "attacks
+/// the monarch" (Loot Dispute).
+#[test]
+fn loot_dispute_attacks_the_initiative_holder() {
+    let text = "When this enchantment enters, you take the initiative and create a Treasure token.\nWhenever you attack the player who has the initiative, create a Treasure token.\nLoud Ruckus — Whenever you complete a dungeon, create a 5/5 red Dragon creature token with flying.";
+    let parsed = parse(text, "Loot Dispute", &[], &["Enchantment"], &[]);
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(
+            r#""attack_target_filter":{"DesignationHolder":{"designation":{"type":"Initiative"}}}"#
+        ),
+        "{json}"
+    );
+}
+
+/// CR 613.1f + CR 605.1a: "lose(s) all abilities except mana abilities" keeps
+/// the exception on the removal, in a static (Blood Sun) and in a resolved
+/// effect (Town-Razer Tyrant) alike.
+#[test]
+fn loses_all_abilities_except_mana_abilities_keeps_the_exception() {
+    let sun = parse(
+        "When this enchantment enters, draw a card.\nAll lands lose all abilities except mana abilities.",
+        "Blood Sun",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let json = serde_json::to_string(&sun.statics).unwrap();
+    assert!(
+        json.contains(r#"{"type":"RemoveAllAbilities","except":"Mana"}"#),
+        "{json}"
+    );
+    let tyrant = parse(
+        "Flying\nWhen this creature enters, target nonbasic land you don't control loses all abilities except mana abilities and gains \"At the beginning of your upkeep, this permanent deals 2 damage to you unless you sacrifice it.\"",
+        "Town-Razer Tyrant",
+        &[crate::types::keywords::Keyword::Flying],
+        &["Creature"],
+        &["Dragon"],
+    );
+    let json = serde_json::to_string(&tyrant.triggers).unwrap();
+    assert!(
+        json.contains(r#"{"type":"RemoveAllAbilities","except":"Mana"}"#),
+        "{json}"
+    );
+    assert!(!json.contains(r#"{"type":"RemoveAllAbilities"}"#), "{json}");
+    // CR 611.2a: the removal and the quoted upkeep trigger state no duration,
+    // so the effect lasts until end of game (the land's controller is taxed on
+    // every later upkeep, not only on a turn that already passed its upkeep).
+    let body = tyrant.triggers[0].execute.as_deref().expect("ETB body");
+    assert_eq!(
+        body.duration,
+        Some(crate::types::ability::Duration::Permanent),
+        "{body:#?}"
+    );
+}

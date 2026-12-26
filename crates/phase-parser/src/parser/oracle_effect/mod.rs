@@ -64370,7 +64370,10 @@ fn parse_effect_chain_ir_body(
                     // because removal changes the existence of the grant).
                     // Insert at index 0 so the resolver's grants Vec has
                     // RemoveAllAbilities first.
-                    grants.insert(0, ContinuousModification::RemoveAllAbilities);
+                    grants.insert(
+                        0,
+                        ContinuousModification::RemoveAllAbilities { except: None },
+                    );
                 }
                 builder
                     .clause(
@@ -71915,7 +71918,7 @@ fn try_fold_loses_other_sibling(clauses: &mut Vec<ClauseIr>) {
                             && s.modifications.len() == 1
                             && matches!(
                                 s.modifications[0],
-                                ContinuousModification::RemoveAllAbilities
+                                ContinuousModification::RemoveAllAbilities { except: None }
                             )
                     }
             }
@@ -71928,7 +71931,10 @@ fn try_fold_loses_other_sibling(clauses: &mut Vec<ClauseIr>) {
         // Fold: prepend RemoveAllAbilities into the ReturnAsAura's grants,
         // then drop the sibling clause.
         if let Effect::ReturnAsAura { grants, .. } = &mut clauses[i].parsed.effect {
-            grants.insert(0, ContinuousModification::RemoveAllAbilities);
+            grants.insert(
+                0,
+                ContinuousModification::RemoveAllAbilities { except: None },
+            );
         }
         clauses.remove(i + 1);
         i += 1;

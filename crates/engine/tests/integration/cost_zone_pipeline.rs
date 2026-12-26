@@ -15469,7 +15469,7 @@ fn return_as_aura_no_target_redirect_pauses_before_resolution_tail() {
     let ability = ResolvedAbility::new(
         Effect::ReturnAsAura {
             enchant_filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Land)),
-            grants: vec![ContinuousModification::RemoveAllAbilities],
+            grants: vec![ContinuousModification::RemoveAllAbilities { except: None }],
         },
         vec![],
         host,
@@ -15551,7 +15551,7 @@ fn return_as_aura_no_target_stays_synchronous_and_attach_path_is_unchanged() {
     let no_target_ability = ResolvedAbility::new(
         Effect::ReturnAsAura {
             enchant_filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Land)),
-            grants: vec![ContinuousModification::RemoveAllAbilities],
+            grants: vec![ContinuousModification::RemoveAllAbilities { except: None }],
         },
         vec![],
         no_target_host,

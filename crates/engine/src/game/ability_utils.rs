@@ -29064,7 +29064,9 @@ mod tests {
             .affected(TargetFilter::Typed(
                 TypedFilter::creature().controller(ControllerRef::TargetPlayer),
             ))
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+            .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                except: None,
+            }]);
         let mut ability = ResolvedAbility::new(
             Effect::GenericEffect {
                 static_abilities: vec![static_def],
@@ -29116,7 +29118,9 @@ mod tests {
             .affected(TargetFilter::Typed(
                 TypedFilter::creature().controller(ControllerRef::TargetPlayer),
             ))
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+            .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                except: None,
+            }]);
         let ability = ResolvedAbility::new(
             Effect::GenericEffect {
                 static_abilities: vec![static_def],

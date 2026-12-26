@@ -232,7 +232,7 @@ pub(crate) fn animation_modifications(
         });
     }
     if spec.remove_all_abilities {
-        modifications.push(ContinuousModification::RemoveAllAbilities);
+        modifications.push(ContinuousModification::RemoveAllAbilities { except: None });
     }
     for supertype in &spec.supertypes {
         modifications.push(ContinuousModification::AddSupertype {

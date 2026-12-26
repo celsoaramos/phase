@@ -993,7 +993,7 @@ fn leading_host_lifetime_gate_is_subsumed() {
     assert!(
         all_mods
             .iter()
-            .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities)),
+            .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. })),
         "`it loses all abilities` -> RemoveAllAbilities: {all_mods:#?}"
     );
     for mode in [StaticMode::CantAttack, StaticMode::CantBlock] {

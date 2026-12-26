@@ -1966,10 +1966,13 @@ pub(super) fn strip_unless_entered_suffix(
             );
         }
     }
-    if let Some((effect_part, condition_part)) = lower.rsplit_once(" unless ") {
-        let condition_text = condition_part.trim_end_matches('.');
+    // CR 113.10 + CR 604.1: an "unless" inside a quoted granted ability belongs
+    // to that ability ("gains \"At the beginning of your upkeep, … unless you
+    // sacrifice it.\"" — Town-Razer Tyrant), never to the granting clause.
+    if let Some((effect_part, condition_part)) = tp.rsplit_around_outside_quotes(" unless ") {
+        let condition_text = condition_part.lower.trim_end_matches('.');
         if let Some(cond) = try_nom_condition_as_unless(condition_text, ctx) {
-            let effect_text = text[..effect_part.len()].trim().to_string();
+            let effect_text = effect_part.original.trim().to_string();
             return (UnlessSuffixStrip::Parsed(cond), effect_text);
         }
         return (

@@ -34037,3 +34037,229 @@ fn teferis_reproach_shields_and_phases_out_only_the_target_opponent_until_their_
     );
     assert!(!player_has_cant_lose_life(st, P1), "a vida de P1 destrava");
 }
+
+// ---------------------------------------------------------------------------
+// Loot Dispute — "Whenever you attack the player who has the initiative,
+// create a Treasure token." (CR 508.1a + CR 726.1)
+// ---------------------------------------------------------------------------
+
+const LOOT_DISPUTE: &str = "When this enchantment enters, you take the initiative and create a Treasure token.\nWhenever you attack the player who has the initiative, create a Treasure token.\nLoud Ruckus — Whenever you complete a dungeon, create a 5/5 red Dragon creature token with flying.";
+
+fn treasures(runner: &GameRunner, player: PlayerId) -> usize {
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|obj| {
+            obj.zone == Zone::Battlefield
+                && obj.controller == player
+                && obj.card_types.subtypes.iter().any(|s| s == "Treasure")
+        })
+        .count()
+}
+
+/// Mesa de 3, vez de P0, com Loot Dispute já em campo e a iniciativa com
+/// `holder`. P0 ataca `defender` com uma criatura 0/2 (sem dano de combate, para
+/// a iniciativa não mudar de mãos). Devolve quantos Tesouros P0 ganhou.
+fn loot_dispute(holder: Option<PlayerId>, defender: PlayerId) -> usize {
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Loot Dispute", LOOT_DISPUTE);
+    let attacker = s.add_creature(P0, "Batedor", 0, 2).id();
+    let mut runner = s.build();
+    runner.state_mut().initiative = holder;
+    let before = treasures(&runner, P0);
+    runner.advance_to_combat();
+    let mut declared = false;
+    for _ in 0..80 {
+        let st = runner.state();
+        if declared
+            && matches!(st.phase, Phase::EndCombat | Phase::PostCombatMain)
+            && st.stack.is_empty()
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                declared = true;
+                GameAction::DeclareAttackers {
+                    attacks: vec![(
+                        attacker,
+                        engine::game::combat::AttackTarget::Player(defender),
+                    )],
+                    bands: vec![],
+                }
+            }
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert!(declared, "P0 declarou o ataque");
+    assert_eq!(runner.state().initiative, holder, "a iniciativa não mudou");
+    treasures(&runner, P0) - before
+}
+
+/// CR 508.1a + CR 726.1: P1 tem a iniciativa e P0 o ataca: um Tesouro.
+#[test]
+fn loot_dispute_attacking_the_initiative_holder_creates_a_treasure() {
+    assert_eq!(loot_dispute(Some(P1), P1), 1);
+}
+
+/// O atacado (P2) não tem a iniciativa (está com P1): nenhum Tesouro.
+#[test]
+fn loot_dispute_attacking_another_player_creates_nothing() {
+    assert_eq!(loot_dispute(Some(P1), P2), 0);
+}
+
+/// CR 726.1: ninguém tem a iniciativa ainda: atacar não cria Tesouro.
+#[test]
+fn loot_dispute_without_an_initiative_holder_creates_nothing() {
+    assert_eq!(loot_dispute(None, P1), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Blood Sun — "All lands lose all abilities except mana abilities."
+// (CR 613.1f + CR 605.1a)
+// ---------------------------------------------------------------------------
+
+const BLOOD_SUN: &str =
+    "When this enchantment enters, draw a card.\nAll lands lose all abilities except mana abilities.";
+const GHOST_QUARTER: &str = "{T}: Add {C}.\n{T}, Sacrifice this land: Destroy target land. Its controller may search their library for a basic land card, put it onto the battlefield, then shuffle.";
+const MUTAVAULT: &str = "{T}: Add {C}.\n{1}: This land becomes a 2/2 creature with all creature types until end of turn. It's still a land.";
+
+/// (habilidades ativadas, quantas delas são de mana) do objeto `id`.
+fn activated_and_mana(runner: &GameRunner, id: ObjectId) -> (usize, usize) {
+    let abilities = &runner.state().objects[&id].abilities;
+    let activated: Vec<_> = abilities
+        .iter()
+        .filter(|a| a.kind == engine::types::ability::AbilityKind::Activated)
+        .collect();
+    let mana = activated
+        .iter()
+        .filter(|a| engine::types::ability::is_mana_ability(a))
+        .count();
+    (activated.len(), mana)
+}
+
+/// Com Blood Sun em campo, Ghost Quarter (do oponente) e Mutavault (de quem
+/// controla o encantamento) ficam só com "{T}: Add {C}": perdem o sacrifício e
+/// a animação, mas não a habilidade de mana. Controle: sem Blood Sun, as duas
+/// habilidades de cada terreno continuam lá.
+#[test]
+fn blood_sun_lands_keep_only_their_mana_abilities() {
+    for with_sun in [true, false] {
+        let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
+        if with_sun {
+            s.add_enchantment_from_oracle(P0, "Blood Sun", BLOOD_SUN);
+        }
+        let quarter = s
+            .add_land_from_oracle(P1, "Ghost Quarter", GHOST_QUARTER)
+            .id();
+        let vault = s.add_land_from_oracle(P0, "Mutavault", MUTAVAULT).id();
+        let mut runner = s.build();
+        engine::game::layers::evaluate_layers(runner.state_mut());
+        let expected = if with_sun { (1, 1) } else { (2, 1) };
+        assert_eq!(
+            activated_and_mana(&runner, quarter),
+            expected,
+            "Ghost Quarter, Blood Sun em campo: {with_sun}"
+        );
+        assert_eq!(
+            activated_and_mana(&runner, vault),
+            expected,
+            "Mutavault, Blood Sun em campo: {with_sun}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Town-Razer Tyrant — "When this creature enters, target nonbasic land you
+// don't control loses all abilities except mana abilities and gains "At the
+// beginning of your upkeep, this permanent deals 2 damage to you unless you
+// sacrifice it."" (CR 613.1f + CR 605.1a + CR 113.10)
+// ---------------------------------------------------------------------------
+
+const TOWN_RAZER_TYRANT: &str = "Flying\nWhen this creature enters, target nonbasic land you don't control loses all abilities except mana abilities and gains \"At the beginning of your upkeep, this permanent deals 2 damage to you unless you sacrifice it.\"";
+
+/// P0 conjura Town-Razer Tyrant mirando o Ghost Quarter de P1 (o Forest básico
+/// de P1 não é alvo legal). Depois o jogo segue até a manutenção de P1, que
+/// responde ao "unless" com `sacrifice`. Devolve (habilidades ativadas e de mana
+/// do Ghost Quarter após o gatilho, zona dele no fim, vida de P1 perdida).
+fn town_razer(sacrifice: bool) -> ((usize, usize), Zone, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let tyrant = {
+        let mut b = s.add_creature_to_hand(P0, "Town-Razer Tyrant", 4, 4);
+        b.with_subtypes(vec!["Dragon"])
+            .from_oracle_text_with_keywords(&["Flying"], TOWN_RAZER_TYRANT)
+            .with_mana_cost(free());
+        b.id()
+    };
+    let quarter = s
+        .add_land_from_oracle(P1, "Ghost Quarter", GHOST_QUARTER)
+        .id();
+    s.add_basic_land(P1, engine::types::mana::ManaColor::Green);
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    cast_and_resolve(&mut runner, tyrant, &[TargetRef::Object(quarter)]);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let abilities = activated_and_mana(&runner, quarter);
+    let before = life(&runner, P1);
+    for _ in 0..300 {
+        let state = runner.state();
+        if let WaitingFor::UnlessPayment { player, .. } = &state.waiting_for {
+            assert_eq!(*player, P1, "quem controla o terreno responde");
+            assert_eq!((state.active_player, state.phase), (P1, Phase::Upkeep));
+            runner
+                .act(GameAction::PayUnlessCost { pay: sacrifice })
+                .expect("responde ao unless");
+            // CR 701.21a: quem paga escolhe o permanente sacrificado; aqui só o
+            // próprio terreno cabe.
+            if let WaitingFor::WardSacrificeChoice { permanents, .. } = &runner.state().waiting_for
+            {
+                assert_eq!(
+                    permanents,
+                    &vec![quarter],
+                    "só o terreno pode ser sacrificado"
+                );
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![quarter],
+                    })
+                    .expect("sacrifica o terreno");
+            }
+            runner.advance_until_stack_empty();
+            break;
+        }
+        assert!(
+            !(state.active_player == P1 && state.phase == Phase::Draw),
+            "a manutenção de P1 passou sem perguntar"
+        );
+        match &state.waiting_for {
+            WaitingFor::Priority { .. } => runner.pass_both_players(),
+            other => panic!("pedido inesperado: {other:?}"),
+        }
+    }
+    (
+        abilities,
+        runner.state().objects[&quarter].zone,
+        before - life(&runner, P1),
+    )
+}
+
+/// O Ghost Quarter fica só com a habilidade de mana; na manutenção de P1, sem
+/// sacrificar, ele causa 2 de dano a P1; sacrificando, vai ao cemitério e P1 não
+/// perde vida.
+#[test]
+fn town_razer_tyrant_strips_the_land_and_taxes_its_controller() {
+    assert_eq!(town_razer(false), ((1, 1), Zone::Battlefield, 2));
+    assert_eq!(town_razer(true), ((1, 1), Zone::Graveyard, 0));
+}

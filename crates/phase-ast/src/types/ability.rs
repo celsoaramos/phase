@@ -14329,11 +14329,16 @@ pub enum PlayerScope {
 /// (`ContinuousModification::ChangeControllerToDesignation`), which is why
 /// the enum carries a tagged serde shape even though no condition serializes
 /// it directly. New leaves arrive here — never as sibling
-/// `ContinuousModification` variants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// `ContinuousModification` variants. The attack-target axis ("attacks the
+/// monarch", "attack the player who has the initiative") names its defender
+/// by this enum too (`AttackTargetFilter::DesignationHolder`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Designation {
     Monarch,
+    /// CR 726.1: the initiative. CR 726.4 always reassigns it when its holder
+    /// leaves; it has no CR 725.5-style vacancy rule.
+    Initiative,
 }
 
 /// CR 109.5: SINGLE serde default for every [`PlayerScope`] subject axis — a
@@ -32734,7 +32739,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
         | ContinuousModification::GrantTrigger { .. }
         | ContinuousModification::GrantReplacement { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -51645,6 +51650,14 @@ impl CostDerivation {
     }
 }
 
+/// CR 613.1f + CR 605.1: a class of an object's abilities that an
+/// ability-removing effect leaves in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RetainedAbilityClass {
+    /// CR 605.1a + CR 605.1b: mana abilities — activated and triggered alike.
+    Mana,
+}
+
 /// What modification a continuous effect applies to an object.
 /// Each variant knows its own layer implicitly.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51795,7 +51808,14 @@ pub enum ContinuousModification {
     GrantReplacement {
         replacement: Box<ReplacementDefinition>,
     },
-    RemoveAllAbilities,
+    /// CR 613.1f: "loses all abilities" / "has no abilities". `except` names the
+    /// class of the object's abilities the removal keeps ("loses all abilities
+    /// except mana abilities" — Blood Sun, Town-Razer Tyrant); `None` removes
+    /// every ability.
+    RemoveAllAbilities {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        except: Option<RetainedAbilityClass>,
+    },
     AddType {
         core_type: CoreType,
     },
@@ -57684,7 +57704,7 @@ mod tests {
                     },
                 )),
             },
-            ContinuousModification::RemoveAllAbilities,
+            ContinuousModification::RemoveAllAbilities { except: None },
             ContinuousModification::AddType {
                 core_type: CoreType::Artifact,
             },

@@ -300,14 +300,18 @@ pub enum AttackTargetFilter {
     /// `PlayerOrPlaneswalker`, which excludes battles. Control of the defended
     /// planeswalker/battle is compared per CR 109.4.
     PlayerOrPermanents,
-    /// CR 508.1a + CR 725.1: "attacks the monarch" — a Player-type attack whose
-    /// defending player must currently hold the monarch designation
-    /// (`state.monarch`). The monarch is a single dynamic player identity, so
-    /// unlike the other scope variants this cannot be evaluated by the pure type
-    /// matcher — it is resolved in the stateful `attack_target_matches` against
-    /// `state.monarch` (The Spear of Bashenga). If there is no monarch
-    /// (CR 725.1 — no monarch until an effect creates one), it never matches.
-    Monarch,
+    /// CR 508.1a + CR 725.1 + CR 726.1: "attacks the monarch" / "attack the
+    /// player who has the initiative" — a Player-type attack whose defending
+    /// player must currently hold `designation`. The holder is a single dynamic
+    /// player identity, so unlike the other scope variants this cannot be
+    /// evaluated by the pure type matcher — it is resolved in the stateful
+    /// `attack_target_matches` against the live holder (The Spear of Bashenga,
+    /// Loot Dispute). While nobody holds it (CR 725.1 / CR 726.1 — no monarch or
+    /// initiative until an effect creates one), it never matches. The legacy
+    /// unit tag `"Monarch"` decodes to the monarch holder.
+    DesignationHolder {
+        designation: crate::types::ability::Designation,
+    },
     /// CR 508.1c + CR 508.6: "a player it has already attacked this turn" — the
     /// self-referential attack restriction that lets a creature untap into an
     /// additional combat phase without re-attacking the same opponent
@@ -366,6 +370,11 @@ impl<'de> serde::de::Visitor<'de> for AttackTargetFilterVisitor {
             // `Planeswalker` filter was only ever every planeswalker the
             // protected player controls.
             "Planeswalker" => Ok(AttackTargetFilter::Planeswalker { subtype: None }),
+            // CR 725.1: before the designation axis existed, the unit `Monarch`
+            // filter was the only designation-holder defender.
+            "Monarch" => Ok(AttackTargetFilter::DesignationHolder {
+                designation: crate::types::ability::Designation::Monarch,
+            }),
             other => {
                 AttackTargetFilter::deserialize(IntoDeserializer::<E>::into_deserializer(other))
             }

@@ -151,7 +151,7 @@ impl ContinuousModification {
             // CR 613.1f + CR 614.6: granting an object-hosted replacement is an
             // ability-adding effect (Layer 6), beside GrantTrigger.
             | ContinuousModification::GrantReplacement { .. }
-            | ContinuousModification::RemoveAllAbilities
+            | ContinuousModification::RemoveAllAbilities { .. }
             | ContinuousModification::GrantStaticAbility { .. } => Layer::Ability,
             // CR 613.11: a combat restriction or requirement is a game-rule
             // effect, applied after the characteristic layers; every other
@@ -481,7 +481,7 @@ mod tests {
             Layer::Ability
         );
         assert_eq!(
-            ContinuousModification::RemoveAllAbilities.layer(),
+            ContinuousModification::RemoveAllAbilities { except: None }.layer(),
             Layer::Ability
         );
         assert_eq!(

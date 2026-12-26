@@ -267,6 +267,15 @@ impl<'a> TextPair<'a> {
             .filter(|(body, _)| body.original.chars().filter(|&c| c == '"').count() % 2 == 0)
     }
 
+    /// CR 604.1 + CR 113.10: [`Self::rsplit_around`] at the LAST occurrence,
+    /// refused when that split point sits inside a quoted granted ability — the
+    /// last-occurrence twin of [`Self::split_around_outside_quotes`], under the
+    /// same even-quote rule.
+    pub(crate) fn rsplit_around_outside_quotes(&self, sep: &str) -> Option<(Self, Self)> {
+        self.rsplit_around(sep)
+            .filter(|(body, _)| body.original.chars().filter(|&c| c == '"').count() % 2 == 0)
+    }
+
     /// Find last `needle` in lowered text, return `(before, after)` excluding needle.
     pub fn rsplit_around(&self, needle: &str) -> Option<(Self, Self)> {
         self.lower.rfind(needle).map(|pos| {

@@ -10181,7 +10181,7 @@ fn effect_counter_ability_with_source_static_absorption() {
         assert_eq!(static_def.mode, StaticMode::Continuous);
         assert_eq!(
             static_def.modifications,
-            vec![ContinuousModification::RemoveAllAbilities]
+            vec![ContinuousModification::RemoveAllAbilities { except: None }]
         );
         assert_eq!(**duration, Duration::WhileHostOnBattlefield);
         // CR 608.2c + CR 109.2: the printed type list is carried as the typed
@@ -11073,7 +11073,7 @@ fn opportunistic_dragon_loses_all_abilities_sibling_preserved() {
             for static_def in static_abilities {
                 for modification in &static_def.modifications {
                     match modification {
-                        ContinuousModification::RemoveAllAbilities
+                        ContinuousModification::RemoveAllAbilities { except: None }
                             if ability.duration == Some(Duration::WhileHostOnBattlefield) =>
                         {
                             remove_all_abilities_with_host_duration = true;
@@ -23749,7 +23749,7 @@ fn lose_abilities_and_have_base_pt_parses_as_single_generic_effect() {
                 .collect();
             assert!(
                 mods.iter()
-                    .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities)),
+                    .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. })),
                 "must contain RemoveAllAbilities"
             );
             assert!(
@@ -23853,7 +23853,7 @@ fn comma_list_type_change_and_has_base_pt_parses_as_single_generic_effect() {
                 .collect();
             assert!(
                 mods.iter()
-                    .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities)),
+                    .any(|m| matches!(m, ContinuousModification::RemoveAllAbilities { .. })),
                 "must contain RemoveAllAbilities: {mods:?}"
             );
             assert!(

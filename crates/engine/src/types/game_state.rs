@@ -3070,7 +3070,40 @@ fn boxed_entry_ledger_is_empty(ledger: &im::Vector<BattlefieldEntryRecord>) -> b
     ledger.is_empty()
 }
 
+/// CR 725.1 + CR 726.1: who held each player designation at one moment — a
+/// `Copy` snapshot, so a reader can judge by the holders as they were before a
+/// change (CR 800.4a: the departure that reassigns them, CR 725.4 / CR 726.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DesignationHolders {
+    monarch: Option<PlayerId>,
+    initiative: Option<PlayerId>,
+}
+
+impl DesignationHolders {
+    /// The player who held `designation` at the snapshot, if any.
+    pub fn holder(&self, designation: super::ability::Designation) -> Option<PlayerId> {
+        match designation {
+            super::ability::Designation::Monarch => self.monarch,
+            super::ability::Designation::Initiative => self.initiative,
+        }
+    }
+}
+
 impl GameState {
+    /// CR 725.1 + CR 726.1: the current holder of every player designation.
+    pub fn designation_holders(&self) -> DesignationHolders {
+        DesignationHolders {
+            monarch: self.monarch,
+            initiative: self.initiative,
+        }
+    }
+
+    /// CR 725.1 + CR 726.1: the player who currently holds `designation`, if
+    /// any. The single authority every designation-anchored read goes through.
+    pub fn designation_holder(&self, designation: super::ability::Designation) -> Option<PlayerId> {
+        self.designation_holders().holder(designation)
+    }
+
     /// CR 608.2c + CR 603.6a: which instruction recorded the ledger row at `ledger_index`: the
     /// number of instruction boundaries at or below it. Rows with the same value were recorded
     /// between the same two boundaries (one instruction, or one performance of a repeated keyword action),
@@ -37496,7 +37529,8 @@ declare_game_state! {
     /// honest. Empty for every non-boss-deck game.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub baxter_set_aside: Vec<ObjectId>,
-    /// CR 725: The initiative designation (like monarch — one player at a time).
+    /// CR 726.1 + CR 726.3: The initiative designation (like monarch — one
+    /// player at a time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initiative: Option<PlayerId>,
     /// CR 510.2 + CR 615.7: Transient per-shield combat-damage prevention tally.
@@ -77553,7 +77587,9 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     crate::types::ability::ContinuousModification::AddSubtype {
                         subtype: "Skeleton".to_string(),
                     },
-                    crate::types::ability::ContinuousModification::RemoveAllAbilities,
+                    crate::types::ability::ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    },
                 ],
             })),
             host_restriction: None,
@@ -78731,7 +78767,9 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     crate::types::ability::ContinuousModification::AddSubtype {
                         subtype: "Skeleton".to_string(),
                     },
-                    crate::types::ability::ContinuousModification::RemoveAllAbilities,
+                    crate::types::ability::ContinuousModification::RemoveAllAbilities {
+                        except: None,
+                    },
                 ],
             })),
             enter_with_counters: vec![],

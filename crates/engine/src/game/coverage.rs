@@ -6171,9 +6171,14 @@ fn fmt_attack_target_filter(filter: &crate::types::triggers::AttackTargetFilter)
         // CR 310.5 + CR 506.2: battles may be attacked, so this scope covers them
         // as well as planeswalkers — unlike `PlayerOrPlaneswalker`.
         ATF::PlayerOrPermanents => "a player or permanents they control".to_string(),
-        // CR 725.1: the monarch is a player designation, and no player is the
-        // monarch until an effect creates one.
-        ATF::Monarch => "the monarch".to_string(),
+        // CR 725.1 + CR 726.1: the monarch and the initiative are player
+        // designations, and no player holds one until an effect creates it.
+        ATF::DesignationHolder { designation } => match designation {
+            crate::types::ability::Designation::Monarch => "the monarch".to_string(),
+            crate::types::ability::Designation::Initiative => {
+                "the player who has the initiative".to_string()
+            }
+        },
         // CR 508.6: the source's own attack history, so the label names the
         // history rather than a player class the card does not print.
         ATF::PlayerAttackedBySourceThisTurn => {
@@ -6422,7 +6427,12 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
         }
         ContinuousModification::GrantTrigger { .. } => "grant trigger".into(),
         ContinuousModification::GrantReplacement { .. } => "grant replacement".into(),
-        ContinuousModification::RemoveAllAbilities => "remove all abilities".into(),
+        ContinuousModification::RemoveAllAbilities { except: None } => {
+            "remove all abilities".into()
+        }
+        ContinuousModification::RemoveAllAbilities {
+            except: Some(crate::types::ability::RetainedAbilityClass::Mana),
+        } => "remove all abilities except mana abilities".into(),
         ContinuousModification::AddType { core_type } => {
             format!("add type {}", fmt_core_type(core_type))
         }
@@ -6492,6 +6502,9 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
             match designation {
                 crate::types::ability::Designation::Monarch => {
                     "change controller to monarch".into()
+                }
+                crate::types::ability::Designation::Initiative => {
+                    "change controller to the initiative holder".into()
                 }
             }
         }
@@ -20335,7 +20348,9 @@ mod tests {
             AttackTargetFilter::Owner,
             AttackTargetFilter::OwnerOrPlaneswalker,
             AttackTargetFilter::PlayerOrPermanents,
-            AttackTargetFilter::Monarch,
+            AttackTargetFilter::DesignationHolder {
+                designation: crate::types::ability::Designation::Monarch,
+            },
             AttackTargetFilter::PlayerAttackedBySourceThisTurn,
         ]
         .iter()

@@ -876,7 +876,7 @@ mod tests {
                     value: x_expr(),
                 }],
             )))
-            .modifications(vec![ContinuousModification::RemoveAllAbilities]);
+            .modifications(vec![ContinuousModification::RemoveAllAbilities { except: None }]);
         let mut ability = spell(Effect::GenericEffect {
             static_abilities: vec![static_def],
             duration: Some(Duration::UntilEndOfTurn),

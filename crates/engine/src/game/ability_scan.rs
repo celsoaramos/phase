@@ -9234,7 +9234,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::AddToughness { .. }
         | ContinuousModification::SetPower { .. }
         | ContinuousModification::SetToughness { .. }
-        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::RemoveAllAbilities { .. }
         | ContinuousModification::AddType { .. }
         | ContinuousModification::RemoveType { .. }
         | ContinuousModification::AddSubtype { .. }
@@ -9799,7 +9799,7 @@ fn attack_defended_history(defended: Option<&AttackTargetFilter>) -> HistoryRead
             | AttackTargetFilter::Owner
             | AttackTargetFilter::OwnerOrPlaneswalker
             | AttackTargetFilter::PlayerOrPermanents
-            | AttackTargetFilter::Monarch,
+            | AttackTargetFilter::DesignationHolder { .. },
         ) => HistoryReads::NONE,
     }
 }

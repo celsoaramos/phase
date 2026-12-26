@@ -87,6 +87,7 @@ use super::oracle_util::{
 };
 use crate::parser::oracle_ir::diagnostic::OracleDiagnostic;
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::Designation;
 use crate::types::ability::ManaProduction;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
@@ -1772,12 +1773,32 @@ fn parse_you_attack_player_object(rest: &str) -> OracleResult<'_, AttackTargetFi
             AttackTargetFilter::Player,
             tag::<_, _, OracleError<'_>>(" a player"),
         ),
-        // CR 725.1: exactly one player holds the monarch designation, so the
+        // CR 725.1 + CR 726.1: exactly one player holds a designation, so the
         // per-attacked-player split is degenerate here — but binding it still
-        // beats the batch-global defender when the monarch is attacked
+        // beats the batch-global defender when the holder is attacked
         // alongside another player.
-        value(AttackTargetFilter::Monarch, tag(" the monarch")),
+        parse_attacked_designation_holder,
     ))
+    .parse(rest)
+}
+
+/// CR 508.1a + CR 725.1 + CR 726.1: " the monarch" / " the player who has the
+/// initiative" — the defender named by the player designation they hold. The
+/// holder check is stateful and lives in `attack_target_matches`.
+fn parse_attacked_designation_holder(rest: &str) -> OracleResult<'_, AttackTargetFilter> {
+    map(
+        alt((
+            value(
+                Designation::Monarch,
+                tag::<_, _, OracleError<'_>>(" the monarch"),
+            ),
+            value(
+                Designation::Initiative,
+                tag(" the player who has the initiative"),
+            ),
+        )),
+        |designation| AttackTargetFilter::DesignationHolder { designation },
+    )
     .parse(rest)
 }
 
@@ -9650,7 +9671,7 @@ pub(crate) fn attack_intervening_if_anaphor_is_attacked_player(def: &TriggerDefi
 /// never fires at all. Exhaustive — a future attack scope must decide here.
 fn attack_clause_names_attacked_player(def: &TriggerDefinition) -> bool {
     match def.attack_target_filter.as_ref() {
-        Some(AttackTargetFilter::Monarch) => true,
+        Some(AttackTargetFilter::DesignationHolder { .. }) => true,
         Some(AttackTargetFilter::Player | AttackTargetFilter::PlayerOrPlaneswalker) => {
             def.valid_target.is_some()
         }
@@ -18475,7 +18496,7 @@ fn trigger_condition_objects(
         None
         | Some(AttackTargetFilter::Player)
         | Some(AttackTargetFilter::Owner)
-        | Some(AttackTargetFilter::Monarch)
+        | Some(AttackTargetFilter::DesignationHolder { .. })
         // CR 508.6: a player the source already attacked this turn — a player.
         | Some(AttackTargetFilter::PlayerAttackedBySourceThisTurn) => true,
         Some(
@@ -21264,12 +21285,11 @@ fn try_parse_event(
                 // `valid_target = AttachedTo` (Curse of Predation, Curse of Chaos,
                 // Curse of Inertia).
                 value(AttackTargetFilter::Player, tag(" enchanted player")),
-                // CR 508.1a + CR 725.1: "attacks the monarch" — a Player-type
-                // attack whose defending player must currently hold the monarch
-                // designation. The monarch-identity check is stateful and lives
-                // in `attack_target_matches`, not in this pure type parse (The
-                // Spear of Bashenga).
-                value(AttackTargetFilter::Monarch, tag(" the monarch")),
+                // CR 508.1a + CR 725.1 + CR 726.1: "attacks the monarch" /
+                // "attacks the player who has the initiative" — a Player-type
+                // attack whose defending player must currently hold the
+                // designation (The Spear of Bashenga).
+                parse_attacked_designation_holder,
                 value(AttackTargetFilter::Battle, tag(" a battle")),
             ))
             .parse(input)
@@ -21344,7 +21364,8 @@ fn try_parse_event(
                         && matches!(def.mode, TriggerMode::Attacks)
                         && matches!(
                             filter,
-                            AttackTargetFilter::Player | AttackTargetFilter::Monarch
+                            AttackTargetFilter::Player
+                                | AttackTargetFilter::DesignationHolder { .. }
                         )
                         && nom_primitives::peek_clause_terminator(after_alone).is_ok()
                     {

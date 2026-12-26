@@ -70401,7 +70401,9 @@ pub mod tests {
                 AttackTargetFilter::Owner,
                 AttackTargetFilter::OwnerOrPlaneswalker,
                 AttackTargetFilter::PlayerOrPermanents,
-                AttackTargetFilter::Monarch,
+                AttackTargetFilter::DesignationHolder {
+                    designation: crate::types::ability::Designation::Monarch,
+                },
             ]
         };
         for other in every_filter() {

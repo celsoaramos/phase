@@ -7599,14 +7599,25 @@ fn build_continuous_clause(
     // whose `Some(Permanent)` sentinel treatment is documented in `ast.rs` —
     // and the flag preserves the emblem/perpetual-fallback shapes
     // byte-identically until their follow-up lands.
+    //
+    // CR 611.2a + CR 613.1f: an ability removal stated in the same clause as the
+    // trigger grant ("loses all abilities except mana abilities and gains 'At
+    // the beginning of your upkeep, ...'" — Town-Razer Tyrant) is part of the
+    // same duration-less continuous effect, so it lasts until end of game too.
+    // The grant must still be present: a bare removal keeps the parsed duration.
     let duration = if duration.is_none()
         && ctx.stated_clause_duration.is_none()
         && !names_deferred
-        && !modifications.is_empty()
         && modifications
             .iter()
-            .all(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))
-    {
+            .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. }))
+        && modifications.iter().all(|m| {
+            matches!(
+                m,
+                ContinuousModification::GrantTrigger { .. }
+                    | ContinuousModification::RemoveAllAbilities { .. }
+            )
+        }) {
         Some(Duration::Permanent)
     } else {
         duration
@@ -14092,7 +14103,7 @@ mod tests {
         assert!(
             sub_modifications.iter().any(|modification| matches!(
                 modification,
-                ContinuousModification::RemoveAllAbilities
+                ContinuousModification::RemoveAllAbilities { except: None }
             )),
             "expected RemoveAllAbilities in {sub_modifications:?}",
         );
@@ -17607,8 +17618,9 @@ mod entry_onset_tests {
         use crate::parser::oracle::parse_oracle_text;
         use crate::types::zones::Zone;
         let strings = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let remove_all =
-            |m: &ContinuousModification| matches!(m, ContinuousModification::RemoveAllAbilities);
+        let remove_all = |m: &ContinuousModification| {
+            matches!(m, ContinuousModification::RemoveAllAbilities { .. })
+        };
 
         let xu = parse_oracle_text(
             "{T}: Return target creature card from your graveyard to the battlefield. It's a Skeleton in addition to its other types and has no abilities. Activate only as a sorcery.",

@@ -12,9 +12,10 @@ use crate::parser::oracle_nom::defender_exception;
 use crate::parser::oracle_nom::defender_exception::DefenderExceptionSegment;
 use crate::parser::oracle_nom::error::oracle_err;
 use crate::types::ability::PlayerFilter;
+use crate::types::ability::RetainedAbilityClass;
 use crate::types::ability::TurnWindow;
 use nom::character::complete::{alphanumeric1, char, digit1, one_of};
-use nom::combinator::{all_consuming, map_res, not, opt, peek, recognize};
+use nom::combinator::{all_consuming, map, map_res, not, opt, peek, recognize};
 use nom::sequence::{delimited, pair, terminated};
 
 /// CR 509.1b: "can't block X" is the whitelist "can block only attackers that
@@ -143,7 +144,9 @@ pub(crate) fn lower_rule_static(
         }
         RuleStaticPredicate::LoseAllAbilities => StaticDefinition::continuous()
             .affected(affected)
-            .modifications(vec![ContinuousModification::RemoveAllAbilities])
+            .modifications(vec![ContinuousModification::RemoveAllAbilities {
+                except: None,
+            }])
             .description(description.to_string()),
         RuleStaticPredicate::NoMaximumHandSize => {
             StaticDefinition::new(StaticMode::NoMaximumHandSize)
@@ -1436,7 +1439,11 @@ pub(crate) fn scale_pt_quantity(amount: i32, quantity: &QuantityExpr) -> Quantit
 /// each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LossMember {
-    Abilities,
+    /// CR 613.1f: "abilities", optionally "abilities except mana abilities"
+    /// (CR 605.1 — Blood Sun, Town-Razer Tyrant).
+    Abilities {
+        except: Option<RetainedAbilityClass>,
+    },
     CardTypes,
     CreatureTypes,
     /// CR 205.3i: land types (Alpine Moon, Lithoform Blight, Ultima, Origin of
@@ -1467,14 +1474,26 @@ pub(crate) fn parse_loss_enumeration(input: &str) -> OracleResult<'_, Vec<LossMe
                 // is not pre-consumed by ", ".
                 alt((tag(", and "), tag(" and "), tag(", "))),
                 alt((
-                    value(LossMember::Abilities, tag("abilities")),
+                    map(
+                        preceded(
+                            tag("abilities"),
+                            opt(value(
+                                RetainedAbilityClass::Mana,
+                                tag(" except mana abilities"),
+                            )),
+                        ),
+                        |except| LossMember::Abilities { except },
+                    ),
                     value(LossMember::CardTypes, tag("card types")),
                     value(LossMember::CreatureTypes, tag("creature types")),
                     value(LossMember::LandTypes, tag("land types")),
                 )),
             ),
         ),
-        value(vec![LossMember::Abilities], parse_has_no_abilities),
+        value(
+            vec![LossMember::Abilities { except: None }],
+            parse_has_no_abilities,
+        ),
     ))
     .parse(input)
 }

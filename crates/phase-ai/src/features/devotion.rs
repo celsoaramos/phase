@@ -417,7 +417,7 @@ fn continuous_modification_quantity(
         | CM::GrantAllTriggeredAbilitiesOf { .. }
         | CM::GrantTrigger { .. }
         | CM::GrantReplacement { .. }
-        | CM::RemoveAllAbilities
+        | CM::RemoveAllAbilities { .. }
         | CM::AddType { .. }
         | CM::RemoveType { .. }
         | CM::AddSubtype { .. }
