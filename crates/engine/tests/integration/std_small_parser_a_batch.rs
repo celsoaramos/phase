@@ -452,17 +452,15 @@ fn outrageous_robbery_look_and_play_any_type_parses() {
 }
 
 // §19 — Become Brutes. "For each of those creatures, create a Monster Role
-// token attached to it." Needs per-target iteration over the spell's chosen
-// multi-target set with a per-iteration attach binding — infrastructure beyond
-// the single-target Role-attach surface. The haste grant still parses.
+// token attached to it." One Role per chosen target, each attached to its own
+// creature; played in `mf_cobertura_20261225_jog21.rs`.
 #[test]
-fn become_brutes_for_each_target_role_is_honestly_deferred() {
+fn become_brutes_parses_a_role_for_each_target() {
     const ORACLE: &str = "One or two target creatures each gain haste until end of turn. For each of those creatures, create a Monster Role token attached to it. (If you control another Role on it, put that one into the graveyard. Enchanted creature gets +1/+1 and has trample.)";
     let dbg = parsed_debug(ORACLE, "Become Brutes", &["Instant".to_string()], &[]);
     assert!(
-        dbg.contains("Unimplemented")
-            && dbg.contains("For each of those creatures, create a Monster Role token"),
-        "the for-each-target Role clause must remain an honest Unimplemented defer; got:\n{dbg}"
+        !dbg.contains("Unimplemented") && dbg.contains("Monster"),
+        "the for-each-target Role clause must parse; got:\n{dbg}"
     );
     assert!(
         dbg.contains("Haste"),

@@ -1,13 +1,13 @@
 //! Tests relocated from `src/parser/oracle_casting.rs`'s test module.
 
-use engine::types::ability::Effect;
+use engine::types::ability::{CastingRestriction, Effect};
 
-/// CR 601.3: Even the Odds (verbatim). Its "Cast this spell only if …" condition is
-/// not representable as a restriction, so the line must be an honest coverage gap —
-/// never a conditional self-recast (`CastFromZone`) that drops the restriction —
-/// while the spell's own instruction still parses on its own.
+/// CR 601.3: Even the Odds (verbatim). Its "Cast this spell only if …" condition is a
+/// casting restriction — never a conditional self-recast (`CastFromZone`) that drops the
+/// restriction — and the spell's own instruction parses on its own. The restriction is
+/// played in `mf_cobertura_20261225_jog20.rs`.
 #[test]
-fn unrepresentable_cast_only_condition_is_a_gap_not_a_self_recast() {
+fn cast_only_condition_is_a_restriction_not_a_self_recast() {
     let text = "Cast this spell only if you control fewer creatures than each opponent.\nCreate three 1/1 white Soldier creature tokens.";
     let parsed = engine::parser::oracle::parse_oracle_text(
         text,
@@ -35,18 +35,17 @@ fn unrepresentable_cast_only_condition_is_a_gap_not_a_self_recast() {
         "{effects:?}"
     );
     assert!(
-        effects.iter().any(|e| matches!(
-            e,
-            Effect::Unimplemented { name, .. } if name == "casting_restriction"
-        )),
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::Unimplemented { .. })),
         "{effects:?}"
     );
-    assert!(parsed.casting_restrictions.is_empty());
-    let face = engine::types::card::CardFace {
-        name: "Even the Odds".to_string(),
-        oracle_text: Some(text.to_string()),
-        abilities: parsed.abilities,
-        ..Default::default()
-    };
-    assert!(!engine::game::coverage::card_face_gaps(&face).is_empty());
+    assert!(
+        matches!(
+            parsed.casting_restrictions.as_slice(),
+            [CastingRestriction::RequiresCondition { condition: Some(_) }]
+        ),
+        "{:?}",
+        parsed.casting_restrictions
+    );
 }
