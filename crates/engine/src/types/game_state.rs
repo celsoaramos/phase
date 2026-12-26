@@ -68496,6 +68496,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         crate::game::combat::RemovedAttackerDefender {
                             attacker: reference,
                             defending_player: PlayerId(1),
+                            declaration_basis: Default::default(),
                         },
                     ],
                     ..CombatState::default()

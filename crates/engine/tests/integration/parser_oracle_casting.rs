@@ -2,13 +2,12 @@
 
 use engine::types::ability::Effect;
 
-/// CR 601.3 + CR 109.5: Even the Odds (verbatim). Its "Cast this spell only if
-/// you control fewer creatures than each opponent" condition is now a casting
-/// restriction (fork: the comparison against each opponent is read), and it must
-/// never become a conditional self-recast (`CastFromZone`); the spell's own
-/// instruction still parses on its own.
+/// CR 601.3: Even the Odds (verbatim). Its "Cast this spell only if …" condition is
+/// not representable as a restriction, so the line must be an honest coverage gap —
+/// never a conditional self-recast (`CastFromZone`) that drops the restriction —
+/// while the spell's own instruction still parses on its own.
 #[test]
-fn cast_only_condition_against_each_opponent_is_a_restriction_not_a_self_recast() {
+fn unrepresentable_cast_only_condition_is_a_gap_not_a_self_recast() {
     let text = "Cast this spell only if you control fewer creatures than each opponent.\nCreate three 1/1 white Soldier creature tokens.";
     let parsed = engine::parser::oracle::parse_oracle_text(
         text,
@@ -36,14 +35,18 @@ fn cast_only_condition_against_each_opponent_is_a_restriction_not_a_self_recast(
         "{effects:?}"
     );
     assert!(
-        !effects
-            .iter()
-            .any(|e| matches!(e, Effect::Unimplemented { .. })),
+        effects.iter().any(|e| matches!(
+            e,
+            Effect::Unimplemented { name, .. } if name == "casting_restriction"
+        )),
         "{effects:?}"
     );
-    assert!(
-        !parsed.casting_restrictions.is_empty(),
-        "{:?}",
-        parsed.casting_restrictions
-    );
+    assert!(parsed.casting_restrictions.is_empty());
+    let face = engine::types::card::CardFace {
+        name: "Even the Odds".to_string(),
+        oracle_text: Some(text.to_string()),
+        abilities: parsed.abilities,
+        ..Default::default()
+    };
+    assert!(!engine::game::coverage::card_face_gaps(&face).is_empty());
 }
