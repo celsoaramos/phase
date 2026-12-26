@@ -2552,3 +2552,83 @@ fn curse_artifact_waits_for_the_enchanted_artifacts_controllers_upkeep() {
         Zone::Battlefield
     );
 }
+
+const WAND_OF_ITH: &str = "{3}, {T}: Target player reveals a card at random from their hand. If it's a land card, that player discards it unless they pay 1 life. If it isn't a land card, the player discards it unless they pay life equal to its mana value. Activate only during your turn.";
+
+/// P0 activates Wand of Ith targeting P1, whose only card in hand is a land
+/// (`land`) or a {2}{R} creature card. P1 answers the unless payment with
+/// `pay`. Returns the runner, the card and what P1 was asked to pay.
+fn wand_of_ith_run(land: bool, pay: bool) -> (GameRunner, ObjectId, Option<String>) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let wand = sc
+        .add_artifact_from_oracle(P0, "Wand of Ith", WAND_OF_ITH)
+        .id();
+    let card = if land {
+        sc.add_land_to_hand(P1, "Mountain").id()
+    } else {
+        sc.add_creature_to_hand(P1, "Hill Giant", 3, 3)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Red],
+                generic: 2,
+            })
+            .id()
+    };
+    sc.with_mana_pool(P0, colorless_pool(3));
+    let mut runner = sc.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: wand,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("Wand activated");
+    let mut asked = None;
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(P1)),
+            },
+            WaitingFor::UnlessPayment { player, cost, .. } => {
+                assert_eq!(*player, P1, "the target player decides");
+                asked = Some(format!("{cost:?}"));
+                GameAction::PayUnlessCost { pay }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    (runner, card, asked)
+}
+
+/// CR 118.12a + CR 119.4 + CR 202.3: a revealed nonland card costs life
+/// equal to its mana value (3) to keep; declining discards it.
+#[test]
+fn wand_of_ith_nonland_card_costs_life_equal_to_its_mana_value() {
+    let (runner, card, asked) = wand_of_ith_run(false, true);
+    assert!(asked.is_some(), "P1 was offered the payment");
+    assert_eq!(life_of(&runner, 1), 17, "paid 3 life (mana value 3)");
+    assert_eq!(runner.state().objects[&card].zone, Zone::Hand);
+
+    let (runner, card, _) = wand_of_ith_run(false, false);
+    assert_eq!(life_of(&runner, 1), 20);
+    assert_eq!(runner.state().objects[&card].zone, Zone::Graveyard);
+}
+
+/// Control: a revealed land costs 1 life, not its mana value (0).
+#[test]
+fn wand_of_ith_land_card_costs_one_life() {
+    let (runner, card, _) = wand_of_ith_run(true, true);
+    assert_eq!(life_of(&runner, 1), 19);
+    assert_eq!(runner.state().objects[&card].zone, Zone::Hand);
+
+    let (runner, card, _) = wand_of_ith_run(true, false);
+    assert_eq!(life_of(&runner, 1), 20);
+    assert_eq!(runner.state().objects[&card].zone, Zone::Graveyard);
+}

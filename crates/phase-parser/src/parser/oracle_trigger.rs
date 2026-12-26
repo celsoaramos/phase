@@ -9021,7 +9021,8 @@ fn parse_unless_they_exile_graveyard_cost(input: &str) -> Option<(AbilityCost, &
 /// the unconsumed remainder.
 pub(crate) fn parse_unless_they_pay_life(input: &str) -> Option<(AbilityCost, &str)> {
     // CR 119.4 + CR 118.12 + CR 608.2c: "pay life equal to its toughness"
-    // (Essence Vortex) — "its" is the instruction's target object.
+    // (Essence Vortex) / "its mana value" (CR 202.3; Wand of Ith: the revealed
+    // card the player would discard) — "its" is the instruction's target object.
     if let Ok((rest, qty)) = preceded(
         tag::<_, _, OracleError<'_>>("life equal to its "),
         alt((
@@ -9030,6 +9031,12 @@ pub(crate) fn parse_unless_they_pay_life(input: &str) -> Option<(AbilityCost, &s
                     scope: crate::types::ability::ObjectScope::Target,
                 },
                 tag("toughness"),
+            ),
+            value(
+                QuantityRef::ObjectManaValue {
+                    scope: crate::types::ability::ObjectScope::Target,
+                },
+                tag("mana value"),
             ),
             value(
                 QuantityRef::Power {

@@ -77802,6 +77802,37 @@ fn resolution_unless_target_opponent_pays_life() {
     );
 }
 
+/// CR 608.2c + CR 119.4 + CR 202.3: "its" in a life unless-cost names the
+/// punished instruction's object — its declared target (Essence Vortex), or,
+/// for an untargeted "… it", the earlier instruction's object (Wand of Ith's
+/// revealed card), read as a demonstrative.
+#[test]
+fn resolution_unless_life_equal_to_its_value_follows_the_instruction_object() {
+    let life_scope = |text: &str| {
+        let (_, modifier) = extract_resolution_unless_pay_modifier(text, None);
+        match modifier.map(|m| m.cost) {
+            Some(AbilityCost::PayLife {
+                amount:
+                    QuantityExpr::Ref {
+                        qty:
+                            QuantityRef::ObjectManaValue { scope } | QuantityRef::Toughness { scope },
+                    },
+            }) => scope,
+            other => panic!("unexpected cost {other:?}"),
+        }
+    };
+    assert_eq!(
+        life_scope("The player discards it unless they pay life equal to its mana value."),
+        ObjectScope::Demonstrative
+    );
+    assert_eq!(
+        life_scope(
+            "Destroy target creature unless its controller pays life equal to its toughness."
+        ),
+        ObjectScope::Target
+    );
+}
+
 /// Negative guards: the existing anaphoric/scope payers must be unchanged by
 /// the new declared-target arms. "any player pays" stays `AllPlayers`;
 /// "you pay" stays `Controller`.

@@ -73451,6 +73451,62 @@ fn extract_resolution_unless_pay_modifier(
     text: &str,
     player_scope: Option<&PlayerFilter>,
 ) -> (String, Option<UnlessPayModifier>) {
+    let (cleaned, mut modifier) = extract_resolution_unless_pay_modifier_raw(text, player_scope);
+    if let Some(modifier) = modifier.as_mut() {
+        rebind_untargeted_pronoun_in_unless_life_cost(&cleaned, modifier);
+    }
+    (cleaned, modifier)
+}
+
+/// CR 608.2c + CR 119.4: "its" in "unless they pay life equal to its <value>"
+/// names the object the punished instruction acts on. The shared life-cost
+/// reader defaults it to the instruction's object target (Essence Vortex:
+/// "destroy target creature unless … its toughness"). When the instruction
+/// declares no target and acts on the pronoun "it" (Wand of Ith: "the player
+/// discards it unless they pay life equal to its mana value"), its antecedent
+/// is the object an earlier instruction of the same ability introduced (the
+/// revealed card), so the reference is demonstrative — fixed by the text and
+/// never rebound to a clause subject.
+fn rebind_untargeted_pronoun_in_unless_life_cost(
+    effect_text: &str,
+    modifier: &mut UnlessPayModifier,
+) {
+    let AbilityCost::PayLife {
+        amount: QuantityExpr::Ref { qty },
+    } = &mut modifier.cost
+    else {
+        return;
+    };
+    let scope = match qty {
+        QuantityRef::ObjectManaValue { scope }
+        | QuantityRef::Toughness { scope }
+        | QuantityRef::Power { scope, .. } => scope,
+        _ => return,
+    };
+    if *scope != ObjectScope::Target {
+        return;
+    }
+    let lower = effect_text
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let acts_on_pronoun = nom_primitives::scan_last_at_word_boundaries(&lower, |i| {
+        tag::<_, _, OracleError<'_>>("it").parse(i)
+    })
+    .is_some_and(|(_, rest)| rest.is_empty());
+    let declares_target = nom_primitives::scan_at_word_boundaries(&lower, |i| {
+        tag::<_, _, OracleError<'_>>("target").parse(i)
+    })
+    .is_some();
+    if acts_on_pronoun && !declares_target {
+        *scope = ObjectScope::Demonstrative;
+    }
+}
+
+fn extract_resolution_unless_pay_modifier_raw(
+    text: &str,
+    player_scope: Option<&PlayerFilter>,
+) -> (String, Option<UnlessPayModifier>) {
     // ASCII-fold, not Unicode `to_lowercase()`: the matched byte offsets from the
     // mask below index the ORIGINAL `text`, so the fold MUST preserve byte length.
     // Unicode lowercasing can change it (a capital dotted `İ` expands to `i̇`),
