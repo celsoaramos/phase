@@ -4494,6 +4494,19 @@ fn parse_die_result_count(input: &str) -> OracleResult<'_, DieResultCount> {
     .parse(input)
 }
 
+/// CR 705.2: "flip(s) you won|win" — the per-win noun of "for each flip you won".
+fn parse_flips_won_noun(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            alt((tag("flips"), tag("flip"))),
+            tag(" you "),
+            alt((tag("won"), tag("win"))),
+        ),
+    )
+    .parse(input)
+}
+
 fn parse_for_each_clause_with_they_controller(
     clause: &str,
     antecedents: PlayerAntecedents,
@@ -4526,6 +4539,16 @@ fn parse_for_each_clause_with_they_controller(
             count,
             rolls: DieRollSet::ThisResolution,
         });
+    }
+
+    // CR 705.2 + CR 608.2c: "for each flip you won" counts the flips the
+    // controller won during this resolution; the instruction it scales is
+    // performed once, after the run (Mirror March, Goblin Traprunner).
+    if all_consuming(parse_flips_won_noun)
+        .parse(lower.as_str())
+        .is_ok()
+    {
+        return Some(QuantityRef::CoinFlipsWon);
     }
 
     if let Ok((rest, qty)) =

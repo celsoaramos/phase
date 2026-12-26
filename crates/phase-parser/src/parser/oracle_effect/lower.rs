@@ -7136,7 +7136,9 @@ pub(super) fn consolidate_die_and_coin_defs(defs: &mut Vec<AbilityDefinition>, _
                 flips: CoinFlipRun::UntilLoss { .. },
                 ..
             }
-        ) && defs.get(i + 1).is_some_and(|next| next.condition.is_none())
+        ) && defs
+            .get(i + 1)
+            .is_some_and(|next| next.condition.is_none() && !counts_won_flips(next))
         {
             let mut head = defs.remove(i + 1);
             absorb_last_created_riders(defs, i, &mut head);
@@ -7158,7 +7160,9 @@ pub(super) fn consolidate_die_and_coin_defs(defs: &mut Vec<AbilityDefinition>, _
                 win_effect: None,
                 lose_effect: None,
                 flipper,
-            } if !flips.is_single_flip() && i + 1 < defs.len() => {
+            } if !flips.is_single_flip()
+                && defs.get(i + 1).is_some_and(|next| !counts_won_flips(next)) =>
+            {
                 Some((flips.clone(), flipper.clone()))
             }
             _ => None,
@@ -7176,6 +7180,23 @@ pub(super) fn consolidate_die_and_coin_defs(defs: &mut Vec<AbilityDefinition>, _
 
         i += 1;
     }
+}
+
+/// CR 705.2 + CR 608.2c: whether `def` is scaled by the run's won flips
+/// ("For each flip you win, create a … token" — Goblin Traprunner; "put a
+/// +1/+1 counter on ~ for each flip you won" — Crazed Firecat). Such a clause
+/// is one instruction performed once, after the run, with that count — never
+/// a per-win branch the run repeats.
+fn counts_won_flips(def: &AbilityDefinition) -> bool {
+    let mut reads = false;
+    let mut visit = |expr: &QuantityExpr| {
+        reads |= expr.any_ref(&mut |qty| matches!(qty, QuantityRef::CoinFlipsWon));
+    };
+    if let Some(repeat_for) = &def.repeat_for {
+        visit(repeat_for);
+    }
+    def.effect.for_each_quantity_expr(&mut visit);
+    reads
 }
 
 /// Capitalize the first letter of a string (for subtype names).
@@ -7538,55 +7559,6 @@ mod difference_binding_tests {
         assert_eq!(repeat_for, Some(RepeatCount::for_each_prefix(tracked())));
         assert_eq!(rest, "that player gains 2 life.");
     }
-}
-
-/// CR 705.2: Strip the redundant coin-flip win quantifier from a win clause,
-/// whether it leads (`"for each flip you won, create …"` — Mirror March) or
-/// trails (`"put a +1/+1 counter on ~ for each flip you won"` — Crazed
-/// Firecat). Unlike `strip_for_each_prefix`, this carries NO iteration count:
-/// `FlipCoins` already runs its `win_effect` once per win
-/// (`complete_run` for an until-loss run), so lifting the count into a `repeat_for` loop (or a
-/// counter-count multiplier) would double-apply it. Dropping the quantifier
-/// lets the bare imperative reach its own combinator. The `"flip(s) you won"`
-/// noun is not a countable `parse_for_each_clause` clause, so neither
-/// `strip_for_each_prefix` nor a verb's for-each suffix can consume it.
-/// Anchored nom strips at word boundaries — never a substring dispatch.
-pub(crate) fn strip_redundant_flip_win_quantifier(text: &str) -> Option<String> {
-    // ASCII folding keeps `lower` byte-aligned with `text`, so the trailing
-    // form's `cut` offset is a valid boundary in the original casing.
-    let lower = text.to_ascii_lowercase();
-    if let Some(((), rest)) = nom_on_lower(text, &lower, |i| {
-        value((), terminated(parse_flip_win_quantifier, tag(", "))).parse(i)
-    }) {
-        return Some(rest.to_string());
-    }
-    // Trailing form: try the quantifier at each " for each " boundary and
-    // accept it only when nothing but terminal punctuation follows.
-    let mut search = lower.as_str();
-    while let Ok((at, _)) = take_until::<_, _, OracleError<'_>>(" for each ").parse(search) {
-        if let Ok((_, (_, (), period, _))) = (
-            tag::<_, _, OracleError<'_>>(" "),
-            parse_flip_win_quantifier,
-            opt(tag(".")),
-            eof,
-        )
-            .parse(at)
-        {
-            let cut = lower.len() - at.len();
-            return Some(format!("{}{}", &text[..cut], period.unwrap_or_default()));
-        }
-        search = &at[1..];
-    }
-    None
-}
-
-/// CR 705.2: `"for each flip(s) you won|win"` — the per-win quantifier noun.
-fn parse_flip_win_quantifier(input: &str) -> OracleResult<'_, ()> {
-    let (input, _) = tag("for each ").parse(input)?;
-    let (input, _) = alt((tag("flips"), tag("flip"))).parse(input)?;
-    let (input, _) = tag(" you ").parse(input)?;
-    let (input, _) = alt((tag("won"), tag("win"))).parse(input)?;
-    Ok((input, ()))
 }
 
 /// CR 107.1: Parse an anchored `for each <clause>` multiplier for an effect's
@@ -18841,10 +18813,9 @@ mod tests {
         parse_enter_counters_clause_body, parse_where_x_quantity_expression,
         parse_where_x_quantity_expression_with_owner,
         patch_choose_from_zone_counter_continuation_target, relink_gated_token_referent_consumers,
-        relink_gated_tracked_set_consumers, strip_redundant_flip_win_quantifier,
-        strip_repeat_count_suffix, strip_return_destination_ext_with_remainder,
-        strip_temporal_prefix, strip_temporal_suffix, strip_terminal_where_x,
-        strip_trailing_duration, strip_trailing_where_x,
+        relink_gated_tracked_set_consumers, strip_repeat_count_suffix,
+        strip_return_destination_ext_with_remainder, strip_temporal_prefix, strip_temporal_suffix,
+        strip_terminal_where_x, strip_trailing_duration, strip_trailing_where_x,
         value_quantity_clause_owns_this_turn_suffix, ControlClausePossessor,
     };
     use crate::parser::oracle_ir::ast::parsed_clause;
@@ -19231,60 +19202,6 @@ mod tests {
             strip_repeat_count_suffix(unreadable),
             (None, unreadable.to_string()),
         );
-    }
-
-    #[test]
-    fn strip_redundant_flip_win_quantifier_accepts_number_and_tense_variants() {
-        for prefix in [
-            "For each flip you won, ",
-            "For each flips you won, ",
-            "For each flip you win, ",
-            "For each flips you win, ",
-        ] {
-            assert_eq!(
-                strip_redundant_flip_win_quantifier(&format!("{prefix}draw a card.")),
-                Some("draw a card.".to_string()),
-                "must strip {prefix:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn strip_redundant_flip_win_quantifier_accepts_trailing_form() {
-        // CR 705.2: the per-win quantifier may trail the win clause (Crazed
-        // Firecat); the loop already repeats the clause, so it is dropped.
-        for suffix in [
-            " for each flip you won",
-            " for each flips you won",
-            " for each flip you win",
-        ] {
-            for period in ["", "."] {
-                assert_eq!(
-                    strip_redundant_flip_win_quantifier(&format!(
-                        "Put a +1/+1 counter on ~{suffix}{period}"
-                    )),
-                    Some(format!("Put a +1/+1 counter on ~{period}")),
-                    "must strip {suffix:?}{period:?}"
-                );
-            }
-        }
-        // The cut is computed on the folded text, so a character whose
-        // full-Unicode lowercase changes byte length must not shift it.
-        assert_eq!(
-            strip_redundant_flip_win_quantifier(
-                "Put a +1/+1 counter on İstanbul Ward for each flip you won."
-            ),
-            Some("Put a +1/+1 counter on İstanbul Ward.".to_string())
-        );
-        // Only a quantifier that ends the clause is redundant; a countable
-        // for-each or a quantifier with following text is left alone.
-        for text in [
-            "Put a +1/+1 counter on ~ for each creature you control",
-            "Put a +1/+1 counter on ~ for each flip you won this turn",
-            "Put a +1/+1 counter on ~ for each flip you lost",
-        ] {
-            assert_eq!(strip_redundant_flip_win_quantifier(text), None, "{text}");
-        }
     }
 
     fn gated_token_creator_for_relink() -> AbilityDefinition {

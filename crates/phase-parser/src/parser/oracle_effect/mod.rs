@@ -66,7 +66,7 @@ use lower::{
     strip_for_each_opponent_who_doesnt, strip_for_each_prefix, strip_for_each_repeat_suffix,
     strip_leading_duration, strip_leading_quantifier, strip_leading_return_destination_ext,
     strip_leading_sequence_connector, strip_optional_effect_prefix, strip_player_scope_subject,
-    strip_redundant_flip_win_quantifier, strip_repeat_count_suffix, strip_return_destination_ext,
+    strip_repeat_count_suffix, strip_return_destination_ext,
     strip_return_destination_ext_with_remainder, strip_temporal_prefix, strip_temporal_suffix,
     strip_terminal_where_x, trim_dangling_target_word, try_parse_damage,
     try_parse_damage_with_remainder, try_parse_distribute_counters, try_parse_distribute_damage,
@@ -66266,13 +66266,6 @@ fn parse_effect_chain_ir_body(
             || is_object_exiler_play_grant(&text.to_lowercase())
         {
             (None, text, None, None, None)
-        } else if let Some(stripped) = strip_redundant_flip_win_quantifier(&text) {
-            // CR 705.2: "for each flip you won, <effect>" (Mirror March) — the flip
-            // loop (`complete_run`) already runs the win effect once per win,
-            // so the quantifier is redundant. Drop it (no `repeat_for`) so the bare
-            // copy clause reaches `CopyTokenOf` instead of an `Unimplemented` "for"
-            // fallback (#5966).
-            (None, stripped, None, None, None)
         } else if let Some(body) = strip_for_each_chosen_set_member_prefix(&text, builder.clauses())
         {
             // CR 608.2c: one repetition per object the earlier choice put in
@@ -71311,6 +71304,11 @@ fn try_fold_token_repeat_into_count(effect: &mut Effect, qty: &QuantityExpr) -> 
             attach_to: None,
             ..
         } => count,
+        // CR 705.2 + CR 111.1: "for each flip you won, create a token that's a
+        // copy of that creature" (Mirror March) — the won-flip count binds no
+        // per-iteration referent, so every copy is of the same object and the
+        // copies are created together.
+        Effect::CopyTokenOf { count, .. } if is_resolution_flip_count(qty) => count,
         // CR 608.2c + CR 508.4: the donor is the same object for every
         // opponent — the linked exiled card, or the source itself (Shredder,
         // Shadow Master) — and the destination names the iterated player.
@@ -71342,6 +71340,17 @@ fn try_fold_token_repeat_into_count(effect: &mut Effect, qty: &QuantityExpr) -> 
     *count = qty.clone();
     rebind_iteration_destination(effect, qty);
     true
+}
+
+/// CR 705.2: a count of the flips won during this resolution ("for each flip
+/// you won") — read once after the run, it names no per-iteration referent.
+pub(super) fn is_resolution_flip_count(qty: &QuantityExpr) -> bool {
+    matches!(
+        qty,
+        QuantityExpr::Ref {
+            qty: QuantityRef::CoinFlipsWon
+        }
+    )
 }
 
 /// CR 608.2c: a "for each <players>" iteration folded into one token batch

@@ -97,8 +97,8 @@ use super::{
     demote_unbindable_batch_aggregate, draw_object_count_filter, fold_cast_copy_of_card_defs,
     has_explicit_player_target, inject_chosen_card_type_choice_grant,
     inject_chosen_color_choice_grant, inject_printed_color_choice_filter,
-    instead_override_body_mut, intrinsic_continuation_effect, nearest_self_move_destination,
-    parse_spell_graveyard_replacement_rider,
+    instead_override_body_mut, intrinsic_continuation_effect, is_resolution_flip_count,
+    nearest_self_move_destination, parse_spell_graveyard_replacement_rider,
     parse_spells_cast_this_way_graveyard_replacement_rider, plural_library_shuffle_recall,
     publishes_aggregate_set_from_resolution, publishes_exiled_cause_at_resolution,
     publishes_tracked_set_from_resolution, rebind_plural_recall_delayed_payload_to_tracked_set,
@@ -4547,13 +4547,18 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                     def.repeat_for = Some(qty.clone());
                     def.repeat_timing = clause_ir.repeat_timing;
                 }
-            } else if (ir.clauses.len() == 1 || has_delayed_copy_cleanup)
+            } else if (ir.clauses.len() == 1
+                || has_delayed_copy_cleanup
+                || is_resolution_flip_count(qty))
                 && clause_ir.parsed.sub_ability.is_none()
                 && try_fold_token_repeat_into_count(def.effect.as_mut(), qty)
             {
                 // CR 111.1 + CR 616.1: bare "for each X, create a token" folded
                 // into one batched CreateToken event — no loop. Conservatively
-                // restricted to a single-clause ability or a copy batch whose
+                // restricted to a single-clause ability, a count of the
+                // resolution's won flips (it binds nothing per iteration, so
+                // "those tokens" reads the whole batch — Mirror March, Goblin
+                // Traprunner), or a copy batch whose
                 // only sibling is its delayed plural sacrifice. Other siblings may
                 // reference the created tokens (a tracked set or "those tokens"
                 // anaphor — e.g. Ezuri's Predation's fight pairing depends on the

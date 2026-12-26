@@ -114,21 +114,18 @@ fn assimilation_assessor_exiles_only_the_target_opponents_graveyard() {
     );
 }
 
-/// After the enter trigger, the Assessor attacks P1 (`attack`) or stays home.
-/// Returns P1's dead bear's (zone, controller, +1/+1 counters, core types,
-/// subtypes) and the zone of P1's exiled sorcery.
-fn assessor_attacks(
-    attack: bool,
-) -> (
-    (
-        Zone,
-        PlayerId,
-        u32,
-        Vec<engine::types::card_type::CoreType>,
-        Vec<String>,
-    ),
+/// A creature's (zone, controller, +1/+1 counters, core types, subtypes).
+type CreatureState = (
     Zone,
-) {
+    PlayerId,
+    u32,
+    Vec<engine::types::card_type::CoreType>,
+    Vec<String>,
+);
+
+/// After the enter trigger, the Assessor attacks P1 (`attack`) or stays home.
+/// Returns P1's dead bear's state and the zone of P1's exiled sorcery.
+fn assessor_attacks(attack: bool) -> (CreatureState, Zone) {
     use engine::types::counter::CounterType;
     let (mut runner, assessor, cards) = assessor_enters();
     {
@@ -580,4 +577,280 @@ fn wild_swing_destroys_one_of_its_three_targets() {
         destroyed[gone[0]] += 1;
     }
     assert!(destroyed.iter().all(|&n| n > 0), "{destroyed:?}");
+}
+
+// ---------------------------------------------------------------------------
+// "For each flip you win/won" — Crazed Firecat {5}{R}{R} Creature — Elemental
+// Cat 4/4, Goblin Traprunner {3}{R} Creature — Goblin 4/2, Mirror March
+// {5}{R} Enchantment; verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const CRAZED_FIRECAT: &str = "When this creature enters, flip a coin until you lose a flip. Put \
+a +1/+1 counter on this creature for each flip you won.";
+
+const GOBLIN_TRAPRUNNER: &str = "Whenever this creature attacks, flip three coins. For each flip \
+you win, create a 1/1 red Goblin creature token that's tapped and attacking.";
+
+const MIRROR_MARCH: &str = "Whenever a nontoken creature you control enters, flip a coin until \
+you lose a flip. For each flip you won, create a token that's a copy of that creature. Those \
+tokens gain haste. Exile them at the beginning of the next end step.";
+
+/// The won flips among `events`, and whether every event `later` picks came
+/// after the last flip (the instruction ran once, after the run).
+fn wins_then(events: &[GameEvent], later: impl Fn(&GameEvent) -> bool) -> (usize, bool) {
+    let flips: Vec<usize> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| matches!(e, GameEvent::CoinFlipped { .. }))
+        .map(|(i, _)| i)
+        .collect();
+    let wins = events
+        .iter()
+        .filter(|e| matches!(e, GameEvent::CoinFlipped { won: true, .. }))
+        .count();
+    let last_flip = flips.last().copied().unwrap_or(0);
+    let after = events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| later(e))
+        .all(|(i, _)| i > last_flip);
+    (wins, after)
+}
+
+const HARDENED_SCALES: &str = "If one or more +1/+1 counters would be put on a creature you \
+control, that many plus one +1/+1 counters are put on it instead.";
+
+/// Three players. P0 casts Crazed Firecat. Returns (won flips, +1/+1
+/// counters on it, number of CounterAdded events, all after the run).
+fn crazed_firecat(seed: u64) -> (usize, u32, usize, bool) {
+    crazed_firecat_with(seed, false)
+}
+
+fn crazed_firecat_with(seed: u64, hardened_scales: bool) -> (usize, u32, usize, bool) {
+    use engine::types::counter::CounterType;
+    let mut sc = GameScenario::new_n_player(3, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    if hardened_scales {
+        sc.add_enchantment_from_oracle(P0, "Hardened Scales", HARDENED_SCALES);
+    }
+    for _ in 0..7 {
+        sc.add_basic_land(P0, ManaColor::Red);
+    }
+    let cat = sc
+        .add_creature_to_hand_from_oracle(P0, "Crazed Firecat", 4, 4, CRAZED_FIRECAT)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 7,
+            shards: vec![],
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&cat].card_id;
+    let mut events = act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: cat,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..12 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        events.extend(act(&mut runner, GameAction::PassPriority));
+    }
+    let is_counter = |e: &GameEvent| matches!(e, GameEvent::CounterAdded { object_id, counter_type: CounterType::Plus1Plus1, .. } if *object_id == cat);
+    let (wins, after) = wins_then(&events, is_counter);
+    let counters = runner.state().objects[&cat]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (
+        wins,
+        counters,
+        events.iter().filter(|e| is_counter(e)).count(),
+        after,
+    )
+}
+
+#[test]
+fn crazed_firecat_puts_all_its_counters_at_once_after_the_flips() {
+    // CR 705.2 + CR 608.2c: the counters equal the won flips and go on in one
+    // event, after the last flip; with no win there are none.
+    let mut seen_many = false;
+    let mut seen_none = false;
+    for seed in 0..40 {
+        let (wins, counters, events, after) = crazed_firecat(seed);
+        assert_eq!(counters as usize, wins, "seed {seed}");
+        assert!(after, "seed {seed}: counters come after the run");
+        assert_eq!(events, usize::from(wins > 0), "seed {seed}: one event");
+        seen_many |= wins >= 2;
+        seen_none |= wins == 0;
+    }
+    assert!(seen_many && seen_none);
+}
+
+#[test]
+fn crazed_firecat_with_hardened_scales_gets_one_extra_counter_in_all() {
+    // CR 614.1a: the counters arrive in one event, so Hardened Scales adds one
+    // in all — wins + 1, never one per win — and none without a win.
+    let mut seen = [false; 2];
+    for seed in 0..40 {
+        let (wins, counters, _, _) = crazed_firecat_with(seed, true);
+        let expected = if wins == 0 { 0 } else { wins + 1 };
+        assert_eq!(counters as usize, expected, "seed {seed}");
+        seen[0] |= wins >= 2;
+        seen[1] |= wins == 0;
+    }
+    assert_eq!(seen, [true, true]);
+}
+
+/// Three players. P0's Goblin Traprunner attacks P1. Returns (won flips,
+/// Goblin tokens, how many are tapped and attacking P1, all created after
+/// the run).
+fn goblin_traprunner(seed: u64) -> (usize, usize, usize, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut sc = GameScenario::new_n_player(3, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    let goblin = sc
+        .add_creature_from_oracle(P0, "Goblin Traprunner", 4, 2, GOBLIN_TRAPRUNNER)
+        .id();
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    let mut events = runner
+        .declare_attackers(&[(goblin, AttackTarget::Player(P1))])
+        .expect("attack")
+        .events;
+    // CR 508.4: each token's controller chooses whom it attacks — P1 here.
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EntryAttackTargetChoice { .. } => {
+                events.extend(act(
+                    &mut runner,
+                    GameAction::ChooseEntryAttackTarget {
+                        target: AttackTarget::Player(P1),
+                    },
+                ));
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                events.extend(act(&mut runner, GameAction::PassPriority));
+            }
+            _ => break,
+        }
+    }
+    let (wins, after) = wins_then(&events, |e| matches!(e, GameEvent::TokenCreated { .. }));
+    let state = runner.state();
+    let tokens: Vec<ObjectId> = state
+        .objects
+        .values()
+        .filter(|o| o.is_token && o.zone == Zone::Battlefield && o.controller == P0)
+        .map(|o| o.id)
+        .collect();
+    let attacking = tokens
+        .iter()
+        .filter(|id| {
+            state.objects[id].tapped
+                && state.combat.as_ref().is_some_and(|c| {
+                    c.attackers
+                        .iter()
+                        .any(|a| a.object_id == **id && a.defending_player == P1)
+                })
+        })
+        .count();
+    (wins, tokens.len(), attacking, after)
+}
+
+#[test]
+fn goblin_traprunner_makes_one_token_per_win_together_after_the_flips() {
+    let mut seen = [false; 2];
+    for seed in 0..30 {
+        let (wins, tokens, attacking, after) = goblin_traprunner(seed);
+        assert_eq!((tokens, attacking), (wins, wins), "seed {seed}");
+        assert!(after, "seed {seed}: tokens come after the three flips");
+        seen[0] |= wins >= 2;
+        seen[1] |= wins == 0;
+    }
+    assert_eq!(seen, [true, true]);
+}
+
+/// Three players. P0 controls Mirror March and casts a 2/2 creature. Returns
+/// (won flips, copies on the battlefield, copies with haste, copies left
+/// after the end step).
+fn mirror_march(seed: u64) -> (usize, usize, usize, usize) {
+    use engine::types::keywords::Keyword;
+    let mut sc = GameScenario::new_n_player(3, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Mirror March", MIRROR_MARCH);
+    for _ in 0..2 {
+        sc.add_basic_land(P0, ManaColor::Red);
+    }
+    let bear = sc
+        .add_creature_to_hand(P0, "Urso", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![],
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&bear].card_id;
+    let mut events = act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: bear,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..12 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        events.extend(act(&mut runner, GameAction::PassPriority));
+    }
+    let (wins, after) = wins_then(&events, |e| matches!(e, GameEvent::TokenCreated { .. }));
+    assert!(after, "the copies come after the last flip");
+    let copies = |runner: &GameRunner| -> Vec<ObjectId> {
+        runner
+            .state()
+            .objects
+            .values()
+            .filter(|o| o.is_token && o.zone == Zone::Battlefield && o.name == "Urso")
+            .map(|o| o.id)
+            .collect()
+    };
+    let made = copies(&runner);
+    let hasty = made
+        .iter()
+        .filter(|id| runner.state().objects[id].has_keyword(&Keyword::Haste))
+        .count();
+    runner.advance_to_combat();
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::DeclareAttackers { .. }
+    ) {
+        runner.declare_attackers(&[]).expect("no attack");
+    }
+    runner.advance_to_end_step();
+    for _ in 0..12 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        act(&mut runner, GameAction::PassPriority);
+    }
+    assert_eq!(runner.state().phase, Phase::End);
+    (wins, made.len(), hasty, copies(&runner).len())
+}
+
+#[test]
+fn mirror_march_copies_once_per_win_all_hasty_and_all_exiled() {
+    let mut seen_many = false;
+    for seed in 0..40 {
+        let (wins, made, hasty, left) = mirror_march(seed);
+        assert_eq!((made, hasty, left), (wins, wins, 0), "seed {seed}");
+        seen_many |= wins >= 2;
+    }
+    assert!(seen_many);
 }

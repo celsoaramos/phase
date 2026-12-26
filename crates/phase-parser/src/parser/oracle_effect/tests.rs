@@ -62065,9 +62065,9 @@ fn single_flip_does_not_absorb_a_following_clause() {
         "the clause moved into win_effect"
     );
 
-    // Positive sibling: an until-loss run absorbs its per-win clause.
+    // Positive sibling: an until-loss run absorbs its unquantified next clause.
     let def = parse_effect_chain(
-        "Flip a coin until you lose a flip. For each flip you won, draw a card.",
+        "Flip a coin until you lose a flip. Draw a card.",
         AbilityKind::Spell,
     );
     let Effect::FlipCoins {
@@ -62083,12 +62083,42 @@ fn single_flip_does_not_absorb_a_following_clause() {
     };
     assert!(
         matches!(&*win.effect, Effect::Draw { .. }),
-        "the until-loss run absorbs its per-win clause, got {:?}",
+        "the until-loss run absorbs its next clause, got {:?}",
         win.effect
     );
     assert!(
         def.sub_ability.is_none(),
         "the clause moved into win_effect"
+    );
+
+    // CR 705.2 + CR 608.2c: "for each flip you won" is a count read after the
+    // run, so that clause stays a sibling scaled by the won flips.
+    let def = parse_effect_chain(
+        "Flip a coin until you lose a flip. For each flip you won, draw a card.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*def.effect,
+            Effect::FlipCoins {
+                flips: CoinFlipRun::UntilLoss { .. },
+                win_effect: None,
+                ..
+            }
+        ),
+        "{:?}",
+        def.effect
+    );
+    let draw = def
+        .sub_ability
+        .as_deref()
+        .expect("the counted draw follows");
+    assert!(matches!(&*draw.effect, Effect::Draw { .. }), "{draw:?}");
+    assert_eq!(
+        draw.repeat_for,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::CoinFlipsWon
+        })
     );
 
     // Positive sibling: a single flip still merges explicit win/lose branch stubs.
@@ -126957,5 +126987,74 @@ fn those_players_control_counts_the_declared_player_targets() {
             json.contains("DeclaredPlayers") && !json.contains("Unimplemented"),
             "{name}: {json}"
         );
+    }
+}
+
+/// CR 705.2 + CR 608.2c: "for each flip you win/won" is a count of the run's
+/// won flips, read once after the run — the scaled instruction is a sibling of
+/// the flip run, never its per-win branch (Goblin Traprunner, Flock of Rabid
+/// Sheep, Crazed Firecat, Mirror March).
+#[test]
+fn for_each_flip_won_counts_after_the_run() {
+    let won = QuantityExpr::Ref {
+        qty: QuantityRef::CoinFlipsWon,
+    };
+    for (name, text, types, subtypes) in [
+        (
+            "Goblin Traprunner",
+            "Whenever this creature attacks, flip three coins. For each flip you win, create a 1/1 red Goblin creature token that's tapped and attacking.",
+            "Creature",
+            "Goblin",
+        ),
+        (
+            "Flock of Rabid Sheep",
+            "Flip X coins. For each flip you win, create a 2/2 green Sheep creature token named Rabid Sheep.",
+            "Sorcery",
+            "",
+        ),
+        (
+            "Crazed Firecat",
+            "When this creature enters, flip a coin until you lose a flip. Put a +1/+1 counter on this creature for each flip you won.",
+            "Creature",
+            "Cat",
+        ),
+        (
+            "Mirror March",
+            "Whenever a nontoken creature you control enters, flip a coin until you lose a flip. For each flip you won, create a token that's a copy of that creature. Those tokens gain haste. Exile them at the beginning of the next end step.",
+            "Enchantment",
+            "",
+        ),
+    ] {
+        let subtypes: Vec<String> = if subtypes.is_empty() {
+            vec![]
+        } else {
+            vec![subtypes.to_string()]
+        };
+        let parsed = parse_oracle_text(text, name, &[], &[types.to_string()], &subtypes);
+        let root = parsed
+            .triggers
+            .first()
+            .and_then(|trigger| trigger.execute.as_deref())
+            .or_else(|| parsed.abilities.first())
+            .unwrap_or_else(|| panic!("{name}: no ability"));
+        let Effect::FlipCoins {
+            win_effect: None,
+            lose_effect: None,
+            ..
+        } = root.effect.as_ref()
+        else {
+            panic!("{name}: the run keeps no per-win branch: {root:#?}");
+        };
+        let next = root
+            .sub_ability
+            .as_deref()
+            .unwrap_or_else(|| panic!("{name}: the counted instruction follows the run"));
+        let counted = match next.effect.as_ref() {
+            Effect::Token { count, .. }
+            | Effect::PutCounter { count, .. }
+            | Effect::CopyTokenOf { count, .. } => *count == won && next.repeat_for.is_none(),
+            other => panic!("{name}: unexpected instruction {other:?}"),
+        };
+        assert!(counted, "{name}: counted by the won flips: {next:#?}");
     }
 }
