@@ -92395,7 +92395,9 @@ fn amount_reads_the_antecedent_accepts_only_anaphoric_subject_scopes() {
         AmassedArmy,
         EventTarget,
         OtherRevealedCard,
-        OwnedLinkedExileCard,
+        LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+        },
         BatchSource,
         RingBearer,
         ChainRootTarget,

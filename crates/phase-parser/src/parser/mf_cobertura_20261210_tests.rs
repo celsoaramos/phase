@@ -4666,3 +4666,130 @@ fn opponent_caused_discard_of_any_card_is_a_cause_gated_trigger() {
     );
     assert_eq!(self_ref.triggers[0].valid_card, Some(TargetFilter::SelfRef));
 }
+
+/// CR 607.2a + CR 208.1 + CR 205.3: "has the power, toughness, and creature
+/// types of the last creature card exiled with it" reads the most recent
+/// creature card of the source's linked-exile pile: base P/T (layer 7b), the
+/// creature types replace the host's (layer 4), and "It's still a Shapeshifter"
+/// keeps that subtype. The gate counts linked creature cards.
+#[test]
+fn characteristics_of_the_last_creature_card_exiled_with_the_source() {
+    use crate::types::ability::{
+        Comparator, ContinuousModification, LinkedExileSelector, ObjectScope, QuantityExpr,
+        QuantityRef, StaticCondition,
+    };
+    use crate::types::card_type::{CoreType, SubtypeSet};
+    let parsed = parse(
+        "Imprint — When this creature enters, you may exile target nontoken creature.\nAs long as a card exiled with this creature is a creature card, this creature has the power, toughness, and creature types of the last creature card exiled with it. It's still a Shapeshifter.",
+        "Duplicant",
+        // "Imprint" is an ability word (CR 207.2c), not a keyword ability.
+        &[],
+        &["Artifact", "Creature"],
+        &["Shapeshifter"],
+    );
+    let scope = ObjectScope::LinkedExileCard {
+        selector: LinkedExileSelector::MostRecent {
+            card_type: Some(CoreType::Creature),
+        },
+    };
+    let stat = &parsed.statics[0];
+    assert_eq!(stat.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        stat.modifications,
+        vec![
+            ContinuousModification::SetPowerDynamic {
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::Power {
+                        scope,
+                        target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                    },
+                },
+            },
+            ContinuousModification::SetToughnessDynamic {
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::Toughness { scope },
+                },
+            },
+            ContinuousModification::RemoveAllSubtypes {
+                set: SubtypeSet::Creature,
+            },
+            ContinuousModification::AddSubtypesOf {
+                set: SubtypeSet::Creature,
+                scope,
+            },
+            ContinuousModification::AddSubtype {
+                subtype: "Shapeshifter".to_string(),
+            },
+        ]
+    );
+    assert!(matches!(
+        &stat.condition,
+        Some(StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CardsExiledBySource { card_types },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        }) if card_types.len() == 1
+    ));
+    assert_eq!(parsed.triggers.len(), 1);
+    assert!(!format!("{parsed:?}").contains("Unimplemented"));
+}
+
+/// CR 701.34a + CR 122.1 + CR 608.2c: "choose any number of permanents you
+/// control that had a counter put on them this way" chooses among the
+/// proliferate's counter recipients you control: a `TrackedSetFiltered` with
+/// the `CounterPut` cause, and "Those permanents" phase out.
+#[test]
+fn choose_among_permanents_that_had_a_counter_put_on_them_this_way() {
+    use crate::types::ability::ThisWayCause;
+    let parsed = parse(
+        "Proliferate, then choose any number of permanents you control that had a counter put on them this way. Those permanents phase out. (To proliferate, choose any number of permanents and/or players, then give each another counter of each kind already there. Treat phased-out permanents and anything attached to them as though they don't exist until their controller's next turn.)",
+        "Ripples of Potential",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let spell = &parsed.abilities[0];
+    assert!(matches!(*spell.effect, Effect::Proliferate));
+    let choose = spell.sub_ability.as_ref().expect("choose");
+    let Effect::ChooseObjectsIntoTrackedSet {
+        chooser: TargetFilter::Controller,
+        filter:
+            TargetFilter::TrackedSetFiltered {
+                filter,
+                caused_by: Some(ThisWayCause::CounterPut),
+                ..
+            },
+        min: 0,
+        max: None,
+        ..
+    } = &*choose.effect
+    else {
+        panic!(
+            "expected a CounterPut tracked-set choice, got {:?}",
+            choose.effect
+        );
+    };
+    assert!(matches!(
+        filter.as_ref(),
+        TargetFilter::Typed(tf)
+            if tf.controller == Some(crate::types::ability::ControllerRef::You)
+    ));
+    // CR 107.1c: "any number of" is the choice's own cardinality, not a
+    // target count, so no target slot is declared.
+    assert!(choose.multi_target.is_none());
+    let phase = choose.sub_ability.as_ref().expect("phase out");
+    assert!(matches!(
+        *phase.effect,
+        Effect::PhaseOut {
+            target: TargetFilter::TrackedSet { .. },
+        }
+    ));
+    assert!(!format!("{parsed:?}").contains("Unimplemented"));
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+}

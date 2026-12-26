@@ -32938,3 +32938,367 @@ fn spiritual_focus_triggers_on_a_discard_an_opponents_ability_causes() {
     assert_eq!(spiritual_focus(P1), (start + 1 + 2, 1));
     assert_eq!(spiritual_focus(P0), (start + 1, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Duplicant — Imprint: exila uma criatura não ficha; enquanto houver um card de
+// criatura exilado com ele, tem a força, a resistência e os tipos de criatura
+// do último card de criatura exilado com ele, e continua Shapeshifter.
+// ---------------------------------------------------------------------------
+
+const DUPLICANT: &str = "Imprint — When this creature enters, you may exile target nontoken creature.\nAs long as a card exiled with this creature is a creature card, this creature has the power, toughness, and creature types of the last creature card exiled with it. It's still a Shapeshifter.";
+
+/// P1 tem um Gigante Guerreiro 4/5; P0 conjura Duplicant (2/4) mirando-o e,
+/// se `imprint`, aceita exilá-lo. Devolve o estado depois de tudo resolver, o
+/// Duplicant e o Gigante.
+fn creature_type_catalog() -> Vec<String> {
+    ["Elf", "Giant", "Shapeshifter", "Warrior"]
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
+fn duplicant(imprint: bool) -> (GameRunner, ObjectId, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let dup = {
+        let mut b = s.add_creature_to_hand(P0, "Duplicant", 2, 4);
+        b.as_artifact_creature()
+            .with_subtypes(vec!["Shapeshifter"])
+            .with_mana_cost(free())
+            .from_oracle_text_with_keywords(&["Imprint"], DUPLICANT);
+        b.id()
+    };
+    let giant = s
+        .add_creature(P1, "Gigante", 4, 5)
+        .with_subtypes(vec!["Giant", "Warrior"])
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    // CR 205.3m: the creature-type catalog a real game loads from its decks;
+    // layer 4 reads it to know which subtypes are creature types.
+    runner.state_mut().all_creature_types = creature_type_catalog();
+    assert!(try_cast(&mut runner, dup), "conjura o Duplicant");
+    let needle = format!("{giant:?}");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| {
+                        matches!(a, GameAction::DecideOptionalEffect { accept } if *accept == imprint)
+                    })
+                    .or_else(|| actions.iter().find(|a| format!("{a:?}").contains(&needle)))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (runner, dup, giant)
+}
+
+fn pt_and_subtypes(runner: &GameRunner, id: ObjectId) -> (i32, i32, Vec<String>) {
+    let o = &runner.state().objects[&id];
+    let mut subtypes = o.card_types.subtypes.clone();
+    subtypes.sort();
+    (o.power.unwrap_or(0), o.toughness.unwrap_or(0), subtypes)
+}
+
+/// CR 607.2a + CR 613.4b + CR 613.1d: o Gigante Guerreiro 4/5 exilado faz o
+/// Duplicant virar um 4/5 Giant Warrior Shapeshifter.
+#[test]
+fn duplicant_takes_the_exiled_creatures_power_toughness_and_creature_types() {
+    let (runner, dup, giant) = duplicant(true);
+    assert_eq!(runner.state().objects[&giant].zone, Zone::Exile);
+    assert_eq!(
+        pt_and_subtypes(&runner, dup),
+        (
+            4,
+            5,
+            vec![
+                "Giant".to_string(),
+                "Shapeshifter".to_string(),
+                "Warrior".to_string()
+            ]
+        )
+    );
+}
+
+/// Controle: sem exilar nada, o Duplicant fica um 2/4 Shapeshifter.
+#[test]
+fn duplicant_without_an_imprint_stays_a_two_four_shapeshifter() {
+    let (runner, dup, giant) = duplicant(false);
+    assert_eq!(runner.state().objects[&giant].zone, Zone::Battlefield);
+    assert_eq!(
+        pt_and_subtypes(&runner, dup),
+        (2, 4, vec!["Shapeshifter".to_string()])
+    );
+}
+
+/// CR 607.2a: vale o ÚLTIMO card de CRIATURA exilado com o Duplicant. Depois do
+/// Gigante, um Elfo 1/1 e por fim um terreno entram na pilha dele: o Duplicant
+/// vira um 1/1 Elf Shapeshifter (o terreno, mais recente, não é criatura).
+#[test]
+fn duplicant_reads_the_last_creature_card_exiled_with_it() {
+    use engine::types::game_state::{ExileLink, ExileLinkKind};
+    let (mut runner, dup, _giant) = duplicant(true);
+    let elf = {
+        let st = runner.state_mut();
+        let id = engine::game::zones::create_object(
+            st,
+            engine::types::identifiers::CardId(9001),
+            P1,
+            "Elfo".to_string(),
+            Zone::Exile,
+        );
+        let o = st.objects.get_mut(&id).unwrap();
+        o.card_types
+            .core_types
+            .push(engine::types::card_type::CoreType::Creature);
+        o.card_types.subtypes.push("Elf".to_string());
+        o.power = Some(1);
+        o.toughness = Some(1);
+        o.base_power = Some(1);
+        o.base_toughness = Some(1);
+        id
+    };
+    let land = {
+        let st = runner.state_mut();
+        let id = engine::game::zones::create_object(
+            st,
+            engine::types::identifiers::CardId(9002),
+            P1,
+            "Terreno".to_string(),
+            Zone::Exile,
+        );
+        st.objects
+            .get_mut(&id)
+            .unwrap()
+            .card_types
+            .core_types
+            .push(engine::types::card_type::CoreType::Land);
+        id
+    };
+    for exiled_id in [elf, land] {
+        runner.state_mut().exile_links.push(ExileLink {
+            source_id: dup,
+            exiled_id,
+            kind: ExileLinkKind::TrackedBySource,
+            supplier: None,
+        });
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert_eq!(
+        pt_and_subtypes(&runner, dup),
+        (1, 1, vec!["Elf".to_string(), "Shapeshifter".to_string()])
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Ripples of Potential — prolifera e depois escolhe entre as permanentes que
+// você controla que receberam marcador desta forma; elas saem de fase.
+// ---------------------------------------------------------------------------
+
+const RIPPLES_OF_POTENTIAL: &str = "Proliferate, then choose any number of permanents you control that had a counter put on them this way. Those permanents phase out. (To proliferate, choose any number of permanents and/or players, then give each another counter of each kind already there. Treat phased-out permanents and anything attached to them as though they don't exist until their controller's next turn.)";
+
+/// CR 701.34a + CR 122.1 + CR 702.26b: P0 prolifera só em Alfa (sua) e Delta
+/// (do oponente); Beta tem marcador mas não foi escolhida, Gama não tem
+/// marcador. Só Alfa recebeu marcador E é de P0: é a única que pode ser
+/// escolhida e a única que sai de fase.
+#[test]
+fn ripples_of_potential_phases_out_only_your_permanents_that_got_a_counter() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let alpha = s.add_creature(P0, "Alfa", 2, 2).with_plus_counters(1).id();
+    let beta = s.add_creature(P0, "Beta", 2, 2).with_plus_counters(1).id();
+    let gamma = s.add_creature(P0, "Gama", 2, 2).id();
+    let delta = s.add_creature(P1, "Delta", 2, 2).with_plus_counters(1).id();
+    let spell = s
+        .add_spell_to_hand(P0, "Ripples of Potential", true)
+        .from_oracle_text_with_keywords(&["Proliferate"], RIPPLES_OF_POTENTIAL)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    let mut chose = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ProliferateChoice { .. } => GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(alpha), TargetRef::Object(delta)],
+            },
+            // CR 608.2d: a escolha é feita ao resolver, só entre as permanentes
+            // de P0 que receberam marcador desta forma.
+            WaitingFor::ChooseObjectsSelection { eligible, min, .. } => {
+                assert_eq!(
+                    eligible,
+                    &vec![TargetRef::Object(alpha)],
+                    "só Alfa pode ser escolhida"
+                );
+                assert_eq!(*min, 0, "qualquer número, inclusive nenhuma");
+                chose = true;
+                GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(alpha)],
+                }
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert!(chose, "houve a escolha das permanentes");
+    let st = runner.state();
+    assert!(st.objects[&alpha].is_phased_out(), "Alfa sai de fase");
+    for id in [beta, gamma, delta] {
+        assert!(!st.objects[&id].is_phased_out(), "{id:?} fica");
+    }
+    // Delta (do oponente) e Alfa receberam o marcador da proliferação.
+    let plus = |id: ObjectId| {
+        st.objects[&id]
+            .counters
+            .get(&engine::types::counter::CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0)
+    };
+    assert_eq!((plus(alpha), plus(beta), plus(delta)), (2, 1, 2));
+}
+
+// ---------------------------------------------------------------------------
+// Flickerform — exila a criatura encantada e todas as Auras presas a ela; na
+// próxima etapa final volta a carta da criatura e, se voltar, as outras cartas
+// exiladas assim voltam presas a ela, sob o controle dos donos.
+// ---------------------------------------------------------------------------
+
+const FLICKERFORM: &str = "Enchant creature\n{2}{W}{W}: Exile enchanted creature and all Auras attached to it. At the beginning of the next end step, return that card to the battlefield under its owner's control. If you do, return the other cards exiled this way to the battlefield under their owners' control attached to that creature.";
+
+/// P0 tem um Urso encantado por Flickerform (de P0) e por uma Aura de P1.
+/// Ativa a habilidade e resolve. Se `lose_the_creature`, a carta do Urso sai do
+/// exílio antes da etapa final. Devolve o estado na etapa final, depois de o
+/// gatilho atrasado resolver, mais o Urso, a Flickerform e a Aura de P1.
+fn flickerform(lose_the_creature: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let flicker = s
+        .add_enchantment_from_oracle(P0, "Flickerform", FLICKERFORM)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let other = s
+        .add_enchantment_from_oracle(
+            P1,
+            "Bênção",
+            "Enchant creature\nEnchanted creature gets +1/+1.",
+        )
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), flicker, bear);
+    engine::game::effects::attach::attach_to(runner.state_mut(), other, bear);
+    flush_layers(&mut runner);
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::White,
+            ManaType::White,
+            ManaType::White,
+            ManaType::White,
+        ],
+    );
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: flicker,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a Flickerform");
+    for _ in 0..20 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    {
+        let st = runner.state();
+        for id in [bear, flicker, other] {
+            assert_eq!(st.objects[&id].zone, Zone::Exile, "{id:?} exilado");
+        }
+    }
+    if lose_the_creature {
+        let st = runner.state_mut();
+        engine::game::zones::move_to_zone(st, bear, Zone::Graveyard, &mut Vec::new());
+    }
+    runner.advance_to_end_step();
+    for _ in 0..20 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .first()
+                .cloned()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (runner, bear, flicker, other)
+}
+
+/// CR 610.3 + CR 303.4f + CR 400.7: na etapa final o Urso volta sob o controle
+/// do dono e, depois dele, a Flickerform e a Aura de P1 voltam presas a ele,
+/// cada uma sob o controle do seu dono.
+#[test]
+fn flickerform_returns_the_creature_then_the_auras_attached_to_it() {
+    use engine::game::game_object::AttachTarget;
+    let (runner, bear, flicker, other) = flickerform(false);
+    let st = runner.state();
+    assert_eq!(st.phase, Phase::End);
+    let o = &st.objects[&bear];
+    assert_eq!((o.zone, o.controller), (Zone::Battlefield, P0));
+    for (aura, owner) in [(flicker, P0), (other, P1)] {
+        let a = &st.objects[&aura];
+        assert_eq!(a.zone, Zone::Battlefield, "{aura:?} volta");
+        assert_eq!(a.controller, owner, "{aura:?} volta sob o dono");
+        assert_eq!(
+            a.attached_to,
+            Some(AttachTarget::Object(bear)),
+            "{aura:?} presa ao Urso"
+        );
+    }
+}
+
+/// "If you do": se a carta do Urso já não está no exílio, nada volta e as Auras
+/// ficam exiladas.
+#[test]
+fn flickerform_leaves_the_auras_exiled_when_the_creature_does_not_return() {
+    let (runner, bear, flicker, other) = flickerform(true);
+    let st = runner.state();
+    assert_eq!(st.objects[&bear].zone, Zone::Graveyard);
+    for aura in [flicker, other] {
+        assert_eq!(
+            st.objects[&aura].zone,
+            Zone::Exile,
+            "{aura:?} fica no exílio"
+        );
+    }
+}

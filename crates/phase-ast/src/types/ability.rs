@@ -10125,6 +10125,11 @@ pub enum ThisWayCause {
     PutIntoGraveyard,
     /// CR 613.1b + CR 608.2c: the member's control changed to the recipient this way — only an actual controller change counts; a target the recipient already controlled is not "gained" (Coveted Falcon: "Draw a card for each one they gained control of this way.").
     ControlGained,
+    /// CR 122.1 + CR 701.34a: the member had a counter put on it this way —
+    /// only a member that actually received a counter counts (Ripples of
+    /// Potential: "permanents you control that had a counter put on them this
+    /// way"). Names no zone transition.
+    CounterPut,
     /// CR 608.2d + CR 608.2c: the member was chosen by an interactive
     /// resolution choice. Stamped at the choice's answer-time publication so a
     /// cause-bound read sees the pick and nothing a producing-head postlude
@@ -10154,7 +10159,10 @@ impl ThisWayCause {
             // `is_zone_transition`), so it determines no departed zone; a
             // control change, like a tap, is not a zone transition either —
             // and neither is being chosen, which picks the member where it is.
-            ThisWayCause::Tapped | ThisWayCause::ControlGained | ThisWayCause::Chosen => None,
+            ThisWayCause::Tapped
+            | ThisWayCause::ControlGained
+            | ThisWayCause::CounterPut
+            | ThisWayCause::Chosen => None,
             ThisWayCause::Exiled
             | ThisWayCause::Returned
             | ThisWayCause::Bounced
@@ -10171,7 +10179,10 @@ impl ThisWayCause {
     /// choosing, like tapping, picks the member where it is.
     pub fn is_zone_transition(self) -> bool {
         match self {
-            ThisWayCause::Tapped | ThisWayCause::ControlGained | ThisWayCause::Chosen => false,
+            ThisWayCause::Tapped
+            | ThisWayCause::ControlGained
+            | ThisWayCause::CounterPut
+            | ThisWayCause::Chosen => false,
             ThisWayCause::OwnerLibraryShuffleSubject
             | ThisWayCause::Discarded
             | ThisWayCause::Returned
@@ -14392,6 +14403,27 @@ impl ColorTallyUnit {
     }
 }
 
+/// CR 607.2a: Which card of a source's linked-exile pile an
+/// [`ObjectScope::LinkedExileCard`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum LinkedExileSelector {
+    /// CR 607.2a + CR 108.3: the card the resolving ability's controller owns —
+    /// "the card you own exiled this way". Resolved over
+    /// `linked_exile_cards_for_source(state, ability.source_id)` selecting
+    /// `owner == ability.controller`, and only at resolution.
+    #[default]
+    OwnedByController,
+    /// CR 607.2a + CR 406.6: the most recently exiled card of the pile that is
+    /// still in exile, optionally of one card type — "the last creature card
+    /// exiled with it" (Duplicant). Readable by a static ability: the pile is a
+    /// fact of the source, not of a resolving ability.
+    MostRecent {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_type: Option<CoreType>,
+    },
+}
+
 /// Scope selector for object-axis quantities (Round Π-5). Picks WHICH object
 /// to read from when a `QuantityRef` (and future per-object conditions) is
 /// per-object. Mirrors `PlayerScope` for the player axis.
@@ -14484,15 +14516,17 @@ pub enum ObjectScope {
     /// hand. Fail-closed to a null read (→ 0) when no "other" entry exists (empty
     /// library or an illegal target on resolution, CR 608.2b).
     OtherRevealedCard,
-    /// CR 607.2a + CR 108.3 + CR 202.3: The single source-linked exiled card
-    /// that the resolving ability's CONTROLLER OWNS — "the card you own exiled
-    /// this way". Resolved over `linked_exile_cards_for_source(state,
-    /// ability.source_id)` selecting `owner == ability.controller`. Distinct from
-    /// `OtherRevealedCard` (a per-resolution reveal-local, chosen by exclusion):
-    /// this is a source-persistent exile-pile member selected by ownership.
-    /// Mana-value-only referent today. NOTE: a THIRD set-member ObjectScope should
-    /// trigger a `SetMember { set, selector }` parameterization round.
-    OwnedLinkedExileCard,
+    /// CR 607.2a: One member of the source's linked-exile pile ("cards exiled
+    /// with ~"), picked by `selector`. Distinct from `OtherRevealedCard` (a
+    /// per-resolution reveal-local, chosen by exclusion): this is a
+    /// source-persistent exile-pile member. Payloads written before the
+    /// selector axis (`{"type":"OwnedLinkedExileCard"}`) load as
+    /// [`LinkedExileSelector::OwnedByController`].
+    #[serde(alias = "OwnedLinkedExileCard")]
+    LinkedExileCard {
+        #[serde(default)]
+        selector: LinkedExileSelector,
+    },
     /// CR 120.1: The per-iteration damage SOURCE of an
     /// [`Effect::EachSourceDealsDamage`] batch — "each <filter> you control
     /// deals damage equal to its power to …". Each matching object is the
@@ -15172,10 +15206,16 @@ fn object_scope_is_selected_dependent(scope: &ObjectScope) -> bool {
         | ObjectScope::Demonstrative
         | ObjectScope::AmassedArmy
         | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard {
+            selector: LinkedExileSelector::OwnedByController,
+        }
         | ObjectScope::ChainRootTarget
         | ObjectScope::GrantingObject => true,
+        // CR 607.2a: the pile's most recent card is a fact of the source.
         ObjectScope::Source
+        | ObjectScope::LinkedExileCard {
+            selector: LinkedExileSelector::MostRecent { .. },
+        }
         | ObjectScope::EventSource
         | ObjectScope::EventTarget
         | ObjectScope::BatchSource
@@ -32608,6 +32648,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -33444,7 +33485,7 @@ fn object_scope_recipient_read(scope: &ObjectScope) -> RecipientRead {
         | ObjectScope::Demonstrative
         | ObjectScope::AmassedArmy
         | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard { .. }
         | ObjectScope::BatchSource
         | ObjectScope::RingBearer
         | ObjectScope::ChainRootTarget
@@ -51661,6 +51702,16 @@ pub enum ContinuousModification {
     /// Resolved at layer evaluation time from the source's `chosen_attributes`.
     AddChosenSubtype {
         kind: ChosenSubtypeKind,
+    },
+    /// CR 205.3 + CR 613.1d: Adds the subtypes of one subtype set that another
+    /// object has — "has the creature types of the last creature card exiled
+    /// with it" (Duplicant). The object is named by `scope` and read when the
+    /// layer is applied; an absent object adds nothing. Composes with
+    /// `RemoveAllSubtypes` for "has the creature types of" (replacement) and
+    /// with `AddSubtype` for a retained subtype ("It's still a Shapeshifter").
+    AddSubtypesOf {
+        set: SubtypeSet,
+        scope: ObjectScope,
     },
     /// CR 105.3 + CR 613.1e: Apply the source's chosen color to the affected
     /// object. Reads from `chosen_attributes` at layer evaluation time.

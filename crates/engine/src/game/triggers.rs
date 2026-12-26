@@ -20426,7 +20426,7 @@ pub(crate) fn gate_binding_diverges(condition: &AbilityCondition, reader: Bindin
                 | ObjectScope::EventSource
                 | ObjectScope::CostPaidObject
                 | ObjectScope::OtherRevealedCard
-                | ObjectScope::OwnedLinkedExileCard
+                | ObjectScope::LinkedExileCard { .. }
                 | ObjectScope::EventTarget
                 | ObjectScope::AmassedArmy
                 | ObjectScope::ChainRootTarget
@@ -20655,6 +20655,10 @@ fn object_scope_unbound(scope: ObjectScope, reader: BindingReader) -> bool {
         // CR 201.5a: a bound incarnation is context-free, and the unbound symbol reads as
         // `Source` in counters (0 on both legs elsewhere).
         | ObjectScope::GrantingObject
+        // CR 607.2a: the pile's most recent card is a fact of the source.
+        | ObjectScope::LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::MostRecent { .. },
+        }
         | ObjectScope::SpecificObject { .. } => false,
         // CR 603.2: the matched event's source / target.
         ObjectScope::EventSource | ObjectScope::EventTarget => match reader {
@@ -20682,7 +20686,9 @@ fn object_scope_unbound(scope: ObjectScope, reader: BindingReader) -> bool {
         | ObjectScope::Demonstrative
         | ObjectScope::OtherRevealedCard
         | ObjectScope::AmassedArmy
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard {
+            selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+        }
         // CR 603.4: `SpellContext::chain_root_targets` is stamped at
         // `finalize_cast`, so it is absent when a triggered ability's
         // intervening-if is checked at fire time. Decline the fire-time half.

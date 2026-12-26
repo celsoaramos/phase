@@ -5504,7 +5504,7 @@ fn scan_object_scope(x: &ObjectScope) -> Axes<'_> {
         ObjectScope::AmassedArmy => Axes::NONE,
         // CR 607.2a: source-persistent exile-pile member read — no event/sibling
         // projected axis (mirrors AmassedArmy).
-        ObjectScope::OwnedLinkedExileCard => Axes::NONE,
+        ObjectScope::LinkedExileCard { .. } => Axes::NONE,
         // CR 120.1: per-iteration batch source — a resolution-filtered object
         // with no event/sibling axis (mirrors Source/Target).
         ObjectScope::BatchSource => Axes::NONE,
@@ -9216,6 +9216,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword

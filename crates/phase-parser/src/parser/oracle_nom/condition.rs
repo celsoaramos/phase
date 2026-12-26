@@ -13495,7 +13495,7 @@ fn parse_filtered_zone_card_count(input: &str) -> OracleResult<'_, QuantityRef> 
 
 /// Self-referential source alternatives shared by the "exiled with [source]"
 /// condition family below — "~" / "it" / a typed self noun.
-fn parse_exiled_with_source_self_ref(input: &str) -> OracleResult<'_, &str> {
+pub(crate) fn parse_exiled_with_source_self_ref(input: &str) -> OracleResult<'_, &str> {
     alt((
         tag("~"),
         tag("it"),
@@ -13609,6 +13609,19 @@ fn parse_no_cards_in_that_graveyard(input: &str) -> OracleResult<'_, StaticCondi
 /// (its "there are cards " / "there are no cards " tags require the literal
 /// noun immediately after "there are ").
 fn parse_card_exiled_with_source_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    // CR 205.2a: "a card exiled with ~ is a <type> card" — at least one linked
+    // card of that type (Duplicant: "a card exiled with this creature is a
+    // creature card").
+    if let Ok((rest, card_types)) = parse_typed_card_exiled_with_source(input) {
+        return Ok((
+            rest,
+            make_quantity_comparison(
+                QuantityRef::CardsExiledBySource { card_types },
+                Comparator::GE,
+                1,
+            ),
+        ));
+    }
     let (rest, (comparator, n)) = alt((
         value((Comparator::GE, 1u32), tag("a card is ")),
         value((Comparator::GE, 1u32), tag("one or more cards are ")),
@@ -13632,6 +13645,23 @@ fn parse_card_exiled_with_source_condition(input: &str) -> OracleResult<'_, Stat
             n,
         ),
     ))
+}
+
+/// CR 205.2a + CR 607.2a: "a card exiled with <self> is a[n] <type> card" → the
+/// type filter of the linked cards it asks about. Declines a type phrase that
+/// names no card type.
+fn parse_typed_card_exiled_with_source(input: &str) -> OracleResult<'_, Vec<TypeFilter>> {
+    let (rest, _) = tag("a card exiled with ").parse(input)?;
+    let (rest, _) = parse_exiled_with_source_self_ref(rest)?;
+    let (rest, _) = tag(" is ").parse(rest)?;
+    let (rest, _) = parse_article(rest)?;
+    let (rest, type_text) = take_until(" card").parse(rest)?;
+    let (rest, _) = tag(" card").parse(rest)?;
+    let card_types = parse_zone_card_type_text(type_text);
+    if card_types.is_empty() {
+        return Err(oracle_err(input));
+    }
+    Ok((rest, card_types))
 }
 
 /// CR 205.2a + CR 607.2a + CR 603.4: "all cards exiled with [source] share a

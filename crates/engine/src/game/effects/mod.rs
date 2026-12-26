@@ -14974,6 +14974,7 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -20226,6 +20227,23 @@ fn this_way_cause_for_resolved(
                 )
             })
             .then_some(ThisWayCause::ControlGained),
+        // CR 122.1 + CR 701.34a: only a member this resolution put a counter on
+        // "had a counter put on it this way".
+        Effect::PutCounter { .. }
+        | Effect::PutCounterAll { .. }
+        | Effect::MultiplyCounter { .. }
+        | Effect::ReproduceEventCounters { .. }
+        | Effect::MoveCounters { .. }
+        | Effect::Proliferate
+        | Effect::ProliferateTarget { .. } => events
+            .iter()
+            .any(|event| {
+                matches!(
+                    event,
+                    GameEvent::CounterAdded { object_id, .. } if *object_id == member
+                )
+            })
+            .then_some(ThisWayCause::CounterPut),
         other => this_way_cause_for_effect(other),
     }
 }
@@ -20727,11 +20745,15 @@ fn affected_objects_from_events(
                 _ => None,
             })
             .collect(),
+        // CR 122.1 + CR 701.34a: the permanents a counter instruction (proliferate
+        // included) actually put a counter on.
         Effect::PutCounter { .. }
         | Effect::PutCounterAll { .. }
         | Effect::MultiplyCounter { .. }
         | Effect::ReproduceEventCounters { .. }
-        | Effect::MoveCounters { .. } => events
+        | Effect::MoveCounters { .. }
+        | Effect::Proliferate
+        | Effect::ProliferateTarget { .. } => events
             .iter()
             .filter_map(|event| match event {
                 GameEvent::CounterAdded { object_id, .. } => Some(*object_id),
@@ -39307,7 +39329,7 @@ fn resolve_condition_referent(
         | ObjectScope::AmassedArmy
         | ObjectScope::EventTarget
         | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard { .. }
         | ObjectScope::BatchSource
         | ObjectScope::RingBearer
         | ObjectScope::ChainRootTarget
@@ -39553,7 +39575,7 @@ pub fn evaluate_condition(
             | crate::types::ability::ObjectScope::EventSource
             | crate::types::ability::ObjectScope::CostPaidObject
             | crate::types::ability::ObjectScope::OtherRevealedCard
-            | crate::types::ability::ObjectScope::OwnedLinkedExileCard
+            | crate::types::ability::ObjectScope::LinkedExileCard { .. }
             | crate::types::ability::ObjectScope::EventTarget
             | crate::types::ability::ObjectScope::AmassedArmy
             | crate::types::ability::ObjectScope::ChainRootTarget
@@ -39875,7 +39897,7 @@ pub fn evaluate_condition(
                 | crate::types::ability::ObjectScope::EventSource
                 | crate::types::ability::ObjectScope::CostPaidObject
                 | crate::types::ability::ObjectScope::OtherRevealedCard
-                | crate::types::ability::ObjectScope::OwnedLinkedExileCard
+                | crate::types::ability::ObjectScope::LinkedExileCard { .. }
                 | crate::types::ability::ObjectScope::EventTarget
                 | crate::types::ability::ObjectScope::AmassedArmy
                 | crate::types::ability::ObjectScope::ChainRootTarget

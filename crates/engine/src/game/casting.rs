@@ -26037,6 +26037,7 @@ fn transient_preserves_cast_offer_targets(
             | AddAllBasicLandTypes
             | AddAllLandTypes
             | AddChosenSubtype { .. }
+            | AddSubtypesOf { .. }
             | AddChosenColor { .. }
             | RemoveChosenKeyword
             | AddChosenKeyword
@@ -40362,7 +40363,7 @@ fn object_scope_reads_chosen_target(scope: &ObjectScope, read: TargetRead) -> bo
         | ObjectScope::AmassedArmy
         | ObjectScope::EventTarget
         | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard { .. }
         | ObjectScope::BatchSource
         | ObjectScope::RingBearer
         | ObjectScope::GrantingObject

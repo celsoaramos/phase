@@ -41639,6 +41639,52 @@ mod cross_choice_compound_reader_tests {
 /// duration and compound tail are kept (the tail follows the destroy). A
 /// non-fixed or non-"up to" count fails closed. Every other clause passes
 /// through unchanged.
+/// CR 608.2d + CR 107.1c: an untargeted object choice ("choose any number of
+/// permanents you control that had a counter put on them this way") declares
+/// no target, so the leading quantifier `strip_any_number_quantifier` lifted
+/// off the chunk is the CHOICE's own cardinality, not a target count. Fold
+/// fixed bounds back into the choice; any other bound keeps the clause as it
+/// was. Only a choice over a counter-recipient set is folded: other object
+/// choices read their quantifier themselves.
+fn fold_quantifier_into_object_choice(
+    mut clause: ParsedEffectClause,
+    multi_target: Option<MultiTargetSpec>,
+) -> (ParsedEffectClause, Option<MultiTargetSpec>) {
+    let Effect::ChooseObjectsIntoTrackedSet {
+        filter:
+            TargetFilter::TrackedSetFiltered {
+                caused_by: Some(ThisWayCause::CounterPut),
+                ..
+            },
+        min,
+        max,
+        ..
+    } = &mut clause.effect
+    else {
+        return (clause, multi_target);
+    };
+    let Some(spec) = multi_target.as_ref() else {
+        return (clause, multi_target);
+    };
+    let fixed = |expr: &QuantityExpr| match expr {
+        QuantityExpr::Fixed { value } => u32::try_from(*value).ok(),
+        _ => None,
+    };
+    let Some(lower_bound) = fixed(&spec.min) else {
+        return (clause, multi_target);
+    };
+    let upper_bound = match spec.max.as_ref() {
+        None => None,
+        Some(expr) => match fixed(expr) {
+            Some(value) => Some(value),
+            None => return (clause, multi_target),
+        },
+    };
+    *min = lower_bound;
+    *max = upper_bound;
+    (clause, None)
+}
+
 fn lift_untargeted_declared_slot_destroy(
     clause: ParsedEffectClause,
     multi_target: Option<MultiTargetSpec>,
@@ -50538,7 +50584,9 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                         comparator: Comparator::LT,
                         value: QuantityExpr::Ref {
                             qty: QuantityRef::ObjectManaValue {
-                                scope: ObjectScope::OwnedLinkedExileCard,
+                                scope: ObjectScope::LinkedExileCard {
+ selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+},
                             },
                         },
                     });
@@ -68772,6 +68820,7 @@ fn parse_effect_chain_ir_body(
             multi_target,
             &text_no_qty.to_ascii_lowercase(),
         );
+        let (clause, multi_target) = fold_quantifier_into_object_choice(clause, multi_target);
         let (clause, repeat_for) = lower_copy_each_tracked_spell(&text_no_qty, clause, repeat_for);
         let head_window = ctx.head_window.take_window();
 
@@ -75350,17 +75399,19 @@ fn triple_triad_owned_plus_lesser_mv_grant_lowers_to_disjunction() {
             .any(|c| matches!(c, TargetFilter::ExiledBySource));
         let has_lesser_prop = conj.iter().any(|c| {
             matches!(c, TargetFilter::Typed(tf)
-            if tf.properties.iter().any(|p| matches!(
-                p,
-                FilterProp::Cmc {
-                    comparator: Comparator::LT,
-                    value: QuantityExpr::Ref {
-                        qty: QuantityRef::ObjectManaValue {
-                            scope: ObjectScope::OwnedLinkedExileCard,
-                        },
-                    },
-                }
-            )))
+                        if tf.properties.iter().any(|p| matches!(
+                            p,
+                            FilterProp::Cmc {
+                                comparator: Comparator::LT,
+                                value: QuantityExpr::Ref {
+                                    qty: QuantityRef::ObjectManaValue {
+                                        scope: ObjectScope::LinkedExileCard {
+             selector: crate::types::ability::LinkedExileSelector::OwnedByController,
+            },
+                                    },
+                                },
+                            }
+                        )))
         });
         has_exiled && has_lesser_prop
     });

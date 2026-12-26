@@ -11,7 +11,7 @@
 //! to `Effect::CastFromZone { target: TargetFilter::Any }` (the bare Branch-3
 //! fallback), which grants no scoped play permission.
 //!
-//! The fix adds `ObjectScope::OwnedLinkedExileCard` (the owned source-linked
+//! The fix adds `ObjectScope::LinkedExileCard { selector: OwnedByController }` (the owned source-linked
 //! exiled card, resolved via `linked_exile_cards_for_source` selecting
 //! `owner == controller`) and a parser branch lowering the compound subject to
 //! `Or[ And[ExiledBySource, Owned{You}], And[ExiledBySource, Cmc{LT,

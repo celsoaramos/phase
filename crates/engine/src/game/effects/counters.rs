@@ -958,6 +958,9 @@ fn apply_pending_counter_post_action(
         // ran from is empty by construction, so nothing is re-parked and the
         // fresh direct-choice frame is left owning the stack top.
         PendingCounterPostAction::ContinueProliferateActions { pending } => {
+            // CR 701.34a + CR 608.2c: the counters the resumed additions put
+            // down join the set the interrupted answer published.
+            super::proliferate::publish_counter_recipients(state, events);
             super::proliferate::continue_proliferate_actions(state, pending, events)
         }
         // CR 701.21a: the keeper marks have settled; the disposal half of the same

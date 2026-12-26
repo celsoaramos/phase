@@ -783,7 +783,7 @@ pub fn exiled_by_source_holds(
 /// (`filter::with_scan_linked_pile`) from the same admission rule (`pile_entries` /
 /// `linked_exile_cards_for_source`), so direct `ExiledBySource` membership reads the store once
 /// per scan. Nested quantity reads still look up per candidate as on main: a `Cmc` threshold
-/// through `resolve_filter_threshold`, an `ObjectScope::OwnedLinkedExileCard` read through
+/// through `resolve_filter_threshold`, an `ObjectScope::LinkedExileCard { selector: OwnedByController }` read through
 /// `linked_exile_cards_for_source` (e.g. Triple Triad); a candidate whose context is not served
 /// by the view (a different source or trigger) falls back to the direct probe
 /// ([`exiled_by_source_holds`]), so answers never depend on the view.

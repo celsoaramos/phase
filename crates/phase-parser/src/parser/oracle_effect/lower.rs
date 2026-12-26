@@ -290,6 +290,37 @@ pub(super) fn patch_self_ref_head_tap_anaphor(def: &mut AbilityDefinition) {
 /// published population via `affected_objects_from_events`. Sibling of
 /// [`patch_self_ref_head_tap_anaphor`] for the population-head / plural-anaphor
 /// polarity.
+/// CR 608.2c + CR 608.2d: a choice among the objects that "had a counter put
+/// on them this way" publishes the chosen objects as a fresh tracked set, so
+/// the plural anaphor of the very next instruction ("Those permanents phase
+/// out" — Ripples of Potential) names that set, not a parent target the choice
+/// never declares. Only the immediately following instruction is rebound, and
+/// only when it reads the bare anaphor placeholder.
+pub(super) fn patch_counter_put_choice_follower(def: &mut AbilityDefinition) {
+    let is_counter_put_choice = matches!(
+        &*def.effect,
+        Effect::ChooseObjectsIntoTrackedSet {
+            filter: TargetFilter::TrackedSetFiltered {
+                caused_by: Some(crate::types::ability::ThisWayCause::CounterPut),
+                ..
+            },
+            ..
+        }
+    );
+    if let Some(sub) = def.sub_ability.as_deref_mut() {
+        if is_counter_put_choice {
+            if let Some(target) = sub.effect.target_filter_mut() {
+                if matches!(target, TargetFilter::ParentTarget) {
+                    *target = TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    };
+                }
+            }
+        }
+        patch_counter_put_choice_follower(sub);
+    }
+}
+
 pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
     /// CR 608.2c + CR 611.2c: heads that freeze a broadcast population at
     /// resolution and publish it as the chain tracked set. Mirrors the
@@ -3158,7 +3189,7 @@ fn object_scope_reads_chain_target(scope: ObjectScope) -> bool {
         | ObjectScope::CostPaidObject
         | ObjectScope::AmassedArmy
         | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::LinkedExileCard { .. }
         | ObjectScope::BatchSource
         | ObjectScope::RingBearer
         | ObjectScope::GrantingObject
@@ -17596,6 +17627,7 @@ fn apply_where_x_continuous_modification(
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
@@ -17771,6 +17803,7 @@ fn rebind_target_anaphor_continuous_modification(
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes
         | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddSubtypesOf { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
         | ContinuousModification::AddChosenKeyword
