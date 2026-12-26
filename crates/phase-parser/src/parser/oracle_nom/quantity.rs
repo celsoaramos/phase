@@ -6,7 +6,7 @@
 
 use crate::parser::oracle_nom::error::OracleError;
 use nom::branch::alt;
-use nom::bytes::complete::{tag, tag_no_case, take_until, take_while1};
+use nom::bytes::complete::{tag, tag_no_case, take_till1, take_until, take_while1};
 use nom::character::complete::{alphanumeric1, multispace1, satisfy};
 use nom::combinator::{
     all_consuming, consumed, eof, map, map_opt, map_res, not, opt, peek, value, verify,
@@ -6205,18 +6205,24 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
         // dealt to Grothama this turn by sources they controlled") narrows the
         // records to sources the iterated player controlled when the damage
         // was dealt; the record's source snapshot answers the past tense.
+        // CR 120.1 + CR 201.2a: "... by other sources named <name>" (Blazing
+        // Effigy) narrows the records to sources with that name other than
+        // this object, read from each record's source snapshot.
         map(
             (
                 opt(tag("amount of ")),
                 tag("damage dealt to "),
                 alt((tag("it"), tag("~"), tag("this creature"))),
                 opt(tag(" this turn")),
-                opt(value(
-                    TargetFilter::Typed(
-                        TypedFilter::default().controller(ControllerRef::ScopedPlayer),
+                opt(alt((
+                    value(
+                        TargetFilter::Typed(
+                            TypedFilter::default().controller(ControllerRef::ScopedPlayer),
+                        ),
+                        tag(" by sources they controlled"),
                     ),
-                    tag(" by sources they controlled"),
-                )),
+                    parse_damage_by_other_sources_named,
+                ))),
             ),
             |(_, _, _, _, source)| QuantityRef::DamageDealtThisTurn {
                 source: Box::new(source.unwrap_or(TargetFilter::Any)),
@@ -6230,6 +6236,25 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
         ),
     ))
     .parse(input)
+}
+
+/// CR 120.1 + CR 201.2a: " by other sources named <name>" after a
+/// damage-history phrase — sources with that name, excluding this object.
+fn parse_damage_by_other_sources_named(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, name) = preceded(
+        tag(" by other sources named "),
+        take_till1(|c: char| c == '.' || c == ','),
+    )
+    .parse(input)?;
+    Ok((
+        rest,
+        TargetFilter::Typed(TypedFilter::default().properties(vec![
+            FilterProp::Another,
+            FilterProp::Named {
+                name: name.trim().to_string(),
+            },
+        ])),
+    ))
 }
 
 /// CR 120.1: " by <card type>s" after a damage-history phrase names the
@@ -19384,6 +19409,36 @@ mod tests {
                 .unwrap();
         assert_eq!(rest, "");
         assert_eq!(q_the, q);
+    }
+
+    /// CR 120.1 + CR 201.2a: "damage dealt to this creature this turn by other
+    /// sources named <name>" (Blazing Effigy) narrows the self-damage records
+    /// to other sources with that name.
+    #[test]
+    fn damage_dealt_to_self_by_other_sources_named() {
+        let (rest, q) = parse_damage_dealt_this_turn_ref(
+            "the amount of damage dealt to this creature this turn by other sources named Blazing Effigy",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            q,
+            QuantityRef::DamageDealtThisTurn {
+                source: Box::new(TargetFilter::Typed(TypedFilter::default().properties(
+                    vec![
+                        FilterProp::Another,
+                        FilterProp::Named {
+                            name: "Blazing Effigy".to_string(),
+                        },
+                    ]
+                ))),
+                target: Box::new(TargetFilter::SelfRef),
+                aggregate: AggregateFunction::Sum,
+                group_by: None,
+                damage_kind: DamageKindFilter::Any,
+                channel: DamageChannel::Total,
+            }
+        );
     }
 
     /// Regression: Chandra's Incinerator phrasing still parses to the

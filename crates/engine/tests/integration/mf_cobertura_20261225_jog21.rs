@@ -2191,3 +2191,91 @@ fn song_of_inspiration_below_fifteen_returns_without_life() {
     assert_eq!(bystander, Zone::Graveyard);
     assert_eq!(life, 20);
 }
+
+// ---------------------------------------------------------------------------
+// Blazing Effigy, Creature — Elemental 3/3, verbatim Scryfall Oracle text.
+// CR 120.1 + CR 201.2a: X adds the damage this Effigy was dealt this turn by
+// other sources named Blazing Effigy.
+// ---------------------------------------------------------------------------
+
+const BLAZING_EFFIGY: &str = "When this creature dies, it deals X damage to target creature, \
+where X is 3 plus the amount of damage dealt to this creature this turn by other sources named \
+Blazing Effigy.";
+
+/// P0 controls two Blazing Effigies; P1 controls a 20/20. P0 casts `killer`
+/// at the first Effigy: "Destroy target creature." kills Effigy B, whose
+/// death trigger hits Effigy A for 3; "Shock" deals 3 to Effigy A directly.
+/// Effigy A's own death trigger then targets the 20/20. Returns its damage.
+fn blazing_effigy_chain(killer: &str, killer_text: &str) -> u32 {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let effigy_a = sc
+        .add_creature_from_oracle(P0, "Blazing Effigy", 3, 3, BLAZING_EFFIGY)
+        .id();
+    let effigy_b = sc
+        .add_creature_from_oracle(P0, "Blazing Effigy", 3, 3, BLAZING_EFFIGY)
+        .id();
+    let big = sc.add_creature(P1, "Big", 20, 20).id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, killer, true, killer_text)
+        .id();
+    let first_target = if killer == "Shock" {
+        effigy_a
+    } else {
+        effigy_b
+    };
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(first_target)],
+                    },
+                );
+            }
+            WaitingFor::TriggerTargetSelection { .. } => {
+                // Effigy B's trigger hits Effigy A; Effigy A's hits the 20/20.
+                let a_alive = runner.state().objects[&effigy_a].zone == Zone::Battlefield;
+                let pick = if a_alive { effigy_a } else { big };
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(pick)],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert_eq!(runner.state().objects[&effigy_a].zone, Zone::Graveyard);
+    runner.state().objects[&big].damage_marked
+}
+
+#[test]
+fn blazing_effigy_adds_damage_from_another_effigy() {
+    assert_eq!(blazing_effigy_chain("Kill", "Destroy target creature."), 6);
+}
+
+#[test]
+fn blazing_effigy_ignores_damage_from_a_differently_named_source() {
+    assert_eq!(
+        blazing_effigy_chain("Shock", "Shock deals 3 damage to target creature."),
+        3
+    );
+}
