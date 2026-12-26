@@ -16767,6 +16767,46 @@ pub(super) fn strip_activated_constraints(text: &str) -> (String, ActivatedConst
             continue;
         }
 
+        // CR 602.5 + CR 500.1: "You can't activate this ability during [the]
+        // <phase or step>" (Djinn of Infinite Deceits: "during combat") is the
+        // negation of an "activate only during" window — the activation is legal
+        // in every other step. A player-scoped window ("during your upkeep")
+        // names whose turn too, so it is not read here. The instruction must open
+        // its own sentence.
+        if let Some((before, restriction)) = tp.rsplit_around("you can't activate this ability ") {
+            let phases = all_consuming(terminated(
+                preceded(
+                    tag::<_, _, OracleError<'_>>("during "),
+                    preceded(
+                        opt(tag("the ")),
+                        super::oracle_effect::conditions::parse_phase_name_set,
+                    ),
+                ),
+                opt(tag(".")),
+            ))
+            .parse(restriction.lower.trim_end())
+            .ok()
+            .map(|(_, phases)| phases);
+            if let Some(phases) = phases.filter(|_| is_empty_or_sentence_boundary(before.original))
+            {
+                constraints
+                    .restrictions
+                    .push(ActivationRestriction::RequiresCondition {
+                        condition: Some(ParsedCondition::Not {
+                            condition: Box::new(ParsedCondition::CurrentPhaseIs { phases }),
+                        }),
+                    });
+                remaining = before
+                    .original
+                    .trim_end_matches(|c: char| c == '.' || c == ',' || c.is_whitespace())
+                    .to_string();
+                if remaining.is_empty() {
+                    break;
+                }
+                continue;
+            }
+        }
+
         // CR 602.5b: Delegate bare "Activate only <timing>" phrases to the same
         // timing parser used by the "Any player may activate ... but only"
         // composition path. A lone condition ("Activate only if …") stays on its

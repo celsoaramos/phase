@@ -8665,6 +8665,22 @@ pub(crate) fn parse_phase_name_set(
         value(vec![Phase::EndCombat], tag("end of combat step")),
         value(vec![Phase::End], tag("end step")),
         value(vec![Phase::Cleanup], tag("cleanup step")),
+        // CR 506.1: bare "combat" names the whole combat phase ("You can't
+        // activate this ability during combat", Djinn of Infinite Deceits).
+        // Last, so every "combat …" step name above wins first.
+        value(
+            vec![
+                Phase::BeginCombat,
+                Phase::DeclareAttackers,
+                Phase::DeclareBlockers,
+                Phase::CombatDamage,
+                Phase::EndCombat,
+            ],
+            terminated(
+                tag("combat"),
+                nom::combinator::not(nom::character::complete::alpha1),
+            ),
+        ),
     ))
     .parse(input)
 }

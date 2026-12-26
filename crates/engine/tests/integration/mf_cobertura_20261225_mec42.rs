@@ -301,3 +301,71 @@ fn arsenal_thresher_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+// --- Djinn of Infinite Deceits --------------------------------------------------
+
+const DJINN: &str = "Flying\n{T}: Exchange control of two target nonlegendary creatures. You can't activate this ability during combat.";
+
+/// The Djinn and a bear for P0, a wolf for P1, at `phase` with P0 holding
+/// priority.
+fn djinn_board(phase: Phase) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(phase);
+    let djinn = sc
+        .add_creature_from_oracle(P0, "Djinn of Infinite Deceits", 2, 7, DJINN)
+        .with_subtypes(vec!["Djinn"])
+        .id();
+    let bear = sc.add_creature(P0, "Bear", 2, 2).id();
+    let wolf = sc.add_creature(P1, "Wolf", 3, 3).id();
+    let mut runner = sc.build();
+    engine::game::layers::flush_layers(runner.state_mut());
+    (runner, djinn, bear, wolf)
+}
+
+fn djinn_activation_offered(runner: &GameRunner, djinn: ObjectId) -> bool {
+    engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(|action| {
+            matches!(action, GameAction::ActivateAbility { source_id, .. } if *source_id == djinn)
+        })
+}
+
+/// CR 701.12a: outside combat the Djinn exchanges control of the two targets.
+#[test]
+fn djinn_of_infinite_deceits_exchanges_control_outside_combat() {
+    let (mut runner, djinn, bear, wolf) = djinn_board(Phase::PreCombatMain);
+    assert!(djinn_activation_offered(&runner, djinn));
+    runner
+        .activate(djinn, 0)
+        .target_objects(&[bear, wolf])
+        .resolve();
+    assert_eq!(runner.state().objects[&bear].controller, P1);
+    assert_eq!(runner.state().objects[&wolf].controller, P0);
+}
+
+/// CR 602.5 + CR 506.1: during combat the ability can't be activated.
+#[test]
+fn djinn_of_infinite_deceits_cant_be_activated_during_combat() {
+    for phase in [
+        Phase::BeginCombat,
+        Phase::DeclareAttackers,
+        Phase::EndCombat,
+    ] {
+        let (runner, djinn, _, _) = djinn_board(phase);
+        assert!(!djinn_activation_offered(&runner, djinn), "{phase:?}");
+    }
+}
+
+#[test]
+fn djinn_of_infinite_deceits_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Djinn of Infinite Deceits",
+            &["Flying"],
+            &["Creature"],
+            &["Djinn"],
+            DJINN
+        ),
+        Vec::<String>::new()
+    );
+}

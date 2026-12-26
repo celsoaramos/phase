@@ -3293,6 +3293,60 @@ fn combat_damage_window_activation_gate_maps_to_before_combat_damage() {
     );
 }
 
+/// CR 602.5 + CR 500.1: "You can't activate this ability during <phase or
+/// step>" negates the named window (Djinn of Infinite Deceits: "during
+/// combat", the bare name of the whole combat phase).
+#[test]
+fn cant_activate_during_window_negates_the_phase_set() {
+    let combat = vec![
+        Phase::BeginCombat,
+        Phase::DeclareAttackers,
+        Phase::DeclareBlockers,
+        Phase::CombatDamage,
+        Phase::EndCombat,
+    ];
+    for (text, phases) in [
+        (
+            "{T}: Draw a card. You can't activate this ability during combat.",
+            combat,
+        ),
+        (
+            "{T}: Draw a card. You can't activate this ability during the end step.",
+            vec![Phase::End],
+        ),
+        // A player-scoped window names whose turn as well; not read here.
+        (
+            "{T}: Draw a card. You can't activate this ability during your upkeep.",
+            vec![],
+        ),
+    ] {
+        let r = parse(text, "Probe", &[], &["Artifact"], &[]);
+        assert_eq!(r.abilities.len(), 1, "got {:#?}", r.abilities);
+        let ability = &r.abilities[0];
+        let negated = ability
+            .activation_restrictions
+            .iter()
+            .find_map(|restriction| match restriction {
+                ActivationRestriction::RequiresCondition {
+                    condition: Some(ParsedCondition::Not { condition }),
+                } => match condition.as_ref() {
+                    ParsedCondition::CurrentPhaseIs { phases } => Some(phases.clone()),
+                    _ => None,
+                },
+                _ => None,
+            });
+        if phases.is_empty() {
+            assert!(negated.is_none(), "{text:?}: {ability:?}");
+        } else {
+            assert_eq!(negated, Some(phases), "{text:?}");
+            assert!(
+                ability.sub_ability.is_none(),
+                "{text:?}: the restriction is not an effect"
+            );
+        }
+    }
+}
+
 #[test]
 fn legacy_play_this_ability_as_sorcery_records_activation_restriction() {
     let r = parse(
