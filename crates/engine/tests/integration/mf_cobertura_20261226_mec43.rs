@@ -2383,3 +2383,224 @@ fn chameleon_spirit_counts_only_the_chosen_color() {
     // Control: red counts only P2's Goblin.
     assert_eq!(chameleon_spirit_naming("Red"), ((1, 1), Zone::Battlefield));
 }
+
+const GURZIGOST: &str = "At the beginning of your upkeep, sacrifice this creature unless you put two cards from your graveyard on the bottom of your library.\n{G}{G}, Discard a card: You may have this creature assign its combat damage this turn as though it weren't blocked.";
+
+/// P0 controls Gurzigost with `in_graveyard` cards in its graveyard and
+/// reaches its upkeep. `pay` answers the "unless" prompt when one is offered.
+/// Returns (Gurzigost's zone, graveyard cards now on the library bottom,
+/// whether a payment prompt was offered).
+fn gurzigost_upkeep(in_graveyard: usize, pay: bool) -> (Zone, usize, bool) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::Untap);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let gurzigost = sc
+        .add_creature(P0, "Gurzigost", 6, 8)
+        .from_oracle_text(GURZIGOST)
+        .id();
+    let graveyard: Vec<ObjectId> = (0..in_graveyard)
+        .map(|i| {
+            sc.add_creature_to_graveyard(P0, &format!("Memory {i}"), 1, 1)
+                .id()
+        })
+        .collect();
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    let mut offered = false;
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::PayCost {
+                player, choices, ..
+            } => {
+                assert_eq!(player, P0);
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![choices[0]],
+                    })
+                    .expect("choose a graveyard card");
+            }
+            WaitingFor::UnlessPayment { player, .. } => {
+                assert_eq!(player, P0);
+                offered = true;
+                runner
+                    .act(GameAction::PayUnlessCost { pay })
+                    .expect("answer the unless");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    let library = &st.players[0].library;
+    let at_bottom = graveyard
+        .iter()
+        .filter(|id| {
+            st.objects[id].zone == Zone::Library
+                && library.iter().rev().take(2).any(|bottom| bottom == *id)
+        })
+        .count();
+    (st.objects[&gurzigost].zone, at_bottom, offered)
+}
+
+#[test]
+fn gurzigost_stays_when_two_graveyard_cards_go_to_the_library_bottom() {
+    assert_eq!(gurzigost_upkeep(3, true), (Zone::Battlefield, 2, true));
+}
+
+#[test]
+fn gurzigost_is_sacrificed_when_its_controller_declines() {
+    assert_eq!(gurzigost_upkeep(3, false), (Zone::Graveyard, 0, true));
+}
+
+#[test]
+fn gurzigost_is_sacrificed_without_two_graveyard_cards() {
+    // CR 118.3: a cost that can't be paid isn't paid; one card is not two.
+    let (zone, at_bottom, _) = gurzigost_upkeep(1, true);
+    assert_eq!((zone, at_bottom), (Zone::Graveyard, 0));
+}
+
+/// P0's Gurzigost (6/8) attacks P1 and is blocked by a 2/4 Wall. When
+/// `activate`, P0 first pays {G}{G} and discards a card for its ability and
+/// says yes to "you may". Returns P1's life after combat, the damage on the
+/// Wall, and the assignment modes Gurzigost was offered.
+fn gurzigost_blocked(
+    activate: bool,
+) -> (
+    i32,
+    u32,
+    Vec<engine::types::game_state::CombatDamageAssignmentMode>,
+) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CombatDamageAssignmentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let gurzigost = sc
+        .add_creature(P0, "Gurzigost", 6, 8)
+        .from_oracle_text(GURZIGOST)
+        .id();
+    let wall = sc.add_creature(P1, "Wall", 2, 4).id();
+    sc.add_card_to_hand(P0, "Spare Card");
+    sc.with_mana_pool(
+        P0,
+        (0..2)
+            .map(|_| ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    if activate {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: gurzigost,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("activate");
+        for _ in 0..20 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::OptionalEffectChoice { .. } => {
+                    runner
+                        .act(GameAction::DecideOptionalEffect { accept: true })
+                        .expect("yes");
+                }
+                WaitingFor::PayCost { choices, .. } => {
+                    runner
+                        .act(GameAction::SelectCards {
+                            cards: vec![choices[0]],
+                        })
+                        .expect("discard");
+                }
+                WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                    runner.act(GameAction::PassPriority).expect("pass");
+                }
+                WaitingFor::Priority { .. } => break,
+                other => panic!("unexpected prompt: {other:?}"),
+            }
+        }
+        assert!(
+            runner.state().players[0].hand.is_empty(),
+            "a card was discarded"
+        );
+    }
+    runner.advance_to_combat();
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(gurzigost, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("attack");
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .declare_blockers(&[(wall, gurzigost)])
+                    .expect("block");
+            }
+            WaitingFor::AssignCombatDamage {
+                total_damage,
+                blockers,
+                assignment_modes,
+                ..
+            } => {
+                offered = assignment_modes.clone();
+                let action =
+                    if assignment_modes.contains(&CombatDamageAssignmentMode::AsThoughUnblocked) {
+                        GameAction::AssignCombatDamage {
+                            mode: CombatDamageAssignmentMode::AsThoughUnblocked,
+                            assignments: vec![],
+                            trample_damage: 0,
+                            controller_damage: 0,
+                        }
+                    } else {
+                        GameAction::AssignCombatDamage {
+                            mode: CombatDamageAssignmentMode::Normal,
+                            assignments: vec![(blockers[0].blocker_id, total_damage)],
+                            trample_damage: 0,
+                            controller_damage: 0,
+                        }
+                    };
+                runner.act(action).expect("assign");
+            }
+            WaitingFor::Priority { .. }
+                if matches!(
+                    runner.state().phase,
+                    Phase::EndCombat | Phase::PostCombatMain
+                ) =>
+            {
+                break
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    (runner.life(P1), st.objects[&wall].damage_marked, offered)
+}
+
+#[test]
+fn gurzigost_activation_lets_it_assign_damage_as_though_unblocked() {
+    use engine::types::game_state::CombatDamageAssignmentMode;
+    let (life, wall_damage, offered) = gurzigost_blocked(true);
+    assert!(offered.contains(&CombatDamageAssignmentMode::AsThoughUnblocked));
+    assert_eq!((life, wall_damage), (14, 0));
+}
+
+#[test]
+fn gurzigost_without_activation_damages_its_blocker() {
+    use engine::types::game_state::CombatDamageAssignmentMode;
+    let (life, _, offered) = gurzigost_blocked(false);
+    assert!(!offered.contains(&CombatDamageAssignmentMode::AsThoughUnblocked));
+    assert_eq!(life, 20);
+}

@@ -23906,8 +23906,9 @@ impl AbilityCost {
             }
             // CR 118.3 + CR 400.3: "put a card from your graveyard on the bottom of your
             // library" (Anurid Scavenger) — one chosen card per leg, to its owner's library.
+            // "Put two cards …" (Gurzigost) is that many such legs.
             | Effect::PutAtLibraryPosition {
-                count: QuantityExpr::Fixed { value: 1 },
+                count: QuantityExpr::Fixed { value: 1.. },
                 target: filter @ TargetFilter::Typed(_),
                 ..
             } => Some(filter),

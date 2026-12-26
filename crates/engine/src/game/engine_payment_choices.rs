@@ -1627,12 +1627,13 @@ pub(super) fn handle_unless_payment(
         // payer chooses ("put a +1/+1 counter on a creature an opponent
         // controls") — one choice per repetition, then the whole set is paid.
         if let Some((effect, legs)) = chosen_object_effect_legs(&cost) {
+            let effect = effect.into_owned();
             let unless = crate::types::game_state::UnlessCostResume {
                 pending_effect: pending_effect.ability.clone(),
                 trigger_event: trigger_event.clone(),
             };
             if let Some(prompt) =
-                chosen_object_leg_prompt(state, player, effect, Vec::new(), legs, unless)?
+                chosen_object_leg_prompt(state, player, &effect, Vec::new(), legs, unless)?
             {
                 state.waiting_for = prompt;
                 return Ok(action_result(events, state.waiting_for.clone()));
@@ -2503,11 +2504,31 @@ pub(super) fn finish_unless_tap_payment(
 /// payment — the effect and how many separate choices the payment takes. A
 /// single leg is the cost itself; `expand_per_counter` repeats it as a
 /// `Composite` of identical legs, one per age counter.
-fn chosen_object_effect_legs(cost: &AbilityCost) -> Option<(&Effect, u32)> {
-    fn leg_effect(leg: &AbilityCost) -> Option<&Effect> {
+fn chosen_object_effect_legs(cost: &AbilityCost) -> Option<(std::borrow::Cow<'_, Effect>, u32)> {
+    use crate::types::ability::QuantityExpr;
+    use std::borrow::Cow;
+    /// CR 118.3: one leg's effect and how many objects the leg names. "Put
+    /// two cards from your graveyard on the bottom of your library"
+    /// (Gurzigost) is two one-card choices.
+    fn leg_effect(leg: &AbilityCost) -> Option<(Cow<'_, Effect>, u32)> {
         match leg {
             AbilityCost::EffectCost { effect } if leg.chosen_object_effect_filter().is_some() => {
-                Some(effect.as_ref())
+                Some(match effect.as_ref() {
+                    Effect::PutAtLibraryPosition {
+                        count: QuantityExpr::Fixed { value },
+                        ..
+                    } if *value > 1 => {
+                        let mut single = effect.as_ref().clone();
+                        if let Effect::PutAtLibraryPosition { count, .. } = &mut single {
+                            *count = QuantityExpr::Fixed { value: 1 };
+                        }
+                        (
+                            Cow::Owned(single),
+                            u32::try_from(*value).unwrap_or(u32::MAX),
+                        )
+                    }
+                    single => (Cow::Borrowed(single), 1),
+                })
             }
             _ => None,
         }
@@ -2515,12 +2536,13 @@ fn chosen_object_effect_legs(cost: &AbilityCost) -> Option<(&Effect, u32)> {
     match cost {
         AbilityCost::Composite { costs } => {
             let (first, rest) = costs.split_first()?;
-            let effect = leg_effect(first)?;
-            rest.iter()
-                .all(|leg| leg == first)
-                .then(|| (effect, u32::try_from(costs.len()).unwrap_or(u32::MAX)))
+            let (effect, per_leg) = leg_effect(first)?;
+            rest.iter().all(|leg| leg == first).then(|| {
+                let legs = u32::try_from(costs.len()).unwrap_or(u32::MAX);
+                (effect, legs.saturating_mul(per_leg))
+            })
         }
-        leaf => leg_effect(leaf).map(|effect| (effect, 1)),
+        leaf => leg_effect(leaf),
     }
 }
 
@@ -2647,7 +2669,7 @@ pub(super) fn chosen_object_effect_cost_impossible(
     cost: &AbilityCost,
 ) -> bool {
     chosen_object_effect_legs(cost).is_some_and(|(effect, legs)| {
-        !chosen_object_legs_payable(state, payer, source_id, effect, legs)
+        !chosen_object_legs_payable(state, payer, source_id, &effect, legs)
     })
 }
 
