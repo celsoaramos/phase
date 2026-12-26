@@ -9553,6 +9553,25 @@ fn pending_next_spell_modifier_index(
     })
 }
 
+/// CR 118.9 + CR 601.2b: the alternative cost a pending "rather than pay the
+/// mana cost of the next spell you cast this turn, you may pay …" grant offers
+/// this cast (Marshland Bloodcaster), if any. The grant is used up by the cast
+/// whichever cost is paid (`consume_pending_next_spell_modifiers`).
+pub(super) fn pending_next_spell_alternative_cost(
+    state: &GameState,
+    caster: PlayerId,
+    spell_id: ObjectId,
+) -> Option<AbilityCost> {
+    state.pending_next_spell_modifiers.iter().find_map(|entry| {
+        let NextSpellModifier::AlternativeCost { cost } = &entry.modifier else {
+            return None;
+        };
+        (entry.player == caster
+            && spell_matches_pending_next_spell_filter(state, caster, spell_id, entry, false))
+        .then(|| cost.clone())
+    })
+}
+
 /// CR 601.2f: Apply keyword/flash grants from matching pending next-spell
 /// modifiers. `fused` projects a pre-payment fused split spell with its COMBINED
 /// characteristics (CR 702.102b) so a filtered next-spell grant matches the fused
@@ -9581,7 +9600,8 @@ fn apply_pending_next_spell_keyword_grants(
             NextSpellModifier::CastAsThoughFlash
             | NextSpellModifier::CantBeCountered
             | NextSpellModifier::WithoutPayingManaCost
-            | NextSpellModifier::EntersWithCounter { .. } => {}
+            | NextSpellModifier::EntersWithCounter { .. }
+            | NextSpellModifier::AlternativeCost { .. } => {}
         }
     }
 }
@@ -9616,7 +9636,8 @@ pub(super) fn apply_pending_next_spell_stack_grants(
             NextSpellModifier::CantBeCountered
             | NextSpellModifier::HasKeyword { .. }
             | NextSpellModifier::CastAsThoughFlash
-            | NextSpellModifier::WithoutPayingManaCost => None,
+            | NextSpellModifier::WithoutPayingManaCost
+            | NextSpellModifier::AlternativeCost { .. } => None,
         })
         .collect();
     for counter_type in entry_counters {

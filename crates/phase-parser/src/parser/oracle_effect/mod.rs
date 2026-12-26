@@ -9163,8 +9163,63 @@ pub(crate) fn parse_next_spell_entry_counter_sentence(lower: &str) -> Option<Cou
         NextSpellModifier::CantBeCountered
         | NextSpellModifier::HasKeyword { .. }
         | NextSpellModifier::CastAsThoughFlash
-        | NextSpellModifier::WithoutPayingManaCost => None,
+        | NextSpellModifier::WithoutPayingManaCost
+        | NextSpellModifier::AlternativeCost { .. } => None,
     }
+}
+
+/// CR 118.9 + CR 601.2b: "Rather than pay the mana cost of the next [type]
+/// spell you cast this turn, you may pay <cost>" (Marshland Bloodcaster) — an
+/// optional alternative cost for the caster's next qualifying spell, carried
+/// as a [`NextSpellModifier::AlternativeCost`] grant. Only the controller's own
+/// "this turn" subject and a cost the alternative-cost reader understands are
+/// accepted; anything else stays unparsed.
+#[inline(never)]
+fn try_parse_next_spell_alternative_cost(tp: TextPair) -> Option<ParsedEffectClause> {
+    // Only the controller's own "this turn" grant is modeled; the comma after
+    // the subject replaces the trailing space `parse_next_spell_subject` reads.
+    let (cost_text, filter_text) = delimited(
+        tag::<_, _, OracleError<'_>>("rather than pay the mana cost of the next "),
+        take_until("spell you cast this turn, "),
+        (tag("spell you cast this turn, "), tag("you may pay ")),
+    )
+    .parse(tp.lower)
+    .ok()?;
+    let (_, cost) = all_consuming(parse_life_equal_to_spell_mana_value)
+        .parse(cost_text.trim_end_matches('.').trim_end())
+        .ok()?;
+    let filter_text = filter_text.trim();
+    let (filter, type_remainder) = parse_type_phrase_folding(filter_text);
+    if !type_remainder.trim().is_empty()
+        || (!filter_text.is_empty() && matches!(filter, TargetFilter::Any))
+    {
+        return None;
+    }
+    Some(parsed_clause(Effect::GrantNextSpellAbility {
+        modifier: NextSpellModifier::AlternativeCost { cost },
+        player: PlayerScope::Controller,
+        spell_filter: (!filter_text.is_empty()).then_some(filter),
+    }))
+}
+
+/// CR 119.4 + CR 202.3: "life equal to that spell's / its mana value" — a
+/// life payment sized by the mana value of the spell being cast.
+fn parse_life_equal_to_spell_mana_value(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::AbilityCost> {
+    value(
+        crate::types::ability::AbilityCost::PayLife {
+            amount: QuantityExpr::Ref {
+                qty: QuantityRef::SelfManaValue,
+            },
+        },
+        (
+            tag("life equal to "),
+            alt((tag("that spell's"), tag("the spell's"), tag("its"))),
+            tag(" mana value"),
+        ),
+    )
+    .parse(input)
 }
 
 /// CR 601.2f: the modification a "the next … spell" grant gives the spell —
@@ -18097,6 +18152,11 @@ fn parse_effect_clause_inner_with_damage_context(
     // CR 601.2f: "the next [type] spell you cast this turn [costs {N|X} less
     // to cast / has keyword / can't be countered / etc.]"
     if let Some(clause) = try_parse_grant_next_spell_ability(tp) {
+        return clause;
+    }
+    // CR 118.9: "rather than pay the mana cost of the next spell you cast this
+    // turn, you may pay <cost>"
+    if let Some(clause) = try_parse_next_spell_alternative_cost(tp) {
         return clause;
     }
 

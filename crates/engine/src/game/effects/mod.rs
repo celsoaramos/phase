@@ -13611,7 +13611,8 @@ fn effect_fields_read_filter_population(
                     crate::types::game_state::NextSpellModifier::CantBeCountered
                     | crate::types::game_state::NextSpellModifier::CastAsThoughFlash
                     | crate::types::game_state::NextSpellModifier::WithoutPayingManaCost
-                    | crate::types::game_state::NextSpellModifier::EntersWithCounter { .. } => {
+                    | crate::types::game_state::NextSpellModifier::EntersWithCounter { .. }
+                    | crate::types::game_state::NextSpellModifier::AlternativeCost { .. } => {
                         false
                     }
                 }
