@@ -8006,6 +8006,11 @@ fn try_parse_choose_exiled_anaphor(
         Ok((rest, _)) => (rest, CardSelectionMode::Random),
         Err(_) => (rest_after, CardSelectionMode::Chosen),
     };
+    // The participle may come as a relative clause ("a card at random that
+    // was exiled with ~" — Skyship Weatherlight); it names the same pile.
+    let (rest_after, _) = opt(alt((tag::<_, _, E>(" that was"), tag(" that were"))))
+        .parse(rest_after)
+        .ok()?;
 
     // "exiled this way" — two referents, split on the type qualifier:
     // * Untyped ("choose a card exiled this way") — the chain's tracked set

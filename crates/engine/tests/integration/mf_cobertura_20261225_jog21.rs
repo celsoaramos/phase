@@ -2785,3 +2785,98 @@ fn metzali_destroys_nothing_when_no_creature_attacked() {
         (Zone::Battlefield, Zone::Battlefield, Zone::Battlefield)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Skyship Weatherlight {4} Legendary Artifact, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const SKYSHIP_WEATHERLIGHT: &str = "When Skyship Weatherlight enters, search your library for \
+any number of artifact and/or creature cards, exile them, then shuffle.\n{4}, {T}: Choose a card \
+at random that was exiled with Skyship Weatherlight. Put that card into its owner's hand.";
+
+/// P0 casts Skyship Weatherlight, exiling the named library cards with its
+/// trigger, while another card sits in exile already; then activates its
+/// last ability. Returns the names of P0's hand and of the exile zone.
+fn skyship(pick: &[&str]) -> (Vec<String>, Vec<String>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..8 {
+        sc.add_basic_land(P0, ManaColor::Blue);
+    }
+    sc.with_library_top(P1, &["Theirs A", "Theirs B"]);
+    sc.add_creature_to_library_top(P0, "Library Bear", 2, 2);
+    sc.add_creature_to_library_top(P0, "Library Elk", 3, 3);
+    sc.add_land_to_library_top(P0, "Library Island");
+    sc.add_creature_to_exile(P0, "Stranger in Exile", 1, 1);
+    let skyship = sc
+        .add_artifact_to_hand_from_oracle(P0, "Skyship Weatherlight", SKYSHIP_WEATHERLIGHT)
+        .with_mana_cost(engine::types::mana::ManaCost::Cost {
+            generic: 4,
+            shards: vec![],
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&skyship].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: skyship,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::SearchChoice { cards, .. } => {
+                let picked: Vec<ObjectId> = cards
+                    .iter()
+                    .copied()
+                    .filter(|id| pick.contains(&runner.state().objects[id].name.as_str()))
+                    .collect();
+                assert_eq!(picked.len(), pick.len(), "every pick is offered");
+                act(&mut runner, GameAction::SelectCards { cards: picked });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert_eq!(runner.state().objects[&skyship].zone, Zone::Battlefield);
+    activate_described(&mut runner, skyship, "at random");
+    let names_in = |zone: Zone| {
+        let mut names: Vec<String> = runner
+            .state()
+            .objects
+            .values()
+            .filter(|o| o.zone == zone && o.owner == P0)
+            .map(|o| o.name.clone())
+            .collect();
+        names.sort();
+        names
+    };
+    (names_in(Zone::Hand), names_in(Zone::Exile))
+}
+
+#[test]
+fn skyship_weatherlight_returns_a_card_it_exiled() {
+    // CR 607.2a + CR 608.2d: the only card exiled with Skyship is the random
+    // pick; the card exiled some other way is not a candidate.
+    assert_eq!(
+        skyship(&["Library Elk"]),
+        (
+            vec!["Library Elk".to_string()],
+            vec!["Stranger in Exile".to_string()]
+        )
+    );
+}
+
+#[test]
+fn skyship_weatherlight_with_nothing_exiled_returns_nothing() {
+    assert_eq!(
+        skyship(&[]),
+        (Vec::<String>::new(), vec!["Stranger in Exile".to_string()])
+    );
+}
