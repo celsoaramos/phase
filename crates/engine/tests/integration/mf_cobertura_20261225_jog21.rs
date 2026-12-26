@@ -1,0 +1,1829 @@
+//! Coverage block jog21 (lane A): engine tests that play each card.
+
+use engine::game::scenario::{GameRunner, GameScenario, P0};
+use engine::types::ability::{AbilityKind, TargetRef};
+use engine::types::actions::GameAction;
+use engine::types::events::GameEvent;
+use engine::types::game_state::{ManaChoice, WaitingFor};
+use engine::types::mana::{ManaColor, ManaType};
+use engine::types::phase::Phase;
+use engine::types::zones::Zone;
+
+fn act(runner: &mut GameRunner, action: GameAction) -> Vec<GameEvent> {
+    let waiting = runner.state().waiting_for.clone();
+    runner
+        .act(action.clone())
+        .unwrap_or_else(|err| panic!("{action:?} at {waiting:?} failed: {err:?}"))
+        .events
+}
+
+// ---------------------------------------------------------------------------
+// Tamiyo, Seasoned Scholar (back face of Tamiyo, Inquisitive Student),
+// Legendary Planeswalker — Tamiyo, loyalty 2, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const TAMIYO_SEASONED_SCHOLAR: &str = "+2: Until your next turn, whenever a creature attacks \
+you or a planeswalker you control, it gets -1/-0 until end of turn.\n\u{2212}3: Return target \
+instant or sorcery card from your graveyard to your hand. If it's a green card, add one mana of \
+any color.\n\u{2212}7: Draw cards equal to half the number of cards in your library, rounded up. \
+You get an emblem with \"You have no maximum hand size.\"";
+
+/// P0 activates Tamiyo's −3 on a graveyard instant of `color`. Returns the
+/// card's zone afterwards and the mana in P0's pool.
+fn tamiyo_minus_three(color: ManaColor) -> (Zone, usize) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let tamiyo = sc
+        .add_planeswalker_from_oracle(
+            P0,
+            "Tamiyo, Seasoned Scholar",
+            "Tamiyo",
+            5,
+            TAMIYO_SEASONED_SCHOLAR,
+        )
+        .id();
+    let card = sc
+        .add_spell_to_graveyard(P0, "Graveyard Instant", true)
+        .with_color(vec![color])
+        .id();
+    let mut runner = sc.build();
+    let index = runner.state().objects[&tamiyo]
+        .abilities
+        .iter()
+        .position(|a| {
+            matches!(a.kind, AbilityKind::Activated)
+                && a.description
+                    .as_deref()
+                    .is_some_and(|d| d.contains("Return target instant"))
+        })
+        .expect("Tamiyo has the -3 ability");
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: tamiyo,
+            ability_index: index,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(card)],
+                    },
+                );
+            }
+            WaitingFor::ChooseManaColor { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::ChooseManaColor {
+                        choice: ManaChoice::SingleColor(ManaType::Red),
+                        count: 1,
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    (
+        runner.state().objects[&card].zone,
+        runner.state().players[0].mana_pool.total(),
+    )
+}
+
+#[test]
+fn tamiyo_minus_three_returning_a_green_card_adds_one_mana() {
+    // CR 105.2 + CR 608.2c: "it" is the returned card, and it is green.
+    assert_eq!(tamiyo_minus_three(ManaColor::Green), (Zone::Hand, 1));
+}
+
+#[test]
+fn tamiyo_minus_three_returning_a_blue_card_adds_nothing() {
+    assert_eq!(tamiyo_minus_three(ManaColor::Blue), (Zone::Hand, 0));
+}
+
+// ---------------------------------------------------------------------------
+// Become Brutes {1}{R} Sorcery, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const BECOME_BRUTES: &str = "One or two target creatures each gain haste until end of turn. \
+For each of those creatures, create a Monster Role token attached to it. (If you control another \
+Role on it, put that one into the graveyard. Enchanted creature gets +1/+1 and has trample.)";
+
+/// P0 casts Become Brutes on `targets` (indices into two 2/2 bears). Returns,
+/// for each bear, (Roles attached to it, its power, has trample, has haste).
+fn become_brutes(targets: &[usize]) -> Vec<(usize, i32, bool, bool)> {
+    use engine::types::keywords::Keyword;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_basic_land(P0, ManaColor::Red);
+    sc.add_basic_land(P0, ManaColor::Red);
+    let bears = [
+        sc.add_creature(P0, "Bear A", 2, 2).id(),
+        sc.add_creature(P0, "Bear B", 2, 2).id(),
+    ];
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Become Brutes", false, BECOME_BRUTES)
+        .with_mana_cost(engine::types::mana::ManaCost::Cost {
+            generic: 1,
+            shards: vec![engine::types::mana::ManaCostShard::Red],
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: targets
+                            .iter()
+                            .map(|&i| TargetRef::Object(bears[i]))
+                            .collect(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let state = runner.state();
+    bears
+        .iter()
+        .map(|&bear| {
+            let roles = state
+                .objects
+                .values()
+                .filter(|obj| {
+                    obj.zone == Zone::Battlefield
+                        && obj.attached_to
+                            == Some(engine::game::game_object::AttachTarget::Object(bear))
+                })
+                .count();
+            let obj = &state.objects[&bear];
+            (
+                roles,
+                obj.power.unwrap_or_default(),
+                obj.has_keyword(&Keyword::Trample),
+                obj.has_keyword(&Keyword::Haste),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn become_brutes_attaches_a_monster_role_to_each_target() {
+    // CR 608.2c + CR 303.4i: one Role per target, each attached to its target.
+    assert_eq!(
+        become_brutes(&[0, 1]),
+        vec![(1, 3, true, true), (1, 3, true, true)]
+    );
+}
+
+#[test]
+fn become_brutes_with_one_target_leaves_the_other_creature_alone() {
+    assert_eq!(
+        become_brutes(&[0]),
+        vec![(1, 3, true, true), (0, 2, false, false)]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Woodcaller Automaton {10} Artifact Creature — Construct 8/8, Prototype
+// {2}{G}{G} — 3/3. The ETB line, verbatim Scryfall Oracle text. The test casts
+// a 4/4 stand-in for {2}{G}{G}, so the animated land's 4/4 can only come from
+// the Automaton's own power and toughness.
+// ---------------------------------------------------------------------------
+
+const WOODCALLER_ETB: &str = "When this creature enters, if you cast it, untap target land you \
+control. It becomes a Treefolk creature with haste and base power and toughness equal to this \
+creature's power and toughness. It's still a land.";
+
+/// Returns, for the targeted Forest, (is a creature, is a land, power,
+/// toughness, tapped, has haste) after Woodcaller Automaton enters — cast
+/// when `cast` is true, else put straight onto the battlefield.
+fn woodcaller(cast: bool) -> (bool, bool, Option<i32>, Option<i32>, bool, bool) {
+    use engine::types::card_type::CoreType;
+    use engine::types::keywords::Keyword;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let forests: Vec<_> = (0..4)
+        .map(|_| sc.add_basic_land(P0, ManaColor::Green))
+        .collect();
+    let forest = forests[0];
+    let automaton = if cast {
+        sc.add_creature_to_hand_from_oracle(P0, "Woodcaller Automaton", 4, 4, WOODCALLER_ETB)
+            .with_mana_cost(engine::types::mana::ManaCost::Cost {
+                generic: 2,
+                shards: vec![engine::types::mana::ManaCostShard::Green; 2],
+            })
+            .id()
+    } else {
+        sc.add_creature_from_oracle(P0, "Woodcaller Automaton", 4, 4, WOODCALLER_ETB)
+            .id()
+    };
+    let mut runner = sc.build();
+    if cast {
+        let card_id = runner.state().objects[&automaton].card_id;
+        act(
+            &mut runner,
+            GameAction::CastSpell {
+                object_id: automaton,
+                card_id,
+                targets: vec![],
+                payment_mode: Default::default(),
+            },
+        );
+        for _ in 0..12 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                    act(
+                        &mut runner,
+                        GameAction::SelectTargets {
+                            targets: vec![TargetRef::Object(forest)],
+                        },
+                    );
+                }
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    act(&mut runner, GameAction::PassPriority);
+                }
+                other => panic!("unexpected prompt: {other:?}"),
+            }
+        }
+        assert_eq!(runner.state().objects[&automaton].zone, Zone::Battlefield);
+    }
+    let obj = &runner.state().objects[&forest];
+    (
+        obj.card_types.core_types.contains(&CoreType::Creature),
+        obj.card_types.core_types.contains(&CoreType::Land),
+        obj.power,
+        obj.toughness,
+        obj.tapped,
+        obj.has_keyword(&Keyword::Haste),
+    )
+}
+
+#[test]
+fn woodcaller_automaton_cast_animates_a_land_with_its_own_power_and_toughness() {
+    // CR 208.4a + CR 613.4b: base P/T from the Automaton's power and toughness;
+    // CR 205.1b: it's still a land.
+    assert_eq!(
+        woodcaller(true),
+        (true, true, Some(4), Some(4), false, true)
+    );
+}
+
+#[test]
+fn woodcaller_automaton_not_cast_leaves_the_land_alone() {
+    let (creature, land, _, _, tapped, haste) = woodcaller(false);
+    assert_eq!((creature, land, tapped, haste), (false, true, false, false));
+}
+
+// ---------------------------------------------------------------------------
+// Thrull Surgeon {1}{B} Creature — Thrull 1/1, verbatim Scryfall Oracle text:
+// the looking player chooses.
+// ---------------------------------------------------------------------------
+
+const THRULL_SURGEON: &str = "{1}{B}, Sacrifice this creature: Look at target player's hand \
+and choose a card from it. That player discards that card. Activate only as a sorcery.";
+
+/// Drives a hand look by P0 at P1's hand ("Alpha", "Beta", "Gamma"), choosing
+/// the cards named in `picks` whenever a card choice is asked. Returns who was
+/// asked each card choice, P1's graveyard, and P1's top two library cards.
+fn drive_hand_look(runner: &mut GameRunner, picks: &[&str]) -> (Vec<u8>, Vec<String>, Vec<String>) {
+    let mut asked = Vec::new();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                act(
+                    runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Player(engine::game::scenario::P1)],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(runner, GameAction::PassPriority);
+            }
+            other => {
+                asked.push(other.acting_player().map_or(255, |p| p.0));
+                let wanted: Vec<_> = runner
+                    .state()
+                    .objects
+                    .values()
+                    .filter(|o| picks.contains(&o.name.as_str()) && o.zone == Zone::Hand)
+                    .map(|o| o.id)
+                    .collect();
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .find(|a| match a {
+                        GameAction::SelectCards { cards } => {
+                            !cards.is_empty() && cards.iter().all(|c| wanted.contains(c))
+                        }
+                        _ => false,
+                    })
+                    .unwrap_or_else(|| panic!("no pick of {picks:?} at {other:?}"));
+                act(runner, action);
+            }
+        }
+    }
+    let state = runner.state();
+    let mut graveyard: Vec<String> = state.players[1]
+        .graveyard
+        .iter()
+        .map(|id| state.objects[id].name.clone())
+        .collect();
+    graveyard.sort();
+    let mut top: Vec<String> = state.players[1]
+        .library
+        .iter()
+        .take(2)
+        .map(|id| state.objects[id].name.clone())
+        .collect();
+    top.sort();
+    (asked, graveyard, top)
+}
+
+#[test]
+fn thrull_surgeon_discards_the_card_its_controller_chose() {
+    // CR 608.2d + CR 701.20e: P0 looks and chooses; P1 discards that card.
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_basic_land(P0, ManaColor::Black);
+    sc.add_basic_land(P0, ManaColor::Black);
+    sc.with_cards_in_hand(engine::game::scenario::P1, &["Alpha", "Beta", "Gamma"]);
+    let surgeon = sc
+        .add_creature_from_oracle(P0, "Thrull Surgeon", 1, 1, THRULL_SURGEON)
+        .id();
+    let mut runner = sc.build();
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: surgeon,
+            ability_index: 0,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        },
+    );
+    let (asked, graveyard, _) = drive_hand_look(&mut runner, &["Gamma"]);
+    assert_eq!(asked, vec![0], "only the Surgeon's controller chooses");
+    assert_eq!(graveyard, vec!["Gamma".to_string()]);
+    assert_eq!(runner.state().players[1].hand.len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// Bag of Tricks {1}{G} Artifact, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const BAG_OF_TRICKS: &str = "{4}{G}, {T}: Roll a d8. Reveal cards from the top of your library \
+until you reveal a creature card with mana value equal to the result. Put that card onto the \
+battlefield and the rest on the bottom of your library in a random order.";
+
+/// P0 activates Bag of Tricks over a library holding one creature of each mana
+/// value 1..=8 (the higher ones nearer the top). Returns the die result and
+/// the mana values of the creatures P0 controls afterwards.
+fn bag_of_tricks(seed: u64) -> (u32, Vec<u32>) {
+    let mut sc = GameScenario::new_n_player(2, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..5 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    let bag = sc
+        .add_artifact_from_oracle(P0, "Bag of Tricks", BAG_OF_TRICKS)
+        .id();
+    for mv in 1..=8u32 {
+        sc.add_creature_to_library_top(P0, &format!("Creature MV {mv}"), 1, 1)
+            .with_mana_cost(engine::types::mana::ManaCost::Cost {
+                generic: mv,
+                shards: vec![],
+            });
+    }
+    let mut runner = sc.build();
+    let mut events = act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: bag,
+            ability_index: 0,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                events.extend(act(&mut runner, GameAction::PassPriority));
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let rolled: Vec<u32> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::DieRolled { result, .. } => result.map(u32::from),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rolled.len(), 1, "{events:?}");
+    let state = runner.state();
+    let mut creatures: Vec<u32> = state
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name.starts_with("Creature MV "))
+        .map(|o| o.mana_cost.mana_value())
+        .collect();
+    creatures.sort();
+    assert_eq!(
+        state.players[0].library.len(),
+        7,
+        "the rest stay in the library"
+    );
+    (rolled[0], creatures)
+}
+
+#[test]
+fn bag_of_tricks_puts_the_creature_with_the_rolled_mana_value_onto_the_battlefield() {
+    // CR 706.2 + CR 701.20a: the reveal stops at the creature whose mana value
+    // equals the result; try several seeds so more than one result is played.
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..12 {
+        let (result, creatures) = bag_of_tricks(seed);
+        assert_eq!(creatures, vec![result], "seed {seed}");
+        seen.insert(result);
+    }
+    assert!(
+        seen.len() > 1,
+        "the seeds produced one result only: {seen:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// March of Burgeoning Life {X}{G} Instant, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const MARCH_OF_BURGEONING_LIFE: &str = "As an additional cost to cast this spell, you may exile \
+any number of green cards from your hand. This spell costs {2} less to cast for each card exiled \
+this way.\nChoose target creature with mana value less than X. Search your library for a creature \
+card with the same name as that creature, put it onto the battlefield tapped, then shuffle.";
+
+/// P0 casts March of Burgeoning Life for `x`, trying to target P1's "Giant"
+/// (mana value 3) and falling back to P1's "Bear" (mana value 1) when the
+/// Giant is not a legal target. Returns the names of the tapped creatures P0
+/// controls afterwards.
+fn march_of_burgeoning_life(x: u32) -> Vec<String> {
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..5 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    let bear = sc
+        .add_creature(engine::game::scenario::P1, "Bear", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::Green],
+        })
+        .id();
+    let giant = sc
+        .add_creature(engine::game::scenario::P1, "Giant", 4, 4)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Green],
+        })
+        .id();
+    sc.add_creature_to_library_top(P0, "Bear", 2, 2);
+    sc.add_creature_to_library_top(P0, "Giant", 4, 4);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "March of Burgeoning Life",
+            true,
+            MARCH_OF_BURGEONING_LIFE,
+        )
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::X, ManaCostShard::Green],
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseXValue { .. } => {
+                act(&mut runner, GameAction::ChooseX { value: x });
+            }
+            // No green card is exiled for the cost reduction.
+            WaitingFor::OptionalCostChoice { .. } => {
+                act(&mut runner, GameAction::DecideOptionalCost { index: 1 });
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                let giant_taken = runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(giant)],
+                    })
+                    .is_ok();
+                if !giant_taken
+                    || matches!(
+                        runner.state().waiting_for,
+                        WaitingFor::TargetSelection { .. }
+                            | WaitingFor::TriggerTargetSelection { .. }
+                    )
+                {
+                    act(
+                        &mut runner,
+                        GameAction::SelectTargets {
+                            targets: vec![TargetRef::Object(bear)],
+                        },
+                    );
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .find(|a| match a {
+                        GameAction::SelectCards { cards } => cards.len() == 1,
+                        _ => false,
+                    })
+                    .unwrap_or_else(|| panic!("unexpected prompt: {other:?}"));
+                act(&mut runner, action);
+            }
+        }
+    }
+    let mut names: Vec<String> = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.controller == P0 && o.tapped)
+        .filter(|o| o.name == "Bear" || o.name == "Giant")
+        .map(|o| o.name.clone())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn march_of_burgeoning_life_targets_only_below_x_and_fetches_the_namesake() {
+    // CR 202.3 + CR 107.3: mana value less than X = 2 refuses the Giant (3),
+    // so the Bear (1) is the target and its namesake enters tapped.
+    assert_eq!(march_of_burgeoning_life(2), vec!["Bear".to_string()]);
+    // Control: with X = 4 the Giant (3) is legal and its namesake is fetched.
+    assert_eq!(march_of_burgeoning_life(4), vec!["Giant".to_string()]);
+}
+
+// ---------------------------------------------------------------------------
+// Cogwork Spy {3} Artifact Creature — Bird Construct 2/1 and Lore Seeker {2}
+// Artifact Creature — Construct 2/2, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const COGWORK_SPY: &str = "Reveal this card as you draft it. You may look at the next card \
+drafted from this booster pack.\nFlying";
+
+const LORE_SEEKER: &str = "Reveal this card as you draft it. After you draft this card, you may \
+add a booster pack to the draft. (Your next pick is from that booster pack. Pass it to the next \
+player and it's drafted this draft round.)";
+
+/// CR 905.2: the draft-only reveal lines carry nothing into the game, so the
+/// Spy is a 2/1 flier and the Seeker a vanilla 2/2. Returns, for the attacker
+/// named, whether P1's 3/3 ground creature may block it, its ability count, and
+/// P1's life after it attacks unblocked.
+fn draft_only_attacker(spy: bool) -> (bool, usize, i32) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(engine::game::scenario::P1, &["Theirs A", "Theirs B"]);
+    let attacker = if spy {
+        let mut b = sc.add_creature(P0, "Cogwork Spy", 2, 1);
+        b.from_oracle_text_with_keywords(&["Flying"], COGWORK_SPY);
+        b.id()
+    } else {
+        sc.add_creature_from_oracle(P0, "Lore Seeker", 2, 2, LORE_SEEKER)
+            .id()
+    };
+    let wall = sc
+        .add_creature(engine::game::scenario::P1, "Ground", 3, 3)
+        .id();
+    let mut runner = sc.build();
+    let obj = &runner.state().objects[&attacker];
+    let abilities =
+        obj.abilities.len() + obj.trigger_definitions.len() + obj.static_definitions.len();
+    let can_block = engine::game::combat::can_block_pair(runner.state(), wall, attacker);
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    runner
+        .declare_attackers(&[(
+            attacker,
+            engine::game::combat::AttackTarget::Player(engine::game::scenario::P1),
+        )])
+        .expect("declare attackers");
+    for _ in 0..30 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::DeclareBlockers {
+                        assignments: Vec::new(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    (can_block, abilities, runner.state().players[1].life)
+}
+
+#[test]
+fn cogwork_spy_is_a_two_one_flier_in_the_game() {
+    // CR 905.2 + CR 702.9b: no game ability from the draft line; flying keeps
+    // the ground creature from blocking.
+    assert_eq!(draft_only_attacker(true), (false, 0, 18));
+}
+
+#[test]
+fn lore_seeker_is_a_vanilla_two_two_in_the_game() {
+    // Control: without flying the ground creature may block it.
+    assert_eq!(draft_only_attacker(false), (true, 0, 18));
+}
+
+// ---------------------------------------------------------------------------
+// Venarian Glimmer {X}{U} Instant, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const VENARIAN_GLIMMER: &str = "Target player reveals their hand. You choose a nonland card with \
+mana value X or less from it. That player discards that card.";
+
+/// P0 casts Venarian Glimmer for `x` at P1, whose hand holds "Small" (mana
+/// value 2), "Big" (mana value 4) and a land. P0 picks "Big" when it is
+/// offered, else "Small". Returns the names offered and P1's graveyard.
+fn venarian_glimmer(x: u32) -> (Vec<String>, Vec<String>) {
+    use engine::types::mana::{ManaCost, ManaCostShard};
+    let p1 = engine::game::scenario::P1;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..5 {
+        sc.add_basic_land(P0, ManaColor::Blue);
+    }
+    sc.add_spell_to_hand(p1, "Small", false)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Blue],
+        });
+    sc.add_spell_to_hand(p1, "Big", false)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 3,
+            shards: vec![ManaCostShard::Blue],
+        });
+    sc.add_land_to_hand(p1, "Island Card");
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Venarian Glimmer", true, VENARIAN_GLIMMER)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::X, ManaCostShard::Blue],
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let name = |runner: &GameRunner, id: &engine::types::identifiers::ObjectId| {
+        runner.state().objects[id].name.clone()
+    };
+    let mut offered = Vec::new();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseXValue { .. } => {
+                act(&mut runner, GameAction::ChooseX { value: x });
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Player(p1)],
+                    },
+                );
+            }
+            WaitingFor::RevealChoice {
+                player,
+                cards,
+                filter,
+                ..
+            } => {
+                assert_eq!(player, P0, "the caster chooses");
+                let legal: Vec<_> = cards
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        engine::ai_support::legal_actions(runner.state())
+                            .contains(&GameAction::SelectCards { cards: vec![*id] })
+                    })
+                    .collect();
+                let _ = filter;
+                offered = legal.iter().map(|id| name(&runner, id)).collect();
+                offered.sort();
+                let pick = legal
+                    .iter()
+                    .copied()
+                    .find(|id| name(&runner, id) == "Big")
+                    .or_else(|| legal.first().copied())
+                    .expect("a legal card");
+                act(&mut runner, GameAction::SelectCards { cards: vec![pick] });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let mut graveyard: Vec<String> = runner.state().players[1]
+        .graveyard
+        .iter()
+        .map(|id| name(&runner, id))
+        .collect();
+    graveyard.sort();
+    (offered, graveyard)
+}
+
+#[test]
+fn venarian_glimmer_offers_only_nonland_cards_up_to_x() {
+    // CR 202.3 + CR 107.3: X = 2 admits "Small" (2) only; the land and "Big"
+    // (4) are not choosable.
+    assert_eq!(
+        venarian_glimmer(2),
+        (vec!["Small".to_string()], vec!["Small".to_string()])
+    );
+}
+
+#[test]
+fn venarian_glimmer_with_a_larger_x_can_take_the_bigger_card() {
+    // Control: X = 4 also admits "Big", which is taken.
+    assert_eq!(
+        venarian_glimmer(4),
+        (
+            vec!["Big".to_string(), "Small".to_string()],
+            vec!["Big".to_string()]
+        )
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Rocket Launcher {4} Artifact, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const ROCKET_LAUNCHER: &str = "{2}: This artifact deals 1 damage to any target. Destroy this \
+artifact at the beginning of the next end step. Activate only if you've controlled this artifact \
+continuously since the beginning of your most recent turn.";
+
+/// P0 tries to activate Rocket Launcher at P1. `fresh` makes it a permanent
+/// that came under P0's control this turn. Returns whether the activation was
+/// accepted, P1's life after it resolves, and the launcher's zone after the
+/// end step.
+fn rocket_launcher(fresh: bool) -> (bool, i32, Zone) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(engine::game::scenario::P1, &["Theirs A", "Theirs B"]);
+    for _ in 0..2 {
+        sc.add_basic_land(P0, ManaColor::Red);
+    }
+    let launcher = {
+        let mut b = sc.add_artifact_from_oracle(P0, "Rocket Launcher", ROCKET_LAUNCHER);
+        if fresh {
+            b.with_summoning_sickness();
+        }
+        b.id()
+    };
+    let mut runner = sc.build();
+    let accepted = runner
+        .act(GameAction::ActivateAbility {
+            source_id: launcher,
+            ability_index: 0,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        })
+        .is_ok();
+    if accepted {
+        for _ in 0..12 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                    act(
+                        &mut runner,
+                        GameAction::SelectTargets {
+                            targets: vec![TargetRef::Player(engine::game::scenario::P1)],
+                        },
+                    );
+                }
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    act(&mut runner, GameAction::PassPriority);
+                }
+                other => panic!("unexpected prompt: {other:?}"),
+            }
+        }
+    }
+    let life = runner.state().players[1].life;
+    runner.advance_to_phase(Phase::Cleanup);
+    (accepted, life, runner.state().objects[&launcher].zone)
+}
+
+#[test]
+fn rocket_launcher_held_since_the_turn_began_shoots_and_is_destroyed_at_end_step() {
+    // CR 302.6 + CR 602.5b: continuously controlled, so it may activate; the
+    // delayed trigger destroys it at the next end step.
+    assert_eq!(rocket_launcher(false), (true, 19, Zone::Graveyard));
+}
+
+#[test]
+fn rocket_launcher_gained_this_turn_cannot_activate() {
+    // Control: a permanent that came under P0's control this turn is refused.
+    assert_eq!(rocket_launcher(true), (false, 20, Zone::Battlefield));
+}
+
+// ---------------------------------------------------------------------------
+// Double-faced cards: Overgrown Pest {2}{G} 2/2 and Invasion of Pyrulea
+// {G}{U} Battle — Siege, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const OVERGROWN_PEST: &str = "When this creature enters, look at the top five cards of your \
+library. You may reveal a land or double-faced card from among them and put that card into your \
+hand. Put the rest on the bottom of your library in a random order.";
+
+const INVASION_OF_PYRULEA: &str = "When this Siege enters, scry 3, then reveal the top card of \
+your library. If it's a land or double-faced card, draw a card.";
+
+/// Gives a library card a stored other face of `layout`: Transform makes it a
+/// double-faced card (CR 712.1); Adventure keeps it a single-faced card with an
+/// alternative half (CR 715.2), the control.
+fn give_other_face(
+    runner: &mut GameRunner,
+    id: engine::types::identifiers::ObjectId,
+    layout: engine::types::card::LayoutKind,
+) {
+    use engine::types::card_type::{CardType, CoreType};
+    let face = engine::game::game_object::BackFaceData {
+        is_swap_snapshot: false,
+        trigger_printed_origins: Vec::new(),
+        name: "Other Face".to_string(),
+        power: None,
+        toughness: None,
+        loyalty: None,
+        printed_loyalty: None,
+        defense: None,
+        card_types: CardType {
+            supertypes: vec![],
+            core_types: vec![CoreType::Sorcery],
+            subtypes: vec![],
+        },
+        mana_cost: engine::types::mana::ManaCost::default(),
+        keywords: vec![],
+        abilities: vec![],
+        trigger_definitions: Default::default(),
+        replacement_definitions: Default::default(),
+        static_definitions: Default::default(),
+        color: vec![],
+        printed_ref: None,
+        modal: None,
+        additional_cost: None,
+        strive_cost: None,
+        casting_restrictions: vec![],
+        casting_options: vec![],
+        layout_kind: Some(layout),
+        parse_warnings: vec![],
+    };
+    runner.state_mut().objects.get_mut(&id).unwrap().back_face = Some(face);
+}
+
+/// Casts Overgrown Pest over a library whose top five are a transforming
+/// double-faced creature, an Adventure creature, a plain creature, a land and
+/// another plain creature. Returns the names the dig lets P0 take.
+fn overgrown_pest_selectable() -> Vec<String> {
+    use engine::types::card::LayoutKind;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..3 {
+        sc.add_basic_land(P0, ManaColor::Green);
+    }
+    let pest = sc
+        .add_creature_to_hand_from_oracle(P0, "Overgrown Pest", 2, 2, OVERGROWN_PEST)
+        .with_mana_cost(engine::types::mana::ManaCost::Cost {
+            generic: 2,
+            shards: vec![engine::types::mana::ManaCostShard::Green],
+        })
+        .id();
+    sc.add_creature_to_library_top(P0, "Filler Bear", 2, 2);
+    sc.add_land_to_library_top(P0, "Forest Card");
+    sc.add_creature_to_library_top(P0, "Plain Bear", 2, 2);
+    let adventurer = sc.add_creature_to_library_top(P0, "Adventurer", 2, 2).id();
+    let dfc = sc.add_creature_to_library_top(P0, "Two-Faced", 2, 2).id();
+    let mut runner = sc.build();
+    give_other_face(&mut runner, dfc, LayoutKind::Transform);
+    give_other_face(&mut runner, adventurer, LayoutKind::Adventure);
+    let card_id = runner.state().objects[&pest].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: pest,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                let mut names: Vec<String> = selectable_cards
+                    .iter()
+                    .map(|id| runner.state().objects[id].name.clone())
+                    .collect();
+                names.sort();
+                return names;
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("the dig never asked for a choice");
+}
+
+#[test]
+fn overgrown_pest_offers_lands_and_double_faced_cards_only() {
+    // CR 712.1: the transforming card is double-faced; the Adventure card
+    // (CR 715.2) and the plain creatures are not.
+    assert_eq!(
+        overgrown_pest_selectable(),
+        vec!["Forest Card".to_string(), "Two-Faced".to_string()]
+    );
+}
+
+/// Invasion of Pyrulea's enter trigger over a library whose top card is a
+/// creature with a stored other face of `layout` (or none). Scry keeps every
+/// card on top. Returns P0's hand size after the trigger resolves.
+fn invasion_of_pyrulea_hand(layout: Option<engine::types::card::LayoutKind>) -> usize {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_to_library_top(P0, "Bottom Bear", 2, 2);
+    sc.add_creature_to_library_top(P0, "Second Bear", 2, 2);
+    sc.add_creature_to_library_top(P0, "Third Bear", 2, 2);
+    let top = sc.add_creature_to_library_top(P0, "Top Card", 2, 2).id();
+    let siege = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Invasion of Pyrulea", INVASION_OF_PYRULEA)
+        .id();
+    let mut runner = sc.build();
+    if let Some(layout) = layout {
+        give_other_face(&mut runner, top, layout);
+    }
+    // Cast the Siege so its enter trigger fires.
+    let card_id = runner.state().objects[&siege].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: siege,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ScryChoice { cards, .. } => {
+                act(&mut runner, GameAction::SelectCards { cards });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    runner.state().players[0].hand.len()
+}
+
+#[test]
+fn invasion_of_pyrulea_draws_off_a_double_faced_top_card() {
+    // CR 712.1: a transforming double-faced card on top draws a card.
+    assert_eq!(
+        invasion_of_pyrulea_hand(Some(engine::types::card::LayoutKind::Transform)),
+        1
+    );
+}
+
+#[test]
+fn invasion_of_pyrulea_does_not_draw_off_a_single_faced_creature() {
+    // Controls: a plain creature, and an Adventure card (one face, CR 715.2).
+    assert_eq!(invasion_of_pyrulea_hand(None), 0);
+    assert_eq!(
+        invasion_of_pyrulea_hand(Some(engine::types::card::LayoutKind::Adventure)),
+        0
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Lluwen, Imperfect Naturalist {B/G}{B/G} 1/3, verbatim Scryfall Oracle text
+// of its enter ability.
+// ---------------------------------------------------------------------------
+
+const LLUWEN_ETB: &str = "When Lluwen enters, mill four cards, then you may put a creature or \
+land card from among the milled cards on top of your library.";
+
+/// Casts Lluwen over a library whose top four are a sorcery, a creature, a
+/// land and another sorcery, then answers the choice with `pick` (a card name,
+/// or none to decline). Returns the names the choice offered and P0's top
+/// library card afterwards.
+fn lluwen(pick: Option<&str>) -> (Vec<String>, Option<String>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_to_library_top(P0, "Deep Bear", 2, 2);
+    sc.add_spell_to_library_top(P0, "Sorcery Two", false);
+    sc.add_land_to_library_top(P0, "Milled Land");
+    sc.add_creature_to_library_top(P0, "Milled Creature", 3, 3);
+    sc.add_spell_to_library_top(P0, "Sorcery One", false);
+    let lluwen = sc
+        .add_creature_to_hand_from_oracle(P0, "Lluwen", 1, 3, LLUWEN_ETB)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&lluwen].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: lluwen,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let mut offered = Vec::new();
+    for _ in 0..16 {
+        let waiting = runner.state().waiting_for.clone();
+        match waiting {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => {
+                let choices: Vec<engine::types::identifiers::ObjectId> =
+                    engine::ai_support::legal_actions(runner.state())
+                        .into_iter()
+                        .filter_map(|action| match action {
+                            GameAction::SelectCards { cards } if cards.len() == 1 => Some(cards[0]),
+                            _ => None,
+                        })
+                        .collect();
+                assert!(!choices.is_empty(), "unexpected prompt: {other:?}");
+                offered = choices
+                    .iter()
+                    .map(|id| runner.state().objects[id].name.clone())
+                    .collect();
+                offered.sort();
+                let cards = match pick {
+                    Some(name) => choices
+                        .into_iter()
+                        .filter(|id| runner.state().objects[id].name == name)
+                        .collect(),
+                    None => vec![],
+                };
+                act(&mut runner, GameAction::SelectCards { cards });
+            }
+        }
+    }
+    let top = runner.state().players[0]
+        .library
+        .front()
+        .map(|id| runner.state().objects[id].name.clone());
+    (offered, top)
+}
+
+#[test]
+fn lluwen_may_put_a_milled_creature_or_land_back_on_top() {
+    // CR 701.17a + CR 608.2d: only the milled creature and land are offered.
+    let (offered, top) = lluwen(Some("Milled Land"));
+    assert_eq!(
+        offered,
+        vec!["Milled Creature".to_string(), "Milled Land".to_string()]
+    );
+    assert_eq!(top.as_deref(), Some("Milled Land"));
+}
+
+#[test]
+fn lluwen_may_decline_and_leave_the_library_as_milled() {
+    // Control: declining leaves the fifth card on top.
+    let (_, top) = lluwen(None);
+    assert_eq!(top.as_deref(), Some("Deep Bear"));
+}
+
+// ---------------------------------------------------------------------------
+// You Meet in a Tavern, Sorcery, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const YOU_MEET_IN_A_TAVERN: &str = "Choose one \u{2014}\n\u{2022} Form a Party \u{2014} Look at \
+the top five cards of your library. You may reveal any number of creature cards from among them \
+and put them into your hand. Put the rest on the bottom of your library in a random order.\n\
+\u{2022} Start a Brawl \u{2014} Creatures you control get +2/+2 until end of turn.";
+
+/// P0 casts You Meet in a Tavern choosing Form a Party over a library whose top
+/// five are three creatures, a land and an instant (a sixth creature below).
+/// `keep` picks which offered creatures to take. Returns the offered names,
+/// P0's hand names, and the names of the top card and of the bottom five.
+fn tavern_form_a_party(
+    keep: impl Fn(&[String]) -> Vec<String>,
+) -> (Vec<String>, Vec<String>, String, Vec<String>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_to_library_top(P0, "Deep Bear", 2, 2);
+    sc.add_creature_to_library_top(P0, "Bear Five", 2, 2);
+    sc.add_spell_to_library_top(P0, "Quick Bolt", true);
+    sc.add_creature_to_library_top(P0, "Bear Three", 2, 2);
+    sc.add_land_to_library_top(P0, "Forest Card");
+    sc.add_creature_to_library_top(P0, "Bear One", 2, 2);
+    let tavern = sc
+        .add_spell_to_hand_from_oracle(P0, "You Meet in a Tavern", false, YOU_MEET_IN_A_TAVERN)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&tavern].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: tavern,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let name = |runner: &GameRunner, id: &engine::types::identifiers::ObjectId| {
+        runner.state().objects[id].name.clone()
+    };
+    let mut offered = Vec::new();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ModeChoice { .. } => {
+                act(&mut runner, GameAction::SelectModes { indices: vec![0] });
+            }
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                offered = selectable_cards
+                    .iter()
+                    .map(|id| name(&runner, id))
+                    .collect();
+                offered.sort();
+                let wanted = keep(&offered);
+                let cards = selectable_cards
+                    .iter()
+                    .filter(|id| wanted.contains(&name(&runner, id)))
+                    .copied()
+                    .collect();
+                act(&mut runner, GameAction::SelectCards { cards });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let player = &runner.state().players[0];
+    let mut hand: Vec<String> = player.hand.iter().map(|id| name(&runner, id)).collect();
+    hand.sort();
+    let top = name(&runner, player.library.front().expect("a library"));
+    let mut bottom: Vec<String> = player
+        .library
+        .iter()
+        .skip(1)
+        .map(|id| name(&runner, id))
+        .collect();
+    bottom.sort();
+    (offered, hand, top, bottom)
+}
+
+#[test]
+fn you_meet_in_a_tavern_reveals_any_number_of_creatures_into_hand() {
+    // CR 109.5: "You may reveal …" is the caster's choice, not the card's; only
+    // the creature cards among the five are offered, and any number are taken.
+    let (offered, hand, top, bottom) = tavern_form_a_party(|offered| offered.to_vec());
+    assert_eq!(offered, ["Bear Five", "Bear One", "Bear Three"]);
+    assert_eq!(hand, ["Bear Five", "Bear One", "Bear Three"]);
+    assert_eq!(top, "Deep Bear");
+    assert_eq!(bottom, ["Forest Card", "Quick Bolt"]);
+}
+
+#[test]
+fn you_meet_in_a_tavern_may_take_no_creature() {
+    // CR 608.2d: taking none leaves all five on the bottom, the sixth on top.
+    let (_, hand, top, bottom) = tavern_form_a_party(|_| Vec::new());
+    assert!(hand.is_empty(), "{hand:?}");
+    assert_eq!(top, "Deep Bear");
+    assert_eq!(
+        bottom,
+        [
+            "Bear Five",
+            "Bear One",
+            "Bear Three",
+            "Forest Card",
+            "Quick Bolt"
+        ]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Coralhelm Chronicler, Creature — Merfolk Wizard 2/2, verbatim Scryfall
+// Oracle text.
+// ---------------------------------------------------------------------------
+
+const CORALHELM_CHRONICLER: &str = "Whenever you cast a kicked spell, draw a card, then discard \
+a card.\nWhen this creature enters, look at the top five cards of your library. You may reveal a \
+card with a kicker ability from among them and put it into your hand. Put the rest on the bottom \
+of your library in a random order.";
+
+/// Coralhelm Chronicler's enter trigger over a top five holding one creature
+/// with kicker (when `kicker_present`), plain creatures and a land. Returns the
+/// names the dig offers.
+fn coralhelm_offered(kicker_present: bool) -> Vec<String> {
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_to_library_top(P0, "Deep Bear", 2, 2);
+    sc.add_creature_to_library_top(P0, "Plain Bear", 2, 2);
+    sc.add_land_to_library_top(P0, "Forest Card");
+    let mut kicker_card = sc.add_creature_to_library_top(P0, "Kicker Bear", 2, 2);
+    if kicker_present {
+        kicker_card.with_keyword(Keyword::Kicker(ManaCost::generic(1)));
+    }
+    sc.add_creature_to_library_top(P0, "Flying Bear", 2, 2)
+        .with_keyword(Keyword::Flying);
+    sc.add_creature_to_library_top(P0, "Top Bear", 2, 2);
+    let chronicler = sc
+        .add_creature_to_hand_from_oracle(P0, "Coralhelm Chronicler", 2, 2, CORALHELM_CHRONICLER)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&chronicler].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: chronicler,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                let mut names: Vec<String> = selectable_cards
+                    .iter()
+                    .map(|id| runner.state().objects[id].name.clone())
+                    .collect();
+                names.sort();
+                return names;
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    Vec::new()
+}
+
+#[test]
+fn coralhelm_chronicler_offers_only_a_card_with_kicker() {
+    // CR 702.33a: only the card with a kicker ability may be revealed.
+    assert_eq!(coralhelm_offered(true), ["Kicker Bear"]);
+}
+
+#[test]
+fn coralhelm_chronicler_offers_nothing_without_a_kicker_card() {
+    // Control: flying and plain creatures are not cards with a kicker ability.
+    assert!(coralhelm_offered(false).is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Case File Auditor, Creature — Human Detective 1/4, verbatim Scryfall Oracle
+// text.
+// ---------------------------------------------------------------------------
+
+const CASE_FILE_AUDITOR: &str = "When this creature enters and whenever you solve a Case, look \
+at the top six cards of your library. You may reveal an enchantment card from among them and put \
+it into your hand. Put the rest on the bottom of your library in a random order.\nYou may spend \
+mana as though it were mana of any color to cast Case spells.";
+
+/// Case File Auditor on P0's battlefield beside a Case of P0's whose "To solve"
+/// condition ("You have no cards in hand") holds when `hand_empty`. P0 goes to
+/// the end step. Returns the names the Auditor's dig offers (None: no dig).
+fn case_file_auditor_dig(hand_empty: bool) -> Option<Vec<String>> {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PostCombatMain);
+    for i in 0..5 {
+        sc.add_creature_to_library_top(P0, &format!("Bear {i}"), 2, 2);
+    }
+    sc.add_creature_to_library_top(P0, "Enchanted Find", 1, 1)
+        .as_enchantment();
+    sc.add_creature_from_oracle(P0, "Case File Auditor", 1, 4, CASE_FILE_AUDITOR);
+    sc.add_creature(P0, "Test Case", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Case"])
+        .from_oracle_text(
+            "To solve \u{2014} You have no cards in hand.\nSolved \u{2014} {T}: Add {R}.",
+        );
+    if !hand_empty {
+        sc.add_card_to_hand(P0, "Filler Card");
+    }
+    let mut runner = sc.build();
+    runner.advance_to_end_step();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                let mut names: Vec<String> = selectable_cards
+                    .iter()
+                    .map(|id| runner.state().objects[id].name.clone())
+                    .collect();
+                names.sort();
+                return Some(names);
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    None
+}
+
+#[test]
+fn case_file_auditor_digs_when_you_solve_a_case() {
+    // CR 719.3a + CR 719.3b: the Case solves at P0's end step, and "whenever you
+    // solve a Case" offers the enchantment among the top six.
+    assert_eq!(
+        case_file_auditor_dig(true),
+        Some(vec!["Enchanted Find".to_string()])
+    );
+}
+
+#[test]
+fn case_file_auditor_does_not_dig_when_no_case_is_solved() {
+    // Control: the Case's condition fails, it stays unsolved, nothing triggers.
+    assert_eq!(case_file_auditor_dig(false), None);
+}
+
+// ---------------------------------------------------------------------------
+// Will of the council votes with per-opponent branches: Bite of the Black Rose
+// and Tyrant's Choice, Sorceries, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const BITE_OF_THE_BLACK_ROSE: &str = "Will of the council \u{2014} Starting with you, each \
+player votes for sickness or psychosis. If sickness gets more votes, creatures your opponents \
+control get -2/-2 until end of turn. If psychosis gets more votes or the vote is tied, each \
+opponent discards two cards.";
+
+const TYRANTS_CHOICE: &str = "Will of the council \u{2014} Starting with you, each player votes \
+for death or torture. If death gets more votes, each opponent sacrifices a creature of their \
+choice. If torture gets more votes or the vote is tied, each opponent loses 4 life.";
+
+/// Cast `spell`, answer every vote in turn order with `ballots`, then settle
+/// any remaining prompt with the first legal action until the stack is empty.
+fn cast_and_settle_vote(
+    runner: &mut GameRunner,
+    spell: engine::types::identifiers::ObjectId,
+    ballots: &[&str],
+) {
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let mut ballots = ballots.iter();
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::VoteChoice { .. } => {
+                let choice = ballots.next().expect("a ballot for every voter");
+                act(
+                    runner,
+                    GameAction::ChooseOption {
+                        choice: choice.to_string(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(runner, GameAction::PassPriority);
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("a legal answer");
+                act(runner, action);
+            }
+        }
+    }
+    assert!(ballots.next().is_none(), "every ballot was cast");
+}
+
+#[test]
+fn bite_of_the_black_rose_sickness_shrinks_only_opponents_creatures() {
+    // CR 701.38a: sickness wins 2-1; creatures the opponents control get -2/-2.
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 42);
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Bite of the Black Rose", false, BITE_OF_THE_BLACK_ROSE)
+        .id();
+    let mine = sc.add_creature(P0, "My Ox", 3, 3).id();
+    let p1_bear = sc.add_creature(PlayerId(1), "Bear One", 2, 2).id();
+    let p2_ox = sc.add_creature(PlayerId(2), "Ox Two", 3, 3).id();
+    let mut runner = sc.build();
+    cast_and_settle_vote(&mut runner, spell, &["sickness", "sickness", "psychosis"]);
+    let state = runner.state();
+    assert_eq!(state.objects[&p1_bear].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&p2_ox].power, Some(1));
+    assert_eq!(state.objects[&mine].power, Some(3));
+}
+
+#[test]
+fn bite_of_the_black_rose_tied_vote_makes_each_opponent_discard_two() {
+    // CR 701.38a: a tie resolves psychosis; only the opponent discards.
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Bite of the Black Rose", false, BITE_OF_THE_BLACK_ROSE)
+        .id();
+    let mine = sc.add_creature(P0, "My Ox", 3, 3).id();
+    for name in ["Card A", "Card B", "Card C"] {
+        sc.add_card_to_hand(PlayerId(1), name);
+    }
+    sc.add_card_to_hand(P0, "My Card");
+    let mut runner = sc.build();
+    cast_and_settle_vote(&mut runner, spell, &["sickness", "psychosis"]);
+    let state = runner.state();
+    assert_eq!(state.players[1].hand.len(), 1);
+    assert_eq!(state.players[0].hand.len(), 1);
+    assert_eq!(state.objects[&mine].power, Some(3));
+}
+
+#[test]
+fn tyrants_choice_tied_vote_makes_each_opponent_lose_four() {
+    // CR 701.38a: a tie resolves torture; the opponent loses 4, nobody
+    // sacrifices.
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Tyrant's Choice", false, TYRANTS_CHOICE)
+        .id();
+    let bear = sc.add_creature(PlayerId(1), "Bear One", 2, 2).id();
+    let mut runner = sc.build();
+    cast_and_settle_vote(&mut runner, spell, &["torture", "death"]);
+    let state = runner.state();
+    assert_eq!(state.players[1].life, 16);
+    assert_eq!(state.players[0].life, 20);
+    assert_eq!(state.objects[&bear].zone, Zone::Battlefield);
+}
+
+// ---------------------------------------------------------------------------
+// Quarry Colossus, Creature — Giant 5/6, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const QUARRY_COLOSSUS: &str = "When this creature enters, put target creature into its owner's \
+library just beneath the top X cards of that library, where X is the number of Plains you \
+control.";
+
+/// P0 (controlling `plains` Plains) casts Quarry Colossus targeting P1's bear
+/// over a five-card library. Returns the bear's index in P1's library.
+fn quarry_colossus_depth(plains: usize) -> usize {
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..plains {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    sc.add_basic_land(P0, ManaColor::Green);
+    for i in 0..5 {
+        sc.add_creature_to_library_top(PlayerId(1), &format!("Library Card {i}"), 1, 1);
+    }
+    let bear = sc.add_creature(PlayerId(1), "Target Bear", 2, 2).id();
+    let colossus = sc
+        .add_creature_to_hand_from_oracle(P0, "Quarry Colossus", 5, 6, QUARRY_COLOSSUS)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&colossus].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: colossus,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(bear)],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    runner.state().players[1]
+        .library
+        .iter()
+        .position(|id| *id == bear)
+        .expect("the bear is in its owner's library")
+}
+
+#[test]
+fn quarry_colossus_tucks_beneath_as_many_cards_as_your_plains() {
+    // CR 401.7 + CR 608.2h: two Plains leave exactly two cards above it.
+    assert_eq!(quarry_colossus_depth(2), 2);
+}
+
+#[test]
+fn quarry_colossus_with_no_plains_puts_it_on_top() {
+    // Control: X is 0 (the Forest is not a Plains), so it goes on top.
+    assert_eq!(quarry_colossus_depth(0), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Coward // Killer — the Killer half, Sorcery, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const KILLER: &str = "Killer deals 3 damage to target creature and each other creature that \
+shares a creature type with it.";
+
+#[test]
+fn killer_hits_the_target_and_each_creature_sharing_a_creature_type() {
+    // CR 205.3m + CR 608.2c: the Goblin Warrior target, the other Goblin and
+    // the Warrior (any controller) are dealt 3; the Elf shares no type.
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let killer = sc
+        .add_spell_to_hand_from_oracle(P0, "Killer", false, KILLER)
+        .id();
+    let target = sc
+        .add_creature(PlayerId(1), "Goblin Warrior", 4, 4)
+        .with_subtypes(vec!["Goblin", "Warrior"])
+        .id();
+    let goblin = sc
+        .add_creature(P0, "My Goblin", 4, 4)
+        .with_subtypes(vec!["Goblin"])
+        .id();
+    let warrior = sc
+        .add_creature(PlayerId(1), "Their Warrior", 4, 4)
+        .with_subtypes(vec!["Human", "Warrior"])
+        .id();
+    let elf = sc
+        .add_creature(PlayerId(1), "Their Elf", 4, 4)
+        .with_subtypes(vec!["Elf"])
+        .id();
+    let mut runner = sc.build();
+    // CR 205.3m: the creature-type vocabulary a card database would supply.
+    runner.state_mut().all_creature_types = ["Goblin", "Warrior", "Human", "Elf"]
+        .map(String::from)
+        .to_vec();
+    let card_id = runner.state().objects[&killer].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: killer,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(target)],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let damage = |id| runner.state().objects[&id].damage_marked;
+    assert_eq!(damage(target), 3);
+    assert_eq!(damage(goblin), 3);
+    assert_eq!(damage(warrior), 3);
+    assert_eq!(damage(elf), 0, "shares no creature type");
+}
+
+// ---------------------------------------------------------------------------
+// Psychic Transfer, Sorcery, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const PSYCHIC_TRANSFER: &str = "If the difference between your life total and target player's \
+life total is 5 or less, exchange life totals with that player.";
+
+/// P0 (20 life) casts Psychic Transfer at P1 (`their_life`). Returns both
+/// life totals after it resolves.
+fn psychic_transfer_lives(their_life: i32) -> (i32, i32) {
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_life(PlayerId(1), their_life);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Psychic Transfer", false, PSYCHIC_TRANSFER)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Player(PlayerId(1))],
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    (
+        runner.state().players[0].life,
+        runner.state().players[1].life,
+    )
+}
+
+#[test]
+fn psychic_transfer_exchanges_when_the_difference_is_five_or_less() {
+    // CR 701.12a + CR 608.2c: |20 - 15| = 5, so the totals are exchanged.
+    assert_eq!(psychic_transfer_lives(15), (15, 20));
+}
+
+#[test]
+fn psychic_transfer_does_nothing_when_the_difference_is_larger() {
+    // Control: |20 - 14| = 6, so nothing happens.
+    assert_eq!(psychic_transfer_lives(14), (20, 14));
+}
+
+// ---------------------------------------------------------------------------
+// Amzu, Swarm's Hunger, Legendary Creature — Insect 3/3, verbatim Scryfall
+// Oracle text (its flying/menace keyword line is supplied by the card data).
+// ---------------------------------------------------------------------------
+
+const AMZU: &str = "Other Insects you control have menace.\nWhenever one or more cards leave \
+your graveyard, you may create a 1/1 black and green Insect creature token, then put a number \
+of +1/+1 counters on it equal to the greatest mana value among those cards. Do this only once \
+each turn.";
+
+/// P0 controls Amzu with a mana value 3 and a mana value 5 card in the
+/// graveyard, then casts `exiler`. Returns the +1/+1 counters on each Insect
+/// token P0 controls afterwards.
+fn amzu_insect_counters(exiler: &str) -> Vec<u32> {
+    use engine::types::counter::CounterType;
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_creature_from_oracle(P0, "Amzu, Swarm's Hunger", 3, 3, AMZU)
+        .with_subtypes(vec!["Insect"]);
+    sc.add_creature_to_graveyard(P0, "Three Drop", 2, 2)
+        .with_mana_cost(ManaCost::generic(3));
+    sc.add_creature_to_graveyard(P0, "Five Drop", 4, 4)
+        .with_mana_cost(ManaCost::generic(5));
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Grave Sweep", false, exiler)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::DecideOptionalEffect { accept: true },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|obj| obj.is_token && obj.controller == P0)
+        .map(|obj| {
+            obj.counters
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0)
+        })
+        .collect()
+}
+
+#[test]
+fn amzu_insect_gets_counters_equal_to_the_greatest_mana_value_that_left() {
+    // CR 603.2c + CR 608.2c: both cards leave together; the greatest mana
+    // value among them (5) is the number of counters on the new Insect.
+    assert_eq!(
+        amzu_insect_counters("Exile all cards from your graveyard."),
+        vec![5]
+    );
+}
+
+#[test]
+fn amzu_does_nothing_when_no_card_leaves_the_graveyard() {
+    // Control: no card leaves the graveyard, so no Insect is created.
+    assert_eq!(amzu_insect_counters("You gain 1 life."), Vec::<u32>::new());
+}

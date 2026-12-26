@@ -495,8 +495,30 @@ fn resolve_per_choice_outcomes(
                 controller,
                 chain_root_targets.to_vec(),
             );
+            let waiting_before_outcome = state.waiting_for.clone();
+            let stack_depth_before_outcome = state.resolution_stack.capture_child_boundary();
             progress =
                 progress.combined_with(resolve_ability_chain_step(state, &chain, events, 1)?);
+            // CR 608.2c: the later choices' outcomes follow this one, so a choice it
+            // parked (Selvala's Stampede: a "wild" creature with an as-enters decision,
+            // before the "free" pick) holds them until it is answered.
+            if state.waiting_for != waiting_before_outcome {
+                if let Some(next) = outcomes.next() {
+                    park_vote_ballot_after_current_ballot(
+                        state,
+                        PendingVoteBallotIteration {
+                            ability_template: next.template,
+                            remaining_voters: next.voters,
+                            source_id,
+                            controller,
+                            chain_root_targets: chain_root_targets.to_vec(),
+                            later_choices: outcomes.collect(),
+                        },
+                        stack_depth_before_outcome,
+                    );
+                    return Ok(PerChoiceProgress::Parked);
+                }
+            }
             continue;
         }
         // CR 701.38d + CR 608.2c: Per-ballot iteration. Each ballot that chose

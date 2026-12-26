@@ -252,6 +252,37 @@ pub(crate) fn parse_demonstrative_counter_count<'a>(
     ))
 }
 
+/// CR 105.4 + CR 109.4: "<type> of that color <controller clause>" — the type
+/// phrase stops at the chosen-color qualifier, so the controller clause after
+/// it is bound here, with the caller's player scope: "the number of creatures
+/// of that color that player controls" counts the iterated player's creatures
+/// (Searing Rays). Declines unless the whole remainder is consumed, and when
+/// the type phrase already bound a controller.
+fn chosen_color_controlled_count(
+    filter: &TargetFilter,
+    remainder: &str,
+    ctx: &ParseContext,
+) -> Option<QuantityRef> {
+    let TargetFilter::Typed(typed) = filter else {
+        return None;
+    };
+    if typed.type_filters.is_empty() || typed.controller.is_some() {
+        return None;
+    }
+    let (after, prop) = nom_quantity::parse_pre_controller_chosen_filter_suffix(remainder).ok()?;
+    let after = after.trim_start();
+    let (controller, consumed) = super::oracle_target::parse_controller_suffix(after, ctx)?;
+    if !after[consumed..].trim().is_empty() {
+        return None;
+    }
+    let mut typed = typed.clone();
+    typed.controller = Some(controller);
+    typed.properties.push(prop);
+    Some(QuantityRef::ObjectCount {
+        filter: TargetFilter::Typed(typed),
+    })
+}
+
 pub(crate) fn parse_quantity_ref_with_context(
     text: &str,
     ctx: &mut ParseContext,
@@ -674,12 +705,13 @@ pub(crate) fn parse_quantity_ref_with_context(
                 },
             });
         }
-        // CR 508.6: "opponents you attacked [this turn]" (Militant Angel).
-        if parse_opponents_attacked_clause(rest).is_ok() {
+        // CR 508.6: "opponents you attacked [this turn]" (Militant Angel);
+        // "players you attacked this combat" (Custodi Soulcaller).
+        if let Ok((_, scope)) = parse_opponents_attacked_clause(rest) {
             return Some(QuantityRef::PlayerCount {
                 filter: PlayerFilter::OpponentAttacked {
                     subject: AttackSubject::You,
-                    scope: CombatHistoryScope::ThisTurn,
+                    scope,
                 },
             });
         }
@@ -812,6 +844,9 @@ pub(crate) fn parse_quantity_ref_with_context(
             }
         }
         let (filter, remainder) = parse_type_phrase_folding_with_ctx(rest, ctx);
+        if let Some(qty) = chosen_color_controlled_count(&filter, remainder, ctx) {
+            return Some(qty);
+        }
         // CR 109.1: `parse_type_phrase_folding_with_ctx` always returns `TargetFilter::Typed`,
         // including the empty-shaped form (no `type_filters`, no `controller`, no
         // `properties`) when the input has no recognized type word (e.g.
@@ -972,6 +1007,12 @@ pub(crate) fn parse_cda_quantity_with_context(
     // The bare "the result" stays with the event-context fallback (see
     // `cda_quantity_returns_none_for_the_result`).
     if let Ok(("", expr)) = nom_quantity::parse_die_result_choice_expr(text) {
+        return Some(expr);
+    }
+
+    // CR 208.1: "the greatest power and/or toughness among …"
+    // (Freelance Muscle) is the greater of two aggregates.
+    if let Ok(("", expr)) = nom_quantity::parse_greatest_power_and_or_toughness(text) {
         return Some(expr);
     }
 
@@ -1831,14 +1872,28 @@ fn parse_source_chain_phrase(phrase: &str) -> TargetFilter {
 /// optional (durations may be stripped upstream). No collision with "creature
 /// you attacked WITH this turn" (`AttackedThisTurn`) — different subject word,
 /// no " with".
-fn parse_opponents_attacked_clause(input: &str) -> nom::IResult<&str, (), OracleError<'_>> {
-    all_consuming((
-        alt((tag::<_, _, OracleError<'_>>("opponents"), tag("opponent"))),
-        tag(" you attacked"),
-        opt(tag(" this turn")),
+/// CR 508.6 + CR 511.3: "opponents you attacked [this turn | this combat]" —
+/// the window the attacked-opponent count reads. "players you attacked" names
+/// the same population: only an opponent can be attacked (CR 508.1b).
+fn parse_opponents_attacked_clause(
+    input: &str,
+) -> nom::IResult<&str, CombatHistoryScope, OracleError<'_>> {
+    all_consuming(preceded(
+        (
+            alt((
+                tag::<_, _, OracleError<'_>>("opponents"),
+                tag("opponent"),
+                tag("players"),
+                tag("player"),
+            )),
+            tag(" you attacked"),
+        ),
+        alt((
+            value(CombatHistoryScope::ThisCombat, tag(" this combat")),
+            value(CombatHistoryScope::ThisTurn, opt(tag(" this turn"))),
+        )),
     ))
     .parse(input)
-    .map(|(rest, _)| (rest, ()))
 }
 
 /// CR 109.5 + CR 102.1: "opponent who [scalar predicate]" / "player who [scalar
@@ -2822,7 +2877,7 @@ fn classify_possessive_referent(prefix: &str) -> Option<ObjectScope> {
 /// trigger-condition event in the same ability. The participle binds the
 /// possessive referent to the cost-paid / event-condition object:
 ///
-/// - cost participles: `sacrificed`, `exiled`, `discarded`, `milled`, `targeted`
+/// - cost participles: `sacrificed`, `tapped`, `exiled`, `discarded`, `milled`, `targeted`
 /// - trigger-condition participles: `destroyed`, `countered`, `returned`,
 ///   `revealed`, `drawn`, `copied`, `discovered`
 ///
@@ -2836,6 +2891,7 @@ fn parse_possessive_participle(input: &str) -> OracleResult<'_, ()> {
             // alt() has an arity limit; group cost vs. trigger-condition forms.
             alt((
                 tag("sacrificed"),
+                tag("tapped"),
                 tag("exiled"),
                 tag("discarded"),
                 tag("milled"),
@@ -2884,23 +2940,28 @@ fn parse_possessive_object_type(input: &str) -> OracleResult<'_, ()> {
     let (rest, _) = opt(nom_target::parse_supertype_prefix).parse(input)?;
     // Singular object-type words. Order matters where one is a prefix of
     // another: none of these share a prefix, so any order works.
-    value(
-        (),
-        alt((
-            tag("creature"),
-            tag("artifact"),
-            tag("enchantment"),
-            tag("planeswalker"),
-            tag("permanent"),
-            tag("battle"),
-            tag("instant"),
-            tag("sorcery"),
-            tag("land"),
-            tag("spell"),
-            tag("card"),
-            tag("token"),
-        )),
-    )
+    alt((
+        value(
+            (),
+            alt((
+                tag("creature"),
+                tag("artifact"),
+                tag("enchantment"),
+                tag("planeswalker"),
+                tag("permanent"),
+                tag("battle"),
+                tag("instant"),
+                tag("sorcery"),
+                tag("land"),
+                tag("spell"),
+                tag("card"),
+                tag("token"),
+            )),
+        ),
+        // CR 205.3m: a creature type names the earlier object ("that
+        // Wall's mana value" — Word of Blasting).
+        value((), super::oracle_util::parse_singular_creature_subtype),
+    ))
     .parse(rest)
 }
 
@@ -3322,6 +3383,42 @@ pub(crate) fn parse_for_each_clause_expr_with_context(
     })
 }
 
+/// CR 106.3 + CR 601.2h + CR 107.1a: "{U}{U} spent to cast it" — one per
+/// complete group of that many mana of one color spent to cast the object
+/// ("for each {U}{U} spent to cast it, draw a card" — Bladecoil Serpent). A
+/// single symbol counts each mana of the color.
+pub(crate) fn parse_mana_group_spent_for_each(clause: &str) -> Option<QuantityExpr> {
+    let (rest, colors) = nom::multi::many1(
+        crate::parser::oracle_effect::conditions::parse_basic_colored_mana_symbol,
+    )
+    .parse(clause)
+    .ok()?;
+    let color = *colors.first()?;
+    if colors.iter().any(|other| *other != color) {
+        return None;
+    }
+    let (_, scope) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>(" spent to cast "),
+        nom_quantity::parse_mana_spent_self_subject,
+    ))
+    .parse(rest)
+    .ok()?;
+    let spent = QuantityExpr::Ref {
+        qty: QuantityRef::ManaSpentToCast {
+            scope,
+            metric: crate::types::ability::CastManaSpentMetric::OfColor { color },
+        },
+    };
+    Some(match u32::try_from(colors.len()).ok()? {
+        1 => spent,
+        divisor => QuantityExpr::DivideRounded {
+            inner: Box::new(spent),
+            divisor,
+            rounding: crate::types::ability::RoundingMode::Down,
+        },
+    })
+}
+
 /// "<counted>, to a maximum of N" — the counted phrase and its ceiling.
 fn split_for_each_ceiling(clause: &str) -> Option<(&str, i32)> {
     use nom::bytes::complete::{tag, take_until};
@@ -3359,6 +3456,10 @@ fn parse_for_each_clause_expr_with_parser(
     }
 
     if let Some(expr) = parse_other_spells_cast_this_turn_for_each(clause) {
+        return Some(expr);
+    }
+
+    if let Some(expr) = parse_mana_group_spent_for_each(clause) {
         return Some(expr);
     }
 
@@ -3721,9 +3822,9 @@ fn parse_tracked_set_possessor_this_way(
     let (input, relation) = parse_player_population(input)?;
     let (input, _) = tag("who ").parse(input)?;
     // CR 108.3 / CR 109.4: one `alt()` on the possession axis. Both tenses are
-    // the same relation ("controls" on Sudden Salvation, "owns" on Kefka); they
-    // cost one `tag` each and are not reachable from this dispatch site today
-    // because neither card carries the "this way" anaphor — noted, not hidden.
+    // the same relation ("controls" on Sudden Salvation, "owns" on Kefka); a
+    // present-tense "controls" reads the live controller of a member still on
+    // the battlefield (`possessed_tracked_set_member`).
     let (input, possession) = alt((
         value(
             PossessionAxis::Controller,
@@ -3732,15 +3833,43 @@ fn parse_tracked_set_possessor_this_way(
         value(PossessionAxis::Owner, alt((tag("owned "), tag("owns ")))),
     ))
     .parse(input)?;
+    // CR 608.2c: "one or more of those <objects>" names the preceding
+    // instruction's affected set by demonstrative anaphor, with no "this way"
+    // tail (Sudden Salvation: "for each opponent who controls one or more of
+    // those permanents"). Every member counts, whatever moved it.
+    if let Ok((input, filter)) = parse_demonstrative_tracked_set_members(input) {
+        return Ok((input, (relation, possession, filter, None)));
+    }
     // Leading article, stripped with a local `alt()` of `tag()`s exactly as
     // `parse_searched_arm` does. ("one of those " is the demonstrative-anaphor
-    // form Guff/Sudden Salvation use.)
+    // form Guff uses.)
     let (input, _) = opt(alt((tag("a "), tag("an "), tag("one of those ")))).parse(input)?;
     // The tail — including its own " this way" terminator — is consumed whole by
     // the delegated verb tables.
     let (input, (filter, caused_by)) =
         map_opt(rest, parse_this_way_filter_and_cause).parse(input)?;
     Ok((input, (relation, possession, filter, caused_by)))
+}
+
+/// "one or more of those <type phrase>" / "one of those <type phrase>" /
+/// "any of those <type phrase>" ending the clause → the filter of the named
+/// members. A type phrase that does not consume the rest is refused.
+fn parse_demonstrative_tracked_set_members(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (input, _) = (
+        alt((tag("one or more"), tag("one"), tag("any"))),
+        tag(" of those "),
+    )
+        .parse(input)?;
+    let (filter, remainder) = parse_type_phrase_folding(input);
+    match &filter {
+        TargetFilter::Typed(typed) if remainder.trim().is_empty() && typed.controller.is_none() => {
+            Ok(("", filter))
+        }
+        _ => Err(nom::Err::Error(OracleError::new(
+            input,
+            nom::error::ErrorKind::Verify,
+        ))),
+    }
 }
 
 /// CR 701.25a + CR 608.2c: "card[s] you put on top of your library [this way]"
@@ -3944,6 +4073,10 @@ fn parse_spell_history_clause(
                     default_controller.clone(),
                     alt((tag("you've cast"), tag("you cast"))),
                 ),
+                // CR 601.2i: a subjectless "spells cast this turn" counts the
+                // spells every player cast ("one plus the number of spells
+                // cast this turn" — Magus of the Mind).
+                value(CountScope::All, tag("cast this turn")),
             ))
             .parse(input)?;
             let (input, _) = opt(tag(" this turn")).parse(input)?;
@@ -4372,6 +4505,14 @@ fn parse_for_each_clause_with_they_controller(
         return Some(qty);
     }
 
+    if let Ok((_, qty)) = nom_quantity::parse_additional_cost_payment_clause(&lower) {
+        return Some(qty);
+    }
+
+    if let Ok((_, qty)) = nom_quantity::parse_of_the_moved_cards(&lower) {
+        return Some(qty);
+    }
+
     if let Ok((_, count)) = all_consuming(parse_die_result_count).parse(lower.as_str()) {
         return Some(QuantityRef::DieRollResults {
             count,
@@ -4484,6 +4625,24 @@ fn parse_for_each_clause_with_they_controller(
         return Some(qty);
     }
 
+    // CR 608.2c + CR 109.4: "[population] who controls one or more of those
+    // <objects>" counts the players who possess a member of the preceding
+    // instruction's affected set (Sudden Salvation). The "this way" forms are
+    // read by the same possession parser inside the block below.
+    if !clause.contains("this way") {
+        if let Ok(("", (relation, possession, filter, caused_by))) =
+            parse_tracked_set_possessor_this_way(clause.to_ascii_lowercase().as_str())
+        {
+            return Some(QuantityRef::PlayerCount {
+                filter: PlayerFilter::TrackedSetPossessor {
+                    relation,
+                    possession,
+                    filter,
+                    caused_by,
+                },
+            });
+        }
+    }
     // "card put into a graveyard this way" / "creature card exiled this way" / etc.
     // "this way" references objects from the preceding effect's tracked set.
     if clause.contains("this way") {
@@ -4646,12 +4805,12 @@ fn parse_for_each_clause_with_they_controller(
         return Some(qty);
     }
 
-    // CR 508.6: "opponent you attacked this turn".
-    if parse_opponents_attacked_clause(clause).is_ok() {
+    // CR 508.6: "opponent you attacked this turn" / "… this combat".
+    if let Ok((_, scope)) = parse_opponents_attacked_clause(clause) {
         return Some(QuantityRef::PlayerCount {
             filter: PlayerFilter::OpponentAttacked {
                 subject: AttackSubject::You,
-                scope: CombatHistoryScope::ThisTurn,
+                scope,
             },
         });
     }
@@ -4679,6 +4838,19 @@ fn parse_for_each_clause_with_they_controller(
     if clause == "opponent" || clause == "opponent you have" {
         return Some(QuantityRef::PlayerCount {
             filter: PlayerFilter::Opponent,
+        });
+    }
+
+    // CR 102.3 + CR 608.2c: "other opponent" — every opponent but the one the
+    // trigger names, the same anaphor as the "each other opponent" recipient
+    // scope. An attack head rebinds the antecedent to the attacked player
+    // (`rebind_attack_anaphor_placeholders_to_attacked_player`).
+    if all_consuming(tag::<_, _, OracleError<'_>>("other opponent"))
+        .parse(clause)
+        .is_ok()
+    {
+        return Some(QuantityRef::PlayerCount {
+            filter: PlayerFilter::OpponentOtherThanTriggering,
         });
     }
 
@@ -6227,6 +6399,20 @@ mod tests {
     fn for_each_card_exiled_from_your_hand_this_way_tracks_hand_exiles() {
         let qty = parse_for_each_clause("card exiled from your hand this way").unwrap();
         assert_eq!(qty, QuantityRef::ExiledFromHandThisResolution);
+    }
+
+    /// CR 102.3 + CR 608.2c: "for each other opponent" counts the opponents
+    /// other than the one the trigger names, the same anaphor as the "each
+    /// other opponent" recipient scope.
+    #[test]
+    fn for_each_other_opponent_counts_opponents_but_the_triggering_one() {
+        assert_eq!(
+            parse_for_each_clause("other opponent"),
+            Some(QuantityRef::PlayerCount {
+                filter: PlayerFilter::OpponentOtherThanTriggering,
+            })
+        );
+        assert_eq!(parse_for_each_clause("other opponent you control"), None);
     }
 
     /// CR 608.2c + CR 122.1: "[type] counter[s] removed this way" must dispatch
@@ -8613,17 +8799,20 @@ mod tests {
     }
 
     /// Negative guard for `classify_possessive_referent`'s `bare_types`
-    /// allowlist — an unknown type word ("wizard") must NOT silently classify
-    /// as anaphoric just because it follows a `"that "` / `"the "` determiner.
+    /// allowlist — a word that names no type ("gadget") must NOT silently
+    /// classify as anaphoric just because it follows a `"that "` / `"the "`
+    /// determiner. A creature type ("that Wall's") does name the earlier
+    /// object (CR 205.3m), see
+    /// `parse_event_context_possessive_creature_subtype_mana_value`.
     /// Pairs with the positive `parse_event_context_possessive_that_card_*`
     /// tests to lock both sides of the classifier.
     #[test]
     fn parse_event_context_possessive_unknown_type_returns_none() {
         assert_eq!(
-            parse_event_context_quantity("that wizard's mana value"),
+            parse_event_context_quantity("that gadget's mana value"),
             None
         );
-        assert_eq!(parse_event_context_quantity("the wizard's power"), None);
+        assert_eq!(parse_event_context_quantity("the gadget's power"), None);
     }
 
     /// Negative guard for the participle word-boundary fix: a prefix like
@@ -8691,6 +8880,114 @@ mod tests {
                 }
             })
         );
+    }
+
+    /// CR 118.1: "the tapped creature's power" names the creature tapped to
+    /// pay a cost (Unerring Sling), like the sacrificed one.
+    #[test]
+    fn parse_event_context_possessive_tapped_creature_power() {
+        assert_eq!(
+            parse_event_context_quantity("the tapped creature's power"),
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::CostPaidObject,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                }
+            })
+        );
+    }
+
+    /// CR 205.3m + CR 608.2c: a singular creature type in a demonstrative
+    /// possessive names the earlier object ("that Wall's mana value" — Word of
+    /// Blasting), as "that creature's" does; a plural or a non-type word does
+    /// not.
+    #[test]
+    fn parse_event_context_possessive_creature_subtype_mana_value() {
+        assert_eq!(
+            parse_event_context_quantity("that wall's mana value"),
+            parse_event_context_quantity("that creature's mana value"),
+        );
+        assert!(parse_event_context_quantity("that wall's mana value").is_some());
+        assert_ne!(
+            parse_event_context_quantity("that walls's mana value"),
+            parse_event_context_quantity("that creature's mana value"),
+        );
+    }
+
+    /// CR 105.4 + CR 109.4: "<type> of that color <player> controls" binds the
+    /// controller clause after the chosen-color qualifier with the caller's
+    /// player scope (Searing Rays: the iterated player).
+    #[test]
+    fn chosen_color_count_binds_the_scoped_controller() {
+        let mut ctx = ParseContext {
+            relative_player_scope: Some(ControllerRef::ScopedPlayer),
+            ..Default::default()
+        };
+        let expected = |controller| {
+            Some(QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(
+                    TypedFilter::creature()
+                        .controller(controller)
+                        .properties(vec![FilterProp::IsChosenColor]),
+                ),
+            })
+        };
+        assert_eq!(
+            parse_quantity_ref_with_context(
+                "the number of creatures of that color that player controls",
+                &mut ctx
+            ),
+            expected(ControllerRef::ScopedPlayer)
+        );
+        assert_eq!(
+            parse_quantity_ref_with_context(
+                "the number of creatures of the chosen color you control",
+                &mut ctx
+            ),
+            expected(ControllerRef::You)
+        );
+    }
+
+    /// CR 106.3 + CR 601.2h + CR 107.1a: "{U}{U} spent to cast it" counts
+    /// complete pairs; a mixed group is not one color's group.
+    #[test]
+    fn mana_group_spent_counts_complete_groups() {
+        let spent = QuantityExpr::Ref {
+            qty: QuantityRef::ManaSpentToCast {
+                scope: crate::types::ability::CastManaObjectScope::SelfObject,
+                metric: crate::types::ability::CastManaSpentMetric::OfColor {
+                    color: ManaColor::Blue,
+                },
+            },
+        };
+        assert_eq!(
+            parse_mana_group_spent_for_each("{u}{u} spent to cast it"),
+            Some(QuantityExpr::DivideRounded {
+                inner: Box::new(spent.clone()),
+                divisor: 2,
+                rounding: crate::types::ability::RoundingMode::Down,
+            })
+        );
+        assert_eq!(
+            parse_mana_group_spent_for_each("{u} spent to cast it"),
+            Some(spent)
+        );
+        assert_eq!(
+            parse_mana_group_spent_for_each("{u}{b} spent to cast it"),
+            None
+        );
+    }
+
+    /// CR 601.2i: "spells cast this turn" counts every player's spells.
+    #[test]
+    fn spells_cast_this_turn_counts_every_player() {
+        let Some(QuantityExpr::Ref {
+            qty: QuantityRef::SpellsCast { scope, .. },
+        }) = parse_cda_quantity("the number of spells cast this turn")
+        else {
+            panic!("spells cast this turn must parse");
+        };
+        assert_eq!(scope, CountScope::All);
     }
 
     #[test]
@@ -10468,6 +10765,36 @@ mod tests {
             },
             "the possession-axis clause must count players, not the returned objects"
         );
+    }
+
+    /// CR 608.2c + CR 109.4: "opponent who controls one or more of those
+    /// permanents" (Sudden Salvation) counts the opponents possessing a member
+    /// of the preceding instruction's affected set, with no "this way" tail.
+    /// A type phrase that leaves words behind is not read.
+    #[test]
+    fn opponent_who_controls_one_or_more_of_those_permanents_counts_players() {
+        let qty = parse_for_each_clause("opponent who controls one or more of those permanents")
+            .expect("must parse");
+        assert_eq!(
+            qty,
+            QuantityRef::PlayerCount {
+                filter: PlayerFilter::TrackedSetPossessor {
+                    relation: PlayerRelation::Opponent,
+                    possession: PossessionAxis::Controller,
+                    filter: TargetFilter::Typed(TypedFilter {
+                        type_filters: vec![TypeFilter::Permanent],
+                        ..Default::default()
+                    }),
+                    caused_by: None,
+                },
+            }
+        );
+        assert!(!matches!(
+            parse_for_each_clause("opponent who controls one or more of those permanents and a land"),
+            Some(QuantityRef::PlayerCount {
+                filter: PlayerFilter::TrackedSetPossessor { .. }
+            })
+        ));
     }
 
     /// T3 (issue #6943) anti-swallow — Paradoxical Outcome: "Draw a card for

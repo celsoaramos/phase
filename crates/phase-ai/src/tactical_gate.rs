@@ -106,6 +106,11 @@ mod mf_flags_1223;
 mod mf_flags_1223b;
 mod mf_flags_1223c;
 mod mf_flags_1223d;
+mod mf_flags_1224;
+mod mf_flags_1224c;
+mod mf_flags_1224d;
+mod mf_flags_1225;
+mod mf_flags_1225b;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -326,7 +331,11 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         }
         GameAction::CastSpell { .. } | GameAction::ActivateAbility { .. } => assess_pre_cast(ctx),
         GameAction::ChooseX { .. } | GameAction::SelectModes { .. } => {
-            assess_counter_announcement(ctx).unwrap_or(GateDecision::Allow)
+            // 25/12/2026 (flag 01ceb3ea): Curse of the Swine with X past the opposing
+            // creatures exiled the robot's own commander.
+            mf_flags_1225::assess_x_past_the_opposing_targets(ctx)
+                .or_else(|| assess_counter_announcement(ctx))
+                .unwrap_or(GateDecision::Allow)
         }
         GameAction::ChooseTarget {
             target: Some(target),
@@ -412,6 +421,11 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         // 23/12/2026 ("jogada ruim do robô" 3ec9b8c0): a sacrifice paid with a lasting
         // creature while a token doomed at the end step could pay it. Fails open.
         GameAction::SelectCards { cards } if mf_flags_1223d::reject_payment(ctx, cards) => {
+            GateDecision::Reject
+        }
+        // 25/12/2026 ("jogada ruim do robô" d1582d0b): Wirewood Symbiote returned the
+        // very Elf it was untapping. Proof-backed; fails open.
+        GameAction::SelectCards { cards } if mf_flags_1225b::reject_payment(ctx, cards) => {
             GateDecision::Reject
         }
         GameAction::PassPriority => {
@@ -596,6 +610,15 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         return decision;
     }
 
+    // 24/12/2026 ("jogada ruim do robô" 17c4189b): Fling with a 2-power creature that
+    // kills nothing. Flag 51ba56e5: a second Monstrous Rage before the first resolves.
+    // Proof-backed; both fail open.
+    if let Some(decision) = mf_flags_1224::assess_fling_for_nothing(ctx)
+        .or_else(|| mf_flags_1224::assess_pump_over_own_pump(ctx))
+    {
+        return decision;
+    }
+
     // 24/11/2026 ("jogada ruim do robô" f909ba45): Chord of Calling with X stuck at 0
     // and no mana-value-0 creature in the library searches for nothing.
     if let Some(decision) = mf_flags_1124::assess_zero_x_creature_search(ctx) {
@@ -607,6 +630,31 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // of the robot's own power than the opponents' is a net loss. Proof-backed;
     // fails open.
     if let Some(decision) = mf_flags_1124b::assess_self_sweeper(ctx) {
+        return decision;
+    }
+
+    // 24/12/2026 ("jogada ruim do robô" c1b7648a): Vanquish the Horde on a board that
+    // had lethal on the attack. Fails open.
+    if let Some(decision) = mf_flags_1224c::assess_sweep_before_lethal_attack(ctx) {
+        return decision;
+    }
+
+    // 24/12/2026 ("jogada ruim do robô" 5377375d, 3aaea67a): Deadly Dispute sacrificing
+    // the only creature, Academic Dispute in the end step. Proof-backed; both fail open.
+    if let Some(decision) = mf_flags_1224d::assess_cantrip_for_the_only_body(ctx)
+        .or_else(|| mf_flags_1224d::assess_combat_requirement_after_combat(ctx))
+    {
+        return decision;
+    }
+
+    // 25/12/2026 ("jogada ruim do robô" 86613c0d, 7d09a1da): goad in a duel on a creature
+    // the robot cannot block, and a blocker tapped to give haste under a lethal crackback.
+    // Proof-backed; both fail open.
+    if let Some(decision) = mf_flags_1225::assess_goad_in_a_duel(ctx)
+        .or_else(|| mf_flags_1225::assess_haste_grant_for_a_blocker(ctx))
+        // Flags fd7e9778, 01ceb3ea: Chaos Warp with only its own permanents to aim at.
+        .or_else(|| mf_flags_1225::assess_removal_without_an_opposing_target(ctx))
+    {
         return decision;
     }
 
@@ -695,6 +743,12 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // robot's own combat damage step with nothing of the opponent's on the stack.
     // Pure protection with nothing to protect against lapses at cleanup.
     if let Some(decision) = mf_flags_1126b::assess_idle_protection(ctx) {
+        return decision;
+    }
+
+    // 25/12/2026 ("jogada ruim do robô" 322d6975): Earth Kingdom Protectors sacrificed
+    // for indestructible with no combat and no threat on the stack.
+    if let Some(decision) = mf_flags_1126b::assess_idle_protection_sacrifice(ctx) {
         return decision;
     }
 
@@ -1695,6 +1749,11 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     // 23/12/2026 (flags 6d73a1eb, 738d5744): destroy/exile aimed at a textless
     // creature while a legal target of the same player is better in every way.
     if mf_flags_1223c::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 25/12/2026 (flag fd7e9778): Chaos Warp on the robot's own commander while an
+    // opposing permanent was a legal target.
+    if mf_flags_1225::reject_own_target(ctx, target) {
         return Some(GateDecision::Reject);
     }
     None
@@ -3086,17 +3145,29 @@ fn conditional_destroy_kills(
 /// attack trigger), which would keep almost every real board from proving a
 /// whiff. An opponent's cast hook is a reason NOT to cast, never a payoff.
 fn caster_has_cast_payoff(state: &GameState, spell_id: ObjectId) -> bool {
+    caster_has_cast_payoff_besides(state, spell_id, None)
+}
+
+/// [`caster_has_cast_payoff`] leaving out `gone`: a permanent sacrificed to pay for the
+/// spell has left before the spell becomes cast (CR 601.2h-i) and sees nothing.
+fn caster_has_cast_payoff_besides(
+    state: &GameState,
+    spell_id: ObjectId,
+    gone: Option<ObjectId>,
+) -> bool {
     let Some(spell) = state.objects.get(&spell_id) else {
         return true;
     };
     let caster = spell.controller;
     if state.battlefield.iter().copied().any(|source_id| {
-        synthetic_keyword_spell_cast_trigger_applies(state, source_id, caster, spell_id)
+        Some(source_id) != gone
+            && synthetic_keyword_spell_cast_trigger_applies(state, source_id, caster, spell_id)
     }) {
         return true;
     }
     battlefield_active_triggers(state).any(|(source, active)| {
         source.controller == caster
+            && Some(source.id) != gone
             && matches!(
                 active.definition.mode,
                 TriggerMode::SpellCast

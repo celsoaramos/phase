@@ -783,7 +783,23 @@ pub fn compute_pregame_color_choice_from_text(
 /// still parse through the normal line dispatch.
 pub fn is_draft_matters_sentence(line: &str) -> bool {
     let lower = line.trim().to_ascii_lowercase();
-    lower_starts_with(&lower, "draft this card face up")
+    // CR 905.2: a "reveal this card as you draft it" line is draft-only when
+    // what follows is draft procedure and records nothing a game ability reads
+    // (Cogwork Spy: "You may look at the next card drafted from this booster
+    // pack."; Lore Seeker: "After you draft this card, you may add a booster
+    // pack to the draft."). A reveal that notes, chooses or guesses something
+    // (CR 905.2b) feeds game text and stays represented.
+    let draft_only_reveal = preceded(
+        tag::<_, _, OracleError<'_>>("reveal this card as you draft it. "),
+        alt((
+            tag("you may look at the next card drafted from "),
+            tag("after you draft this card, "),
+        )),
+    )
+    .parse(lower.as_str())
+    .is_ok();
+    draft_only_reveal
+        || lower_starts_with(&lower, "draft this card face up")
         || lower_starts_with(&lower, "as you draft ")
         || lower_starts_with(&lower, "if you do, put this card into that booster pack")
         || lower_starts_with(&lower, "during the draft")

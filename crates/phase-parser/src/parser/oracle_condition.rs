@@ -306,6 +306,19 @@ fn static_condition_to_restriction_condition(
         StaticCondition::SourceMatchesFilter { filter } if filter == TargetFilter::suspended_card(None) => {
             Some(ParsedCondition::SourceMatchesFilter { filter })
         }
+        // CR 302.6 + CR 602.5b: "you've controlled this artifact continuously since
+        // the beginning of your most recent turn" (Rocket Launcher) — the
+        // continuity filter on the source has an exact evaluator.
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(ref typed),
+        } if typed.type_filters.is_empty()
+            && typed.controller.is_none()
+            && typed.properties == [FilterProp::ControlledContinuouslySinceTurnBegan] =>
+        {
+            Some(ParsedCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(typed.clone()),
+            })
+        }
         // CR 602.1b + CR 702.122a: "Activate only if this permanent is a creature"
         // (Flywheel Racer, a Vehicle) reads the source's current card types, so a
         // crewed Vehicle qualifies.
@@ -942,8 +955,8 @@ fn capitalize_condition_word(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::types::ability::{
-        AggregateFunction, CommanderOwnership, ControllerRef, CountScope, PlayerScope,
-        SharedQuality, TypeFilter,
+        AggregateFunction, CommanderOwnership, ControllerRef, CountScope, PlayerFilter,
+        PlayerRelation, PlayerScope, SharedQuality, TypeFilter,
     };
     use crate::types::card_type::Supertype;
     use crate::types::counter::CounterType;
@@ -960,6 +973,31 @@ mod tests {
         assert_ne!(
             parse_restriction_condition("this permanent is a white creature"),
             Some(ParsedCondition::SourceIsCreature)
+        );
+    }
+
+    /// CR 302.6 + CR 602.5b: "you've controlled this artifact continuously since
+    /// the beginning of your most recent turn" (Rocket Launcher) is the source's
+    /// continuity filter; a non-self subject is not this leaf.
+    #[test]
+    fn controlled_source_continuously_restriction_converts_to_the_continuity_filter() {
+        let expected = ParsedCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default()
+                    .properties(vec![FilterProp::ControlledContinuouslySinceTurnBegan]),
+            ),
+        };
+        for text in [
+            "you've controlled this artifact continuously since the beginning of your most recent turn",
+            "you have controlled ~ continuously since the beginning of your most recent turn",
+        ] {
+            assert_eq!(shared(text), expected, "{text}");
+        }
+        assert_eq!(
+            parse_restriction_condition(
+                "you've controlled target artifact continuously since the beginning of your most recent turn"
+            ),
+            None
         );
     }
 
@@ -1483,8 +1521,6 @@ mod tests {
             // Dumped the whole qualifier into a stringly-typed subtype no permanent has.
             "you control two or more green permanents that share an artist",
             "you control an urza's mine, an urza's power-plant, and an urza's tower",
-            // Compared "creatures you control" against ITSELF.
-            "you control fewer creatures than each opponent",
             // Returned YouControlNoCreatures and swallowed the timing half.
             "you control no creatures and only during your turn",
         ] {
@@ -1494,6 +1530,35 @@ mod tests {
                 "{text:?} must be an honest gap, not a confidently wrong restriction"
             );
         }
+    }
+
+    /// CR 102.2 + CR 109.5: "you control fewer creatures than each opponent" —
+    /// formerly compared "creatures you control" against itself — now asks every
+    /// opponent to control more creatures than you (no opponent at or below).
+    #[test]
+    fn fewer_than_each_opponent_compares_against_every_opponent() {
+        let parsed = parse_restriction_condition("you control fewer creatures than each opponent");
+        let Some(ParsedCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::PlayerCount {
+                            filter:
+                                PlayerFilter::ControlsCount {
+                                    relation,
+                                    comparator: breaker,
+                                    ..
+                                },
+                        },
+                },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        }) = parsed
+        else {
+            panic!("must count the opponents who break the comparison, got {parsed:?}");
+        };
+        assert_eq!(relation, PlayerRelation::Opponent);
+        assert_eq!(breaker, Comparator::LE);
     }
 
     #[test]

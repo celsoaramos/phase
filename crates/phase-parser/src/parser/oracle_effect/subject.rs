@@ -258,6 +258,24 @@ pub(crate) fn classify_targeted_opponent_may(lower: &str) -> Option<TargetedOppo
 /// the may belongs to the chosen object's controller, not to the ability's
 /// controller. Read by the `optional_player` stamp in
 /// `assembly::assemble_effect_chain`.
+/// CR 102.1: the active player as a player reference — the player-shaped
+/// `Typed` filter whose controller axis is `ActivePlayer`, read live when the
+/// effect resolves.
+pub(crate) fn active_player_ref() -> TargetFilter {
+    TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::ActivePlayer))
+}
+
+/// CR 102.1 + CR 608.2d: true when `lower` begins with "the player whose turn
+/// it is may" — the active player announces the may, not the ability's
+/// controller. Read by the `optional_player` stamp in
+/// `assembly::assemble_effect_chain`, since an effect without a player slot
+/// (End the turn) keeps no other record of who decides.
+pub(crate) fn active_player_may(lower: &str) -> bool {
+    tag::<_, _, OracleError<'_>>("the player whose turn it is may ")
+        .parse(lower)
+        .is_ok()
+}
+
 pub(crate) fn parent_target_controller_may_sacrifice(lower: &str) -> bool {
     preceded(
         tag::<_, _, OracleError<'_>>("its controller may sacrifice "),
@@ -1557,7 +1575,7 @@ fn parse_change_base_pt_value(remainder: &str) -> Option<(BasePtSetValue, &str)>
 /// the reconstructed single-axis phrase back through `parse_base_pt_axis_quantity`
 /// — the same combinator the copula form already uses — so every recognized
 /// referent scope composes automatically.
-fn parse_pt_pair_referent(tail: &str) -> Option<(QuantityExpr, QuantityExpr)> {
+pub(super) fn parse_pt_pair_referent(tail: &str) -> Option<(QuantityExpr, QuantityExpr)> {
     let trimmed = tail.trim().trim_end_matches('.').trim();
     let lower = trimmed.to_lowercase();
 
@@ -4335,34 +4353,33 @@ fn parse_subject_application_for(
         if multi_target.is_some() {
             let (filter, rest) = parse_target_with_ctx(target_text, ctx);
             // CR 115.1d (issue #8581): "any number of target players other
-            // than that player" (Curse of Surveillance) is not silently
-            // dropped here. The plural-noun coordinated-player arm inside
+            // than that player" (Curse of Surveillance) must not drop the
+            // exclusion. The plural-noun coordinated-player arm inside
             // `parse_target_with_ctx` matches the singular "player" tag
             // against "players", so `rest` routinely carries a benign
             // leftover "s" even on the fully-supported "any number of target
             // players"/"target creatures" shapes (see
-            // `parse_subject_any_number_of_target_players`) -- a bare
-            // non-empty-rest guard would fail those too. The actual signal
-            // for an unexpressed exclusion is that leftover, once the "s"
-            // pluralization artifact is stripped, starting with "other than
-            // " -- the one shape this arm cannot express (no player-scoped
-            // counterpart to `FilterProp::Another` exists yet). Failing
-            // closed here (returning None) sends the caller back to
-            // Effect::unimplemented instead of reporting a bare
-            // target=player as fully supported. The general "exclude the
-            // enchanted/reference player from a player-targeted count" shape
-            // is tracked separately (issue #8581); this guard only refuses to
-            // fabricate a wrong AST for it.
-            if (
+            // `parse_subject_any_number_of_target_players`). A leftover that,
+            // once the "s" is stripped, starts with "other than " is the
+            // exclusion: `excluded_target_players` reads it as a player
+            // predicate or declines (returning None sends the caller back to
+            // Effect::unimplemented), never a bare target=player.
+            let filter = if let Ok((excluded, _)) = (
                 opt(nom::character::complete::char::<_, OracleError<'_>>('s')),
                 multispace0,
                 tag("other than "),
             )
                 .parse(rest)
-                .is_ok()
             {
-                return None;
-            }
+                // CR 115.1d + CR 608.2c: "any number of target players other
+                // than that player" (Curse of Surveillance) — the player
+                // targets exclude the player the trigger names. Only that
+                // anaphor, bound to the triggering player, is expressible as a
+                // player predicate; any other exclusion declines.
+                excluded_target_players(filter, excluded, ctx)?
+            } else {
+                filter
+            };
             let mut application = subject_filter_application(filter, true)?;
             application.multi_target = multi_target;
             return Some(application);
@@ -4526,7 +4543,12 @@ fn parse_subject_application_for(
         {
             return None;
         }
-        let mut filter = merge_partial_type_phrase_filter(filter, rest);
+        let mut filter = match second_each_population(&filter, rest) {
+            Some(second) => TargetFilter::Or {
+                filters: vec![filter, second],
+            },
+            None => merge_partial_type_phrase_filter(filter, rest),
+        };
         // CR 608.2c: an instant or sorcery is never a member of a population of
         // permanents, so its "each other <X>" excludes the object the chain
         // already targeted, not the spell ("Target creature you control gets
@@ -5140,6 +5162,29 @@ fn parse_subject_application_for(
             player_anaphor: None,
         });
     }
+    // CR 102.1 + CR 608.2d: "the player whose turn it is" names the active
+    // player, optionally carrying a "may" modal (Obeka, Brute Chronologist:
+    // "The player whose turn it is may end the turn."). Read live at
+    // resolution, never as a target.
+    if let Ok((after_head, _)) =
+        tag::<_, _, OracleError<'_>>("the player whose turn it is").parse(lower.as_str())
+    {
+        if let Ok((_, may)) = all_consuming(alt((
+            value(true, tag::<_, _, OracleError<'_>>(" may")),
+            value(false, nom::combinator::success(())),
+        )))
+        .parse(after_head)
+        {
+            return Some(SubjectApplication {
+                affected: active_player_ref(),
+                target: None,
+                multi_target: None,
+                inherits_parent: false,
+                is_optional: may,
+                player_anaphor: None,
+            });
+        }
+    }
     // CR 608.2c + CR 608.2d: "its controller" / "their controller" as anaphoric
     // subject, optionally carrying a "may" modal ("its controller may search
     // their library" — Assassin's Trophy, Path to Exile, Oblation, etc.). When
@@ -5359,6 +5404,31 @@ fn parse_subject_application_for(
                 target: None,
                 multi_target: None,
                 inherits_parent: true,
+                is_optional: false,
+                player_anaphor: None,
+            });
+        }
+        // CR 608.2c + CR 115.10: the immediately preceding instruction chose an
+        // object on the battlefield while resolving ("that player chooses an
+        // attacking creature. It gets +2/+0 until end of turn"). That object is
+        // the nearest antecedent, nearer than the trigger's own subject, so "it"
+        // names the chosen set the choice published.
+        if consumer == AnaphorConsumer::AffectedObject
+            && matches!(
+                ctx.pending_tracked_set,
+                Some(crate::parser::oracle_ir::context::PendingTrackedSet {
+                    zone: crate::types::zones::Zone::Battlefield,
+                    producer: crate::parser::oracle_ir::context::TrackedSetProducer::Chosen,
+                })
+            )
+        {
+            return Some(SubjectApplication {
+                affected: TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                },
+                target: None,
+                multi_target: None,
+                inherits_parent: false,
                 is_optional: false,
                 player_anaphor: None,
             });
@@ -6360,6 +6430,39 @@ fn apply_object_exclusions(
     }
 }
 
+/// CR 115.1d + CR 608.2c: "target players other than that player" — any player
+/// except the one the trigger names. `filter` must be the plain player target;
+/// "that player" must resolve, through the shared anaphor authority, to the
+/// triggering player (the player whose upkeep it is, for a "beginning of
+/// enchanted player's upkeep" curse). Declines every other shape.
+fn excluded_target_players(
+    filter: TargetFilter,
+    excluded: &str,
+    ctx: &ParseContext,
+) -> Option<TargetFilter> {
+    if !matches!(filter, TargetFilter::Player) {
+        return None;
+    }
+    // The subject may still carry the distributive "each" of "… each draw".
+    (
+        tag::<_, _, OracleError<'_>>("that player"),
+        opt(tag(" each")),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(excluded.trim_end())
+        .ok()?;
+    let excluded_player = super::imperative::that_player_library_filter(ctx);
+    matches!(excluded_player, TargetFilter::TriggeringPlayer).then(|| {
+        TargetFilter::PlayerMatching {
+            player: Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::TriggeringPlayer),
+                relation: PlayerRelation::All,
+            }),
+        }
+    })
+}
+
 fn subject_filter_application(filter: TargetFilter, targeted: bool) -> Option<SubjectApplication> {
     Some(SubjectApplication {
         target: targeted.then_some(filter.clone()),
@@ -6542,6 +6645,23 @@ fn copy_recipient_for_application(
 /// recipient would again shift the copy source onto a slot that does not exist.
 fn copy_source_claims_a_declared_slot(copy_source: &TargetFilter) -> bool {
     !matches!(copy_source, TargetFilter::Any) && !copy_source.is_context_ref()
+}
+
+/// Fork: CR 608.2c — "each attacking creature and each blocking creature doesn't untap …"
+/// (Spore Cloud) names two populations. `None` unless the remainder is exactly one more
+/// "and each <type phrase>" next to a typed first population.
+fn second_each_population(first: &TargetFilter, remainder: &str) -> Option<TargetFilter> {
+    if !matches!(first, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let lower = remainder.to_lowercase();
+    let (phrase, _) = tag::<_, _, OracleError<'_>>("and each ")
+        .parse(lower.as_str())
+        .ok()?;
+    let (second, rest) = parse_type_phrase_folding(&remainder[lower.len() - phrase.len()..]);
+    (rest.trim().is_empty()
+        && matches!(&second, TargetFilter::Typed(typed) if !typed.type_filters.is_empty()))
+    .then_some(second)
 }
 
 fn merge_partial_type_phrase_filter(filter: TargetFilter, remainder: &str) -> TargetFilter {
@@ -11227,6 +11347,16 @@ fn is_restriction_predicate_verb(token: &str) -> bool {
     is_copula_negation(token) || matches!(token, "can't" | "can\u{2019}t" | "cannot")
 }
 
+/// CR 724.1: "end the turn" (Obeka, Brute Chronologist: "The player whose turn
+/// it is may end the turn.") opens a predicate. Only the whole "end the turn"
+/// counts, so the noun in "end step" or "end of turn" never splits a subject.
+fn starts_end_the_turn_predicate(token: &str, rest_after: &str) -> bool {
+    token == "end"
+        && tag::<_, _, OracleError<'_>>(" the turn")
+            .parse(rest_after)
+            .is_ok()
+}
+
 fn token_starts_predicate(token: &str) -> bool {
     is_restriction_predicate_verb(token)
         || PREDICATE_VERBS.contains(&super::normalize_verb_token(token).as_str())
@@ -11292,7 +11422,8 @@ pub(super) fn find_predicate_start(text: &str) -> Option<usize> {
             if let Some(start) = word_start.take() {
                 let token = &lower[start..idx];
                 if !is_embedded_relative_clause_verb(prev_token, token, &lower[idx..])
-                    && token_starts_predicate(token)
+                    && (token_starts_predicate(token)
+                        || starts_end_the_turn_predicate(token, &lower[idx..]))
                 {
                     return Some(start);
                 }

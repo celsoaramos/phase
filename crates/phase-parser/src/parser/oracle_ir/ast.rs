@@ -587,6 +587,30 @@ pub(crate) enum ContinuationAst {
         count: u32,
         chooser: crate::types::ability::Chooser,
     },
+    /// "You choose a card revealed this way" after "<player> reveals their hand
+    /// and the top card of their library" (Psychotic Episode) → one choice by the
+    /// controller among exactly the revealed cards: the cards in `owner`'s hand
+    /// and the top card of `owner`'s library, which stay where they are
+    /// (CR 701.20a, CR 608.2d).
+    ChooseFromRevealedHandAndLibraryTop {
+        owner: crate::types::ability::ZoneOwner,
+    },
+    /// "You choose from it a nonland card with mana value 3 or less and a card
+    /// with mana value 4 or greater" after a whole-hand `RevealHand` → one choice
+    /// among the revealed cards, each chosen card standing for a different
+    /// description (`ChooseFromZoneConstraint::MatchEachFilter`).
+    ///
+    /// The same shape follows a whole-library `RevealTop` with the chooser
+    /// printed as the subject ("An opponent chooses from among them a creature
+    /// card, a land card, and a noncreature, nonland card" — Guided Passage).
+    ChooseEachDescriptionFromReveal {
+        filters: Vec<TargetFilter>,
+        chooser: crate::types::ability::Chooser,
+        /// The zone the revealed cards are read from: `Exile` (the legacy
+        /// revealed-card pool) after a hand reveal, `Library` after a library
+        /// reveal, whose cards stay in the library (CR 701.20a).
+        zone: Zone,
+    },
     /// Clauses like "reveal that card" / "put it into your hand" immediately after a
     /// library-to-hand search continuation are already represented by the intrinsic
     /// SearchDestination + reveal flag and should be absorbed.
@@ -602,7 +626,14 @@ pub(crate) enum ContinuationAst {
     /// "Put the rest on the bottom of your library ..." after a tracked-set choice that
     /// already moved chosen cards out of the library. Appends a library-bottom placement
     /// step onto the preceding ChangeZone so the unchosen cards are handled by that chain.
-    PutChoiceRemainderOnBottom,
+    /// `chosen_destination` is `Some` when the same sentence first moves the chosen
+    /// cards ("Put the chosen cards into your hand and the rest on the bottom of your
+    /// library" — Niv-Mizzet Reborn): that move is added before the placement.
+    PutChoiceRemainderOnBottom { chosen_destination: Option<Zone> },
+    /// "[You] put the chosen cards into your hand" after a choice among library
+    /// cards, with no instruction for the rest (Guided Passage): the chosen
+    /// cards leave the library and the unchosen cards stay where they are.
+    PutChosenLibraryCardsIntoHand,
     /// "Put/shuffle the chosen cards into <zone> and put the rest into <zone>"
     /// after a tracked-set choice. The choice resolver injects chosen cards into
     /// the first continuation and unchosen cards into its immediate sub-ability.
@@ -2096,6 +2127,12 @@ pub(crate) enum HandRevealImperativeAst {
         target: TargetFilter,
         count: Option<crate::types::ability::QuantityExpr>,
         random: bool,
+        /// CR 608.2d: the cards the looking player chooses from the hand
+        /// ("look at target player's hand and choose a card from it");
+        /// `TargetFilter::None` when the look makes no choice.
+        card_filter: TargetFilter,
+        /// CR 608.2d: how many `card_filter` cards are chosen.
+        cardinality: crate::types::ability::ObjectSelectionCardinality,
     },
     RevealAll {
         target: TargetFilter,
@@ -2110,6 +2147,11 @@ pub(crate) enum HandRevealImperativeAst {
     /// Without a filter the selection could reveal nothing, so it lowers to an
     /// explicit unimplemented gap rather than a silently empty reveal.
     UnreadableAnyNumberFilter { fragment: String },
+    /// CR 608.2d: "look at <hand> and choose <selection> from it" whose
+    /// selection the parser cannot represent ("up to two cards", "X cards").
+    /// Dropping it would let the hand's owner choose instead of the looking
+    /// player, so it lowers to an explicit unimplemented gap.
+    UnreadableHandChoice { fragment: String },
     /// CR 701.20a: a counted reveal from a hand — "reveals X cards from their
     /// hand, where X is …", "reveals a card at random from their hand". `target`
     /// is the hand's owner; `selection` is `Random` exactly when the text says

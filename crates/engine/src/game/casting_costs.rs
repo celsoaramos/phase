@@ -17151,6 +17151,57 @@ fn cost_needs_activation_x_announcement(cost: &AbilityCost) -> bool {
     }
 }
 
+/// Widest X range [`some_discard_x_has_a_target`] checks value by value.
+const DISCARD_X_PROBE_LIMIT: u32 = 64;
+
+/// CR 602.2b + CR 601.2c: "Discard a card with mana value X: Counter target spell with
+/// mana value X" (Kozilek, the Great Distortion) can be activated only when one X has both
+/// a card to discard and a legal target. Any other cost shape is left to its own checks.
+pub(super) fn some_discard_x_has_a_target(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    ability: &ResolvedAbility,
+    cost: &AbilityCost,
+    target_constraints: &[crate::types::game_state::TargetSelectionConstraint],
+) -> bool {
+    let AbilityCost::Discard {
+        filter: Some(filter),
+        ..
+    } = cost
+    else {
+        return true;
+    };
+    if !super::cost_payability::target_filter_has_x_mana_value_constraint(filter) {
+        return true;
+    }
+    let max = additional_cost_x_max(
+        state,
+        player,
+        source_id,
+        ability.context.granting_object,
+        cost,
+    )
+    .unwrap_or(0);
+    if max > DISCARD_X_PROBE_LIMIT {
+        return true;
+    }
+    (ability.min_x_value..=max).any(|value| {
+        let mut announced = ability.clone();
+        announced.set_chosen_x_recursive(value);
+        activation_cost_is_payable_after_x_choice(state, player, source_id, cost, &announced)
+            && build_target_slots(state, &announced).is_ok_and(|slots| {
+                slots.is_empty()
+                    || super::ability_utils::has_legal_target_assignment_for_ability(
+                        state,
+                        &announced,
+                        &slots,
+                        target_constraints,
+                    )
+            })
+    })
+}
+
 /// CR 107.3a + CR 601.2b: Once X is announced, a discard cost whose card
 /// filter references X must have enough matching cards before target selection
 /// can proceed. This preserves the all-or-nothing cast proposal when the
@@ -21812,6 +21863,23 @@ fn auto_tap_mana_sources_inner(
                         mana_spend_permission,
                     )
                 });
+                // The pre-fund below reserves every color, so it taps another source.
+                // The spend itself does not reserve the colors this activation adds:
+                // for Boros Charm on a Mountain, a Plains and Rakdos Signet, the
+                // Signet makes the {R}, so its {1} takes the Mountain's {R}, never
+                // the {W}.
+                let spend_demand = demand.map(|mut demand| {
+                    for &produced in option
+                        .atomic_combination
+                        .as_deref()
+                        .unwrap_or(std::slice::from_ref(&option.mana_type))
+                    {
+                        if let Some(index) = mana_payment::mana_type_to_demand_index(produced) {
+                            demand[index] = demand[index].saturating_sub(1);
+                        }
+                    }
+                    demand
+                });
                 let excluded: &HashSet<ObjectId> = if sub_cost.is_some() {
                     excluded_buf = excluded_sources
                         .union(&used_sources)
@@ -21874,7 +21942,7 @@ fn auto_tap_mana_sources_inner(
                     override_value,
                     option.selected_taps_for_mana(),
                     excluded,
-                    demand.as_ref(),
+                    spend_demand.as_ref(),
                     resume,
                     parent,
                 ) else {

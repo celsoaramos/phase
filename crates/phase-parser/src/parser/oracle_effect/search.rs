@@ -2,7 +2,7 @@ use crate::parser::oracle_nom::error::{OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till1, take_until};
 use nom::character::complete::space1;
-use nom::combinator::{all_consuming, map, opt, peek, rest, value, verify};
+use nom::combinator::{all_consuming, map, opt, peek, recognize, rest, value, verify};
 use nom::multi::separated_list1;
 use nom::sequence::{preceded, terminated};
 use nom::Parser;
@@ -927,6 +927,9 @@ fn parse_seek_from_top_limit(filter_text: &str) -> (&str, Option<usize>) {
 /// Parse the card type filter from search text like "basic land card, ..."
 /// or "creature card with ..." into a TargetFilter.
 pub(crate) fn parse_search_filter(text: &str, ctx: &mut ParseContext) -> TargetFilter {
+    if let Some(hoisted) = hoist_property_after_distinct_suffix(text) {
+        return parse_search_filter(&hoisted, ctx);
+    }
     let type_text = search_filter_region(text).trim();
     // CR 701.23a: "an additional Plains card" (Tithe) describes one more card
     // of the same kind; "additional" adds nothing to the description.
@@ -984,6 +987,39 @@ pub(crate) fn parse_search_filter(text: &str, ctx: &mut ParseContext) -> TargetF
     let (type_word, suffix_text) = split_search_type_word_and_suffix(clean);
 
     parse_search_filter_fallback(type_word, suffix_text, is_basic, ctx)
+}
+
+/// CR 701.23a + CR 202.3: a distinctness suffix may be followed by a per-card
+/// property clause — "<cards> with different names that each have mana value
+/// X or less" (Ecological Appreciation). The property describes every card
+/// found, so it is moved in front of the distinctness suffix as a
+/// "with <property>" suffix of the card filter. The distinctness suffix stays
+/// in place: it still ends the filter region and still feeds the selection
+/// constraint.
+fn hoist_property_after_distinct_suffix(text: &str) -> Option<String> {
+    let (after, (before, distinct)) = (
+        take_until::<_, _, OracleError<'_>>(" with different "),
+        recognize((
+            tag::<_, _, OracleError<'_>>(" with different "),
+            alt((tag("names"), tag("powers"))),
+        )),
+    )
+        .parse(text)
+        .ok()?;
+    let (properties_and_tail, _) = alt((
+        tag::<_, _, OracleError<'_>>(" that each have "),
+        tag(" that each has "),
+    ))
+    .parse(after)
+    .ok()?;
+    let properties = parse_filter_region_terminator(properties_and_tail)
+        .unwrap_or(properties_and_tail)
+        .trim_end();
+    if properties.is_empty() {
+        return None;
+    }
+    let tail = &properties_and_tail[properties.len()..];
+    Some(format!("{before} with {properties}{distinct}{tail}"))
 }
 
 /// CR 201.2 + CR 701.23a: Parse a "card named X" search filter (e.g. the filter
@@ -4057,6 +4093,36 @@ mod tests {
                 }
             } if name == "X"
         )));
+    }
+
+    #[test]
+    fn parse_search_filter_keeps_a_property_after_the_distinctness_suffix() {
+        // CR 701.23a + CR 202.3: "that each have mana value X or less" after
+        // "with different names" still restricts every card found.
+        let filter = parse_search_filter(
+            "creature cards with different names that each have mana value x or less and reveal them",
+            &mut ParseContext::default(),
+        );
+        let TargetFilter::Typed(typed) = filter else {
+            panic!("expected Typed filter, got {filter:?}");
+        };
+        assert!(typed.type_filters.contains(&TypeFilter::Creature));
+        assert!(typed.properties.iter().any(|property| matches!(
+            property,
+            FilterProp::Cmc {
+                comparator: Comparator::LE,
+                ..
+            }
+        )));
+        // Without the clause nothing is added.
+        let plain = parse_search_filter(
+            "creature cards with different names and reveal them",
+            &mut ParseContext::default(),
+        );
+        let TargetFilter::Typed(plain) = plain else {
+            panic!("expected Typed filter, got {plain:?}");
+        };
+        assert!(plain.properties.is_empty(), "{plain:?}");
     }
 
     #[test]

@@ -4099,6 +4099,11 @@ pub fn resolve_effect_player_ref(
             let index = filter.chosen_player_index().expect("checked by guard");
             ability.chosen_players.get(index as usize).copied()
         }
+        // CR 102.1: "the player whose turn it is" — the active player, read
+        // live when the reference resolves (Obeka, Brute Chronologist's may).
+        TargetFilter::Typed(_) if filter.is_active_player_ref() => {
+            super::players::is_alive(state, state.active_player).then_some(state.active_player)
+        }
         // CR 115.1 + CR 118.12a: a payer DECLARED as a target inside an unless
         // clause ("unless target opponent/target player pays") resolves to the
         // player chosen at stack placement — read from `ability.targets`,

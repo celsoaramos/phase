@@ -2548,6 +2548,16 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_zone_owner(*zone_owner));
             acc = acc.or(scan_zone_choice_candidate_source(*candidate_source, *zone));
             acc = acc.or(scan_reciprocal_zone_choice_role(*reciprocal_role));
+            // CR 608.2d: each description of a match-each choice is a filter
+            // read against the offered cards.
+            if let Some(crate::types::ability::ChooseFromZoneConstraint::MatchEachFilter {
+                filters,
+            }) = constraint
+            {
+                for category in filters {
+                    acc = acc.or(scan_target_filter(category, target_ctx, mode));
+                }
+            }
             if matches!(constraint, Some(crate::types::ability::ChooseFromZoneConstraint::SharesQualities {
                 qualities, relation: _,
             }) if qualities.iter().any(|quality| matches!(
@@ -2622,8 +2632,16 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             if let Some(x) = total_power_cap {
                 acc = acc.or(scan_quantity_expr(x, mode));
             }
-            if let Some(KeeperConstraint::Count { count }) = keeper_constraint {
-                acc = acc.or(scan_quantity_expr(count, mode));
+            match keeper_constraint {
+                Some(KeeperConstraint::Count { count }) => {
+                    acc = acc.or(scan_quantity_expr(count, mode));
+                }
+                Some(KeeperConstraint::OnePerFilter { filters }) => {
+                    for filter in filters {
+                        acc = acc.or(scan_target_filter(filter, target_ctx, mode));
+                    }
+                }
+                None => {}
             }
             // CR 608.2c + CR 122.1: the printed keeper mark's count.
             if let Some(mark) = keeper_counter {
@@ -6851,6 +6869,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -8678,7 +8697,7 @@ fn scan_pt_value(pt: &PtValue, mode: ScanMode) -> Axes<'_> {
 /// a new payload-bearing keyword fails to compile until classified.
 fn scan_protection_target(target: &ProtectionTarget, mode: ScanMode) -> Axes<'_> {
     match target {
-        ProtectionTarget::Filter(filter) => {
+        ProtectionTarget::Filter(filter) | ProtectionTarget::EachManaValueAmong(filter) => {
             scan_target_filter(filter, FilterReadContext::SnapshotOrEvent, mode)
         }
         ProtectionTarget::FromPlayer(player) => scan_controller_ref(player),

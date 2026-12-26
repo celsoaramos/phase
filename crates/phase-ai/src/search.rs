@@ -2907,9 +2907,15 @@ pub fn fallback_action(
         WaitingFor::KeepExactPermanentsChoice {
             eligible,
             required_count,
+            keeper_slots,
             ..
         } => {
-            let kept = eligible.iter().copied().take(*required_count).collect();
+            let kept = engine::ai_support::keeper_choice_baseline(
+                state,
+                eligible,
+                *required_count,
+                keeper_slots.as_deref(),
+            );
             Some(GameAction::ChooseKeptPermanents { kept })
         }
 

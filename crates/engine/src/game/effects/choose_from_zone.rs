@@ -219,7 +219,8 @@ pub fn resolve(
             | ZoneChoiceChooser::OwningPlayer
             | ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. }
             | ZoneChoiceChooser::DeclaredPlayer { .. }
-            | ZoneChoiceChooser::DefendingPlayer { .. } => None,
+            | ZoneChoiceChooser::DefendingPlayer { .. }
+            | ZoneChoiceChooser::TriggeringPlayer => None,
         };
         let mut cursor = PerPlayerCursor {
             prior_choices: Default::default(),
@@ -509,6 +510,15 @@ fn present_zone_choice(
             trigger_context.or_else(|| frame.pending.trigger_context.clone());
     }
 
+    // CR 608.2d: a choice of one card per description can fill no more
+    // descriptions than the offered cards admit at once; a mandatory one must
+    // fill exactly that many.
+    let clamped_count = match &constraint {
+        Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) => clamped_count.min(
+            super::search_library::max_each_filter_assignment(state, &cards, filters),
+        ),
+        _ => clamped_count,
+    };
     state.waiting_for = WaitingFor::ChooseFromZoneChoice {
         prior_choices: Default::default(),
         player: choosing_player,
@@ -1244,9 +1254,9 @@ fn per_player_order_chooser(
         // A single-pool reciprocal consumer, never a per-player population.
         ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. } => None,
         // No per-player producer announces a player for its choice.
-        ZoneChoiceChooser::DeclaredPlayer { .. } | ZoneChoiceChooser::DefendingPlayer { .. } => {
-            None
-        }
+        ZoneChoiceChooser::DeclaredPlayer { .. }
+        | ZoneChoiceChooser::DefendingPlayer { .. }
+        | ZoneChoiceChooser::TriggeringPlayer => None,
     }
 }
 
@@ -1619,9 +1629,9 @@ fn advance_per_player_iteration(
         ZoneChoiceChooser::Opponent => Some(base_maker),
         // A single-pool reciprocal consumer, never a per-player population.
         ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. } => Some(base_maker),
-        ZoneChoiceChooser::DeclaredPlayer { .. } | ZoneChoiceChooser::DefendingPlayer { .. } => {
-            Some(base_maker)
-        }
+        ZoneChoiceChooser::DeclaredPlayer { .. }
+        | ZoneChoiceChooser::DefendingPlayer { .. }
+        | ZoneChoiceChooser::TriggeringPlayer => Some(base_maker),
     };
     let cursor = PerPlayerCursor {
         prior_choices,
@@ -3031,6 +3041,19 @@ fn resolve_chooser(
                 )
             })
         }
+        // CR 603.2 + CR 608.2d: the player the trigger event names, read through
+        // the shared effect player-ref resolver. No event player (the trigger
+        // context is gone) offers no choice.
+        ZoneChoiceChooser::TriggeringPlayer => crate::game::targeting::resolve_effect_player_ref(
+            state,
+            ability,
+            &crate::types::ability::TargetFilter::TriggeringPlayer,
+        )
+        .ok_or_else(|| {
+            EffectError::MissingParam(
+                "ChooseFromZone triggering-player chooser names no player".to_string(),
+            )
+        }),
     }
 }
 
@@ -3066,6 +3089,7 @@ pub(crate) fn fix_choice_constraint_bound(
             }
         }
         ChooseFromZoneConstraint::DistinctCardTypes { .. }
+        | ChooseFromZoneConstraint::MatchEachFilter { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. } => constraint.clone(),
     })
 }
@@ -3079,6 +3103,12 @@ pub fn selection_satisfies_constraint(
         None => true,
         Some(ChooseFromZoneConstraint::DistinctCardTypes { categories }) => {
             selected_cards_cover_distinct_card_types(state, chosen, categories)
+        }
+        // CR 608.2d: each chosen card stands for a different printed
+        // description — the same assignment a library search's
+        // `MatchEachFilter` makes (single authority in `search_library`).
+        Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) => {
+            super::search_library::selection_matches_each_filter(state, chosen, filters)
         }
         Some(ChooseFromZoneConstraint::SharesQualities {
             qualities,

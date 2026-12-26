@@ -549,6 +549,20 @@ fn resolve_reveal(
         None,
         events,
     ) {
+        // CR 608.2c + CR 406.1: the cards this reveal exiled are "the exiled
+        // cards" a later instruction counts (Spoils of the Vault: "you lose 1
+        // life for each of the exiled cards"). Stamp the exile action on those
+        // members of the revealed set; the card put into the hand stays
+        // unstamped.
+        zone_pipeline::BatchMoveResult::Done if rest_destination == Zone::Exile => {
+            super::publish_tracked_set_with_causes(
+                state,
+                revealed_misses
+                    .iter()
+                    .map(|id| (*id, Some(crate::types::ability::ThisWayCause::Exiled)))
+                    .collect(),
+            );
+        }
         zone_pipeline::BatchMoveResult::Done => {}
         zone_pipeline::BatchMoveResult::NeedsChoice => {
             zone_pipeline::defer_completion_on_pause(

@@ -118,6 +118,14 @@ pub(crate) fn parse_animation_spec(text: &str, _ctx: &mut ParseContext) -> Optio
     }
 
     if spec.dynamic_power.is_none() && spec.dynamic_toughness.is_none() {
+        if let Some((descriptor, power, toughness)) = split_animation_paired_pt_clause(rest) {
+            spec.dynamic_power = Some(power);
+            spec.dynamic_toughness = Some(toughness);
+            rest = descriptor;
+        }
+    }
+
+    if spec.dynamic_power.is_none() && spec.dynamic_toughness.is_none() {
         // Only apply split_animation_dynamic_pt_clause if dynamic P/T wasn't already
         // set by "where X is" pattern detection above. This prevents overwriting
         // SourcePower with other quantity references.
@@ -529,6 +537,26 @@ fn parse_dynamic_pt_clause(
     let (rest, _) = opt(tag(".")).parse(rest)?;
     let (rest, _) = eof.parse(rest)?;
     Ok((rest, (descriptor, qty, keywords)))
+}
+
+/// CR 208.4a + CR 613.4b: a trailing "[with|and] base power and toughness
+/// equal to <X>'s power and toughness" (Woodcaller Automaton: "It becomes a
+/// Treefolk creature with haste and base power and toughness equal to this
+/// creature's power and toughness") sets each axis from its own characteristic
+/// of the same object, so the two axes stay independent quantities. The paired
+/// referent grammar is the base-P/T copula frame's building block
+/// ([`super::subject::parse_pt_pair_referent`]). Returns the descriptor before
+/// the clause, with any keyword grant ("with haste") left for the keyword pass.
+fn split_animation_paired_pt_clause(text: &str) -> Option<(&str, QuantityExpr, QuantityExpr)> {
+    let lower = text.to_lowercase();
+    let (before_lower, (), after_lower) = nom_primitives::scan_preceded(&lower, |i| {
+        let (i, _) = alt((tag::<_, _, OracleError<'_>>("with "), tag("and "))).parse(i)?;
+        value((), tag("base power and toughness equal to ")).parse(i)
+    })?;
+    let tail = &text[text.len() - after_lower.len()..];
+    let (power, toughness) = super::subject::parse_pt_pair_referent(tail)?;
+    let descriptor = text[..before_lower.len()].trim_end().trim_end_matches(',');
+    Some((descriptor, power, toughness))
 }
 
 fn split_animation_dynamic_pt_clause(

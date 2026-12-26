@@ -902,6 +902,13 @@ pub fn starts_with_type_word(text: &str) -> bool {
             return true;
         }
     }
+    // CR 712.1: "double-faced <type>" adjective phrase leads a type phrase
+    // ("a land or double-faced card"), so a disjunction can continue across it.
+    if let Ok((after_double_faced, _)) = tag::<_, _, OracleError<'_>>("double-faced ").parse(text) {
+        if starts_with_type_phrase_lead(after_double_faced) {
+            return true;
+        }
+    }
     false
 }
 
@@ -1295,6 +1302,7 @@ fn parse_keyword_match(text: &str) -> Option<KeywordMatch> {
             | "miracle"
             | "modular"
             | "suspend"
+            | "kicker"
     ) {
         let kind = match text {
             "flashback" => KeywordKind::Flashback,
@@ -1316,6 +1324,9 @@ fn parse_keyword_match(text: &str) -> Option<KeywordMatch> {
             // CR 702.62a: "card that has suspend" (Ecstatic Beauty) names the
             // keyword whatever its time-counter count and cost.
             "suspend" => KeywordKind::Suspend, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
+            // CR 702.33a: "a card with a kicker ability" (Coralhelm Chronicler,
+            // Murasa Sproutling) names the keyword whatever its kicker cost.
+            "kicker" => KeywordKind::Kicker, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
             _ => unreachable!(),
         };
         return Some(KeywordMatch::Kind(kind));

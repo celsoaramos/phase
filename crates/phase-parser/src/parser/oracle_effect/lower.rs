@@ -7361,6 +7361,14 @@ fn peel_for_each_prefix_count(text: &str) -> (Option<QuantityExpr>, Option<Quant
                 let offset = text.len() - remainder.len();
                 return (Some(grouped), None, text[offset..].to_string());
             }
+            // CR 106.3 + CR 601.2h: "for each {U}{U} spent to cast it, <body>"
+            // repeats once per complete group of that mana (Bladecoil Serpent).
+            if let Some(spent) =
+                super::super::oracle_quantity::parse_mana_group_spent_for_each(clause)
+            {
+                let offset = text.len() - remainder.len();
+                return (Some(spent), None, text[offset..].to_string());
+            }
             let parsed_clause = parsed_comparison
                 .clone()
                 .map(|(qty, difference)| (qty, Some(difference)))
@@ -7661,13 +7669,27 @@ pub(super) fn probe_each_player_target_fanout(
     })?;
     // The verb-level strip also accepts counts on untargeted objects.
     // Require the target article in the original body before peeling it.
-    let (optional_target, target_phrase) =
-        scan_fanout_target_spec(body, is_optional_single_target)?;
-    let (stripped, spec) = strip_any_number_quantifier(body);
-    let spec = spec.unwrap_or(optional_target);
-    if !is_optional_single_target(&spec) {
-        return None;
-    }
+    let (spec, target_phrase, stripped) =
+        match scan_fanout_target_spec(body, is_optional_single_target) {
+            Some((optional_target, target_phrase)) => {
+                let (stripped, spec) = strip_any_number_quantifier(body);
+                let spec = spec.unwrap_or(optional_target);
+                if !is_optional_single_target(&spec) {
+                    return None;
+                }
+                (spec, target_phrase, stripped)
+            }
+            // CR 115.1 + CR 603.3d: an unquantified "target" in a bare
+            // declaration ("choose target permanent that player controls" —
+            // Vaevictis Asmadi, the Dire) names one required target for every
+            // seat; a seat with no legal target leaves the ability without one.
+            // An action verb keeps its own route (Turf War's counter).
+            None => (
+                MultiTargetSpec::fixed(1, 1),
+                scan_required_fanout_target(body)?,
+                body.to_string(),
+            ),
+        };
     let mut scratch = ctx.clone();
     scratch.relative_player_scope = Some(ControllerRef::TargetPlayer);
     scratch.head_window = HeadWindowProbe::Armed;
@@ -7680,8 +7702,10 @@ pub(super) fn probe_each_player_target_fanout(
         &mut scratch,
         super::DamageTargetContext::InheritedTargets,
     );
+    let declaration_only = matches!(clause.effect, Effect::TargetOnly { .. });
     (is_per_player_target_fanout_clause(&clause, &population)
-        && fully_parsed_fanout_target(target_remainder, &clause))
+        && fully_parsed_fanout_target(target_remainder, &clause)
+        && (declaration_only || is_optional_single_target(&spec)))
     .then_some(EachPlayerTargetFanoutAdmission {
         body_offset: text.len() - body.len(),
         population,
@@ -7928,6 +7952,15 @@ pub(crate) fn target_filter_is_single_object_target(filter: &TargetFilter) -> bo
 /// from becoming optional target slots.
 fn per_opponent_target_fanout_min(text: &str) -> usize {
     usize::from(scan_fanout_target_spec(text, MultiTargetSpec::min_is_fixed_zero).is_none())
+}
+
+/// CR 115.1: the bare target phrase ("target permanent that player controls")
+/// of a fanout body that prints no quantifier.
+fn scan_required_fanout_target(text: &str) -> Option<&str> {
+    nom_primitives::scan_at_word_boundaries(text, |input| {
+        let (_, ()) = peek(value((), tag("target "))).parse(input)?;
+        Ok((input, input))
+    })
 }
 
 fn scan_fanout_target_spec(
@@ -11429,8 +11462,8 @@ pub(crate) fn extract_bounded_target_multi_target(text: &str) -> Option<MultiTar
 /// passes the remainder through unchanged — a malformed quoted "up to one
 /// target" is accepted as visible text; no corpus card has one.
 ///
-/// Capacity exclusions: `Counter`, `Attach`, `CopySpell`, `BecomeCopy`,
-/// `MoveCounters` and `Transform` decline. `MoveCounters` gets its recipient
+/// Capacity exclusions: `Counter`, `Attach`, `CopySpell`, `MoveCounters` and
+/// `Transform` decline. `MoveCounters` gets its recipient
 /// quantifier from the counter AST (bullet below). The other effects
 /// have no safe representation for a declined optional target yet (the resolver
 /// errors, acts on the wrong object, or a later stage drops the spec), so keep
@@ -11445,8 +11478,6 @@ pub(crate) fn extract_bounded_target_multi_target(text: &str) -> Option<MultiTar
 ///   Aetherspark; Sting, Bilbo's Sword).
 /// - `CopySpell` copies one object and a zero-target decline would copy the top
 ///   of the stack instead (Display of Power).
-/// - `BecomeCopy` errors `MissingParam` on a declined copy source (Fleeting
-///   Reflection).
 /// - `MoveCounters` gets its recipient quantifier from
 ///   `counter_recipient_quantifier`, which `try_parse_move_counters` applies and
 ///   the counter AST carries onto the clause (Heroic Sacrifice). The engine's
@@ -11461,11 +11492,8 @@ pub(crate) fn extract_bounded_target_multi_target(text: &str) -> Option<MultiTar
 ///   declared optional target instead of falling through to `source_id`, then
 ///   lift the exclusion.
 ///
-/// Follow-ups (the reason each capacity exclusion is temporary): `become_copy.rs`
-/// already honours `multi_target` in its slot path, but its resolver needs an
-/// explicit empty-source no-op instead of `MissingParam` (`become_copy.rs:64-74`);
-/// `copy_spell.rs` needs an explicit zero-target decline; and the
-/// `Transform` follow-up named above.
+/// Follow-ups (the reason each capacity exclusion is temporary): `copy_spell.rs`
+/// needs an explicit zero-target decline; and the `Transform` follow-up named above.
 ///
 /// The write-side guards (no existing authority, announced non-context target)
 /// live in [`apply_optional_target_fixup`], the single clause-level caller. The
@@ -11481,7 +11509,6 @@ pub(crate) fn extract_optional_target_multi_target(
         Effect::Counter { .. }
             | Effect::Attach { .. }
             | Effect::CopySpell { .. }
-            | Effect::BecomeCopy { .. }
             | Effect::MoveCounters { .. }
             | Effect::Transform { .. }
     ) {

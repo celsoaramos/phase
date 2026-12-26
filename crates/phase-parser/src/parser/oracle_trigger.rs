@@ -2309,6 +2309,11 @@ pub(crate) fn relative_player_scope_for_condition(cond_lower: &str) -> Option<Co
         Some(ControllerRef::SourceChosenPlayer)
     } else if condition_introduces_scoped_phase_player(cond_lower) {
         Some(ControllerRef::ScopedPlayer)
+    } else if condition_introduces_enchanted_player_phase(cond_lower) {
+        // CR 303.4b + CR 503.1a: "At the beginning of enchanted player's
+        // upkeep" fires on that player's own turn, so "that player" is the
+        // player whose step it is — the triggering player.
+        Some(ControllerRef::TriggeringPlayer)
     } else if condition_matches_taps_for_mana_event(cond_lower) {
         // CR 603.2 + CR 605.1a: "that player" in tap-all-lands effects (War's
         // Toll) refers to the player who tapped for mana.
@@ -3168,6 +3173,17 @@ fn lower_trigger_effect_chain_with_provenance(
     // later "up to one target" in the same trigger body mark a mandatory Attach
     // host optional (Hunter's Bow, Novel Nunchaku), so the resolver's declined-
     // host no-op made an illegal decline look legal.
+    // A copy source keeps this flag as its one authority: the "up to one" spec the
+    // clause lowering writes for spells (Fleeting Reflection) is dropped here (Irma,
+    // Part-Time Mutant).
+    if modifiers.has_up_to
+        && matches!(
+            *ability.effect,
+            crate::types::ability::Effect::BecomeCopy { .. }
+        )
+    {
+        ability.multi_target = None;
+    }
     if modifiers.has_up_to
         && ability.multi_target.is_none()
         && !matches!(
@@ -3865,6 +3881,15 @@ pub(crate) fn lower_trigger_ir_with_provenance(
             crate::parser::oracle_effect::rebind_attack_anaphor_placeholders_to_attacked_player(
                 ability,
             );
+        }
+    }
+    if modifiers.relative_player_scope
+        == Some(ControllerRef::DefendingPlayer {
+            reading: AttackRelationReading::AsDeclared,
+        })
+    {
+        if let Some(ability) = execute.as_deref_mut() {
+            crate::parser::oracle_effect::rebind_other_opponent_to_attacked_player(ability);
         }
     }
     // Sword of War and Peace class (issue #9280 follow-up): damage-done
@@ -7538,6 +7563,17 @@ fn condition_introduces_scoped_phase_player(cond_lower: &str) -> bool {
     };
 
     scan_for_phase(phase_text).is_some()
+}
+
+/// CR 303.4b + CR 503.1a: "At the beginning of enchanted player's <step>" —
+/// the curse cycle's phase trigger, whose step belongs to the enchanted player.
+fn condition_introduces_enchanted_player_phase(cond_lower: &str) -> bool {
+    preceded(
+        tag::<_, _, OracleError<'_>>("at the beginning of "),
+        alt((tag("enchanted player's "), tag("enchanted players "))),
+    )
+    .parse(cond_lower)
+    .is_ok_and(|(phase_text, _)| scan_for_phase(phase_text).is_some())
 }
 
 /// CR 613.1 + CR 503.1a: "At the beginning of the chosen player's upkeep"
@@ -14684,16 +14720,26 @@ fn try_extract_symbolic_mana_spent_clause(
 /// CR 106.3 + CR 601.2h: "if {C} was spent to cast it" (Drowner of Truth) — a
 /// run of N `{C}` symbols requires at least N colorless mana among the mana
 /// spent to cast the source. Colorless has no `ManaColorSpent` color, so it is
-/// the quantity comparison over `CastManaSpentMetric::Colorless`.
+/// the quantity comparison over `CastManaSpentMetric::Colorless`. The negated
+/// "if {C} wasn't spent to cast it" (Wumpus Aberration) is fewer than N.
 fn try_extract_colorless_mana_spent_clause(
     text: &str,
 ) -> Option<(String, Option<TriggerCondition>)> {
-    let (before, (symbols, _), tail_rest) = nom_primitives::scan_preceded(text, |i| {
+    let (before, (symbols, comparator), tail_rest) = nom_primitives::scan_preceded(text, |i| {
         preceded(
             tag("if "),
             pair(
                 many1(alt((tag("{C}"), tag("{c}")))),
-                parse_spent_to_cast_tail,
+                alt((
+                    value(Comparator::GE, parse_spent_to_cast_tail),
+                    value(
+                        Comparator::LT,
+                        preceded(
+                            alt((tag(" wasn't"), tag(" wasn\u{2019}t"), tag(" was not"))),
+                            parse_spent_to_cast_object,
+                        ),
+                    ),
+                )),
             ),
         )
         .parse(i)
@@ -14714,7 +14760,7 @@ fn try_extract_colorless_mana_spent_clause(
                     metric: crate::types::ability::CastManaSpentMetric::Colorless,
                 },
             },
-            comparator: Comparator::GE,
+            comparator,
             rhs: QuantityExpr::Fixed {
                 value: symbols.len() as i32,
             },
@@ -14745,10 +14791,15 @@ fn parse_pure_color_symbol_ci(i: &str) -> OracleResult<'_, ManaColor> {
 /// `" was spent to cast "` + one of `this spell` / `it` / `them` / `~`.
 /// Shared by both the word-form (Adamant) and symbol-form extractors.
 fn parse_spent_to_cast_tail(i: &str) -> OracleResult<'_, ()> {
+    preceded(tag(" was"), parse_spent_to_cast_object).parse(i)
+}
+
+/// " spent to cast <the source>" — shared by the affirmative and negated tails.
+fn parse_spent_to_cast_object(i: &str) -> OracleResult<'_, ()> {
     value(
         (),
         preceded(
-            tag(" was spent to cast "),
+            tag(" spent to cast "),
             alt((tag("this spell"), tag("it"), tag("them"), tag("~"))),
         ),
     )
@@ -22516,6 +22567,25 @@ fn try_parse_named_trigger_mode(lower: &str) -> Option<(TriggerMode, TriggerDefi
         def.mode = TriggerMode::DungeonCompleted;
         def.valid_target = Some(TargetFilter::Controller);
         return Some((TriggerMode::DungeonCompleted, def));
+    }
+
+    // CR 719.3a + CR 719.3b: "whenever you solve a Case" (Case File Auditor) —
+    // any Case you control becomes solved, not only the source.
+    if all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        tag("you solve "),
+        tag("a case"),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        def.mode = TriggerMode::CaseSolved;
+        def.valid_card = Some(TargetFilter::Typed(
+            TypedFilter::new(TypeFilter::Enchantment)
+                .subtype("Case".to_string())
+                .controller(ControllerRef::You),
+        ));
+        return Some((TriggerMode::CaseSolved, def));
     }
 
     // CR 705.2: "Whenever you/a player win(s)/lose(s) a coin flip" — FlippedCoin

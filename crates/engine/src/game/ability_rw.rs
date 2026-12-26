@@ -2800,6 +2800,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -3164,6 +3165,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -3828,9 +3830,14 @@ fn legacy_effect(x: &Effect) -> bool {
             legacy_target_filter(choose_filter)
                 || legacy_target_filter(sacrifice_filter)
                 || oqe(total_power_cap)
-                || keeper_constraint.as_ref().is_some_and(
-                    |KeeperConstraint::Count { count }| legacy_quantity_expr(count),
-                )
+                || keeper_constraint
+                    .as_ref()
+                    .is_some_and(|constraint| match constraint {
+                        KeeperConstraint::Count { count } => legacy_quantity_expr(count),
+                        KeeperConstraint::OnePerFilter { filters } => {
+                            filters.iter().any(legacy_target_filter)
+                        }
+                    })
                 || keeper_counter
                     .as_ref()
                     .is_some_and(|mark| legacy_quantity_expr(&mark.count))
@@ -4704,6 +4711,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo {
@@ -6245,6 +6253,16 @@ fn rw_effect(
             }
             p.merge(zone_choice_candidate_source_read(*candidate_source));
             p.merge(reciprocal_zone_choice_role_read(*reciprocal_role));
+            // CR 608.2d: each description of a match-each choice is a filter
+            // read against the offered cards.
+            if let Some(crate::types::ability::ChooseFromZoneConstraint::MatchEachFilter {
+                filters,
+            }) = constraint
+            {
+                for category in filters {
+                    p.merge(rw_target_filter(category));
+                }
+            }
             if matches!(constraint, Some(crate::types::ability::ChooseFromZoneConstraint::SharesQualities {
                 qualities, relation: _,
             }) if qualities.iter().any(|quality| matches!(

@@ -69,11 +69,20 @@ pub(super) fn advance_after_cleanup_settlement(
 /// `sub_ability` is an independent trailing clause), nor for a parked
 /// untargeted `TargetOnly` chooser, whose pick is the whole choice (CR 115.10a).
 /// A `Stack`-timed `TargetOnly` is an ordinary wrapper and keeps the forward.
+/// Nor for a continuation that reveals the pick (CR 701.20a): revealing shows
+/// the chosen card and leaves it where it is, so the next instruction ("If you
+/// reveal a creature card this way, put it onto the battlefield" — Eladamri,
+/// Korvecdal) still acts on the chosen card, never on the cards left unpicked.
 fn continuation_forwards_unchosen_complement(chain: &ResolvedAbility) -> bool {
-    use crate::types::ability::{Effect, TargetChoiceTiming};
+    use crate::types::ability::{Effect, TargetChoiceTiming, TargetFilter};
     !matches!(
         chain.effect,
-        Effect::PutCounter { .. } | Effect::ChooseCounterKind { .. } | Effect::Bolster { .. }
+        Effect::PutCounter { .. }
+            | Effect::ChooseCounterKind { .. }
+            | Effect::Bolster { .. }
+            | Effect::Reveal {
+                target: TargetFilter::ParentTarget,
+            }
     ) && !(matches!(chain.effect, Effect::TargetOnly { .. })
         && chain.target_choice_timing == TargetChoiceTiming::Resolution)
 }
@@ -3427,9 +3436,7 @@ struct VoteRoundState {
 /// same voter's next vote (CR 701.38d), the next voter (CR 101.4), or — once
 /// every voter has voted — fans out the per-choice sub-effects via
 /// `vote::resolve_tally_step`. When an outcome parked a player's choice (the
-/// tally is `Waiting`), the choice still live after dispatch is returned (a
-/// later outcome in the same tally can still replace an earlier outcome's
-/// unanswered prompt, as with Capital Punishment); otherwise priority is granted
+/// tally is `Waiting`), that choice is returned; otherwise priority is granted
 /// and the post-vote continuation drains. On either arm the tally action's
 /// observer triggers are parked once when the action does not end at priority.
 ///
@@ -11867,6 +11874,7 @@ pub(super) fn handle_resolution_choice(
                 required_count,
                 minimum_count,
                 keeper_counter,
+                keeper_slots,
                 choose_filter,
                 sacrifice_filter,
                 chooser_scope,
@@ -11900,6 +11908,16 @@ pub(super) fn handle_resolution_choice(
                 }
                 chosen.push(*id);
             }
+            // CR 700.8b + CR 700.8d: each kept permanent fills its own slot.
+            if let Some(slots) = keeper_slots.as_deref() {
+                if effects::search_library::max_each_filter_assignment(state, &chosen, slots)
+                    < chosen.len()
+                {
+                    return Err(EngineError::InvalidAction(
+                        "Each kept permanent must fill a different slot".to_string(),
+                    ));
+                }
+            }
             all_kept.extend(chosen);
 
             let events_before_sacrifice = events.len();
@@ -11916,6 +11934,7 @@ pub(super) fn handle_resolution_choice(
                 required_count,
                 minimum_count,
                 keeper_counter.as_ref(),
+                keeper_slots.as_deref(),
                 &scoped_players,
                 events,
             )

@@ -247,6 +247,25 @@ pub fn parse_additional_cost_line(lower: &str, raw: &str) -> Option<AdditionalCo
     // "you may [cost]" → Optional wrapping
     if let Ok((opt_lower, _)) = tag::<_, _, OracleError<'_>>("you may ").parse(body_lower) {
         let opt_raw = &body_raw[body_raw.len() - opt_lower.len()..];
+        // CR 601.2b + CR 601.2f: "you may pay {M} any number of times" is one
+        // optional additional cost the caster may pay repeatedly; each payment
+        // is counted (Taste of Paradise: "… for each additional {1}{G} you
+        // paid").
+        if let Ok((_, cost)) = all_consuming(preceded(
+            tag_no_case::<_, _, OracleError<'_>>("pay "),
+            terminated(
+                nom_primitives::parse_mana_cost,
+                tag_no_case(" any number of times"),
+            ),
+        ))
+        .parse(opt_raw)
+        {
+            return Some(AdditionalCost::Optional {
+                cost: AbilityCost::Mana { cost },
+                printed_additional_cost_ordinal: None,
+                repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
+            });
+        }
         let cost =
             super::oracle_cost::parse_single_cost_in(opt_raw, CostChannel::SpellAdditionalCost);
         if is_spelled_out_behold_prefix(opt_lower) && !matches!(cost, AbilityCost::Behold { .. }) {
@@ -1351,6 +1370,26 @@ mod tests {
         ] {
             assert!(parse_conditional_self_payment(line).is_none(), "{line}");
         }
+    }
+
+    /// CR 601.2b + CR 601.2f: "you may pay {G} any number of times" is a
+    /// repeatable optional mana cost.
+    #[test]
+    fn parse_additional_cost_repeatable_mana_payment() {
+        let raw = "As an additional cost to cast this spell, you may pay {G} any number of times.";
+        assert_eq!(
+            parse_additional_cost_line(&raw.to_lowercase(), raw),
+            Some(AdditionalCost::Optional {
+                cost: AbilityCost::Mana {
+                    cost: ManaCost::Cost {
+                        generic: 0,
+                        shards: vec![crate::types::mana::ManaCostShard::Green],
+                    },
+                },
+                printed_additional_cost_ordinal: None,
+                repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
+            })
+        );
     }
 
     #[test]

@@ -1463,6 +1463,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::InTrackedSet { .. } => parts.push("chosen this way".into()),
             FilterProp::HasXInManaCost => parts.push("with {X} in cost".into()),
             FilterProp::HasAdventure => parts.push("with an Adventure".into()),
+            FilterProp::DoubleFaced => parts.push("double-faced".into()),
             FilterProp::WasKicked => parts.push("kicked".into()),
             FilterProp::HasXInActivationCost => parts.push("with {X} in activation cost".into()),
             FilterProp::HasManaAbility => parts.push("with a mana ability".into()),
@@ -6676,7 +6677,12 @@ fn keyword_label(kw: &Keyword) -> String {
 /// deliberately separate from `keyword_is_inert_protection_grant`, which must stay
 /// false for an `EachColor` inside a static's modifications.
 fn printed_color_set_protection_is_unexpanded(kw: &Keyword) -> bool {
-    matches!(kw, Keyword::Protection(ProtectionTarget::EachColor(_)))
+    matches!(
+        kw,
+        Keyword::Protection(
+            ProtectionTarget::EachColor(_) | ProtectionTarget::EachManaValueAmong(_)
+        )
+    )
 }
 
 fn keyword_supported(kw: &Keyword) -> bool {
@@ -12398,7 +12404,8 @@ fn keyword_is_inert_protection_grant(keyword: &Keyword) -> bool {
         | ProtectionTarget::Everything
         | ProtectionTarget::FromPlayer(_)
         | ProtectionTarget::RingBearers
-        | ProtectionTarget::EachColor(_) => false,
+        | ProtectionTarget::EachColor(_)
+        | ProtectionTarget::EachManaValueAmong(_) => false,
     }
 }
 

@@ -149,14 +149,22 @@ pub fn try_parse_token(_lower: &str, text: &str, ctx: &mut ParseContext) -> Opti
         // creature and that's tapped and attacking"). Parse only the target
         // parser's unconsumed remainder so the target's Attacking restriction
         // never sets the token's entry flags.
+        let remainder_lower = target_remainder.to_lowercase();
+        let mut post_target_destination = None;
         if let Some((suffix_tapped, suffix_enters_attacking)) =
             parse_copy_token_trailing_entry_modifiers(
-                &target_remainder.to_lowercase(),
+                &remainder_lower,
                 count_slot.where_x.is_some(),
             )
         {
             tapped |= suffix_tapped;
             enters_attacking |= suffix_enters_attacking;
+        } else if let Ok((_, (suffix_tapped, destination))) =
+            parse_copy_token_post_target_attack_entry(remainder_lower.trim_end())
+        {
+            tapped |= suffix_tapped;
+            enters_attacking = true;
+            post_target_destination = Some(destination);
         }
         return Some(Effect::CopyTokenOf {
             target,
@@ -167,10 +175,10 @@ pub fn try_parse_token(_lower: &str, text: &str, ctx: &mut ParseContext) -> Opti
             enters_attacking: enters_attacking || linked_attack.is_some(),
             // CR 508.4: an explicitly named defender takes precedence over
             // the controller's default choice on entry.
-            attack_destination: linked_attack.map_or(
-                TokenAttackDestination::ControllerChooses,
-                |(_, destination)| destination,
-            ),
+            attack_destination: linked_attack
+                .map(|(_, destination)| destination)
+                .or(post_target_destination)
+                .unwrap_or(TokenAttackDestination::ControllerChooses),
             tapped,
             count,
             extra_keywords,
@@ -304,6 +312,29 @@ fn parse_copy_token_trailing_entry_modifiers(
     parse_suffix(remainder.trim_start(), count_bound_by_where_x)
         .ok()
         .map(|(_, flags)| flags)
+}
+
+/// CR 508.4: an entry state written straight after the copied object, without
+/// "and that's" — "a token that's a copy of ~ tapped and attacking that player"
+/// (Shredder, Shadow Master). The entry is attacking; "that player" names the
+/// defender, and a bare "attacking" leaves the defender to the controller.
+fn parse_copy_token_post_target_attack_entry(
+    remainder: &str,
+) -> OracleResult<'_, (bool, TokenAttackDestination)> {
+    all_consuming(terminated(
+        (
+            alt((
+                value(true, tag(" tapped and attacking")),
+                value(false, tag(" attacking")),
+            )),
+            alt((
+                parse_token_attack_destination,
+                success(TokenAttackDestination::ControllerChooses),
+            )),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(remainder)
 }
 
 /// CR 607.3: "a card exiled with" selects one member of the linked pile.
@@ -2864,6 +2895,58 @@ mod tests {
             },
             "'card put into your hand this way' names the KEPT partition and must \
              NOT be re-tagged with PutIntoGraveyard"
+        );
+    }
+
+    /// CR 508.4: an entry state written straight after the copied object
+    /// ("copy of ~ tapped and attacking that player") sets the entry flags and
+    /// names the defender; a bare "attacking" leaves the defender to the
+    /// controller, and anything else after the object is not an entry state.
+    #[test]
+    fn copy_token_entry_state_after_the_copied_object() {
+        let copy = |text: &str| {
+            try_parse_token(&text.to_lowercase(), text, &mut ParseContext::default())
+                .unwrap_or_else(|| panic!("{text} must parse"))
+        };
+        let Effect::CopyTokenOf {
+            target,
+            tapped,
+            enters_attacking,
+            attack_destination,
+            ..
+        } = copy("Create a token that's a copy of ~ tapped and attacking that player.")
+        else {
+            panic!("expected CopyTokenOf");
+        };
+        assert_eq!(target, TargetFilter::SelfRef);
+        assert!(tapped && enters_attacking);
+        assert_eq!(
+            attack_destination,
+            TokenAttackDestination::Player {
+                player: ControllerRef::DefendingPlayer {
+                    reading: AttackRelationReading::Current,
+                },
+                scope: NamedDefenderScope::Player,
+            }
+        );
+
+        let Effect::CopyTokenOf {
+            tapped,
+            enters_attacking,
+            attack_destination,
+            ..
+        } = copy("Create a token that's a copy of ~ attacking.")
+        else {
+            panic!("expected CopyTokenOf");
+        };
+        assert!(!tapped && enters_attacking);
+        assert_eq!(
+            attack_destination,
+            TokenAttackDestination::ControllerChooses
+        );
+
+        assert!(
+            parse_copy_token_post_target_attack_entry(" attacking that player and draw").is_err()
         );
     }
 

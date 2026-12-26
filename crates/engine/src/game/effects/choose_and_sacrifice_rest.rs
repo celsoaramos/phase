@@ -153,6 +153,28 @@ pub fn resolve(
             keep_count,
             minimum_count,
             keeper_counter.as_ref(),
+            None,
+            &player_order,
+            events,
+        );
+    }
+
+    // CR 700.8d + CR 700.8b: up to one keeper per filter, each in its own slot
+    // (a party). The slot count bounds the keepers; a seat may keep fewer.
+    if let Some(KeeperConstraint::OnePerFilter { filters }) = &keeper_constraint {
+        return step_keeper_count(
+            state,
+            ability.source_id,
+            ability.controller,
+            chooser_scope,
+            &player_order,
+            Vec::new(),
+            &choose_filter,
+            &sacrifice_filter,
+            filters.len(),
+            Some(0),
+            None,
+            Some(filters),
             &player_order,
             events,
         );
@@ -434,6 +456,7 @@ pub(crate) fn step_keeper_count(
     count: usize,
     minimum_count: Option<usize>,
     keeper_counter: Option<&(CounterType, u32)>,
+    keeper_slots: Option<&[TargetFilter]>,
     scoped_players: &[PlayerId],
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
@@ -452,7 +475,14 @@ pub(crate) fn step_keeper_count(
     };
 
     let filter_ctx = FilterContext::from_source_with_controller(source_id, source_controller);
-    let eligible = compute_eligible_creatures(state, target_player, choose_filter, &filter_ctx);
+    let mut eligible =
+        compute_eligible_creatures(state, target_player, choose_filter, &filter_ctx);
+    // CR 700.8d: only a permanent that can fill some slot can be kept.
+    if let Some(slots) = keeper_slots {
+        eligible.retain(|id| {
+            super::search_library::max_each_filter_assignment(state, &[*id], slots) == 1
+        });
+    }
     // CR 609.3: an exact keeper with no more eligible permanents than its count
     // keeps them all. An "up to" keeper auto-advances only on an empty pool:
     // Covetous Elegy's ruling lets a seat keep fewer, so every non-empty pool
@@ -472,6 +502,7 @@ pub(crate) fn step_keeper_count(
             count,
             minimum_count,
             keeper_counter,
+            keeper_slots,
             scoped_players,
             events,
         );
@@ -491,6 +522,7 @@ pub(crate) fn step_keeper_count(
         required_count: count,
         minimum_count,
         keeper_counter: keeper_counter.cloned(),
+        keeper_slots: keeper_slots.map(<[TargetFilter]>::to_vec),
         choose_filter: choose_filter.clone(),
         sacrifice_filter: sacrifice_filter.clone(),
         chooser_scope,
@@ -506,6 +538,32 @@ pub(crate) fn step_keeper_count(
         subject: None,
     });
     Ok(())
+}
+
+/// A legal keeper set for a `KeepExactPermanentsChoice`: the first eligible
+/// permanents up to `required_count`, skipping any that cannot take a free slot
+/// of `keeper_slots` (CR 700.8b) when the prompt carries them. A deterministic
+/// baseline for automated players; it never exceeds the published bounds.
+pub fn keeper_choice_baseline(
+    state: &GameState,
+    eligible: &[ObjectId],
+    required_count: usize,
+    keeper_slots: Option<&[TargetFilter]>,
+) -> Vec<ObjectId> {
+    let Some(slots) = keeper_slots else {
+        return eligible.iter().copied().take(required_count).collect();
+    };
+    let mut kept: Vec<ObjectId> = Vec::new();
+    for &id in eligible {
+        if kept.len() == required_count {
+            break;
+        }
+        kept.push(id);
+        if super::search_library::max_each_filter_assignment(state, &kept, slots) < kept.len() {
+            kept.pop();
+        }
+    }
+    kept
 }
 
 /// Try to auto-resolve when every category has at most one eligible permanent.
@@ -1860,6 +1918,49 @@ mod tests {
         assert!(state.battlefield.contains(&a) && state.battlefield.contains(&b));
     }
 
+    /// CR 700.8b + CR 700.8d: the automated keeper baseline never keeps two
+    /// creatures for one slot; a Cleric Wizard fills one slot only.
+    #[test]
+    fn keeper_choice_baseline_keeps_one_creature_per_slot() {
+        let mut state = setup_two_player();
+        let mut next_card = 0;
+        let mut creature = |name: &str, subtypes: &[&str]| {
+            next_card += 1;
+            let id = add_battlefield_permanent(
+                &mut state,
+                CardId(next_card),
+                PlayerId(0),
+                name,
+                vec![CoreType::Creature],
+            );
+            state.objects.get_mut(&id).unwrap().card_types.subtypes =
+                subtypes.iter().map(|s| s.to_string()).collect();
+            id
+        };
+        let cleric_wizard = creature("Cleric Wizard", &["Cleric", "Wizard"]);
+        let wizard = creature("Wizard", &["Wizard"]);
+        let second_wizard = creature("Second Wizard", &["Wizard"]);
+        let rogue = creature("Rogue", &["Rogue"]);
+        let slots: Vec<TargetFilter> = ["Cleric", "Rogue", "Warrior", "Wizard"]
+            .iter()
+            .map(|sub| {
+                TargetFilter::Typed(
+                    crate::types::ability::TypedFilter::creature().subtype(sub.to_string()),
+                )
+            })
+            .collect();
+        let eligible = [cleric_wizard, wizard, second_wizard, rogue];
+        assert_eq!(
+            keeper_choice_baseline(&state, &eligible, 4, Some(&slots)),
+            vec![cleric_wizard, wizard, rogue]
+        );
+        assert_eq!(
+            keeper_choice_baseline(&state, &eligible, 2, None),
+            vec![cleric_wizard, wizard],
+            "without slots the baseline is the first `required_count`"
+        );
+    }
+
     /// V7 — `minimum_count` is optional on the wire: a legacy prompt without
     /// the key reads as an exact keeper (`None`), and `None` is not written.
     #[test]
@@ -1871,6 +1972,7 @@ mod tests {
             required_count: 1,
             minimum_count: None,
             keeper_counter: None,
+            keeper_slots: None,
             choose_filter: permanent_filter(),
             sacrifice_filter: permanent_filter(),
             chooser_scope: CategoryChooserScope::EachPlayerSelf,

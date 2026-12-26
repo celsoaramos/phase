@@ -233,6 +233,11 @@ pub enum ZoneChoiceChooser {
     /// authority (`ControllerRef::DefendingPlayer`). The pool is still the zone
     /// owner's.
     DefendingPlayer { reading: AttackRelationReading },
+    /// CR 603.2 + CR 608.2d: the player the trigger event names makes the
+    /// choice ("Whenever ~ deals combat damage to a player, … that player
+    /// chooses a permanent card in your graveyard" — Neyam Shai Murad),
+    /// resolved from the trigger event. The pool is still the zone owner's.
+    TriggeringPlayer,
 }
 
 impl From<Chooser> for ZoneChoiceChooser {
@@ -1192,6 +1197,11 @@ pub enum KeeperConstraint {
     /// `exact_count` is the legacy serialized tag.
     #[serde(alias = "exact_count")]
     Count { count: QuantityExpr },
+    /// CR 700.8d + CR 700.8b: the chooser protects up to one eligible permanent
+    /// per filter, each kept permanent filling a different filter (Stick
+    /// Together's "chooses a party": up to one each of Cleric, Rogue, Warrior
+    /// and Wizard). A permanent matching several filters fills only one.
+    OnePerFilter { filters: Vec<TargetFilter> },
 }
 
 /// CR 122.1 + CR 608.2c: the counter a keeper-and-dispose instruction places to
@@ -1251,6 +1261,14 @@ pub enum ChooseFromZoneConstraint {
     /// The chosen cards must admit an injective assignment to distinct card types
     /// from the listed categories.
     DistinctCardTypes { categories: Vec<CoreType> },
+    /// CR 608.2d: "for each <description>, choose a card that is <it>" — each
+    /// chosen card must stand for a different printed description, given as a
+    /// filter over printed object qualities (a color pair, a mana value, a
+    /// creature type). The resolution-time choice mirror of
+    /// `SearchSelectionConstraint::MatchEachFilter`; leftover descriptions may go
+    /// unfilled. `DistinctCardTypes` is the card-type case the client checks by
+    /// itself; this one the engine validates on submission.
+    MatchEachFilter { filters: Vec<TargetFilter> },
     /// CR 608.2c/d + CR 202.3: the resolution-time chosen set's combined
     /// mana value must satisfy the printed bound — a literal ("4 or less") or
     /// a game-state quantity ("less than or equal to the sacrificed artifact's
@@ -8715,6 +8733,10 @@ pub enum FilterProp {
     /// Adventure card has only the characteristics of its permanent half, so
     /// this must inspect the stored alternate face rather than its card types.
     HasAdventure,
+    /// CR 712.1: Matches a double-faced card — a nonmodal (transforming) or
+    /// modal double-faced card, or a meld card — in any zone, whichever face is
+    /// up (CR 712.18: transforming doesn't change what card it is).
+    DoubleFaced,
     EnchantedBy,
     EquippedBy,
     /// CR 701.3a + CR 303.4b: True when the matched object is attached to the
@@ -9453,6 +9475,7 @@ impl FilterProp {
             | FilterProp::Owned { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
+            | FilterProp::DoubleFaced
             | FilterProp::EnchantedBy
             | FilterProp::EquippedBy
             | FilterProp::AttachedTo { .. }
@@ -10762,6 +10785,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -11038,6 +11062,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo {
@@ -11360,6 +11385,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::Owned { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
+            | FilterProp::DoubleFaced
             | FilterProp::EnchantedBy
             | FilterProp::EquippedBy
             | FilterProp::AttachedTo {
@@ -12072,6 +12098,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo {
@@ -14837,6 +14864,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::Another
@@ -33428,6 +33456,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo {
@@ -33724,6 +33753,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { .. }
@@ -35765,6 +35795,19 @@ impl TargetFilter {
     /// to <verb>" sub-effect's acting/recipient player without surfacing a
     /// target slot — the chosen player is fixed during resolution, not at
     /// target declaration.
+    /// CR 102.1: true for the player-only reference to the active player —
+    /// a `Typed` filter with no type or property constraint whose controller
+    /// axis is `ActivePlayer` ("the player whose turn it is").
+    pub fn is_active_player_ref(&self) -> bool {
+        matches!(
+            self,
+            TargetFilter::Typed(tf)
+                if tf.type_filters.is_empty()
+                    && tf.properties.is_empty()
+                    && tf.controller == Some(ControllerRef::ActivePlayer)
+        )
+    }
+
     pub fn chosen_player_index(&self) -> Option<u8> {
         match self {
             TargetFilter::Typed(tf) if tf.type_filters.is_empty() && tf.properties.is_empty() => {
@@ -36046,6 +36089,13 @@ enum CreatedReferentPublisher {
 }
 
 impl Effect {
+    /// CR 701.20a + CR 609.3: the `RevealTop` count of "reveal the cards in
+    /// your library" (Guided Passage) — every card of the library. The reveal
+    /// takes the top `count` cards and a library holding fewer reveals all it
+    /// has, so the largest count names the whole library, as the `Dig` "all"
+    /// keep count does.
+    pub const REVEAL_TOP_WHOLE_LIBRARY: u32 = u32::MAX;
+
     /// CR 603.7a: an ambiguous object operand may name the creating instruction's set.
     pub fn create_delayed_trigger(
         condition: DelayedTriggerCondition,
@@ -39664,6 +39714,10 @@ macro_rules! define_effect_quantity_walk {
                 if let Some(constraint) = keeper_constraint {
                     match constraint {
                         KeeperConstraint::Count { count } => f(count),
+                        // The slot filters carry no keeper cardinality; the
+                        // choose/sacrifice filters' own quantities are not
+                        // walked here either.
+                        KeeperConstraint::OnePerFilter { .. } => {}
                     }
                 }
                 // CR 608.2c + CR 122.1: the printed keeper mark's count.
@@ -54734,7 +54788,9 @@ mod tests {
         let json = serde_json::to_string(&up_to).unwrap();
         let back: KeeperConstraint = serde_json::from_str(&json).unwrap();
         assert_eq!(back, up_to);
-        let KeeperConstraint::Count { count } = &back;
+        let KeeperConstraint::Count { count } = &back else {
+            panic!("expected a count keeper, got {back:?}");
+        };
         assert!(count.is_up_to());
     }
 

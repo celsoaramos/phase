@@ -14119,6 +14119,7 @@ fn protection_target_reads_filter_population(
     use crate::types::keywords::{ProtectionColorSet, ProtectionTarget};
     match target {
         ProtectionTarget::Filter(filter)
+        | ProtectionTarget::EachManaValueAmong(filter)
         | ProtectionTarget::EachColor(ProtectionColorSet::ColorsOf(filter)) => {
             filter::filter_operands_contain(filter, leaf)
         }
@@ -16601,6 +16602,52 @@ fn filter_is_parent_object_anaphor(filter: &TargetFilter) -> bool {
     )
 }
 
+/// CR 608.2c + CR 608.2d + CR 101.4: "each player chooses a nonland permanent
+/// and puts a doom counter on it" (Eye of Doom); "each player reveals their
+/// hand, chooses one card of each color from it, then discards all other
+/// nonland cards" (Noxious Vapors). Each seat's choice publishes that player's
+/// picks as the latest tracked set, and the co-scoped instruction right after it
+/// reads that set (`TrackedSet(0)` as its object, or "other than the chosen
+/// cards" in its discard filter). The picks are rebuilt every iteration, so the
+/// reader runs in the same seat's iteration; run as its own later loop, every
+/// seat's reader would read only the last player's picks.
+fn next_reads_this_seats_object_choice(
+    node: &ResolvedAbility,
+    next: &ResolvedAbility,
+    scope: &PlayerFilter,
+) -> bool {
+    next.player_scope.as_ref() == Some(scope)
+        && next.condition.is_none()
+        && matches!(
+            node.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                min: 1,
+                max: Some(1),
+                ..
+            } | Effect::ChooseFromZone { .. }
+        )
+        && effect_reads_latest_tracked_set(&next.effect)
+}
+
+/// CR 608.2c: whether `effect` reads the chain's latest tracked set — as its
+/// object (`TrackedSet(0)`) or through its discard filter (`InTrackedSet(0)`).
+fn effect_reads_latest_tracked_set(effect: &Effect) -> bool {
+    let is_latest = |id: &TrackedSetId| *id == TrackedSetId(0);
+    if matches!(effect.target_filter(), Some(TargetFilter::TrackedSet { id }) if is_latest(id)) {
+        return true;
+    }
+    match effect {
+        Effect::Discard {
+            filter: Some(filter),
+            ..
+        } => crate::types::ability::filter_contains_filter_prop(
+            filter,
+            &|prop| matches!(prop, FilterProp::InTrackedSet { id } if is_latest(id)),
+        ),
+        _ => false,
+    }
+}
+
 /// CR 608.2c + CR 118.12: whether the node `detach_after_player_scope_local_chain`
 /// is judging belongs to an instruction a per-seat performed gate governs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16680,10 +16727,11 @@ fn detach_after_player_scope_local_chain(
         referent_introduced || effect_introduces_per_iteration_referent(&node.effect);
     // CR 608.2c: the owner-shuffle continuation introduces its revealed card
     // inside this iteration without a second explicit scope on "put it".
-    let next_is_co_scoped_anaphoric_consumer = (next.player_scope.as_ref() == Some(scope)
+    let next_is_co_scoped_anaphoric_consumer = ((next.player_scope.as_ref() == Some(scope)
         || (next.player_scope.is_none() && is_owner_library_shuffle_scope(scope)))
         && referent_in_scope
-        && effect_consumes_parent_object_referent(&next.effect);
+        && effect_consumes_parent_object_referent(&next.effect))
+        || next_reads_this_seats_object_choice(node, &next, scope);
     if next_is_co_scoped_anaphoric_consumer {
         next.player_scope = None;
     }
@@ -17668,6 +17716,10 @@ fn mass_player_scope_filter(effect: &Effect) -> Option<&TargetFilter> {
 fn is_multi_target_player_filter(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Player | TargetFilter::Opponent => true,
+        // CR 115.1d: a player predicate names only players ("any
+        // number of target players other than that player" — Curse of
+        // Surveillance), so its chosen targets are player recipients too.
+        TargetFilter::PlayerMatching { .. } => true,
         TargetFilter::Typed(typed) => {
             typed.type_filters.is_empty()
                 && typed.properties.is_empty()
@@ -22903,6 +22955,19 @@ fn effect_iterates_over_parent_target(effect: &Effect) -> bool {
         .any(|f| filter_refs_parent_target(f))
     {
         return true;
+    }
+    // CR 705.2 + CR 608.2c: "for each creature, flip a coin. If you lose the flip,
+    // destroy that creature": the member is named by the coin's outcome.
+    if let Effect::FlipCoins {
+        win_effect,
+        lose_effect,
+        ..
+    } = effect
+    {
+        return [win_effect, lose_effect]
+            .into_iter()
+            .flatten()
+            .any(|branch| effect_iterates_over_parent_target(&branch.effect));
     }
     // CR 701.55a + CR 608.2c: a villainous choice faced by the parent object's
     // controller or owner (Hunted by The Family's "For each of them, that
@@ -34275,6 +34340,7 @@ fn resolve_chain_body(
                     .as_deref()
                     .is_some_and(tail_reads_created_referent);
             let mut repetition_created: Vec<ObjectIncarnationRef> = Vec::new();
+            let repetition_events_start = events.len();
             while iteration < iterations {
                 // CR 104.1: a prior iteration ended the game; the counted loop
                 // must not resolve its effect again.
@@ -34658,6 +34724,14 @@ fn resolve_chain_body(
                     fold_repetition_created_referent(state, &mut repetition_created);
                 }
                 iteration += 1;
+            }
+            // CR 705.1 + CR 603.10a: "flip a coin for each creature … Destroy each creature
+            // whose coin comes up tails" (Rakdos, the Showstopper) destroys the losers in
+            // one instruction, so they leave together and see each other die.
+            if member_driven && matches!(effective.effect, Effect::FlipCoins { .. }) {
+                if let Some(batch) = events.get_mut(repetition_events_start..) {
+                    crate::game::zones::stamp_simultaneous_from_slice(state, batch);
+                }
             }
             if repeated_full_chain {
                 return Ok(progress);

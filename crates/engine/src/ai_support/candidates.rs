@@ -1956,13 +1956,19 @@ pub fn candidate_actions_broad_with_probe(
             player,
             eligible,
             required_count,
+            keeper_slots,
             ..
         } => {
             // CR 101.4 + CR 701.21a: the first required_count eligible
             // permanents are within min..=max for exact and up-to prompts alike.
             // Enumerate a compact deterministic baseline and leave richer board
             // evaluation to the tactical policy layer.
-            let kept = eligible.iter().copied().take(*required_count).collect();
+            let kept = crate::game::effects::choose_and_sacrifice_rest::keeper_choice_baseline(
+                state,
+                eligible,
+                *required_count,
+                keeper_slots.as_deref(),
+            );
             vec![candidate(
                 GameAction::ChooseKeptPermanents { kept },
                 TacticalClass::Selection,

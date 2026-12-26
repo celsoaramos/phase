@@ -229,7 +229,7 @@ pub fn selection_satisfies_constraint(
     }
 }
 
-fn selection_matches_each_filter(
+pub(crate) fn selection_matches_each_filter(
     state: &GameState,
     chosen: &[crate::types::identifiers::ObjectId],
     filters: &[TargetFilter],
@@ -243,6 +243,49 @@ fn selection_matches_each_filter(
     }
     let mut used = vec![false; filters.len()];
     assign_each_chosen_to_distinct_slot(state, chosen, filters, &mut used, 0)
+}
+
+/// CR 608.2d: the most descriptions the offered cards can fill at once — the
+/// size of a maximum assignment of distinct cards to distinct descriptions
+/// (augmenting paths). A mandatory "choose a card for each description" must
+/// fill this many: a player can't leave a description unfilled while a card
+/// for it could still be chosen.
+pub(crate) fn max_each_filter_assignment(
+    state: &GameState,
+    candidates: &[crate::types::identifiers::ObjectId],
+    filters: &[TargetFilter],
+) -> usize {
+    let filter_ctx = FilterContext::neutral();
+    let fits: Vec<Vec<usize>> = candidates
+        .iter()
+        .map(|&card| {
+            (0..filters.len())
+                .filter(|&slot| matches_target_filter(state, card, &filters[slot], &filter_ctx))
+                .collect()
+        })
+        .collect();
+    fn augment(
+        card: usize,
+        fits: &[Vec<usize>],
+        slot_owner: &mut [Option<usize>],
+        visited: &mut [bool],
+    ) -> bool {
+        for &slot in &fits[card] {
+            if visited[slot] {
+                continue;
+            }
+            visited[slot] = true;
+            if slot_owner[slot].is_none_or(|owner| augment(owner, fits, slot_owner, visited)) {
+                slot_owner[slot] = Some(card);
+                return true;
+            }
+        }
+        false
+    }
+    let mut slot_owner = vec![None; filters.len()];
+    (0..candidates.len())
+        .filter(|&card| augment(card, &fits, &mut slot_owner, &mut vec![false; filters.len()]))
+        .count()
 }
 
 /// Card-anchored backtracking matcher: each chosen card must claim a distinct,
@@ -3391,6 +3434,51 @@ mod tests {
             &[shrine, basic],
             &constraint
         ));
+    }
+
+    /// CR 608.2d: the maximum assignment re-seats an earlier card when a later
+    /// one fits only the slot it took (offered [shrine, basic] fill both slots),
+    /// and two cards that fit only one slot fill one.
+    #[test]
+    fn max_each_filter_assignment_reseats_overlapping_slots() {
+        let mut state = GameState::new_two_player(42);
+        let basic = add_library_land(&mut state, 1, PlayerId(0), "Forest", true);
+        let other_basic = add_library_land(&mut state, 3, PlayerId(0), "Island", true);
+        let shrine = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(0),
+            "Honden".to_string(),
+            Zone::Library,
+        );
+        {
+            let obj = state.objects.get_mut(&shrine).unwrap();
+            obj.card_types.core_types = vec![CoreType::Enchantment];
+            obj.card_types.subtypes.push("Shrine".to_string());
+        }
+        let basic_or_shrine = TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::AnyOf(vec![
+                TypeFilter::Land,
+                TypeFilter::Subtype("Shrine".to_string()),
+            ])],
+            controller: None,
+            properties: vec![],
+        });
+        let shrine_only = TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::Subtype("Shrine".to_string())],
+            controller: None,
+            properties: vec![],
+        });
+        let filters = [basic_or_shrine, shrine_only];
+        assert_eq!(
+            max_each_filter_assignment(&state, &[shrine, basic], &filters),
+            2
+        );
+        assert_eq!(
+            max_each_filter_assignment(&state, &[basic, other_basic], &filters),
+            1
+        );
+        assert_eq!(max_each_filter_assignment(&state, &[], &filters), 0);
     }
 
     /// CR 701.23d: a pure-quantity (`None`) search is unaffected by the partial-

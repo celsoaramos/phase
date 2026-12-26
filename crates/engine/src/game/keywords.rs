@@ -1466,7 +1466,7 @@ pub(crate) fn matching_protection_quality_with_controller<'a>(
         // CR 702.16i: a set quality is expanded into concrete Color qualities by
         // resolve_granted_protection before any match; an unexpanded set (a printed
         // keyword, never produced by a card today) resolves to no quality.
-        ProtectionTarget::EachColor(_) => None,
+        ProtectionTarget::EachColor(_) | ProtectionTarget::EachManaValueAmong(_) => None,
         // CR 701.54b + CR 702.16a: the source holds the Ring-bearer designation
         // for some player. The designation lives in game state, not on the
         // object, and follows the Ring as it tempts players (CR 701.54a).
@@ -1611,6 +1611,14 @@ pub fn resolve_granted_protection(
             .into_iter()
             .map(ProtectionTarget::Color)
             .collect(),
+        // CR 702.16a + CR 202.3 + CR 611.3a: one quality per mana value the
+        // population holds now, ascending.
+        ProtectionTarget::EachManaValueAmong(population) => {
+            mana_values_among(state, population, source_id, you)
+                .into_iter()
+                .map(mana_value_protection)
+                .collect()
+        }
         // CR 702.16a + CR 607.2d: a quality that names the GRANTING source's
         // choice ("creatures of the chosen type" — Riders of Gavony; "each mana
         // value other than the chosen number" — Haktos the Unscarred) becomes
@@ -1645,6 +1653,36 @@ pub fn resolve_granted_protection(
         | ProtectionTarget::FromPlayer(_)
         | ProtectionTarget::RingBearers => vec![quality.clone()],
     }
+}
+
+/// CR 202.3 + CR 109.5: the distinct mana values among the battlefield permanents that
+/// match `population`, read for the granting `source_id` whose "you" is `you`.
+fn mana_values_among(
+    state: &GameState,
+    population: &crate::types::ability::TargetFilter,
+    source_id: ObjectId,
+    you: PlayerId,
+) -> std::collections::BTreeSet<u32> {
+    let ctx = crate::game::filter::FilterContext::from_source_with_controller(source_id, you);
+    state
+        .battlefield
+        .iter()
+        .filter(|&&id| crate::game::filter::matches_target_filter(state, id, population, &ctx))
+        .filter_map(|id| state.objects.get(id))
+        .map(|obj| obj.effective_mana_value())
+        .collect()
+}
+
+fn mana_value_protection(mana_value: u32) -> ProtectionTarget {
+    use crate::types::ability::{Comparator, FilterProp, QuantityExpr, TargetFilter, TypedFilter};
+    ProtectionTarget::Filter(TargetFilter::Typed(TypedFilter::default().properties(
+        vec![FilterProp::Cmc {
+            comparator: Comparator::EQ,
+            value: QuantityExpr::Fixed {
+                value: i32::try_from(mana_value).unwrap_or(i32::MAX),
+            },
+        }],
+    )))
 }
 
 /// CR 607.2d: a protection-filter part that reads the granting source's choice
@@ -2074,6 +2112,7 @@ fn protection_prop_matches(
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { .. }

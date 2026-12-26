@@ -1,4 +1,8 @@
-use engine::types::ability::{Effect, EffectScope, ResolvedAbility, TapStateChange, TargetFilter};
+use engine::game::filter::{matches_target_filter, FilterContext};
+use engine::types::ability::{
+    Effect, EffectScope, PlayerFilter, QuantityExpr, ResolvedAbility, SacrificeSelection,
+    TapStateChange, TargetFilter,
+};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::game_state::{GameState, WaitingFor};
@@ -77,6 +81,9 @@ impl TacticalPolicy for OptionalBenefitAcceptPolicy {
         };
         if ability.controller == ctx.ai_player {
             if let Some(verdict) = exile_keep_verdict(ctx.state, ctx.ai_player, ability, accept) {
+                return verdict;
+            }
+            if let Some(verdict) = spare_token_verdict(ctx.state, ctx.ai_player, ability, accept) {
                 return verdict;
             }
         }
@@ -186,6 +193,70 @@ fn exile_keep_verdict(
         PolicyVerdict::critical(CRITICAL_MAX, PolicyReason::new("exile_keep_accept"))
     } else {
         PolicyVerdict::reject(PolicyReason::new("exile_keep_decline_burns_library"))
+    })
+}
+
+/// Spare tokens the AI must hold before the sacrifice below is free.
+const SPARE_TOKENS: usize = 3;
+
+/// 24/12/2026 ("jogada ruim do robô" 7c07a296): Braids, Arisen Nightmare — "you may
+/// sacrifice a permanent. If you do, each opponent may sacrifice a permanent … For each
+/// opponent who doesn't, that player loses 2 life and you draw a card" — was declined with
+/// eleven 1/1 tokens on the board. The projection charges the sacrificed body and does not
+/// see the opponent's answer; with small creature tokens to spare, declining is rejected.
+fn spare_token_verdict(
+    state: &GameState,
+    ai: PlayerId,
+    ability: &ResolvedAbility,
+    accept: bool,
+) -> Option<PolicyVerdict> {
+    let Effect::Sacrifice { target, count, .. } = &ability.effect else {
+        return None;
+    };
+    if !matches!(
+        count,
+        SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 })
+    ) {
+        return None;
+    }
+    let punished = ability.sub_ability.as_deref()?;
+    let opponents_answer = matches!(punished.player_scope, Some(PlayerFilter::Opponent))
+        && punished.optional
+        && matches!(punished.effect, Effect::Sacrifice { .. });
+    let mut payoff = punished.sub_ability.as_deref();
+    let mut draws = false;
+    while let Some(step) = payoff {
+        draws |= matches!(
+            &step.effect,
+            Effect::Draw {
+                target: TargetFilter::Controller | TargetFilter::OriginalController,
+                ..
+            }
+        );
+        payoff = step.sub_ability.as_deref();
+    }
+    let library = state.players.get(ai.0 as usize)?.library.len();
+    if !opponents_answer || !draws || library <= 3 {
+        return None;
+    }
+    let filter = FilterContext::from_ability(ability);
+    let spare = state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|object| {
+            object.controller == ai
+                && object.is_token
+                && object.power.is_some_and(|power| power <= 1)
+                && matches_target_filter(state, object.id, target, &filter)
+        })
+        .count();
+    (spare >= SPARE_TOKENS).then(|| {
+        if accept {
+            PolicyVerdict::critical(CRITICAL_MAX, PolicyReason::new("spare_token_accept"))
+        } else {
+            PolicyVerdict::reject(PolicyReason::new("spare_token_decline"))
+        }
     })
 }
 

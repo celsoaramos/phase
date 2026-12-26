@@ -8525,6 +8525,291 @@ fn distinct_card_type_choose_wires_remainder_on_bottom() {
     );
 }
 
+/// CR 110.4 + CR 608.2d: "For each permanent type, return up to one card of
+/// that type from your graveyard to the battlefield" (Revival Experiment) is
+/// one graveyard selection of at most one card per permanent type, moved to
+/// the battlefield; the life loss reads the cards returned this way.
+#[test]
+fn distinct_permanent_type_return_from_graveyard() {
+    use crate::types::ability::{ChooseFromZoneConstraint, ZoneChoiceCandidateSource};
+    use crate::types::card_type::CoreType;
+    let r = parse(
+        "For each permanent type, return up to one card of that type from your graveyard to the battlefield. You lose 3 life for each card returned this way. Exile Revival Experiment.",
+        "Revival Experiment",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let def = &r.abilities[0];
+    assert!(!has_unimplemented(def), "{def:?}");
+    let Effect::ChooseFromZone {
+        count: 6,
+        zone: Zone::Graveyard,
+        up_to: true,
+        candidate_source: ZoneChoiceCandidateSource::Direct,
+        constraint: Some(ChooseFromZoneConstraint::DistinctCardTypes { categories }),
+        ..
+    } = &*def.effect
+    else {
+        panic!(
+            "expected the distinct permanent type choice, got {:?}",
+            def.effect
+        );
+    };
+    assert!(!categories.contains(&CoreType::Instant));
+    assert!(!categories.contains(&CoreType::Sorcery));
+    let returned = def.sub_ability.as_ref().expect("the return");
+    assert!(matches!(
+        &*returned.effect,
+        Effect::ChangeZone {
+            origin: Some(Zone::Graveyard),
+            destination: Zone::Battlefield,
+            ..
+        }
+    ));
+    let life = returned.sub_ability.as_ref().expect("the life loss");
+    assert!(
+        matches!(&*life.effect, Effect::LoseLife { .. }),
+        "{:?}",
+        life.effect
+    );
+}
+
+/// CR 608.2d + CR 105.2: "For each color pair, choose a card that's exactly
+/// those colors from among them" (Niv-Mizzet Reborn) is one choice among the
+/// revealed cards, each chosen card standing for a different color pair; the
+/// next sentence moves the chosen cards to hand and the rest to the bottom.
+#[test]
+fn color_pair_choice_from_revealed_cards_matches_each_pair() {
+    use crate::types::ability::{ChooseFromZoneConstraint, LibraryPosition};
+    let r = parse(
+        "Flying\nWhen Niv-Mizzet enters, reveal the top ten cards of your library. For each color pair, choose a card that's exactly those colors from among them. Put the chosen cards into your hand and the rest on the bottom of your library in a random order.",
+        "Niv-Mizzet Reborn",
+        &[Keyword::Flying],
+        &["Creature"],
+        &["Dragon", "Avatar"],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let execute = r.triggers[0].execute.as_ref().expect("the ETB");
+    let choose = execute.sub_ability.as_ref().expect("the choice");
+    let Effect::ChooseFromZone {
+        count: 10,
+        zone: Zone::Library,
+        up_to: false,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*choose.effect
+    else {
+        panic!("expected the color-pair choice, got {:?}", choose.effect);
+    };
+    assert_eq!(filters.len(), 10, "ten color pairs");
+    let to_hand = choose.sub_ability.as_ref().expect("the chosen cards' move");
+    assert!(matches!(
+        &*to_hand.effect,
+        Effect::ChangeZone {
+            origin: Some(Zone::Library),
+            destination: Zone::Hand,
+            ..
+        }
+    ));
+    let rest = to_hand.sub_ability.as_ref().expect("the rest");
+    assert!(
+        matches!(
+            &*rest.effect,
+            Effect::PutAtLibraryPosition {
+                position: LibraryPosition::Bottom,
+                ..
+            }
+        ),
+        "{:?}",
+        rest.effect
+    );
+}
+
+/// CR 608.2d + CR 701.20a: "You choose from it a nonland card with mana value 3
+/// or less and a card with mana value 4 or greater" after a whole-hand reveal
+/// is one choice among the revealed cards, each chosen card filling a
+/// different description; "those cards" are then discarded.
+#[test]
+fn choose_each_description_from_revealed_hand() {
+    use crate::types::ability::ChooseFromZoneConstraint;
+    let r = parse(
+        "When you cast this spell, target opponent reveals their hand. You choose from it a nonland card with mana value 3 or less and a card with mana value 4 or greater. That player discards those cards.",
+        "Distended Mindbender",
+        &[],
+        &["Creature"],
+        &["Eldrazi", "Insect"],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let reveal = r.triggers[0].execute.as_ref().expect("the cast trigger");
+    assert!(matches!(
+        &*reveal.effect,
+        Effect::RevealHand {
+            card_filter: TargetFilter::Any,
+            ..
+        }
+    ));
+    let choose = reveal.sub_ability.as_ref().expect("the choice");
+    let Effect::ChooseFromZone {
+        count: 2,
+        up_to: false,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*choose.effect
+    else {
+        panic!(
+            "expected the two-description choice, got {:?}",
+            choose.effect
+        );
+    };
+    assert_eq!(filters.len(), 2);
+    let discard = choose.sub_ability.as_ref().expect("the discard");
+    assert!(matches!(&*discard.effect, Effect::DiscardCard { .. }));
+}
+
+/// CR 701.20a + CR 608.2d: "Reveal the cards in your library. An opponent
+/// chooses from among them a creature card, a land card, and a noncreature,
+/// nonland card. You put the chosen cards into your hand." — a whole-library
+/// reveal, one opponent choice in the library with three separate descriptions
+/// (the list is not folded into one disjunction), then the chosen cards move
+/// from the library to the hand.
+#[test]
+fn choose_each_description_from_revealed_library() {
+    use crate::types::ability::{ChooseFromZoneConstraint, ZoneChoiceChooser};
+    let r = parse(
+        "Reveal the cards in your library. An opponent chooses from among them a creature card, a land card, and a noncreature, nonland card. You put the chosen cards into your hand. Then shuffle.",
+        "Guided Passage",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let reveal = r.abilities[0].clone();
+    assert_eq!(
+        *reveal.effect,
+        Effect::RevealTop {
+            player: TargetFilter::Controller,
+            count: Effect::REVEAL_TOP_WHOLE_LIBRARY,
+        }
+    );
+    let choose = reveal.sub_ability.as_ref().expect("the choice");
+    let Effect::ChooseFromZone {
+        count: 3,
+        zone: Zone::Library,
+        chooser: ZoneChoiceChooser::Opponent,
+        up_to: false,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*choose.effect
+    else {
+        panic!(
+            "expected the three-description opponent choice, got {:?}",
+            choose.effect
+        );
+    };
+    assert_eq!(
+        filters[..2],
+        [
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature)),
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Land)),
+        ]
+    );
+    let TargetFilter::Typed(third) = &filters[2] else {
+        panic!("expected a typed third description, got {:?}", filters[2]);
+    };
+    assert!(third
+        .type_filters
+        .contains(&TypeFilter::Non(Box::new(TypeFilter::Creature))));
+    assert!(third
+        .type_filters
+        .contains(&TypeFilter::Non(Box::new(TypeFilter::Land))));
+    let moved = choose.sub_ability.as_ref().expect("the move");
+    assert!(matches!(
+        &*moved.effect,
+        Effect::ChangeZone {
+            origin: Some(Zone::Library),
+            destination: Zone::Hand,
+            target: TargetFilter::Any,
+            ..
+        }
+    ));
+}
+
+/// CR 700.8d + CR 701.21a: "Each player chooses a party from among creatures
+/// they control, then sacrifices the rest" keeps up to one creature per party
+/// type (Cleric, Rogue, Warrior, Wizard) for each player.
+#[test]
+fn choose_a_party_then_sacrifice_the_rest() {
+    use crate::types::ability::KeeperConstraint;
+    let r = parse(
+        "Each player chooses a party from among creatures they control, then sacrifices the rest. (To choose a party, choose up to one each of Cleric, Rogue, Warrior, and Wizard.)",
+        "Stick Together",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let Effect::ChooseAndSacrificeRest {
+        keeper_constraint: Some(KeeperConstraint::OnePerFilter { filters }),
+        ..
+    } = &*r.abilities[0].effect
+    else {
+        panic!("expected a party keeper, got {:?}", r.abilities[0].effect);
+    };
+    let slots: Vec<String> = filters
+        .iter()
+        .filter_map(|filter| match filter {
+            TargetFilter::Typed(tf) => tf.get_subtype().map(str::to_string),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(slots, ["Cleric", "Rogue", "Warrior", "Wizard"]);
+}
+
+/// CR 608.2d + CR 701.9a: "You may choose an artifact or creature card with
+/// mana value 1 you discarded this way, then do the same for artifact or
+/// creature cards with mana values 2 and 3" is one up-to choice among the
+/// discarded cards, one per mana value; the "may" stays with the choice (no
+/// separate optional prompt), and "those cards" are the chosen ones.
+#[test]
+fn choose_discarded_card_per_mana_value_keeps_its_may() {
+    use crate::types::ability::{ChooseFromZoneConstraint, ZoneChoiceCandidateSource};
+    let r = parse(
+        "{4}, {T}: Discard all the cards in your hand, then draw that many cards. You may choose an artifact or creature card with mana value 1 you discarded this way, then do the same for artifact or creature cards with mana values 2 and 3. Return those cards to the battlefield. Activate only as a sorcery.",
+        "Queen Kayla bin-Kroog",
+        &[],
+        &["Creature"],
+        &["Dwarf", "Noble"],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let draw = r.abilities[0].sub_ability.as_ref().expect("the draw");
+    let choose = draw.sub_ability.as_ref().expect("the choice");
+    assert!(!choose.optional, "the choice's own up_to is the may");
+    let Effect::ChooseFromZone {
+        count: 3,
+        zone: Zone::Graveyard,
+        up_to: true,
+        candidate_source: ZoneChoiceCandidateSource::Tracked,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+        ..
+    } = &*choose.effect
+    else {
+        panic!(
+            "expected the per-mana-value choice, got {:?}",
+            choose.effect
+        );
+    };
+    assert_eq!(filters.len(), 3);
+    let returned = choose.sub_ability.as_ref().expect("the return");
+    assert!(matches!(
+        &*returned.effect,
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn blocked_wurms_beyond_first_pump_have_dynamic_quantity_no_warning() {
     for (name, pt, expected_power_factor) in
@@ -9192,6 +9477,17 @@ fn draft_matters_sentence_positive_cases() {
     assert!(is_draft_matters_sentence(
         "If you do, put this card into that booster pack."
     ));
+    // CR 905.2: a reveal followed only by draft procedure records nothing the
+    // game reads (Cogwork Spy, Lore Seeker).
+    assert!(is_draft_matters_sentence(
+        "Reveal this card as you draft it. You may look at the next card drafted from this \
+             booster pack."
+    ));
+    assert!(is_draft_matters_sentence(
+        "Reveal this card as you draft it. After you draft this card, you may add a booster \
+             pack to the draft. (Your next pick is from that booster pack. Pass it to the next \
+             player and it's drafted this draft round.)"
+    ));
     assert!(is_draft_matters_sentence(
         "Each player passes the last card from each booster pack to a player who drafted a \
              card named Canal Dredger."
@@ -9217,6 +9513,11 @@ fn draft_matters_sentence_negative_cases() {
     assert!(!is_draft_matters_sentence(
             "Reveal this card as you draft it. The player to your right chooses a color, you choose another color, then the player to your left chooses a third color."
         ));
+    // A reveal whose guess feeds game text (Spire Phantasm) stays represented.
+    assert!(!is_draft_matters_sentence(
+        "Reveal this card as you draft it. The next time a player drafts a card from this \
+             booster pack, guess that card's name. Then that player reveals the drafted card."
+    ));
     // "draft" appearing mid-sentence is not a draft-procedure line.
     assert!(!is_draft_matters_sentence(
         "Creatures you control get +1/+1."
@@ -43458,11 +43759,33 @@ mod x_in_mana_cost_filter {
         )
     }
 
+    /// CR 712.1: Overgrown Pest's printed selection, "a land or double-faced
+    /// card", reads as a dig filter over both legs.
     #[test]
-    fn overgrown_pest_declines_unreadable_look_selection() {
-        // Overgrown Pest's printed enters ability.
+    fn overgrown_pest_reads_its_land_or_double_faced_selection() {
+        let text = "When this creature enters, look at the top five cards of your library. You may reveal a land or double-faced card from among them and put that card into your hand. Put the rest on the bottom of your library in a random order.";
+        let card = parse(text, "Overgrown Pest", &[], &["Creature"], &["Insect"]);
+        let effects = collect_all_effects(&card);
+        assert!(
+            effects.iter().any(|effect| matches!(
+                effect,
+                Effect::Dig {
+                    filter: TargetFilter::Or { filters },
+                    destination: Some(Zone::Hand),
+                    ..
+                } if filters.len() == 2
+                    && matches!(&filters[1], TargetFilter::Typed(t)
+                        if t.properties.contains(&FilterProp::DoubleFaced))
+            )),
+            "{card:#?}"
+        );
+    }
+
+    #[test]
+    fn unreadable_look_selection_declines() {
+        // Overgrown Pest's shape with a description no grammar reads.
         let selection =
-            "You may reveal a land or double-faced card from among them and put that card into your hand";
+            "You may reveal a land or frobnicated card from among them and put that card into your hand";
         let text = format!(
             "When this creature enters, look at the top five cards of your library. {selection}. Put the rest on the bottom of your library in a random order."
         );
@@ -45476,5 +45799,167 @@ fn soulfire_eruption_repeats_exile_and_damage_per_chosen_target() {
         defs.iter()
             .any(|d| matches!(&*d.effect, Effect::CastFromZone { .. })),
         "{defs:?}"
+    );
+}
+
+/// CR 702.30a + CR 107.1c + CR 608.2d: Volcano Hellion. "Echo {X}, where X is
+/// your life total" keeps X as the life total read at payment, and "it deals an
+/// amount of damage of your choice to you and target creature" chooses one
+/// number (zero allowed) and deals that same amount to both.
+#[test]
+fn volcano_hellion_echo_life_total_and_chosen_damage() {
+    use crate::types::keywords::EchoCost;
+    let r = parse(
+        "Echo {X}, where X is your life total.\nWhen this creature enters, it deals an amount of damage of your choice to you and target creature. The damage can't be prevented.",
+        "Volcano Hellion",
+        &[Keyword::Echo(EchoCost::Mana(ManaCost::default()))],
+        &["Creature"],
+        &["Hellion"],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let echo = r
+        .extracted_keywords
+        .iter()
+        .find_map(|kw| match kw {
+            Keyword::Echo(cost) => Some(cost),
+            _ => None,
+        })
+        .expect("echo keyword");
+    let EchoCost::NonMana(AbilityCost::ManaDynamic {
+        quantity: QuantityExpr::Ref { qty },
+        printed: None,
+    }) = echo
+    else {
+        panic!("expected a dynamic echo cost, got {echo:?}");
+    };
+    assert!(
+        matches!(qty, QuantityRef::LifeTotal { .. }),
+        "X is the life total, got {qty:?}"
+    );
+
+    let execute = r.triggers[0].execute.as_deref().expect("enters trigger");
+    let Effect::Choose {
+        choice_type: ChoiceType::NumberRange {
+            min: 0, max: None, ..
+        },
+        chooser: ControllerRef::You,
+        ..
+    } = &*execute.effect
+    else {
+        panic!("expected a number choice, got {:?}", execute.effect);
+    };
+    let chosen = QuantityExpr::Ref {
+        qty: QuantityRef::PlayerChosenNumber {
+            player: PlayerScope::Controller,
+        },
+    };
+    // "The damage can't be prevented" is in force before the damage is dealt.
+    let shield = execute.sub_ability.as_deref().expect("prevention shield");
+    assert!(
+        matches!(&*shield.effect, Effect::AddRestriction { .. }),
+        "{:?}",
+        shield.effect
+    );
+    let to_you = shield.sub_ability.as_deref().expect("damage to you");
+    assert!(
+        matches!(
+            &*to_you.effect,
+            Effect::DealDamage { amount, target: TargetFilter::Controller, .. } if *amount == chosen
+        ),
+        "{:?}",
+        to_you.effect
+    );
+    let to_creature = to_you
+        .sub_ability
+        .as_deref()
+        .expect("damage to the creature");
+    assert!(
+        matches!(&*to_creature.effect, Effect::DealDamage { amount, .. } if *amount == chosen),
+        "{:?}",
+        to_creature.effect
+    );
+}
+
+/// CR 701.20a + CR 401.2 + CR 608.2d: Eladamri, Korvecdal. "Reveal a card from
+/// your hand or the top card of your library" is one card the controller picks
+/// from their hand and their library's top card; the pick is revealed, and the
+/// gated "put it onto the battlefield" acts on it.
+#[test]
+fn eladamri_reveals_a_card_from_hand_or_library_top() {
+    use crate::types::ability::{FilterProp, ZoneChoiceCandidateSource, ZoneOwner};
+    let r = parse(
+        "{G}, {T}, Tap two untapped creatures you control: Reveal a card from your hand or the top card of your library. If you reveal a creature card this way, put it onto the battlefield. Activate only during your turn.",
+        "Eladamri, Korvecdal",
+        &[],
+        &["Creature"],
+        &["Elf", "Warrior"],
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+    let ability = &r.abilities[0];
+    let Effect::ChooseFromZone {
+        count,
+        zone,
+        additional_zones,
+        zone_owner,
+        filter: Some(TargetFilter::Or { filters }),
+        candidate_source,
+        up_to,
+        ..
+    } = &*ability.effect
+    else {
+        panic!(
+            "expected a hand-or-library-top choice, got {:?}",
+            ability.effect
+        );
+    };
+    assert_eq!((*count, *zone, *up_to), (1, Zone::Hand, false));
+    assert_eq!(additional_zones, &vec![Zone::Library]);
+    assert_eq!(*zone_owner, ZoneOwner::Controller);
+    assert_eq!(*candidate_source, ZoneChoiceCandidateSource::Direct);
+    let props: Vec<&FilterProp> = filters
+        .iter()
+        .flat_map(|f| match f {
+            TargetFilter::Typed(typed) => typed.properties.iter().collect::<Vec<_>>(),
+            other => panic!("unexpected branch {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        props,
+        vec![
+            &FilterProp::InZone { zone: Zone::Hand },
+            &FilterProp::TopOfLibrary
+        ]
+    );
+    let reveal = ability.sub_ability.as_deref().expect("reveal step");
+    assert!(
+        matches!(
+            &*reveal.effect,
+            Effect::Reveal {
+                target: TargetFilter::ParentTarget
+            }
+        ),
+        "{:?}",
+        reveal.effect
+    );
+    let put = reveal.sub_ability.as_deref().expect("put step");
+    assert!(
+        matches!(
+            &*put.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{:?}",
+        put.effect
+    );
+    assert!(
+        matches!(
+            put.condition,
+            Some(AbilityCondition::RevealedHasCardType { .. })
+        ),
+        "{:?}",
+        put.condition
     );
 }

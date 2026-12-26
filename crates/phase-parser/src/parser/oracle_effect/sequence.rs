@@ -661,7 +661,7 @@ fn parse_choice_partition_destinations(lower: &str) -> Option<(Option<Zone>, Zon
         .map(|(chosen, rest, tapped)| (Some(chosen), rest, tapped))
         .or_else(|| {
             parse_shuffle_choice_partition_destinations(lower)
-                .map(|(chosen, rest)| (Some(chosen), rest, false))
+                .map(|(chosen, rest, tapped)| (Some(chosen), rest, tapped))
         })
         .or_else(|| {
             parse_leave_choice_partition_destinations(lower).map(|rest| (None, rest, false))
@@ -761,7 +761,11 @@ fn parse_put_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone, b
     Some((chosen_destination, rest_destination, rest_tapped))
 }
 
-fn parse_shuffle_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone)> {
+/// CR 701.24a + CR 608.2c: "Shuffle the chosen cards into your library and
+/// put the rest <destination>" — the rest leg takes every destination the put
+/// form takes, including the battlefield (Ecological Appreciation: "... and
+/// put the rest onto the battlefield").
+fn parse_shuffle_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone, bool)> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("shuffle ").parse(lower).ok()?;
     let (rest, _) = parse_chosen_cards_reference(rest).ok()?;
     let (rest, _) = alt((
@@ -773,8 +777,222 @@ fn parse_shuffle_choice_partition_destinations(lower: &str) -> Option<(Zone, Zon
     .ok()?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" and put ").parse(rest).ok()?;
     let (rest, _) = parse_rest_cards_reference(rest).ok()?;
-    let (_, rest_destination) = parse_choice_partition_destination(rest).ok()?;
-    Some((Zone::Library, rest_destination))
+    let (_, (rest_destination, rest_tapped)) = parse_rest_partition_destination(rest).ok()?;
+    Some((Zone::Library, rest_destination, rest_tapped))
+}
+
+/// CR 608.2d: "[you] choose from it a <description>, [and] a <description>" —
+/// two or more card descriptions, each filled by a different chosen card
+/// (Distended Mindbender: "a nonland card with mana value 3 or less and a card
+/// with mana value 4 or greater"). The chooser is the clause's subject: "you"
+/// (or none) is the controller, "an opponent" an opponent (CR 608.2e — Guided
+/// Passage: "An opponent chooses from among them a creature card, a land card,
+/// and a noncreature, nonland card").
+fn parse_choose_each_description_from_it(
+    lower: &str,
+) -> Option<(Vec<TargetFilter>, crate::types::ability::Chooser)> {
+    parse_choose_one_card_of_each_color_from_it(lower)
+        .or_else(|| parse_choose_each_description_list(lower))
+}
+
+/// CR 105.1 + CR 608.2d: "choose one card of each color from it" (Noxious
+/// Vapors) is the same one-card-per-description choice with the five colors
+/// as the descriptions, in WUBRG order. Each chosen card stands for a different
+/// color, so a multicolored card fills only one of them, and a color no revealed
+/// card has goes unfilled.
+fn parse_choose_one_card_of_each_color_from_it(
+    lower: &str,
+) -> Option<(Vec<TargetFilter>, crate::types::ability::Chooser)> {
+    use crate::types::ability::{Chooser, FilterProp, TypedFilter};
+    // A bare "chooses" continues the sentence's subject: under "each player
+    // reveals their hand, chooses …" it is the iterated player, whom the
+    // per-player loop binds as the instruction's controller.
+    let (_, chooser) = terminated(
+        alt((
+            value(
+                Chooser::Controller,
+                alt((
+                    tag::<_, _, OracleError<'_>>("you choose "),
+                    tag("choose "),
+                    tag("chooses "),
+                )),
+            ),
+            value(Chooser::Opponent, tag("an opponent chooses ")),
+        )),
+        (
+            tag("one card of each color from "),
+            alt((tag("it"), tag("among them"))),
+            opt(tag(".")),
+            eof,
+        ),
+    )
+    .parse(lower.trim())
+    .ok()?;
+    let filters = crate::types::mana::ManaColor::ALL
+        .iter()
+        .map(|color| {
+            TargetFilter::Typed(TypedFilter {
+                properties: vec![FilterProp::HasColor { color: *color }],
+                ..TypedFilter::card()
+            })
+        })
+        .collect();
+    Some((filters, chooser))
+}
+
+fn parse_choose_each_description_list(
+    lower: &str,
+) -> Option<(Vec<TargetFilter>, crate::types::ability::Chooser)> {
+    use crate::types::ability::Chooser;
+    let (mut input, (chooser, _)) = (
+        alt((
+            value(
+                Chooser::Controller,
+                alt((tag::<_, _, OracleError<'_>>("you choose "), tag("choose "))),
+            ),
+            value(Chooser::Opponent, tag("an opponent chooses ")),
+        )),
+        alt((tag("from it "), tag("from among them "))),
+    )
+        .parse(lower.trim())
+        .ok()?;
+    let mut filters = Vec::new();
+    loop {
+        let (described, _) = nom_primitives::parse_article(input).ok()?;
+        // "a creature card, a land card" names two descriptions: the
+        // `" or "`-joined reader stops at the comma that starts the next
+        // description, where the list-folding reader would merge the two into
+        // one disjunction. A description that reader does not end at a
+        // description boundary ("a noncreature, nonland card", "a card with
+        // mana value 3 or less") is read by the folding reader whole.
+        let (filter, rest) = match terminated(
+            crate::parser::oracle_nom::target::parse_type_phrase,
+            opt(tag(" card")),
+        )
+        .parse(described)
+        {
+            Ok((rest, filter)) if description_boundary(rest).is_ok() => (filter, rest),
+            _ => {
+                let (filter, rest) = parse_type_phrase_folding(described);
+                (filter, rest)
+            }
+        };
+        if matches!(filter, TargetFilter::Any | TargetFilter::None) || rest.len() == described.len()
+        {
+            return None;
+        }
+        filters.push(filter);
+        match alt((
+            tag::<_, _, OracleError<'_>>(", and "),
+            tag(" and "),
+            tag(", "),
+        ))
+        .parse(rest)
+        {
+            Ok((next, _)) => input = next,
+            Err(_) => {
+                terminated(opt(tag::<_, _, OracleError<'_>>(".")), eof)
+                    .parse(rest)
+                    .ok()?;
+                break;
+            }
+        }
+    }
+    (filters.len() >= 2).then_some((filters, chooser))
+}
+
+/// CR 701.20a + CR 608.2d: the controller chooses one card among `owner`'s hand
+/// and the top card of `owner`'s library — the cards a "reveals their hand and
+/// the top card of their library" instruction revealed. Revealed cards stay
+/// where they are, so the choice reads the hand and the library directly,
+/// narrowed to "in hand, or the library's top card". The chosen card becomes
+/// the target of the instruction that follows ("puts the chosen card on the
+/// bottom of their library").
+pub(super) fn choose_from_hand_and_library_top_effect(
+    owner: crate::types::ability::ZoneOwner,
+) -> Effect {
+    use crate::types::ability::{FilterProp, TypedFilter};
+    let in_zone = |prop: FilterProp| {
+        TargetFilter::Typed(TypedFilter {
+            properties: vec![prop],
+            ..TypedFilter::default()
+        })
+    };
+    Effect::ChooseFromZone {
+        count: 1,
+        zone: Zone::Hand,
+        additional_zones: vec![Zone::Library],
+        zone_owner: owner,
+        filter: Some(TargetFilter::Or {
+            filters: vec![
+                in_zone(FilterProp::InZone { zone: Zone::Hand }),
+                in_zone(FilterProp::TopOfLibrary),
+            ],
+        }),
+        chooser: crate::types::ability::ZoneChoiceChooser::Controller,
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+        reciprocal_role: None,
+        gather_role: None,
+        up_to: false,
+        selection: crate::types::ability::CardSelectionMode::Chosen,
+        constraint: None,
+    }
+}
+
+/// CR 608.2d: the choice a "choose a <description>, [and] a <description>"
+/// continuation lowers to — one mandatory pick per description among the
+/// revealed cards in `zone`, each chosen card standing for a different
+/// description (`ChooseFromZoneConstraint::MatchEachFilter`).
+pub(super) fn choose_each_description_effect(
+    filters: Vec<TargetFilter>,
+    chooser: crate::types::ability::Chooser,
+    zone: Zone,
+) -> Effect {
+    Effect::ChooseFromZone {
+        count: filters.len() as u32,
+        zone,
+        additional_zones: Vec::new(),
+        zone_owner: crate::types::ability::ZoneOwner::Controller,
+        filter: None,
+        chooser: chooser.into(),
+        // CR 701.20a: a revealed hand stays in the hand, so a choice from the
+        // chooser's own hand reads that hand directly; the legacy source reads
+        // the revealed-card pool, which holds every hand the loop revealed.
+        candidate_source: if zone == Zone::Hand {
+            crate::types::ability::ZoneChoiceCandidateSource::Direct
+        } else {
+            crate::types::ability::ZoneChoiceCandidateSource::Legacy
+        },
+        reciprocal_role: None,
+        gather_role: None,
+        // CR 608.2d: "choose" is mandatory; a description no revealed card
+        // fits goes unfilled.
+        up_to: false,
+        selection: crate::types::ability::CardSelectionMode::Chosen,
+        constraint: Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+    }
+}
+
+/// The end of one card description in a "choose a <description>, a
+/// <description>, and a <description>" list: the end of the sentence, or a list
+/// separator followed by the next description's article.
+fn description_boundary(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        alt((
+            peek((
+                alt((
+                    tag::<_, _, OracleError<'_>>(", and "),
+                    tag(" and "),
+                    tag(", "),
+                )),
+                nom_primitives::parse_article,
+            ))
+            .map(|_| ()),
+            terminated(opt(tag(".")), eof).map(|_| ()),
+        )),
+    )
+    .parse(input)
 }
 
 fn parse_chosen_cards_reference(input: &str) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
@@ -1399,8 +1617,89 @@ fn parse_revealed_not_put_remainder(input: &str) -> OracleResult<'_, RevealedNot
 /// the order instruction is read (Black Cat / Gonti: "... of their library in a
 /// random order" / "... of that library in a random order").
 fn parse_put_rest_on_bottom_line(input: &str) -> OracleResult<'_, DigRestOrder> {
+    preceded(tag("put "), parse_rest_on_bottom_tail).parse(input)
+}
+
+/// CR 608.2c + CR 401.4: "Put the chosen cards into your hand and the rest on
+/// the bottom of your library in a random order" (Niv-Mizzet Reborn) — the
+/// chosen cards' move, then the same remainder placement as
+/// [`parse_put_rest_on_bottom_line`].
+fn parse_put_chosen_to_hand_rest_on_bottom_line(input: &str) -> OracleResult<'_, DigRestOrder> {
+    preceded(
+        (
+            tag("put "),
+            parse_chosen_cards_reference,
+            tag(" into your hand and "),
+            opt(tag("put ")),
+        ),
+        parse_rest_on_bottom_tail,
+    )
+    .parse(input)
+}
+
+/// CR 608.2c: a choice among library cards followed by an instruction that
+/// moves the chosen cards: the move becomes the choice's continuation, reading
+/// the chosen cards out of the library. Leaves any other shape untouched.
+fn move_chosen_library_cards(
+    previous: &mut AbilityDefinition,
+    kind: AbilityKind,
+    destination: Zone,
+) {
+    if !matches!(
+        (&*previous.effect, &previous.sub_ability),
+        (
+            Effect::ChooseFromZone {
+                zone: Zone::Library,
+                ..
+            },
+            None
+        )
+    ) {
+        return;
+    }
+    previous.sub_ability = Some(Box::new(AbilityDefinition::new(
+        kind,
+        Effect::ChangeZone {
+            actor: crate::types::ability::LibraryInstructionActor::Controller,
+            origin: Some(Zone::Library),
+            destination,
+            target: TargetFilter::Any,
+            owner_library: false,
+            library_shuffle: Default::default(),
+            enter_transformed: false,
+            enters_under: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            enters_attacking: false,
+            up_to: false,
+            enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
+            face_down_profile: None,
+            enters_modified_if: None,
+        },
+    )));
+}
+
+/// CR 608.2c: "[You] put the chosen cards into your hand." — the chosen cards'
+/// move alone, the rest left where they are (Guided Passage).
+fn parse_put_chosen_cards_into_hand_line(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            opt(tag("you ")),
+            tag("put "),
+            parse_chosen_cards_reference,
+            tag(" into your hand"),
+            opt(tag(".")),
+            eof,
+        ),
+    )
+    .parse(input)
+}
+
+/// "the rest [of the cards] on the bottom of <library> [in a random/any order]".
+fn parse_rest_on_bottom_tail(input: &str) -> OracleResult<'_, DigRestOrder> {
     let (input, _) = (
-        tag("put the rest "),
+        tag("the rest "),
         // "put the rest of the cards on the bottom" (Winota) is the same pile.
         opt(alt((tag("of the cards "), tag("of them ")))),
         tag("on the bottom of "),
@@ -4412,6 +4711,9 @@ fn starts_clause_text_lower(s: &str) -> bool {
         // start a chained clause ("Draw two cards, then amass Zombies X, where X
         // is the number of cards in your hand." — Commence the Endgame).
         value((), tag("amass ")),
+        // CR 701.29a: "fateseal N" is a keyword action, so "…, then fateseal 2"
+        // (Spin into Myth) is its own instruction after the one before it.
+        value((), tag("fateseal ")),
         // CR 122.1: "give each player <count> <kind> counter(s)" — the dative
         // player-counter instruction ("…, then give each player a rad counter
         // …" — Bloatfly Swarm) is its own clause.
@@ -5135,6 +5437,18 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // and mills a card" (Krydle of Baldur's Gate) is two instructions; mirrors
     // the imperative `mill ` arm above with the subject carried over.
     .or(value((), tag("mills ")))
+    // CR 701.20a + CR 608.2c: third-person "reveals their hand" — "target
+    // player loses 1 life and reveals their hand" (Thoughtcutter Agent) is two
+    // instructions with the subject carried over. Narrow to the whole hand so a
+    // "reveals the top card … and puts" continuation is untouched.
+    .or(value(
+        (),
+        (
+            tag("reveals "),
+            alt((tag("their"), tag("his or her"))),
+            tag(" hand"),
+        ),
+    ))
     // CR 506.2 + CR 119.3: "you gain that much life and attacking player loses
     // that much life" (Souls of the Faultless) — the attacking player's life
     // loss is its own instruction.
@@ -8636,6 +8950,45 @@ pub(super) fn apply_clause_continuation(
                 )),
             }
         }
+        ContinuationAst::ChooseEachDescriptionFromReveal {
+            filters,
+            chooser,
+            zone,
+        } => {
+            // CR 701.20a: the whole hand is revealed; the chained choice reads
+            // the revealed cards (a non-`None` card filter parks that choice).
+            // A choice from the revealer's own hand reads the hand itself, so
+            // its reveal stays a plain whole-hand reveal.
+            if zone == Zone::Exile {
+                if let Some(previous) = defs.last_mut() {
+                    if let Effect::RevealHand { card_filter, .. } = &mut *previous.effect {
+                        *card_filter = TargetFilter::Any;
+                    }
+                }
+            }
+            // CR 101.4 + CR 608.2d: a player choosing from their own revealed
+            // hand chooses inside the reveal's per-player loop ("each player
+            // reveals their hand, chooses …"), so the choice keeps that loop.
+            let reveal_scope = (zone == Zone::Hand)
+                .then(|| {
+                    defs.last()
+                        .and_then(|previous| previous.player_scope.clone())
+                })
+                .flatten();
+            let mut choice = AbilityDefinition::new(
+                kind,
+                choose_each_description_effect(filters, chooser, zone),
+            );
+            // CR 608.2c: inside the loop the revealed hand is the iterated
+            // player's, whatever the ability's controller.
+            if reveal_scope.is_some() {
+                if let Effect::ChooseFromZone { zone_owner, .. } = &mut *choice.effect {
+                    *zone_owner = crate::types::ability::ZoneOwner::ScopedPlayer;
+                }
+            }
+            choice.player_scope = reveal_scope;
+            defs.push(choice);
+        }
         ContinuationAst::ChooseFromExile { count, chooser } => {
             defs.push(AbilityDefinition::new(
                 kind,
@@ -8655,6 +9008,12 @@ pub(super) fn apply_clause_continuation(
                 },
             ));
         }
+        ContinuationAst::ChooseFromRevealedHandAndLibraryTop { owner } => {
+            defs.push(AbilityDefinition::new(
+                kind,
+                choose_from_hand_and_library_top_effect(owner),
+            ));
+        }
         ContinuationAst::SearchRevealResult => {
             let Some(previous) = defs.last_mut() else {
                 return;
@@ -8669,10 +9028,15 @@ pub(super) fn apply_clause_continuation(
                 previous.face_down_in_exile = ExileConcealment::FaceDown;
             }
         }
-        ContinuationAst::PutChoiceRemainderOnBottom => {
+        ContinuationAst::PutChoiceRemainderOnBottom { chosen_destination } => {
             let Some(previous) = defs.last_mut() else {
                 return;
             };
+            // CR 608.2c: the sentence moves the chosen cards itself — from the
+            // zone the choice read — before the rest are placed.
+            if let Some(destination) = chosen_destination {
+                move_chosen_library_cards(previous, kind, destination);
+            }
             let bottom_def = AbilityDefinition::new(
                 kind,
                 Effect::PutAtLibraryPosition {
@@ -8703,6 +9067,11 @@ pub(super) fn apply_clause_continuation(
                 {
                     def.sub_ability = Some(Box::new(bottom_def));
                 }
+            }
+        }
+        ContinuationAst::PutChosenLibraryCardsIntoHand => {
+            if let Some(previous) = defs.last_mut() {
+                move_chosen_library_cards(previous, kind, Zone::Hand);
             }
         }
         ContinuationAst::ChoicePartitionDestinations {
@@ -9844,6 +10213,7 @@ pub(super) fn unsupported_budgeted_keep(
         } => !(up_to && keep_count.is_some_and(|keep| keep > 0)),
         ChooseFromZoneConstraint::TotalManaValue { .. }
         | ChooseFromZoneConstraint::DistinctCardTypes { .. }
+        | ChooseFromZoneConstraint::MatchEachFilter { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. } => true,
     }
 }
@@ -10087,10 +10457,13 @@ pub(super) fn continuation_absorbs_current(
         // complement move as its own instruction.
         ContinuationAst::RevealedRemainder { .. } => true,
         ContinuationAst::ChooseFromExile { .. } => true,
+        ContinuationAst::ChooseFromRevealedHandAndLibraryTop { .. } => true,
+        ContinuationAst::ChooseEachDescriptionFromReveal { .. } => true,
         ContinuationAst::SearchRevealResult => true,
         ContinuationAst::SearchResultClauseHandled => true,
         ContinuationAst::ExileSearchResultFaceDown => true,
-        ContinuationAst::PutChoiceRemainderOnBottom => true,
+        ContinuationAst::PutChoiceRemainderOnBottom { .. } => true,
+        ContinuationAst::PutChosenLibraryCardsIntoHand => true,
         ContinuationAst::ChoicePartitionDestinations { .. } => true,
         ContinuationAst::PutChosenCardsAtLibraryPosition { .. } => true,
         // Recognition is gated on a self multi-zone SearchLibrary, and lowering
@@ -10704,12 +11077,15 @@ pub(super) fn parse_dig_from_among(
     // the bottom]" — no filter, count explicit. Requires a put/reveal/return verb
     // prefix so unrelated "of them" anaphors (Gilgamesh's "attach one of them to …")
     // do not match.
-    if let Ok((_, before_of)) = alt((
+    if let Some(before_of) = alt((
         take_until::<_, _, OracleError<'_>>(" of those cards"),
         take_until(" of those"),
         take_until(" of them"),
     ))
     .parse(lower)
+    .ok()
+    .map(|(_, before_of)| before_of)
+    .or_else(|| elided_of_them_keep_head(lower))
     {
         let before_of = before_of.trim();
         if let Ok((after_put, (you_may, verb))) = parse_dig_keep_lead(before_of) {
@@ -10791,6 +11167,24 @@ pub(super) fn parse_dig_from_among(
     }
 
     None
+}
+
+/// CR 701.20e + CR 608.2c: "put one into your hand and exile the rest" after a
+/// look or reveal elides "of them": the bare count directly before the kept
+/// destination still names that many of the looked-at cards. Returns the keep
+/// head ("put one") the "<n> of them" arm reads, or `None` when the count is
+/// followed by anything but a destination.
+fn elided_of_them_keep_head(lower: &str) -> Option<&str> {
+    let (after_put, _) = parse_dig_keep_lead(lower).ok()?;
+    let (_, after_count) = parse_count_expr(after_put).ok()??;
+    peek(alt((
+        tag::<_, _, OracleError<'_>>("into your hand"),
+        tag("into their hand"),
+        tag("onto the battlefield"),
+    )))
+    .parse(after_count.trim_start())
+    .ok()?;
+    Some(lower[..lower.len() - after_count.len()].trim_end())
 }
 
 /// CR 614.1a + CR 701.20e + CR 608.2c: the keep clause of an "instead"
@@ -12100,6 +12494,42 @@ fn is_bare_revealed_this_way_choice(lower: &str) -> bool {
     .is_ok()
 }
 
+/// CR 701.20a + CR 608.2d: "you choose a card revealed this way" right after an
+/// instruction that revealed a player's hand AND the top card of that player's
+/// library (a whole-hand `RevealHand` with no choice of its own, followed in the
+/// same clause by a one-card `RevealTop` — `try_parse_reveal_hand_and_library_top`)
+/// chooses among both: any card of that hand, or that top card. The plain
+/// whole-hand reveal keeps its own choice from the hand alone.
+#[inline(never)]
+pub(super) fn revealed_hand_and_library_top_choice(
+    head: &Effect,
+    sub: Option<&Effect>,
+    text: &str,
+) -> Option<ContinuationAst> {
+    let Effect::RevealHand {
+        target,
+        card_filter: TargetFilter::None,
+        count: None,
+        reveal: true,
+        ..
+    } = head
+    else {
+        return None;
+    };
+    if !matches!(sub, Some(Effect::RevealTop { count: 1, .. })) {
+        return None;
+    }
+    if !is_bare_revealed_this_way_choice(&text.to_lowercase()) {
+        return None;
+    }
+    let owner = match target {
+        TargetFilter::Player => crate::types::ability::ZoneOwner::TargetedPlayer,
+        TargetFilter::Controller => crate::types::ability::ZoneOwner::Controller,
+        _ => return None,
+    };
+    Some(ContinuationAst::ChooseFromRevealedHandAndLibraryTop { owner })
+}
+
 /// CR 601.2f + CR 608.2c: "That spell can't be countered." / "That creature
 /// enters with an additional +1/+1 counter on it." — an anaphoric sentence
 /// naming the spell of the preceding next-spell grant, read through the grant's
@@ -12186,6 +12616,14 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         }
         Effect::RevealHand { .. }
             if nom_primitives::scan_contains(&lower, "card from it")
+                // CR 608.2d: the restriction may precede the source ("a
+                // nonland card with mana value X or less from it" — Venarian
+                // Glimmer).
+                || nom_primitives::scan_at_word_boundaries(
+                    &lower,
+                    super::parse_inline_restricted_choose_card_object,
+                )
+                .is_some()
                 // CR 608.2d: only the counted plural CHOICE ("you choose two
                 // cards from it") picks from the revealed hand; a bare "cards
                 // from it" (Hour of Glory's "exiles all cards from it with the
@@ -12927,7 +13365,22 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 source_keyword_condition,
             }),
         Effect::ChooseFromZone { .. } if parse_put_rest_on_bottom_line(&lower).is_ok() => {
-            Some(ContinuationAst::PutChoiceRemainderOnBottom)
+            Some(ContinuationAst::PutChoiceRemainderOnBottom {
+                chosen_destination: None,
+            })
+        }
+        Effect::ChooseFromZone { .. }
+            if parse_put_chosen_to_hand_rest_on_bottom_line(lower.trim()).is_ok() =>
+        {
+            Some(ContinuationAst::PutChoiceRemainderOnBottom {
+                chosen_destination: Some(Zone::Hand),
+            })
+        }
+        Effect::ChooseFromZone {
+            zone: Zone::Library,
+            ..
+        } if parse_put_chosen_cards_into_hand_line(lower.trim()).is_ok() => {
+            Some(ContinuationAst::PutChosenLibraryCardsIntoHand)
         }
         Effect::ChooseFromZone { .. } => parse_choice_partition_destinations(&lower)
             .map(|(chosen_destination, rest_destination, rest_enter_tapped)| {
@@ -12947,6 +13400,48 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         Effect::ExileTop {
             face_down: true, ..
         } if parse_look_at_face_down_exiled(&lower) => Some(ContinuationAst::LookAtFaceDownExiled),
+        // CR 608.2d: "You choose from it a <description> and a <description>"
+        // after a whole-hand reveal (Distended Mindbender).
+        Effect::RevealHand {
+            target,
+            card_filter: TargetFilter::None,
+            choice_optional: false,
+            ..
+        } if parse_choose_each_description_from_it(&lower).is_some() => {
+            // CR 701.20a: revealed cards stay in the hand. A player choosing from
+            // their OWN revealed hand (Noxious Vapors' "each player reveals their
+            // hand, chooses …", the iterated player bound as controller) reads
+            // that hand directly; another player's revealed hand is read through
+            // the legacy revealed-card pool.
+            let zone = if *target == TargetFilter::Controller {
+                Zone::Hand
+            } else {
+                Zone::Exile
+            };
+            parse_choose_each_description_from_it(&lower).map(|(filters, chooser)| {
+                ContinuationAst::ChooseEachDescriptionFromReveal {
+                    filters,
+                    chooser,
+                    zone,
+                }
+            })
+        }
+        // CR 701.20a + CR 608.2d: the same descriptions after a whole-library
+        // reveal (Guided Passage).
+        Effect::RevealTop { count, .. }
+            if *count == Effect::REVEAL_TOP_WHOLE_LIBRARY
+                && parse_choose_each_description_from_it(&lower).is_some() =>
+        {
+            // CR 701.20a: revealed library cards stay in the library, so the
+            // choice reads the library, as Niv-Mizzet Reborn's does.
+            parse_choose_each_description_from_it(&lower).map(|(filters, chooser)| {
+                ContinuationAst::ChooseEachDescriptionFromReveal {
+                    filters,
+                    chooser,
+                    zone: Zone::Library,
+                }
+            })
+        }
         // CR 608.2d: "Choose/You choose/An opponent chooses/Target opponent chooses one/two/N
         // of them/those" after ChangeZone, ExileTop, RevealTop, RevealHand, or a search
         // whose found cards wait in the library → ChooseFromZone building block
@@ -13065,7 +13560,9 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             ..
         } if matches_put_rest_on_bottom_line(&lower) =>
         {
-            Some(ContinuationAst::PutChoiceRemainderOnBottom)
+            Some(ContinuationAst::PutChoiceRemainderOnBottom {
+                chosen_destination: None,
+            })
         }
         // CR 614.1c + CR 614.12: type-gated entry-counter riders with a shared
         // "where X is" (Chief Montgomery Scott).
@@ -13115,6 +13612,11 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         {
             let profile = face_down_profile_spec.clone()?;
             Some(ContinuationAst::FaceDownProfileSpec { profile })
+        }
+        // CR 701.20e + CR 608.2c: "put one into your hand …" after a look or
+        // reveal elides "of them" (Eye of Yawgmoth).
+        Effect::Dig { .. } if elided_of_them_keep_head(lower.trim()).is_some() => {
+            parse_dig_from_among(&lower, text, ctx)
         }
         // "Put/return up to N [filter] from among them/those cards onto the
         // battlefield/into your hand/to your hand"
@@ -18880,6 +19382,37 @@ mod tests {
         }
     }
 
+    /// CR 701.20e + CR 608.2c: a bare count before the kept destination elides
+    /// "of them" ("put one into your hand and exile the rest" — Eye of
+    /// Yawgmoth).
+    #[test]
+    fn bare_dig_keep_elided_of_them_reads_the_count() {
+        let (one, destination) = bare_keep_quantity("put one into your hand and exile the rest");
+        assert_eq!(one, PutCount::Exactly(QuantityExpr::Fixed { value: 1 }));
+        assert_eq!(destination, Some(Zone::Hand));
+        let (two, _) = bare_keep_quantity("put two onto the battlefield");
+        assert_eq!(two, PutCount::Exactly(QuantityExpr::Fixed { value: 2 }));
+    }
+
+    /// The elided-"of them" head needs the destination right after the count:
+    /// a count followed by anything else names no kept selection.
+    #[test]
+    fn elided_of_them_keep_head_needs_an_adjacent_destination() {
+        assert_eq!(
+            elided_of_them_keep_head("put one into your hand and exile the rest"),
+            Some("put one")
+        );
+        assert_eq!(
+            elided_of_them_keep_head("put one on top of your library"),
+            None
+        );
+        assert_eq!(
+            elided_of_them_keep_head("put a +1/+1 counter on target creature"),
+            None
+        );
+        assert_eq!(elided_of_them_keep_head("draw one into your hand"), None);
+    }
+
     /// CR 608.2d + CR 701.20e: Choco's clause shape — the optional bare keep
     /// lowers to `Up(1)`.
     #[test]
@@ -20607,6 +21140,29 @@ mod tests {
                 rest_destination: Zone::Hand,
                 rest_enter_tapped: false,
             })
+        );
+    }
+
+    #[test]
+    fn shuffle_choice_partition_rest_can_enter_the_battlefield() {
+        // CR 701.24a + CR 608.2c: Ecological Appreciation's rest leg.
+        assert_eq!(
+            parse_choice_partition_destinations(
+                "shuffle the chosen cards into your library and put the rest onto the battlefield"
+            ),
+            Some((Some(Zone::Library), Zone::Battlefield, false))
+        );
+        assert_eq!(
+            parse_choice_partition_destinations(
+                "shuffle the chosen cards into your library and put the rest onto the battlefield tapped"
+            ),
+            Some((Some(Zone::Library), Zone::Battlefield, true))
+        );
+        assert_eq!(
+            parse_choice_partition_destinations(
+                "shuffle the chosen cards into your library and put the rest into your hand"
+            ),
+            Some((Some(Zone::Library), Zone::Hand, false))
         );
     }
 

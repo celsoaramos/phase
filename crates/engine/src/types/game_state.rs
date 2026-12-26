@@ -29460,6 +29460,10 @@ pub enum WaitingFor {
         /// `GameAction::ChooseKeptPermanents` resumes, so the mark rides here.
         #[serde(default)]
         keeper_counter: Option<(CounterType, u32)>,
+        /// CR 700.8d + CR 700.8b: when `Some`, each kept permanent must fill a
+        /// different one of these filters (a party). `None` is a bare count.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keeper_slots: Option<Vec<TargetFilter>>,
         #[serde(default = "default_target_filter_permanent")]
         choose_filter: TargetFilter,
         #[serde(default = "default_target_filter_permanent")]

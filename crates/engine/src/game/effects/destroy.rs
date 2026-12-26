@@ -374,7 +374,20 @@ pub(super) fn destroyed_targets(state: &GameState, ability: &ResolvedAbility) ->
     //
     // Gated on `ability.targets.is_empty()` so a genuinely targeted destroy still
     // affects exactly the chosen targets (CR 608.2b).
+    //
+    // CR 608.2c: "destroy those permanents" after a resolution-time choice
+    // ("you destroy four lands you control" lowers to a choice of four, then a
+    // destroy of the chosen set) names the chain's tracked set, which no target
+    // announcement binds — so the chain's announced targets (a player the spell
+    // targets, carried down the chain) never stand in for it; the shared
+    // filter resolver reads the set's live members.
     match target_filter {
+        Some(
+            filter @ (TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }),
+        ) => crate::game::targeting::resolved_object_ids_for_filter(state, ability, filter)
+            .into_iter()
+            .map(TargetRef::Object)
+            .collect(),
         Some(filter)
             if ability.targets.is_empty()
                 && crate::game::targeting::is_pure_event_context_filter(filter) =>

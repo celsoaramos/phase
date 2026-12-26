@@ -4435,6 +4435,15 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 def.optional_player = Some(TargetFilter::ParentTargetController);
             } else if def.optional_for.is_none()
                 && def.optional_player.is_none()
+                && def.optional
+                && super::subject::active_player_may(&fragment_lower)
+            {
+                // CR 102.1 + CR 608.2d: "the player whose turn it is may end the
+                // turn" (Obeka, Brute Chronologist) — the active player, read
+                // live at resolution, announces the may.
+                def.optional_player = Some(super::subject::active_player_ref());
+            } else if def.optional_for.is_none()
+                && def.optional_player.is_none()
                 && matches!(
                     &*def.effect,
                     Effect::ChangeTargets {
@@ -4466,7 +4475,10 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             let has_delayed_copy_cleanup =
                 matches!(def.effect.as_ref(), Effect::CopyTokenOf { .. })
                     && matches!(ir.clauses.as_slice(), [_, cleanup]
-                    if cleanup.prefix_delayed_condition.is_some()
+                    if (cleanup.prefix_delayed_condition.is_some()
+                        // CR 603.7a: the delay may also trail the instruction
+                        // ("Sacrifice those tokens at end of combat").
+                        || cleanup.delayed_condition.is_some())
                         && cleanup.source.fragment().is_some_and(|fragment| {
                             let lower = fragment.to_lowercase();
                             super::imperative::countless_plural_sacrifice_referent(
@@ -5238,10 +5250,19 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // producer, and it must not widen the pronoun→target rewrite that
             // the gate above drives. See
             // `publishes_aggregate_set_from_resolution`.
-            if defs
-                .iter()
-                .any(|d| publishes_aggregate_set_from_resolution(&d.effect))
-            {
+            //
+            // Fork (MagicFinder) — CR 111.1: a created token is never one of
+            // "those cards", so a "those cards" aggregate whose only earlier
+            // publishers are token creators keeps its triggering-batch reading
+            // (Amzu, Swarm's Hunger) instead of reducing the created tokens.
+            let prior_aggregate_publishers = || {
+                defs.iter()
+                    .filter(|d| publishes_aggregate_set_from_resolution(&d.effect))
+            };
+            let those_cards_past_tokens_only =
+                scan_contains_phrase(&source_text_lower, "those cards")
+                    && prior_aggregate_publishers().all(|d| d.effect.is_token_creator());
+            if prior_aggregate_publishers().next().is_some() && !those_cards_past_tokens_only {
                 for current in &mut current_defs {
                     rebind_tracked_aggregate_to_chain_set(current);
                 }
@@ -6031,6 +6052,9 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // belongs to a non-object axis (Gideon's Sacrifice), is restored to its
     // pre-phase-2 `TargetOnly` shape. See `reconcile_object_choice_durability`.
     reconcile_object_choice_durability(&mut result, ir);
+    // CR 608.2c + CR 608.2d: "it" after a one-object choice reads the tracked
+    // set the choice published, not an announced parent target.
+    bind_single_object_choice_anaphor(&mut result);
     // CR 608.2c + CR 613.1f: persist a standalone "choose a [type] card exiled
     // with ~" pick as the host's last chosen card (Koh, the Face Stealer).
     append_remember_card_to_standalone_exiled_choice(&mut result);
@@ -6505,6 +6529,40 @@ fn same_revealed_card_type_condition(
     positive_types == negated_types
         && positive_filter == negated_filter
         && positive_subtype == negated_subtype
+}
+
+/// CR 608.2c + CR 608.2d: a resolution-time choice of exactly one battlefield
+/// object ("choose a nonland permanent", "each player chooses a creature") is
+/// not a target: the engine publishes the pick as the chain's tracked set (and
+/// announces nothing). The instruction right after it that names the pick with a
+/// bare "it" ("and puts a doom counter on it", "Destroy it") must therefore read
+/// that set; the parent-target binding it got from the generic anaphor rewrite
+/// names no object. Under a per-player loop each player's pick is published
+/// afresh, so each player's instruction marks the permanent that player chose.
+/// A choice of several objects is named by "them"/"those", which already read
+/// the set.
+fn bind_single_object_choice_anaphor(def: &mut AbilityDefinition) {
+    let mut node = def;
+    loop {
+        let single_choice = matches!(
+            &*node.effect,
+            Effect::ChooseObjectsIntoTrackedSet {
+                min: 1,
+                max: Some(1),
+                ..
+            }
+        );
+        let Some(sub) = node.sub_ability.as_deref_mut() else {
+            return;
+        };
+        if single_choice
+            && sub.condition.is_none()
+            && matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget))
+        {
+            super::rewrite_parent_targets_to_tracked_set(&mut sub.effect, false);
+        }
+        node = sub;
+    }
 }
 
 /// CR 607.2d + CR 608.2c: The durability transaction for a standalone,

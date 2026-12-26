@@ -840,12 +840,25 @@ impl ManaRestriction {
                 qualities
                     .iter()
                     .any(|quality| quality.eq_ignore_ascii_case(alternative))
-                    || alternative.split_whitespace().all(|part| {
-                        qualities
-                            .iter()
-                            .any(|quality| quality.eq_ignore_ascii_case(part))
-                    })
+                    || alternative
+                        .split_whitespace()
+                        .all(|part| Self::has_quality_word(part, &qualities))
             })
+    }
+
+    /// One word of a restricted-spend phrase. CR 106.6: a negated word ("noncreature",
+    /// The Emperor of Palamecia) names every object WITHOUT that quality.
+    fn has_quality_word(word: &str, qualities: &[&String]) -> bool {
+        let has = |word: &str| {
+            qualities
+                .iter()
+                .any(|quality| quality.eq_ignore_ascii_case(word))
+        };
+        has(word)
+            || word
+                .strip_prefix("non")
+                .map(|rest| rest.trim_start_matches('-'))
+                .is_some_and(|rest| !rest.is_empty() && !has(rest))
     }
 
     /// Returns `true` if this restriction permits spending mana on the given spell.

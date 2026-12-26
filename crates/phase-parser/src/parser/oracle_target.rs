@@ -4366,6 +4366,16 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     }
 
+    // CR 712.1: "double-faced" adjective prefix ("a land or double-faced card" —
+    // Overgrown Pest, Invasion of Pyrulea). A layout fact of the card, read on
+    // either face; only consumed when a type word follows.
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("double-faced ").parse(&lower[pos..]) {
+        if starts_with_type_phrase_lead(rest) {
+            properties.push(FilterProp::DoubleFaced);
+            pos += lower[pos..].len() - rest.len();
+        }
+    }
+
     // CR 701.54a + CR 701.54b: "your Ring-bearer" names the one permanent the
     // Ring made your Ring-bearer — a designation, not a type. It stands alone
     // as the whole noun phrase ("put a +1/+1 counter on your Ring-bearer").
@@ -7317,6 +7327,8 @@ pub(crate) fn is_adjective_prefix_prop(prop: &FilterProp) -> bool {
             // CR 700.6: "historic [type]" adjective prefix.
             | FilterProp::Historic
             | FilterProp::NotHistoric
+            // CR 712.1: "double-faced [type]" adjective prefix.
+            | FilterProp::DoubleFaced
             // CR 303.4 + CR 301.5: "enchanted [type]" / "equipped [type]".
             | FilterProp::EnchantedBy
             | FilterProp::EquippedBy
@@ -7487,6 +7499,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -8304,7 +8317,10 @@ pub(crate) fn distribute_neg_type_filters_to_or(filter: TargetFilter) -> TargetF
 /// Reads the phrase through `nom_target::parse_controller_phrase`, binds it with
 /// `bind_controller_phrase`, and applies this reader's named anaphor seeds only
 /// when the binder finds no antecedent.
-fn parse_controller_suffix(text: &str, ctx: &ParseContext) -> Option<(ControllerRef, usize)> {
+pub(crate) fn parse_controller_suffix(
+    text: &str,
+    ctx: &ParseContext,
+) -> Option<(ControllerRef, usize)> {
     let (phrase, consumed) = read_controller_suffix(text)?;
     let ctrl = bind_controller_phrase(&phrase, &ctx.player_antecedents())
         .or_else(|| legacy_reader_anaphor_seed(&phrase))?;
@@ -10138,6 +10154,41 @@ fn parse_mana_value_suffix_with_referent(
                 text.len() - after.len(),
             ));
         }
+        // CR 202.3 + CR 107.3: a literal or X threshold — "with mana value
+        // less than X" (Scrap Welder, March of Burgeoning Life), "less than
+        // 3". A strict bound is the inclusive one moved by one, folded into a
+        // literal; the clause must end here or continue with a zone clause.
+        if let Ok((after, base)) = nom_quantity::parse_quantity_expr_number(a) {
+            let tail = after.trim_start();
+            if nom_primitives::peek_clause_terminator(tail).is_ok()
+                || parse_zone_suffix(tail).is_some()
+            {
+                let offset = match (is_le, is_equal) {
+                    (_, true) => 0,
+                    (true, false) => -1,
+                    (false, false) => 1,
+                };
+                let value = match base {
+                    QuantityExpr::Fixed { value } => QuantityExpr::Fixed {
+                        value: value + offset,
+                    },
+                    other if offset == 0 => other,
+                    other => QuantityExpr::Offset {
+                        inner: Box::new(other),
+                        offset,
+                    },
+                };
+                let comparator = if is_le {
+                    Comparator::LE
+                } else {
+                    Comparator::GE
+                };
+                return Some((
+                    FilterProp::Cmc { comparator, value },
+                    text.len() - after.len(),
+                ));
+            }
+        }
         // CR 120.3: Anaphoric "that <noun>" forms — bind to the trigger context.
         // CR 119.3: Non-anaphoric quantity-ref forms — bind to a static or
         // game-state quantity ("the number of lands you control",
@@ -10319,6 +10370,16 @@ fn parse_mana_value_suffix_with_referent(
                 .or_else(|| {
                     parse_mana_value_reference_expr(phrase)
                         .and_then(|(value, after)| after.trim().is_empty().then_some(value))
+                })
+                .or_else(|| {
+                    // CR 706.2 + CR 202.3: "equal to the result" of the die
+                    // rolled earlier in this resolution (Bag of Tricks: "Roll
+                    // a d8. Reveal cards … until you reveal a creature card with
+                    // mana value equal to the result").
+                    all_consuming(nom_quantity::parse_die_result_ref)
+                        .parse(phrase)
+                        .ok()
+                        .map(|(_, qty)| QuantityExpr::Ref { qty })
                 })
         };
         // CR 119.3 + CR 400.1 + CR 108.3: Resolve the dynamic quantity, preferring
@@ -20406,6 +20467,67 @@ mod tests {
         );
     }
 
+    /// CR 202.3 + CR 107.3: a strict literal or X mana-value bound ("less
+    /// than X" — Scrap Welder; "greater than 2") is the inclusive bound moved
+    /// by one, not a dropped qualifier.
+    #[test]
+    fn card_with_mana_value_strictly_less_or_greater_than_a_number() {
+        let x = QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string(),
+            },
+        };
+        for (phrase, comparator, value) in [
+            (
+                "artifact card with mana value less than X",
+                Comparator::LE,
+                QuantityExpr::Offset {
+                    inner: Box::new(x.clone()),
+                    offset: -1,
+                },
+            ),
+            (
+                "artifact card with mana value less than 3",
+                Comparator::LE,
+                QuantityExpr::Fixed { value: 2 },
+            ),
+            (
+                "artifact card with mana value greater than 2",
+                Comparator::GE,
+                QuantityExpr::Fixed { value: 3 },
+            ),
+        ] {
+            let (f, rest) = parse_type_phrase_folding(phrase);
+            assert!(rest.trim().is_empty(), "{phrase}: remainder '{rest}'");
+            assert_eq!(
+                f,
+                TargetFilter::Typed(
+                    TypedFilter::new(TypeFilter::Artifact)
+                        .properties(vec![FilterProp::Cmc { comparator, value }])
+                ),
+                "{phrase}"
+            );
+        }
+    }
+
+    /// CR 706.2 + CR 202.3: "equal to the result" reads the die rolled earlier
+    /// in the resolution (Bag of Tricks).
+    #[test]
+    fn card_with_mana_value_equal_to_the_result() {
+        let (f, rest) =
+            parse_type_phrase_folding("creature card with mana value equal to the result");
+        assert!(rest.trim().is_empty(), "remainder: '{rest}'");
+        assert_eq!(
+            f,
+            TargetFilter::Typed(TypedFilter::creature().properties(vec![FilterProp::Cmc {
+                comparator: Comparator::EQ,
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount,
+                },
+            }]))
+        );
+    }
+
     #[test]
     fn card_with_lesser_mana_value_uses_event_source() {
         let (f, rest) =
@@ -23279,6 +23401,45 @@ mod tests {
             )
         );
         assert_eq!(rest.trim(), "");
+    }
+
+    /// CR 712.1: "double-faced" is a card-layout adjective, alone or as the
+    /// second leg of a type disjunction ("a land or double-faced card").
+    #[test]
+    fn double_faced_adjective_creates_filter_prop_in_a_disjunction() {
+        let (f, rest) = parse_type_phrase_folding("double-faced card");
+        assert!(rest.trim().is_empty(), "{rest:?}");
+        assert_eq!(
+            f,
+            TargetFilter::Typed(TypedFilter::card().properties(vec![FilterProp::DoubleFaced]))
+        );
+        let (f, rest) = parse_type_phrase_folding("land or double-faced card");
+        assert!(rest.trim().is_empty(), "{rest:?}");
+        let TargetFilter::Or { filters } = f else {
+            panic!("expected a disjunction, got {f:?}");
+        };
+        assert_eq!(filters.len(), 2);
+        assert!(matches!(&filters[1], TargetFilter::Typed(t)
+            if t.properties.contains(&FilterProp::DoubleFaced)));
+    }
+
+    /// CR 702.33a: "a card with a kicker ability" / "a card with kicker" name
+    /// the keyword whatever its kicker cost.
+    #[test]
+    fn kicker_ability_suffix_names_the_keyword_kind() {
+        for phrase in ["card with a kicker ability", "card with kicker"] {
+            let (f, rest) = parse_type_phrase_folding(phrase);
+            assert!(rest.trim().is_empty(), "{phrase}: {rest:?}");
+            assert_eq!(
+                f,
+                TargetFilter::Typed(TypedFilter::card().properties(vec![
+                    FilterProp::HasKeywordKind {
+                        value: KeywordKind::Kicker
+                    }
+                ])),
+                "{phrase}"
+            );
+        }
     }
 
     #[test]

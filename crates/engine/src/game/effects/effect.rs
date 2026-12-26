@@ -381,6 +381,36 @@ fn names_resolution_local_population(affected: &TargetFilter) -> bool {
         })
 }
 
+/// Fork: CR 502.3 + CR 506.4 — a "doesn't untap" rule is only ever read in an
+/// untap step, where no creature is attacking or blocking. A population
+/// described by its combat role (Tangle, Spore Cloud: "Each attacking creature
+/// doesn't untap during its controller's next untap step.") therefore names the
+/// objects in that role as the effect begins, and is bound to them (rulings:
+/// "determined at the time this spell resolves").
+fn untap_rule_names_combat_roles(
+    affected: &TargetFilter,
+    modification: &ContinuousModification,
+) -> bool {
+    use crate::types::ability::FilterProp;
+    matches!(
+        modification,
+        ContinuousModification::AddStaticMode {
+            mode: StaticMode::CantUntap,
+        }
+    ) && crate::types::ability::filter_contains_filter_prop(affected, &|prop| {
+        matches!(
+            prop,
+            FilterProp::Attacking { .. }
+                | FilterProp::Blocking
+                | FilterProp::BlockingSource
+                | FilterProp::CombatRelation { .. }
+                | FilterProp::BlockStatus { .. }
+                | FilterProp::AttackingAlone
+                | FilterProp::BlockingAlone
+        )
+    })
+}
+
 /// CR 116.2c: single install point for this module. Threads the (optional)
 /// pay-to-end permission into the state-level construction authority so the
 /// field rides INSIDE the journaled `ResolvedContinuousEffectCommand` rather
@@ -930,14 +960,15 @@ fn bind_transient_effect(
     // CR 400.7) and `SelfRef` (Exert) with a `CantUntap` modification included,
     // so a blinked recipient is not matched by storage id.
     if let Some(affected) = static_def.affected.clone() {
-        if affected_keeps_live_filter(&affected)
-            && modifications.iter().any(is_live_object_rule_effect)
-        {
+        let stays_live = |modification: &ContinuousModification| {
+            is_live_object_rule_effect(modification)
+                && !untap_rule_names_combat_roles(&affected, modification)
+        };
+        if affected_keeps_live_filter(&affected) && modifications.iter().any(stays_live) {
             // CR 611.2c: determine rule-changing and characteristic-changing
             // populations independently, even when one definition contains both.
-            let (rules, characteristics): (Vec<_>, Vec<_>) = modifications
-                .into_iter()
-                .partition(is_live_object_rule_effect);
+            let (rules, characteristics): (Vec<_>, Vec<_>) =
+                modifications.into_iter().partition(stays_live);
             install_transient(
                 state,
                 end_permission,

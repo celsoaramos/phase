@@ -18971,6 +18971,7 @@ fn latched_property_kind(
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::AttachedTo { .. }
         | FilterProp::HasAttachment { .. }
@@ -21680,6 +21681,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::Historic
         | FilterProp::NotHistoric
         | FilterProp::Modal
@@ -26404,7 +26406,9 @@ pub(crate) fn damage_record_matches_dying_object(
         .get(&object_id)
         .map(|object| object.incarnation)
     else {
-        return false;
+        // CR 111.7: a token that left the battlefield has ceased to exist, and its id is
+        // never reused, so a record naming that id names the object that died.
+        return true;
     };
 
     let death_index = trigger_event.and_then(|event| match event {
@@ -26452,7 +26456,9 @@ pub(crate) fn exploit_record_matches_dying_object(
         .get(&object_id)
         .map(|object| object.incarnation)
     else {
-        return false;
+        // CR 111.7: a token that left the battlefield has ceased to exist, and its id is
+        // never reused, so a record naming that id names the object that died.
+        return true;
     };
 
     let death_index = trigger_event.and_then(|event| match event {

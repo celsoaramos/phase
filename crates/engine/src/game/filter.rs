@@ -367,6 +367,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -1078,6 +1079,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::ConvokedSource
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::WasKicked
         // CR 401.2: library position, not a characteristic.
         | FilterProp::TopOfLibrary
@@ -1343,6 +1345,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
@@ -3434,6 +3437,7 @@ fn filter_prop_contains_input(
             | FilterProp::Owned { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
+            | FilterProp::DoubleFaced
             | FilterProp::EnchantedBy
             | FilterProp::EquippedBy
             | FilterProp::AttachedTo {
@@ -4266,6 +4270,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::InZone { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo {
@@ -4886,6 +4891,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { .. }
@@ -7711,6 +7717,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::Owned { .. }
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::AttachedTo { .. }
@@ -11111,6 +11118,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::Owned { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
+            | FilterProp::DoubleFaced
             | FilterProp::EnchantedBy
             | FilterProp::EquippedBy
             | FilterProp::AttachedTo { .. }
@@ -11653,6 +11661,9 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         // Adventure alternative-characteristics fact after the spell leaves
         // the stack; this is distinct from casting the Adventure face.
         FilterProp::HasAdventure => record.has_adventure,
+        // CR 712.1: the cast-history snapshot doesn't record the card's layout,
+        // so a double-faced test fails closed rather than guessing.
+        FilterProp::DoubleFaced => false,
         FilterProp::WasKicked => record.was_kicked,
         // CR 708.4: A face-down spell is a real spell on the stack, not a
         // battlefield-only state — a morph/megamorph/disguise card cast face down
@@ -13443,6 +13454,14 @@ fn matches_filter_prop(
                             .with_recipient(recipient),
                     )
             }
+            // CR 608.2c + CR 115.1: "those players control" — the declared player
+            // targets of the resolving ability, read through the shared
+            // declared-group authority (illegal and departed players excluded).
+            // Outside a resolving ability no player is declared.
+            (PlayerFilter::DeclaredPlayers { group }, _) => source.ability.is_some_and(|ability| {
+                crate::game::targeting::live_declared_group_players(state, ability, *group)
+                    .contains(&obj.controller)
+            }),
             _ => crate::game::effects::matches_player_scope(
                 state,
                 obj.controller,
@@ -13664,6 +13683,9 @@ fn matches_filter_prop(
         FilterProp::Foretold => obj.foretold,
         // CR 715.2: A card has an Adventure when its stored alternate face is
         // an Adventure face; the front face is normally a permanent card.
+        // CR 712.1 + CR 712.18: the engine's one double-faced authority, which
+        // keys on the stored other face and so holds on either face.
+        FilterProp::DoubleFaced => crate::game::transform::stored_double_face(obj).is_some(),
         FilterProp::HasAdventure => obj.back_face.as_ref().is_some_and(|face| {
             face.layout_kind == Some(crate::types::card::LayoutKind::Adventure)
         }),
@@ -15318,6 +15340,7 @@ fn zone_change_record_matches_property(
         | FilterProp::Transformed
         | FilterProp::Foretold
         | FilterProp::HasAdventure
+        | FilterProp::DoubleFaced
         // CR 201.2: Name-matches-any-permanent is a live-battlefield predicate
         // — a zone-change snapshot cannot represent it. Fail closed.
         | FilterProp::NameMatchesAnyPermanent { .. } => false,
@@ -32191,6 +32214,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::InZone { .. }
             | FilterProp::Foretold
             | FilterProp::HasAdventure
+            | FilterProp::DoubleFaced
             | FilterProp::EnchantedBy
             | FilterProp::EquippedBy
             | FilterProp::AttachedTo {
