@@ -6248,6 +6248,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
 
     bind_zone_choice_to_announced_targets(&mut result);
     bind_revealed_library_rest(&mut result, RevealedPile::None);
+    bind_revealed_dig_keep(&mut result);
 
     bind_arrival_controller_guards(&mut result, false);
     history_transport.finish(result)
@@ -6329,6 +6330,58 @@ fn bind_revealed_library_rest(def: &mut AbilityDefinition, pile: RevealedPile) {
     };
     if let Some(next) = def.sub_ability.as_deref_mut() {
         bind_revealed_library_rest(next, pile);
+    }
+}
+
+/// CR 701.20a + CR 701.20e + CR 608.2c: "Look at the top N cards of your
+/// library. You may reveal up to K <filter> cards from among them. [If …,] put
+/// the revealed cards <zone>. [Otherwise, put the revealed cards <zone>.]"
+/// (Thunderous Debut, Knight-Errant of Eos). The reveal names no destination,
+/// so nothing has moved when the next sentence reads "the revealed cards": they
+/// are the chosen cards, still in the library, not an exiled batch. The cards
+/// not revealed were only looked at, so they stay in the library too.
+#[inline(never)]
+fn bind_revealed_dig_keep(def: &mut AbilityDefinition) {
+    fn put_revealed(node: &mut AbilityDefinition) -> bool {
+        let Effect::ChangeZoneAll {
+            origin,
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        } = &mut *node.effect
+        else {
+            return false;
+        };
+        if *origin != Some(Zone::Exile) {
+            return false;
+        }
+        *origin = Some(Zone::Library);
+        true
+    }
+    if let Effect::Dig {
+        destination: None,
+        rest_destination: None,
+        keep_count: Some(1..),
+        reveal: true,
+        second_keep: None,
+        rest_split_top_count: None,
+        rest_remainder,
+        ..
+    } = &mut *def.effect
+    {
+        if let Some(next) = def.sub_ability.as_deref_mut() {
+            if put_revealed(next) {
+                *rest_remainder = crate::types::ability::DigRestRemainder::StayInLibrary;
+                if let Some(otherwise) = next.else_ability.as_deref_mut() {
+                    put_revealed(otherwise);
+                }
+            }
+        }
+    }
+    if let Some(next) = def.sub_ability.as_deref_mut() {
+        bind_revealed_dig_keep(next);
+    }
+    if let Some(otherwise) = def.else_ability.as_deref_mut() {
+        bind_revealed_dig_keep(otherwise);
     }
 }
 
