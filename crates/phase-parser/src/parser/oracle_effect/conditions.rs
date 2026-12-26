@@ -1968,7 +1968,9 @@ pub(super) fn strip_unless_entered_suffix(
     }
     if let Some((effect_part, condition_part)) = lower.rsplit_once(" unless ") {
         let condition_text = condition_part.trim_end_matches('.');
-        if let Some(cond) = try_nom_condition_as_unless(condition_text, ctx) {
+        if let Some(cond) = try_nom_condition_as_unless(condition_text, ctx)
+            .or_else(|| self_anaphor_unless_condition(effect_part, condition_text, ctx))
+        {
             let effect_text = text[..effect_part.len()].trim().to_string();
             return (UnlessSuffixStrip::Parsed(cond), effect_text);
         }
@@ -2004,6 +2006,28 @@ pub(super) fn strip_unless_shares_name_with_other_exiled_this_way(
             }),
         },
     ))
+}
+
+/// CR 608.2c: "<verb> ~ unless it <predicate>" — the pronoun's antecedent is
+/// the clause's own last object, the source itself (Instill Furor's granted
+/// "sacrifice this creature unless it attacked this turn"), so the predicate
+/// reads with the explicit self subject. Any other antecedent ("destroy target
+/// creature unless it …") is not the source and stays unrecognized.
+fn self_anaphor_unless_condition(
+    effect_part: &str,
+    condition_text: &str,
+    ctx: &mut ParseContext,
+) -> Option<AbilityCondition> {
+    let (predicate, _) = tag::<_, _, OracleError<'_>>("it ")
+        .parse(condition_text.trim())
+        .ok()?;
+    let (_, rest) = nom_primitives::scan_last_at_word_boundaries(effect_part.trim_end(), |i| {
+        tag::<_, _, OracleError<'_>>("~").parse(i)
+    })?;
+    if !rest.is_empty() {
+        return None;
+    }
+    try_nom_condition_as_unless(&format!("~ {predicate}"), ctx)
 }
 
 fn try_nom_condition_as_unless(

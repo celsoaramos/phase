@@ -2259,3 +2259,81 @@ fn thelons_chant_the_swamp_player_pays_or_takes_three() {
     assert_eq!(life_of(&declined.runner, 0), 20);
     assert_eq!(life_of(&declined.runner, 1), 20);
 }
+
+const INSTILL_FUROR: &str = "Enchant creature\nEnchanted creature has \"At the beginning of your end step, sacrifice this creature unless it attacked this turn.\"";
+
+/// P0's Instill Furor on `host_owner`'s 2/2 (an unenchanted 2/2 of the same
+/// player beside it, and a 1/1 of P0's). On P0's turn the host attacks or not, then the game
+/// reaches P0's end step and the stack settles.
+fn instill_furor_run(
+    host_owner: engine::types::player::PlayerId,
+    attack: bool,
+) -> (GameRunner, ObjectId, ObjectId) {
+    use engine::game::combat::AttackTarget;
+    use engine::game::game_object::AttachTarget;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let host = sc.add_creature(host_owner, "Furious Bear", 2, 2).id();
+    let calm = sc.add_creature(host_owner, "Calm Bear", 2, 2).id();
+    // P0 always has a creature, so the turn stops at its declare-attackers step.
+    sc.add_creature(P0, "Bystander", 1, 1);
+    let aura = {
+        let mut b = sc.add_enchantment_from_oracle(P0, "Instill Furor", INSTILL_FUROR);
+        b.with_subtypes(vec!["Aura"]);
+        b.id()
+    };
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&aura).unwrap().attached_to = Some(AttachTarget::Object(host));
+        st.objects.get_mut(&host).unwrap().attachments.push(aura);
+        engine::game::layers::mark_layers_full(st);
+        engine::game::layers::flush_layers(st);
+    }
+    runner.advance_to_combat();
+    if matches!(
+        runner.state().waiting_for,
+        engine::types::game_state::WaitingFor::DeclareAttackers { .. }
+    ) {
+        let attacks = if attack {
+            vec![(host, AttackTarget::Player(P1))]
+        } else {
+            vec![]
+        };
+        runner
+            .declare_attackers(&attacks)
+            .expect("attackers declared");
+    }
+    runner.advance_to_end_step();
+    settle(&mut runner);
+    (runner, host, calm)
+}
+
+/// CR 603.2 + CR 608.2c + CR 508.1a: the granted end-step trigger sacrifices
+/// the enchanted creature when it did not attack this turn; the unenchanted
+/// creature beside it is untouched.
+#[test]
+fn instill_furor_sacrifices_the_creature_that_did_not_attack() {
+    let (runner, host, calm) = instill_furor_run(P0, false);
+    assert_eq!(runner.state().objects[&host].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&calm].zone, Zone::Battlefield);
+}
+
+#[test]
+fn instill_furor_spares_the_creature_that_attacked() {
+    let (runner, host, calm) = instill_furor_run(P0, true);
+    assert_eq!(
+        runner.state().objects[&host].zone,
+        Zone::Battlefield,
+        "it attacked this turn"
+    );
+    assert_eq!(runner.state().objects[&calm].zone, Zone::Battlefield);
+}
+
+/// "your end step" is the enchanted creature's controller's: on P0's turn
+/// the opponent's enchanted creature, which never attacked, stays.
+#[test]
+fn instill_furor_waits_for_the_enchanted_creatures_controllers_end_step() {
+    let (runner, host, _) = instill_furor_run(P1, false);
+    assert_eq!(runner.state().objects[&host].zone, Zone::Battlefield);
+}

@@ -40239,6 +40239,42 @@ fn strip_unless_entered_suffix_strips_correctly() {
     assert_eq!(text, "discard a card");
 }
 
+/// CR 608.2c: "<verb> ~ unless it <predicate>" — "it" takes the clause's own
+/// object, the source, as antecedent (Instill Furor); "it" after any other
+/// object ("destroy target creature unless it …") is not the source.
+#[test]
+fn strip_unless_self_anaphor_reads_the_source_predicate() {
+    let (strip, text) = strip_unless_entered_suffix(
+        "sacrifice ~ unless it attacked this turn",
+        &mut ParseContext::default(),
+    );
+    let UnlessSuffixStrip::Parsed(AbilityCondition::Not { condition }) = strip else {
+        panic!("expected a negated source gate, got {strip:?}");
+    };
+    let AbilityCondition::SourceMatchesFilter {
+        filter: TargetFilter::Typed(tf),
+    } = condition.as_ref()
+    else {
+        panic!("expected a source filter, got {condition:?}");
+    };
+    assert!(
+        tf.properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::AttackedThisTurn { .. })),
+        "{tf:?}"
+    );
+    assert_eq!(text, "sacrifice ~");
+
+    let (strip, _) = strip_unless_entered_suffix(
+        "destroy target creature unless it attacked this turn",
+        &mut ParseContext::default(),
+    );
+    assert!(
+        matches!(strip, UnlessSuffixStrip::Unrecognized { .. }),
+        "{strip:?}"
+    );
+}
+
 #[test]
 fn strip_unless_entered_suffix_no_match() {
     let (strip, text) = strip_unless_entered_suffix("discard a card", &mut ParseContext::default());
