@@ -2206,6 +2206,18 @@ impl DamageBatchSchedule {
     }
 }
 
+/// CR 615.7: how much of a limited shield ("Prevent the next 2 damage that would be dealt to any
+/// target this turn") the damaged player or the damaged permanent's controller assigned to one
+/// source's damage, when two or more sources' damage meets the shield at the same time. The
+/// shield prevents at most `amount` of that source's damage to `target`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShieldAllotment {
+    pub shield: ReplacementId,
+    pub source: ObjectId,
+    pub target: TargetRef,
+    pub amount: u32,
+}
+
 /// CR 616.1 + CR 615.5: a parked two-phase damage batch's outstanding work besides its
 /// portions. Owned by the batch's continuation, so it goes wherever that continuation goes
 /// (resumed, or abandoned with it).
@@ -2240,6 +2252,9 @@ pub struct ParkedDamageBatch {
     pub awaited_context: Option<NamedDamageSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifelink: Option<SplitLifelinkResults>,
+    /// CR 615.7: the shares of limited shields the batch's damaged players have assigned so far.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shield_allotments: Vec<ShieldAllotment>,
 }
 
 /// CR 104.3e + CR 104.3f + CR 104.4a: the effect-stated wins and losses of one simultaneous

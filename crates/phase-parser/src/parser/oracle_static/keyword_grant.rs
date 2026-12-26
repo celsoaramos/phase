@@ -2489,6 +2489,17 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
         }
     }
 
+    // CR 615.1a + CR 615.5: a self-scoped damage prevention shield granted to
+    // another object (Sokrates, Athenian Teacher: target creature gains "If
+    // this creature would deal combat damage to a player, prevent that damage.
+    // …"). The prevention grammar reads the line; only a shield whose `~` names
+    // the damage source or recipient is granted, so it binds to the gainer.
+    if let Some(replacement) = granted_self_damage_prevention(&ability_text, &lower) {
+        return vec![ContinuousModification::GrantReplacement {
+            replacement: Box::new(replacement),
+        }];
+    }
+
     // CR 614.1a + CR 303.4m: "If enchanted player would …" granted to a
     // permanent (Selenia's Curse token: "The token has enchant player and \"If
     // enchanted player would lose life, …\""). The replacement grammar reads the
@@ -2504,6 +2515,32 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
     vec![ContinuousModification::GrantAbility {
         definition: Box::new(parse_quoted_ability(&ability_text)),
     }]
+}
+
+/// CR 615.1a + CR 615.5: a quoted "If ~ would deal / be dealt damage …,
+/// prevent that damage" shield, read by the replacement grammar and kept only
+/// when the shield's damage source or recipient is the object that gains it.
+#[inline(never)]
+fn granted_self_damage_prevention(
+    ability_text: &str,
+    lower: &str,
+) -> Option<crate::types::ability::ReplacementDefinition> {
+    alt((
+        tag::<_, _, OracleError<'_>>("if ~ would deal "),
+        tag("if ~ would be dealt "),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    crate::parser::oracle_replacement::parse_replacement_line(ability_text, "~").filter(|def| {
+        matches!(
+            def.event,
+            crate::types::replacements::ReplacementEvent::DamageDone
+        ) && matches!(
+            def.shield_kind,
+            crate::types::ability::ShieldKind::Prevention { .. }
+        ) && (def.damage_source_filter == Some(TargetFilter::SelfRef)
+            || def.valid_card == Some(TargetFilter::SelfRef))
+    })
 }
 
 /// CR 614.1a + CR 303.4m: a quoted "If enchanted player would …" replacement,

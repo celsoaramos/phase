@@ -1,6 +1,9 @@
 use crate::game::effects::choose_damage_source;
 use crate::game::quantity::resolve_quantity_with_targets;
-use crate::types::ability::{prevention_shield_is_refused, ReplacementDurationExpiry};
+use crate::types::ability::{
+    prevention_shield_is_refused, prevention_shield_tracks_source_presence, ReplacementCondition,
+    ReplacementDurationExpiry,
+};
 use crate::types::ability::{
     CombatDamageScope, ControllerRef, DamageTargetFilter, DamageTargetPlayerScope, Effect,
     EffectError, EffectKind, EffectScope, FilterProp, PreventionAmount, PreventionScope,
@@ -550,32 +553,62 @@ pub fn resolve(
         }
         expiry => expiry,
     };
-    match expiry {
-        ReplacementDurationExpiry::Explicit(expiry) => shield = shield.expiry(expiry),
-        // CR 611.2a: the controller-scoped class, named here rather than
-        // re-derived inside the shared classification.
-        ReplacementDurationExpiry::ExplicitControllerNextTurn => {
-            shield = shield.expiry(
-                crate::types::ability::RestrictionExpiry::UntilPlayerNextTurn {
-                    player: ability.controller,
-                },
-            );
+    if prevention_shield_tracks_source_presence(
+        prevention_duration.as_ref(),
+        ability.duration.as_ref(),
+    ) {
+        // CR 611.2b + CR 702.26f: "for as long as [the source] remains on the
+        // battlefield". If that duration never starts — the source already left
+        // or is phased out — the effect does nothing.
+        if !crate::game::replacement::source_on_battlefield_gate(state, ability.source_id) {
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::PreventDamage,
+                source_id: ability.source_id,
+                subject: None,
+            });
+            return Ok(());
         }
-        ReplacementDurationExpiry::Unstated => {
-            shield = shield.with_resolution_shield_expiry();
-        }
-        // Unreachable: `prevention_shield_is_refused` returned above for both
-        // classes. Kept as its own arm so the match stays wildcard-free, and
-        // hard rather than `Ok(())` so a future route that bypasses the guard
-        // cannot resolve a printed prevention into nothing (CR 611.2a: neither
-        // a condition-bound nor an unsupported stated duration may be rewritten
-        // as an end-of-turn shield).
-        ReplacementDurationExpiry::GateControlled | ReplacementDurationExpiry::Unsupported => {
-            return Err(EffectError::InvalidParam(
-                "PreventDamage: unenforceable stated duration reached the shield builder \
+        // CR 615.3: the shield lasts until its duration ends — no end-of-turn
+        // stamp. The captured gate stops it applying the moment the source
+        // leaves or phases out, and the lapse prunes drop it so it never begins
+        // again.
+        let gate = ReplacementCondition::SourceOnBattlefield {
+            source: ability.source_id,
+        };
+        shield.condition = Some(match shield.condition.take() {
+            Some(existing) => ReplacementCondition::And {
+                conditions: vec![existing, gate],
+            },
+            None => gate,
+        });
+    } else {
+        match expiry {
+            ReplacementDurationExpiry::Explicit(expiry) => shield = shield.expiry(expiry),
+            // CR 611.2a: the controller-scoped class, named here rather than
+            // re-derived inside the shared classification.
+            ReplacementDurationExpiry::ExplicitControllerNextTurn => {
+                shield = shield.expiry(
+                    crate::types::ability::RestrictionExpiry::UntilPlayerNextTurn {
+                        player: ability.controller,
+                    },
+                );
+            }
+            ReplacementDurationExpiry::Unstated => {
+                shield = shield.with_resolution_shield_expiry();
+            }
+            // Unreachable: `prevention_shield_is_refused` returned above for both
+            // classes. Kept as its own arm so the match stays wildcard-free, and
+            // hard rather than `Ok(())` so a future route that bypasses the guard
+            // cannot resolve a printed prevention into nothing (CR 611.2a: neither
+            // a condition-bound nor an unsupported stated duration may be rewritten
+            // as an end-of-turn shield).
+            ReplacementDurationExpiry::GateControlled | ReplacementDurationExpiry::Unsupported => {
+                return Err(EffectError::InvalidParam(
+                    "PreventDamage: unenforceable stated duration reached the shield builder \
                  (CR 611.2a)"
-                    .to_string(),
-            ));
+                        .to_string(),
+                ));
+            }
         }
     }
 
@@ -1570,35 +1603,21 @@ mod tests {
         );
     }
 
-    /// CR 611.2a: a stated prevention window this seam cannot enforce must FAIL
-    /// the resolution — installing nothing and reporting success is the defect.
-    ///
-    /// Printed member, measured over the parsed corpus: Old Fat Spider Can't See
-    /// Me chapter II, "prevent all damage that would be dealt to … for as long as
-    /// this Saga remains on the battlefield". The parse-time net
-    /// (`parser::oracle::demote_unenforceable_replacement_lifetimes`) lowers that
-    /// line to `Effect::Unimplemented` before it can reach here, so this test pins
-    /// the SEAM rather than the pipeline: a route that bypasses the net must not
-    /// be able to resolve a printed prevention into nothing.
-    ///
-    /// Both carriers CR 611.2a names are exercised — the ability-level window
-    /// (`ability.duration`) and the effect grammar's own (`prevention_duration`) —
-    /// because `prevention_shield_is_refused` reads them in that fallback order.
-    /// Sibling of
-    /// `add_target_replacement::tests::stated_unrepresentable_duration_does_not_install_a_shield`.
+    /// CR 611.2b + CR 702.26f + CR 615.3: the presence window ("for as long as
+    /// this Saga remains on the battlefield" — Old Fat Spider Can't See Me
+    /// chapter II) is enforceable at this seam: the shield installs with the
+    /// captured `SourceOnBattlefield` gate and NO end-of-turn stamp, and a source
+    /// that already left installs nothing (the duration never started).
     #[test]
-    fn stated_host_duration_does_not_install_a_prevention_shield() {
-        use crate::types::ability::Duration;
+    fn stated_presence_duration_installs_a_source_gated_prevention_shield() {
+        use crate::types::ability::{Duration, ReplacementCondition};
 
-        // Ability-level carrier, `Unsupported` class: the printed Old Fat Spider
-        // wording. `WhileHostOnBattlefield` ends on phase-out (CR 702.26f), which
-        // no expiry stamp this seam can build reproduces.
         let mut state = GameState::new_two_player(42);
         let saga = create_object(
             &mut state,
             CardId(1),
             PlayerId(0),
-            "Old Fat Spider Can't See Me".to_string(),
+            "Presence Saga".to_string(),
             Zone::Battlefield,
         );
         let mut ability = make_prevent_ability(
@@ -1608,28 +1627,51 @@ mod tests {
             vec![],
         );
         ability.duration = Some(Duration::WhileHostOnBattlefield);
+        resolve(&mut state, &ability, &mut Vec::new()).expect("presence window resolves");
+        assert_eq!(state.pending_damage_replacements.len(), 1);
+        let shield = &state.pending_damage_replacements[0];
+        assert_eq!(
+            shield.condition,
+            Some(ReplacementCondition::SourceOnBattlefield { source: saga })
+        );
+        assert_eq!(
+            shield.expiry, None,
+            "no end-of-turn fallback for a stated window"
+        );
 
-        resolve(&mut state, &ability, &mut Vec::new()).expect_err(
-            "CR 611.2a: an unenforceable stated prevention window must FAIL the \
-             resolution, not succeed with no shield",
+        // CR 611.2b: the duration never starts for a source already gone.
+        let mut state = GameState::new_two_player(42);
+        let gone = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(0),
+            "Departed Saga".to_string(),
+            Zone::Graveyard,
         );
-        assert!(
-            state.objects[&saga].replacement_definitions.is_empty(),
-            "CR 611.2a: the refused window must not be shortened to the \
-             end-of-turn fallback"
+        let mut ability = make_prevent_ability(
+            gone,
+            PreventionAmount::All,
+            PreventionScope::AllDamage,
+            vec![],
         );
-        // Issue #8485: the untargeted branch now routes to the floating registry,
-        // so the object-store negative alone would be VACUOUS. Both stores must be
-        // empty for the refusal to mean anything.
-        assert!(
-            state.pending_damage_replacements.is_empty(),
-            "CR 611.2a: the refused window must not install a floating shield either"
-        );
+        ability.duration = Some(Duration::WhileHostOnBattlefield);
+        resolve(&mut state, &ability, &mut Vec::new()).expect("a never-started window is a no-op");
+        assert!(state.pending_damage_replacements.is_empty());
+        assert!(state.objects[&gone].replacement_definitions.is_empty());
+    }
+
+    /// CR 611.2a: a stated prevention window this seam cannot enforce must FAIL
+    /// the resolution — installing nothing and reporting success is the defect.
+    /// Sibling of
+    /// `add_target_replacement::tests::stated_unrepresentable_duration_does_not_install_a_shield`.
+    #[test]
+    fn stated_control_duration_does_not_install_a_prevention_shield() {
+        use crate::types::ability::Duration;
 
         // Effect-level carrier, `GateControlled` class: the control wording earns
         // its gate only on the bare untap rider
         // (`add_target_replacement::stamp_for_as_long_as_controlled_gate`); a
-        // prevention shield has no such gate, so it too is refused here.
+        // prevention shield has no such gate, so it is refused here.
         let mut state = GameState::new_two_player(42);
         let source = create_object(
             &mut state,

@@ -276,11 +276,16 @@ pub fn handle_activate_loyalty_with_payment_mode(
                 "Invalid ability index".to_string(),
             ));
         }
-        let ability_def = &obj.abilities[ability_index];
+        let mut ability_def = obj.abilities[ability_index].clone();
+        // CR 606.4 + CR 606.5: the cost this activation pays, with every
+        // additional loyalty cost folded in (Carth the Lion).
+        if let Some(cost) = ability_def.cost.as_mut() {
+            apply_loyalty_cost_modifiers(state, pw_id, cost);
+        }
         (
-            parse_loyalty_cost(ability_def),
+            parse_loyalty_cost(&ability_def),
             obj.loyalty.unwrap_or(0) as i32,
-            ability_def.clone(),
+            ability_def,
         )
     };
 
@@ -459,6 +464,81 @@ pub(super) fn record_loyalty_activation(state: &mut GameState, pw_id: ObjectId, 
         .entry(player)
         .and_modify(|count| *count = count.saturating_add(1))
         .or_insert(1);
+}
+
+/// CR 606.4 + CR 606.5: The total loyalty that `ModifyLoyaltyCost` statics add
+/// to the cost of every loyalty ability of `planeswalker_id` (Carth the Lion:
+/// "Planeswalkers' loyalty abilities you activate cost an additional [+1] to
+/// activate"). Each static whose `affected` filter matches the permanent adds
+/// its `delta`; copies add up.
+fn loyalty_cost_adjustment(state: &GameState, planeswalker_id: ObjectId) -> i32 {
+    crate::game::functioning_abilities::battlefield_active_statics(state)
+        .filter_map(|(bf_obj, static_def)| {
+            let crate::types::statics::StaticMode::ModifyLoyaltyCost { delta } = static_def.mode
+            else {
+                return None;
+            };
+            static_def
+                .affected
+                .as_ref()
+                .is_some_and(|filter| {
+                    super::filter::matches_target_filter(
+                        state,
+                        planeswalker_id,
+                        filter,
+                        &super::filter::FilterContext::from_source_with_controller(
+                            bf_obj.id,
+                            bf_obj.controller,
+                        ),
+                    )
+                })
+                .then_some(delta)
+        })
+        .sum()
+}
+
+/// CR 606.4 + CR 606.5: Fold every additional loyalty cost into the loyalty
+/// cost of an ability of `planeswalker_id`, in place. CR 606.5 combines the
+/// printed loyalty cost and each additional one into a single cost to add or
+/// remove loyalty counters, so a [+1] under one additional [+1] is a [+2] (one
+/// addition of two counters, which a counter replacement then sees whole) and a
+/// [−1] becomes a cost that adds and removes nothing. The single authority
+/// both activation routes read: the mana-free loyalty route
+/// (`handle_activate_loyalty_with_payment_mode`) and the general activation
+/// route, through `casting::activation_ability_definition`.
+///
+/// A [−X] cost (`RemoveCounter` of X loyalty counters) is left as printed: its
+/// count is fixed only after the announcement, which this fold precedes.
+pub(crate) fn apply_loyalty_cost_modifiers(
+    state: &GameState,
+    planeswalker_id: ObjectId,
+    cost: &mut crate::types::ability::AbilityCost,
+) {
+    fn fold(cost: &mut crate::types::ability::AbilityCost, delta: i32) {
+        match cost {
+            crate::types::ability::AbilityCost::Loyalty { amount } => {
+                *amount = amount.saturating_add(delta);
+            }
+            crate::types::ability::AbilityCost::Composite { costs } => {
+                costs.iter_mut().for_each(|leg| fold(leg, delta));
+            }
+            _ => {}
+        }
+    }
+    let has_loyalty_leg = match cost {
+        crate::types::ability::AbilityCost::Loyalty { .. } => true,
+        crate::types::ability::AbilityCost::Composite { costs } => costs
+            .iter()
+            .any(|leg| matches!(leg, crate::types::ability::AbilityCost::Loyalty { .. })),
+        _ => false,
+    };
+    if !has_loyalty_leg {
+        return;
+    }
+    let delta = loyalty_cost_adjustment(state, planeswalker_id);
+    if delta != 0 {
+        fold(cost, delta);
+    }
 }
 
 /// Extract the loyalty cost from a typed ability definition.

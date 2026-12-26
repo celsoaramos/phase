@@ -353,3 +353,80 @@ pub(crate) fn parse_loyalty_activation_cap(
         .description(text.to_string()),
     )
 }
+
+/// CR 606.4 + CR 606.5: "<subject>' loyalty abilities you activate cost an
+/// additional [+N] to activate" (Carth the Lion) and the object-scoped
+/// "loyalty abilities of <subject> cost an additional [+N] to activate" — every
+/// loyalty ability of the subject costs the symbol's signed loyalty more, which
+/// CR 606.5 combines with the printed loyalty cost into one cost.
+///
+/// "you activate" adds no separate activator axis: only a permanent's
+/// controller activates its loyalty abilities (CR 606.3), so the possessive
+/// subject is scoped to permanents you control. The symbol is read by the shared
+/// [`nom_primitives::parse_loyalty_symbol_delta`], which declines `[0]` and
+/// `[±X]`, so an unrepresentable symbol stays visibly unparsed.
+#[inline(never)]
+pub(crate) fn parse_loyalty_cost_modifier_static(
+    tp: &TextPair<'_>,
+    text: &str,
+) -> Option<StaticDefinition> {
+    enum Subject {
+        /// "<subject>' loyalty abilities you activate".
+        Possessive(String),
+        /// "loyalty abilities of <subject>".
+        Of(String),
+    }
+    let (subject, delta) = nom_on_lower(tp.original, tp.lower, |i| {
+        let (i, subject) = alt((
+            map(
+                terminated(
+                    take_until("' loyalty abilities you activate"),
+                    tag("' loyalty abilities you activate"),
+                ),
+                |subject: &str| Subject::Possessive(subject.to_string()),
+            ),
+            map(
+                preceded(
+                    tag("loyalty abilities of "),
+                    take_until(" cost an additional "),
+                ),
+                |subject: &str| Subject::Of(subject.to_string()),
+            ),
+        ))
+        .parse(i)?;
+        let (i, _) = tag(" cost an additional ").parse(i)?;
+        let (i, delta) = nom_primitives::parse_loyalty_symbol_delta(i)?;
+        let (i, _) = tag(" to activate").parse(i)?;
+        let (i, _) = opt(tag(".")).parse(i)?;
+        let (i, _) = all_consuming(value((), tag(""))).parse(i)?;
+        Ok((i, (subject, delta)))
+    })
+    .map(|(parsed, _)| parsed)?;
+
+    let affected = match subject {
+        Subject::Possessive(subject) => {
+            let (TargetFilter::Typed(typed), rest) = parse_type_phrase_folding(subject.trim())
+            else {
+                return None;
+            };
+            if !rest.trim().is_empty() || typed.controller.is_some() {
+                return None;
+            }
+            TargetFilter::Typed(typed.controller(ControllerRef::You))
+        }
+        Subject::Of(subject) if subject.trim() == "~" => TargetFilter::SelfRef,
+        Subject::Of(subject) => {
+            let (affected, rest) = parse_type_phrase_folding(subject.trim());
+            if subject.trim().is_empty() || !rest.trim().is_empty() {
+                return None;
+            }
+            affected
+        }
+    };
+
+    Some(
+        StaticDefinition::new(StaticMode::ModifyLoyaltyCost { delta })
+            .affected(affected)
+            .description(text.to_string()),
+    )
+}

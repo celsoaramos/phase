@@ -1344,6 +1344,7 @@ const PARTITION_FIXTURES: Record<
   OpponentGuess: NO_TARGET_REF_LEGAL_SET,
   SpellbookDraft: NO_TARGET_REF_LEGAL_SET,
   DamageSourceChoice: NO_TARGET_REF_LEGAL_SET,
+  ShieldPreventionSplit: NO_TARGET_REF_LEGAL_SET,
   ModeChoice: NO_TARGET_REF_LEGAL_SET,
   AbilityModeChoice: NO_TARGET_REF_LEGAL_SET,
   DiscardToHandSize: NO_TARGET_REF_LEGAL_SET,

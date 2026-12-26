@@ -1588,9 +1588,11 @@ pub(super) fn is_linked_exile_cast_bottom_cleanup(
         return false;
     };
     // CR 608.2g: the cast choice is made while this ability resolves — an
-    // `OptionalEffectChoice` (`optional`) or the resolution-scoped free-cast
-    // window, whose own `CastOffer` carries the printed "may".
-    if !(cast.optional || driver.window_bounds().is_some()) {
+    // `OptionalEffectChoice` (`optional`), the resolution-scoped free-cast
+    // window, whose own `CastOffer` carries the printed "may", or the paid
+    // one-card pick, whose up-to-one selection carries it (Sanwell, Avenger
+    // Ace).
+    if !(cast.optional || driver.window_bounds().is_some() || driver.is_during_resolution()) {
         return false;
     }
     let Effect::PutAtLibraryPosition {
@@ -1686,6 +1688,33 @@ mod linked_exile_cleanup_tests {
             position: LibraryPosition::Bottom,
             arranger: None,
         }
+    }
+
+    /// CR 608.2g + CR 608.2c: the paid one-card pick (`DuringResolution`, not
+    /// marked optional — its up-to-one selection carries the "may") is a
+    /// resolution-time choice too, so "the rest" after it is the linked pile
+    /// (Sanwell, Avenger Ace); a lingering grant over the same pile is not.
+    #[test]
+    fn paid_resolution_pick_rest_cleanup_routes_to_linked_pile() {
+        let pick = cast_def(
+            typed_exiled_by_source(),
+            CastFromZoneDriver::DuringResolution,
+            false,
+        );
+        let mut rest = cleanup(the_rest(), LibraryPosition::Bottom);
+        assert!(is_linked_exile_cast_bottom_cleanup(&pick, &rest));
+        normalize_linked_exile_cast_bottom_cleanup(&pick, &mut rest);
+        assert_eq!(rest, ledger_cleanup());
+
+        let lingering = cast_def(
+            typed_exiled_by_source(),
+            CastFromZoneDriver::PER_OBJECT_LINGERING,
+            false,
+        );
+        assert!(!is_linked_exile_cast_bottom_cleanup(
+            &lingering,
+            &cleanup(the_rest(), LibraryPosition::Bottom)
+        ));
     }
 
     /// P1: the gate admits a cast whose choice is made during this resolution
@@ -11603,6 +11632,7 @@ pub(crate) fn apply_optional_target_fixup(clause: &mut ParsedEffectClause, claus
     // untyped-slot guard in the multi-slot splitter (`multi_target_list.rs`).
     if filter == &TargetFilter::Any
         && !matches!(clause.effect, Effect::EachSourceDealsDamage { .. })
+        && !prevention_declares_source_slot(&clause.effect)
     {
         return;
     }
@@ -11610,6 +11640,25 @@ pub(crate) fn apply_optional_target_fixup(clause: &mut ParsedEffectClause, claus
         return;
     };
     clause.multi_target = Some(spec);
+}
+
+/// CR 115.6 + CR 609.7a: a source-scoped prevention ("prevent all damage that
+/// would be dealt by up to one target creature") announces its slot on the
+/// declared damage SOURCE (`ParentTargetSlot { index: 0 }` inside
+/// `damage_source_filter`), while its `Any` recipient is an untargeted scope.
+/// The `Any` guard in [`apply_optional_target_fixup`] must not drop the printed
+/// optional count on that source slot.
+fn prevention_declares_source_slot(effect: &Effect) -> bool {
+    let Effect::PreventDamage {
+        damage_source_filter: Some(TargetFilter::And { filters }),
+        ..
+    } = effect
+    else {
+        return false;
+    };
+    filters
+        .iter()
+        .any(|f| matches!(f, TargetFilter::ParentTargetSlot { index: 0 }))
 }
 
 /// CR 115.10a + CR 608.2d: Recover "verb up to N <filter>" when the phrase omits the word

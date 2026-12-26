@@ -7474,6 +7474,7 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
             source: _,
             controller: _,
         } => Axes::NONE,
+        ReplacementCondition::SourceOnBattlefield { source: _ } => Axes::NONE,
         ReplacementCondition::Unrecognized { text: _ } => Axes::NONE,
     }
 }
@@ -9618,6 +9619,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::RevealHand { .. }
         | StaticMode::RevealFirstDraw
         | StaticMode::SurveilLookAdditional { .. }
+        | StaticMode::ModifyLoyaltyCost { .. }
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
         | StaticMode::CastFromHandFree { .. }

@@ -685,6 +685,7 @@ fn drive_carried(
             | WaitingFor::OpponentGuess { .. }
             | WaitingFor::SpellbookDraft { .. }
             | WaitingFor::DamageSourceChoice { .. }
+            | WaitingFor::ShieldPreventionSplit { .. }
             | WaitingFor::ModeChoice { .. }
             | WaitingFor::DiscardToHandSize { .. }
             | WaitingFor::OptionalCostChoice { .. }

@@ -2054,6 +2054,13 @@
       "title": "Damage Source",
       "subtitle": "Choose a source"
     },
+    "shieldSplit": {
+      "title": "Split the Shield",
+      "subtitle": "How much of {{shield}} ({{remaining}} left) prevents damage from {{source}}? The rest goes to the other sources.",
+      "inputAria": "Damage to prevent",
+      "confirm": "Confirm",
+      "prevent": "Prevent {{value}} from {{source}}"
+    },
     "manifestDread": {
       "title": "Manifest Dread",
       "subtitle": "Choose a card to manifest face-down. The other goes to your graveyard.",

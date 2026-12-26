@@ -1169,6 +1169,7 @@ fn cant_be_targeted_subject(tp: &TextPair<'_>) -> Option<TargetFilter> {
     })?;
     let subject = tp.original.get(..before.len())?.trim();
     super::shared::parse_rule_static_subject_filter(subject)
+        .or_else(|| super::evasion::parse_two_object_subjects(subject))
 }
 
 /// Inert, coverage-visible gap for a targeting prohibition the engine cannot
@@ -1337,6 +1338,12 @@ pub(crate) fn parse_static_line_inner(
     // Earliest point whose earlier arms provably return None on this shape, so
     // it takes precedence over the later branches below.
     if let Some(def) = parse_loyalty_activation_limit_static(&tp, &text) {
+        return Some(def);
+    }
+
+    // CR 606.4 + CR 606.5: "<subject>' loyalty abilities you activate cost an
+    // additional [+N] to activate" (Carth the Lion).
+    if let Some(def) = parse_loyalty_cost_modifier_static(&tp, &text) {
         return Some(def);
     }
 
@@ -3454,10 +3461,10 @@ pub(crate) fn parse_static_line_inner(
     // --- "<subject> can't be the target" or "<subject> can't be targeted" ---
     // CR 109.2a + CR 115.1: the prohibition binds the subject it names, not the
     // source: `affected` is the parsed subject (`~` / "this creature" -> SelfRef,
-    // "creatures you control" -> its typed filter). A subject no existing
-    // building block types (Tomik's two-zone "lands on the battlefield and land
-    // cards in graveyards") makes the line an explicit, inert coverage gap rather
-    // than a prohibition stamped on the source.
+    // "creatures you control" -> its typed filter, Tomik's two-zone "lands on the
+    // battlefield and land cards in graveyards" -> an `Or` of both sets). A
+    // subject no existing building block types makes the line an explicit, inert
+    // coverage gap rather than a prohibition stamped on the source.
     if nom_primitives::scan_contains(tp.lower, "be the target")
         || nom_primitives::scan_contains(tp.lower, "be targeted")
     {

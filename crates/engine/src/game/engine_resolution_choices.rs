@@ -2531,6 +2531,7 @@ pub(super) fn handles(waiting_for: &WaitingFor) -> bool {
             | WaitingFor::OpponentGuess { .. }
             | WaitingFor::SpellbookDraft { .. }
             | WaitingFor::DamageSourceChoice { .. }
+            | WaitingFor::ShieldPreventionSplit { .. }
             | WaitingFor::ChooseRingBearer { .. }
             | WaitingFor::ChooseRoomDoor { .. }
             | WaitingFor::ChooseDungeon { .. }
@@ -9261,6 +9262,26 @@ pub(super) fn handle_resolution_choice(
                             state.waiting_for.clone(),
                         ));
                     }
+                    // CR 608.2g: a declined pick over an exile batch still runs
+                    // the ability's next independent instruction (Sanwell's
+                    // "Then put the rest on the bottom").
+                    if zone == Zone::Exile
+                        && effects::cast_from_zone::stash_declined_pick_independent_followup(
+                            state, &ability,
+                        )
+                    {
+                        state.last_effect_count = Some(0);
+                        events.push(GameEvent::EffectResolved {
+                            kind: effect_kind,
+                            source_id,
+                            subject: None,
+                        });
+                        set_priority(state, player);
+                        resume_with_error_propagation(state, events)?;
+                        return Ok(ResolutionChoiceOutcome::WaitingFor(
+                            state.waiting_for.clone(),
+                        ));
+                    }
                     // No decline fallback: the taken continuation is discarded —
                     // the subless decline consumes it without granting a
                     // permission (below).
@@ -11166,6 +11187,41 @@ pub(super) fn handle_resolution_choice(
             super::engine::resume_pending_continuation_if_priority(state, events)
                 .expect("a settled damage-source choice must resume its continuation");
             state.last_chosen_damage_source = None;
+            ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
+        }
+        // CR 615.7: the damaged player's share of a limited shield for one source's damage. The
+        // parked damage batch keeps it and resumes; the shield then prevents at most that much of
+        // the source's damage.
+        (
+            WaitingFor::ShieldPreventionSplit {
+                player,
+                shield,
+                damage_source,
+                recipient,
+                min,
+                max,
+                ..
+            },
+            GameAction::SubmitPayAmount { amount },
+        ) => {
+            if amount < min || amount > max {
+                return Err(EngineError::InvalidAction(format!(
+                    "shield share {amount} is outside {min}..={max}"
+                )));
+            }
+            let allotment = crate::types::ability::ShieldAllotment {
+                shield,
+                source: damage_source,
+                target: recipient,
+                amount,
+            };
+            if !effects::deal_damage::record_shield_allotment(state, allotment) {
+                return Err(EngineError::InvalidAction(
+                    "no paused damage batch awaits a shield share".to_string(),
+                ));
+            }
+            set_priority(state, player);
+            super::engine::resume_pending_continuation_if_priority(state, events)?;
             ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
         }
         (

@@ -9771,7 +9771,37 @@ pub(crate) fn handle_tap_creatures_for_spell_cost(
     if let Some(snapshot) = tapped_snapshot {
         pending.ability.set_cost_paid_object_recursive(snapshot);
     }
+    publish_spell_any_number_tap_set(state, &pending, mode, chosen);
     finish_pending_cost_or_cast(state, player, pending, events)
+}
+
+/// CR 107.1c + CR 601.2h + CR 608.2c: a spell's "tap any number of untapped
+/// creatures you control" cost (Burn at the Stake) taps a freely chosen set,
+/// and the spell's "the number of creatures tapped this way" counts exactly
+/// that set. Publish it as the chain's tracked set, each member stamped
+/// `Tapped` (CR 701.26a), as the exile-cost path publishes the cards it
+/// exiles. Only the any-number spell shape publishes: a fixed tap cost names
+/// its creature through `cost_paid_object`, and activations (Crew, Saddle)
+/// read no "tapped this way" set.
+fn publish_spell_any_number_tap_set(
+    state: &mut GameState,
+    pending: &PendingCast,
+    mode: TapCreaturesSelectionMode,
+    chosen: &[ObjectId],
+) {
+    if pending.activation_ability_index.is_some()
+        || !matches!(mode, TapCreaturesSelectionMode::Aggregate(_))
+    {
+        return;
+    }
+    state.chain_tracked_set_id = None;
+    super::effects::publish_tracked_set_with_causes(
+        state,
+        chosen
+            .iter()
+            .map(|&id| (id, Some(ThisWayCause::Tapped)))
+            .collect(),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]

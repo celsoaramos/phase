@@ -3773,7 +3773,11 @@ fn redirect_damage_event(
             // The invalid continuous pair returned above. A remaining `Next(n)`
             // is therefore a one-opportunity shield and must deplete by the
             // redirected amount (CR 615.7).
-            let redirected_amount = damage_amount.min(n);
+            // CR 615.7: capped by the share of the shield the damaged player assigned to this
+            // source's damage, when two or more sources' damage met the shield at once.
+            let share = batch_shield_allotment(state, rid, source_id, &target)
+                .map_or(n, |share| share.min(n));
+            let redirected_amount = damage_amount.min(share);
             let remaining_amount = damage_amount.saturating_sub(redirected_amount);
             if consume_after_redirect {
                 if redirected_amount == n {
@@ -4345,8 +4349,12 @@ fn damage_done_applier(
                     }
                 }
                 PreventionAmount::Next(n) => {
-                    // CR 615.7: Each 1 damage prevented reduces the remaining shield by 1.
-                    if dmg <= n {
+                    // CR 615.7: Each 1 damage prevented reduces the remaining shield by 1. When
+                    // two or more sources' damage met the shield at once, the damaged player
+                    // chose how much of it this source's damage takes (`ShieldAllotment`).
+                    let share = batch_shield_allotment(state, rid, source_id, &target)
+                        .map_or(n, |share| share.min(n));
+                    if dmg <= share {
                         // All damage absorbed — shield may have remaining capacity
                         prevented_amount = dmg;
                         let remaining = n - dmg;
@@ -4361,10 +4369,19 @@ fn damage_done_applier(
                         }
                         result = ApplyResult::Prevented;
                     } else {
-                        // Damage exceeds shield — reduce damage, consume shield
-                        prevented_amount = n;
-                        let remaining_damage = dmg - n;
-                        consume_prevention_shield(state, rid, None);
+                        // Damage exceeds the shield (or this source's share of it) — reduce
+                        // the damage and spend that much of the shield.
+                        prevented_amount = share;
+                        let remaining_damage = dmg - share;
+                        match n - share {
+                            0 => consume_prevention_shield(state, rid, None),
+                            _ if share == 0 => {}
+                            remaining => consume_prevention_shield(
+                                state,
+                                rid,
+                                Some(PreventionAmount::Next(remaining)),
+                            ),
+                        }
                         result = ApplyResult::Modified(ProposedEvent::Damage {
                             source_id,
                             target: target.clone(),
@@ -4673,6 +4690,7 @@ fn with_settled_damage_guards<T>(
             unpreventable_combat_riders: None,
             damage_instruction_result: None,
             split_portions: None,
+            shield_allotments: Vec::new(),
         }));
     let result = body(state);
     state.damage_batch_ledger = restore;
@@ -8902,6 +8920,53 @@ pub(crate) fn replacement_spends_shared_capacity(state: &GameState, rid: Replace
     })
 }
 
+/// CR 615.7: a limited shield's remaining capacity ("the next N damage") and its text, for a
+/// prevention or redirection shield that still counts damage down. `None` for every other
+/// replacement.
+pub(crate) fn limited_shield_capacity(
+    state: &GameState,
+    rid: ReplacementId,
+) -> Option<(u32, Option<String>)> {
+    let repl = if rid.source == ObjectId(0) {
+        rid.index_as_usize()
+            .and_then(|i| state.pending_damage_replacements.get(i))
+    } else {
+        state
+            .objects
+            .get(&rid.source)
+            .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
+    }?;
+    match repl.shield_kind {
+        ShieldKind::Prevention {
+            amount: PreventionAmount::Next(n),
+        }
+        | ShieldKind::Redirection {
+            amount: PreventionAmount::Next(n),
+            ..
+        } => Some((n, repl.description.clone())),
+        _ => None,
+    }
+}
+
+/// CR 615.7: the share of `rid`'s capacity the damaged player assigned to `source`'s damage to
+/// `target` in the damage batch now settling, if one was asked.
+pub(crate) fn batch_shield_allotment(
+    state: &GameState,
+    rid: ReplacementId,
+    source: ObjectId,
+    target: &TargetRef,
+) -> Option<u32> {
+    state
+        .damage_batch_ledger
+        .as_ref()?
+        .shield_allotments
+        .iter()
+        .find(|allotment| {
+            allotment.shield == rid && allotment.source == source && allotment.target == *target
+        })
+        .map(|allotment| allotment.amount)
+}
+
 /// CR 615.7 + CR 614.5: the replacements applicable to this damage event that spend a shared
 /// capacity (`replacement_spends_shared_capacity`).
 pub(crate) fn spendable_shields_for(
@@ -9303,6 +9368,20 @@ pub(crate) fn controller_controls_source_gate(
         // the phased-in requirement is load-bearing.
         o.zone == Zone::Battlefield && o.controller == installer && o.is_phased_in()
     })
+}
+
+/// CR 611.2b + CR 702.26f: the presence gate for a "for as long as [source]
+/// remains on the battlefield" duration. Phasing never changes a permanent's
+/// zone, but a phased-out permanent is treated as though it does not exist
+/// (CR 702.26b), so the effect can no longer see it and the duration ends — the
+/// phased-in requirement is load-bearing, exactly as in
+/// [`controller_controls_source_gate`]. Single authority shared by the
+/// `SourceOnBattlefield` condition arm, the install seam and the lapse prunes.
+pub(crate) fn source_on_battlefield_gate(state: &GameState, source: ObjectId) -> bool {
+    state
+        .objects
+        .get(&source)
+        .is_some_and(|o| o.zone == Zone::Battlefield && o.is_phased_in())
 }
 
 /// Evaluate a replacement condition against the current game state.
@@ -10286,6 +10365,11 @@ fn evaluate_replacement_condition(
             source,
             controller: installer,
         } => controller_controls_source_gate(state, *source, *installer),
+        // CR 611.2b + CR 702.26f: "for as long as [source] remains on the
+        // battlefield" — the presence reading, with no control axis.
+        ReplacementCondition::SourceOnBattlefield { source } => {
+            source_on_battlefield_gate(state, *source)
+        }
         // CR 614.1a: "you may instead create …" is a replacement effect (the word
         // "instead"). The "first time you would create one or more tokens each turn"
         // window is per-PLAYER (the Oracle's "you"), NOT per-source: it is consumed
@@ -20020,6 +20104,7 @@ pub(crate) fn replace_combat_damage_batch(
             )),
             damage_instruction_result: None,
             split_portions: Some(Vec::new()),
+            shield_allotments: Vec::new(),
         }));
     // AppliedReplacementKey is registry-index based, exactly as combat_prevention_tally's keys are.
     // Absolute indices stay valid only while the replacement lists are unchanged between portions:
@@ -27155,6 +27240,7 @@ mod tests {
             unpreventable_combat_riders: None,
             damage_instruction_result: None,
             split_portions: None,
+            shield_allotments: Vec::new(),
         }));
 
         let obj = state.objects.get_mut(&champion).unwrap();
@@ -27225,6 +27311,7 @@ mod tests {
             unpreventable_combat_riders: None,
             damage_instruction_result: None,
             split_portions: None,
+            shield_allotments: Vec::new(),
         }));
         assert!(consumed_replacement_applies_in_combat_batch(
             &state,
