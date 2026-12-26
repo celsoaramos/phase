@@ -10893,6 +10893,21 @@ pub(super) fn try_parse_each_source_deals_damage(
         return None;
     }
 
+    // CR 608.2c: a "that <type>" recipient whose types the chain's declared
+    // object target carries names that announced target (Case of the Gateway
+    // Express: "choose target creature you don't control. Each creature you
+    // control deals 1 damage to that creature"), not the trigger event's object
+    // the bare demonstrative defaults to (Sarkhan the Masterless).
+    let target = match target {
+        TargetFilter::TriggeringSource
+            if recipient_phrase
+                .is_some_and(|phrase| demonstrative_names_declared_target(phrase, ctx)) =>
+        {
+            TargetFilter::ParentTarget
+        }
+        other => other,
+    };
+
     // CR 109.4 + CR 120.3a: "its controller" is a per-source recipient. Every other
     // recipient is the shared announced/context target produced above.
     let recipient = if let Some(source_filters) = pairwise_filters {
@@ -10908,6 +10923,29 @@ pub(super) fn try_parse_each_source_deals_damage(
         amount,
         recipient,
     }))
+}
+
+/// CR 608.2c: `phrase` is a demonstrative "that <type phrase>" whose every
+/// named type is carried by the object target an earlier instruction of this
+/// chain declared — the antecedent the demonstrative names.
+fn demonstrative_names_declared_target(phrase: &str, ctx: &ParseContext) -> bool {
+    let Some(TargetFilter::Typed(antecedent)) = ctx.chain_declared_object_target.as_ref() else {
+        return false;
+    };
+    let Ok((noun, _)) = tag::<_, _, OracleError<'_>>("that ").parse(phrase) else {
+        return false;
+    };
+    let (anaphor, rest) =
+        parse_type_phrase_folding_with_ctx(noun, &mut ctx.clone_player_antecedents());
+    let TargetFilter::Typed(anaphor) = anaphor else {
+        return false;
+    };
+    rest.trim().is_empty()
+        && !anaphor.type_filters.is_empty()
+        && anaphor
+            .type_filters
+            .iter()
+            .all(|t| antecedent.type_filters.contains(t))
 }
 
 /// Return the recipient phrase of a "deals N damage to <recipient>" predicate —
@@ -12747,6 +12785,50 @@ mod tests {
             super::super::parse_effect("each Dragon you control deals 1 damage to that creature");
         let Effect::EachSourceDealsDamage { recipient, .. } = effect else {
             panic!("expected EachSourceDealsDamage, got {effect:?}");
+        };
+        assert_eq!(
+            recipient,
+            EachDamageRecipient::Shared(TargetFilter::TriggeringSource)
+        );
+    }
+
+    #[test]
+    fn each_source_deals_damage_demonstrative_names_the_declared_target() {
+        // CR 608.2c: Case of the Gateway Express — after "choose target creature
+        // you don't control", "that creature" names that declared target.
+        let text = "each creature you control deals 1 damage to that creature";
+        let mut ctx = ParseContext {
+            chain_declared_object_target: Some(TargetFilter::Typed(
+                TypedFilter::creature().controller(ControllerRef::Opponent),
+            )),
+            ..Default::default()
+        };
+        let Effect::EachSourceDealsDamage { recipient, .. } =
+            try_parse_each_source_deals_damage(text, &mut ctx)
+                .expect("each-source damage parses")
+                .effect
+        else {
+            panic!("expected EachSourceDealsDamage");
+        };
+        assert_eq!(
+            recipient,
+            EachDamageRecipient::Shared(TargetFilter::ParentTarget)
+        );
+
+        // A declared target whose types do not cover the demonstrative's noun is
+        // not its antecedent: the trigger-event reading stays.
+        let mut ctx = ParseContext {
+            chain_declared_object_target: Some(TargetFilter::Typed(
+                TypedFilter::default().with_type(TypeFilter::Artifact),
+            )),
+            ..Default::default()
+        };
+        let Effect::EachSourceDealsDamage { recipient, .. } =
+            try_parse_each_source_deals_damage(text, &mut ctx)
+                .expect("each-source damage parses")
+                .effect
+        else {
+            panic!("expected EachSourceDealsDamage");
         };
         assert_eq!(
             recipient,

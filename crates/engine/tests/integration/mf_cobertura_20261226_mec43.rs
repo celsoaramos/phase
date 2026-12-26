@@ -27,7 +27,7 @@ fn gaps_with_subtypes(
         .filter(|k| !matches!(k, Keyword::Unknown(_)))
         .collect();
     face_keywords.extend(parsed.extracted_keywords.iter().cloned());
-    let face = engine::types::card::CardFace {
+    let mut face = engine::types::card::CardFace {
         name: name.to_string(),
         oracle_text: Some(oracle.to_string()),
         keywords: face_keywords,
@@ -40,8 +40,13 @@ fn gaps_with_subtypes(
         additional_cost: parsed.additional_cost,
         casting_restrictions: parsed.casting_restrictions,
         casting_options: parsed.casting_options,
+        solve_condition: parsed.solve_condition,
         ..Default::default()
     };
+    // CR 719.3a: the card database adds every Case's intrinsic end-step solve
+    // trigger, which is what realizes the "To solve" line.
+    face.card_type.subtypes = subtypes;
+    engine::database::synthesis::synthesize_case_solve(&mut face);
     engine::game::coverage::card_face_gaps(&face)
 }
 
@@ -808,4 +813,126 @@ fn forcefield_unused_prevents_nothing() {
 #[test]
 fn forcefield_parses_without_gaps() {
     assert!(gaps_with_subtypes("Forcefield", &[], &["Artifact"], &[], FORCEFIELD).is_empty());
+}
+
+// --- Case of the Gateway Express -----------------------------------------------
+
+const CASE_OF_THE_GATEWAY_EXPRESS: &str = "When this Case enters, choose target creature you don't control. Each creature you control deals 1 damage to that creature.\nTo solve — Three or more creatures attacked this turn. (If unsolved, solve at the beginning of your end step.)\nSolved — Creatures you control get +1/+0.";
+
+struct GatewayBoard {
+    runner: GameRunner,
+    case: ObjectId,
+    /// P0's three creatures, the damage sources.
+    mine: [ObjectId; 3],
+    /// P1's 5/5.
+    giant: ObjectId,
+    /// The third player's 2/2.
+    wolf: ObjectId,
+}
+
+/// Three players. P0 holds the Case and controls three creatures; P1 controls
+/// a 5/5 and the third player a 2/2.
+fn gateway_board() -> GatewayBoard {
+    let mut sc = GameScenario::new_n_player(3, 43);
+    sc.at_phase(Phase::PreCombatMain);
+    let case = sc
+        .add_enchantment_to_hand_from_oracle(
+            P0,
+            "Case of the Gateway Express",
+            CASE_OF_THE_GATEWAY_EXPRESS,
+        )
+        .with_subtypes(vec!["Case"])
+        .id();
+    let mine = [
+        sc.add_creature(P0, "Bear", 2, 2).id(),
+        sc.add_creature(P0, "Squire", 1, 2).id(),
+        sc.add_creature(P0, "Ox", 2, 4).id(),
+    ];
+    let giant = sc.add_creature(P1, "Giant", 5, 5).id();
+    let wolf = sc
+        .add_creature(engine::types::player::PlayerId(2), "Wolf", 2, 2)
+        .id();
+    GatewayBoard {
+        runner: sc.build(),
+        case,
+        mine,
+        giant,
+        wolf,
+    }
+}
+
+/// Casts the Case and answers its enters trigger with `target`, then passes
+/// priority until the stack is empty.
+fn enter_gateway(board: &mut GatewayBoard, target: ObjectId) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    board
+        .runner
+        .cast(board.case)
+        .free_cast()
+        .target_object(target)
+        .resolve();
+    let mut wants = std::iter::once(TargetRef::Object(target));
+    for _ in 0..60 {
+        let action = match board.runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: wants.next(),
+                }
+            }
+            WaitingFor::Priority { .. } if board.runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        board.runner.act(action).expect("accepted");
+    }
+    panic!("the chain did not settle");
+}
+
+/// CR 603.3d + CR 120.1 + CR 608.2c: the Case's enters trigger targets P1's
+/// 5/5; each of P0's three creatures is the source of 1 damage to that
+/// creature — "that creature" is the chosen target, not the Case. Nothing else
+/// is dealt damage.
+#[test]
+fn case_of_the_gateway_express_has_each_creature_hit_the_chosen_target() {
+    let mut board = gateway_board();
+    let giant = board.giant;
+    enter_gateway(&mut board, giant);
+    let state = board.runner.state();
+    assert_eq!(state.objects[&board.case].zone, Zone::Battlefield);
+    assert_eq!(
+        state.objects[&giant].damage_marked, 3,
+        "one from each creature"
+    );
+    assert_eq!(state.objects[&board.wolf].damage_marked, 0);
+    for id in board.mine {
+        assert_eq!(state.objects[&id].damage_marked, 0);
+    }
+}
+
+/// Control: aimed at the third player's 2/2, the same three damage kill it and
+/// P1's 5/5 is untouched.
+#[test]
+fn case_of_the_gateway_express_follows_the_target_chosen() {
+    let mut board = gateway_board();
+    let wolf = board.wolf;
+    enter_gateway(&mut board, wolf);
+    let state = board.runner.state();
+    assert_eq!(state.objects[&wolf].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&board.giant].damage_marked, 0);
+}
+
+#[test]
+fn case_of_the_gateway_express_parses_without_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Case of the Gateway Express",
+            &[],
+            &["Enchantment"],
+            &["Case"],
+            CASE_OF_THE_GATEWAY_EXPRESS
+        ),
+        Vec::<String>::new()
+    );
 }
