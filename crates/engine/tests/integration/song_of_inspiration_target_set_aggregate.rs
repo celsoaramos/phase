@@ -334,25 +334,19 @@ fn song_rows_attach_with_printed_bounds_and_supported_bodies() {
     );
 }
 
-/// C-3c + C-3d — HONEST-RED PIN (G.5 fallback). The 15+ body returns the
-/// targets, but its lifegain half ("their total mana value") cannot lower:
-/// the possessive batch default re-anchors only at the clause-assembly layer,
-/// which is out of PR C's scope, so the row stays honestly red on exactly
-/// that half. Exactly one `Unimplemented` node may remain, and it must be
-/// the lifegain pin — never a silent absence.
+/// C-3c + C-3d — the 15+ body returns the targets, then gains life equal to
+/// "their total mana value": the return instruction moves the chain set, so
+/// that set stays the antecedent of "their" (CR 608.2c) and the lifegain
+/// reads its mana-value sum. No `Unimplemented` node remains. Runtime
+/// coverage: `mf_cobertura_20261225_jog21.rs` (`song_of_inspiration_*`).
 #[test]
-fn song_fifteen_plus_lifegain_stays_honestly_red() {
+fn song_fifteen_plus_lifegain_sums_the_returned_cards() {
     let instant = vec!["Instant".to_string()];
     let parsed = parse_oracle_text(SONG, "Song of Inspiration", &[], &instant, &[]);
     let json = serde_json::to_string(&parsed).expect("serializes");
-    assert_eq!(
-        json.matches("\"type\":\"Unimplemented\"").count(),
-        1,
-        "exactly the lifegain half may be red, got {json}"
-    );
     assert!(
-        json.contains("\"name\":\"tracked_set_anaphor\""),
-        "the remaining gap must be the named lifegain pin, got {json}"
+        !json.contains("\"type\":\"Unimplemented\""),
+        "no half of the card stays red, got {json}"
     );
     let body_15 = parsed
         .abilities
@@ -374,17 +368,23 @@ fn song_fifteen_plus_lifegain_stays_honestly_red() {
         "the 15+ return half stays supported, got {:?}",
         body_15.effect
     );
-    let mut current = body_15.sub_ability.as_deref();
-    let mut pinned = false;
-    while let Some(def) = current {
-        if let Effect::Unimplemented { name, .. } = &*def.effect {
-            pinned |= name == "tracked_set_anaphor";
-        }
-        current = def.sub_ability.as_deref();
-    }
+    let gain = body_15.sub_ability.as_deref().expect("lifegain half");
+    let Effect::GainLife {
+        amount:
+            QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(aggregate),
+            },
+        ..
+    } = &*gain.effect
+    else {
+        panic!("the 15+ chain gains life from an aggregate, got {gain:?}");
+    };
+    assert_eq!(aggregate.function(), AggregateFunction::Sum);
+    assert_eq!(aggregate.property(), ObjectProperty::ManaValue);
     assert!(
-        pinned,
-        "the 15+ chain must carry the lifegain pin, got {body_15:?}"
+        matches!(aggregate.source(), CardTypeSetSource::TrackedSet { .. }),
+        "the lifegain sums the returned set, got {:?}",
+        aggregate.source()
     );
 }
 
