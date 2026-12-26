@@ -489,3 +489,113 @@ fn living_lore_parses_without_gaps() {
         gaps_with_subtypes("Living Lore", &[], &["Creature"], &["Avatar"], LIVING_LORE).is_empty()
     );
 }
+
+// --- Lich's Mirror ---------------------------------------------------------------
+
+const LICHS_MIRROR: &str = "If you would lose the game, instead shuffle your hand, your graveyard, and all permanents you own into your library, then draw seven cards and your life total becomes 20.";
+
+struct MirrorBoard {
+    runner: GameRunner,
+    mirror: ObjectId,
+    bear: ObjectId,
+    in_hand: ObjectId,
+    in_graveyard: ObjectId,
+    rival_bear: ObjectId,
+}
+
+/// Three players. P0 controls Lich's Mirror and a creature, holds a card, has
+/// a card in the graveyard and nine cards in the library; P2 controls a
+/// creature.
+fn mirror_board() -> MirrorBoard {
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(
+        P0,
+        &[
+            "Filler 1", "Filler 2", "Filler 3", "Filler 4", "Filler 5", "Filler 6", "Filler 7",
+            "Filler 8", "Filler 9",
+        ],
+    );
+    sc.with_library_top(P1, &["Filler A", "Filler B"]);
+    sc.with_library_top(p2, &["Filler C", "Filler D"]);
+    let mirror = sc
+        .add_artifact_from_oracle(P0, "Lich's Mirror", LICHS_MIRROR)
+        .id();
+    let bear = sc.add_creature(P0, "Mirror Bear", 2, 2).id();
+    let in_hand = sc.add_card_to_hand(P0, "Held Card");
+    let in_graveyard = sc.add_creature_to_graveyard(P0, "Buried Card", 1, 1).id();
+    let rival_bear = sc.add_creature(p2, "Rival Bear", 2, 2).id();
+    MirrorBoard {
+        runner: sc.build(),
+        mirror,
+        bear,
+        in_hand,
+        in_graveyard,
+        rival_bear,
+    }
+}
+
+fn run_sba(runner: &mut GameRunner) {
+    let mut events = Vec::new();
+    engine::game::sba::check_state_based_actions(runner.state_mut(), &mut events);
+}
+
+/// CR 104.3b + CR 614.1a + CR 614.6 + CR 701.24a: at 0 life P0 would lose;
+/// instead its hand, graveyard and every permanent it owns (the Mirror
+/// included) are shuffled into its library, it draws seven and its life total
+/// becomes 20. Another player's permanent stays.
+#[test]
+fn lichs_mirror_replaces_the_loss_with_a_fresh_start() {
+    let MirrorBoard {
+        mut runner,
+        mirror,
+        bear,
+        in_hand,
+        in_graveyard,
+        rival_bear,
+    } = mirror_board();
+    runner.state_mut().players[0].life = 0;
+    run_sba(&mut runner);
+    let st = runner.state();
+    assert!(!st.players[0].is_eliminated, "the loss is replaced");
+    assert_eq!(st.players[0].life, 20);
+    assert_eq!(st.players[0].hand.len(), 7);
+    assert!(st.players[0].graveyard.is_empty());
+    // 9 library + Mirror + Bear + held card + buried card - 7 drawn.
+    assert_eq!(st.players[0].library.len(), 6);
+    for id in [mirror, bear, in_hand, in_graveyard] {
+        assert!(
+            matches!(st.objects[&id].zone, Zone::Library | Zone::Hand),
+            "{id:?} went back to the library (it may have been drawn)"
+        );
+    }
+    assert!(!st.battlefield.contains(&mirror));
+    assert!(!st.battlefield.contains(&bear));
+    assert_eq!(st.objects[&rival_bear].zone, Zone::Battlefield);
+}
+
+/// Control ("If YOU would lose the game"): P1 at 0 life loses; P0's Mirror
+/// and board are untouched.
+#[test]
+fn lichs_mirror_does_not_save_another_player() {
+    let MirrorBoard {
+        mut runner,
+        mirror,
+        bear,
+        ..
+    } = mirror_board();
+    runner.state_mut().players[1].life = 0;
+    run_sba(&mut runner);
+    let st = runner.state();
+    assert!(st.players[1].is_eliminated, "P1 still loses");
+    assert!(!st.players[0].is_eliminated);
+    assert_eq!(st.objects[&mirror].zone, Zone::Battlefield);
+    assert_eq!(st.objects[&bear].zone, Zone::Battlefield);
+    assert_eq!(st.players[0].hand.len(), 1);
+}
+
+#[test]
+fn lichs_mirror_parses_without_gaps() {
+    assert!(gaps_with_subtypes("Lich's Mirror", &[], &["Artifact"], &[], LICHS_MIRROR).is_empty());
+}
