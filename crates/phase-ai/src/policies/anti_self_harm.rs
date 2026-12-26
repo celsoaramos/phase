@@ -1559,11 +1559,17 @@ fn target_reject_reason(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<P
 
             let source = ctx.source_object()?;
             let target = ctx.state.objects.get(object_id)?;
-            (source
-                .card_types
-                .subtypes
-                .iter()
-                .any(|subtype| subtype == "Aura")
+            // CR 303.4a: only the target chosen as the Aura is cast is what it will
+            // enchant. Once it is on the battlefield its own triggers and activated
+            // abilities pick unrelated targets, and those are usually removal: with
+            // every opposing permanent rejected, Sheltered by Ghosts fell back to an
+            // arbitrary one and exiled a Map token beside a 5/5.
+            (source.zone != Zone::Battlefield
+                && source
+                    .card_types
+                    .subtypes
+                    .iter()
+                    .any(|subtype| subtype == "Aura")
                 && matches!(aura_polarity(source), EffectPolarity::Beneficial)
                 && players::is_opponent(ctx.state, ctx.ai_player, target.controller))
             .then(|| PolicyReason::new("anti_self_harm_beneficial_aura_opponent_target"))

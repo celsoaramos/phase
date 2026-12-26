@@ -9170,12 +9170,36 @@ pub fn attacker_constraints_for_active_player(
         // downstream; emitting a badge for that case is a known follow-up, not
         // done by this comment.
         if valid.contains(&obj_id) {
-            if creature_must_attack_with_attackable_targets_gated(
+            // CR 508.1d: attacking a defender that charges a cost to attack is never
+            // required, so the badge is answered over the free defenders only. The
+            // validator already scores the declaration that way
+            // (`max_no_payment`); without this, a client that trusts the badge
+            // refuses the legal empty declaration and the turn cannot continue
+            // (The Void facing Ghostly Prison with no mana to pay).
+            let must_attack = creature_must_attack_with_attackable_targets_gated(
                 state,
                 obj_id,
                 &attackable,
                 &gates,
-            ) {
+            );
+            let free_attackable: Vec<AttackTarget> = if must_attack {
+                attackable
+                    .iter()
+                    .copied()
+                    .filter(|&target| !attack_incurs_tax(state, obj_id, target))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if must_attack
+                && (free_attackable.len() == attackable.len()
+                    || creature_must_attack_with_attackable_targets_gated(
+                        state,
+                        obj_id,
+                        &free_attackable,
+                        &gates,
+                    ))
+            {
                 // CR 508.1d: specific-defender requirements intersected with the
                 // currently attackable defenders. n6: this single directives scan
                 // feeds BOTH the defenders list (CombatRequirement.defenders) and
@@ -9189,7 +9213,7 @@ pub fn attacker_constraints_for_active_player(
                 let mut defenders: Vec<AttackTarget> = directives
                     .iter()
                     .flat_map(|(defender, _)| defender.members())
-                    .filter(|d| attackable.contains(d))
+                    .filter(|d| free_attackable.contains(d))
                     .collect();
                 defenders.sort_unstable();
                 defenders.dedup();
@@ -9200,7 +9224,9 @@ pub fn attacker_constraints_for_active_player(
                 // ObjectId.
                 let attackable_carriers: Vec<ObjectId> = directives
                     .iter()
-                    .filter(|(defender, _)| defender.members().any(|d| attackable.contains(&d)))
+                    .filter(|(defender, _)| {
+                        defender.members().any(|d| free_attackable.contains(&d))
+                    })
                     .map(|(_, src)| src.unwrap_or(obj_id))
                     .collect();
                 let sources =
@@ -9280,6 +9306,10 @@ pub fn blocker_constraints_for_player(
             continue;
         }
         if valid_block_targets.contains_key(&obj_id) {
+            // CR 509.1c: blocking an attacker that charges a cost to block is never
+            // required, the block-side twin of the attacker badge above.
+            let block_is_free =
+                |attacker: ObjectId| compute_block_tax(state, &[(obj_id, attacker)]).is_none();
             let generic = creature_has_must_block_requirement(
                 state,
                 obj_id,
@@ -9289,7 +9319,9 @@ pub fn blocker_constraints_for_player(
                 &block_restriction,
                 &blocker_allowed,
                 can_block_shadow_exists,
-            );
+            ) && valid_block_targets
+                .get(&obj_id)
+                .is_some_and(|targets| targets.iter().copied().any(block_is_free));
             let mut attackers: Vec<ObjectId> =
                 super::functioning_abilities::active_static_definitions(state, obj)
                     .filter_map(|definition| match definition.mode {
@@ -9315,6 +9347,7 @@ pub fn blocker_constraints_for_player(
                         _ => None,
                     })
                     .collect();
+            attackers.retain(|&attacker| block_is_free(attacker));
             attackers.sort_unstable();
             attackers.dedup();
             if generic || !attackers.is_empty() {
