@@ -2302,3 +2302,84 @@ fn eye_of_singularity_spares_unique_names_and_basic_land_entries() {
     assert_eq!(st.objects[&entrant].zone, Zone::Battlefield);
     assert_eq!(st.objects[&p1_forest].zone, Zone::Battlefield);
 }
+
+const CHAMELEON_SPIRIT: &str = "As this creature enters, choose a color.\nChameleon Spirit's power and toughness are each equal to the number of permanents of the chosen color your opponents control.";
+
+/// P0 casts Chameleon Spirit and names `color`. P1 controls two green
+/// creatures, P2 one green and one red creature, P0 a green creature of its
+/// own. Returns the Spirit's (power, toughness) and zone.
+fn chameleon_spirit_naming(color: &str) -> ((i32, i32), Zone) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 50);
+    sc.at_phase(Phase::PreCombatMain);
+    for (player, name, colors) in [
+        (P1, "Elf A", ManaColor::Green),
+        (P1, "Elf B", ManaColor::Green),
+        (PlayerId(2), "Elf C", ManaColor::Green),
+        (PlayerId(2), "Goblin", ManaColor::Red),
+        (P0, "Own Elf", ManaColor::Green),
+    ] {
+        sc.add_creature(player, name, 1, 1).with_color(vec![colors]);
+    }
+    let spirit = sc
+        .add_creature_to_hand(P0, "Chameleon Spirit", 0, 0)
+        .from_oracle_text(CHAMELEON_SPIRIT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 3,
+        })
+        .id();
+    sc.with_mana_pool(P0, colorless_pool(3));
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spirit].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spirit,
+            card_id,
+            targets: vec![],
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        })
+        .expect("cast");
+    let mut named = false;
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::NamedChoice { options, .. } => {
+                assert!(options.iter().any(|o| o == color), "{options:?}");
+                runner
+                    .act(GameAction::ChooseOption {
+                        choice: color.to_string(),
+                    })
+                    .expect("choose a color");
+                named = true;
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert!(named, "the color is chosen as the Spirit enters");
+    let obj = &runner.state().objects[&spirit];
+    (
+        (obj.power.unwrap_or(0), obj.toughness.unwrap_or(0)),
+        obj.zone,
+    )
+}
+
+#[test]
+fn chameleon_spirit_counts_the_chosen_color_among_all_opponents() {
+    // Three green permanents across both opponents; P0's own Elf doesn't count.
+    assert_eq!(
+        chameleon_spirit_naming("Green"),
+        ((3, 3), Zone::Battlefield)
+    );
+}
+
+#[test]
+fn chameleon_spirit_counts_only_the_chosen_color() {
+    // Control: red counts only P2's Goblin.
+    assert_eq!(chameleon_spirit_naming("Red"), ((1, 1), Zone::Battlefield));
+}
