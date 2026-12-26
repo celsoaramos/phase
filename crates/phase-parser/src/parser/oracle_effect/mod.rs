@@ -4317,6 +4317,14 @@ fn has_unless_clause(text: &str) -> bool {
 /// introduce its effect clause.
 const DELAYED_TRIGGER_WINDOWS: [&str; 2] = [" this turn, ", " this combat, "];
 
+/// CR 603.7b: the "this turn" window may lead the clause instead of closing
+/// the condition ("This turn, whenever an attacking creature deals combat
+/// damage to you, …" — Harsh Justice). Same window, same end-of-turn expiry;
+/// consumes it and returns the "whenever …" remainder.
+pub(super) fn strip_leading_this_turn_window(input: &str) -> OracleResult<'_, ()> {
+    value((), terminated(tag("this turn, "), peek(tag("whenever ")))).parse(input)
+}
+
 /// CR 603.7b: Parse "whenever [trigger condition] this turn, [effect]" delayed triggers.
 /// (Also "whenever [trigger condition] this combat, [effect]".)
 /// These create multi-fire delayed triggers that persist until end of turn.
@@ -4600,6 +4608,14 @@ fn try_parse_whenever_this_turn_from<'a>(
     unwindowed: UnwindowedWhenever,
 ) -> Option<(ParsedEffectClause, Option<&'a str>)> {
     let source_text = tp.original;
+    // A leading "this turn, " window: the condition then ends at the clause's
+    // own effect boundary, and the expiry is the default end of turn. Read
+    // before the stated-duration intercept, which takes "this turn" for a
+    // clause duration and has no delayed-trigger expiry for it.
+    let (tp, leading_window) = match strip_leading_this_turn_window(tp.lower) {
+        Ok((rest, ())) => (tp.split_at(tp.lower.len() - rest.len()).1, true),
+        Err(_) => (tp, false),
+    };
     // CR 603.7b: capture a leading stated duration as the delayed trigger's
     // EXPIRY (its own lifetime), not the enclosing clause's duration. This runs
     // at the head so it precedes the outer `strip_leading_duration` dispatch site,
@@ -4703,7 +4719,12 @@ fn try_parse_whenever_this_turn_from<'a>(
         // CR 113.6m + CR 603.7b: a standalone spell line with no window and no
         // consumed duration is a printed trigger (Killian's Confidence,
         // Thunderblade Charge: graveyard abilities), not a delayed one.
-        None if unwindowed == UnwindowedWhenever::PrintedLine && leading.is_none() => return None,
+        None if unwindowed == UnwindowedWhenever::PrintedLine
+            && leading.is_none()
+            && !leading_window =>
+        {
+            return None
+        }
         None => {
             let boundary = crate::parser::oracle_trigger::find_effect_boundary(tp.lower)?;
             let (before, _) = tp.split_at(boundary);
@@ -4735,7 +4756,7 @@ fn try_parse_whenever_this_turn_from<'a>(
         spell_anaphor_binding: SpellAnaphorBinding::EventSource,
         ..ParseContext::default()
     };
-    let admission = if leading.is_none() {
+    let admission = if leading.is_none() && !leading_window {
         parse_delayed_this_turn_head(tp)
             .map(|(head, body)| (delayed_player_damage_admission(head), body))
     } else {

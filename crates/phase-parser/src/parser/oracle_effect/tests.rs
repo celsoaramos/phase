@@ -94799,6 +94799,31 @@ fn gate_a_requires_chain_context_head_and_reader() {
 /// admits `Or` of typed legs — "another " must reach every leg, not just a lone
 /// `Typed`.
 #[test]
+fn leading_this_turn_window_opens_an_inline_delayed_trigger() {
+    // CR 603.7b: "This turn, whenever <condition>, <effect>" (Harsh Justice)
+    // is the same end-of-turn delayed trigger as "whenever <condition> this
+    // turn, <effect>"; the effect stays inside the trigger.
+    let def = parse_effect_chain(
+        "This turn, whenever an attacking creature deals combat damage to you, it deals that much damage to its controller.",
+        AbilityKind::Spell,
+    );
+    let Effect::CreateDelayedTrigger { effect, .. } = &*def.effect else {
+        panic!("expected a delayed trigger, got {:?}", def.effect);
+    };
+    assert!(matches!(&*effect.effect, Effect::DealDamage { .. }));
+    assert!(def.sub_ability.is_none());
+    // Without "whenever" the leading window stays the clause's duration.
+    let pump = parse_effect_chain(
+        "This turn, creatures you control get +1/+1.",
+        AbilityKind::Spell,
+    );
+    assert!(!matches!(
+        &*pump.effect,
+        Effect::CreateDelayedTrigger { .. }
+    ));
+}
+
+#[test]
 fn battlefield_object_choice_at_random_is_the_games_pick() {
     // CR 608.2d (override): "choose a creature at random that attacked this
     // turn" (Metzali, Tower of Triumph) — the relative clause still restricts

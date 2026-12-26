@@ -3087,3 +3087,100 @@ fn bound_with_a_mono_colored_or_colorless_creature_returns_fewer() {
     assert!(!bound(vec![ManaColor::Green], 2).0);
     assert_eq!(bound(vec![], 0), (true, 0, Zone::Graveyard));
 }
+
+// ---------------------------------------------------------------------------
+// Harsh Justice {2}{W} Instant, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const HARSH_JUSTICE: &str = "Cast this spell only during the declare attackers step and only if \
+you've been attacked this step.\nThis turn, whenever an attacking creature deals combat damage \
+to you, it deals that much damage to its controller.";
+
+/// P1 attacks P0 with a 3/3; with `cast`, P0 casts Harsh Justice in the
+/// declare-attackers step. Returns both life totals after combat.
+fn harsh_justice(cast: bool) -> (i32, i32) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Theirs A", "Theirs B"]);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Harsh Justice", true, HARSH_JUSTICE)
+        .id();
+    let attacker = sc.add_creature(P1, "Raging Ox", 3, 3).id();
+    let mut runner = sc.build();
+    runner.state_mut().active_player = P1;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, engine::game::combat::AttackTarget::Player(P0))])
+        .expect("declare attackers");
+    let mut cast_done = !cast;
+    for _ in 0..40 {
+        if matches!(
+            runner.state().phase,
+            Phase::EndCombat | Phase::PostCombatMain
+        ) {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { player }
+                if !cast_done
+                    && player == P0
+                    && runner.state().phase == Phase::DeclareAttackers =>
+            {
+                let card_id = runner.state().objects[&spell].card_id;
+                act(
+                    &mut runner,
+                    GameAction::CastSpell {
+                        object_id: spell,
+                        card_id,
+                        targets: vec![],
+                        payment_mode: Default::default(),
+                    },
+                );
+                cast_done = true;
+            }
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert!(cast_done, "Harsh Justice was cast");
+    let state = runner.state();
+    (state.players[0].life, state.players[1].life)
+}
+
+#[test]
+fn harsh_justice_reflects_combat_damage_to_the_attackers_controller() {
+    // CR 603.7b + CR 120.3: the delayed trigger fires on the attacker's combat
+    // damage to P0; the attacker deals that much to its controller.
+    assert_eq!(harsh_justice(true), (17, 17));
+}
+
+#[test]
+fn without_harsh_justice_only_the_defender_takes_damage() {
+    assert_eq!(harsh_justice(false), (17, 20));
+}
+
+#[test]
+fn harsh_justice_cannot_be_cast_outside_the_declare_attackers_step() {
+    // CR 601.3: the printed timing restriction refuses a main-phase cast.
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Harsh Justice", true, HARSH_JUSTICE)
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    assert!(runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .is_err());
+}

@@ -3696,6 +3696,12 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
     if starts_prefix_clause(&current_lower) {
         return None;
     }
+    // CR 603.7b: "This turn, whenever <condition>, <effect>" (Harsh Justice) —
+    // the window leads an inline delayed trigger, whose effect follows the
+    // condition's comma; like an "until …" prefix, it stays one chunk.
+    if super::strip_leading_this_turn_window(&current_lower).is_ok() {
+        return None;
+    }
 
     // CR 611.2a: a chunk that is NOTHING BUT a duration phrase is the lifetime prefix
     // of the instruction after the comma, never an instruction of its own — "This turn,
