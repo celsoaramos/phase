@@ -3542,3 +3542,39 @@ fn self_counter_ceiling_caps_the_up_to_placement() {
         assert!(activated.sub_ability.is_none(), "{name}: the cap is not its own instruction");
     }
 }
+
+/// CR 107.1: in "twice the number of age counters on ~ minus 2" the factor binds
+/// the count alone — X is 2n − 2, the mana last paid for the cumulative upkeep
+/// (Heart of Bogardan ruling) — never 2(n − 2).
+#[test]
+fn multiplier_binds_tighter_than_a_trailing_minus() {
+    use crate::types::ability::QuantityExpr;
+    let name = "Heart of Bogardan";
+    let text = "Cumulative upkeep {2} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhen a player doesn't pay this enchantment's cumulative upkeep, this enchantment deals X damage to target player or planeswalker and each creature that player or that planeswalker's controller controls, where X is twice the number of age counters on this enchantment minus 2.";
+    let parsed = crate::parser::oracle::parse_oracle_text(
+        text,
+        name,
+        &["Cumulative upkeep".to_string()],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{name}: {:?}",
+        parsed.parse_warnings
+    );
+    let debug = format!("{parsed:?}");
+    assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    let damage = execute.sub_ability.as_deref().expect("the damage");
+    let Effect::DamageAll { amount, .. } = damage.effect.as_ref() else {
+        panic!("{name}: {damage:#?}");
+    };
+    let QuantityExpr::Offset { inner, offset: -2 } = amount else {
+        panic!("{name}: {amount:?}");
+    };
+    assert!(
+        matches!(inner.as_ref(), QuantityExpr::Multiply { factor: 2, .. }),
+        "{name}: {amount:?}"
+    );
+}

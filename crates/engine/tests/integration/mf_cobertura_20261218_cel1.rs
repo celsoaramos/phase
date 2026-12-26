@@ -29007,3 +29007,70 @@ fn clockwork_beast_stops_adding_counters_at_seven() {
 fn clockwork_beast_adds_up_to_x_below_its_ceiling() {
     assert_eq!(clockwork_beast(5, 1), 6);
 }
+
+const HEART_OF_BOGARDAN: &str = "Cumulative upkeep {2} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhen a player doesn't pay this enchantment's cumulative upkeep, this enchantment deals X damage to target player or planeswalker and each creature that player or that planeswalker's controller controls, where X is twice the number of age counters on this enchantment minus 2.";
+
+/// Mesa de 3: Heart of Bogardan de P0 com duas marcas de idade. Na manutenção
+/// a terceira entra e P0 não paga; o gatilho mira P1. Devolve a vida de P1 e
+/// o dano marcado nas criaturas de P1, P2 e P0.
+fn heart_of_bogardan() -> (i32, u32, u32, u32) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::Untap);
+    let heart = s
+        .add_enchantment_from_oracle(P0, "Heart of Bogardan", HEART_OF_BOGARDAN)
+        .id();
+    s.with_counter(heart, CounterType::Age, 2);
+    let p1_creature = s.add_creature(P1, "Muralha de P1", 0, 9).id();
+    let p2_creature = s.add_creature(P2, "Muralha de P2", 0, 9).id();
+    let p0_creature = s.add_creature(P0, "Muralha de P0", 0, 9).id();
+    let mut runner = s.build();
+    runner.advance_to_upkeep();
+    runner.resolve_top();
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::UnlessPayment { player, .. } if player == P0
+        ),
+        "P0 decide se paga: {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::PayUnlessCost { pay: false })
+        .expect("não paga");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Player(P1)),
+                    })
+                    .expect("mira P1");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    assert_eq!(
+        runner.state().objects[&heart].zone,
+        Zone::Graveyard,
+        "sem pagar, o Heart é sacrificado"
+    );
+    let damage = |id: ObjectId| runner.state().objects[&id].damage_marked;
+    (
+        life(&runner, P1),
+        damage(p1_creature),
+        damage(p2_creature),
+        damage(p0_creature),
+    )
+}
+
+/// Três marcas de idade quando não paga: X = 2 × 3 − 2 = 4 (o mana pago da
+/// última vez), em P1 e em cada criatura de P1, e só nelas.
+#[test]
+fn heart_of_bogardan_deals_the_last_upkeep_paid_to_a_player_and_their_creatures() {
+    assert_eq!(heart_of_bogardan(), (16, 4, 0, 0));
+}
