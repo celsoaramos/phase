@@ -1,4 +1,4 @@
-//! Planar Genesis conditional-hand-keep fence.
+//! Planar Genesis conditional hand keep.
 //!
 //! CARD TEXT (Planar Genesis, {G}{U} instant, Scryfall-verified):
 //! "Look at the top four cards of your library. You may put a land card from
@@ -6,14 +6,14 @@
 //! them into your hand. Put the rest on the bottom of your library in a random
 //! order."
 //!
-//! The conditional hand keep is an explicitly fenced gap: it lowers to a
-//! sibling receipt that no-ops at runtime, and NEVER enters the unconditional
-//! second-keep path. Before this change it did — every cast raised the land
-//! prompt followed by a phantom unconditional hand prompt.
+//! CR 608.2c: the hand keep is the "If you don't" branch — offered only when
+//! the land keep took nothing, and then mandatory. Taking the land raises no
+//! second prompt (the regression this file was written against: a phantom
+//! unconditional hand prompt after the land prompt).
 //!
 //! Bearing rulings (Ravenous Gigamole + its Tomakul Scrapsmith artifact twin):
 //! an impossible pick counts as "don't" — with no land among the looked-at
-//! cards the decline branch is taken, which here means no second prompt.
+//! cards the decline branch is taken, so a card goes to hand.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0};
 use engine::game::zones::create_object;
@@ -60,7 +60,7 @@ fn add_library_card(runner: &mut GameRunner, name: &str, core_type: CoreType) ->
 }
 
 /// The Priority-empty halt: no second DigChoice, no DigBottomOrder, and the
-/// stack is empty — the spell fully resolved and the fenced sibling no-opped.
+/// stack is empty — the spell fully resolved.
 fn assert_priority_empty(runner: &GameRunner) {
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
@@ -75,9 +75,9 @@ fn assert_priority_empty(runner: &GameRunner) {
 
 /// CR 608.2c + CR 608.2d + CR 701.20e: taking the land puts it onto
 /// the battlefield tapped, the other 3 are bottomed (as a set — random
-/// order), and the halt is Priority-empty with the hand untouched (the fenced
-/// sibling no-ops). THE REGRESSION ASSERTION is the halt: pre-fix a phantom
-/// unconditional hand prompt followed the land prompt.
+/// order), and the halt is Priority-empty with the hand untouched (the "If
+/// you don't" keep is not offered). THE REGRESSION ASSERTION is the halt: a
+/// phantom unconditional hand prompt once followed the land prompt.
 #[test]
 fn planar_genesis_take_land_enters_tapped_and_rests_bottomed() {
     let mut scenario = GameScenario::new();
@@ -162,7 +162,7 @@ fn planar_genesis_take_land_enters_tapped_and_rests_bottomed() {
     );
     assert!(
         st.players[0].hand.is_empty(),
-        "nothing went to hand — the fenced sibling no-ops"
+        "nothing went to hand — the land was put"
     );
     assert_eq!(
         st.objects[&sentinel].zone,
@@ -171,12 +171,63 @@ fn planar_genesis_take_land_enters_tapped_and_rests_bottomed() {
     );
 }
 
+/// CR 608.2c: after the land keep took nothing, the hand keep over the whole
+/// looked-at pile — exactly one card, not optional. Returns its prompt's
+/// selectable cards.
+fn assert_mandatory_hand_keep(runner: &mut GameRunner, looked: &[ObjectId]) -> Vec<ObjectId> {
+    let selectable = match &runner.state().waiting_for {
+        WaitingFor::DigChoice {
+            keep_count,
+            up_to,
+            kept_destination,
+            selectable_cards,
+            ..
+        } => {
+            assert_eq!(*keep_count, 1);
+            assert!(!up_to, "the hand keep is mandatory");
+            assert_eq!(*kept_destination, Some(Zone::Hand));
+            selectable_cards.clone()
+        }
+        other => panic!("expected the hand keep DigChoice, got {other:?}"),
+    };
+    let mut offered = selectable.clone();
+    offered.sort();
+    let mut expected = looked.to_vec();
+    expected.sort();
+    assert_eq!(offered, expected, "any looked-at card may go to hand");
+    assert!(
+        runner
+            .act(GameAction::SelectCards { cards: vec![] })
+            .is_err(),
+        "declining the hand keep is rejected"
+    );
+    selectable
+}
+
+/// The `looked` cards other than `kept` are the bottom of the library, as a
+/// set (random order), with the sentinel above them.
+fn assert_rest_bottomed(runner: &GameRunner, looked: &[ObjectId], kept: ObjectId) {
+    let st = runner.state();
+    let library: Vec<ObjectId> = st.players[0].library.iter().copied().collect();
+    assert_eq!(library.len(), 4, "three bottomed plus the sentinel");
+    let bottom: std::collections::HashSet<ObjectId> =
+        library[library.len() - 3..].iter().copied().collect();
+    let expected: std::collections::HashSet<ObjectId> =
+        looked.iter().copied().filter(|id| *id != kept).collect();
+    assert_eq!(bottom, expected, "the bottom three are the unkept cards");
+    assert_eq!(
+        st.objects[&kept].zone,
+        Zone::Hand,
+        "the kept card is in hand"
+    );
+}
+
 /// CR 608.2c + CR 608.2d: declining the land (empty submit on a prompt where
-/// the land IS selectable — the decline is a choice, not forced) bottoms all
-/// 4 with no second prompt. THE REGRESSION ASSERTION is the halt: pre-fix the
-/// phantom hand prompt appeared after the decline.
+/// the land IS selectable — the decline is a choice, not forced) takes the
+/// "If you don't" branch: one card of the four goes to hand, the other three
+/// to the bottom.
 #[test]
-fn planar_genesis_declined_land_bottoms_all_four_with_no_second_prompt() {
+fn planar_genesis_declined_land_puts_a_card_into_hand() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let mut builder =
@@ -219,30 +270,17 @@ fn planar_genesis_declined_land_bottoms_all_four_with_no_second_prompt() {
         .act(GameAction::SelectCards { cards: vec![] })
         .expect("declining the land keep must be accepted");
 
+    assert_mandatory_hand_keep(&mut runner, &looked);
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![looked[2]],
+        })
+        .expect("putting a card into hand is legal");
     assert_priority_empty(&runner);
     runner.advance_until_stack_empty();
 
+    assert_rest_bottomed(&runner, &looked, looked[2]);
     let st = runner.state();
-    for id in &looked {
-        assert_eq!(
-            st.objects[id].zone,
-            Zone::Library,
-            "declined-dig card {id:?} is back in the library"
-        );
-    }
-    let library: Vec<ObjectId> = st.players[0].library.iter().copied().collect();
-    assert_eq!(library.len(), 5, "four bottomed plus the sentinel");
-    let bottom: std::collections::HashSet<ObjectId> =
-        library[library.len() - 4..].iter().copied().collect();
-    assert_eq!(
-        bottom,
-        looked.iter().copied().collect(),
-        "the bottom four are exactly the looked-at cards"
-    );
-    assert!(
-        st.players[0].hand.is_empty(),
-        "nothing went to hand — the fenced sibling no-ops"
-    );
     assert!(
         st.battlefield.iter().all(|id| *id != land),
         "the declined land never entered"
@@ -256,9 +294,9 @@ fn planar_genesis_declined_land_bottoms_all_four_with_no_second_prompt() {
 
 /// CR 608.2c (Gigamole/Scrapsmith: an impossible pick counts as "don't"): with
 /// no land among the four, the zero-selectable prompt is driven explicitly
-/// with an empty submit — same bottom-all outcome, no second prompt.
+/// with an empty submit, and the "If you don't" hand keep follows.
 #[test]
-fn planar_genesis_no_lands_bottoms_all_four_with_no_second_prompt() {
+fn planar_genesis_no_lands_puts_a_card_into_hand() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let mut builder =
@@ -300,23 +338,18 @@ fn planar_genesis_no_lands_bottoms_all_four_with_no_second_prompt() {
         .act(GameAction::SelectCards { cards: vec![] })
         .expect("the empty submit on a zero-selectable prompt must be accepted");
 
+    assert_mandatory_hand_keep(&mut runner, &looked);
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![looked[0]],
+        })
+        .expect("putting a card into hand is legal");
     assert_priority_empty(&runner);
     runner.advance_until_stack_empty();
 
-    let st = runner.state();
-    for id in &looked {
-        assert_eq!(
-            st.objects[id].zone,
-            Zone::Library,
-            "looked-at card {id:?} is back in the library"
-        );
-    }
-    assert!(
-        st.players[0].hand.is_empty(),
-        "nothing went to hand — the fenced sibling no-ops"
-    );
+    assert_rest_bottomed(&runner, &looked, looked[0]);
     assert_eq!(
-        st.objects[&sentinel].zone,
+        runner.state().objects[&sentinel].zone,
         Zone::Library,
         "the card below the window is untouched"
     );

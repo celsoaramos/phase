@@ -6,7 +6,7 @@
 
 use crate::parser::oracle_nom::error::OracleError;
 use nom::branch::alt;
-use nom::bytes::complete::{tag, tag_no_case, take_until, take_while1};
+use nom::bytes::complete::{tag, tag_no_case, take_till1, take_until, take_while1};
 use nom::character::complete::{alphanumeric1, multispace1, satisfy};
 use nom::combinator::{
     all_consuming, consumed, eof, map, map_opt, map_res, not, opt, peek, value, verify,
@@ -2551,6 +2551,23 @@ fn parse_this_way_agent(input: &str) -> OracleResult<'_, ControllerRef> {
 /// interposed. The noun deliberately contributes nothing: the population's
 /// type content is already carried by the publisher and by `caused_by`.
 fn parse_this_way_anaphor(input: &str) -> OracleResult<'_, Option<TargetFilter>> {
+    // CR 608.2c: the bare relative clause "the card you exiled" closing the
+    // clause (Flesh: "where X is the power of the card you exiled") names the
+    // same chain set as "the card exiled this way". The ability's controller is
+    // the only exiler, so no member restriction applies (the exiled card may
+    // be an opponent's). Anything after it ("… exiled with ~") is another
+    // referent, so the clause must end here.
+    if let Ok((rest, _)) = (
+        opt(tag::<_, _, OracleError<'_>>("the ")),
+        parse_tracked_set_noun,
+        tag(" you "),
+        parse_this_way_participle,
+        peek(alt((eof, tag("."), tag(",")))),
+    )
+        .parse(input)
+    {
+        return Ok((rest, None));
+    }
     let (rest, (_, _, _, agent, _, _)) = (
         opt(tag("the ")),
         parse_tracked_set_noun,
@@ -6247,18 +6264,24 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
         // dealt to Grothama this turn by sources they controlled") narrows the
         // records to sources the iterated player controlled when the damage
         // was dealt; the record's source snapshot answers the past tense.
+        // CR 120.1 + CR 201.2a: "... by other sources named <name>" (Blazing
+        // Effigy) narrows the records to sources with that name other than
+        // this object, read from each record's source snapshot.
         map(
             (
                 opt(tag("amount of ")),
                 tag("damage dealt to "),
                 alt((tag("it"), tag("~"), tag("this creature"))),
                 opt(tag(" this turn")),
-                opt(value(
-                    TargetFilter::Typed(
-                        TypedFilter::default().controller(ControllerRef::ScopedPlayer),
+                opt(alt((
+                    value(
+                        TargetFilter::Typed(
+                            TypedFilter::default().controller(ControllerRef::ScopedPlayer),
+                        ),
+                        tag(" by sources they controlled"),
                     ),
-                    tag(" by sources they controlled"),
-                )),
+                    parse_damage_by_other_sources_named,
+                ))),
             ),
             |(_, _, _, _, source)| QuantityRef::DamageDealtThisTurn {
                 source: Box::new(source.unwrap_or(TargetFilter::Any)),
@@ -6272,6 +6295,25 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
         ),
     ))
     .parse(input)
+}
+
+/// CR 120.1 + CR 201.2a: " by other sources named <name>" after a
+/// damage-history phrase — sources with that name, excluding this object.
+fn parse_damage_by_other_sources_named(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, name) = preceded(
+        tag(" by other sources named "),
+        take_till1(|c: char| c == '.' || c == ','),
+    )
+    .parse(input)?;
+    Ok((
+        rest,
+        TargetFilter::Typed(TypedFilter::default().properties(vec![
+            FilterProp::Another,
+            FilterProp::Named {
+                name: name.trim().to_string(),
+            },
+        ])),
+    ))
 }
 
 /// CR 120.1: " by <card type>s" after a damage-history phrase names the
@@ -9483,6 +9525,16 @@ fn parse_number_of_object_colors_tail(input: &str) -> OracleResult<'_, QuantityR
     let (rest, scope) = alt((
         value(ObjectScope::EventSource, tag("colors that spell is")),
         value(ObjectScope::Recipient, tag("colors it is")),
+        // CR 608.2c + CR 608.2h: "colors that creature was" (Bound) — the
+        // object a preceding instruction acted on, read as it last existed.
+        value(
+            ObjectScope::Demonstrative,
+            (
+                tag("colors that "),
+                alt((tag("creature"), tag("permanent"))),
+                alt((tag(" was"), tag(" is"))),
+            ),
+        ),
         |i| {
             let (rest, _) = tag("colors of ").parse(i)?;
             let (rest, scope) = parse_object_prepositional_scope(rest)?;
@@ -14626,6 +14678,24 @@ mod tests {
         assert_eq!(rest, "");
     }
 
+    /// CR 608.2c + CR 608.2h: "the number of colors that creature was" (Bound)
+    /// names the object an earlier instruction acted on.
+    #[test]
+    fn parse_number_of_colors_that_creature_was() {
+        use crate::types::ability::{ColorCountPool, ObjectScope};
+        let (rest, q) = parse_quantity_ref("the number of colors that creature was").unwrap();
+        assert_eq!(
+            q,
+            QuantityRef::ObjectColorCount {
+                scope: ObjectScope::Demonstrative,
+                among: ColorCountPool::AllColors,
+            }
+        );
+        assert_eq!(rest, "");
+        // A noun the demonstrative arm does not name is not read as one.
+        assert!(parse_quantity_ref("the number of colors that player was").is_err());
+    }
+
     /// CR 105.1 + CR 601.2f + CR 115.1: generalized "color of <object>" for-each.
     #[test]
     fn parse_for_each_of_the_chosen_colors_the_object_is() {
@@ -19435,6 +19505,36 @@ mod tests {
         assert_eq!(q_the, q);
     }
 
+    /// CR 120.1 + CR 201.2a: "damage dealt to this creature this turn by other
+    /// sources named <name>" (Blazing Effigy) narrows the self-damage records
+    /// to other sources with that name.
+    #[test]
+    fn damage_dealt_to_self_by_other_sources_named() {
+        let (rest, q) = parse_damage_dealt_this_turn_ref(
+            "the amount of damage dealt to this creature this turn by other sources named Blazing Effigy",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            q,
+            QuantityRef::DamageDealtThisTurn {
+                source: Box::new(TargetFilter::Typed(TypedFilter::default().properties(
+                    vec![
+                        FilterProp::Another,
+                        FilterProp::Named {
+                            name: "Blazing Effigy".to_string(),
+                        },
+                    ]
+                ))),
+                target: Box::new(TargetFilter::SelfRef),
+                aggregate: AggregateFunction::Sum,
+                group_by: None,
+                damage_kind: DamageKindFilter::Any,
+                channel: DamageChannel::Total,
+            }
+        );
+    }
+
     /// Regression: Chandra's Incinerator phrasing still parses to the
     /// Opponent-scoped, noncombat-only Sum reference.
     #[test]
@@ -19774,6 +19874,38 @@ mod tests {
                 other => panic!("{phrase:?} must be a ChainSet TrackedSetAggregate, got {other:?}"),
             }
         }
+    }
+
+    /// CR 608.2c: the bare relative clause "the card you exiled" (Flesh:
+    /// "where X is the power of the card you exiled") names the chain tracked
+    /// set with no member restriction, like "the card exiled this way". A
+    /// referent that continues ("… you exiled with ~") is a different set and
+    /// is not claimed by this form.
+    #[test]
+    fn tracked_set_anaphor_bare_you_relative_clause_binds() {
+        let (rest, q) = parse_quantity_ref("the power of the card you exiled")
+            .expect("the bare relative clause must bind");
+        assert_eq!(rest, "");
+        match q {
+            QuantityRef::PropertyAggregate(aggregate) => {
+                assert_eq!(aggregate.function(), AggregateFunction::Sum);
+                assert_eq!(aggregate.property(), ObjectProperty::Power);
+                assert_eq!(
+                    aggregate.source(),
+                    &CardTypeSetSource::TrackedSet {
+                        set: crate::types::ability::TrackedAnaphorSource::ChainSet,
+                        caused_by: None,
+                        filter: None,
+                    }
+                );
+            }
+            other => panic!("expected a ChainSet aggregate, got {other:?}"),
+        }
+        let continued = parse_this_way_anaphor("the card you exiled with ~");
+        assert!(
+            !matches!(continued, Ok((rest, None)) if rest.starts_with(" with")),
+            "a continued referent must not be read as the bare chain set: {continued:?}"
+        );
     }
 
     /// CR 202.3 + CR 608.2c (issue #1718 — Ovika, Enigma Goliath): the

@@ -2324,10 +2324,15 @@ pub(crate) enum ChooseImperativeAst {
     /// `min`/`max` carry the printed quantifier ("a"/"an"/"another" → `(1, Some(1))`,
     /// "up to N" → `(0, Some(N))` with a dynamic N collapsing to `None`,
     /// "any number of" → `(0, None)`).
+    ///
+    /// `selection` is `Random` when the noun carries "at random" (Metzali,
+    /// Tower of Triumph's "a creature at random that attacked this turn"):
+    /// CR 608.2d's announced choice is replaced by the game's random pick.
     BattlefieldObject {
         filter: TargetFilter,
         min: u32,
         max: Option<u32>,
+        selection: crate::types::ability::CardSelectionMode,
     },
     /// CR 115.10a + CR 608.2d: "choose an object and a player" makes two
     /// untargeted choices during resolution, in the printed order.

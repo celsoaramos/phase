@@ -7105,6 +7105,76 @@ fn where_x_times_kicked_uses_kicker_count() {
     );
 }
 
+/// CR 107.3: "twice <quantity>" scales a where-X quantity the CDA grammar
+/// does not read itself (Dwarven Shrine's name census over all graveyards),
+/// exactly like the unscaled form (Aven Shrine).
+#[test]
+fn where_x_multiplier_scales_any_where_x_quantity() {
+    let plain = parse_where_x_quantity_expression(
+        "the number of cards in all graveyards with the same name as that spell",
+    )
+    .expect("the unscaled census parses");
+    for (phrase, factor) in [
+        (
+            "twice the number of cards in all graveyards with the same name as that spell",
+            2,
+        ),
+        (
+            "three times the number of cards in all graveyards with the same name as that spell",
+            3,
+        ),
+    ] {
+        assert_eq!(
+            parse_where_x_quantity_expression(phrase),
+            Some(QuantityExpr::Multiply {
+                factor,
+                inner: Box::new(plain.clone()),
+            }),
+            "{phrase}"
+        );
+    }
+}
+
+/// CR 608.2c: an instruction that moves the chain set itself ("Return those
+/// cards to your hand") keeps that set as the antecedent of "their total mana
+/// value" (Song of Inspiration's 15+ row); with no such instruction the
+/// pronoun has no antecedent in a spell and stays an honest gap.
+#[test]
+fn moving_the_chain_set_keeps_it_as_the_their_antecedent() {
+    let def = parse_effect_chain(
+        "Return those cards to your hand. You gain life equal to their total mana value.",
+        AbilityKind::Spell,
+    );
+    let gain = def.sub_ability.as_deref().expect("gain life clause");
+    let Effect::GainLife { amount, .. } = gain.effect.as_ref() else {
+        panic!("expected GainLife, got {:?}", gain.effect);
+    };
+    let QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(aggregate),
+    } = amount
+    else {
+        panic!("expected an aggregate, got {amount:?}");
+    };
+    assert_eq!(aggregate.property(), ObjectProperty::ManaValue);
+    assert!(
+        matches!(
+            aggregate.source(),
+            CardTypeSetSource::TrackedSet {
+                set: crate::types::ability::TrackedAnaphorSource::ChainSet,
+                ..
+            }
+        ),
+        "{:?}",
+        aggregate.source()
+    );
+
+    let lone = parse_effect_chain(
+        "You gain life equal to their total mana value.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(lone.effect.as_ref(), Effect::Unimplemented { .. }));
+}
+
 #[test]
 fn where_x_times_mutated_reads_the_mutation_count() {
     assert_eq!(
@@ -49019,13 +49089,11 @@ fn delayed_blast_fireball_bare_exile_instead_unchanged() {
 
 /// CR 701.20e + CR 608.2d + CR 608.2c: the WHOLE Planar Genesis card (verbatim
 /// Oracle text) parses to a Dig with the first keep intact (optional land to
-/// the battlefield tapped, rest to library bottom random) and NO unconditional
-/// second keep — the conditional hand keep fences to an explicit sibling
-/// receipt. No parse warnings: the fenced unit owns its receipt so its own
-/// detectors stay silent. (Previously the conditional keep entered the
-/// unconditional second-keep path with zero warnings — the silent lie.)
+/// the battlefield tapped, rest to library bottom random) and the "If you
+/// don't" hand keep on the second-keep carrier, gated on the first keep taking
+/// nothing (`IfFirstKeptNone`) and mandatory. No receipt, no parse warnings.
 #[test]
-fn planar_genesis_full_card_conditional_second_keep_fenced() {
+fn planar_genesis_full_card_gated_second_keep() {
     let parsed = parse_oracle_text(
         "Look at the top four cards of your library. You may put a land card from among them onto the battlefield tapped. If you don't, put a card from among them into your hand. Put the rest on the bottom of your library in a random order.",
         "Planar Genesis",
@@ -49067,27 +49135,24 @@ fn planar_genesis_full_card_conditional_second_keep_fenced() {
             assert!(*enter_tapped, "the land keep enters tapped");
             assert_eq!(*rest_destination, Some(Zone::Library));
             assert_eq!(*rest_order, DigRestOrder::Random);
-            assert!(
-                second_keep.is_none(),
-                "the conditional hand keep must not enter the unconditional carrier, got {second_keep:?}"
+            let second = second_keep
+                .as_ref()
+                .expect("the hand keep rides the second-keep carrier");
+            assert_eq!(
+                second.gate,
+                crate::types::ability::DigSecondKeepGate::IfFirstKeptNone
             );
+            assert_eq!(second.destination, Some(Zone::Hand));
+            assert_eq!(second.keep_count, Some(1));
+            assert!(!second.up_to, "the hand keep is mandatory");
+            assert!(matches!(second.filter, TargetFilter::Any));
         }
         other => panic!("must parse to a Dig, got {other:?}"),
     }
-    let sibling = root
-        .sub_ability
-        .as_deref()
-        .expect("the fenced keep must lower to a sibling receipt");
-    let Effect::Unimplemented { name, .. } = &*sibling.effect else {
-        panic!(
-            "sibling must be the fence receipt, got {:?}",
-            sibling.effect
-        );
-    };
-    assert_eq!(
-        name,
-        super::sequence::CONDITIONAL_SECOND_KEEP_UNSUPPORTED_SHAPE,
-        "sibling must mint the conditional-second-keep receipt"
+    assert!(
+        root.sub_ability.is_none(),
+        "no sibling receipt, got {:?}",
+        root.sub_ability
     );
     assert!(
         parsed.parse_warnings.is_empty(),
@@ -94971,6 +95036,7 @@ fn gate_a_requires_chain_context_head_and_reader() {
             ),
             min: 1,
             max: Some(1),
+            selection: CardSelectionMode::Chosen,
         }),
         "Gate A must recognize the Zenos head chunk"
     );
@@ -95019,6 +95085,7 @@ fn gate_a_requires_chain_context_head_and_reader() {
         filter: TargetFilter::Typed(tf),
         min: 1,
         max: Some(1),
+        selection: CardSelectionMode::Chosen,
     }) = tmb_head_led
     else {
         panic!("the head-led TMB chunk must fire, got {tmb_head_led:?}");
@@ -95053,6 +95120,71 @@ fn gate_a_requires_chain_context_head_and_reader() {
 /// bare count of 1. The composite axis matters because the class predicate
 /// admits `Or` of typed legs — "another " must reach every leg, not just a lone
 /// `Typed`.
+#[test]
+fn leading_this_turn_window_opens_an_inline_delayed_trigger() {
+    // CR 603.7b: "This turn, whenever <condition>, <effect>" (Harsh Justice)
+    // is the same end-of-turn delayed trigger as "whenever <condition> this
+    // turn, <effect>"; the effect stays inside the trigger.
+    let def = parse_effect_chain(
+        "This turn, whenever an attacking creature deals combat damage to you, it deals that much damage to its controller.",
+        AbilityKind::Spell,
+    );
+    let Effect::CreateDelayedTrigger { effect, .. } = &*def.effect else {
+        panic!("expected a delayed trigger, got {:?}", def.effect);
+    };
+    assert!(matches!(&*effect.effect, Effect::DealDamage { .. }));
+    assert!(def.sub_ability.is_none());
+    // Without "whenever" the leading window stays the clause's duration.
+    let pump = parse_effect_chain(
+        "This turn, creatures you control get +1/+1.",
+        AbilityKind::Spell,
+    );
+    assert!(!matches!(
+        &*pump.effect,
+        Effect::CreateDelayedTrigger { .. }
+    ));
+}
+
+#[test]
+fn battlefield_object_choice_at_random_is_the_games_pick() {
+    // CR 608.2d (override): "choose a creature at random that attacked this
+    // turn" (Metzali, Tower of Triumph) — the relative clause still restricts
+    // the noun, and the pick is random at resolution, not an announced target.
+    let def = parse_effect_chain(
+        "Choose a creature at random that attacked this turn. Destroy that creature.",
+        AbilityKind::Activated,
+    );
+    let Effect::ChooseObjectsIntoTrackedSet {
+        filter: TargetFilter::Typed(tf),
+        cardinality,
+        ..
+    } = &*def.effect
+    else {
+        panic!("expected a tracked-set choice, got {:?}", def.effect);
+    };
+    assert!(tf
+        .properties
+        .iter()
+        .any(|p| matches!(p, FilterProp::AttackedThisTurn { .. })));
+    assert_eq!(
+        *cardinality,
+        Some(crate::types::ability::ObjectSelectionCardinality::AtRandom { count: 1 })
+    );
+    assert_eq!(def.target_selection_mode, TargetSelectionMode::Chosen);
+    // Without the qualifier the controller chooses.
+    let chosen = parse_effect_chain(
+        "Choose a creature that attacked this turn. Destroy that creature.",
+        AbilityKind::Activated,
+    );
+    assert!(matches!(
+        &*chosen.effect,
+        Effect::ChooseObjectsIntoTrackedSet {
+            cardinality: None,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn battlefield_object_choice_another_scopes_out_the_source() {
     use crate::parser::oracle_ir::ast::ChooseImperativeAst;
@@ -95101,6 +95233,7 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             filter: with_another.clone(),
             min: 1,
             max: Some(1),
+            selection: CardSelectionMode::Chosen,
         }),
         "\"choose another …\" must carry FilterProp::Another"
     );
@@ -95113,6 +95246,7 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             filter: with_another_composite.clone(),
             min: 1,
             max: Some(1),
+            selection: CardSelectionMode::Chosen,
         }),
         "\"choose another …\" must reach EVERY typed leg of a composite class"
     );
@@ -95125,6 +95259,7 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             filter: plain.clone(),
             min: 1,
             max: Some(1),
+            selection: CardSelectionMode::Chosen,
         }),
         "\"choose a …\" must stay a bare count of 1 with no source exclusion"
     );
@@ -95137,6 +95272,7 @@ fn battlefield_object_choice_another_scopes_out_the_source() {
             filter: plain_an,
             min: 1,
             max: Some(1),
+            selection: CardSelectionMode::Chosen,
         }),
         "\"choose an …\" must stay a bare count of 1 with no source exclusion"
     );

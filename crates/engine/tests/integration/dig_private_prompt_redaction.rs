@@ -55,8 +55,8 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::visibility::{filter_state_for_unseated_viewer, filter_state_for_viewer};
 use engine::game::zones::create_object;
 use engine::types::ability::{
-    DigRestOrder, Effect, QuantityExpr, ResolvedAbility, RevealUntilDisposition, TargetFilter,
-    TypedFilter,
+    DigRestOrder, DigSecondKeepGate, Effect, QuantityExpr, ResolvedAbility, RevealUntilDisposition,
+    TargetFilter, TypedFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -362,10 +362,12 @@ fn pg_first_prompt_hides_eligibility_across_land_counts() {
                     *selectable_cards, pause.land_ids,
                     "chooser sees the true {lands}-land eligibility"
                 );
-                assert!(
-                    second_keep.is_none(),
-                    "the conditional hand keep is fenced: no pending payload"
-                );
+                // CR 608.2c: the "If you don't" hand keep is pending, gated
+                // on this keep taking nothing, and mandatory.
+                let pending = second_keep.as_ref().expect("the hand keep is pending");
+                assert_eq!(pending.gate, DigSecondKeepGate::IfFirstKeptNone);
+                assert_eq!(pending.destination, Some(Zone::Hand));
+                assert_eq!((pending.keep_count, pending.up_to), (1, false));
                 assert_eq!(*public_keep_count, Some(1), "printed count carried");
             }
             other => panic!("expected DigChoice, got {other:?}"),
@@ -388,7 +390,7 @@ fn pg_first_prompt_hides_eligibility_across_land_counts() {
                 assert_placeholders(selectable_cards, 4, "opponent selectables");
                 assert!(
                     second_keep.is_none(),
-                    "no pending payload to strip (fence-consistent)"
+                    "the pending hand keep is not projected to non-choosers"
                 );
                 assert_eq!(*public_keep_count, Some(1));
             }
@@ -445,7 +447,8 @@ fn pg_first_prompt_opponent_views_agree_across_land_counts() {
 
 /// R1 hostile: CR 608.2d + CR 701.20e — a 0-land pile projects the FULL pile
 /// (4 placeholders, not 0) with the printed count; the empty submit on the
-/// `up_to` prompt bottoms all four (`kept.len() <= keep_count` gate).
+/// `up_to` prompt is accepted (`kept.len() <= keep_count` gate) and, CR 608.2c,
+/// takes the "If you don't" branch: one card to hand, three to the bottom.
 #[test]
 fn pg_zero_land_pile_projects_full_pile_and_completes_on_empty_submit() {
     let mut pause = pg_first_prompt(0, 4);
@@ -479,19 +482,30 @@ fn pg_zero_land_pile_projects_full_pile_and_completes_on_empty_submit() {
         .runner
         .act(GameAction::SelectCards { cards: vec![] })
         .expect("declining on an up_to prompt must be accepted");
+    let kept = pause.looked[1];
+    pause
+        .runner
+        .act(GameAction::SelectCards { cards: vec![kept] })
+        .expect("the hand keep takes one card");
     assert_priority_empty(&pause.runner);
     pause.runner.advance_until_stack_empty();
     let st = pause.runner.state();
     let library: Vec<ObjectId> = st.players[0].library.iter().copied().collect();
-    assert_eq!(library.len(), 5, "four bottomed plus the sentinel");
+    assert_eq!(library.len(), 4, "three bottomed plus the sentinel");
     let bottom: std::collections::HashSet<ObjectId> =
-        library[library.len() - 4..].iter().copied().collect();
+        library[library.len() - 3..].iter().copied().collect();
     assert_eq!(
         bottom,
-        pause.looked.iter().copied().collect(),
-        "the bottom four are exactly the looked-at cards"
+        pause
+            .looked
+            .iter()
+            .copied()
+            .filter(|id| *id != kept)
+            .collect(),
+        "the bottom three are exactly the unkept cards"
     );
-    assert!(st.players[0].hand.is_empty(), "nothing went to hand");
+    assert_eq!(st.players[0].hand.len(), 1, "one card went to hand");
+    assert_eq!(st.objects[&kept].zone, Zone::Hand);
     assert!(st.battlefield.is_empty(), "no land entered");
 }
 

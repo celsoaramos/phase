@@ -26251,6 +26251,40 @@ pub struct DigSecondKeep {
     /// `Effect::ChangeZone.enter_with_counters`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enter_with_counters: Vec<(CounterType, QuantityExpr)>,
+    /// CR 608.2c: whether the second keep depends on the first. `Always` is
+    /// the independent second selection (Wakanda Forever!); `IfFirstKeptNone`
+    /// is "You may put a land card from among them onto the battlefield
+    /// tapped. If you don't, put a card from among them into your hand"
+    /// (Planar Genesis).
+    #[serde(default, skip_serializing_if = "DigSecondKeepGate::is_always")]
+    pub gate: DigSecondKeepGate,
+}
+
+/// CR 608.2c: when a [`DigSecondKeep`] is offered, read against the first
+/// keep's settled selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DigSecondKeepGate {
+    /// Offered whatever the first keep took.
+    #[default]
+    Always,
+    /// "If you don't, ..." — offered only when the first (optional) keep took
+    /// no card.
+    IfFirstKeptNone,
+}
+
+impl DigSecondKeepGate {
+    pub fn is_always(&self) -> bool {
+        matches!(self, Self::Always)
+    }
+
+    /// CR 608.2c: whether the second keep is offered after the first keep
+    /// settled on `first_kept` cards.
+    pub fn offers_after(self, first_kept: usize) -> bool {
+        match self {
+            Self::Always => true,
+            Self::IfFirstKeptNone => first_kept == 0,
+        }
+    }
 }
 
 /// CR 608.2d + CR 608.2e: what a player other than the controller is asked to

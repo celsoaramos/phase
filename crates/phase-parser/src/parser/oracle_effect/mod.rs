@@ -3345,13 +3345,35 @@ fn mass_tail_names_whole_population(text: &str, ctx: &ParseContext) -> bool {
 
 /// CR 110.2 + CR 608.2c: a resolution-scoped `Choose(Opponent)` followed by
 /// `GainControl` names the chosen opponent as the new controller ("an
-/// opponent gains control of ..."). The runtime binds that recipient only for
-/// the source itself (`SelfRef`, Wishclaw Talisman's "an opponent gains
-/// control of ~"); for any other object set ("tap Rohgahh and all creatures
-/// named Kobolds of Kher Keep, then an opponent gains control of them")
-/// `GainControl` would hand control to the ability's controller instead. Fail
-/// closed so the card stays an honest gap rather than a wrong green.
+/// opponent gains control of ..."). For the source itself (`SelfRef`, Wishclaw
+/// Talisman's "an opponent gains control of ~") the `GainControl` runtime
+/// already binds that recipient. For any other object ("draw cards equal to
+/// the mana value of target artifact or creature you control. An opponent
+/// gains control of that permanent", Fateful Handoff) `GainControl` would
+/// hand control to the ability's controller, so the clause becomes a
+/// `GiveControl` whose recipient is that choice: the Nth player chosen in this
+/// resolution (`ControllerRef::ChosenPlayer`), N counting the chain's earlier
+/// player choices.
+///
+/// The rewrite needs the handed object to be the declared target, which holds
+/// only when no earlier instruction acted on an object: then the target is the
+/// sole object antecedent. After an instruction on an object set ("tap Rohgahh
+/// and all creatures named Kobolds of Kher Keep, then an opponent gains control
+/// of them") `ParentTarget` does not name that set, so the clause fails closed
+/// and the card stays an honest gap rather than a wrong green.
 pub(super) fn fail_closed_chosen_recipient_gain_control(ability: &mut AbilityDefinition) {
+    bind_chosen_recipient_gain_control(ability, 0, false);
+}
+
+fn bind_chosen_recipient_gain_control(
+    ability: &mut AbilityDefinition,
+    chosen_before: u8,
+    object_named_before: bool,
+) {
+    let chooses_player = match ability.effect.as_ref() {
+        Effect::Choose { choice_type, .. } => choice_type.chooses_player(),
+        _ => false,
+    };
     let chooses_opponent = matches!(
         ability.effect.as_ref(),
         Effect::Choose {
@@ -3359,22 +3381,38 @@ pub(super) fn fail_closed_chosen_recipient_gain_control(ability: &mut AbilityDef
             ..
         }
     );
+    let chosen_through = chosen_before + u8::from(chooses_player);
+    let object_named_through = object_named_before
+        || ability
+            .effect
+            .target_filter()
+            .is_some_and(|filter| !filter.is_player_scope());
     if let Some(sub) = ability.sub_ability.as_deref_mut() {
-        if chooses_opponent
-            && matches!(
-                sub.effect.as_ref(),
-                Effect::GainControl { target } if !matches!(target, TargetFilter::SelfRef)
-            )
-        {
-            *sub.effect = Effect::unimplemented(
-                "chosen_recipient_gain_control",
-                "an opponent gains control of objects other than the source",
-            );
+        if chooses_opponent {
+            if let Effect::GainControl { target } = sub.effect.as_ref() {
+                if matches!(target, TargetFilter::SelfRef) {
+                    // The runtime binds the chosen recipient for the source.
+                } else if object_named_through {
+                    *sub.effect = Effect::unimplemented(
+                        "chosen_recipient_gain_control",
+                        "an opponent gains control of objects other than the source",
+                    );
+                } else {
+                    *sub.effect = Effect::GiveControl {
+                        target: target.clone(),
+                        recipient: TargetFilter::Typed(TypedFilter::default().controller(
+                            ControllerRef::ChosenPlayer {
+                                index: chosen_through - 1,
+                            },
+                        )),
+                    };
+                }
+            }
         }
-        fail_closed_chosen_recipient_gain_control(sub);
+        bind_chosen_recipient_gain_control(sub, chosen_through, object_named_through);
     }
     if let Some(els) = ability.else_ability.as_deref_mut() {
-        fail_closed_chosen_recipient_gain_control(els);
+        bind_chosen_recipient_gain_control(els, chosen_through, object_named_through);
     }
 }
 
@@ -4312,6 +4350,14 @@ fn has_unless_clause(text: &str) -> bool {
 /// introduce its effect clause.
 const DELAYED_TRIGGER_WINDOWS: [&str; 2] = [" this turn, ", " this combat, "];
 
+/// CR 603.7b: the "this turn" window may lead the clause instead of closing
+/// the condition ("This turn, whenever an attacking creature deals combat
+/// damage to you, …" — Harsh Justice). Same window, same end-of-turn expiry;
+/// consumes it and returns the "whenever …" remainder.
+pub(super) fn strip_leading_this_turn_window(input: &str) -> OracleResult<'_, ()> {
+    value((), terminated(tag("this turn, "), peek(tag("whenever ")))).parse(input)
+}
+
 /// CR 603.7b: Parse "whenever [trigger condition] this turn, [effect]" delayed triggers.
 /// (Also "whenever [trigger condition] this combat, [effect]".)
 /// These create multi-fire delayed triggers that persist until end of turn.
@@ -4595,6 +4641,14 @@ fn try_parse_whenever_this_turn_from<'a>(
     unwindowed: UnwindowedWhenever,
 ) -> Option<(ParsedEffectClause, Option<&'a str>)> {
     let source_text = tp.original;
+    // A leading "this turn, " window: the condition then ends at the clause's
+    // own effect boundary, and the expiry is the default end of turn. Read
+    // before the stated-duration intercept, which takes "this turn" for a
+    // clause duration and has no delayed-trigger expiry for it.
+    let (tp, leading_window) = match strip_leading_this_turn_window(tp.lower) {
+        Ok((rest, ())) => (tp.split_at(tp.lower.len() - rest.len()).1, true),
+        Err(_) => (tp, false),
+    };
     // CR 603.7b: capture a leading stated duration as the delayed trigger's
     // EXPIRY (its own lifetime), not the enclosing clause's duration. This runs
     // at the head so it precedes the outer `strip_leading_duration` dispatch site,
@@ -4698,7 +4752,12 @@ fn try_parse_whenever_this_turn_from<'a>(
         // CR 113.6m + CR 603.7b: a standalone spell line with no window and no
         // consumed duration is a printed trigger (Killian's Confidence,
         // Thunderblade Charge: graveyard abilities), not a delayed one.
-        None if unwindowed == UnwindowedWhenever::PrintedLine && leading.is_none() => return None,
+        None if unwindowed == UnwindowedWhenever::PrintedLine
+            && leading.is_none()
+            && !leading_window =>
+        {
+            return None
+        }
         None => {
             let boundary = crate::parser::oracle_trigger::find_effect_boundary(tp.lower)?;
             let (before, _) = tp.split_at(boundary);
@@ -4760,7 +4819,7 @@ fn try_parse_whenever_this_turn_from<'a>(
         spell_anaphor_binding: SpellAnaphorBinding::EventSource,
         ..ParseContext::default()
     };
-    let admission = if leading.is_none() {
+    let admission = if leading.is_none() && !leading_window {
         parse_delayed_this_turn_head(tp)
             .map(|(head, body)| (delayed_player_damage_admission(head), body))
     } else {
@@ -54397,6 +54456,19 @@ fn publishes_aggregate_set_from_resolution(effect: &Effect) -> bool {
         // opponent controls. Angrath deals damage to that player equal to their
         // total power.").
         || matches!(effect, Effect::Destroy { .. } | Effect::DestroyAll { .. })
+        // CR 608.2c: an instruction that moves the chain set itself ("Return
+        // those cards to your hand", Song of Inspiration) keeps that same set
+        // as the antecedent of "their total mana value" in the next one.
+        || matches!(
+            effect,
+            Effect::Bounce {
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            } | Effect::ChangeZone {
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        )
         || matches!(effect, Effect::RevealTop { .. })
         || matches!(
             effect,

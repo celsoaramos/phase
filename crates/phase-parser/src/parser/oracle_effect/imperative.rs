@@ -6378,7 +6378,8 @@ fn parse_hand_reveal_target_and_card_filter(
             alt((tag::<_, _, OracleError<'_>>(noun_in), tag(noun_from))),
         )
         .parse(after_quantifier) else {
-            return (TargetFilter::Any, TargetFilter::None, cardinality);
+            return parse_qualified_hand_reveal_descriptor(after_quantifier, cardinality, ctx)
+                .unwrap_or((TargetFilter::Any, TargetFilter::None, cardinality));
         };
         let target = parse_hand_possessive_target(hand_phrase)
             .map(|(_, target)| resolve_scoped_hand_owner(target, ctx))
@@ -6443,6 +6444,42 @@ fn parse_hand_reveal_target_and_card_filter(
             ObjectSelectionCardinality::SINGLE,
         )
     }
+}
+
+/// CR 701.20a + CR 107.1c: a hand reveal whose card noun carries a qualifier
+/// before the hand phrase ("creature cards with power 5 or greater from your
+/// hand" — Sacellum Godspeaker; "cards with {X} in their mana cost in your
+/// hand" — Rosheen, Roaring Prophet). The hand phrase is the clause's tail;
+/// the whole descriptor, noun and qualifier, reads through the shared type
+/// phrase grammar, and must be consumed in full.
+fn parse_qualified_hand_reveal_descriptor(
+    after_quantifier: &str,
+    cardinality: ObjectSelectionCardinality,
+    ctx: &ParseContext,
+) -> Option<(TargetFilter, TargetFilter, ObjectSelectionCardinality)> {
+    let (offset, target, _) =
+        nom_primitives::scan_at_word_boundaries_with_offset(after_quantifier, |input| {
+            preceded(
+                alt((tag("from "), tag("in "))),
+                terminated(parse_hand_possessive_target, (opt(tag(".")), eof)),
+            )
+            .parse(input)
+        })?;
+    let descriptor = after_quantifier[..offset].trim_end();
+    let (qualifier, head) = terminated(take_until::<_, _, OracleError<'_>>("cards"), tag("cards"))
+        .parse(descriptor)
+        .ok()?;
+    if !(head.is_empty() || head.ends_with(' ')) || !qualifier.starts_with(' ') {
+        return None;
+    }
+    let singular = format!("{head}card{qualifier}");
+    let (filter, rem) =
+        parse_type_phrase_folding_with_ctx(&singular, &mut ctx.clone_player_antecedents());
+    if !rem.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_) | TargetFilter::Or { .. })
+    {
+        return None;
+    }
+    Some((resolve_scoped_hand_owner(target, ctx), filter, cardinality))
 }
 
 pub(super) fn lower_hand_reveal_ast(ast: HandRevealImperativeAst) -> Effect {
@@ -7026,7 +7063,7 @@ fn parse_battlefield_object_choice_core(
     rest: &str,
     rest_lower: &str,
     ctx: &mut ParseContext,
-) -> Option<(TargetFilter, u32, Option<u32>)> {
+) -> Option<(TargetFilter, u32, Option<u32>, CardSelectionMode)> {
     let (min, max, after_lower, count_word) =
         if let Ok((after, _)) = tag::<_, _, OracleError<'_>>("any number of ").parse(rest_lower) {
             (0u32, None, after, CountWord::Plain)
@@ -7053,7 +7090,24 @@ fn parse_battlefield_object_choice_core(
         };
     // Map the lowercase remainder back to the original chunk text.
     let after = &rest[rest.len() - after_lower.len()..];
+    // CR 608.2d (override): an "at random" qualifier on the noun is read by the
+    // target parser, which marks the context's announce-time selection mode.
+    // This choice is made at resolution, so the mode belongs to the choice
+    // itself, not to the ability's target announcement: take it back here.
+    let saved_mode = ctx.target_selection_mode;
     let (mut filter, remainder) = parse_target_with_ctx(after.trim_end(), ctx);
+    let selection = if matches!(ctx.target_selection_mode, TargetSelectionMode::Random)
+        && !matches!(saved_mode, TargetSelectionMode::Random)
+    {
+        ctx.target_selection_mode = saved_mode;
+        CardSelectionMode::Random
+    } else {
+        CardSelectionMode::Chosen
+    };
+    // A random pick needs a definite count.
+    if selection == CardSelectionMode::Random && max.is_none() {
+        return None;
+    }
     // Optional clause terminator ("." or ",") after a whole-phrase filter parse.
     let remainder = opt(alt((tag::<_, _, OracleError<'_>>("."), tag(","))))
         .parse(remainder.trim_end())
@@ -7080,7 +7134,7 @@ fn parse_battlefield_object_choice_core(
     if matches!(count_word, CountWord::SourceExclusion) {
         add_another_to_filter_recursive(&mut filter);
     }
-    Some((filter, min, max))
+    Some((filter, min, max, selection))
 }
 
 /// CR 607.2d + CR 608.2c: Gate A — is this "choose …" chunk a standalone,
@@ -7112,8 +7166,14 @@ fn try_parse_choose_battlefield_object(
     if !nom_target::chain_text_mentions_chosen_object(chain_lower) {
         return None;
     }
-    let (filter, min, max) = parse_battlefield_object_choice_core(rest, rest_lower, ctx)?;
-    Some(ChooseImperativeAst::BattlefieldObject { filter, min, max })
+    let (filter, min, max, selection) =
+        parse_battlefield_object_choice_core(rest, rest_lower, ctx)?;
+    Some(ChooseImperativeAst::BattlefieldObject {
+        filter,
+        min,
+        max,
+        selection,
+    })
 }
 
 /// CR 115.10a + CR 608.2d: the object and player are chosen during resolution.
@@ -7131,12 +7191,13 @@ fn try_parse_choose_object_and_player(
         .0
         .trim_end();
     let mut choice_ctx = ctx.clone();
-    let (object, min, max) = parse_battlefield_object_choice_core(
+    let (object, min, max, selection) = parse_battlefield_object_choice_core(
         object_text.original,
         object_text.lower,
         &mut choice_ctx,
     )?;
-    if min != 1 || max != Some(1) {
+    // The object-and-player choice carries no random pick.
+    if min != 1 || max != Some(1) || selection != CardSelectionMode::Chosen {
         return None;
     }
     // CR 608.2d + CR 115.10a: the object and player are chosen while the effect is
@@ -7611,8 +7672,14 @@ fn try_parse_choose_unclaimed_battlefield_object(
     if names_player_anaphor {
         return None;
     }
-    let (filter, min, max) = parse_battlefield_object_choice_core(rest, rest_lower, ctx)?;
-    Some(ChooseImperativeAst::BattlefieldObject { filter, min, max })
+    let (filter, min, max, selection) =
+        parse_battlefield_object_choice_core(rest, rest_lower, ctx)?;
+    Some(ChooseImperativeAst::BattlefieldObject {
+        filter,
+        min,
+        max,
+        selection,
+    })
 }
 
 /// CR 400.7j + CR 601.2h + CR 602.2b + CR 608.2d + CR 608.2k: "one of the
@@ -8070,6 +8137,11 @@ fn try_parse_choose_exiled_anaphor(
         Ok((rest, _)) => (rest, CardSelectionMode::Random),
         Err(_) => (rest_after, CardSelectionMode::Chosen),
     };
+    // The participle may come as a relative clause ("a card at random that
+    // was exiled with ~" — Skyship Weatherlight); it names the same pile.
+    let (rest_after, _) = opt(alt((tag::<_, _, E>(" that was"), tag(" that were"))))
+        .parse(rest_after)
+        .ok()?;
 
     // "exiled this way" — two referents, split on the type qualifier:
     // * Untyped ("choose a card exiled this way") — the chain's tracked set
@@ -10215,13 +10287,26 @@ pub(super) fn lower_choose_ast(ast: ChooseImperativeAst) -> Effect {
         // choice is what makes the pick durable for the chain's
         // "the chosen ‹object›" reader (the linked-ability relation is
         // reconciled at assembly by `reconcile_object_choice_durability`).
-        ChooseImperativeAst::BattlefieldObject { filter, min, max } => {
+        ChooseImperativeAst::BattlefieldObject {
+            filter,
+            min,
+            max,
+            selection,
+        } => {
+            // CR 608.2d (override): "at random" — the game picks `max` of the
+            // eligible objects; nobody is prompted.
+            let cardinality = match (selection, max) {
+                (CardSelectionMode::Random, Some(count)) => {
+                    Some(crate::types::ability::ObjectSelectionCardinality::AtRandom { count })
+                }
+                _ => None,
+            };
             Effect::ChooseObjectsIntoTrackedSet {
                 chooser: TargetFilter::Controller,
                 filter,
                 min,
                 max,
-                cardinality: None,
+                cardinality,
                 eligibility: None,
                 constraint: None,
             }
@@ -25504,6 +25589,43 @@ mod tests {
     /// CR 115.1 + CR 608.2d: Literal-target siblings remain owned by the
     /// stack-target designation path (Clockspinning / Ichormoon Gauntlet), not
     /// the untargeted chosen-counter population parser.
+    /// CR 701.20a + CR 107.1c: an any-number hand reveal whose card noun
+    /// carries a qualifier before the hand phrase reads the whole descriptor
+    /// as the card filter ("creature cards with power 5 or greater from your
+    /// hand" — Sacellum Godspeaker; "cards with {X} in their mana cost in your
+    /// hand" — Rosheen). An unreadable qualifier stays an honest gap.
+    #[test]
+    fn any_number_hand_reveal_reads_a_qualified_card_noun() {
+        for text in [
+            "Reveal any number of creature cards with power 5 or greater from your hand.",
+            "Reveal any number of cards with {X} in their mana cost in your hand.",
+        ] {
+            let def = crate::parser::oracle_effect::parse_effect_chain(text, AbilityKind::Spell);
+            let Effect::RevealHand {
+                target: TargetFilter::Controller,
+                card_filter: TargetFilter::Typed(filter),
+                cardinality: ObjectSelectionCardinality::AnyNumber,
+                ..
+            } = def.effect.as_ref()
+            else {
+                panic!(
+                    "{text}: expected an any-number RevealHand, got {:?}",
+                    def.effect
+                );
+            };
+            assert!(!filter.properties.is_empty(), "{text}: {filter:?}");
+        }
+        let unreadable = crate::parser::oracle_effect::parse_effect_chain(
+            "Reveal any number of creature cards with zorblax from your hand.",
+            AbilityKind::Spell,
+        );
+        assert!(
+            matches!(unreadable.effect.as_ref(), Effect::Unimplemented { .. }),
+            "{:?}",
+            unreadable.effect
+        );
+    }
+
     #[test]
     fn try_parse_choose_counter_kind_rejects_declared_target_prefixes() {
         for input in [
@@ -31466,6 +31588,26 @@ mod tests {
             rendered.contains("Morph") && rendered.contains("Megamorph"),
             "the target must require a morph (or megamorph) ability, got {rendered}"
         );
+
+        // The plural "with morph abilities" (Weaver of Lies) is the same
+        // restriction on each target of a plural subject; a plural noun that
+        // names no keyword ("with strange abilities") is still left unread.
+        let text = "turn any number of target creatures with morph abilities face down";
+        let lower = text.to_lowercase();
+        let ast = parse_imperative_family_ast(text, &lower, &mut ParseContext::default());
+        let Some(ImperativeFamilyAst::TurnFaceDown {
+            target,
+            multi_target: Some(_),
+            ..
+        }) = ast
+        else {
+            panic!("expected a plural TurnFaceDown, got {ast:?}");
+        };
+        let rendered = format!("{target:?}");
+        assert!(rendered.contains("Morph") && rendered.contains("Megamorph"));
+        let text = "turn any number of target creatures with strange abilities face down";
+        let lower = text.to_lowercase();
+        assert!(parse_imperative_family_ast(text, &lower, &mut ParseContext::default()).is_none());
 
         // The unrestricted subject still parses to TurnFaceDown.
         let text = "turn target creature face down";

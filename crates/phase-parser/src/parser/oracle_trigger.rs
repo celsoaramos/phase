@@ -11765,6 +11765,22 @@ fn extract_if_condition_with_card_name(
         }
     }
 
+    // CR 603.4 + CR 603.10a + CR 303.4: "if an Aura/Equipment you controlled
+    // was attached to it" on a leaves-the-battlefield head (Dawn Evangel) — a
+    // look-back at the leaving object's attachments, the intervening-if form of
+    // the "for each Aura you controlled that was attached to it" count. Leading
+    // position only, like the other event-object intervening-ifs.
+    if trigger_zone_change.is_some_and(|(origin, _)| origin == Zone::Battlefield) {
+        if let Some((before, condition, rest)) =
+            scan_preceded(&lower, parse_attached_on_leaving_intervening_if)
+                .filter(|(before, _, _)| before.trim().is_empty())
+        {
+            let pos = before.len();
+            let clause_len = lower.len() - before.len() - rest.len();
+            return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
+        }
+    }
+
     // CR 603.4 + CR 205.3: "if it's [not] a <subtype>" on the triggering event's
     // subject (Captain Marvel: "if it's not a Kree"). Registered BEFORE the
     // zone-change filter path so recognized subtypes route to
@@ -12194,6 +12210,35 @@ fn parse_gendered_dies_event_object_condition<'a>(
             PastCopulaPolarity::Negative => TriggerCondition::Not {
                 condition: Box::new(condition),
             },
+        },
+    ))
+}
+
+/// CR 603.4 + CR 603.10a + CR 303.4: "if a(n) <Aura|Equipment> you controlled
+/// was attached to it" — at least one such attachment in the leaving object's
+/// last-known attachment snapshot.
+fn parse_attached_on_leaving_intervening_if(input: &str) -> OracleResult<'_, TriggerCondition> {
+    let (rest, (_, _, kind, _)) = (
+        tag("if "),
+        alt((tag("an "), tag("a "))),
+        alt((
+            value(AttachmentKind::Aura, tag("aura")),
+            value(AttachmentKind::Equipment, tag("equipment")),
+        )),
+        tag(" you controlled was attached to it"),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::AttachmentsOnLeavingObject {
+                    kind,
+                    controller: Some(ControllerRef::You),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
         },
     ))
 }
