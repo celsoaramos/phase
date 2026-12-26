@@ -3184,3 +3184,111 @@ fn harsh_justice_cannot_be_cast_outside_the_declare_attackers_step() {
         })
         .is_err());
 }
+
+// ---------------------------------------------------------------------------
+// Weaver of Lies {5}{U}{U} Creature — Beast 4/4, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const WEAVER_OF_LIES: &str = "Morph {4}{U} (You may cast this card face down as a 2/2 creature \
+for {3}. Turn it face up any time for its morph cost.)\nWhen this creature is turned face up, \
+turn any number of target creatures with morph abilities other than this creature face down.";
+
+/// P0 casts Weaver of Lies face down and turns it face up. P1 controls a
+/// face-up morph creature and a vanilla creature. Picks every legal target the
+/// trigger offers; returns the legal set and whether each creature ends face down.
+fn weaver_of_lies() -> (Vec<TargetRef>, ObjectId, ObjectId, ObjectId, GameRunner) {
+    use engine::types::mana::ManaUnit;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let weaver = sc
+        .add_creature_to_hand_from_oracle(P0, "Weaver of Lies", 4, 4, WEAVER_OF_LIES)
+        .id();
+    let morph = sc
+        .add_creature_from_oracle(P1, "Hidden Ape", 3, 3, "Morph {2}{G}")
+        .id();
+    let vanilla = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let mut runner = sc.build();
+    for _ in 0..10 {
+        runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+            ManaType::Blue,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    }
+    let card_id = runner.state().objects[&weaver].card_id;
+    act(
+        &mut runner,
+        GameAction::PlayFaceDown {
+            object_id: weaver,
+            card_id,
+        },
+    );
+    for _ in 0..10 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        act(&mut runner, GameAction::PassPriority);
+    }
+    assert!(runner.state().objects[&weaver].face_down);
+    act(
+        &mut runner,
+        GameAction::TurnFaceUp {
+            object_id: weaver,
+            x: 0,
+        },
+    );
+    let mut legal = Vec::new();
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let slot = &target_slots[selection.current_slot];
+                let pick = slot
+                    .legal_targets
+                    .iter()
+                    .find(|t| !legal.contains(*t))
+                    .cloned();
+                legal.extend(slot.legal_targets.iter().cloned());
+                act(&mut runner, GameAction::ChooseTarget { target: pick });
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    legal.sort_by_key(|t| format!("{t:?}"));
+    legal.dedup();
+    (legal, weaver, morph, vanilla, runner)
+}
+
+#[test]
+fn weaver_of_lies_turns_a_morph_creature_face_down() {
+    // CR 708.2a: the targeted morph creature becomes a face-down 2/2.
+    let (_, weaver, morph, _, runner) = weaver_of_lies();
+    let state = runner.state();
+    assert!(
+        state.objects[&morph].face_down,
+        "the morph creature is face down"
+    );
+    assert!(
+        !state.objects[&weaver].face_down,
+        "the Weaver stays face up"
+    );
+}
+
+#[test]
+fn weaver_of_lies_cannot_target_a_creature_without_morph_or_itself() {
+    // CR 115.1: only creatures with morph abilities other than the Weaver are
+    // legal targets.
+    let (legal, weaver, morph, vanilla, runner) = weaver_of_lies();
+    assert_eq!(legal, vec![TargetRef::Object(morph)]);
+    assert!(!legal.contains(&TargetRef::Object(vanilla)));
+    assert!(!legal.contains(&TargetRef::Object(weaver)));
+    assert!(!runner.state().objects[&vanilla].face_down);
+}

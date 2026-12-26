@@ -11287,18 +11287,27 @@ fn parse_keyword_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
 /// Master of the Veil). Only a single keyword followed by the word "ability" is
 /// read; anything else is left to the bare-keyword list above. Megamorph is a
 /// variant of the morph ability (CR 702.37b), so "a morph ability" also matches a
-/// megamorph creature.
+/// megamorph creature. The plural "with <keyword> abilities" (Weaver of Lies'
+/// "target creatures with morph abilities") is the same restriction on each
+/// member of a plural subject.
 fn parse_keyword_ability_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
-    let (after_article, article) = alt((
-        tag::<_, _, OracleError<'_>>("a "),
-        tag::<_, _, OracleError<'_>>("an "),
+    // Number axis: "a/an <keyword> ability" or a bare "<keyword> abilities".
+    let (after_article, (article, noun)) = alt((
+        map(
+            alt((
+                tag::<_, _, OracleError<'_>>("a "),
+                tag::<_, _, OracleError<'_>>("an "),
+            )),
+            |article: &str| (article, " ability"),
+        ),
+        map(peek(take_until(" abilities")), |_| ("", " abilities")),
     ))
     .parse(text)
     .ok()?;
-    // The keyword is the text up to " ability"; it must be read WHOLE (a
+    // The keyword is the text up to the noun; it must be read WHOLE (a
     // keyword with a cost parameter would otherwise swallow "ability" as its
     // cost).
-    let (after_keyword, keyword_text) = take_until::<_, _, OracleError<'_>>(" ability")
+    let (after_keyword, keyword_text) = take_until::<_, _, OracleError<'_>>(noun)
         .parse(after_article)
         .ok()?;
     let keyword_len = keyword_text.len();
@@ -11316,10 +11325,10 @@ fn parse_keyword_ability_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
     if let KeywordMatch::Concrete(crate::types::keywords::Keyword::Unknown(_)) = keyword_match {
         return None;
     }
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" ability")
+    let (rest, _) = tag::<_, _, OracleError<'_>>(noun)
         .parse(after_keyword)
         .ok()?;
-    // "ability" must end the word, so "abilities" is not half-read.
+    // The noun must end the word, so "abilities" is not half-read as "ability".
     if rest.starts_with(|c: char| c.is_alphanumeric()) {
         return None;
     }
@@ -11339,7 +11348,7 @@ fn parse_keyword_ability_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
             properties,
             disjunctive,
         },
-        article.len() + keyword_len + " ability".len(),
+        article.len() + keyword_len + noun.len(),
     ))
 }
 

@@ -31407,6 +31407,26 @@ mod tests {
             "the target must require a morph (or megamorph) ability, got {rendered}"
         );
 
+        // The plural "with morph abilities" (Weaver of Lies) is the same
+        // restriction on each target of a plural subject; a plural noun that
+        // names no keyword ("with strange abilities") is still left unread.
+        let text = "turn any number of target creatures with morph abilities face down";
+        let lower = text.to_lowercase();
+        let ast = parse_imperative_family_ast(text, &lower, &mut ParseContext::default());
+        let Some(ImperativeFamilyAst::TurnFaceDown {
+            target,
+            multi_target: Some(_),
+            ..
+        }) = ast
+        else {
+            panic!("expected a plural TurnFaceDown, got {ast:?}");
+        };
+        let rendered = format!("{target:?}");
+        assert!(rendered.contains("Morph") && rendered.contains("Megamorph"));
+        let text = "turn any number of target creatures with strange abilities face down";
+        let lower = text.to_lowercase();
+        assert!(parse_imperative_family_ast(text, &lower, &mut ParseContext::default()).is_none());
+
         // The unrestricted subject still parses to TurnFaceDown.
         let text = "turn target creature face down";
         let lower = text.to_lowercase();
