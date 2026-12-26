@@ -5932,6 +5932,9 @@ pub fn context_free_prop_matches_face(face: &CardFace, prop: &FilterProp) -> Opt
         // today — so the `None` default is unreachable rather than lossy. A future
         // caller that needs them must add explicit arms here instead of relying on
         // the fail-closed default.
+        // CR 201.2: the printed name, as "a card you own named Legion Angel
+        // from outside the game" reads it against a sideboard face.
+        FilterProp::Named { name } => Some(card_names_match(&face.name, name)),
         // CR 111.1 + CR 108.2: a bare face is a card definition, never a token.
         FilterProp::Token => Some(false),
         FilterProp::NonToken | FilterProp::RepresentedByCard => Some(true),

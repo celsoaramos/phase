@@ -5657,7 +5657,7 @@ fn parse_search_outside_game_ast(
     // (filter_text, destination, source_pool, reveal) — extracted into a
     // type alias so the parser's return type stays under the
     // clippy::type_complexity threshold.
-    type OutsideGameParseFields<'a> = (&'a str, Zone, OutsideGameSourcePool, bool);
+    type OutsideGameParseFields<'a> = (&'a str, Option<&'a str>, Zone, OutsideGameSourcePool, bool);
     fn parse_clause<'a>(
         input: &'a str,
     ) -> Result<(&'a str, OutsideGameParseFields<'a>), nom::Err<OracleError<'a>>> {
@@ -5677,8 +5677,17 @@ fn parse_search_outside_game_ast(
         // adjective) captures an empty filter region that lowers to
         // `TargetFilter::Any`; typed forms ("sorcery card …") capture the
         // adjective with a trailing space that the filter parser trims.
-        let (rest, filter_text) = take_until("card you own from outside the game").parse(rest)?;
-        let (rest, _) = tag("card you own from outside the game").parse(rest)?;
+        let (rest, filter_text) = take_until("card you own").parse(rest)?;
+        let (rest, _) = tag("card you own").parse(rest)?;
+        // CR 201.2: "a card you own named Legion Angel from outside the game"
+        // (Legion Angel) — the name qualifier sits between "you own" and the
+        // outside-the-game source.
+        let (rest, name) = opt(preceded(
+            tag(" named "),
+            take_until(" from outside the game"),
+        ))
+        .parse(rest)?;
+        let (rest, _) = tag(" from outside the game").parse(rest)?;
         // Optional face-up exile disjunction. Re-uses the same filter phrase
         // (Karn and Coax both repeat the filter literally in both branches);
         // we discard the second filter_text since the outside-game one is
@@ -5708,6 +5717,7 @@ fn parse_search_outside_game_ast(
             rest,
             (
                 filter_text,
+                name,
                 destination.unwrap_or(Zone::Hand),
                 source_pool,
                 reveal,
@@ -5728,8 +5738,14 @@ fn parse_search_outside_game_ast(
         Ok((rest, ()))
     }
 
-    let (_, (filter_text, destination, source_pool, reveal)) = parse_clause(lower).ok()?;
-    let filter = super::search::parse_search_filter(filter_text, ctx);
+    let (_, (filter_text, name, destination, source_pool, reveal)) = parse_clause(lower).ok()?;
+    // The search filter authority reads the "card named X" template itself.
+    let filter = match name {
+        Some(name) => {
+            super::search::parse_search_filter(&format!("{filter_text}card named {name}"), ctx)
+        }
+        None => super::search::parse_search_filter(filter_text, ctx),
+    };
     Some(SearchCreationImperativeAst::SearchOutsideGame {
         filter,
         count: QuantityExpr::Fixed { value: 1 },
@@ -26153,6 +26169,42 @@ mod tests {
             is_spell_filter,
             "plain \"Counter target spell\" must yield a stack-spell filter, got {target:?}"
         );
+    }
+
+    /// CR 201.2 + CR 400.11a: a "named X" qualifier between "card you own" and
+    /// "from outside the game" (Legion Angel) is a name filter on the pool, and
+    /// composes with a type word ("a creature card you own named ...").
+    #[test]
+    fn parse_outside_game_named_card_reveal() {
+        for (text, name, typed) in [
+            (
+                "reveal a card you own named legion angel from outside the game and put it into your hand",
+                "legion angel",
+                false,
+            ),
+            (
+                "reveal a creature card you own named fire and ice from outside the game and put it into your hand",
+                "fire and ice",
+                true,
+            ),
+        ] {
+            let Effect::SearchOutsideGame {
+                filter: TargetFilter::Typed(filter),
+                reveal: true,
+                destination: Zone::Hand,
+                ..
+            } = super::super::parse_effect(text)
+            else {
+                panic!("expected a named outside-game reveal for {text:?}");
+            };
+            assert!(
+                filter.properties.contains(&FilterProp::Named {
+                    name: name.to_string()
+                }),
+                "{text:?} -> {filter:?}"
+            );
+            assert_eq!(typed, filter.type_filters.contains(&TypeFilter::Creature));
+        }
     }
 
     #[test]

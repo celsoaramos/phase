@@ -1115,3 +1115,141 @@ fn robber_of_the_rich_parses_without_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------------------
+// Legion Angel — "When this creature enters, you may reveal a card you own
+// named Legion Angel from outside the game and put it into your hand."
+// ---------------------------------------------------------------------------
+
+const LEGION_ANGEL: &str = "Flying\nWhen this creature enters, you may reveal a card you own named Legion Angel from outside the game and put it into your hand.";
+
+fn outside_game_face(
+    name: &str,
+    core_type: engine::types::card_type::CoreType,
+) -> engine::game::deck_loading::DeckEntry {
+    engine::game::deck_loading::DeckEntry {
+        card: engine::types::card::CardFace {
+            name: name.to_string(),
+            card_type: engine::types::card_type::CardType {
+                core_types: vec![core_type],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        count: 1,
+    }
+}
+
+/// Casts Legion Angel with the given sideboards (P0, P1), accepts the "you
+/// may", and returns the names offered by the outside-the-game choice plus
+/// P0's hand after choosing the first offer (if any).
+fn legion_angel_enters(
+    p0_sideboard: Vec<engine::game::deck_loading::DeckEntry>,
+    p1_sideboard: Vec<engine::game::deck_loading::DeckEntry>,
+) -> (Vec<String>, Vec<String>) {
+    use engine::types::actions::{GameAction, OutsideGameSelection};
+    use engine::types::game_state::{OutsideGameChoiceSource, PlayerDeckPool, WaitingFor};
+    use std::sync::Arc;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let angel = sc
+        .add_creature_to_hand(P0, "Legion Angel", 3, 3)
+        .with_subtypes(vec!["Angel", "Warrior"])
+        .with_mana_cost(ManaCost::zero())
+        .from_oracle_text_with_keywords(&["Flying"], LEGION_ANGEL)
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().deck_pools = vec![
+        PlayerDeckPool {
+            player: P0,
+            current_sideboard: Arc::new(p0_sideboard),
+            ..Default::default()
+        },
+        PlayerDeckPool {
+            player: P1,
+            current_sideboard: Arc::new(p1_sideboard),
+            ..Default::default()
+        },
+    ];
+    // The driver accepts the "you may" and stops at the outside-game choice.
+    runner.cast(angel).accept_optional().resolve();
+    let mut offered = Vec::new();
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::OutsideGameChoice { choices, .. } => {
+                offered = choices.iter().map(|c| c.name.clone()).collect();
+                let OutsideGameChoiceSource::Sideboard {
+                    sideboard_index, ..
+                } = choices[0].source
+                else {
+                    panic!("only sideboard cards are outside the game: {choices:?}");
+                };
+                GameAction::ChooseOutsideGameCards {
+                    selections: vec![OutsideGameSelection::Sideboard { sideboard_index }],
+                }
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                GameAction::PassPriority
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    let st = runner.state();
+    assert_eq!(st.objects[&angel].zone, Zone::Battlefield);
+    let hand = st.players[0]
+        .hand
+        .iter()
+        .map(|id| st.objects[id].name.clone())
+        .collect();
+    (offered, hand)
+}
+
+/// CR 400.11a + CR 201.2 + CR 603.2: the trigger offers only the cards P0
+/// owns outside the game that are named Legion Angel — not another card in
+/// P0's sideboard, not the opponent's Legion Angel — and puts the chosen one
+/// into P0's hand.
+#[test]
+fn legion_angel_fetches_its_namesake_from_outside_the_game() {
+    use engine::types::card_type::CoreType;
+    let (offered, hand) = legion_angel_enters(
+        vec![
+            outside_game_face("Grizzly Bears", CoreType::Creature),
+            outside_game_face("Legion Angel", CoreType::Creature),
+        ],
+        vec![outside_game_face("Legion Angel", CoreType::Creature)],
+    );
+    assert_eq!(offered, vec!["Legion Angel".to_string()]);
+    assert_eq!(hand, vec!["Legion Angel".to_string()]);
+}
+
+/// Control: with no Legion Angel of P0's outside the game, nothing is offered
+/// and the hand stays empty, though the opponent has one.
+#[test]
+fn legion_angel_finds_nothing_without_a_namesake_you_own() {
+    use engine::types::card_type::CoreType;
+    let (offered, hand) = legion_angel_enters(
+        vec![outside_game_face("Grizzly Bears", CoreType::Creature)],
+        vec![outside_game_face("Legion Angel", CoreType::Creature)],
+    );
+    assert!(offered.is_empty(), "offered {offered:?}");
+    assert!(hand.is_empty(), "hand {hand:?}");
+}
+
+#[test]
+fn legion_angel_parses_without_gaps() {
+    let parsed = engine::parser::oracle::parse_oracle_text(
+        LEGION_ANGEL,
+        "Legion Angel",
+        &["Flying".to_string()],
+        &["Creature".to_string()],
+        &["Angel".to_string(), "Warrior".to_string()],
+    );
+    let s = format!("{parsed:?}");
+    assert!(!s.contains("Unimplemented"), "{s}"); // allow-noncombinator: Debug-string assertion
+    assert!(s.contains("SearchOutsideGame"), "{s}"); // allow-noncombinator: Debug-string assertion
+}
