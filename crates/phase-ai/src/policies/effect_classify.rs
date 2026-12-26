@@ -3816,6 +3816,7 @@ This creature can't be blocked by creatures with power 2 or less."#,
             target: TargetFilter::ParentTarget,
             attacker: None,
             duration: Duration::UntilEndOfTurn,
+            scope: engine::types::ability::EffectScope::Single,
         };
         for rider in [set_tap_state(), pump_all(), forced_block] {
             assert_eq!(beside_a_pump(&rider), Whole, "{rider:?} rides a pump");

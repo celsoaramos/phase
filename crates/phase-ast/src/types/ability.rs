@@ -29124,6 +29124,17 @@ pub enum Effect {
         /// duration retain the established `this turn` lifetime.
         #[serde(default = "default_duration_until_end_of_turn")]
         duration: Duration,
+        /// CR 509.1c + CR 115.1: the single-vs-mass axis, as on
+        /// [`Effect::ForceAttack`]. `Single` makes `target` a selectable target
+        /// ("Target creature blocks this turn if able"); `All` makes it a
+        /// non-targeting population enumerated at resolution ("Creatures your
+        /// opponents control block this turn if able" — Brutal Hordechief,
+        /// Predatory Rampage), so no creature target slot is built.
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        scope: EffectScope,
     },
     /// CR 508.1d + CR 506.3: The creatures matching `target` must attack the
     /// required defender this turn/combat if able.
@@ -37438,7 +37449,11 @@ impl Effect {
             | Effect::Connive { target, .. }
             | Effect::PhaseOut { target, .. }
             | Effect::PhaseIn { target, .. }
-            | Effect::ForceBlock { target, .. }
+            | Effect::ForceBlock {
+                target,
+                scope: EffectScope::Single,
+                ..
+            }
             | Effect::BecomeSaddled { target, .. }
             | Effect::CastFromZone { target, .. }
             | Effect::Exploit { target, .. }
@@ -37769,6 +37784,12 @@ impl Effect {
                 ..
             } => Some(target),
             Effect::ForceAttack {
+                scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 509.1c + CR 115.1: the mass `ForceBlock` population is never
+            // targeted (Brutal Hordechief, Predatory Rampage).
+            Effect::ForceBlock {
                 scope: EffectScope::All,
                 ..
             } => None,
@@ -38164,7 +38185,11 @@ impl Effect {
             | Effect::Connive { target, .. }
             | Effect::PhaseOut { target, .. }
             | Effect::PhaseIn { target, .. }
-            | Effect::ForceBlock { target, .. }
+            | Effect::ForceBlock {
+                target,
+                scope: EffectScope::Single,
+                ..
+            }
             | Effect::BecomeSaddled { target, .. }
             | Effect::CastFromZone { target, .. }
             | Effect::Exploit { target, .. }
@@ -38364,6 +38389,12 @@ impl Effect {
                 ..
             } => Some(target),
             Effect::ForceAttack {
+                scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 509.1c + CR 115.1: the mass `ForceBlock` population is never
+            // targeted (Brutal Hordechief, Predatory Rampage).
+            Effect::ForceBlock {
                 scope: EffectScope::All,
                 ..
             } => None,

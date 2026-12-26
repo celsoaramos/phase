@@ -32842,6 +32842,7 @@ fn force_block_with_named_target_preserves_generic_requirement() {
                 target: TargetFilter::Typed(_),
                 attacker: None,
                 duration: Duration::UntilEndOfTurn,
+                scope: crate::types::ability::EffectScope::Single,
             }
         ),
         "Expected generic ForceBlock with turn duration, got {:?}",
@@ -34182,6 +34183,7 @@ fn force_block_with_self_ref() {
                 target: TargetFilter::Typed(_),
                 attacker: Some(crate::types::ability::ForceBlockAttackerRef::Source),
                 duration: Duration::UntilEndOfTurn,
+                scope: crate::types::ability::EffectScope::Single,
             }
         ),
         "Expected ForceBlock with typed target, got {:?}",
@@ -34225,6 +34227,7 @@ fn force_block_blocks_it_this_combat() {
                 target: TargetFilter::Typed(_),
                 attacker: Some(crate::types::ability::ForceBlockAttackerRef::EventSource),
                 duration: Duration::UntilEndOfCombat,
+                scope: crate::types::ability::EffectScope::Single,
             }
         ),
         "Expected ForceBlock with typed target, got {:?}",
@@ -34251,6 +34254,7 @@ fn force_block_that_triggered_creature_this_combat_preserves_event_referent() {
                 target: TargetFilter::Typed(_),
                 attacker: Some(crate::types::ability::ForceBlockAttackerRef::EventSource),
                 duration: Duration::UntilEndOfCombat,
+                scope: crate::types::ability::EffectScope::Single,
             }
         ),
         "Expected an event-bound combat force block, got {:?}",

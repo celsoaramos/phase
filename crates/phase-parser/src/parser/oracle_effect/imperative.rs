@@ -23243,7 +23243,10 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
 /// CR 509.1c: Parse the force-block grammar after preserving the named attacker
 /// axis. This is intentionally a small nom production rather than a text
 /// substring check: the referent and duration survive lowering independently.
-fn parse_force_block_ast(input: &str, ctx: &ParseContext) -> Option<ImperativeFamilyAst> {
+pub(super) fn parse_force_block_ast(
+    input: &str,
+    ctx: &ParseContext,
+) -> Option<ImperativeFamilyAst> {
     let (rest, _) = alt((tag::<_, _, OracleError<'_>>("block "), tag("blocks ")))
         .parse(input)
         .ok()?;
@@ -23341,6 +23344,7 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
             target: TargetFilter::Any,
             attacker,
             duration,
+            scope: EffectScope::Single,
         },
         ImperativeFamilyAst::ForceAttack {
             duration,

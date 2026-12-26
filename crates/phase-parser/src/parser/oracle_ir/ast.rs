@@ -4377,6 +4377,7 @@ mod duration_distribution_tests_7923 {
             target: TargetFilter::Any,
             attacker: None,
             duration,
+            scope: crate::types::ability::EffectScope::Single,
         }
     }
 

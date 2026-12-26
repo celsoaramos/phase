@@ -3540,8 +3540,12 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             target,
             attacker,
             duration,
+            scope,
         } => {
             d.push(("target".into(), fmt_target(target)));
+            if !scope.is_single() {
+                d.push(("scope".into(), format!("{scope:?}")));
+            }
             if let Some(attacker) = attacker {
                 d.push(("attacker".into(), format!("{attacker:?}")));
             }

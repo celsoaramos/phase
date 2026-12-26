@@ -3081,6 +3081,8 @@ fn marshland_bloodcaster_face_has_no_coverage_gap() {
 
 const ODRIC_MASTER_TACTICIAN: &str = "First strike (This creature deals combat damage before creatures without first strike.)\nWhenever Odric and at least three other creatures attack, you choose which creatures block this combat and how those creatures block.";
 
+const BRUTAL_HORDECHIEF: &str = "Whenever a creature you control attacks, defending player loses 1 life and you gain 1 life.\n{3}{R/W}{R/W}: Creatures your opponents control block this turn if able, and you choose how those creatures block.";
+
 /// Passes priority (answering ordering prompts) until a declaration prompt
 /// opens, and returns it.
 fn pass_to_declaration(runner: &mut GameRunner) -> engine::types::game_state::WaitingFor {
@@ -3259,6 +3261,135 @@ fn odric_face_has_no_coverage_gap() {
             &["Creature"],
             &["Human", "Soldier"],
             ODRIC_MASTER_TACTICIAN,
+        ),
+        Vec::<String>::new()
+    );
+}
+
+struct HordechiefBoard {
+    runner: GameRunner,
+    attacker: ObjectId,
+    second: ObjectId,
+    bear: ObjectId,
+    elk: ObjectId,
+}
+
+/// Three players. P0 controls Brutal Hordechief, a 3/3 and five Plains,
+/// optionally activates the ability, then attacks P1 with the 3/3 and the
+/// Hordechief. P1 controls a 2/2 bear and a 2/3 elk.
+fn hordechief_board(activate: bool) -> HordechiefBoard {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    let mut sc = GameScenario::new_n_player(3, 52);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..5 {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    let chief = sc
+        .add_creature_from_oracle(P0, "Brutal Hordechief", 3, 3, BRUTAL_HORDECHIEF)
+        .with_subtypes(vec!["Orc", "Warrior"])
+        .id();
+    let attacker = sc.add_creature(P0, "Raider", 3, 3).id();
+    let bear = sc.add_creature(P1, "Grizzly Bear", 2, 2).id();
+    let elk = sc.add_creature(P1, "Elk", 2, 3).id();
+    let mut runner = sc.build();
+    if activate {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: chief,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("Hordechief activated");
+        for _ in 0..12 {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass");
+        }
+        assert!(runner.state().stack.is_empty(), "ability resolved");
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (attacker, AttackTarget::Player(P1)),
+            (chief, AttackTarget::Player(P1)),
+        ])
+        .expect("attack");
+    HordechiefBoard {
+        runner,
+        attacker,
+        second: chief,
+        bear,
+        elk,
+    }
+}
+
+/// CR 509.1a + CR 509.1c: after the activation P0 declares P1's blocks, and
+/// P1's creatures must block: an empty declaration breaks the requirement,
+/// one that blocks with both is accepted as P0 makes it.
+#[test]
+fn hordechief_makes_opponents_block_as_its_controller_chooses() {
+    use engine::types::game_state::WaitingFor;
+    let mut board = hordechief_board(true);
+    let prompt = pass_to_declaration(&mut board.runner);
+    assert!(
+        matches!(
+            prompt,
+            WaitingFor::DeclareBlockers {
+                player,
+                declaring_for: Some(defender),
+                ..
+            } if player == P0 && defender == P1
+        ),
+        "P0 declares P1's blocks, got {prompt:?}"
+    );
+    assert!(
+        board.runner.declare_blockers(&[]).is_err(),
+        "P1's creatures block if able"
+    );
+    board
+        .runner
+        .declare_blockers(&[(board.bear, board.attacker), (board.elk, board.attacker)])
+        .expect("both block the Raider");
+    let mut expected = vec![(board.bear, board.attacker), (board.elk, board.attacker)];
+    expected.sort();
+    assert_eq!(blocker_pairs(&board.runner), expected);
+    assert!(!blocker_pairs(&board.runner)
+        .iter()
+        .any(|(_, a)| *a == board.second));
+}
+
+/// Control: without the activation P1 declares its own blocks and may
+/// decline to block.
+#[test]
+fn hordechief_without_activation_leaves_blocks_to_the_defender() {
+    use engine::types::game_state::WaitingFor;
+    let mut board = hordechief_board(false);
+    let prompt = pass_to_declaration(&mut board.runner);
+    assert!(
+        matches!(
+            prompt,
+            WaitingFor::DeclareBlockers {
+                player,
+                declaring_for: None,
+                ..
+            } if player == P1
+        ),
+        "the defender declares, got {prompt:?}"
+    );
+    board.runner.declare_blockers(&[]).expect("no block is legal");
+}
+
+#[test]
+fn hordechief_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Brutal Hordechief",
+            &[],
+            &["Creature"],
+            &["Orc", "Warrior"],
+            BRUTAL_HORDECHIEF,
         ),
         Vec::<String>::new()
     );

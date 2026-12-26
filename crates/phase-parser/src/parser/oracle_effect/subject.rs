@@ -2952,6 +2952,49 @@ fn try_parse_subject_restriction_clause(
                 });
             }
         }
+        // CR 509.1c + CR 115.1: the broadcast `ForceBlock` form — "Creatures
+        // your opponents control block this turn if able" (Brutal Hordechief):
+        // a population requirement, never a target, mirroring the broadcast
+        // `ForceAttack` form above and the "Each creature ... blocks" route.
+        if let Some(ImperativeFamilyAst::ForceBlock {
+            attacker: None,
+            duration,
+        }) = imperative::parse_force_block_ast(&predicate.to_lowercase(), ctx)
+        {
+            let broadcast =
+                parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)
+                    .filter(|application| {
+                        application.target.is_none()
+                            && !application.inherits_parent
+                            && super::is_broadcast_population_filter(
+                                &static_affected_for_application(application),
+                            )
+                    });
+            if let Some(application) = broadcast {
+                return Some(ParsedEffectClause {
+                    history: Vec::new(),
+                    damage_source_subject: None,
+                    head_text: None,
+                    optional_targeting: false,
+                    unlowered_guard: None,
+                    linked_exile_return: None,
+                    effect: Effect::ForceBlock {
+                        target: static_affected_for_application(&application),
+                        attacker: None,
+                        duration,
+                        scope: EffectScope::All,
+                    },
+                    distribute: None,
+                    multi_target: application.multi_target,
+                    duration: None,
+                    sub_ability: None,
+                    condition: None,
+                    optional: application.is_optional,
+                    unless_pay: None,
+                    entry_onset: ContinuousEffectOnset::WhenFollowed,
+                });
+            }
+        }
         // CR 108.3 + CR 508.1d + CR 608.2c: owner-relative `ForceAttack`
         // with an inherited (non-broadcast) subject — "Each of them attacks
         // its owner" / "Each of those creatures attacks its owner", whose
@@ -13623,6 +13666,7 @@ mod tests {
             target,
             attacker,
             duration,
+            scope,
         } = &*def.effect
         else {
             panic!("expected ForceBlock, got {:?}", def.effect);
@@ -13634,6 +13678,48 @@ mod tests {
         assert!(filter.type_filters.contains(&TypeFilter::Creature));
         assert_eq!(*attacker, None);
         assert_eq!(*duration, Duration::UntilEndOfTurn);
+        // CR 115.1: a population, so no creature target slot is built.
+        assert_eq!(*scope, EffectScope::All);
+        assert_eq!(def.effect.target_filter(), None);
+    }
+
+    /// CR 509.1c + CR 115.1: the plural broadcast subject ("Creatures your
+    /// opponents control block this turn if able", Brutal Hordechief) is the
+    /// same non-targeted mass requirement, and a targeted subject stays a
+    /// single-target requirement.
+    #[test]
+    fn plural_opponent_creatures_block_if_able_is_non_targeted_mass_force_block() {
+        let def = crate::parser::oracle_effect::parse_effect_chain(
+            "Creatures your opponents control block this turn if able.",
+            AbilityKind::Spell,
+        );
+        let Effect::ForceBlock {
+            target: TargetFilter::Typed(filter),
+            attacker: None,
+            duration: Duration::UntilEndOfTurn,
+            scope: EffectScope::All,
+        } = &*def.effect
+        else {
+            panic!("expected a mass ForceBlock, got {:?}", def.effect);
+        };
+        assert_eq!(filter.controller, Some(ControllerRef::Opponent));
+        assert!(def.target_prompt.is_none());
+
+        let targeted = crate::parser::oracle_effect::parse_effect_chain(
+            "Target creature blocks this turn if able.",
+            AbilityKind::Spell,
+        );
+        assert!(
+            matches!(
+                &*targeted.effect,
+                Effect::ForceBlock {
+                    scope: EffectScope::Single,
+                    ..
+                }
+            ),
+            "targeted subject stays single, got {:?}",
+            targeted.effect
+        );
     }
 
     /// CR 702.3b: the subjectless conjunct recognizer accepts every grammatical
