@@ -1701,6 +1701,7 @@ fn fmt_duration(d: &Duration) -> String {
             format!("until end of next turn ({})", fmt_player_scope(player))
         }
         Duration::UntilEndOfGrantedTurn { .. } => "until end of granted turn".to_string(),
+        Duration::UntilEndOfAddedPhase { .. } => "during that added phase".to_string(),
         Duration::UntilHostLeavesPlay => "while on battlefield".to_string(),
         Duration::WhileHostOnBattlefield => "while it remains on the battlefield".to_string(),
         Duration::WhileControllingHost => "while its controller controls the source".to_string(),
@@ -5093,7 +5094,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             d.push(("target".into(), fmt_target(target)));
             d.push(("to".into(), fmt_target(recipient)));
         }
-        Effect::RemoveFromCombat { target } => {
+        Effect::RemoveFromCombat { target, .. } => {
             d.push(("target".into(), fmt_target(target)));
         }
         Effect::CopyTokenOf {

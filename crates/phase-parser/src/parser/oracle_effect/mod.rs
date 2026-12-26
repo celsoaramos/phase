@@ -452,6 +452,49 @@ fn clause_names_that_combat(clause: &ClauseIr) -> bool {
     })
 }
 
+/// CR 611.2a + CR 500.8 + CR 608.2c: after an instruction of the same chain adds
+/// a combat phase, a later instruction's "that combat" names that added phase
+/// (Illusionist's Gambit: "After this phase, there is an additional combat
+/// phase. Each of those creatures attacks that combat if able."), not the
+/// combat in progress — so its end-of-combat window becomes the added phase's
+/// window, bound at resolution.
+#[inline(never)]
+fn bind_that_combat_to_added_phase(clauses: &mut [ClauseIr]) {
+    fn rebind(duration: &mut Option<Duration>) {
+        if matches!(duration, Some(Duration::UntilEndOfCombat)) {
+            *duration = Some(Duration::UntilEndOfAddedPhase { entry: None });
+        }
+    }
+    let mut added_combat = false;
+    for clause in clauses.iter_mut() {
+        if added_combat && clause_mentions_that_combat(clause) {
+            rebind(&mut clause.parsed.duration);
+            if let Effect::GenericEffect { duration, .. } = &mut clause.parsed.effect {
+                rebind(duration);
+            }
+        }
+        added_combat |= matches!(
+            clause.parsed.effect,
+            Effect::AdditionalPhase {
+                segment: TurnSegment::Phase(PhaseGroup::Combat),
+                ..
+            }
+        );
+    }
+}
+
+/// Whether the clause says "that combat" anywhere ("attacks that combat if
+/// able").
+fn clause_mentions_that_combat(clause: &ClauseIr) -> bool {
+    clause.source.fragment().is_some_and(|source| {
+        let lower = source.to_lowercase();
+        nom_primitives::scan_at_word_boundaries(&lower, |i| {
+            tag::<_, _, OracleError<'_>>("that combat").parse(i)
+        })
+        .is_some()
+    })
+}
+
 /// V2 is deliberately pinned to the two actual delayed-trigger producer fields.
 fn clause_installs_delayed_trigger(clause: &ClauseIr) -> bool {
     matches!(clause.parsed.effect, Effect::CreateDelayedTrigger { .. })
@@ -8065,6 +8108,7 @@ fn cast_this_way_rider_duration(duration: Duration) -> Option<Duration> {
         | Duration::UntilNextTurnOf { .. }
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
+        | Duration::UntilEndOfAddedPhase { .. }
         | Duration::UntilHostLeavesPlay
         | Duration::WhileHostOnBattlefield
         | Duration::WhileControllingHost
@@ -71721,6 +71765,7 @@ fn parse_effect_chain_ir_body(
     // leading-host-lifetime pass rewrites every `parsed`, so a later position would fold a different
     // sequence than the chunk loop built.
     resolve_delayed_payload_placements(builder.clauses_mut(), kind);
+    bind_that_combat_to_added_phase(builder.clauses_mut());
 
     // CR 603.12 + CR 603.12a: over the finished sequence, so repetition printed
     // anywhere in the chain is seen.

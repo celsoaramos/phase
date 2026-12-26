@@ -13567,12 +13567,24 @@ fn parse_no_longer_suspected_ast(lower: &str) -> Option<Effect> {
 /// CR 506.4: Parse "remove [target] from combat" patterns.
 /// Matches: "remove it from combat", "remove ~ from combat",
 /// "remove target [creature] from combat", "remove that creature from combat".
-fn parse_remove_from_combat_ast(lower: &str, ctx: &mut ParseContext) -> Option<TargetFilter> {
+fn parse_remove_from_combat_ast(
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<(TargetFilter, EffectScope)> {
     // Strip the "remove " prefix
     let (rest, _) = tag::<_, _, OracleError<'_>>("remove ").parse(lower).ok()?;
     // Check that "from combat" appears in the remainder
     let from_combat_pos = rest.find("from combat")?;
     let subject = rest[..from_combat_pos].trim();
+    // CR 506.4 + CR 115.1: "remove all <type phrase> from combat"
+    // (Illusionist's Gambit) names a population, not a target.
+    if let Ok((population, _)) = tag::<_, _, OracleError<'_>>("all ").parse(subject) {
+        let (filter, leftover) = parse_type_phrase_folding(population);
+        if filter == TargetFilter::Any || !leftover.trim().is_empty() {
+            return None;
+        }
+        return Some((filter, EffectScope::All));
+    }
     // Resolve the subject to a target filter
     let target = match subject {
         "it" | "that creature" | "that land" | "that permanent" => TargetFilter::ParentTarget,
@@ -13596,7 +13608,7 @@ fn parse_remove_from_combat_ast(lower: &str, ctx: &mut ParseContext) -> Option<T
             tf
         }
     };
-    Some(target)
+    Some((target, EffectScope::Single))
 }
 
 /// Parse a possessive determiner from a fixed set of MTG Oracle variants.
@@ -20571,7 +20583,7 @@ pub(super) fn parse_imperative_family_ast(
 
         // "remove" → "remove from combat" (CR 506.4) → counter removal (step 2)
         "remove" => parse_remove_from_combat_ast(lower, ctx) // allow-noncombinator: pre-existing match dispatch, only threading ctx through
-            .map(ImperativeFamilyAst::RemoveFromCombat)
+            .map(|(target, scope)| ImperativeFamilyAst::RemoveFromCombat(target, scope))
             .or_else(|| {
                 parse_zone_counter_family_ast(text, lower, ctx)
             }),
@@ -23542,7 +23554,9 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
             target: TargetFilter::Controller,
         },
         // CR 506.4: Remove from combat.
-        ImperativeFamilyAst::RemoveFromCombat(target) => Effect::RemoveFromCombat { target },
+        ImperativeFamilyAst::RemoveFromCombat(target, scope) => {
+            Effect::RemoveFromCombat { target, scope }
+        }
         // CR 508.7: reselect what an attacking creature is attacking.
         ImperativeFamilyAst::ReselectAttackTarget(target) => {
             Effect::ReselectAttackTarget { target }

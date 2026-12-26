@@ -1346,8 +1346,9 @@ pub(crate) enum ImperativeFamilyAst {
     FlipCoins {
         flips: crate::types::ability::CoinFlipRun,
     },
-    /// CR 506.4: Remove a creature from combat.
-    RemoveFromCombat(TargetFilter),
+    /// CR 506.4: Remove a creature from combat, or every creature matching a
+    /// population filter (`EffectScope::All`).
+    RemoveFromCombat(TargetFilter, EffectScope),
     /// CR 508.7: reselect what an attacking creature is attacking.
     ReselectAttackTarget(TargetFilter),
     Shuffle(ShuffleImperativeAst),

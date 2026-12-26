@@ -39805,7 +39805,8 @@ fn gollum_scheming_guide_guess_sequence_has_no_unimplemented() {
             matches!(
                 node.effect.as_ref(),
                 Effect::RemoveFromCombat {
-                    target: TargetFilter::SelfRef
+                    target: TargetFilter::SelfRef,
+                    scope: EffectScope::Single,
                 }
             )
         })
@@ -39844,6 +39845,105 @@ fn gollum_scheming_guide_guess_sequence_has_no_unimplemented() {
             )
         }),
         "otherwise branch should also make Gollum unable to be blocked: {else_branch:#?}"
+    );
+}
+
+/// CR 506.4 + CR 115.1: "remove all <type phrase> from combat" names a
+/// population (`EffectScope::All`, no target slot); "remove target ... from
+/// combat" keeps its single target.
+#[test]
+fn remove_all_typed_creatures_from_combat_is_a_mass_removal() {
+    let def = parse_effect_chain(
+        "Remove all attacking creatures from combat and untap them.",
+        AbilityKind::Spell,
+    );
+    let Effect::RemoveFromCombat { target, scope } = def.effect.as_ref() else {
+        panic!("mass removal head: {def:#?}");
+    };
+    assert_eq!(*scope, EffectScope::All, "{def:#?}");
+    let TargetFilter::Typed(typed) = target else {
+        panic!("population filter: {target:?}");
+    };
+    assert!(
+        typed
+            .properties
+            .iter()
+            .any(|prop| matches!(prop, FilterProp::Attacking { .. })),
+        "attacking population: {typed:?}"
+    );
+    assert!(
+        def.effect.target_filter().is_none(),
+        "a mass removal surfaces no target slot"
+    );
+    let untap = def.sub_ability.as_deref().expect("untap them");
+    assert!(
+        matches!(
+            untap.effect.as_ref(),
+            Effect::SetTapState {
+                target: TargetFilter::ParentTarget,
+                scope: EffectScope::Single,
+                ..
+            }
+        ),
+        "{untap:#?}"
+    );
+
+    let single = parse_effect_chain(
+        "Remove target attacking creature from combat.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            single.effect.as_ref(),
+            Effect::RemoveFromCombat {
+                scope: EffectScope::Single,
+                ..
+            }
+        ),
+        "{single:#?}"
+    );
+}
+
+/// CR 611.2a + CR 500.8: after "there is an additional combat phase", a
+/// duration that names "that combat" lasts until the end of the ADDED phase
+/// (Illusionist's Gambit), bound at resolution; without "that combat" the
+/// ordinary "until end of combat" stays as written.
+#[test]
+fn that_combat_durations_bind_to_the_added_combat_phase() {
+    let def = parse_effect_chain(
+        "Remove all attacking creatures from combat and untap them. After this phase, \
+         there is an additional combat phase. Each of those creatures attacks that combat \
+         if able. They can't attack you or planeswalkers you control that combat.",
+        AbilityKind::Spell,
+    );
+    let mut nodes = Vec::new();
+    collect_ability_nodes(&def, &mut nodes);
+    let added = nodes
+        .iter()
+        .position(|node| matches!(node.effect.as_ref(), Effect::AdditionalPhase { .. }))
+        .unwrap_or_else(|| panic!("additional combat: {def:#?}"));
+    let after = &nodes[added + 1..];
+    assert_eq!(after.len(), 2, "{def:#?}");
+    for node in after {
+        assert_eq!(
+            node.duration,
+            Some(Duration::UntilEndOfAddedPhase { entry: None }),
+            "{node:#?}"
+        );
+    }
+
+    let control = parse_effect_chain(
+        "Untap all creatures you control. After this phase, there is an additional \
+         combat phase. Creatures you control get +1/+0 until end of combat.",
+        AbilityKind::Spell,
+    );
+    let mut nodes = Vec::new();
+    collect_ability_nodes(&control, &mut nodes);
+    assert!(
+        !nodes
+            .iter()
+            .any(|node| matches!(node.duration, Some(Duration::UntilEndOfAddedPhase { .. }))),
+        "{control:#?}"
     );
 }
 

@@ -3014,7 +3014,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(recipient, target_ctx, mode));
             acc
         }
-        Effect::RemoveFromCombat { target } => {
+        Effect::RemoveFromCombat { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -6515,6 +6515,8 @@ fn scan_duration(x: &Duration, mode: ScanMode) -> Axes<'_> {
         // CR 611.2a + CR 500.7: a resolved turn identity, no filter or
         // quantity read (follows the `AtBeginningOfGrantedTurn` precedent).
         Duration::UntilEndOfGrantedTurn { turn: _ } => Axes::NONE,
+        // CR 611.2a + CR 500.8: a resolved phase identity, likewise.
+        Duration::UntilEndOfAddedPhase { entry: _ } => Axes::NONE,
         // CR 611.2b: payload-free, exactly like `UntilHostLeavesPlay` — the
         // controller it is measured against lives on the carrier.
         Duration::WhileControllingHost => Axes::NONE,

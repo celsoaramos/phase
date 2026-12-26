@@ -615,6 +615,19 @@ fn bind_transient_effect(
             };
             &bound_duration
         }
+        // CR 608.2c + CR 500.8: "that combat" names the phase the preceding
+        // instruction of this resolution added (`last_added_phase_ids`). None
+        // added (CR 500.10a), or several, leaves no singular antecedent, and
+        // nothing is installed.
+        Duration::UntilEndOfAddedPhase { entry: None } => {
+            let [added] = state.last_added_phase_ids.as_slice() else {
+                return;
+            };
+            bound_duration = Duration::UntilEndOfAddedPhase {
+                entry: Some(*added),
+            };
+            &bound_duration
+        }
         _ => duration,
     };
     // CR 109.5: resolve the def's bound subject role once — every arm below

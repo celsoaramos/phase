@@ -216,6 +216,7 @@ mod tests {
         ResolvedAbility::new(
             Effect::RemoveFromCombat {
                 target: TargetFilter::Typed(TypedFilter::creature()),
+                scope: engine::types::ability::EffectScope::Single,
             },
             Vec::new(),
             source,
@@ -237,6 +238,7 @@ mod tests {
         root.sub_ability = Some(Box::new(ResolvedAbility::new(
             Effect::RemoveFromCombat {
                 target: TargetFilter::ParentTarget,
+                scope: engine::types::ability::EffectScope::Single,
             },
             Vec::new(),
             source,
@@ -394,6 +396,7 @@ mod tests {
                 AbilityKind::Activated,
                 Effect::RemoveFromCombat {
                     target: TargetFilter::Typed(TypedFilter::creature()),
+                    scope: engine::types::ability::EffectScope::Single,
                 },
             ));
             state.waiting_for = WaitingFor::Priority { player: AI };
@@ -469,6 +472,7 @@ mod tests {
             AbilityKind::Activated,
             Effect::RemoveFromCombat {
                 target: TargetFilter::Typed(TypedFilter::creature()),
+                scope: engine::types::ability::EffectScope::Single,
             },
         );
         let source_object = state.objects.get_mut(&source).expect("source exists");
@@ -497,6 +501,7 @@ mod tests {
             AbilityKind::Activated,
             Effect::RemoveFromCombat {
                 target: TargetFilter::Typed(TypedFilter::creature()),
+                scope: engine::types::ability::EffectScope::Single,
             },
         ));
         state.waiting_for = WaitingFor::Priority { player: AI };

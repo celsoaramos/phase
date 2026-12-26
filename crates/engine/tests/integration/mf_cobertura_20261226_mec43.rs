@@ -2836,3 +2836,227 @@ fn katara_discards_when_her_additional_cost_was_not_paid() {
 fn katara_keeps_the_card_when_her_additional_cost_was_paid() {
     assert_eq!(katara_run(true), (2, 0));
 }
+
+// --- Illusionist's Gambit --------------------------------------------------------
+
+const ILLUSIONISTS_GAMBIT: &str = "Cast this spell only during the declare blockers step on an opponent's turn.\nRemove all attacking creatures from combat and untap them. After this phase, there is an additional combat phase. Each of those creatures attacks that combat if able. They can't attack you or planeswalkers you control that combat.";
+
+struct GambitRun {
+    runner: GameRunner,
+    raiders: [ObjectId; 2],
+    gambit: ObjectId,
+}
+
+/// Three players, P0's turn. P0's two Raiders attack P1; P1 declares no
+/// blockers and, with four Islands, holds Illusionist's Gambit with priority
+/// in the declare blockers step (P0 has passed).
+fn gambit_board() -> GambitRun {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 41);
+    sc.at_phase(Phase::BeginCombat);
+    let raiders = [
+        sc.add_creature(P0, "First Raider", 3, 3).id(),
+        sc.add_creature(P0, "Second Raider", 2, 2).id(),
+    ];
+    for _ in 0..4 {
+        sc.add_basic_land(P1, ManaColor::Blue);
+    }
+    let gambit = sc
+        .add_spell_to_hand_from_oracle(P1, "Illusionist's Gambit", true, ILLUSIONISTS_GAMBIT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 2,
+        })
+        .id();
+    let mut runner = sc.build();
+    runner
+        .declare_attackers(&[
+            (raiders[0], AttackTarget::Player(P1)),
+            (raiders[1], AttackTarget::Player(P1)),
+        ])
+        .expect("attack");
+    for _ in 0..20 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { player }
+                if *player == P1 && state.phase == Phase::DeclareBlockers =>
+            {
+                break
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            other => panic!("unexpected {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    GambitRun {
+        runner,
+        raiders,
+        gambit,
+    }
+}
+
+fn attacking_ids(runner: &GameRunner) -> Vec<ObjectId> {
+    runner
+        .state()
+        .combat
+        .as_ref()
+        .map(|c| c.attackers.iter().map(|a| a.object_id).collect())
+        .unwrap_or_default()
+}
+
+/// Casts the Gambit and passes until P0 is asked to declare attackers in the
+/// added combat.
+fn gambit_to_added_combat(run: &mut GambitRun) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    run.runner.cast(run.gambit).resolve();
+    assert!(attacking_ids(&run.runner).is_empty(), "removed from combat");
+    for id in run.raiders {
+        assert!(!run.runner.state().objects[&id].tapped, "untapped");
+    }
+    for _ in 0..40 {
+        let state = run.runner.state();
+        match &state.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => return,
+            WaitingFor::Priority { .. } if state.phase == Phase::BeginCombat => {
+                if state.stack.is_empty() {
+                    return;
+                }
+            }
+            WaitingFor::Priority { .. } => {}
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_ne!(state.phase, Phase::PostCombatMain, "no added combat");
+        run.runner.act(GameAction::PassPriority).expect("pass");
+    }
+    panic!("never reached the added combat");
+}
+
+/// CR 506.4 + CR 500.8 + CR 508.1d: the Gambit removes both attackers before
+/// damage, untaps them and adds a combat in which each must attack — but not
+/// the Gambit's caster, so they attack the other opponent.
+#[test]
+fn illusionists_gambit_redirects_the_attack_to_another_opponent() {
+    use engine::game::combat::AttackTarget;
+    let mut run = gambit_board();
+    gambit_to_added_combat(&mut run);
+    let [first, second] = run.raiders;
+    let p2 = engine::types::player::PlayerId(2);
+    assert_eq!(run.runner.state().players[1].life, 20, "no damage to P1");
+    assert!(
+        run.runner
+            .declare_attackers(&[
+                (first, AttackTarget::Player(P1)),
+                (second, AttackTarget::Player(p2)),
+            ])
+            .is_err(),
+        "they can't attack the Gambit's caster that combat"
+    );
+    assert!(
+        run.runner
+            .declare_attackers(&[(first, AttackTarget::Player(p2))])
+            .is_err(),
+        "each of those creatures attacks that combat if able"
+    );
+    run.runner
+        .declare_attackers(&[
+            (first, AttackTarget::Player(p2)),
+            (second, AttackTarget::Player(p2)),
+        ])
+        .expect("both attack P2");
+    pass_to_end_step(&mut run.runner);
+    assert_eq!(run.runner.state().players[2].life, 15);
+    assert_eq!(run.runner.state().players[1].life, 20);
+}
+
+/// Control: the requirement and the prohibition are bound to that combat; they
+/// are gone once the turn ends (CR 611.2a).
+#[test]
+fn illusionists_gambit_effects_end_with_that_turns_combat() {
+    use engine::game::combat::AttackTarget;
+    let mut run = gambit_board();
+    gambit_to_added_combat(&mut run);
+    let p2 = engine::types::player::PlayerId(2);
+    let [first, second] = run.raiders;
+    let bound = |runner: &GameRunner| {
+        runner
+            .state()
+            .transient_continuous_effects
+            .iter()
+            .filter(|tce| {
+                matches!(
+                    tce.duration,
+                    engine::types::ability::Duration::UntilEndOfAddedPhase { entry: Some(_) }
+                )
+            })
+            .count()
+    };
+    assert_eq!(
+        bound(&run.runner),
+        4,
+        "attack requirement and prohibition on each of the two raiders"
+    );
+    run.runner
+        .declare_attackers(&[
+            (first, AttackTarget::Player(p2)),
+            (second, AttackTarget::Player(p2)),
+        ])
+        .expect("both attack P2");
+    pass_to_end_step(&mut run.runner);
+    for _ in 0..20 {
+        if run.runner.state().active_player != P0 {
+            break;
+        }
+        run.runner
+            .act(engine::types::actions::GameAction::PassPriority)
+            .expect("pass");
+    }
+    assert_ne!(run.runner.state().active_player, P0);
+    assert_eq!(bound(&run.runner), 0);
+}
+
+/// Control: the Gambit can't be cast in the declare attackers step (CR 601.3).
+#[test]
+fn illusionists_gambit_cant_be_cast_outside_the_declare_blockers_step() {
+    let mut sc = GameScenario::new_n_player(3, 43);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..4 {
+        sc.add_basic_land(P1, ManaColor::Blue);
+    }
+    let gambit = sc
+        .add_spell_to_hand_from_oracle(P1, "Illusionist's Gambit", true, ILLUSIONISTS_GAMBIT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 2,
+        })
+        .id();
+    let mut runner = sc.build();
+    runner.act(engine::types::actions::GameAction::PassPriority).expect("pass");
+    let state = runner.state();
+    assert!(
+        !engine::ai_support::legal_actions(state).iter().any(|a| matches!(
+            a,
+            engine::types::actions::GameAction::CastSpell { object_id, .. } if *object_id == gambit
+        )),
+        "not castable in P0's main phase"
+    );
+}
+
+#[test]
+fn illusionists_gambit_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Illusionist's Gambit",
+            &[],
+            &["Instant"],
+            &[],
+            ILLUSIONISTS_GAMBIT
+        ),
+        Vec::<String>::new()
+    );
+}

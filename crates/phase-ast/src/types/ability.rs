@@ -5102,6 +5102,19 @@ pub enum Duration {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn: Option<ExtraTurnId>,
     },
+    /// CR 611.2a + CR 500.8: "that combat" naming the combat phase the
+    /// preceding instruction of the same resolution added (Illusionist's
+    /// Gambit: "After this phase, there is an additional combat phase. Each of
+    /// those creatures attacks that combat if able."). The window lasts as
+    /// stated — while that added phase is in progress — and names it by its
+    /// scheduled entry, so the combat in progress when the effect is created
+    /// is not "that combat". `None` is the unbound parser anaphor (never
+    /// installed; fail-closed); `Some` is bound at resolve from
+    /// `last_added_phase_ids`.
+    UntilEndOfAddedPhase {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry: Option<ExtraPhaseId>,
+    },
     /// CR 611.2a: Effect expires when the source object leaves the
     /// battlefield — the general "lasts as long as stated" rule.
     ///
@@ -5217,6 +5230,7 @@ impl Duration {
             | Self::UntilNextTurnOf { .. }
             | Self::UntilEndOfNextTurnOf { .. }
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilNextStepOf { .. }
             | Self::ForAsLongAs { .. }
             | Self::UntilSourceExilesAnotherCard
@@ -5241,6 +5255,7 @@ impl Duration {
             Self::UntilEndOfTurn
             | Self::UntilEndOfCombat
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilHostLeavesPlay
             | Self::WhileHostOnBattlefield
             | Self::WhileControllingHost
@@ -5274,6 +5289,7 @@ impl Duration {
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilOpponentBecomesMonarch
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilEvent { .. }
             | Self::Permanent => None,
         }
@@ -5306,6 +5322,7 @@ impl Duration {
             | Self::UntilNextTurnOf { .. }
             | Self::UntilEndOfNextTurnOf { .. }
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilNextStepOf { .. }
             | Self::ForAsLongAs { .. }
             | Self::UntilSourceExilesAnotherCard
@@ -5333,6 +5350,7 @@ impl Duration {
             | Self::UntilNextTurnOf { .. }
             | Self::UntilEndOfNextTurnOf { .. }
             | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilEndOfAddedPhase { .. }
             | Self::UntilNextStepOf { .. }
             | Self::UntilSourceExilesAnotherCard
             | Self::UntilOpponentBecomesMonarch
@@ -30991,8 +31009,16 @@ pub enum Effect {
     /// CR 506.4: Remove a creature from combat — it stops being an attacking,
     /// blocking, blocked, and/or unblocked creature.
     RemoveFromCombat {
+        /// CR 115.1: for `Single`, the selectable target or referent; for
+        /// `All`, the (non-targeting) population filter ("remove all
+        /// attacking creatures from combat" — Illusionist's Gambit).
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        scope: EffectScope,
     },
     /// CR 509.1h: An effect can make an attacking creature become blocked; it
     /// remains blocked even if all creatures blocking it are removed from combat.
@@ -37441,7 +37467,10 @@ impl Effect {
             | Effect::Double { target, .. }
             | Effect::SetLifeTotal { target, .. }
             | Effect::GiveControl { target, .. }
-            | Effect::RemoveFromCombat { target, .. }
+            | Effect::RemoveFromCombat {
+                target,
+                scope: EffectScope::Single,
+            }
             | Effect::BecomeBlocked { target, .. }
             | Effect::ReselectAttackTarget { target, .. }
             | Effect::PutSticker { target, .. }
@@ -37653,6 +37682,11 @@ impl Effect {
                 ..
             } => Some(target),
             Effect::SetTapState {
+                scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 506.4 + CR 115.1: likewise a mass removal from combat.
+            Effect::RemoveFromCombat {
                 scope: EffectScope::All,
                 ..
             } => None,
@@ -38152,7 +38186,10 @@ impl Effect {
             | Effect::Double { target, .. }
             | Effect::SetLifeTotal { target, .. }
             | Effect::GiveControl { target, .. }
-            | Effect::RemoveFromCombat { target, .. }
+            | Effect::RemoveFromCombat {
+                target,
+                scope: EffectScope::Single,
+            }
             | Effect::BecomeBlocked { target, .. }
             | Effect::ReselectAttackTarget { target, .. }
             | Effect::PutSticker { target, .. }
@@ -38268,6 +38305,11 @@ impl Effect {
                 ..
             } => Some(target),
             Effect::SetTapState {
+                scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 506.4 + CR 115.1: likewise a mass removal from combat.
+            Effect::RemoveFromCombat {
                 scope: EffectScope::All,
                 ..
             } => None,
@@ -51186,6 +51228,7 @@ pub fn expiry_from_duration(duration: Option<&Duration>) -> ReplacementDurationE
         Some(Duration::UntilNextTurnOf { .. })
         | Some(Duration::UntilEndOfNextTurnOf { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
+        | Some(Duration::UntilEndOfAddedPhase { .. })
         | Some(Duration::UntilNextStepOf { .. }) => ReplacementDurationExpiry::Unsupported,
         // CR 611.2b: the CONTROL reading, and only it. The gate this class
         // promises is `ReplacementCondition::ControllerControlsSource`, which

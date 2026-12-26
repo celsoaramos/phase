@@ -12064,6 +12064,8 @@ fn duration_outlives_declined_gate(duration: &Duration) -> bool {
         // prelude fails closed when the grant itself was declined, so this is
         // observably identical to `false` in that case.
         Duration::UntilEndOfGrantedTurn { .. } => true,
+        // CR 611.2a + CR 500.8: likewise the added phase's own identity.
+        Duration::UntilEndOfAddedPhase { .. } => true,
         Duration::UntilNextTurnOf { player }
         | Duration::UntilEndOfNextTurnOf { player }
         | Duration::UntilNextStepOf { step: _, player } => match player {
@@ -13732,7 +13734,7 @@ fn effect_fields_read_filter_population(
             has_filter(player_a) || has_filter(player_b)
         }
         Effect::GiveControl { target, recipient } => has_filter(target) || has_filter(recipient),
-        Effect::RemoveFromCombat { target } => has_filter(target),
+        Effect::RemoveFromCombat { target, .. } => has_filter(target),
         Effect::BecomeBlocked { target } => has_filter(target),
         Effect::ReselectAttackTarget { target } => has_filter(target),
         Effect::SetSchemeInMotion { target } => has_filter(target),
@@ -13843,6 +13845,7 @@ fn duration_reads_filter_population(
         | Duration::UntilNextTurnOf { .. }
         | Duration::UntilEndOfNextTurnOf { .. }
         | Duration::UntilEndOfGrantedTurn { .. }
+        | Duration::UntilEndOfAddedPhase { .. }
         | Duration::UntilHostLeavesPlay
         | Duration::WhileHostOnBattlefield
         | Duration::WhileControllingHost
