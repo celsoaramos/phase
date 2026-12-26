@@ -13205,6 +13205,43 @@ fn effect_exile_target_opponent_graveyard_is_change_zone_all() {
         );
 }
 
+/// CR 115.1 + CR 400.12: "target opponent's <zone>" declares one opponent and
+/// moves only the cards that player owns there (Assimilation Assessor), the
+/// same population as "all cards from target opponent's <zone>"; the bare
+/// player form keeps its player target.
+#[test]
+fn exile_target_opponents_zone_targets_that_opponents_cards() {
+    for (text, zone) in [
+        ("exile target opponent's graveyard", Zone::Graveyard),
+        ("exile target opponent's hand", Zone::Hand),
+    ] {
+        let e = parse_effect(text);
+        let Effect::ChangeZoneAll {
+            origin,
+            target: TargetFilter::Typed(typed),
+            ..
+        } = &e
+        else {
+            panic!("{text}: expected a typed mass move, got {e:?}");
+        };
+        assert_eq!(*origin, Some(zone), "{text}");
+        assert_eq!(typed.controller, None, "{text}");
+        assert!(
+            typed.properties.contains(&FilterProp::Owned {
+                controller: ControllerRef::TargetOpponent
+            }),
+            "{text}: {typed:?}"
+        );
+    }
+    assert!(matches!(
+        parse_effect("exile target player's graveyard"),
+        Effect::ChangeZoneAll {
+            target: TargetFilter::Player,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn effect_compound_exile_creature_and_possessive_graveyard() {
     let clause = parse_effect_clause(

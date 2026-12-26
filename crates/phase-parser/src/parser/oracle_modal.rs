@@ -6544,7 +6544,7 @@ When The Ruinous Wrecking Crew enters, choose up to X —\n\
 
     /// SHAPE (R8b, #7031 second discriminating card): Disciple of Perdition's
     /// mode-2 "That player loses 1 life" binds to the TARGETED OPPONENT
-    /// (`ParentTargetController` — the CR 608.2c anaphor to the player target
+    /// (`DeclaredPlayer` — the CR 608.2c anaphor to the player target
     /// chosen earlier in the same mode), restoring the verified v0.35.2
     /// binding. Revert-fail: with the filter reverted the leaked trigger
     /// subject flips the "that player" arm to `TriggeringPlayer` — the silent
@@ -6583,11 +6583,12 @@ When The Ruinous Wrecking Crew enters, choose up to X —\n\
             .expect("mode 2 second sentence present");
         match sub.effect.as_ref() {
             Effect::LoseLife { target, .. } => {
-                assert_eq!(
-                    target,
-                    &Some(TargetFilter::ParentTargetController),
+                // The exile declares the opponent as the mode's player
+                // target, so "that player" names that declared player.
+                assert!(
+                    matches!(target, Some(TargetFilter::DeclaredPlayer { .. })),
                     "'That player' must bind to the targeted opponent \
-                     (ParentTargetController), not TriggeringPlayer"
+                     (DeclaredPlayer), not TriggeringPlayer: {target:?}"
                 );
             }
             other => panic!("mode 2 second sentence must be LoseLife, got {other:?}"),

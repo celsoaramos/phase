@@ -15465,6 +15465,37 @@ fn target_possessive_zone(rest_lower: &str) -> Option<Zone> {
     inner(rest_lower).ok().map(|(_, zone)| zone)
 }
 
+/// CR 115.1 + CR 400.12: the whole operand "target opponent's <zone>" (a
+/// single declared opponent) as the cards that player owns in that zone, with
+/// the opponent as the instruction's target. Returns `None` unless the phrase
+/// is the entire operand.
+fn target_opponent_zone_population(zone_lower: &str) -> Option<(Zone, TargetFilter)> {
+    let (_, zone) = all_consuming(terminated(
+        preceded(
+            tag::<_, _, OracleError<'_>>("target opponent's "),
+            alt((
+                value(Zone::Graveyard, tag("graveyard")),
+                value(Zone::Library, tag("library")),
+                value(Zone::Hand, tag("hand")),
+            )),
+        ),
+        (space0, opt(tag(".")), space0),
+    ))
+    .parse(zone_lower)
+    .ok()?;
+    let filter = TargetFilter::Typed(TypedFilter {
+        type_filters: vec![TypeFilter::Card],
+        controller: None,
+        properties: vec![
+            FilterProp::Owned {
+                controller: ControllerRef::TargetOpponent,
+            },
+            FilterProp::InZone { zone },
+        ],
+    });
+    Some((zone, filter))
+}
+
 /// CR 400.12 + CR 115.1: Match a "[card|cards] of [a player]'s library" suffix
 /// and return the matched-suffix tail plus the resolved library-owner filter.
 ///
@@ -16356,6 +16387,22 @@ pub(super) fn parse_exile_ast(
         || starts_with_possessive(zone_lower, "", "library")
         || starts_with_possessive(zone_lower, "", "hand")
         || head_zone.is_some();
+    // CR 115.1 + CR 400.12: "exile target opponent's graveyard/hand/library"
+    // targets one opponent and moves only that player's cards; it is the same
+    // population as "all cards from target opponent's <zone>". The bare target
+    // reader returns the opponent as a controller-scoped filter, which a mass
+    // move would read as every opponent's zone with no target.
+    if zone_multi_target.is_none() {
+        if let Some((zone, filter)) = target_opponent_zone_population(zone_lower) {
+            return Some(ZoneCounterImperativeAst::Exile {
+                origin: Some(zone),
+                target: filter,
+                all: true,
+                enter_with_counters: vec![],
+                multi_target: None,
+            });
+        }
+    }
     if mass_zone {
         let (target, _rem) =
             ctx.with_player_antecedents(|scoped| parse_target_with_ctx(zone_text, scoped));
