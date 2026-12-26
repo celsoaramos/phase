@@ -782,10 +782,10 @@
   },
   {
    "carta": "Ixidron",
-   "estado": "bloqueada",
-   "grupo": 82,
-   "motivo": "'As ~ enters, turn all other nontoken creatures face down' (virar para baixo permanentes já no campo) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec42): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec42",
+   "grupo": 82
   },
   {
    "carta": "Mirrormind Crown",
@@ -1727,10 +1727,10 @@
   },
   {
    "carta": "Phylactery Lich",
-   "estado": "bloqueada",
-   "grupo": 226,
-   "motivo": "'As this creature enters, put a phylactery counter on an artifact you control' (substituição de entrada que marca outro permanente) não é lida.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec42): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec42",
+   "grupo": 226
   },
   {
    "carta": "Gift of Doom",
@@ -4230,9 +4230,9 @@
   {
    "carta": "Leviathan",
    "estado": "bloqueada",
-   "grupo": 450,
-   "motivo": "O custo de ataque não-mana \"can't attack unless you sacrifice two Islands\" fica Unrecognized: o custo de declarar ataque (UnlessPay) só cobre mana.",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "motivo": "O custo de ataque não-mana \"can't attack unless you sacrifice two Islands\" não existe: o imposto de ataque (CR 508.1d) só carrega custo de mana.",
+   "branch": null,
+   "grupo": 450
   },
   {
    "carta": "Deliver Unto Evil",
@@ -4559,8 +4559,9 @@
   {
    "carta": "Myr Superion",
    "estado": "bloqueada",
-   "grupo": 72,
-   "motivo": "\"Spend only mana produced by creatures to cast this spell\": o pagamento não tem restrição pela fonte da mana para a própria mágica (Imperiosaur tem a mesma forma)."
+   "motivo": "Mesmo motivo do Imperiosaur (\"Spend only mana produced by creatures to cast this spell\"): a unidade de mana não guarda as características da fonte.",
+   "branch": null,
+   "grupo": 72
   },
   {
    "carta": "Salvation Colossus",
@@ -7717,8 +7718,9 @@
   },
   {
    "carta": "Everlasting Torment",
-   "estado": "bloqueada",
-   "motivo": "'All damage is dealt as though its source had wither' pede uma estática global que muda o resultado do dano de qualquer fonte (mágica inclusive); dar Wither às permanentes erraria as fontes que não são permanentes e as checagens de 'tem wither'"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec42): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec42"
   },
   {
    "carta": "Invigorate",
@@ -8374,7 +8376,8 @@
   {
    "carta": "Mimeoplasm, Revered One",
    "estado": "bloqueada",
-   "motivo": "reaberta (não era alarme falso): \"As ~ enters, exile up to X creature cards from your graveyard. It enters with three +1/+1 counters on it for each\" não é lido; com X=2 não exila nada, entra 0/0 e morre"
+   "motivo": "A entrada já joga (exila até X e põe 3 marcadores por card), mas \"{2}: becomes a copy of target creature card exiled with it\" não acha a fonte da cópia: o motor nunca declara \"target card exiled with ~\" como alvo (todo filtro ExiledBySource é tratado como contexto), e BecomeCopy sem alvo declarado não faz nada.",
+   "branch": null
   },
   {
    "carta": "Needle Drop",
@@ -9096,7 +9099,8 @@
   {
    "carta": "Explosive Singularity",
    "estado": "bloqueada",
-   "motivo": "lacuna Cost:spell_tap_effect_cost_unpaid: No engine handler for Cost:spell_tap_effect_cost_unpaid"
+   "motivo": "O custo adicional \"you may tap any number of untapped creatures\" não tem requisito de quantidade livre (zero ou mais), e a quantidade precisa ser escolhida ao determinar o custo total (CR 601.2f), antes do pagamento de mana, para alimentar a redução.",
+   "branch": null
   },
   {
    "carta": "Evolving Door",
@@ -9174,7 +9178,8 @@
   {
    "carta": "Light Up the Night",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:instead_condition: It deals X plus 1 damage instead if that target is a creature or planeswalker"
+   "motivo": "O \"instead if that target is\" agora é lido, mas o custo de flashback \"Remove X loyalty counters from among planeswalkers you control\" vira remoção de X marcadores de um único objeto, \"X can't be 0\" fica engolido e o X do custo não alimenta o X do dano.",
+   "branch": null
   },
   {
    "carta": "Display of Dominance",
@@ -9380,8 +9385,9 @@
   },
   {
    "carta": "Thief of Blood",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:enters_with_clause: As ~ enters, remove all counters from all permanents. ~ enters with a +1/+1 counter on it for each counter removed this way."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec42): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec42"
   },
   {
    "carta": "The Tale of Tamiyo",
@@ -9520,8 +9526,9 @@
   },
   {
    "carta": "Precipitous Drop",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Replacement_Instead: Enchanted creature gets -2/-2. It gets -5/-5 instead as long as you've completed a dungeon."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec42): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec42"
   },
   {
    "carta": "Ugin's Mastery",
@@ -9593,7 +9600,8 @@
   {
    "carta": "Imperiosaur",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unknown: Spend only mana produced by basic lands to cast this spell."
+   "motivo": "\"Spend only mana produced by basic lands to cast this spell\": a mana no pool não guarda as características da fonte; exige um campo de origem novo na unidade de mana, carimbado na produção.",
+   "branch": null
   },
   {
    "carta": "Mairsil, the Pretender",
@@ -9643,13 +9651,15 @@
   },
   {
    "carta": "Chained Throatseeker",
-   "estado": "bloqueada",
-   "motivo": "lacuna ResolverFeature:static_condition:PlayerIsPoisonedUnboundScope: Not handled by the engine (static_condition): PlayerIsPoisonedUnboundScope"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec42): o jogo já estava testado (defensor envenenado, com controle); a cobertura agora reconhece o escopo do jogador defensor.",
+   "branch": "card/mf-cobertura-20261225-mec42"
   },
   {
    "carta": "Djinn of Infinite Deceits",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unrecognized_clause_head: can't activate this ability during combat"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec42): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec42"
   },
   {
    "carta": "Grinning Totem",
@@ -9675,8 +9685,9 @@
   },
   {
    "carta": "Hot Pursuit",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_condition: if two or more players have lost the game, gain control of all goaded and/or suspected creatures until end of turn. Untap them. They gain haste until end of tur"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec42): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec42"
   },
   {
    "carta": "Havoc Eater",
@@ -9875,7 +9886,8 @@
   {
    "carta": "Abandoned Sarcophagus",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:unparsed_replacement: If a card that has a cycling ability would be put into your graveyard from anywhere and it wasn't cycled, exile it instead"
+   "motivo": "\"and it wasn't cycled\" pede saber, na substituição de ida ao cemitério, que o descarte pagou o custo de ciclagem; o evento de descarte não diz qual habilidade pagou. Também falta o filtro \"spells that have a cycling ability\" na permissão de conjurar do cemitério.",
+   "branch": null
   },
   {
    "carta": "Spiteful Repossession",
@@ -10025,7 +10037,8 @@
   {
    "carta": "The Five Doctors",
    "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Replacement_Instead: Search your library and/or graveyard for up to five Doctor cards, reveal them, and put them into your hand. If you search your library this way, shuffle. If thi"
+   "motivo": "Três defeitos juntos: \"If this spell was kicked, … instead\" vira um irmão solto em vez de envolver a entrega da busca; no plural, \"reveal them, and put them into your hand\" gera duas entregas e o corpo \"put those cards onto the battlefield\" não acha nada; a cauda \"instead of putting them into your hand\" não é aceita como marcador.",
+   "branch": null
   },
   {
    "carta": "Delightful Discovery",
@@ -10149,8 +10162,9 @@
   },
   {
    "carta": "Skyway Robber",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:effect_structure: ~ escapes with \"Whenever ~ deals combat damage to a player, you may cast an artifact, instant, or sorcery spell from among cards exiled with ~ without paying it"
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec42): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec42"
   },
   {
    "carta": "The Muckslinger Gang",
@@ -10193,7 +10207,8 @@
   {
    "carta": "Infinite Reflection",
    "estado": "bloqueada",
-   "motivo": "lacuna Effect:replacement_structure: Nontoken creatures you control enter as a copy of enchanted creature."
+   "motivo": "\"Nontoken creatures you control enter as a copy of enchanted creature\" é uma cópia ao entrar vinda de OUTRO objeto (classe de Essence of the Wild); o motor só resolve cópia ao entrar relativa à própria criatura que entra.",
+   "branch": null
   },
   {
    "carta": "Rhuk, Hexgold Nabber",
@@ -10846,8 +10861,9 @@
   },
   {
    "carta": "Mind Carver",
-   "estado": "bloqueada",
-   "motivo": "lacuna Swallow:Replacement_Instead: Equipped creature gets +1/+0. It gets +3/+1 instead as long as an opponent has eight or more cards in their graveyard."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec42): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec42"
   },
   {
    "carta": "Charmed Pendant",
@@ -12480,8 +12496,9 @@
   },
   {
    "carta": "Arsenal Thresher",
-   "estado": "bloqueada",
-   "motivo": "lacuna Effect:enters_with_clause: As ~ enters, you may reveal any number of other artifact cards from your hand. ~ enters with a +1/+1 counter on it for each card revealed this way."
+   "estado": "corrigida",
+   "motivo": "Corrigida na faixa C (mec42): teste de motor joga a carta, com caso de controle.",
+   "branch": "card/mf-cobertura-20261225-mec42"
   },
   {
    "carta": "Jandor's Ring",
