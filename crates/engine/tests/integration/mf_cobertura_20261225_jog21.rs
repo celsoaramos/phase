@@ -2931,3 +2931,79 @@ fn without_bragos_representative_the_same_split_ties() {
         (Zone::Battlefield, 1)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Magister of Worth {4}{W}{B} Creature — Angel 4/4, verbatim Scryfall Oracle
+// text (Flying is printed as a keyword line).
+// ---------------------------------------------------------------------------
+
+const MAGISTER_OF_WORTH: &str = "Flying\nWill of the council \u{2014} When this creature enters, \
+starting with you, each player votes for grace or condemnation. If grace gets more votes, each \
+player returns each creature card from their graveyard to the battlefield. If condemnation gets \
+more votes or the vote is tied, destroy all creatures other than this creature.";
+
+/// P0 casts Magister of Worth; each player has a creature on the battlefield
+/// and one in the graveyard. Returns the zones of (Magister, my creature,
+/// their creature, my dead creature, their dead creature) and the controller
+/// of their returned creature.
+fn magister_of_worth(ballots: &[&str]) -> ([Zone; 5], PlayerId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..6 {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    let magister = sc
+        .add_creature_to_hand_from_oracle(P0, "Magister of Worth", 4, 4, MAGISTER_OF_WORTH)
+        .with_mana_cost(engine::types::mana::ManaCost::Cost {
+            generic: 6,
+            shards: vec![],
+        })
+        .id();
+    let mine = sc.add_creature(P0, "My Ox", 3, 3).id();
+    let theirs = sc.add_creature(P1, "Their Ox", 3, 3).id();
+    let my_dead = sc.add_creature_to_graveyard(P0, "My Dead Bear", 2, 2).id();
+    let their_dead = sc
+        .add_creature_to_graveyard(P1, "Their Dead Bear", 2, 2)
+        .id();
+    let mut runner = sc.build();
+    cast_and_settle_vote(&mut runner, magister, ballots);
+    let state = runner.state();
+    let zone = |id: ObjectId| state.objects[&id].zone;
+    (
+        [
+            zone(magister),
+            zone(mine),
+            zone(theirs),
+            zone(my_dead),
+            zone(their_dead),
+        ],
+        state.objects[&their_dead].controller,
+    )
+}
+
+#[test]
+fn magister_of_worth_grace_returns_every_players_dead_creatures() {
+    // CR 701.38a: grace wins 2-0; each player returns their own creature
+    // cards, under their own control, and nothing is destroyed.
+    assert_eq!(
+        magister_of_worth(&["grace", "grace"]),
+        ([Zone::Battlefield; 5], P1)
+    );
+}
+
+#[test]
+fn magister_of_worth_tied_vote_destroys_every_other_creature() {
+    // The tie resolves condemnation: every creature but Magister dies and the
+    // graveyard stays put.
+    let (zones, _) = magister_of_worth(&["grace", "condemnation"]);
+    assert_eq!(
+        zones,
+        [
+            Zone::Battlefield,
+            Zone::Graveyard,
+            Zone::Graveyard,
+            Zone::Graveyard,
+            Zone::Graveyard
+        ]
+    );
+}
