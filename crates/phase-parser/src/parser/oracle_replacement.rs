@@ -191,6 +191,9 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_as_enters_action_for_each_counters(&norm_lower, &text) {
         return Some(def);
     }
+    if let Some(def) = parse_as_enters_exile_action(&norm_lower, &text) {
+        return Some(def);
+    }
 
     // CR 614.1c + CR 608.2c: a line of several sentences whose enters-with
     // sentence names this object or a distributive subset is the enters-with
@@ -462,6 +465,14 @@ fn parse_replacement_line_inner(
         *history = def.history;
         let def = def.value;
         return Some(def);
+    }
+
+    // --- "If <permanent phrase> would be destroyed, instead {effect}" ---
+    if let Some(def) =
+        parse_filtered_destroy_instead_replacement_with_provenance(&norm_lower, &normalized, &text)
+    {
+        *history = def.history;
+        return Some(def.value);
     }
 
     // --- "If ~ would die, {effect}" ---
@@ -2088,6 +2099,56 @@ fn parse_as_enters_optional_action_for_counters(
     )
 }
 
+/// CR 614.1c + CR 607.2b: "As ~ enters, exile <cards> from <graveyard>." — a
+/// one-shot exile performed as the permanent enters, on its own (Sutured Ghoul:
+/// "exile any number of creature cards from your graveyard"; Living Lore: "exile
+/// an instant or sorcery card from your graveyard"). The permanent's own ability
+/// exiles the cards, so its linked abilities read them as "the exiled card(s)"
+/// (CR 607.2b). The action is read whole by the shared imperative parser and must
+/// be one exile instruction; the counted form ("It enters with N counters … for
+/// each … exiled this way") is [`parse_as_enters_action_for_each_counters`].
+fn parse_as_enters_exile_action(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (action_text, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+        peek(tag("exile ")),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let action_text = action_text.trim_end().trim_end_matches('.');
+    if nom_primitives::scan_contains(action_text, ". ") {
+        return None;
+    }
+    let action = parse_effect_chain(action_text, AbilityKind::Spell);
+    if action.sub_ability.is_some()
+        || action.condition.is_some()
+        || !matches!(
+            &*action.effect,
+            Effect::ChangeZone {
+                destination: Zone::Exile,
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(action)
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
 /// CR 614.1c + CR 614.12a + CR 608.2c: "As ~ enters, <action>. It enters with N
 /// <kind> counters on it for each <thing> <verb> this way." — a one-shot action
 /// performed as the permanent enters, whose result count scales the counters it
@@ -2231,6 +2292,57 @@ fn parse_enchanted_land_destroy_sacrifice_replacement_with_provenance(
         value: ReplacementDefinition::new(ReplacementEvent::Destroy)
             .valid_card(TargetFilter::AttachedTo)
             .execute(execute)
+            .description(original_text.to_string()),
+        history: lowered.history,
+    })
+}
+
+/// CR 614.1a + CR 701.8a: a destruction replacement watching a population of
+/// permanents — "If <permanent phrase> would be destroyed, instead <effect>"
+/// (Dr. McCoy, Surly Surgeon: "If another creature you control with a +1/+1
+/// counter on it would be destroyed, instead remove all +1/+1 counters from it
+/// and all damage already dealt to it is healed"). The subject is a whole type
+/// phrase; the effect chain replaces the destruction and reads "it" as the
+/// permanent that would have been destroyed (CR 608.2c). Self subjects (`~`)
+/// and the attached-object form ("enchanted land") have their own parsers.
+fn parse_filtered_destroy_instead_replacement_with_provenance(
+    norm_lower: &str,
+    normalized: &str,
+    original_text: &str,
+) -> Option<Lowered<ReplacementDefinition>> {
+    let (effect_lower, subject) = preceded(
+        tag::<_, _, OracleError<'_>>("if "),
+        terminated(
+            take_until(" would be destroyed, instead "),
+            tag(" would be destroyed, instead "),
+        ),
+    )
+    .parse(norm_lower)
+    .ok()?;
+    let subject = nom_primitives::parse_article
+        .parse(subject)
+        .map_or(subject, |(rest, _)| rest)
+        .trim();
+    if nom_primitives::scan_contains(subject, "~") {
+        return None;
+    }
+    let (filter, subject_rest) = parse_type_phrase_folding(subject);
+    if matches!(filter, TargetFilter::Any) || !subject_rest.trim().is_empty() {
+        return None;
+    }
+    let effect_text = normalized
+        .get(norm_lower.len() - effect_lower.len()..)?
+        .trim_end()
+        .trim_end_matches('.');
+    if effect_text.is_empty() {
+        return None;
+    }
+    let lowered =
+        super::oracle_effect::parse_effect_chain_with_provenance(effect_text, AbilityKind::Spell);
+    Some(Lowered {
+        value: ReplacementDefinition::new(ReplacementEvent::Destroy)
+            .valid_card(filter)
+            .execute(lowered.value)
             .description(original_text.to_string()),
         history: lowered.history,
     })
@@ -13426,9 +13538,15 @@ fn parse_qualified_chosen_damage_source(subject: &str) -> Option<TargetFilter> {
         // handles "a source of your choice" directly.
         return None;
     }
-    let (rest, _) = tag::<_, _, OracleError<'_>>("source of your choice")
-        .parse(rest.trim_start())
-        .ok()?;
+    // The qualifier either modifies the noun "source" ("a red source of your
+    // choice") or is itself the chosen object's noun phrase ("an unblocked
+    // creature of your choice" — Forcefield); CR 609.7b retains it either way.
+    let (rest, _) = alt((
+        tag::<_, _, OracleError<'_>>("source of your choice"),
+        tag("of your choice"),
+    ))
+    .parse(rest.trim_start())
+    .ok()?;
     if !rest.trim().is_empty() {
         return None;
     }
@@ -21683,6 +21801,103 @@ mod tests {
             }
             other => panic!("expected Effect::RemoveCounter, got {other:?}"),
         }
+    }
+
+    /// CR 614.1c + CR 607.2b: "As ~ enters, exile <cards> from your graveyard."
+    /// on its own is an entry replacement whose action is the exile, chosen as
+    /// it applies (Sutured Ghoul, Living Lore); the counted form keeps its own
+    /// parser (Mimeoplasm, Revered One).
+    #[test]
+    fn as_enters_exile_action_reads_a_lone_graveyard_exile() {
+        for (line, name) in [
+            (
+                "As this creature enters, exile any number of creature cards from your graveyard.",
+                "Sutured Ghoul",
+            ),
+            (
+                "As this creature enters, exile an instant or sorcery card from your graveyard.",
+                "Living Lore",
+            ),
+        ] {
+            let def = parse_replacement_line(line, name).expect("as-enters exile should parse");
+            assert_eq!(def.event, ReplacementEvent::Moved, "{name}");
+            assert_eq!(def.valid_card, Some(TargetFilter::SelfRef), "{name}");
+            assert_eq!(def.destination_zone, Some(Zone::Battlefield), "{name}");
+            let execute = def.execute.as_ref().expect("execute present");
+            assert!(execute.sub_ability.is_none(), "{name}");
+            assert!(
+                matches!(
+                    &*execute.effect,
+                    Effect::ChangeZone {
+                        origin: Some(Zone::Graveyard),
+                        destination: Zone::Exile,
+                        ..
+                    }
+                ),
+                "{name}: {:?}",
+                execute.effect
+            );
+        }
+
+        let counted = parse_replacement_line(
+            "As Mimeoplasm enters, exile up to X creature cards from your graveyard. It enters with three +1/+1 counters on it for each creature card exiled this way.",
+            "Mimeoplasm, Revered One",
+        )
+        .expect("counted form parses");
+        assert!(counted
+            .execute
+            .as_ref()
+            .is_some_and(|execute| execute.sub_ability.is_some()));
+    }
+
+    /// CR 614.1a + CR 701.8a + CR 120.6: a destruction replacement over a
+    /// population of permanents — "If <permanent phrase> would be destroyed,
+    /// instead <effect>" (Dr. McCoy, Surly Surgeon). The subject is the whole
+    /// type phrase (another creature you control with a +1/+1 counter); the
+    /// effect chain keeps both instructions, and "it" binds the permanent
+    /// whose destruction is replaced.
+    #[test]
+    fn filtered_destroy_instead_reads_subject_and_whole_effect_chain() {
+        let def = parse_replacement_line(
+            "If another creature you control with a +1/+1 counter on it would be destroyed, instead remove all +1/+1 counters from it and all damage already dealt to it is healed.",
+            "Dr. McCoy, Surly Surgeon",
+        )
+        .expect("filtered destroy replacement should parse");
+        assert_eq!(def.event, ReplacementEvent::Destroy);
+        let Some(TargetFilter::Typed(filter)) = &def.valid_card else {
+            panic!("expected a typed subject, got {:?}", def.valid_card);
+        };
+        assert_eq!(filter.type_filters, vec![TypeFilter::Creature]);
+        assert_eq!(filter.controller, Some(ControllerRef::You));
+        assert!(filter.properties.contains(&FilterProp::Another));
+        assert!(filter
+            .properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::Counters { .. })));
+        let execute = def.execute.as_ref().expect("execute present");
+        assert!(matches!(
+            &*execute.effect,
+            Effect::RemoveCounter {
+                counter_type: Some(CounterType::Plus1Plus1),
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        ));
+        let heal = execute.sub_ability.as_ref().expect("heal clause kept");
+        assert_eq!(
+            *heal.effect,
+            Effect::RemoveAllDamage {
+                target: TargetFilter::SelfRef
+            }
+        );
+
+        // A self subject keeps its own parser.
+        let own = parse_replacement_line(
+            "If ~ would be destroyed, exile it instead.",
+            "Destroy Guard",
+        )
+        .expect("self destroy replacement");
+        assert_eq!(own.valid_card, Some(TargetFilter::SelfRef));
     }
 
     #[test]
@@ -43274,6 +43489,52 @@ mod snapshot_tests {
             }
             other => panic!("expected PreventDamage, got {other:?}"),
         }
+    }
+
+    /// CR 609.7b + CR 615.1a: Forcefield — the chosen source is named by its
+    /// own noun phrase ("an unblocked creature of your choice"), and "all but 1
+    /// of that damage" is the event-relative one-opportunity formula, combat
+    /// damage to you only. A bare "creature of your choice" with an unread
+    /// qualifier tail stays unclaimed.
+    #[test]
+    fn forcefield_chooses_an_unblocked_creature_and_keeps_one_damage() {
+        let effect = parse_oneshot_damage_replacement(
+            "the next time an unblocked creature of your choice would deal combat damage to you this turn, prevent all but 1 of that damage",
+            &ParseContext::default(),
+        )
+        .expect("Forcefield must parse");
+        let Effect::CreateDamageReplacement {
+            source_filter,
+            combat_scope,
+            modification,
+            redirect_lifetime,
+            ..
+        } = effect
+        else {
+            panic!("expected CreateDamageReplacement, got {effect:?}");
+        };
+        assert_eq!(combat_scope, Some(CombatDamageScope::CombatOnly));
+        assert_eq!(redirect_lifetime, RedirectionLifetime::OneOpportunity);
+        assert_eq!(
+            modification,
+            Some(DamageModification::PreventionMinus {
+                value: PreventionFormula::AllBut { keep: 1 }
+            })
+        );
+        let Some(TargetFilter::ChosenDamageSource {
+            filter: Some(inner),
+        }) = source_filter
+        else {
+            panic!("expected a qualified chosen source, got {source_filter:?}");
+        };
+        let TargetFilter::Typed(tf) = *inner else {
+            panic!("expected a typed qualifier, got {inner:?}");
+        };
+        assert_eq!(tf.type_filters, vec![TypeFilter::Creature]);
+        assert_eq!(
+            parse_qualified_chosen_damage_source("an unblocked creature of your choice and more"),
+            None
+        );
     }
 
     /// CR 115.10a: the GENERIC (non-source-scoped) one-shot prevention keeps

@@ -622,15 +622,20 @@ fn parse_pt_equal_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExp
     Ok((rest, (Comparator::EQ, value)))
 }
 
-/// Infix form: "less than [or equal to] <qty>" / "greater than [or equal to] <qty>".
+/// Infix form: "less than [or equal to] <qty>" / "greater than [or equal to] <qty>",
+/// with the inclusive half also printed first: "equal to or greater than <qty>"
+/// (Ironclaw Curse) / "equal to or less than <qty>".
 fn parse_pt_infix_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExpr)> {
+    let (input, equal_first) =
+        map(opt((tag("equal to or"), space1)), |e| e.is_some()).parse(input)?;
     let (rest, base_cmp) = alt((
         value(Comparator::LT, tag("less than")),
         value(Comparator::GT, tag("greater than")),
     ))
     .parse(input)?;
     let rest = rest.trim_start();
-    let (rest, includes_equal) = map(opt(tag("or equal to")), |e| e.is_some()).parse(rest)?;
+    let (rest, equal_last) = map(opt(tag("or equal to")), |e| e.is_some()).parse(rest)?;
+    let includes_equal = equal_first || equal_last;
     let rest = rest.trim_start();
     // CR 208.1: Power and toughness are creature characteristics, so this
     // grammar preserves their comparison threshold as a typed quantity.
@@ -1670,6 +1675,55 @@ mod tests {
                 comparator: Comparator::LE,
                 value: QuantityExpr::Fixed { value: 0 },
             }
+        );
+    }
+
+    /// CR 208.1: the inclusive half printed first — "equal to or greater than"
+    /// (Ironclaw Curse) / "equal to or less than" — is the same non-strict
+    /// comparison as "greater/less than or equal to", with no ∓1 shift, for a
+    /// literal or a dynamic threshold.
+    #[test]
+    fn test_parse_pt_comparison_infix_equal_first() {
+        for (text, comparator) in [
+            ("power equal to or greater than 3", Comparator::GE),
+            ("toughness equal to or less than 2", Comparator::LE),
+        ] {
+            let (rest, p) = parse_pt_comparison(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            let FilterProp::PtComparison {
+                comparator: got,
+                value,
+                ..
+            } = p
+            else {
+                panic!("{text}: expected PtComparison, got {p:?}");
+            };
+            assert_eq!(got, comparator, "{text}");
+            assert!(
+                matches!(value, QuantityExpr::Fixed { .. }),
+                "{text}: no offset, got {value:?}"
+            );
+        }
+        let (rest, p) = parse_pt_comparison(
+            "power equal to or greater than the enchanted creature's toughness",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        let FilterProp::PtComparison {
+            comparator, value, ..
+        } = p
+        else {
+            panic!("expected PtComparison, got {p:?}");
+        };
+        assert_eq!(comparator, Comparator::GE);
+        assert!(
+            matches!(
+                value,
+                QuantityExpr::Ref {
+                    qty: crate::types::ability::QuantityRef::PropertyAggregate(_)
+                }
+            ),
+            "the enchanted creature's toughness, got {value:?}"
         );
     }
 

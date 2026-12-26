@@ -209,8 +209,8 @@ use self::sequence::{
 };
 use self::subject::{
     parse_dealt_damage_this_way_subject, try_parse_each_deals_damage_equal_to_power,
-    try_parse_each_source_deals_damage, try_parse_subject_predicate_ast,
-    try_parse_targeted_controller_gain_life,
+    try_parse_each_source_deals_damage, try_parse_marked_damage_healed,
+    try_parse_subject_predicate_ast, try_parse_targeted_controller_gain_life,
 };
 use crate::parser::oracle_ir::ast::*;
 use crate::parser::oracle_ir::context::{
@@ -9163,8 +9163,63 @@ pub(crate) fn parse_next_spell_entry_counter_sentence(lower: &str) -> Option<Cou
         NextSpellModifier::CantBeCountered
         | NextSpellModifier::HasKeyword { .. }
         | NextSpellModifier::CastAsThoughFlash
-        | NextSpellModifier::WithoutPayingManaCost => None,
+        | NextSpellModifier::WithoutPayingManaCost
+        | NextSpellModifier::AlternativeCost { .. } => None,
     }
+}
+
+/// CR 118.9 + CR 601.2b: "Rather than pay the mana cost of the next [type]
+/// spell you cast this turn, you may pay <cost>" (Marshland Bloodcaster) — an
+/// optional alternative cost for the caster's next qualifying spell, carried
+/// as a [`NextSpellModifier::AlternativeCost`] grant. Only the controller's own
+/// "this turn" subject and a cost the alternative-cost reader understands are
+/// accepted; anything else stays unparsed.
+#[inline(never)]
+fn try_parse_next_spell_alternative_cost(tp: TextPair) -> Option<ParsedEffectClause> {
+    // Only the controller's own "this turn" grant is modeled; the comma after
+    // the subject replaces the trailing space `parse_next_spell_subject` reads.
+    let (cost_text, filter_text) = delimited(
+        tag::<_, _, OracleError<'_>>("rather than pay the mana cost of the next "),
+        take_until("spell you cast this turn, "),
+        (tag("spell you cast this turn, "), tag("you may pay ")),
+    )
+    .parse(tp.lower)
+    .ok()?;
+    let (_, cost) = all_consuming(parse_life_equal_to_spell_mana_value)
+        .parse(cost_text.trim_end_matches('.').trim_end())
+        .ok()?;
+    let filter_text = filter_text.trim();
+    let (filter, type_remainder) = parse_type_phrase_folding(filter_text);
+    if !type_remainder.trim().is_empty()
+        || (!filter_text.is_empty() && matches!(filter, TargetFilter::Any))
+    {
+        return None;
+    }
+    Some(parsed_clause(Effect::GrantNextSpellAbility {
+        modifier: NextSpellModifier::AlternativeCost { cost },
+        player: PlayerScope::Controller,
+        spell_filter: (!filter_text.is_empty()).then_some(filter),
+    }))
+}
+
+/// CR 119.4 + CR 202.3: "life equal to that spell's / its mana value" — a
+/// life payment sized by the mana value of the spell being cast.
+fn parse_life_equal_to_spell_mana_value(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::AbilityCost> {
+    value(
+        crate::types::ability::AbilityCost::PayLife {
+            amount: QuantityExpr::Ref {
+                qty: QuantityRef::SelfManaValue,
+            },
+        },
+        (
+            tag("life equal to "),
+            alt((tag("that spell's"), tag("the spell's"), tag("its"))),
+            tag(" mana value"),
+        ),
+    )
+    .parse(input)
 }
 
 /// CR 601.2f: the modification a "the next … spell" grant gives the spell —
@@ -14672,6 +14727,11 @@ fn parse_effect_clause_with_damage_context_inner(
     ctx: &mut ParseContext,
     damage_context: DamageTargetContext,
 ) -> ParsedEffectClause {
+    // CR 611.2a: a recurring play window owns its whole sentence; it must be
+    // read before any leading-conditional split peels its head as a gate.
+    if let Some(clause) = try_parse_any_turn_play_window(text, ctx, damage_context) {
+        return clause;
+    }
     // CR 115.1 + CR 205.2a + CR 601.2c: "exile up to one target nonland card OF EACH
     // CARD TYPE from your graveyard" (Uldaros Theorix) announces up to one target
     // per card type. The qualifier sits inside the target phrase, between the noun
@@ -17498,6 +17558,10 @@ fn parse_effect_clause_inner_with_damage_context(
         return clause;
     }
 
+    if let Some(clause) = try_parse_marked_damage_healed(text, ctx) {
+        return clause;
+    }
+
     // CR 608.2c: Deconjugate bare third-person verbs that appear after ", then" splits
     // where the subject carried over from the previous clause.
     // E.g., "draws seven cards" → "draw seven cards" (from "Each player discards
@@ -18088,6 +18152,11 @@ fn parse_effect_clause_inner_with_damage_context(
     // CR 601.2f: "the next [type] spell you cast this turn [costs {N|X} less
     // to cast / has keyword / can't be countered / etc.]"
     if let Some(clause) = try_parse_grant_next_spell_ability(tp) {
+        return clause;
+    }
+    // CR 118.9: "rather than pay the mana cost of the next spell you cast this
+    // turn, you may pay <cost>"
+    if let Some(clause) = try_parse_next_spell_alternative_cost(tp) {
         return clause;
     }
 
@@ -24685,6 +24754,60 @@ enum PlayWindowHead {
     /// stated against the target and bound to the chosen player when the
     /// grant resolves.
     UntilThatPlayersNextEndStep,
+}
+
+/// The head of a recurring play window: "during any turn <condition>, …".
+fn parse_any_turn_window_head(input: &str) -> OracleResult<'_, ()> {
+    value((), alt((tag("during any turn "), tag("during a turn ")))).parse(input)
+}
+
+/// CR 611.2a + CR 508.6: "During any turn you attacked with a Rogue, you may
+/// cast that card" (Robber of the Rich, Goblin Researcher, Neyali, Neriv,
+/// Boros Strike-Captain, Rahilda). The sentence states no duration, so the
+/// permission lasts for the rest of the game (CR 611.2a); the head is the
+/// recurring window in which it may be used, not a gate on the grant. The
+/// condition rides on the permission
+/// ([`PlayPermissionStart::DuringTurnsWhere`]) and is checked whenever a play
+/// is attempted. Only a play permission carries this window; any other body,
+/// or a condition with no static form, is an honest gap.
+#[inline(never)]
+fn try_parse_any_turn_play_window(
+    text: &str,
+    ctx: &mut ParseContext,
+    damage_context: DamageTargetContext,
+) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    nom_on_lower(text, &lower, parse_any_turn_window_head)?;
+    let gap = || parsed_clause(Effect::unimplemented("any_turn_play_window", text));
+    let (Some(LeadingCondition::Ordinary(condition, _)), body) =
+        strip_routed_chain_leading_conditional(text, ctx)
+    else {
+        return Some(gap());
+    };
+    let Some(condition) = ability_condition_to_static_condition(&condition) else {
+        return Some(gap());
+    };
+    let restore = ctx.stated_clause_duration.replace(Duration::Permanent);
+    let parsed = parse_effect_clause_with_damage_context(body.trim(), ctx, damage_context);
+    ctx.stated_clause_duration = restore;
+    let mut clause = with_clause_chain_duration(parsed, Duration::Permanent);
+    match &mut clause.effect {
+        Effect::GrantCastingPermission {
+            permission:
+                CastingPermission::PlayFromExile {
+                    duration: Duration::Permanent,
+                    starts,
+                    ..
+                },
+            ..
+        } => {
+            *starts = crate::types::ability::PlayPermissionStart::DuringTurnsWhere {
+                condition: Box::new(condition),
+            };
+            Some(clause)
+        }
+        _ => Some(gap()),
+    }
 }
 
 /// Parse a clause headed by a [`PlayWindowHead`]. Only a play permission can
@@ -49813,6 +49936,12 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         // CR 118.9 + CR 701.9a: "cast that card by discarding a card rather
         // than paying its mana cost" (The Infamous Cruelclaw).
         let alt_ability_cost = parse_alt_ability_cost_rider(lower);
+        if alt_ability_cost.is_none() && has_alt_cost_rider_phrase(lower) {
+            return Some(Effect::unimplemented(
+                UNREPRESENTABLE_ALT_COST_RIDER_GAP,
+                lower,
+            ));
+        }
         // CR 608.2g + CR 118.9 + CR 118.9b: a bare "cast that card / it without
         // paying its mana cost" with no lingering-permission duration is a
         // resolution-only free cast (Bring to Light tutors a card into the
@@ -50596,6 +50725,14 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             }
         }
         let alt_ability_cost = parse_alt_ability_cost_rider(lower);
+        // CR 118.9: an unreadable alternative cost is a gap, never a cast for
+        // the printed mana cost.
+        if alt_ability_cost.is_none() && has_alt_cost_rider_phrase(lower) {
+            return Some(Effect::unimplemented(
+                UNREPRESENTABLE_ALT_COST_RIDER_GAP,
+                rest,
+            ));
+        }
         // CR 608.2g vs CR 611.2: shared filter-form driver authority. `mode` and
         // `alt_is_some` are no-ops for every current Branch-2 card (all hand-origin
         // Branch-2 casts are `mode==Cast` with the rider inline only on Cruelclaw-
@@ -51004,19 +51141,28 @@ fn parse_with_mana_value_constraint(lower: &str) -> Option<CastPermissionConstra
     Some(CastPermissionConstraint::ManaValue { comparator, value })
 }
 
+/// CR 118.9: alternative-cost riders are templated "rather than [paying] its
+/// mana cost". The verbless "rather than its mana cost" (The Face of Boe:
+/// "pay its suspend cost rather than its mana cost") is a distinct, non-
+/// overlapping surface form — "rather than paying its mana cost" never
+/// contains it contiguously (the intervening "paying " breaks the match).
+fn has_alt_cost_rider_phrase(lower: &str) -> bool {
+    nom_primitives::scan_contains(lower, "rather than paying its mana cost")
+        || nom_primitives::scan_contains(lower, "rather than pay its mana cost")
+        || nom_primitives::scan_contains(lower, "rather than its mana cost")
+}
+
+/// The gap name for a cast grant whose "… rather than paying its mana cost"
+/// rider names a cost `parse_alt_ability_cost_rider` cannot read (Hama, the
+/// Bloodbender: "by waterbending {X} …, where X is its mana value"). Dropping
+/// the rider would grant a cast for the printed mana cost the card never offers.
+const UNREPRESENTABLE_ALT_COST_RIDER_GAP: &str = "unrepresentable_alt_cost_rider";
+
 /// CR 118.9: Parse `<ability-cost> rather than paying its mana cost` from
 /// Oracle text that carries an alternative-casting-cost rider. Shared by
 /// standalone rider clauses and inline `CastFromZone` anaphor arms.
 fn parse_alt_ability_cost_rider(lower: &str) -> Option<crate::types::ability::AbilityCost> {
-    // CR 118.9: alternative-cost riders are templated "rather than [paying] its
-    // mana cost". The verbless "rather than its mana cost" (The Face of Boe:
-    // "pay its suspend cost rather than its mana cost") is a distinct, non-
-    // overlapping surface form — "rather than paying its mana cost" never
-    // contains it contiguously (the intervening "paying " breaks the match).
-    if !nom_primitives::scan_contains(lower, "rather than paying its mana cost")
-        && !nom_primitives::scan_contains(lower, "rather than pay its mana cost")
-        && !nom_primitives::scan_contains(lower, "rather than its mana cost")
-    {
+    if !has_alt_cost_rider_phrase(lower) {
         return None;
     }
     // CR 701.9a: "by discarding a card" — The Infamous Cruelclaw class.
@@ -51059,7 +51205,27 @@ fn parse_alt_ability_cost_rider(lower: &str) -> Option<crate::types::ability::Ab
             keyword: crate::types::keywords::KeywordKind::Suspend,
         });
     }
-    None
+    // CR 118.9: "cast the copy by paying {1} rather than paying its mana cost"
+    // (Wizard's Spellbook) — a fixed mana alternative cost.
+    nom_primitives::scan_at_word_boundaries(lower, parse_by_paying_mana_rather_than)
+        .map(|cost| crate::types::ability::AbilityCost::Mana { cost })
+}
+
+/// CR 118.9: "by paying <mana symbols> rather than paying its mana cost". The
+/// clause arrives lowercased, so the symbols are read from an ASCII-uppercased
+/// copy (`parse_mana_cost` reads printed symbols). An {X} needs a value the
+/// rider never defines, so it is refused and the clause stays a gap.
+fn parse_by_paying_mana_rather_than(input: &str) -> OracleResult<'_, crate::types::mana::ManaCost> {
+    let (rest, _) = tag("by paying ").parse(input)?;
+    let upper = rest.to_ascii_uppercase();
+    let (tail_upper, cost) =
+        nom_primitives::parse_mana_cost(&upper).map_err(|_| oracle_err(rest))?;
+    let tail = &rest[rest.len() - tail_upper.len()..];
+    if cost.has_x() {
+        return Err(oracle_err(tail));
+    }
+    let (tail, _) = tag(" rather than paying its mana cost").parse(tail)?;
+    Ok((tail, cost))
 }
 
 /// CR 107.14 + CR 202.3: "[by] paying an amount of {E} equal to its mana value"
@@ -51111,10 +51277,13 @@ pub(crate) fn try_parse_alt_cost_rider(text: &str) -> Option<crate::types::abili
     // CR 118.9: Combined "you may cast/play that card ... rather than paying"
     // clauses are a single `CastFromZone` with inline `alt_ability_cost`, not a
     // standalone rider folded onto a prior `CastFromZone` (The Infamous Cruelclaw).
+    // CR 707.12: "you may cast the copy by paying {1} rather than paying its
+    // mana cost" (Wizard's Spellbook) is the same inline shape on a copy cast.
     if nom_primitives::scan_contains(trimmed_lower, "cast that card")
         || nom_primitives::scan_contains(trimmed_lower, "play that card")
         || nom_primitives::scan_contains(trimmed_lower, "cast it ")
         || nom_primitives::scan_contains(trimmed_lower, "play it ")
+        || nom_primitives::scan_contains(trimmed_lower, "cast the copy ")
     {
         return None;
     }
@@ -63075,6 +63244,13 @@ fn strip_chain_leading_conditional(
     ctx: &mut ParseContext,
     printed_activation_body: Option<PrintedActivationBody>,
 ) -> (Option<LeadingCondition>, String) {
+    // CR 611.2a: "during any turn <condition>, you may play that card" names
+    // the recurring window of a lasting permission, not a resolution gate; the
+    // clause parser's play-window authority owns the whole sentence.
+    let lower = text.to_lowercase();
+    if nom_on_lower(text, &lower, parse_any_turn_window_head).is_some() {
+        return (None, text.to_string());
+    }
     if let Some(activation) = printed_activation_body {
         let scoped_guard = disjunctive_target_type_guard(text, clauses, ctx).or_else(|| {
             if activation.self_exile_origin == Some(Zone::Battlefield) {
@@ -66327,8 +66503,12 @@ fn parse_effect_chain_ir_body(
         // a card type with that permanent, you may reveal …") and Tithe ("If
         // target opponent controls more lands than you, you may search …"). The
         // condition is intentionally dropped — the Condition_If swallow detector
-        // still flags it as unsupported. Issue #2277.
-        let text = if condition.is_none() {
+        // still flags it as unsupported. Issue #2277. A recurring play window
+        // ("during any turn …, you may play that card") is not such a head: the
+        // clause parser's play-window authority owns it whole (CR 611.2a).
+        let text = if condition.is_none()
+            && nom_on_lower(&text, &text.to_lowercase(), parse_any_turn_window_head).is_none()
+        {
             strip_unrecognized_conditional_head_when_body_optional(&text)
         } else {
             text

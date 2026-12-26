@@ -7,8 +7,8 @@ use crate::types::ability::{
     CastingPermission, ChoiceType, CombatRelationSubject, ContinuousModification, ControllerRef,
     CostMoveOutcome, CostObjectCount, CostPaidObjectSnapshot, CostReduction, CounterCostSelection,
     Duration, Effect, EffectKind, FilterProp, GameRestriction, ModalSelectionCondition,
-    NameStickerSet, ObjectScope, ParsedCondition, PlayFromExileProvenance, PlayerFilter,
-    PlayerScope, ProhibitedActivity, QuantityExpr, QuantityRef, ResolvedAbility,
+    NameStickerSet, ObjectScope, ParsedCondition, PlayFromExileProvenance, PlayPermissionStart,
+    PlayerFilter, PlayerScope, ProhibitedActivity, QuantityExpr, QuantityRef, ResolvedAbility,
     RestrictionPlayerScope, SacrificeCost, SacrificeRequirement, StaticCondition, StaticDefinition,
     SubAbilityLink, TapCreaturesRequirement, TargetFilter, TargetRef, TypeFilter, TypedFilter,
 };
@@ -5669,11 +5669,21 @@ fn play_from_exile_permission_source_at_index(
     if *granted_to != player || *provenance == PlayFromExileProvenance::GraveyardAdventure {
         return None;
     }
-    // CR 611.2a: a grant whose stated window has not opened yet ("During your
-    // next turn, you may play that card") authorizes nothing until the
-    // grantee's next turn arms it.
-    if !starts.is_immediately() {
-        return None;
+    let source = source_id.unwrap_or(obj.id);
+    match starts {
+        PlayPermissionStart::Immediately => {}
+        // CR 611.2a: a grant whose stated window has not opened yet ("During
+        // your next turn, you may play that card") authorizes nothing until the
+        // grantee's next turn arms it.
+        PlayPermissionStart::GranteeNextTurn => return None,
+        // CR 611.2a + CR 508.6: "During any turn you attacked with a Rogue, you
+        // may cast that card" — the grant lasts, but authorizes plays only
+        // during a turn in which its condition holds for the grantee.
+        PlayPermissionStart::DuringTurnsWhere { condition } => {
+            if !super::layers::evaluate_condition(state, condition, player, source) {
+                return None;
+            }
+        }
     }
     // CR 305.1 + CR 305.9: A "cast" permission authorizes spell casts only,
     // while a "play" permission also authorizes the land special action.
@@ -5681,7 +5691,6 @@ fn play_from_exile_permission_source_at_index(
     if requested_mode == Some(CardPlayMode::Play) && *mode != CardPlayMode::Play {
         return None;
     }
-    let source = source_id.unwrap_or(obj.id);
     // CR 601.2a: A typed grant authorizes only cards matching its printed-card
     // filter, evaluated without source/controller context.
     if let Some(filter) = card_filter {
@@ -9546,6 +9555,25 @@ fn pending_next_spell_modifier_index(
     })
 }
 
+/// CR 118.9 + CR 601.2b: the alternative cost a pending "rather than pay the
+/// mana cost of the next spell you cast this turn, you may pay …" grant offers
+/// this cast (Marshland Bloodcaster), if any. The grant is used up by the cast
+/// whichever cost is paid (`consume_pending_next_spell_modifiers`).
+pub(super) fn pending_next_spell_alternative_cost(
+    state: &GameState,
+    caster: PlayerId,
+    spell_id: ObjectId,
+) -> Option<AbilityCost> {
+    state.pending_next_spell_modifiers.iter().find_map(|entry| {
+        let NextSpellModifier::AlternativeCost { cost } = &entry.modifier else {
+            return None;
+        };
+        (entry.player == caster
+            && spell_matches_pending_next_spell_filter(state, caster, spell_id, entry, false))
+        .then(|| cost.clone())
+    })
+}
+
 /// CR 601.2f: Apply keyword/flash grants from matching pending next-spell
 /// modifiers. `fused` projects a pre-payment fused split spell with its COMBINED
 /// characteristics (CR 702.102b) so a filtered next-spell grant matches the fused
@@ -9574,7 +9602,8 @@ fn apply_pending_next_spell_keyword_grants(
             NextSpellModifier::CastAsThoughFlash
             | NextSpellModifier::CantBeCountered
             | NextSpellModifier::WithoutPayingManaCost
-            | NextSpellModifier::EntersWithCounter { .. } => {}
+            | NextSpellModifier::EntersWithCounter { .. }
+            | NextSpellModifier::AlternativeCost { .. } => {}
         }
     }
 }
@@ -9609,7 +9638,8 @@ pub(super) fn apply_pending_next_spell_stack_grants(
             NextSpellModifier::CantBeCountered
             | NextSpellModifier::HasKeyword { .. }
             | NextSpellModifier::CastAsThoughFlash
-            | NextSpellModifier::WithoutPayingManaCost => None,
+            | NextSpellModifier::WithoutPayingManaCost
+            | NextSpellModifier::AlternativeCost { .. } => None,
         })
         .collect();
     for counter_type in entry_counters {

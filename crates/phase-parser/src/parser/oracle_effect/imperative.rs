@@ -5693,7 +5693,7 @@ fn parse_search_outside_game_ast(
     // (filter_text, destination, source_pool, reveal) — extracted into a
     // type alias so the parser's return type stays under the
     // clippy::type_complexity threshold.
-    type OutsideGameParseFields<'a> = (&'a str, Zone, OutsideGameSourcePool, bool);
+    type OutsideGameParseFields<'a> = (&'a str, Option<&'a str>, Zone, OutsideGameSourcePool, bool);
     fn parse_clause<'a>(
         input: &'a str,
     ) -> Result<(&'a str, OutsideGameParseFields<'a>), nom::Err<OracleError<'a>>> {
@@ -5713,8 +5713,17 @@ fn parse_search_outside_game_ast(
         // adjective) captures an empty filter region that lowers to
         // `TargetFilter::Any`; typed forms ("sorcery card …") capture the
         // adjective with a trailing space that the filter parser trims.
-        let (rest, filter_text) = take_until("card you own from outside the game").parse(rest)?;
-        let (rest, _) = tag("card you own from outside the game").parse(rest)?;
+        let (rest, filter_text) = take_until("card you own").parse(rest)?;
+        let (rest, _) = tag("card you own").parse(rest)?;
+        // CR 201.2: "a card you own named Legion Angel from outside the game"
+        // (Legion Angel) — the name qualifier sits between "you own" and the
+        // outside-the-game source.
+        let (rest, name) = opt(preceded(
+            tag(" named "),
+            take_until(" from outside the game"),
+        ))
+        .parse(rest)?;
+        let (rest, _) = tag(" from outside the game").parse(rest)?;
         // Optional face-up exile disjunction. Re-uses the same filter phrase
         // (Karn and Coax both repeat the filter literally in both branches);
         // we discard the second filter_text since the outside-game one is
@@ -5744,6 +5753,7 @@ fn parse_search_outside_game_ast(
             rest,
             (
                 filter_text,
+                name,
                 destination.unwrap_or(Zone::Hand),
                 source_pool,
                 reveal,
@@ -5764,8 +5774,14 @@ fn parse_search_outside_game_ast(
         Ok((rest, ()))
     }
 
-    let (_, (filter_text, destination, source_pool, reveal)) = parse_clause(lower).ok()?;
-    let filter = super::search::parse_search_filter(filter_text, ctx);
+    let (_, (filter_text, name, destination, source_pool, reveal)) = parse_clause(lower).ok()?;
+    // The search filter authority reads the "card named X" template itself.
+    let filter = match name {
+        Some(name) => {
+            super::search::parse_search_filter(&format!("{filter_text}card named {name}"), ctx)
+        }
+        None => super::search::parse_search_filter(filter_text, ctx),
+    };
     Some(SearchCreationImperativeAst::SearchOutsideGame {
         filter,
         count: QuantityExpr::Fixed { value: 1 },
@@ -13651,6 +13667,9 @@ pub(super) enum SerialShuffleOperand {
     OwnedPermanents,
 }
 
+/// A zone operand may repeat the list's possessive ("your hand, your
+/// graveyard, and all permanents you own", Lich's Mirror) or leave it to the
+/// first operand ("their hand, graveyard, and …", Sway of the Stars).
 fn parse_serial_shuffle_operand(
     input: &str,
 ) -> nom::IResult<&str, SerialShuffleOperand, OracleError<'_>> {
@@ -13662,10 +13681,15 @@ fn parse_serial_shuffle_operand(
                 alt((tag("they own"), tag("you own"))),
             ),
         ),
-        value(SerialShuffleOperand::Zone(Zone::Hand), tag("hand")),
-        value(
-            SerialShuffleOperand::Zone(Zone::Graveyard),
-            tag("graveyard"),
+        preceded(
+            opt(terminated(parse_possessive_determiner, tag(" "))),
+            alt((
+                value(SerialShuffleOperand::Zone(Zone::Hand), tag("hand")),
+                value(
+                    SerialShuffleOperand::Zone(Zone::Graveyard),
+                    tag("graveyard"),
+                ),
+            )),
         ),
     ))
     .parse(input)
@@ -13730,9 +13754,16 @@ pub(super) fn continues_serial_shuffle_subjects(current: &str, remainder: &str) 
 /// uses, so `ChangeZoneAll` freezes one complete population.
 fn parse_serial_subjects_to_library(lower: &str) -> Option<TargetFilter> {
     let (input, _) = tag::<_, _, OracleError<'_>>("shuffle ").parse(lower).ok()?;
-    let (input, _) = parse_possessive_determiner(input).ok()?;
+    let (input, possessor) = parse_possessive_determiner(input).ok()?;
     let (input, _) = tag::<_, _, OracleError<'_>>(" ").parse(input).ok()?;
     let (input, operands) = parse_serial_shuffle_operands(input).ok()?;
+    // CR 108.3: "all permanents you own" names the acting player — the
+    // ability's controller for "your" (Lich's Mirror), each scoped player for
+    // "their" (Sway of the Stars, under a per-player scope).
+    let owner = match possessor {
+        TargetFilter::Controller => ControllerRef::You,
+        _ => ControllerRef::ScopedPlayer,
+    };
     let (input, _) = tag::<_, _, OracleError<'_>>(" into ").parse(input).ok()?;
     let (input, _) = parse_possessive_determiner(input).ok()?;
     let (input, _) = tag::<_, _, OracleError<'_>>(" library").parse(input).ok()?;
@@ -13752,7 +13783,7 @@ fn parse_serial_subjects_to_library(lower: &str) -> Option<TargetFilter> {
                 type_filters: vec![TypeFilter::Permanent],
                 controller: None,
                 properties: vec![FilterProp::Owned {
-                    controller: ControllerRef::ScopedPlayer,
+                    controller: owner.clone(),
                 }],
             }),
         })
@@ -15226,6 +15257,24 @@ pub(super) fn parse_destroy_ast(
         if super::target_span_dropped_this_way_anaphor(rest, &target) {
             return None;
         }
+        // CR 205.4c + CR 608.2c: "destroy each permanent …, except for basic
+        // lands" (Eye of Singularity) subtracts the excepted descriptor from
+        // the population.
+        let (target, _rem) =
+            match crate::parser::oracle_target::parse_except_for_descriptor_subset(_rem, ctx) {
+                Some((subset, after)) => (
+                    TargetFilter::And {
+                        filters: vec![
+                            target,
+                            TargetFilter::Not {
+                                filter: Box::new(subset),
+                            },
+                        ],
+                    },
+                    after,
+                ),
+                None => (target, _rem),
+            };
         #[cfg(debug_assertions)]
         assert_no_compound_remainder(_rem, text);
         return Some(ZoneCounterImperativeAst::Destroy { target, all: true });
@@ -16811,6 +16860,13 @@ pub(super) fn that_player_library_filter(ctx: &ParseContext) -> TargetFilter {
     }
     if matches!(ctx.relative_player_scope, Some(ControllerRef::TargetPlayer)) {
         return TargetFilter::TriggeringPlayer;
+    }
+    // CR 506.2 + CR 508.5: an attack trigger whose body names "defending
+    // player" (Robber of the Rich: "if defending player has more cards in hand
+    // than you, exile the top card of their library") makes that player the
+    // antecedent of "their library".
+    if let Some(ControllerRef::DefendingPlayer { reading }) = &ctx.relative_player_scope {
+        return TargetFilter::DefendingPlayer { reading: *reading };
     }
     // "that player" binds to the player named by the trigger condition. No CR covers this:
     // CR 608.2k is the anaphora rule but its subject is a specific untargeted OBJECT, and
@@ -26386,6 +26442,42 @@ mod tests {
         );
     }
 
+    /// CR 201.2 + CR 400.11a: a "named X" qualifier between "card you own" and
+    /// "from outside the game" (Legion Angel) is a name filter on the pool, and
+    /// composes with a type word ("a creature card you own named ...").
+    #[test]
+    fn parse_outside_game_named_card_reveal() {
+        for (text, name, typed) in [
+            (
+                "reveal a card you own named legion angel from outside the game and put it into your hand",
+                "legion angel",
+                false,
+            ),
+            (
+                "reveal a creature card you own named fire and ice from outside the game and put it into your hand",
+                "fire and ice",
+                true,
+            ),
+        ] {
+            let Effect::SearchOutsideGame {
+                filter: TargetFilter::Typed(filter),
+                reveal: true,
+                destination: Zone::Hand,
+                ..
+            } = super::super::parse_effect(text)
+            else {
+                panic!("expected a named outside-game reveal for {text:?}");
+            };
+            assert!(
+                filter.properties.contains(&FilterProp::Named {
+                    name: name.to_string()
+                }),
+                "{text:?} -> {filter:?}"
+            );
+            assert_eq!(typed, filter.type_filters.contains(&TypeFilter::Creature));
+        }
+    }
+
     #[test]
     fn parse_outside_game_wish_reveal_to_hand() {
         let ability = super::super::parse_effect_chain(
@@ -34449,6 +34541,25 @@ mod tests {
     /// Regression: "shuffle their hand and graveyard into their library"
     /// (Echo of Eons after subject-stripping + deconjugation) must still route
     /// to `ChangeZoneAllToLibrary`, NOT the descriptive-target path.
+    /// CR 701.24c + CR 400.3: a serial shuffle list that repeats the
+    /// possessive on each zone ("your hand, your graveyard, and all permanents
+    /// you own", Lich's Mirror) is the same population as the bare list.
+    #[test]
+    fn serial_shuffle_operands_accept_a_repeated_possessive() {
+        let repeated = parse_serial_subjects_to_library(
+            "shuffle your hand, your graveyard, and all permanents you own into your library",
+        );
+        let bare = parse_serial_subjects_to_library(
+            "shuffle your hand, graveyard, and all permanents you own into your library",
+        );
+        assert!(repeated.is_some());
+        assert_eq!(repeated, bare);
+        assert!(parse_serial_subjects_to_library(
+            "shuffle your hand, your library, and all permanents you own into your library"
+        )
+        .is_none());
+    }
+
     #[test]
     fn parse_shuffle_their_hand_and_graveyard_into_their_library() {
         let text = "shuffle their hand and graveyard into their library";

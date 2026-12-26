@@ -6483,7 +6483,11 @@ impl CastingPermission {
     /// `UntilEndOfTurn`; every other permission has no deferred start.
     pub fn open_stated_window(&mut self) {
         match self {
-            Self::PlayFromExile { starts, .. } => *starts = PlayPermissionStart::Immediately,
+            Self::PlayFromExile { starts, .. } => {
+                if *starts == PlayPermissionStart::GranteeNextTurn {
+                    *starts = PlayPermissionStart::Immediately;
+                }
+            }
             Self::ExileWithAltCost { .. }
             | Self::ExileWithAltAbilityCost { .. }
             | Self::AdventureCreature
@@ -6582,7 +6586,7 @@ impl CastingPermission {
 
 /// CR 611.2a: when a [`CastingPermission::PlayFromExile`] grant's stated
 /// window opens.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlayPermissionStart {
     /// The grant authorizes plays as soon as it exists.
     #[default]
@@ -6593,6 +6597,15 @@ pub enum PlayPermissionStart {
     /// `Duration::UntilEndOfNextTurnOf { player: PlayerScope::Controller }`,
     /// whose turn-start arming opens it (`layers::arm_grantee_next_turn_casting_permissions`).
     GranteeNextTurn,
+    /// CR 611.2a + CR 508.6: "During any turn you attacked with a Rogue, you
+    /// may cast that card" (Robber of the Rich, Goblin Researcher, Neyali,
+    /// Boros Strike-Captain). No duration is stated, so the permission lasts
+    /// for the rest of the game; the window is open during each turn in which
+    /// `condition` holds for the grantee, evaluated with the grant's source
+    /// whenever a play is attempted. Unlike `Duration::ForAsLongAs`, a false
+    /// condition never ends the grant: it opens again on any later turn the
+    /// condition becomes true.
+    DuringTurnsWhere { condition: Box<StaticCondition> },
 }
 
 impl PlayPermissionStart {
@@ -35254,19 +35267,26 @@ impl TargetFilter {
     /// of the Stars: hand + graveyard + permanents). Ordinary private-zone
     /// wheels retain explicit origins and do not use this shape.
     pub fn is_all_player_owner_shuffle_population(&self) -> bool {
-        let TargetFilter::Or { filters } = self else {
-            return false;
-        };
-        if filters.len() < 2 {
-            return false;
-        }
+        matches!(
+            self.owner_shuffle_population_player(),
+            Some(ControllerRef::ScopedPlayer)
+        )
+    }
 
-        let is_scoped_private_zone = |filter: &TargetFilter| {
-            matches!(
-                filter,
+    /// CR 701.24c + CR 108.3: the player of a mixed-zone owner population —
+    /// one player's private zones (hand, graveyard) together with every
+    /// permanent that same player owns, at least one of each. `ScopedPlayer`
+    /// is the iterated player of a compound all-player shuffle
+    /// ([`Self::is_all_player_owner_shuffle_population`]); `You` is the
+    /// ability's controller ("shuffle your hand, your graveyard, and all
+    /// permanents you own into your library", Lich's Mirror). `None` for any
+    /// other shape, including operands naming different players.
+    pub fn owner_shuffle_population_player(&self) -> Option<&ControllerRef> {
+        fn private_zone_player(filter: &TargetFilter) -> Option<&ControllerRef> {
+            match filter {
                 TargetFilter::Typed(TypedFilter {
                     type_filters,
-                    controller: Some(ControllerRef::ScopedPlayer),
+                    controller: Some(player),
                     properties,
                 }) if type_filters.is_empty()
                     && matches!(
@@ -35274,28 +35294,47 @@ impl TargetFilter {
                         [FilterProp::InZone {
                             zone: Zone::Hand | Zone::Graveyard
                         }]
-                    )
-            )
-        };
-        let is_owned_permanent = |filter: &TargetFilter| {
-            matches!(
-                filter,
+                    ) =>
+                {
+                    Some(player)
+                }
+                _ => None,
+            }
+        }
+        fn owned_permanent_player(filter: &TargetFilter) -> Option<&ControllerRef> {
+            match filter {
                 TargetFilter::Typed(TypedFilter {
                     type_filters,
                     controller: None,
                     properties,
-                }) if type_filters.as_slice() == [TypeFilter::Permanent]
-                    && properties.as_slice() == [FilterProp::Owned {
-                        controller: ControllerRef::ScopedPlayer,
-                    }]
-            )
-        };
+                }) if type_filters.as_slice() == [TypeFilter::Permanent] => {
+                    match properties.as_slice() {
+                        [FilterProp::Owned { controller }] => Some(controller),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
 
-        filters
-            .iter()
-            .all(|filter| is_scoped_private_zone(filter) || is_owned_permanent(filter))
-            && filters.iter().any(is_scoped_private_zone)
-            && filters.iter().any(is_owned_permanent)
+        let TargetFilter::Or { filters } = self else {
+            return None;
+        };
+        if filters.len() < 2 {
+            return None;
+        }
+        let player = filters.iter().find_map(owned_permanent_player)?;
+        let same_player = |filter: &TargetFilter| {
+            private_zone_player(filter)
+                .or_else(|| owned_permanent_player(filter))
+                .is_some_and(|operand| operand == player)
+        };
+        (matches!(player, ControllerRef::ScopedPlayer | ControllerRef::You)
+            && filters.iter().all(same_player)
+            && filters
+                .iter()
+                .any(|filter| private_zone_player(filter).is_some()))
+        .then_some(player)
     }
 
     /// CR 508.3d + CR 508.5a: True when this filter denotes a PLAYER population
@@ -49529,6 +49568,9 @@ pub struct StaticDefinition {
     /// graveyards as a state-based action by *this* protection instance
     /// (Flickering Ward / Pentarch Ward / Ward cycle / Benevolent Blessing).
     /// Other protection instances from the same quality still apply normally.
+    /// CR 303.4c: on a `CantBeEnchanted` attach prohibition, `Source` marks
+    /// "can't be enchanted by other Auras" (Anti-Magic Aura): the Aura that
+    /// carries it stays legal.
     /// `None` = no exemption (ordinary protection). Serde-defaulted so
     /// pre-existing card-data round-trips unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49968,6 +50010,13 @@ pub enum PreventionFormula {
         numerator: u32,
         denominator: NonZeroU32,
         rounding: RoundingMode,
+    },
+    /// CR 615.1a: "prevent all but N of that damage" read from the damage
+    /// event it applies to — everything above `keep` is prevented. The
+    /// one-opportunity form (Forcefield: "the next time … prevent all but 1 of
+    /// that damage"); the continuous form is `PreventionAmount::AllBut`.
+    AllBut {
+        keep: u32,
     },
 }
 

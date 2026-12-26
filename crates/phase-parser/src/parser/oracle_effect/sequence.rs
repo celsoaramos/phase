@@ -4254,6 +4254,10 @@ fn starts_prefix_clause(current_lower: &str) -> bool {
         tag("otherwise"),
         tag("if not"),
         tag("the next time "),
+        // CR 118.9: "Rather than pay the mana cost of the next spell you cast
+        // this turn, you may pay …" (Marshland Bloodcaster) — the leading
+        // "rather than" names what the "you may pay" body replaces.
+        tag("rather than pay "),
         tag("at the beginning "),
         // CR 511.2 + CR 603.7a: bare "at end of combat, …" delayed-trigger prefix
         // — companion of the suffix form. Keep the deferred body attached so it
@@ -5468,6 +5472,17 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     .or(value(
         (),
         (opt(tag("the ")), tag("attacking player loses ")),
+    ))
+    // CR 120.6 + CR 608.2c: "remove all +1/+1 counters from it and all damage
+    // already dealt to it is healed" (Dr. McCoy, Surly Surgeon) — the passive
+    // heal statement is its own instruction, never a noun-phrase continuation
+    // of the counter removal (`try_parse_marked_damage_healed`).
+    .or(value(
+        (),
+        (
+            tag("all damage "),
+            alt((tag("already dealt to "), tag("marked on "))),
+        ),
     ))
     // CR 608.2c: "mill a card and choose an opponent at random" (Ursine
     // Monstrosity) — the random choice is its own instruction; narrow to the

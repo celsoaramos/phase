@@ -12635,6 +12635,11 @@ fn self_etb_retrievals_do_not_inherit_battlefield_origin() {
         if let Effect::ChangeZone { origin, .. } = ability.effect.as_ref() {
             out.push(*origin);
         }
+        // CR 400.11a: an outside-the-game retrieval (Legion Angel) names no
+        // in-game origin zone at all.
+        if let Effect::SearchOutsideGame { .. } = ability.effect.as_ref() {
+            out.push(None);
+        }
         if let Effect::ChooseOneOf { branches, .. } = ability.effect.as_ref() {
             for branch in branches {
                 change_zone_origins(branch, out);
@@ -12664,7 +12669,10 @@ fn self_etb_retrievals_do_not_inherit_battlefield_origin() {
         let def = parse_trigger_line(oracle, name);
         let mut origins = Vec::new();
         change_zone_origins(def.execute.as_deref().expect("ETB execute"), &mut origins);
-        assert!(!origins.is_empty(), "{name}: retrieval must parse as ChangeZone");
+        assert!(
+            !origins.is_empty(),
+            "{name}: retrieval must parse as a zone move"
+        );
         assert!(
             origins.iter().all(|origin| *origin != Some(Zone::Battlefield)),
             "{name}: retrieved card does not come from the triggering source's battlefield zone: {origins:?}"
@@ -21543,6 +21551,48 @@ fn trigger_unless_they_sacrifice_filter_binds_triggering_player() {
         panic!("sacrifice target should be typed, got {:?}", cost.target);
     };
     assert_eq!(tf.controller, Some(ControllerRef::You));
+}
+
+/// CR 118.12a + CR 122.1: "unless they/the player put(s) a -1/-1 counter on a
+/// creature they control" is a chosen-object effect cost paid by the
+/// triggering player, choosing one of their own creatures (payer-relative
+/// `You`). Both subject forms and both verb forms read the same; a "put" whose
+/// object is owned by another player stays unsupported.
+#[test]
+fn trigger_unless_they_put_a_counter_on_their_creature_is_a_chosen_object_cost() {
+    for line in [
+        "Whenever a player puts a Forest onto the battlefield, ~ deals 3 damage to that player unless they put a -1/-1 counter on a creature they control.",
+        "Whenever a player puts a Swamp onto the battlefield, ~ deals 3 damage to that player unless the player puts a -1/-1 counter on a creature they control.",
+    ] {
+        let def = parse_trigger_line(line, "Test Chant");
+        let unless_pay = def
+            .unless_pay
+            .as_ref()
+            .unwrap_or_else(|| panic!("{line}: should have unless_pay"));
+        assert_eq!(unless_pay.payer, TargetFilter::TriggeringPlayer, "{line}");
+        let Some(TargetFilter::Typed(tf)) = unless_pay.cost.chosen_object_effect_filter() else {
+            panic!("{line}: chosen-object cost, got {:?}", unless_pay.cost);
+        };
+        assert_eq!(tf.controller, Some(ControllerRef::You), "{line}");
+        assert!(
+            matches!(
+                &unless_pay.cost,
+                AbilityCost::EffectCost { effect }
+                    if matches!(effect.as_ref(), Effect::PutCounter { .. })
+            ),
+            "{line}: {:?}",
+            unless_pay.cost
+        );
+    }
+    let def = parse_trigger_line(
+        "Whenever a player casts a spell, ~ deals 1 damage to that player unless they put a card from their hand on top of their library.",
+        "Test Punisher",
+    );
+    assert!(
+        def.unless_pay.is_none(),
+        "a card owned through \"their hand\" is not paid as the payer's: {:?}",
+        def.unless_pay
+    );
 }
 
 #[test]

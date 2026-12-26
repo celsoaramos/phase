@@ -264,10 +264,14 @@ fn controller_verb_singular(input: &str) -> OracleResult<'_, ControllerTense> {
     .parse(input)
 }
 
-/// " control" / " controlled" after a plural subject.
+/// " control" / " controlled" after a plural subject. CR 614.1c: the
+/// "already" adverb ("Angel you already control" — Giada; "non-Borg creatures
+/// you already control" — Jean-Luc) is the present control an "enters with"
+/// replacement reads before the entering permanent is on the battlefield, so it
+/// adds nothing to the present-tense reading.
 fn controller_verb_plural(input: &str) -> OracleResult<'_, ControllerTense> {
     preceded(
-        tag(" control"),
+        (opt(tag(" already")), tag(" control")),
         alt((
             value(ControllerTense::Past, tag("led")),
             value(ControllerTense::Present, success(())),
@@ -1859,6 +1863,20 @@ mod tests {
         let (rest3, c3) = parse_controller_suffix("each opponent controls").unwrap();
         assert_eq!(c3, ControllerRef::Opponent);
         assert_eq!(rest3, "");
+    }
+
+    /// CR 614.1c: "you already control" (Giada, Jean-Luc) is the present
+    /// "you control", and a singular subject does not take the adverb.
+    #[test]
+    fn controller_phrase_admits_the_already_adverb_on_the_plural_verb() {
+        let (rest, phrase) = parse_controller_phrase("you already control.").unwrap();
+        assert_eq!(phrase, ControllerPhrase::YOU_CONTROL);
+        assert_eq!(rest, ".");
+        assert_eq!(
+            parse_controller_phrase("you control.").unwrap().1,
+            ControllerPhrase::YOU_CONTROL
+        );
+        assert!(parse_controller_phrase("an opponent already controls").is_err());
     }
 
     /// The type-phrase suffix is the direct, present-tense projection of

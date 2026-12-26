@@ -13611,7 +13611,8 @@ fn effect_fields_read_filter_population(
                     crate::types::game_state::NextSpellModifier::CantBeCountered
                     | crate::types::game_state::NextSpellModifier::CastAsThoughFlash
                     | crate::types::game_state::NextSpellModifier::WithoutPayingManaCost
-                    | crate::types::game_state::NextSpellModifier::EntersWithCounter { .. } => {
+                    | crate::types::game_state::NextSpellModifier::EntersWithCounter { .. }
+                    | crate::types::game_state::NextSpellModifier::AlternativeCost { .. } => {
                         false
                     }
                 }
@@ -14373,7 +14374,10 @@ fn damage_modification_reads_filter_population(
             value: PreventionFormula::Quantity { quantity: value },
         } => quantity_expr_counts_population_matching(value, leaf),
         DamageModification::PreventionMinus {
-            value: PreventionFormula::Fixed(_) | PreventionFormula::Fraction { .. },
+            value:
+                PreventionFormula::Fixed(_)
+                | PreventionFormula::Fraction { .. }
+                | PreventionFormula::AllBut { .. },
         }
         | DamageModification::Double
         | DamageModification::Triple

@@ -3745,6 +3745,11 @@ fn cant_be_attached_static_splits_from_restriction() {
         "the first clause must be preserved alongside CantBeEnchanted, got {:?}",
         defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
     );
+    // CR 303.4c: "by other Auras" exempts the Aura carrying the prohibition.
+    assert_eq!(
+        cant.protection_does_not_remove,
+        Some(crate::types::ability::ProtectionDoesNotRemove::Source)
+    );
 }
 
 /// CR 702.5 + CR 702.6: A compound "can't be equipped or enchanted" tail yields
@@ -3760,12 +3765,17 @@ fn cant_be_attached_static_splits_both_prohibitions() {
         "expected CantBeEquipped, got {:?}",
         defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
     );
-    assert!(
-        defs.iter()
-            .any(|d| d.mode == StaticMode::Other("CantBeEnchanted".to_string())),
-        "expected CantBeEnchanted, got {:?}",
-        defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
-    );
+    let enchanted = defs
+        .iter()
+        .find(|d| d.mode == StaticMode::Other("CantBeEnchanted".to_string()))
+        .unwrap_or_else(|| {
+            panic!(
+                "expected CantBeEnchanted, got {:?}",
+                defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
+            )
+        });
+    // Without "by other Auras" no Aura is exempt.
+    assert_eq!(enchanted.protection_does_not_remove, None);
 }
 
 /// CR 115.1a + CR 601.2c: Spectral Shield — "Enchanted creature gets +0/+2 and
@@ -47054,6 +47064,45 @@ fn static_gaeas_liege_complementary_forest_setters() {
         assert_eq!(def.modifications, expected.modifications);
         assert!(!def.characteristic_defining);
     }
+}
+
+/// CR 604.3 + CR 607.2b + CR 208.2: a split self P/T equality whose power is
+/// "the total power of the exiled cards" reads the source's linked-exile pile
+/// for both axes; "their total toughness" names the same pile (Sutured Ghoul).
+#[test]
+fn static_split_equality_over_the_linked_exile_pile() {
+    let def = parse_static_line(
+        "Sutured Ghoul's power is equal to the total power of the exiled cards and its toughness is equal to their total toughness.",
+    )
+    .unwrap();
+    assert!(def.characteristic_defining);
+    let pile = |property| QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(
+            crate::types::ability::PropertyAggregate::new(
+                crate::types::ability::AggregateFunction::Sum,
+                property,
+                crate::types::ability::CardTypeSetSource::ExiledBySource,
+            )
+            .unwrap(),
+        ),
+    };
+    assert_eq!(
+        def.modifications,
+        vec![
+            ContinuousModification::SetDynamicPower {
+                value: pile(crate::types::ability::ObjectProperty::Power)
+            },
+            ContinuousModification::SetDynamicToughness {
+                value: pile(crate::types::ability::ObjectProperty::Toughness)
+            },
+        ]
+    );
+    // An unread toughness declines the line rather than defining power alone.
+    assert!(super::cda::parse_cda_pt_equality(
+        "~'s power is equal to the total power of the exiled cards and its toughness is equal to the smell of rain.",
+        "~'s power is equal to the total power of the exiled cards and its toughness is equal to the smell of rain."
+    )
+    .is_none());
 }
 
 // SHAPE: exercise the shared equality family's axes, preserve unconditional

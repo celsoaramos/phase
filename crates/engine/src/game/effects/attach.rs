@@ -2908,7 +2908,7 @@ pub(crate) fn attachment_illegality_projected(
     });
     // CR 303.4c: Other applicable effects can make an Aura's host illegal.
     if attacher_is_aura
-        && crate::game::static_abilities::object_has_static_other(state, host_id, "CantBeEnchanted")
+        && crate::game::static_abilities::aura_cant_enchant(state, host_id, attachment_id)
     {
         return Some(AttachIllegality::Prohibited);
     }

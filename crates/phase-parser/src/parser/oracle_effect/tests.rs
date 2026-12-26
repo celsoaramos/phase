@@ -61341,6 +61341,56 @@ fn parse_next_spell_without_paying_mana_cost() {
     );
 }
 
+/// CR 118.9 + CR 119.4: "Rather than pay the mana cost of the next [type]
+/// spell you cast this turn, you may pay life equal to that spell's mana
+/// value" grants the next spell an optional life alternative cost; the comma
+/// must not split the "rather than" prefix from its "you may pay" body.
+#[test]
+fn parse_next_spell_life_alternative_cost() {
+    use crate::types::ability::AbilityCost;
+    use crate::types::game_state_kinds::NextSpellModifier;
+    let life = AbilityCost::PayLife {
+        amount: QuantityExpr::Ref {
+            qty: QuantityRef::SelfManaValue,
+        },
+    };
+    for (text, filtered) in [
+        (
+            "Rather than pay the mana cost of the next spell you cast this turn, you may pay life equal to that spell's mana value.",
+            false,
+        ),
+        (
+            "Rather than pay the mana cost of the next creature spell you cast this turn, you may pay life equal to its mana value.",
+            true,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::GrantNextSpellAbility {
+            modifier: NextSpellModifier::AlternativeCost { cost },
+            spell_filter,
+            ..
+        } = &*def.effect
+        else {
+            panic!("{text}: got {:?}", def.effect);
+        };
+        assert_eq!(cost, &life, "{text}");
+        assert_eq!(spell_filter.is_some(), filtered, "{text}");
+        assert!(def.sub_ability.is_none(), "{text}: nothing left over");
+    }
+    // Another player's next spell is not modeled.
+    let def = parse_effect_chain(
+        "Rather than pay the mana cost of the next spell target player casts this turn, they may pay life equal to its mana value.",
+        AbilityKind::Spell,
+    );
+    assert!(!matches!(
+        *def.effect,
+        Effect::GrantNextSpellAbility {
+            modifier: NextSpellModifier::AlternativeCost { .. },
+            ..
+        }
+    ));
+}
+
 #[test]
 fn parse_next_spell_you_cast_has_controller_scope() {
     // CR 109.5: "you cast" subject → PlayerScope::Controller.
@@ -63122,6 +63172,68 @@ fn maelstrom_pulse_destroys_only_same_named_permanents() {
         "DestroyAll must exclude the targeted permanent itself via DistinctFrom(ParentTarget), got {:?}",
         typed.properties
     );
+}
+
+/// CR 201.2a + CR 205.4c + CR 608.2c: a mass destroy relative to "another
+/// permanent" with the same name subtracts an "except for <descriptor>"
+/// exclusion as "not (land and basic)", and a trigger body's "all other
+/// permanents with that name" names the entering permanent and spares it.
+#[test]
+fn eye_of_singularity_same_name_sweeps_spare_basics_and_the_entrant() {
+    let parsed = parse_oracle_text(
+        "When this enchantment enters, destroy each permanent with the same name as another permanent, except for basic lands. They can't be regenerated.\nWhenever a permanent other than a basic land enters, destroy all other permanents with that name. They can't be regenerated.",
+        "Eye of Singularity",
+        &[],
+        &["Enchantment".into()],
+        &[],
+    );
+    let destroy_all = |index: usize| {
+        let execute = parsed.triggers[index].execute.as_ref().unwrap();
+        match &*execute.effect {
+            Effect::DestroyAll {
+                target,
+                cant_regenerate: true,
+            } => target.clone(),
+            other => panic!("expected DestroyAll, got {other:?}"),
+        }
+    };
+    let TargetFilter::And { filters } = destroy_all(0) else {
+        panic!("the basic-land exception must subtract from the population");
+    };
+    let [TargetFilter::Typed(population), TargetFilter::Not { filter: excepted }] =
+        filters.as_slice()
+    else {
+        panic!("expected population AND NOT exception, got {filters:?}");
+    };
+    assert!(population.properties.iter().any(|prop| matches!(
+        prop,
+        FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            ..
+        }
+    )));
+    let TargetFilter::Typed(basic_land) = excepted.as_ref() else {
+        panic!("expected a typed exception, got {excepted:?}");
+    };
+    assert_eq!(basic_land.type_filters, vec![TypeFilter::Land]);
+    assert!(basic_land.properties.contains(&FilterProp::HasSupertype {
+        value: Supertype::Basic,
+    }));
+    let TargetFilter::Typed(entry_sweep) = destroy_all(1) else {
+        panic!("expected a typed sweep");
+    };
+    assert!(entry_sweep
+        .properties
+        .contains(&FilterProp::OtherThanTriggerObject));
+    assert!(entry_sweep.properties.iter().any(|prop| matches!(
+        prop,
+        FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(reference),
+            ..
+        } if **reference == TargetFilter::TriggeringSource
+    )));
+    assert!(!entry_sweep.properties.contains(&FilterProp::Another));
 }
 
 /// CR 201.2 + CR 201.2a: Detention Sphere's "target nonland permanent not
@@ -77130,6 +77242,46 @@ fn suspend_cost_rider_recognized() {
         Some(crate::types::ability::AbilityCost::KeywordCostOfCastSpell {
             keyword: crate::types::keywords::KeywordKind::Suspend,
         }),
+    );
+}
+
+/// CR 118.9: a cast grant whose "rather than paying its mana cost" rider names
+/// a cost the rider parser cannot read (Hama, the Bloodbender: "by waterbending
+/// {X} …, where X is its mana value") is an honest gap, never a cast grant for
+/// the printed mana cost.
+#[test]
+fn unreadable_alt_cost_rider_is_a_gap_not_a_printed_cost_cast() {
+    let hama = crate::parser::oracle::parse_oracle_text(
+        "When Hama enters, target opponent mills three cards. Exile up to one noncreature, nonland card from that player's graveyard. For as long as you control Hama, you may cast the exiled card during your turn by waterbending {X} rather than paying its mana cost, where X is its mana value.",
+        "Hama, the Bloodbender",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Warlock".to_string()],
+    );
+    let s = format!("{:?}", hama.triggers);
+    assert!(
+        s.contains("unrepresentable_alt_cost_rider"), // allow-noncombinator: Debug-string assertion
+        "the waterbend rider is a gap: {s}"
+    );
+    assert!(
+        !s.contains("CastFromZone"), // allow-noncombinator: Debug-string assertion
+        "no cast grant for the printed mana cost: {s}"
+    );
+    // A fixed mana alternative cost is read (Wizard's Spellbook); an {X} the
+    // rider never defines is not.
+    assert_eq!(
+        super::parse_alt_ability_cost_rider(
+            "you may cast the copy by paying {1} rather than paying its mana cost"
+        ),
+        Some(crate::types::ability::AbilityCost::Mana {
+            cost: crate::types::mana::ManaCost::generic(1),
+        }),
+    );
+    assert_eq!(
+        super::parse_alt_ability_cost_rider(
+            "you may cast it by paying {x} rather than paying its mana cost"
+        ),
+        None,
     );
 }
 
