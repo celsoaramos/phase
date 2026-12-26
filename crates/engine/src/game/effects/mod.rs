@@ -22840,12 +22840,10 @@ fn phase_out_context_union_requires_parent(effect: &Effect) -> Option<bool> {
 /// population, and their current "this candidate is not the parent" answers gate
 /// host prompts and determined-set binding.
 ///
-/// `DamageAll` is excluded on top of that gate. Comet Storm's printed "each of
-/// them" is every target of ONE counted declaration (`TargetOnly{Any}` whose
-/// `multi_target` count is one plus the kick count → `DamageAll{ParentTarget}`),
-/// and its resolution reads that full announced list, which its runtime test
-/// covers; the concretion is not needed there and stays off. Only that bare
-/// `DamageAll { ParentTarget }` population is excluded: a Radiance damage fan-out
+/// `DamageAll` is excluded on top of that gate: a bare `DamageAll { ParentTarget }`
+/// population is left unconcretized (a counted "deals N damage to each of them"
+/// is parsed as one `DealDamage` over the declared targets instead). Only that
+/// bare population is excluded: a Radiance damage fan-out
 /// (Cleansing Beam, Brightflame) is `DamageAll { Or [ParentTarget, <others>] }`
 /// after a head announcing exactly one target, whose `ParentTarget` leg is that
 /// one announced object (CR 608.2c).
