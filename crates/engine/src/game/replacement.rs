@@ -13999,14 +13999,17 @@ impl EventModifiers {
 /// object (its destination redirect) rather than selecting other objects by
 /// type during resolution (`Typed` — Ulamog's Despoiler moves opponents' exiled
 /// cards as the creature enters; the creature's own move is untouched).
-fn change_zone_moves_event_object(effect: &Effect) -> bool {
-    !matches!(
-        effect,
-        Effect::ChangeZone {
-            target: TargetFilter::Typed(_),
-            ..
+///
+/// CR 614.1c + CR 607.2b: a disjunction of populations ("exile an instant or
+/// sorcery card from your graveyard", Living Lore) selects other objects too;
+/// the shared enumerable-population predicate answers for it.
+pub(super) fn change_zone_moves_event_object(effect: &Effect) -> bool {
+    match effect {
+        Effect::ChangeZone { target, .. } => {
+            !(matches!(target, TargetFilter::Typed(_)) || target.names_enumerable_population())
         }
-    )
+        _ => true,
+    }
 }
 
 /// CR 614.1c: Compute the ProposedEvent modifications an ability would introduce.

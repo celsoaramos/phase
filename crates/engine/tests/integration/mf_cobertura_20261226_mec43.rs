@@ -189,3 +189,303 @@ fn dr_mccoy_face_has_no_coverage_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// --- Sutured Ghoul ---------------------------------------------------------------
+
+const SUTURED_GHOUL: &str = "Trample\nAs this creature enters, exile any number of creature cards from your graveyard.\nSutured Ghoul's power is equal to the total power of the exiled cards and its toughness is equal to their total toughness.";
+
+struct GhoulBoard {
+    runner: GameRunner,
+    ghoul: ObjectId,
+    bear: ObjectId,
+    wall: ObjectId,
+    rat: ObjectId,
+    rival_giant: ObjectId,
+}
+
+/// Sutured Ghoul in hand with {4}{B}{B}{B}; P0's graveyard holds a 3/2, a 0/6
+/// and a 1/1 creature card, P1's graveyard a 5/5.
+fn ghoul_board() -> GhoulBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..7 {
+        sc.add_basic_land(P0, ManaColor::Black);
+    }
+    let ghoul = sc
+        .add_creature_to_hand_from_oracle(P0, "Sutured Ghoul", 0, 0, SUTURED_GHOUL)
+        .with_subtypes(vec!["Zombie"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![
+                ManaCostShard::Black,
+                ManaCostShard::Black,
+                ManaCostShard::Black,
+            ],
+            generic: 4,
+        })
+        .id();
+    let bear = sc.add_creature_to_graveyard(P0, "Grave Bear", 3, 2).id();
+    let wall = sc.add_creature_to_graveyard(P0, "Bone Wall", 0, 6).id();
+    let rat = sc.add_creature_to_graveyard(P0, "Grave Rat", 1, 1).id();
+    let rival_giant = sc.add_creature_to_graveyard(P1, "Rival Giant", 5, 5).id();
+    GhoulBoard {
+        runner: sc.build(),
+        ghoul,
+        bear,
+        wall,
+        rat,
+        rival_giant,
+    }
+}
+
+fn pt(runner: &GameRunner, id: ObjectId) -> (Option<i32>, Option<i32>) {
+    let obj = &runner.state().objects[&id];
+    (obj.power, obj.toughness)
+}
+
+/// CR 614.1c + CR 607.2b + CR 604.3: the Ghoul exiles the two chosen creature
+/// cards as it enters, and its power and toughness are their totals (3+0 /
+/// 2+6); the card left in the graveyard is not counted.
+#[test]
+fn sutured_ghoul_is_the_total_of_the_cards_it_exiled() {
+    let GhoulBoard {
+        mut runner,
+        ghoul,
+        bear,
+        wall,
+        rat,
+        rival_giant,
+    } = ghoul_board();
+    let outcome = runner.cast(ghoul).effect_zone(&[bear, wall]).resolve();
+    assert_eq!(outcome.zone_of(ghoul), Zone::Battlefield);
+    assert_eq!(outcome.zone_of(bear), Zone::Exile);
+    assert_eq!(outcome.zone_of(wall), Zone::Exile);
+    assert_eq!(outcome.zone_of(rat), Zone::Graveyard);
+    assert_eq!(outcome.zone_of(rival_giant), Zone::Graveyard);
+    assert_eq!(pt(&runner, ghoul), (Some(3), Some(8)));
+}
+
+/// Control: exiling a single card makes it that card's size; the cards left
+/// in the graveyard are not counted.
+#[test]
+fn sutured_ghoul_counts_only_what_it_exiled() {
+    let GhoulBoard {
+        mut runner,
+        ghoul,
+        bear,
+        wall,
+        rat,
+        ..
+    } = ghoul_board();
+    let outcome = runner.cast(ghoul).effect_zone(&[bear]).resolve();
+    assert_eq!(outcome.zone_of(wall), Zone::Graveyard);
+    assert_eq!(outcome.zone_of(rat), Zone::Graveyard);
+    assert_eq!(pt(&runner, ghoul), (Some(3), Some(2)));
+}
+
+/// Control: with no creature card in its controller's graveyard the Ghoul
+/// exiles nothing (an opponent's graveyard is not "your graveyard") and the
+/// 0/0 dies (CR 704.5f).
+#[test]
+fn sutured_ghoul_with_nothing_to_exile_dies() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..7 {
+        sc.add_basic_land(P0, ManaColor::Black);
+    }
+    let ghoul = sc
+        .add_creature_to_hand_from_oracle(P0, "Sutured Ghoul", 0, 0, SUTURED_GHOUL)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![
+                ManaCostShard::Black,
+                ManaCostShard::Black,
+                ManaCostShard::Black,
+            ],
+            generic: 4,
+        })
+        .id();
+    let rival_giant = sc.add_creature_to_graveyard(P1, "Rival Giant", 5, 5).id();
+    let mut runner = sc.build();
+    let outcome = runner.cast(ghoul).resolve();
+    assert_eq!(outcome.zone_of(rival_giant), Zone::Graveyard);
+    assert_eq!(outcome.zone_of(ghoul), Zone::Graveyard);
+}
+
+#[test]
+fn sutured_ghoul_parses_without_gaps() {
+    assert!(gaps_with_subtypes(
+        "Sutured Ghoul",
+        &["Trample"],
+        &["Creature"],
+        &["Zombie"],
+        SUTURED_GHOUL
+    )
+    .is_empty());
+}
+
+// --- Living Lore -----------------------------------------------------------------
+
+const LIVING_LORE: &str = "As this creature enters, exile an instant or sorcery card from your graveyard.\nLiving Lore's power and toughness are each equal to the exiled card's mana value.\nWhenever this creature deals combat damage, you may sacrifice it. If you do, you may cast the exiled card without paying its mana cost.";
+
+struct LoreBoard {
+    runner: GameRunner,
+    lore: ObjectId,
+    study: ObjectId,
+    spark: ObjectId,
+}
+
+/// Living Lore in hand with {3}{U}; P0's graveyard holds "Deep Study" (a
+/// {2}{U} sorcery: draw two cards) and "Spark" (a {R} instant), and P0's
+/// library has three cards.
+fn lore_board() -> LoreBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B", "Filler C"]);
+    sc.with_library_top(P1, &["Filler D", "Filler E"]);
+    for _ in 0..4 {
+        sc.add_basic_land(P0, ManaColor::Blue);
+    }
+    let lore = sc
+        .add_creature_to_hand_from_oracle(P0, "Living Lore", 0, 0, LIVING_LORE)
+        .with_subtypes(vec!["Avatar"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 3,
+        })
+        .id();
+    let study = sc
+        .add_spell_to_graveyard(P0, "Deep Study", false)
+        .from_oracle_text("Draw two cards.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 2,
+        })
+        .id();
+    let spark = sc
+        .add_spell_to_graveyard(P0, "Spark", true)
+        .from_oracle_text("Spark deals 1 damage to any target.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    LoreBoard {
+        runner: sc.build(),
+        lore,
+        study,
+        spark,
+    }
+}
+
+/// CR 614.1c + CR 607.2b + CR 604.3: Living Lore exiles the chosen sorcery as
+/// it enters and is a 3/3 — the exiled card's mana value; the instant left in
+/// the graveyard does not count.
+#[test]
+fn living_lore_is_the_mana_value_of_the_card_it_exiled() {
+    let LoreBoard {
+        mut runner,
+        lore,
+        study,
+        spark,
+    } = lore_board();
+    let outcome = runner.cast(lore).effect_zone(&[study]).resolve();
+    assert_eq!(outcome.zone_of(lore), Zone::Battlefield);
+    assert_eq!(outcome.zone_of(study), Zone::Exile);
+    assert_eq!(outcome.zone_of(spark), Zone::Graveyard);
+    assert_eq!(pt(&runner, lore), (Some(3), Some(3)));
+}
+
+/// Control: exiling the one-mana instant instead makes it a 1/1.
+#[test]
+fn living_lore_exiling_the_instant_is_a_one_one() {
+    let LoreBoard {
+        mut runner,
+        lore,
+        study,
+        spark,
+    } = lore_board();
+    let outcome = runner.cast(lore).effect_zone(&[spark]).resolve();
+    assert_eq!(outcome.zone_of(spark), Zone::Exile);
+    assert_eq!(outcome.zone_of(study), Zone::Graveyard);
+    assert_eq!(pt(&runner, lore), (Some(1), Some(1)));
+}
+
+/// Casts Living Lore exiling Deep Study, lets it attack P1 unblocked and
+/// answers the sacrifice prompt with `sacrifice` (and accepts the free cast).
+/// Returns the cards drawn, Living Lore's zone and Deep Study's zone.
+fn living_lore_connects(sacrifice: bool) -> (usize, Zone, Zone) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let LoreBoard {
+        mut runner,
+        lore,
+        study,
+        ..
+    } = lore_board();
+    runner.cast(lore).effect_zone(&[study]).resolve();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&lore)
+        .unwrap()
+        .summoning_sick = false;
+    let hand_before = runner.state().players[0].hand.len();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(lore, AttackTarget::Player(P1))])
+        .expect("declara o ataque");
+    let mut prompts = 0;
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                prompts += 1;
+                GameAction::DecideOptionalEffect {
+                    accept: prompts > 1 || sacrifice,
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    let st = runner.state();
+    assert_eq!(st.phase, Phase::PostCombatMain);
+    assert_eq!(st.players[1].life, 17);
+    let zone = |id: ObjectId| st.objects[&id].zone;
+    (
+        st.players[0].hand.len() - hand_before,
+        zone(lore),
+        zone(study),
+    )
+}
+
+/// CR 510.2 + CR 701.21a + CR 607.2b: after it deals combat damage, Living
+/// Lore is sacrificed and the card exiled with it is cast for free — Deep
+/// Study resolves (two cards drawn) and goes to the graveyard.
+#[test]
+fn living_lore_sacrificed_casts_the_exiled_card() {
+    assert_eq!(
+        living_lore_connects(true),
+        (2, Zone::Graveyard, Zone::Graveyard)
+    );
+}
+
+/// Control: declining the sacrifice keeps Living Lore and casts nothing.
+#[test]
+fn living_lore_kept_casts_nothing() {
+    assert_eq!(
+        living_lore_connects(false),
+        (0, Zone::Battlefield, Zone::Exile)
+    );
+}
+
+#[test]
+fn living_lore_parses_without_gaps() {
+    assert!(
+        gaps_with_subtypes("Living Lore", &[], &["Creature"], &["Avatar"], LIVING_LORE).is_empty()
+    );
+}

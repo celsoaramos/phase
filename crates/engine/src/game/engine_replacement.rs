@@ -8452,26 +8452,31 @@ pub(super) fn apply_post_replacement_effect(
     // CR 122.1 + CR 614.12: "As ~ enters, put a phylactery counter on an
     // artifact you control" (Phylactery Lich) likewise chooses its permanent as
     // the replacement applies; the entering object is not the recipient.
+    //
+    // CR 614.1c + CR 607.2b: a disjunctive population names no entering object
+    // either ("exile an instant or sorcery card from your graveyard", Living
+    // Lore): the move is a population move exactly when it is not the event
+    // object's own redirect (`change_zone_moves_event_object`).
     let as_enters_population_move = matches!(event, Some(ReplacementEvent::Moved))
-        && (matches!(
-            &*real_work.effect,
-            Effect::ChangeZone {
-                target: TargetFilter::Typed(_),
-                ..
-            } | Effect::Bounce {
-                target: TargetFilter::Typed(_),
-                selection: crate::types::ability::BounceSelection::AtResolution,
-                ..
-            }
-        ) || (matches!(
-            &*real_work.effect,
-            Effect::PutCounter {
-                target: TargetFilter::Typed(_),
-                ..
-            }
-        ) && !crate::types::ability::TargetChoiceTiming::is_stack(
-            &real_work.target_choice_timing,
-        )));
+        && ((matches!(&*real_work.effect, Effect::ChangeZone { .. })
+            && !super::replacement::change_zone_moves_event_object(&real_work.effect))
+            || matches!(
+                &*real_work.effect,
+                Effect::Bounce {
+                    target: TargetFilter::Typed(_),
+                    selection: crate::types::ability::BounceSelection::AtResolution,
+                    ..
+                }
+            )
+            || (matches!(
+                &*real_work.effect,
+                Effect::PutCounter {
+                    target: TargetFilter::Typed(_),
+                    ..
+                }
+            ) && !crate::types::ability::TargetChoiceTiming::is_stack(
+                &real_work.target_choice_timing,
+            )));
     // CR 614.6 + CR 615.5 + CR 608.2d: a damage rider that picks from a population ("sacrifice that
     // many permanents", "exile that many cards from your graveyard", "sacrifice an
     // Equipment attached to Outfitted Jouster") names no pre-selected object; the injected

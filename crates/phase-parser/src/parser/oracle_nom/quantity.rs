@@ -1971,9 +1971,23 @@ pub(crate) fn parse_static_linked_exile_pt_ref(input: &str) -> OracleResult<'_, 
         ))
         .parse(i)
     };
+    // CR 607.2b: the plural pile — "the total power of the exiled cards"
+    // (Sutured Ghoul) — sums the same linked-exile pile.
+    let plural_referent = |i| {
+        alt((
+            tag("the exiled creature cards"),
+            tag("the exiled cards"),
+            tag("the exiled creatures"),
+        ))
+        .parse(i)
+    };
     let (rest, prop) = alt((
         preceded((referent, tag("'s ")), property),
         terminated(preceded(tag("the "), property), (tag(" of "), referent)),
+        terminated(
+            preceded(tag("the total "), property),
+            (tag(" of "), plural_referent),
+        ),
     ))
     .parse(input)?;
     Ok((
@@ -18708,6 +18722,24 @@ mod tests {
             assert_eq!(q, linked_exile_property_aggregate(property), "{phrase}");
         }
         assert!(parse_linked_exile_pt_ref("the exiled creature card's name").is_err());
+    }
+
+    /// CR 607.2b: on a static, the plural "the total power|toughness of the
+    /// exiled cards" sums the same linked-exile pile (Sutured Ghoul).
+    #[test]
+    fn static_linked_exile_pt_ref_reads_the_plural_total() {
+        for (phrase, property) in [
+            ("the total power of the exiled cards", ObjectProperty::Power),
+            (
+                "the total toughness of the exiled creature cards",
+                ObjectProperty::Toughness,
+            ),
+        ] {
+            let (rest, q) = parse_static_linked_exile_pt_ref(phrase).unwrap();
+            assert_eq!(rest, "", "{phrase}");
+            assert_eq!(q, linked_exile_property_aggregate(property), "{phrase}");
+        }
+        assert!(parse_static_linked_exile_pt_ref("the total power of the exiled card").is_err());
     }
 
     #[test]

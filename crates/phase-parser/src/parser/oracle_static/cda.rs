@@ -107,14 +107,15 @@ pub(crate) fn parse_cda_pt_equality(lower: &str, text: &str) -> Option<StaticDef
         .parse(i)
     })?;
 
-    // Strip trailing clause for split P/T ("and its toughness is equal to...")
-    let quantity_text = quantity_text
-        .split(" and its toughness")
-        .next()
-        .unwrap_or(quantity_text)
-        .trim_end_matches('.');
+    // Split P/T: "<power quantity> and its toughness is equal to <toughness>".
+    let (quantity_text, split_toughness_text) =
+        match nom_primitives::split_once_on(quantity_text, " and its toughness is equal to ") {
+            Ok((_, (power, toughness))) => (power, Some(toughness.trim_end_matches('.'))),
+            Err(_) => (quantity_text, None),
+        };
+    let quantity_text = quantity_text.trim_end_matches('.');
 
-    let qty = parse_cda_quantity(quantity_text)?;
+    let qty = parse_self_pt_quantity(quantity_text)?;
 
     // CR 604.3a + CR 613.4a + CR 613.4b: gated equality uses ordinary
     // layer-7b setters; unconditional characteristic definitions use layer 7a.
@@ -157,6 +158,14 @@ pub(crate) fn parse_cda_pt_equality(lower: &str, text: &str) -> Option<StaticDef
                 inner: Box::new(qty),
                 offset,
             }));
+        } else if let Some(toughness_text) = split_toughness_text {
+            // CR 208.2 + CR 604.3: a toughness defined by its own quantity —
+            // "their total toughness" names the power quantity's population
+            // (Sutured Ghoul). An unread toughness declines the whole line
+            // rather than leaving toughness undefined.
+            let toughness = rebind_their_aggregate(&qty, toughness_text)
+                .or_else(|| parse_self_pt_quantity(toughness_text))?;
+            modifications.push(set_toughness(toughness));
         }
     } else {
         // toughness_only
@@ -173,6 +182,57 @@ pub(crate) fn parse_cda_pt_equality(lower: &str, text: &str) -> Option<StaticDef
         def = def.cda();
     }
     Some(def)
+}
+
+/// CR 604.3 + CR 607.2b: the quantity a self power/toughness equality reads. On
+/// a static, "the exiled card(s)" is the source's linked-exile pile (Sutured
+/// Ghoul: "the total power of the exiled cards"), never a chain tracked set;
+/// every other quantity goes to the shared CDA quantity parser.
+fn parse_self_pt_quantity(text: &str) -> Option<QuantityExpr> {
+    let lower = text.trim().to_lowercase();
+    crate::parser::oracle_nom::quantity::parse_static_linked_exile_pt_ref(&lower)
+        .ok()
+        .filter(|(after, _)| after.is_empty())
+        .map(|(_, qty)| QuantityExpr::Ref { qty })
+        .or_else(|| parse_cda_quantity(text))
+}
+
+/// CR 208.2: "their total <property>" after a power quantity aggregating a
+/// population — the same population and aggregate function, read for another
+/// property (Sutured Ghoul: "its toughness is equal to their total toughness").
+fn rebind_their_aggregate(power: &QuantityExpr, text: &str) -> Option<QuantityExpr> {
+    let QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(aggregate),
+    } = power
+    else {
+        return None;
+    };
+    let lower = text.trim().to_lowercase();
+    let (_, property) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("their total "),
+        alt((
+            value(crate::types::ability::ObjectProperty::Power, tag("power")),
+            value(
+                crate::types::ability::ObjectProperty::Toughness,
+                tag("toughness"),
+            ),
+            value(
+                crate::types::ability::ObjectProperty::ManaValue,
+                tag("mana value"),
+            ),
+        )),
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    crate::types::ability::PropertyAggregate::new(
+        aggregate.function(),
+        property,
+        aggregate.source().clone(),
+    )
+    .ok()
+    .map(|aggregate| QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(aggregate),
+    })
 }
 
 /// CR 208.2: Extract the `N` from a trailing "... its toughness is equal to that

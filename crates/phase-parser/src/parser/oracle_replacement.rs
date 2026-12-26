@@ -188,6 +188,9 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_as_enters_action_for_each_counters(&norm_lower, &text) {
         return Some(def);
     }
+    if let Some(def) = parse_as_enters_exile_action(&norm_lower, &text) {
+        return Some(def);
+    }
 
     // CR 614.1c + CR 608.2c: a line of several sentences whose enters-with
     // sentence names this object or a distributive subset is the enters-with
@@ -1954,6 +1957,56 @@ fn parse_as_enters_optional_action_for_counters(
     Some(
         ReplacementDefinition::new(ReplacementEvent::Moved)
             .execute(action.sub_ability(counters))
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 614.1c + CR 607.2b: "As ~ enters, exile <cards> from <graveyard>." — a
+/// one-shot exile performed as the permanent enters, on its own (Sutured Ghoul:
+/// "exile any number of creature cards from your graveyard"; Living Lore: "exile
+/// an instant or sorcery card from your graveyard"). The permanent's own ability
+/// exiles the cards, so its linked abilities read them as "the exiled card(s)"
+/// (CR 607.2b). The action is read whole by the shared imperative parser and must
+/// be one exile instruction; the counted form ("It enters with N counters … for
+/// each … exiled this way") is [`parse_as_enters_action_for_each_counters`].
+fn parse_as_enters_exile_action(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (action_text, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+        peek(tag("exile ")),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let action_text = action_text.trim_end().trim_end_matches('.');
+    if nom_primitives::scan_contains(action_text, ". ") {
+        return None;
+    }
+    let action = parse_effect_chain(action_text, AbilityKind::Spell);
+    if action.sub_ability.is_some()
+        || action.condition.is_some()
+        || !matches!(
+            &*action.effect,
+            Effect::ChangeZone {
+                destination: Zone::Exile,
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(action)
             .valid_card(TargetFilter::SelfRef)
             // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
             .destination_zone(Zone::Battlefield)
@@ -21547,6 +21600,53 @@ mod tests {
             }
             other => panic!("expected Effect::RemoveCounter, got {other:?}"),
         }
+    }
+
+    /// CR 614.1c + CR 607.2b: "As ~ enters, exile <cards> from your graveyard."
+    /// on its own is an entry replacement whose action is the exile, chosen as
+    /// it applies (Sutured Ghoul, Living Lore); the counted form keeps its own
+    /// parser (Mimeoplasm, Revered One).
+    #[test]
+    fn as_enters_exile_action_reads_a_lone_graveyard_exile() {
+        for (line, name) in [
+            (
+                "As this creature enters, exile any number of creature cards from your graveyard.",
+                "Sutured Ghoul",
+            ),
+            (
+                "As this creature enters, exile an instant or sorcery card from your graveyard.",
+                "Living Lore",
+            ),
+        ] {
+            let def = parse_replacement_line(line, name).expect("as-enters exile should parse");
+            assert_eq!(def.event, ReplacementEvent::Moved, "{name}");
+            assert_eq!(def.valid_card, Some(TargetFilter::SelfRef), "{name}");
+            assert_eq!(def.destination_zone, Some(Zone::Battlefield), "{name}");
+            let execute = def.execute.as_ref().expect("execute present");
+            assert!(execute.sub_ability.is_none(), "{name}");
+            assert!(
+                matches!(
+                    &*execute.effect,
+                    Effect::ChangeZone {
+                        origin: Some(Zone::Graveyard),
+                        destination: Zone::Exile,
+                        ..
+                    }
+                ),
+                "{name}: {:?}",
+                execute.effect
+            );
+        }
+
+        let counted = parse_replacement_line(
+            "As Mimeoplasm enters, exile up to X creature cards from your graveyard. It enters with three +1/+1 counters on it for each creature card exiled this way.",
+            "Mimeoplasm, Revered One",
+        )
+        .expect("counted form parses");
+        assert!(counted
+            .execute
+            .as_ref()
+            .is_some_and(|execute| execute.sub_ability.is_some()));
     }
 
     /// CR 614.1a + CR 701.8a + CR 120.6: a destruction replacement over a

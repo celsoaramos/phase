@@ -46998,6 +46998,45 @@ fn static_gaeas_liege_complementary_forest_setters() {
     }
 }
 
+/// CR 604.3 + CR 607.2b + CR 208.2: a split self P/T equality whose power is
+/// "the total power of the exiled cards" reads the source's linked-exile pile
+/// for both axes; "their total toughness" names the same pile (Sutured Ghoul).
+#[test]
+fn static_split_equality_over_the_linked_exile_pile() {
+    let def = parse_static_line(
+        "Sutured Ghoul's power is equal to the total power of the exiled cards and its toughness is equal to their total toughness.",
+    )
+    .unwrap();
+    assert!(def.characteristic_defining);
+    let pile = |property| QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(
+            crate::types::ability::PropertyAggregate::new(
+                crate::types::ability::AggregateFunction::Sum,
+                property,
+                crate::types::ability::CardTypeSetSource::ExiledBySource,
+            )
+            .unwrap(),
+        ),
+    };
+    assert_eq!(
+        def.modifications,
+        vec![
+            ContinuousModification::SetDynamicPower {
+                value: pile(crate::types::ability::ObjectProperty::Power)
+            },
+            ContinuousModification::SetDynamicToughness {
+                value: pile(crate::types::ability::ObjectProperty::Toughness)
+            },
+        ]
+    );
+    // An unread toughness declines the line rather than defining power alone.
+    assert!(super::cda::parse_cda_pt_equality(
+        "~'s power is equal to the total power of the exiled cards and its toughness is equal to the smell of rain.",
+        "~'s power is equal to the total power of the exiled cards and its toughness is equal to the smell of rain."
+    )
+    .is_none());
+}
+
 // SHAPE: exercise the shared equality family's axes, preserve unconditional
 // CDAs, and retain unsupported gate text rather than erasing a rules condition.
 // CR 604.3a + CR 613.4a + CR 613.4b: only ungated equality is characteristic defining.
