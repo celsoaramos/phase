@@ -22841,12 +22841,10 @@ fn phase_out_context_union_requires_parent(effect: &Effect) -> Option<bool> {
 /// host prompts and determined-set binding.
 ///
 /// `DamageAll` is excluded on top of that gate. Comet Storm's printed "each of
-/// them" is the UNION of two announced slots (`TargetOnly{Any}` →
-/// `TargetOnly{Another}` → `DamageAll{ParentTarget}`) while the concretion can
-/// see only the immediate parent's mirrored `targets`; rewriting it would change
-/// a `supported:true` card from "affects no referent" to "affects exactly one of
-/// two" — a known-wrong, untested change. The union repair is a separate unit
-/// (a chain-wide `targeting::parent_chain_referents` concretion). Only that bare
+/// them" is every target of ONE counted declaration (`TargetOnly{Any}` whose
+/// `multi_target` count is one plus the kick count → `DamageAll{ParentTarget}`),
+/// and its resolution reads that full announced list, which its runtime test
+/// covers; the concretion is not needed there and stays off. Only that bare
 /// `DamageAll { ParentTarget }` population is excluded: a Radiance damage fan-out
 /// (Cleansing Beam, Brightflame) is `DamageAll { Or [ParentTarget, <others>] }`
 /// after a head announcing exactly one target, whose `ParentTarget` leg is that
