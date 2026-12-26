@@ -61219,6 +61219,56 @@ fn parse_next_spell_without_paying_mana_cost() {
     );
 }
 
+/// CR 118.9 + CR 119.4: "Rather than pay the mana cost of the next [type]
+/// spell you cast this turn, you may pay life equal to that spell's mana
+/// value" grants the next spell an optional life alternative cost; the comma
+/// must not split the "rather than" prefix from its "you may pay" body.
+#[test]
+fn parse_next_spell_life_alternative_cost() {
+    use crate::types::ability::AbilityCost;
+    use crate::types::game_state_kinds::NextSpellModifier;
+    let life = AbilityCost::PayLife {
+        amount: QuantityExpr::Ref {
+            qty: QuantityRef::SelfManaValue,
+        },
+    };
+    for (text, filtered) in [
+        (
+            "Rather than pay the mana cost of the next spell you cast this turn, you may pay life equal to that spell's mana value.",
+            false,
+        ),
+        (
+            "Rather than pay the mana cost of the next creature spell you cast this turn, you may pay life equal to its mana value.",
+            true,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::GrantNextSpellAbility {
+            modifier: NextSpellModifier::AlternativeCost { cost },
+            spell_filter,
+            ..
+        } = &*def.effect
+        else {
+            panic!("{text}: got {:?}", def.effect);
+        };
+        assert_eq!(cost, &life, "{text}");
+        assert_eq!(spell_filter.is_some(), filtered, "{text}");
+        assert!(def.sub_ability.is_none(), "{text}: nothing left over");
+    }
+    // Another player's next spell is not modeled.
+    let def = parse_effect_chain(
+        "Rather than pay the mana cost of the next spell target player casts this turn, they may pay life equal to its mana value.",
+        AbilityKind::Spell,
+    );
+    assert!(!matches!(
+        *def.effect,
+        Effect::GrantNextSpellAbility {
+            modifier: NextSpellModifier::AlternativeCost { .. },
+            ..
+        }
+    ));
+}
+
 #[test]
 fn parse_next_spell_you_cast_has_controller_scope() {
     // CR 109.5: "you cast" subject → PlayerScope::Controller.

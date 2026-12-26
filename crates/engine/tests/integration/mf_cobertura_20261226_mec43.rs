@@ -1766,3 +1766,140 @@ fn heart_of_bogardan_deals_nothing_at_its_first_age_counter() {
     assert_eq!(st.players[1].life, 20);
     assert_eq!(st.objects[&theirs].damage_marked, 0);
 }
+
+const MARSHLAND_BLOODCASTER: &str = "Flying\n{1}{B}, {T}: Rather than pay the mana cost of the next spell you cast this turn, you may pay life equal to that spell's mana value.";
+
+/// Marshland Bloodcaster (ready to tap) and two {4}{B} sorceries in P0's hand,
+/// with {1}{B} floating for the activation. `activate` uses the ability.
+fn bloodcaster_board(activate: bool) -> (GameRunner, ObjectId, ObjectId) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut sc = GameScenario::new_n_player(2, 45);
+    sc.at_phase(Phase::PreCombatMain);
+    let caster = {
+        let mut b = sc.add_creature(P0, "Marshland Bloodcaster", 1, 3);
+        b.from_oracle_text_with_keywords(&["Flying"], MARSHLAND_BLOODCASTER);
+        b.id()
+    };
+    let spell = |sc: &mut GameScenario, name: &str| {
+        sc.add_spell_to_hand_from_oracle(P0, name, false, "Draw a card.")
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Black],
+                generic: 4,
+            })
+            .id()
+    };
+    let first = spell(&mut sc, "First Sorcery");
+    let second = spell(&mut sc, "Second Sorcery");
+    for i in 0..4 {
+        sc.add_card_to_library_top(P0, &format!("Card {i}"));
+    }
+    sc.with_mana_pool(
+        P0,
+        [ManaType::Black, ManaType::Colorless]
+            .into_iter()
+            .map(|t| ManaUnit::new(t, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    let turn = runner.state().turn_number;
+    let obj = runner.state_mut().objects.get_mut(&caster).unwrap();
+    obj.summoning_sick = false;
+    obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    if activate {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: caster,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("the ability activates");
+        runner.resolve_top();
+        assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+    }
+    (runner, first, second)
+}
+
+fn cast_spell(runner: &mut GameRunner, spell: ObjectId) -> Result<(), String> {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
+}
+
+fn offered_life_alternative(runner: &GameRunner) -> bool {
+    matches!(
+        &runner.state().waiting_for,
+        engine::types::game_state::WaitingFor::OptionalCostChoice {
+            cost: engine::types::ability::AdditionalCost::Choice(costs),
+            ..
+        } if matches!(costs.first(), Some(engine::types::ability::AbilityCost::PayLife { .. }))
+    )
+}
+
+#[test]
+fn marshland_bloodcaster_lets_the_next_spell_be_paid_with_life() {
+    use engine::types::actions::GameAction;
+    let (mut runner, first, second) = bloodcaster_board(true);
+    cast_spell(&mut runner, first).expect("the cast starts with no mana");
+    assert!(
+        offered_life_alternative(&runner),
+        "life is offered in place of {{4}}{{B}}; got {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::DecideOptionalCost { index: 0 })
+        .expect("pay life");
+    assert_eq!(runner.state().objects[&first].zone, Zone::Stack);
+    assert_eq!(runner.state().players[0].life, 15, "mana value 5");
+    runner.resolve_top();
+    assert_eq!(runner.state().objects[&first].zone, Zone::Graveyard);
+    // The grant was for one spell only: the second needs its mana.
+    let _ = cast_spell(&mut runner, second);
+    assert!(!offered_life_alternative(&runner));
+    assert_ne!(runner.state().objects[&second].zone, Zone::Stack);
+    assert_eq!(runner.state().players[0].life, 15);
+}
+
+#[test]
+fn marshland_bloodcaster_grant_is_used_up_even_when_declined() {
+    use engine::types::actions::GameAction;
+    use engine::types::mana::{ManaType, ManaUnit};
+    let (mut runner, first, second) = bloodcaster_board(true);
+    let pool: Vec<_> = [ManaType::Black]
+        .into_iter()
+        .chain(std::iter::repeat_n(ManaType::Colorless, 4))
+        .map(|t| ManaUnit::new(t, ObjectId(0), false, vec![]))
+        .collect();
+    for unit in pool {
+        runner.state_mut().players[0].mana_pool.add(unit);
+    }
+    cast_spell(&mut runner, first).expect("the cast starts");
+    assert!(offered_life_alternative(&runner));
+    runner
+        .act(GameAction::DecideOptionalCost { index: 1 })
+        .expect("decline; pay the mana");
+    assert_eq!(runner.state().objects[&first].zone, Zone::Stack);
+    assert_eq!(runner.state().players[0].life, 20);
+    runner.resolve_top();
+    let _ = cast_spell(&mut runner, second);
+    assert!(!offered_life_alternative(&runner), "the grant is spent");
+}
+
+#[test]
+fn without_bloodcaster_activation_no_life_is_offered() {
+    // Control: the ability was not used.
+    let (mut runner, first, _) = bloodcaster_board(false);
+    let _ = cast_spell(&mut runner, first);
+    assert!(!offered_life_alternative(&runner));
+    assert_ne!(runner.state().objects[&first].zone, Zone::Stack);
+}

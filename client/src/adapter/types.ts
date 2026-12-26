@@ -5347,7 +5347,8 @@ export type NextSpellModifier =
   | { type: "HasKeyword"; keyword: Keyword }
   | { type: "CastAsThoughFlash" }
   | { type: "WithoutPayingManaCost" }
-  | { type: "EntersWithCounter"; counter_type: CounterType };
+  | { type: "EntersWithCounter"; counter_type: CounterType }
+  | { type: "AlternativeCost"; cost: SerializedAbilityCost };
 
 /** CR 601.2f: a one-shot modifier applied to a player's next qualifying spell.
  *  Mirrors `engine::types::game_state::PendingNextSpellModifier`. */
