@@ -7133,6 +7133,46 @@ fn where_x_multiplier_scales_any_where_x_quantity() {
     }
 }
 
+/// CR 608.2c: an instruction that moves the chain set itself ("Return those
+/// cards to your hand") keeps that set as the antecedent of "their total mana
+/// value" (Song of Inspiration's 15+ row); with no such instruction the
+/// pronoun has no antecedent in a spell and stays an honest gap.
+#[test]
+fn moving_the_chain_set_keeps_it_as_the_their_antecedent() {
+    let def = parse_effect_chain(
+        "Return those cards to your hand. You gain life equal to their total mana value.",
+        AbilityKind::Spell,
+    );
+    let gain = def.sub_ability.as_deref().expect("gain life clause");
+    let Effect::GainLife { amount, .. } = gain.effect.as_ref() else {
+        panic!("expected GainLife, got {:?}", gain.effect);
+    };
+    let QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(aggregate),
+    } = amount
+    else {
+        panic!("expected an aggregate, got {amount:?}");
+    };
+    assert_eq!(aggregate.property(), ObjectProperty::ManaValue);
+    assert!(
+        matches!(
+            aggregate.source(),
+            CardTypeSetSource::TrackedSet {
+                set: crate::types::ability::TrackedAnaphorSource::ChainSet,
+                ..
+            }
+        ),
+        "{:?}",
+        aggregate.source()
+    );
+
+    let lone = parse_effect_chain(
+        "You gain life equal to their total mana value.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(lone.effect.as_ref(), Effect::Unimplemented { .. }));
+}
+
 #[test]
 fn where_x_times_mutated_reads_the_mutation_count() {
     assert_eq!(

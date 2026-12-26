@@ -2090,3 +2090,104 @@ fn dwarven_shrine_deals_twice_the_same_named_cards_in_all_graveyards() {
 fn dwarven_shrine_deals_nothing_for_a_spell_with_no_namesake() {
     assert_eq!(dwarven_shrine_life("Lonely"), 20);
 }
+
+// ---------------------------------------------------------------------------
+// Song of Inspiration, verbatim Scryfall Oracle text (die-roll table).
+// ---------------------------------------------------------------------------
+
+const SONG_OF_INSPIRATION: &str = "Choose up to two target permanent cards in your graveyard. \
+Roll a d20 and add the total mana value of those cards.\n1—14 | Return those cards to your hand.\n\
+15+ | Return those cards to your hand. You gain life equal to their total mana value.";
+
+/// P0 casts Song of Inspiration targeting graveyard permanent cards with the
+/// given mana values (a third, untargeted one stays behind). Returns the
+/// targets' zones, the untargeted card's zone, P0's life and the d20 rolls.
+fn song_of_inspiration(mvs: &[u32], seed: u64) -> (Vec<Zone>, Zone, i32, Vec<u32>) {
+    use engine::types::mana::{ManaCost, ManaUnit};
+
+    let mut sc = GameScenario::new_n_player(2, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    let targets: Vec<ObjectId> = mvs
+        .iter()
+        .enumerate()
+        .map(|(i, &mv)| {
+            sc.add_artifact_to_graveyard(P0, &format!("Relic {i}"))
+                .with_mana_cost(ManaCost::generic(mv))
+                .id()
+        })
+        .collect();
+    let bystander = sc
+        .add_artifact_to_graveyard(P0, "Bystander")
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Song of Inspiration", true, SONG_OF_INSPIRATION)
+        .id();
+    sc.with_mana_pool(
+        P0,
+        (0..5)
+            .map(|_| ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    let mut events = act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                events.extend(act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: targets.iter().map(|&id| TargetRef::Object(id)).collect(),
+                    },
+                ));
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                events.extend(act(&mut runner, GameAction::PassPriority));
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let rolled = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::DieRolled { result, .. } => result.map(u32::from),
+            _ => None,
+        })
+        .collect();
+    let state = runner.state();
+    (
+        targets.iter().map(|id| state.objects[id].zone).collect(),
+        state.objects[&bystander].zone,
+        state.players[0].life,
+        rolled,
+    )
+}
+
+#[test]
+fn song_of_inspiration_at_fifteen_or_more_returns_both_and_gains_their_total() {
+    // Mana values 7 + 8 put any d20 at 16 or more: both return, gain 15.
+    let (targets, bystander, life, rolled) = song_of_inspiration(&[7, 8], 3);
+    assert_eq!(targets, vec![Zone::Hand, Zone::Hand]);
+    assert_eq!(bystander, Zone::Graveyard);
+    assert_eq!(life, 35, "rolled {rolled:?}");
+}
+
+#[test]
+fn song_of_inspiration_below_fifteen_returns_without_life() {
+    // A lone zero-value card: this seed rolls 7, so only "Return those cards".
+    let (targets, bystander, life, rolled) = song_of_inspiration(&[0], 1);
+    assert_eq!(rolled, vec![7]);
+    assert_eq!(targets, vec![Zone::Hand]);
+    assert_eq!(bystander, Zone::Graveyard);
+    assert_eq!(life, 20);
+}

@@ -54099,6 +54099,19 @@ fn publishes_aggregate_set_from_resolution(effect: &Effect) -> bool {
         // opponent controls. Angrath deals damage to that player equal to their
         // total power.").
         || matches!(effect, Effect::Destroy { .. } | Effect::DestroyAll { .. })
+        // CR 608.2c: an instruction that moves the chain set itself ("Return
+        // those cards to your hand", Song of Inspiration) keeps that same set
+        // as the antecedent of "their total mana value" in the next one.
+        || matches!(
+            effect,
+            Effect::Bounce {
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            } | Effect::ChangeZone {
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        )
         || matches!(effect, Effect::RevealTop { .. })
         || matches!(
             effect,
