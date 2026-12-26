@@ -677,12 +677,20 @@ pub fn matches_player_scope(
                         object_owner_with_lki(state, source_id) == Some(p.id)
                     }
                     // CR 603.7c: Match only the triggering player extracted from
-                    // `state.current_trigger_event`.
-                    PlayerFilter::TriggeringPlayer => state
-                        .current_trigger_event
-                        .as_ref()
-                        .and_then(|e| crate::game::targeting::extract_player_from_event(e, state))
-                        .is_some_and(|pid| pid == p.id),
+                    // `state.current_trigger_event`. CR 603.2c: a batched trigger
+                    // ("deal damage to your opponents") names every player in its
+                    // event batch, so each of them matches.
+                    PlayerFilter::TriggeringPlayer => {
+                        let names = |e: &crate::types::events::GameEvent| {
+                            crate::game::targeting::extract_player_from_event(e, state)
+                                == Some(p.id)
+                        };
+                        if state.current_trigger_events.is_empty() {
+                            state.current_trigger_event.as_ref().is_some_and(names)
+                        } else {
+                            state.current_trigger_events.iter().any(names)
+                        }
+                    }
                     // CR 608.2k + CR 608.2h + CR 109.4: the trigger event object's
                     // controller, live or last-known; names nobody outside a trigger.
                     PlayerFilter::TriggeringSourceController => state

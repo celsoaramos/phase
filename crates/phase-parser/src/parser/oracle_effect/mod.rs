@@ -58348,6 +58348,9 @@ fn lift_distributive_exile_top_scope(effect: &mut Effect, player_scope: &mut Opt
     let own_scope = match player {
         TargetFilter::ScopedPlayer => PlayerFilter::All,
         TargetFilter::Opponent => PlayerFilter::Opponent,
+        // "each of those opponents' libraries": one library per player the
+        // matching filter names.
+        TargetFilter::PlayerMatching { player } => (**player).clone(),
         // Every other owner is a real single-library reference (Controller, Player,
         // Typed{Opponent} for "target opponent's", ParentTarget, …): pass through untouched.
         _ => return,

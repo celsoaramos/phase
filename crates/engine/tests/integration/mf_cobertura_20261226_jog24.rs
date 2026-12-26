@@ -335,3 +335,145 @@ fn conundrum_sphinx_every_player_who_names_their_top_card_draws_it() {
         assert!(state.players[i].hand.contains(&tops[i]));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Breeches, Brazen Plunderer {2}{R} Legendary Creature — Goblin Pirate 3/3,
+// verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const BREECHES: &str = "Menace\nWhenever one or more Pirates you control deal damage to your \
+opponents, exile the top card of each of those opponents' libraries. You may play those cards \
+this turn, and you may spend mana as though it were mana of any color to cast those spells.\n\
+Partner (You can have two commanders if both have partner.)";
+
+struct BreechesCombat {
+    runner: GameRunner,
+    /// The top card of each opponent's library (P1, P2), both lands.
+    tops: [ObjectId; 2],
+}
+
+/// P0's Breeches attacks P1; P0's second Pirate attacks `pirate_defender`.
+/// Neither is blocked, so both deal combat damage in one batch (CR 510.2).
+fn breeches_combat(pirate_defender: PlayerId) -> BreechesCombat {
+    use engine::game::combat::AttackTarget;
+    use engine::types::card_type::CoreType;
+    let mut sc = GameScenario::new_n_player(3, 26);
+    sc.at_phase(Phase::PreCombatMain);
+    let breeches = sc
+        .add_creature_from_oracle(P0, "Breeches, Brazen Plunderer", 3, 3, BREECHES)
+        .with_subtypes(vec!["Goblin", "Pirate"])
+        .id();
+    let pirate = sc
+        .add_creature(P0, "Deckhand", 1, 1)
+        .with_subtypes(vec!["Human", "Pirate"])
+        .id();
+    let mut tops = [ObjectId(0); 2];
+    for (i, player) in [P1, P2].into_iter().enumerate() {
+        sc.add_card_to_library_top(player, &format!("Filler {i}"));
+        tops[i] = sc.add_card_to_library_top(player, &format!("Plundered Land {i}"));
+    }
+    let mut runner = sc.build();
+    for id in tops {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .card_types
+            .core_types = vec![CoreType::Land];
+    }
+    for id in [breeches, pirate] {
+        let obj = runner.state_mut().objects.get_mut(&id).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(0);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (breeches, AttackTarget::Player(P1)),
+            (pirate, AttackTarget::Player(pirate_defender)),
+        ])
+        .expect("DeclareAttackers should succeed");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. }
+                if runner.state().stack.is_empty()
+                    && runner.state().phase == Phase::PostCombatMain =>
+            {
+                break
+            }
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::DeclareBlockers {
+                        assignments: vec![],
+                    },
+                );
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    BreechesCombat { runner, tops }
+}
+
+fn plays_from_exile_with_any_color(runner: &GameRunner, card: ObjectId) -> bool {
+    use engine::types::ability::{CastingPermission, Duration};
+    runner.state().objects[&card]
+        .casting_permissions
+        .iter()
+        .any(|permission| {
+            matches!(
+                permission,
+                CastingPermission::PlayFromExile {
+                    duration: Duration::UntilEndOfTurn,
+                    granted_to,
+                    mana_spend_permission: Some(_),
+                    ..
+                } if *granted_to == P0
+            )
+        })
+}
+
+#[test]
+fn breeches_exiles_the_top_card_of_each_damaged_opponent_and_you_may_play_them() {
+    // CR 603.2c: one trigger for the batch; both P1 and P2 were dealt damage
+    // by Pirates, so the top card of each of their libraries is exiled.
+    let BreechesCombat { mut runner, tops } = breeches_combat(P2);
+    assert_eq!(runner.state().players[1].life, 17);
+    assert_eq!(runner.state().players[2].life, 19);
+    for card in tops {
+        assert_eq!(runner.state().objects[&card].zone, Zone::Exile);
+        assert!(
+            plays_from_exile_with_any_color(&runner, card),
+            "P0 may play {card:?} this turn"
+        );
+    }
+    // "You may play those cards this turn": P0 plays P2's exiled land.
+    let card_id = runner.state().objects[&tops[1]].card_id;
+    act(
+        &mut runner,
+        GameAction::PlayLand {
+            object_id: tops[1],
+            card_id,
+        },
+    );
+    let land = &runner.state().objects[&tops[1]];
+    assert_eq!(land.zone, Zone::Battlefield);
+    assert_eq!(land.controller, P0);
+}
+
+#[test]
+fn breeches_leaves_the_library_of_an_opponent_no_pirate_damaged() {
+    // Control: both Pirates hit P1, so only P1's top card is exiled; P2 was
+    // not dealt damage and keeps their library intact.
+    let BreechesCombat { runner, tops } = breeches_combat(P1);
+    assert_eq!(runner.state().players[1].life, 16);
+    assert_eq!(runner.state().players[2].life, 20);
+    assert_eq!(runner.state().objects[&tops[0]].zone, Zone::Exile);
+    assert!(plays_from_exile_with_any_color(&runner, tops[0]));
+    assert_eq!(runner.state().objects[&tops[1]].zone, Zone::Library);
+    assert_eq!(runner.state().players[2].library.front(), Some(&tops[1]));
+}
