@@ -54633,7 +54633,7 @@ fn def_slots_reference_triggering_batch(def: &AbilityDefinition) -> bool {
 /// from the context-free `TriggeringBatch` default to the chain-published set.
 /// A `source` the parser already committed to `ChainSet` (the explicit "those
 /// exiled cards" anaphor) is left alone — it named its set outright.
-fn rebind_tracked_aggregate_expr(expr: &mut QuantityExpr) {
+pub(crate) fn rebind_tracked_aggregate_expr(expr: &mut QuantityExpr) {
     match expr {
         QuantityExpr::Ref {
             qty: QuantityRef::PropertyAggregate(aggregate),

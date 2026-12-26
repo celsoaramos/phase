@@ -1312,3 +1312,133 @@ fn soulblast_deals_the_total_power_of_every_creature_you_sacrificed() {
     assert_eq!(state.players[2].life, 15, "2 + 3 damage");
     assert_eq!(state.players[1].life, 20);
 }
+
+// ---------------------------------------------------------------------------
+// Dracoplasm {U}{R} Creature — Shapeshifter 0/0; verbatim Scryfall Oracle text
+// (Flying is the keyword line).
+// ---------------------------------------------------------------------------
+
+const DRACOPLASM: &str = "Flying\nAs this creature enters, sacrifice any number of creatures. \
+This creature's power becomes the total power of those creatures and its toughness becomes their \
+total toughness.\n{R}: This creature gets +1/+0 until end of turn.";
+
+/// P0 casts Dracoplasm and sacrifices `chosen` of its creatures (a 2/2 with a
+/// +1/+1 counter, a 1/4 and an opponent-irrelevant 5/5 left alone unless
+/// picked). Returns the runner, Dracoplasm and the creatures.
+fn dracoplasm(chosen: &[usize]) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    use engine::types::counter::CounterType;
+    use engine::types::game_state::CastPaymentMode;
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    let pumped = sc.add_creature(P0, "Pumped Bear", 2, 2).id();
+    sc.with_counter(pumped, CounterType::Plus1Plus1, 1);
+    let wall = sc.add_creature(P0, "Tall Wall", 1, 4).id();
+    let beast = sc.add_creature(P0, "Big Beast", 5, 5).id();
+    let draco = sc
+        .add_creature_to_hand_from_oracle(P0, "Dracoplasm", 0, 0, DRACOPLASM)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![],
+        })
+        .id();
+    let mut runner = sc.build();
+    let creatures = vec![pumped, wall, beast];
+    let picks: Vec<ObjectId> = chosen.iter().map(|&i| creatures[i]).collect();
+    let card_id = runner.state().objects[&draco].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: draco,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => {
+                let label: String = format!("{other:?}").chars().take(200).collect();
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .find(|action| match action {
+                        GameAction::SelectCards { cards } => {
+                            cards.len() == picks.len() && cards.iter().all(|c| picks.contains(c))
+                        }
+                        _ => false,
+                    })
+                    .unwrap_or_else(|| panic!("no matching sacrifice choice at {label}"));
+                act(&mut runner, action);
+            }
+        }
+    }
+    (runner, draco, creatures)
+}
+
+#[test]
+fn dracoplasm_takes_the_total_power_and_toughness_of_what_it_sacrificed() {
+    // CR 614.1c + CR 613.4b + CR 608.2h: the 3/3 (2/2 with a counter, as it
+    // last existed) and the 1/4 are sacrificed as Dracoplasm enters: it is a
+    // 4/7 and lives.
+    let (runner, draco, creatures) = dracoplasm(&[0, 1]);
+    let state = runner.state();
+    assert_eq!(state.objects[&creatures[0]].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&creatures[1]].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&creatures[2]].zone, Zone::Battlefield);
+    let draco = &state.objects[&draco];
+    assert_eq!(draco.zone, Zone::Battlefield);
+    assert_eq!((draco.power, draco.toughness), (Some(4), Some(7)));
+}
+
+#[test]
+fn dracoplasm_sacrificing_nothing_is_a_zero_zero_that_dies() {
+    // Control: an empty choice leaves 0/0 and state-based actions (CR 704.5f)
+    // put it into the graveyard; the other creatures stay.
+    let (runner, draco, creatures) = dracoplasm(&[]);
+    let state = runner.state();
+    assert_eq!(state.objects[&draco].zone, Zone::Graveyard);
+    assert!(creatures
+        .iter()
+        .all(|c| state.objects[c].zone == Zone::Battlefield));
+}
+
+#[test]
+fn dracoplasm_values_stay_fixed_and_its_pump_still_applies() {
+    // CR 608.2h: the totals are fixed when it enters; the {R} pump (layer 7c)
+    // still adds on top of the layer-7b set.
+    let (mut runner, draco, _) = dracoplasm(&[2]);
+    assert_eq!(
+        (
+            runner.state().objects[&draco].power,
+            runner.state().objects[&draco].toughness
+        ),
+        (Some(5), Some(5))
+    );
+    runner.state_mut().players[0]
+        .mana_pool
+        .add(engine::types::mana::ManaUnit::new(
+            engine::types::mana::ManaType::Red,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: draco,
+            ability_index: 0,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..6 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        act(&mut runner, GameAction::PassPriority);
+    }
+    let obj = &runner.state().objects[&draco];
+    assert_eq!((obj.power, obj.toughness), (Some(6), Some(5)));
+}
