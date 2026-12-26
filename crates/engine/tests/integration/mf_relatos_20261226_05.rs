@@ -373,4 +373,13 @@ fn this_turn_cost_reduction_keeps_its_spell_type() {
     assert!(paid_after(artifact, true));
     assert!(!paid_after(artifact, false));
     assert!(paid_after(every, false));
+    // Izzet Steam Maze, Goblin Maskmaker, Urza, Planeswalker.
+    for types in [
+        "Instant and sorcery",
+        "Face-down",
+        "Artifact, instant, and sorcery",
+    ] {
+        let effect = format!("{types} spells you cast this turn cost {{2}} less to cast.");
+        assert!(!paid_after(&effect, false), "{effect}");
+    }
 }

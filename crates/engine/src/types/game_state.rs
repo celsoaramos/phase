@@ -79830,6 +79830,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             from_zone: Zone::Graveyard,
             cast_variant: CastingVariant::Normal,
             was_kicked: false,
+            mana_source_subtypes: Vec::new(),
             spell_object_id: None,
             prepared_copy_source: None,
             from_outside_game: false,

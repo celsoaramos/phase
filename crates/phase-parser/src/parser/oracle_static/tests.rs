@@ -30998,11 +30998,16 @@ fn nth_qualified_spell_filter_second_spell_gates_on_one_prior_cast() {
 fn nth_qualified_spell_subject_residue_rejected() {
     // CR 601.2f: a subject with non-empty post-timing residue is NOT fully
     // consumed; a clean "...each turn" subject is.
+    // CR 106.3: the mana-source clause is a qualifier the parser reads (Rain of
+    // Riches); anything after it, or a source it cannot name, is residue.
+    assert!(super::grammar::nth_qualified_spell_subject_fully_consumed(
+        "the first spell you cast each turn that mana from a treasure was spent to cast"
+    ));
     assert!(
         !super::grammar::nth_qualified_spell_subject_fully_consumed(
-            "the first spell you cast each turn that mana from a treasure was spent to cast"
+            "the first spell you cast each turn that mana from a snow source was spent to cast"
         ),
-        "Treasure residue must report not-fully-consumed"
+        "an unread mana source must report not-fully-consumed"
     );
     assert!(
         !super::grammar::nth_qualified_spell_subject_fully_consumed(
