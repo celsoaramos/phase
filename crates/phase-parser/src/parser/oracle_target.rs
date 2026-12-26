@@ -3977,6 +3977,13 @@ fn match_and_or_connector(lower: &str) -> Option<usize> {
     .map(|(tail, _)| lower.len() - tail.len())
 }
 
+/// `parse_combat_status_prefix` as a nom parser over the lowercase text: the
+/// status adjective (with its trailing space) and the rest of the phrase.
+fn parse_combat_status_prefix_nom(input: &str) -> OracleResult<'_, FilterProp> {
+    let (prop, consumed) = parse_combat_status_prefix(input).ok_or_else(|| oracle_err(input))?;
+    Ok((&input[consumed..], prop))
+}
+
 /// CR 508.1k / CR 509.1g / CR 509.1h: consume a run of status adjectives at `pos`. An "X or
 /// Y" pair ("attacking or blocking creature") is one property disjunction: an
 /// attacking creature OR a blocking creature, not both.
@@ -4327,6 +4334,22 @@ fn parse_type_phrase_folding_unbound<'a>(
         if starts_with_type_phrase_lead(rest) {
             properties.push(FilterProp::Goaded);
             pos += lower[pos..].len() - rest.len();
+        } else if let Some((other, tail)) = preceded(
+            alt((tag::<_, _, OracleError<'_>>("and/or "), tag("or "))),
+            parse_combat_status_prefix_nom,
+        )
+        .parse(rest)
+        .ok()
+        .map(|(tail, other)| (other, tail))
+        {
+            // CR 701.15b + CR 701.60b: "goaded and/or suspected creatures" (Hot
+            // Pursuit) — one designation disjunction: a creature that is goaded
+            // OR suspected (or both), never a requirement to be both.
+            let disjunction_start = properties.len();
+            properties.push(FilterProp::Goaded);
+            properties.push(other);
+            property_disjunction_ranges.push((disjunction_start, 2));
+            pos += lower[pos..].len() - tail.len();
         }
     }
 

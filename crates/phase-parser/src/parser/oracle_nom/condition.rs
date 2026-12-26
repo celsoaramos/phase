@@ -370,6 +370,7 @@ fn parse_single_inner_condition(input: &str) -> OracleResult<'_, StaticCondition
     alt((
         parse_you_attacked_with_total_power_this_combat,
         parse_you_are_attacking_opponent_count,
+        parse_players_have_lost_the_game_count,
         // CR 500.8 + CR 506.1 + CR 109.5 + CR 608.2c: the first-combat-phase
         // occurrence gate, scope-composed (non-possessive "the turn" vs
         // possessive "your turn"). The single shared recognizer for this
@@ -437,6 +438,40 @@ fn parse_you_are_attacking_opponent_count(input: &str) -> OracleResult<'_, Stati
                         subject: AttackSubject::You,
                         scope: CombatHistoryScope::Now,
                     },
+                },
+            },
+            comparator,
+            rhs: QuantityExpr::Fixed { value },
+        },
+    ))
+}
+
+/// CR 104.3 + CR 104.5: "two or more players have lost the game" / "a player
+/// has lost the game" (Hot Pursuit) — the count of players who have lost the
+/// game, including those who have since left it.
+fn parse_players_have_lost_the_game_count(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (threshold, comparator)) = terminated(
+        alt((
+            terminated(parse_numeric_threshold_suffix, tag(" players")),
+            value(
+                (1, Comparator::GE),
+                alt((tag("a player"), tag("one player"))),
+            ),
+        )),
+        (
+            alt((tag(" who"), tag(" that"), tag(""))),
+            alt((tag(" have"), tag(" has"))),
+            tag(" lost the game"),
+        ),
+    )
+    .parse(input)?;
+    let value = i32::try_from(threshold).map_err(|_| oracle_err(input))?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount {
+                    filter: PlayerFilter::HasLostTheGame,
                 },
             },
             comparator,
@@ -15550,6 +15585,36 @@ mod tests {
     };
     use crate::types::card_type::Supertype;
     use crate::types::mana::{ManaColor, ManaCost};
+
+    /// CR 104.3 + CR 104.5: "if two or more players have lost the game" / "if
+    /// a player has lost the game" count eliminated players.
+    #[test]
+    fn players_have_lost_the_game_counts_eliminated_players() {
+        use crate::types::ability::{PlayerFilter, QuantityExpr, QuantityRef};
+        for (text, n) in [
+            ("two or more players have lost the game", 2),
+            ("a player has lost the game", 1),
+        ] {
+            let (rest, cond) = parse_players_have_lost_the_game_count(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            assert_eq!(
+                cond,
+                StaticCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::PlayerCount {
+                            filter: PlayerFilter::HasLostTheGame
+                        }
+                    },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: n },
+                },
+                "{text}"
+            );
+        }
+        assert!(
+            parse_players_have_lost_the_game_count("two or more players have lost life").is_err()
+        );
+    }
 
     /// The "they control" sites decline every other controller phrase.
     const NOT_THEY_CONTROL: [&str; 4] = [

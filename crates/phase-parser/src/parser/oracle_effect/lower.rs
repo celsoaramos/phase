@@ -308,6 +308,11 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
             Effect::PutCounterAll { target, .. } | Effect::PumpAll { target, .. } => {
                 is_broadcast_population_filter(target)
             }
+            // CR 608.2c + CR 613.1b: "gain control of all goaded and/or suspected
+            // creatures … Untap them" (Hot Pursuit) — the runtime publishes the
+            // whole controlled population, members already controlled included
+            // (`GainControlAll` arm of `affected_objects_from_events`).
+            Effect::GainControlAll { target } => is_broadcast_population_filter(target),
             // Same authority the runtime publish arm selects with, so a head can
             // never be routed here and then declined there (or vice versa).
             Effect::GenericEffect {
@@ -10169,6 +10174,15 @@ pub(super) fn strip_leading_duration(text: &str) -> Option<(Duration, &str)> {
         return Some((duration, rest.trim()));
     }
 
+    // CR 611.2b: "As long as ~ remains on the battlefield, [effect]" (Hot
+    // Pursuit) — the same presence-bound host lifetime without the leading
+    // "for".
+    if let Some((duration, rest)) = nom_on_lower(text, &lower, |i| {
+        terminated(parse_leading_as_long_as_host_remains, tag(", ")).parse(i)
+    }) {
+        return Some((duration, rest.trim()));
+    }
+
     // CR 611.2b: "For as long as [condition], [effect]" — leading duration
     // prefix. The condition is bounded by the first ", " (the generic branch
     // above can't split it because the condition grammar is clause-final);
@@ -10187,6 +10201,18 @@ pub(super) fn strip_leading_duration(text: &str) -> Option<(Duration, &str)> {
     }
 
     None
+}
+
+/// CR 611.2b + CR 702.26f: the leading "as long as ~ remains on the
+/// battlefield" duration — a stated presence-bound lifetime of the source, read
+/// only in this exact source-subject form so a leading "as long as" conditional
+/// with any other subject keeps its own owner.
+pub(super) fn parse_leading_as_long_as_host_remains(input: &str) -> OracleResult<'_, Duration> {
+    value(
+        Duration::WhileHostOnBattlefield,
+        (tag("as long as "), tag("~ remains on the battlefield")),
+    )
+    .parse(input)
 }
 
 pub(crate) fn strip_trailing_duration(text: &str) -> (&str, Option<Duration>) {

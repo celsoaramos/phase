@@ -963,3 +963,144 @@ fn phylactery_lich_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+const HOT_PURSUIT: &str = "When this enchantment enters, suspect target creature an opponent controls. As long as this enchantment remains on the battlefield, that creature is also goaded. (A suspected creature has menace and can't block. A goaded creature attacks each combat if able and attacks a player other than you if able.)\nAt the beginning of combat on your turn, if two or more players have lost the game, gain control of all goaded and/or suspected creatures until end of turn. Untap them. They gain haste until end of turn.";
+
+/// Answers the prompts of a resolving chain: each object target is taken from
+/// `wants` in order; priority is passed until the stack is empty.
+fn drive_with_targets(runner: &mut GameRunner, wants: &[ObjectId]) {
+    use engine::types::ability::TargetRef;
+    let mut wants = wants.iter().map(|id| TargetRef::Object(*id));
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: wants.next(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    panic!("the chain did not settle");
+}
+
+/// CR 701.15b: whether the creature matches "goaded creature" — the same
+/// filter Hot Pursuit's combat trigger reads.
+fn is_goaded_by_static(runner: &GameRunner, id: ObjectId) -> bool {
+    use engine::game::filter::{matches_target_filter, FilterContext};
+    use engine::types::ability::{FilterProp, TargetFilter, TypedFilter};
+    let goaded = TargetFilter::Typed(TypedFilter::creature().properties(vec![FilterProp::Goaded]));
+    matches_target_filter(runner.state(), id, &goaded, &FilterContext::neutral())
+}
+
+/// CR 701.60a + CR 701.15a + CR 611.2b: Hot Pursuit enters in a four-player
+/// game: the chosen opposing creature is suspected and, while the enchantment
+/// remains on the battlefield, also goaded; another opponent's creature is
+/// untouched. Once the enchantment leaves, the goad ends and the suspicion
+/// stays (CR 701.60a: until it leaves the battlefield).
+#[test]
+fn hot_pursuit_suspects_and_goads_the_target_while_it_remains() {
+    let mut sc = GameScenario::new_n_player(4, 29);
+    sc.at_phase(Phase::PreCombatMain);
+    let pursuit = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Hot Pursuit", HOT_PURSUIT)
+        .id();
+    let bear = sc.add_creature(P1, "Bear", 2, 2).id();
+    let wolf = sc.add_creature(PlayerId(2), "Wolf", 3, 3).id();
+    let mut runner = sc.build();
+    runner
+        .cast(pursuit)
+        .free_cast()
+        .target_object(bear)
+        .resolve();
+    drive_with_targets(&mut runner, &[]);
+    let state = runner.state();
+    assert_eq!(state.objects[&pursuit].zone, Zone::Battlefield);
+    assert!(state.objects[&bear].is_suspected);
+    assert!(state.objects[&bear].has_keyword(&Keyword::Menace));
+    assert!(
+        is_goaded_by_static(&runner, bear),
+        "goaded while it remains: {:?}",
+        runner.state().transient_continuous_effects
+    );
+    assert!(!state.objects[&wolf].is_suspected);
+    assert!(!is_goaded_by_static(&runner, wolf));
+
+    let mut events = Vec::new();
+    engine::game::zones::move_to_zone(runner.state_mut(), pursuit, Zone::Graveyard, &mut events);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert!(!is_goaded_by_static(&runner, bear), "the goad ends with it");
+    assert!(runner.state().objects[&bear].is_suspected);
+}
+
+/// Four players; P1 controls a suspected Bear, a Wolf goaded by P0 and a plain
+/// Ox, all tapped. `lost` players are eliminated before P0's combat.
+fn hot_pursuit_combat(lost: &[PlayerId]) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new_n_player(4, 31);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Hot Pursuit", HOT_PURSUIT);
+    let bear = sc.add_creature(P1, "Bear", 2, 2).id();
+    let wolf = sc.add_creature(P1, "Wolf", 3, 3).id();
+    let ox = sc.add_creature(P1, "Ox", 2, 4).id();
+    let mut runner = sc.build();
+    {
+        let state = runner.state_mut();
+        state.objects.get_mut(&bear).unwrap().is_suspected = true;
+        state.objects.get_mut(&wolf).unwrap().goaded_by.insert(P0);
+        for id in [bear, wolf, ox] {
+            state.objects.get_mut(&id).unwrap().tapped = true;
+        }
+        let mut events = Vec::new();
+        for player in lost {
+            engine::game::elimination::eliminate_player(
+                state,
+                *player,
+                engine::types::events::LossReason::Conceded,
+                &mut events,
+            );
+        }
+    }
+    runner.advance_to_phase(Phase::BeginCombat);
+    drive_with_targets(&mut runner, &[]);
+    (runner, bear, wolf, ox)
+}
+
+/// CR 104.3 + CR 613.1b: with two players out of the game, at P0's beginning
+/// of combat P0 gains control of every goaded or suspected creature, untaps
+/// them and gives them haste; a creature that is neither stays put and tapped.
+#[test]
+fn hot_pursuit_takes_goaded_and_suspected_creatures_once_two_players_lost() {
+    let (runner, bear, wolf, ox) = hot_pursuit_combat(&[PlayerId(2), PlayerId(3)]);
+    let state = runner.state();
+    for id in [bear, wolf] {
+        let obj = &state.objects[&id];
+        assert_eq!(obj.controller, P0, "{}", obj.name);
+        assert!(!obj.tapped, "{} untapped", obj.name);
+        assert!(obj.has_keyword(&Keyword::Haste), "{} has haste", obj.name);
+    }
+    let ox = &state.objects[&ox];
+    assert_eq!(ox.controller, P1);
+    assert!(ox.tapped);
+}
+
+/// Control: with only one player out, the combat trigger does nothing.
+#[test]
+fn hot_pursuit_with_one_player_lost_takes_nothing() {
+    let (runner, bear, wolf, _ox) = hot_pursuit_combat(&[PlayerId(3)]);
+    let state = runner.state();
+    for id in [bear, wolf] {
+        assert_eq!(state.objects[&id].controller, P1);
+        assert!(state.objects[&id].tapped);
+    }
+}
+
+#[test]
+fn hot_pursuit_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes("Hot Pursuit", &[], &["Enchantment"], &[], HOT_PURSUIT),
+        Vec::<String>::new()
+    );
+}

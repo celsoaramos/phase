@@ -77006,6 +77006,91 @@ fn mondassian_colony_ship_turn_face_down_becomes_cyberman_body() {
     );
 }
 
+/// CR 611.2b + CR 701.15a + CR 608.2c: the Hot Pursuit building blocks — a
+/// leading "as long as ~ remains on the battlefield" duration, the
+/// demonstrative "that creature is [also] goaded" copula, the "goaded and/or
+/// suspected" designation disjunction, and "untap them" after a mass control
+/// change binding the controlled population.
+#[test]
+fn hot_pursuit_building_blocks_lower_typed() {
+    let chain = parse_effect_chain(
+        "Tap target creature an opponent controls. As long as ~ remains on the battlefield, that creature gets -2/-0.",
+        AbilityKind::Spell,
+    );
+    let sub = chain.sub_ability.as_deref().expect("the pump follows");
+    assert_eq!(sub.duration, Some(Duration::WhileHostOnBattlefield));
+    assert!(
+        matches!(
+            &*sub.effect,
+            Effect::Pump {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ),
+        "{sub:?}"
+    );
+
+    let chain = parse_effect_chain(
+        "Suspect target creature an opponent controls. That creature is also goaded.",
+        AbilityKind::Spell,
+    );
+    let sub = chain.sub_ability.as_deref().expect("the goad follows");
+    assert!(
+        matches!(
+            &*sub.effect,
+            Effect::Goad {
+                target: TargetFilter::ParentTarget
+            }
+        ),
+        "{sub:?}"
+    );
+
+    let chain = parse_effect_chain(
+        "Suspect target creature an opponent controls. As long as ~ remains on the battlefield, that creature is also goaded.",
+        AbilityKind::Spell,
+    );
+    let sub = chain.sub_ability.as_deref().expect("the goad follows");
+    assert_eq!(sub.duration, Some(Duration::WhileHostOnBattlefield));
+    assert!(
+        matches!(&*sub.effect, Effect::GenericEffect { static_abilities, .. }
+            if static_abilities[0].affected == Some(TargetFilter::ParentTarget)),
+        "{sub:?}"
+    );
+
+    let chain = parse_effect_chain(
+        "Gain control of all goaded and/or suspected creatures until end of turn. Untap them.",
+        AbilityKind::Spell,
+    );
+    let Effect::GainControlAll {
+        target: TargetFilter::Or { filters },
+    } = &*chain.effect
+    else {
+        panic!("{:?}", chain.effect);
+    };
+    let props: Vec<_> = filters
+        .iter()
+        .map(|f| match f {
+            TargetFilter::Typed(t) => t.properties.clone(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        props,
+        vec![vec![FilterProp::Goaded], vec![FilterProp::Suspected]]
+    );
+    let sub = chain.sub_ability.as_deref().expect("the untap follows");
+    assert!(
+        matches!(
+            &*sub.effect,
+            Effect::SetTapState {
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ),
+        "{sub:?}"
+    );
+}
+
 /// CR 115.10a + CR 708.2a: an "all"/"each" subject is a population with no
 /// target slot; "target" keeps the declared single target.
 #[test]

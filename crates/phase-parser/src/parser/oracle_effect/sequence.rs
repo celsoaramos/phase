@@ -3952,6 +3952,9 @@ fn starts_prefix_clause(current_lower: &str) -> bool {
         // deferred body attached so it reaches `strip_temporal_prefix`.
         tag("at this turn's next end of combat"),
         tag("for as long as "),
+        // CR 611.2b: "As long as ~ remains on the battlefield, [effect]" (Hot
+        // Pursuit) — the same duration prefix without "for".
+        recognize(super::lower::parse_leading_as_long_as_host_remains),
         // CR 508.6: "During any turn [you attacked with X], [effect]" — temporal
         // attack-history gate (Neyali, Neriv, Boros Strike-Captain). Keep the
         // whole clause together so the leading-conditional splitter (which gates
