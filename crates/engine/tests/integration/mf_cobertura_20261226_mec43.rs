@@ -2304,7 +2304,7 @@ fn instill_furor_run(
             .declare_attackers(&attacks)
             .expect("attackers declared");
     }
-    runner.advance_to_end_step();
+    pass_to_end_step(&mut runner);
     settle(&mut runner);
     (runner, host, calm)
 }
@@ -2336,4 +2336,105 @@ fn instill_furor_spares_the_creature_that_attacked() {
 fn instill_furor_waits_for_the_enchanted_creatures_controllers_end_step() {
     let (runner, host, _) = instill_furor_run(P1, false);
     assert_eq!(runner.state().objects[&host].zone, Zone::Battlefield);
+}
+
+const INSUBORDINATION: &str = "Enchant creature\nAt the beginning of the end step of enchanted creature's controller, this Aura deals 2 damage to that player unless that creature attacked this turn.";
+
+/// P1's Insubordination on P0's 2/2 (P0 also has an unenchanted 2/2). On
+/// P0's turn the creature named by `attacker` attacks (or nobody does), then
+/// the game reaches P0's end step and the stack settles.
+fn insubordination_run(attacker: Option<bool>) -> GameRunner {
+    use engine::game::combat::AttackTarget;
+    use engine::game::game_object::AttachTarget;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let host = sc.add_creature(P0, "Reluctant Bear", 2, 2).id();
+    let other = sc.add_creature(P0, "Eager Bear", 2, 2).id();
+    let aura = {
+        let mut b = sc.add_enchantment_from_oracle(P1, "Insubordination", INSUBORDINATION);
+        b.with_subtypes(vec!["Aura"]);
+        b.id()
+    };
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.objects.get_mut(&aura).unwrap().attached_to = Some(AttachTarget::Object(host));
+        st.objects.get_mut(&host).unwrap().attachments.push(aura);
+        engine::game::layers::mark_layers_full(st);
+        engine::game::layers::flush_layers(st);
+    }
+    runner.advance_to_combat();
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::DeclareAttackers { .. }
+    ) {
+        // Some(true): the enchanted creature attacks; Some(false): only the
+        // other creature attacks; None: no attack.
+        let attacks = match attacker {
+            Some(true) => vec![(host, AttackTarget::Player(P1))],
+            Some(false) => vec![(other, AttackTarget::Player(P1))],
+            None => vec![],
+        };
+        runner
+            .declare_attackers(&attacks)
+            .expect("attackers declared");
+    }
+    pass_to_end_step(&mut runner);
+    settle(&mut runner);
+    runner
+}
+
+/// Passes priority (declaring no blockers) until the active player's end step.
+fn pass_to_end_step(runner: &mut GameRunner) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..40 {
+        if runner.state().phase == Phase::End {
+            return;
+        }
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no blocks");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("the end step was not reached");
+}
+
+/// CR 603.2 + CR 608.2c + CR 508.1a: at the end step of the enchanted
+/// creature's controller, the Aura deals 2 damage to that player unless the
+/// enchanted creature attacked this turn.
+#[test]
+fn insubordination_hits_the_controller_whose_creature_did_not_attack() {
+    let runner = insubordination_run(None);
+    assert_eq!(
+        life_of(&runner, 0),
+        18,
+        "2 damage to the enchanted creature's controller"
+    );
+    assert_eq!(life_of(&runner, 1), 20);
+}
+
+#[test]
+fn insubordination_spares_the_controller_whose_creature_attacked() {
+    let runner = insubordination_run(Some(true));
+    assert_eq!(life_of(&runner, 0), 20, "the enchanted creature attacked");
+    assert_eq!(life_of(&runner, 1), 18, "the 2/2 attacker hit P1");
+}
+
+/// Control: only another creature attacked, so the enchanted one did not.
+#[test]
+fn insubordination_reads_the_enchanted_creature_not_any_attacker() {
+    let runner = insubordination_run(Some(false));
+    assert_eq!(
+        life_of(&runner, 0),
+        18,
+        "the enchanted creature stayed home"
+    );
+    assert_eq!(life_of(&runner, 1), 18);
 }

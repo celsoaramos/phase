@@ -1970,6 +1970,7 @@ pub(super) fn strip_unless_entered_suffix(
         let condition_text = condition_part.trim_end_matches('.');
         if let Some(cond) = try_nom_condition_as_unless(condition_text, ctx)
             .or_else(|| self_anaphor_unless_condition(effect_part, condition_text, ctx))
+            .or_else(|| target_anaphor_unless_condition(condition_text))
         {
             let effect_text = text[..effect_part.len()].trim().to_string();
             return (UnlessSuffixStrip::Parsed(cond), effect_text);
@@ -2028,6 +2029,19 @@ fn self_anaphor_unless_condition(
         return None;
     }
     try_nom_condition_as_unless(&format!("~ {predicate}"), ctx)
+}
+
+/// CR 608.2c + CR 508.1a: "unless that creature attacked this turn"
+/// (Insubordination) is the negation of the trailing "if that creature didn't
+/// attack this turn" gate (Aggression): the same target-anaphoric
+/// combat-history condition, read against the ability's referent object.
+/// Runs after the self-anaphor reading, so "it" whose antecedent is the source
+/// stays the source.
+fn target_anaphor_unless_condition(condition_text: &str) -> Option<AbilityCondition> {
+    let attacked = parse_target_attacked_this_turn_condition_text(condition_text)?;
+    Some(AbilityCondition::Not {
+        condition: Box::new(attacked),
+    })
 }
 
 fn try_nom_condition_as_unless(

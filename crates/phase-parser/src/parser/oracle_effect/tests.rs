@@ -40241,7 +40241,8 @@ fn strip_unless_entered_suffix_strips_correctly() {
 
 /// CR 608.2c: "<verb> ~ unless it <predicate>" — "it" takes the clause's own
 /// object, the source, as antecedent (Instill Furor); "it" after any other
-/// object ("destroy target creature unless it …") is not the source.
+/// object ("destroy target creature unless it …") reads that referent, as
+/// does "that creature" (Insubordination).
 #[test]
 fn strip_unless_self_anaphor_reads_the_source_predicate() {
     let (strip, text) = strip_unless_entered_suffix(
@@ -40265,14 +40266,26 @@ fn strip_unless_self_anaphor_reads_the_source_predicate() {
     );
     assert_eq!(text, "sacrifice ~");
 
-    let (strip, _) = strip_unless_entered_suffix(
+    for line in [
         "destroy target creature unless it attacked this turn",
-        &mut ParseContext::default(),
-    );
-    assert!(
-        matches!(strip, UnlessSuffixStrip::Unrecognized { .. }),
-        "{strip:?}"
-    );
+        "~ deals 2 damage to that player unless that creature attacked this turn",
+    ] {
+        let (strip, _) = strip_unless_entered_suffix(line, &mut ParseContext::default());
+        let UnlessSuffixStrip::Parsed(AbilityCondition::Not { condition }) = strip else {
+            panic!("{line}: expected a negated referent gate, got {strip:?}");
+        };
+        assert!(
+            matches!(
+                condition.as_ref(),
+                AbilityCondition::TargetMatchesFilter {
+                    filter: TargetFilter::Typed(tf),
+                    subject: ObjectScope::Target,
+                    ..
+                } if tf.properties.iter().any(|p| matches!(p, FilterProp::AttackedThisTurn { .. }))
+            ),
+            "{line}: {condition:?}"
+        );
+    }
 }
 
 #[test]
