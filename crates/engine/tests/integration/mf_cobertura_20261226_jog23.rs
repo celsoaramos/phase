@@ -436,3 +436,148 @@ fn rampaging_soulrager_stays_one_with_a_single_unlocked_door() {
     };
     assert_eq!(power, 1);
 }
+
+// ---------------------------------------------------------------------------
+// Capricious Efreet {4}{R}{R} Creature — Efreet 6/4 and Wild Swing {3}{R}
+// Sorcery, verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const CAPRICIOUS_EFREET: &str = "At the beginning of your upkeep, choose target nonland \
+permanent you control and up to two target nonland permanents you don't control. Destroy one of \
+them at random.";
+
+const WILD_SWING: &str = "Choose three target nonenchantment permanents. Destroy one of them at \
+random.";
+
+/// Three players. P0 controls Capricious Efreet; P1 controls creatures A and
+/// C, P2 controls creature B. At P0's upkeep the trigger targets the Efreet
+/// and `theirs` of (A, B). Returns which of (Efreet, A, B, C) are still on
+/// the battlefield.
+fn efreet_upkeep(seed: u64, theirs: usize) -> [bool; 4] {
+    efreet_upkeep_with(seed, theirs, |_, _| {})
+}
+
+/// [`efreet_upkeep`], running `before_resolution` on the runner and creature
+/// A once the trigger's targets are chosen.
+fn efreet_upkeep_with(
+    seed: u64,
+    theirs: usize,
+    before_resolution: impl FnOnce(&mut GameRunner, ObjectId),
+) -> [bool; 4] {
+    let mut sc = GameScenario::new_n_player(3, seed);
+    sc.at_phase(Phase::End);
+    let efreet = sc
+        .add_creature_from_oracle(P0, "Capricious Efreet", 6, 4, CAPRICIOUS_EFREET)
+        .id();
+    let a = sc.add_creature(P1, "Criatura A", 2, 2).id();
+    let b = sc.add_creature(P2, "Criatura B", 2, 2).id();
+    let c = sc.add_creature(P1, "Criatura C", 2, 2).id();
+    let mut runner = sc.build();
+    // P2's end step: the next turn is P0's.
+    runner.state_mut().active_player = P2;
+    runner.state_mut().priority_player = P2;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P2 };
+    runner.advance_to_upkeep();
+    assert_eq!(runner.state().active_player, P0);
+    let targets: Vec<TargetRef> = [efreet, a, b]
+        .into_iter()
+        .take(1 + theirs)
+        .map(TargetRef::Object)
+        .collect();
+    act(&mut runner, GameAction::SelectTargets { targets });
+    before_resolution(&mut runner, a);
+    settle(&mut runner, &[]);
+    let state = runner.state();
+    [efreet, a, b, c].map(|id| state.objects[&id].zone == Zone::Battlefield)
+}
+
+#[test]
+fn capricious_efreet_destroys_exactly_one_of_its_targets_at_random() {
+    // CR 608.2c: one of the three targets is destroyed; which one varies with
+    // the game's random draws, and the untargeted creature never is.
+    let mut destroyed = [0usize; 3];
+    for seed in 0..24 {
+        let alive = efreet_upkeep(seed, 2);
+        assert!(alive[3], "seed {seed}: the untargeted creature survives");
+        let gone: Vec<usize> = (0..3).filter(|&i| !alive[i]).collect();
+        assert_eq!(
+            gone.len(),
+            1,
+            "seed {seed}: exactly one target dies: {alive:?}"
+        );
+        destroyed[gone[0]] += 1;
+    }
+    assert!(
+        destroyed.iter().all(|&n| n > 0),
+        "every target can be the one picked: {destroyed:?}"
+    );
+}
+
+#[test]
+fn capricious_efreet_with_no_opposing_targets_destroys_itself() {
+    // Ruling: zero permanents you don't control may be targeted; then the
+    // Efreet is the only target and is the one destroyed.
+    assert_eq!(efreet_upkeep(3, 0), [false, true, true, true]);
+}
+
+#[test]
+fn capricious_efreet_never_picks_a_target_that_left_before_resolution() {
+    // Ruling: a target that became illegal is not among those chosen from;
+    // creature A leaves the battlefield with the trigger on the stack, so the
+    // Efreet or creature B is destroyed — always exactly one of them.
+    for seed in 0..12 {
+        let alive = efreet_upkeep_with(seed, 2, |runner, a| {
+            let mut events = Vec::new();
+            engine::game::zones::move_to_zone(runner.state_mut(), a, Zone::Graveyard, &mut events);
+        });
+        assert!(!alive[1] && alive[3], "seed {seed}: {alive:?}");
+        assert_eq!(
+            [alive[0], alive[2]].iter().filter(|&&on| !on).count(),
+            1,
+            "seed {seed}: one of the remaining targets dies: {alive:?}"
+        );
+    }
+}
+
+/// Three players. P0 casts Wild Swing targeting creatures of P1 and P2 and
+/// P0's own land-free artifact. Returns which targets survive, plus the
+/// untargeted creature.
+fn wild_swing(seed: u64) -> [bool; 4] {
+    let mut sc = GameScenario::new_n_player(3, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..4 {
+        sc.add_basic_land(P0, ManaColor::Red);
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Wild Swing", false, WILD_SWING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 3,
+            shards: vec![engine::types::mana::ManaCostShard::Red],
+        })
+        .id();
+    let a = sc.add_creature(P1, "Criatura A", 2, 2).id();
+    let b = sc.add_creature(P2, "Criatura B", 2, 2).id();
+    let mine = sc.add_creature(P0, "Criatura D", 2, 2).id();
+    let c = sc.add_creature(P1, "Criatura C", 2, 2).id();
+    let mut runner = sc.build();
+    cast_and_settle(&mut runner, spell, &[a, b, mine].map(TargetRef::Object));
+    let state = runner.state();
+    [a, b, mine, c].map(|id| state.objects[&id].zone == Zone::Battlefield)
+}
+
+#[test]
+fn wild_swing_destroys_one_of_its_three_targets() {
+    let mut destroyed = [0usize; 3];
+    for seed in 0..24 {
+        let alive = wild_swing(seed);
+        assert!(alive[3], "seed {seed}: the untargeted creature survives");
+        let gone: Vec<usize> = (0..3).filter(|&i| !alive[i]).collect();
+        assert_eq!(
+            gone.len(),
+            1,
+            "seed {seed}: exactly one target dies: {alive:?}"
+        );
+        destroyed[gone[0]] += 1;
+    }
+    assert!(destroyed.iter().all(|&n| n > 0), "{destroyed:?}");
+}

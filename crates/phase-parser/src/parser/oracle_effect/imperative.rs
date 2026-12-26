@@ -9705,12 +9705,27 @@ fn try_parse_two_targets(rest: &str, ctx: &mut ParseContext) -> Option<ChooseImp
     // target's type/quantity phrase.
     fn parse_connector(input: &str) -> nom::IResult<&str, Option<MultiTargetSpec>, E<'_>> {
         alt((
-            value(
-                Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 })),
-                tag("and up to one target "),
-            ),
+            map(preceded(tag("and "), parse_up_to_count), |count| {
+                Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: count }))
+            }),
             value(None, alt((tag("and target "), tag("and another target ")))),
         ))
+        .parse(input)
+    }
+    // CR 115.1d + CR 601.2c: "up to N target(s) " — the second slot's own
+    // cardinality ("up to one target creature", "up to two target nonland
+    // permanents" — Capricious Efreet).
+    fn parse_up_to_count(input: &str) -> nom::IResult<&str, i32, E<'_>> {
+        map_res(
+            preceded(
+                tag("up to "),
+                terminated(
+                    nom_primitives::parse_number,
+                    (tag(" target"), opt(tag("s")), tag(" ")),
+                ),
+            ),
+            i32::try_from,
+        )
         .parse(input)
     }
 
@@ -9745,7 +9760,15 @@ fn try_parse_two_targets(rest: &str, ctx: &mut ParseContext) -> Option<ChooseImp
     // `(remainder, matched)` so we bind the first element.
     let (after_and_orig, _) = tag::<_, _, E>("and ").parse(match_start_orig).ok()?;
     let target_b_text = if target_b_multi_target.is_some() {
-        tag::<_, _, E>("up to one ").parse(after_and_orig).ok()?.0
+        let lower_after_and = after_and_orig.to_ascii_lowercase();
+        let (lower_target, _) = (
+            tag::<_, _, E>("up to "),
+            nom_primitives::parse_number,
+            tag(" "),
+        )
+            .parse(lower_after_and.as_str())
+            .ok()?;
+        &after_and_orig[after_and_orig.len() - lower_target.len()..]
     } else {
         after_and_orig
     };
@@ -32558,14 +32581,6 @@ mod tests {
                 "for each time this spell was kicked",
             ),
             (
-                "Capricious Efreet",
-                "At the beginning of your upkeep, choose target nonland permanent you control and up to two target nonland permanents you don't control. Destroy one of them at random.",
-                strings(&[]),
-                strings(&["Creature"]),
-                strings(&["Efreet"]),
-                "and up to two target nonland permanents you don't control",
-            ),
-            (
                 "Keeper of the Dead",
                 "{B}, {T}: Choose target opponent who has at least two fewer creature cards in their graveyard than you do as you activate this ability. Destroy target nonblack creature that player controls.",
                 strings(&[]),
@@ -33083,17 +33098,50 @@ mod tests {
         );
     }
 
+    /// CR 115.1d + CR 601.2c: the second slot keeps its own printed count —
+    /// "up to two target nonland permanents you don't control" (Capricious
+    /// Efreet) is a zero-to-two slot, never an up-to-one slot.
     #[test]
-    fn optional_dependent_second_slot_does_not_accept_two_targets() {
-        let text = "choose target opponent and up to two target creatures they control";
-        let lower = text.to_lowercase();
-        assert!(
-            !matches!(
-                parse_choose_ast(text, &lower, &mut ParseContext::default()),
-                Some(ChooseImperativeAst::TwoTargets { .. })
+    fn optional_second_slot_keeps_its_printed_up_to_count() {
+        for (text, count) in [
+            (
+                "choose target opponent and up to two target creatures they control",
+                2,
             ),
-            "the up-to-one connector must not consume a different cardinality"
-        );
+            (
+                "choose target nonland permanent you control and up to two target nonland permanents you don't control",
+                2,
+            ),
+            (
+                "choose target opponent and up to three target creatures they control",
+                3,
+            ),
+        ] {
+            let lower = text.to_lowercase();
+            let Some(ChooseImperativeAst::TwoTargets {
+                target_a_multi_target,
+                target_b,
+                target_b_multi_target,
+                ..
+            }) = parse_choose_ast(text, &lower, &mut ParseContext::default())
+            else {
+                panic!("{text}: expected TwoTargets");
+            };
+            assert_eq!(
+                target_a_multi_target,
+                Some(MultiTargetSpec::exact(QuantityExpr::Fixed { value: 1 })),
+                "{text}"
+            );
+            assert_eq!(
+                target_b_multi_target,
+                Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: count })),
+                "{text}"
+            );
+            assert!(
+                matches!(*target_b, TargetFilter::Typed(_)),
+                "{text}: {target_b:?}"
+            );
+        }
     }
 
     #[test]
