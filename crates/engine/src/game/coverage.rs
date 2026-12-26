@@ -14014,11 +14014,16 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         StaticCondition::IsMonarch { .. } => ("IsMonarch", Unhandled),
         // CR 122.1f: same subject rule as the monarch arm above — the layer
         // evaluator binds the source ("you") and recipient ("that creature's
-        // controller") subjects, and rejects any other scope at the entry
-        // gate. The unbound arm keeps a DISTINCT key so mixed scopes on one
-        // card resolve by restriction rather than HashMap insertion order.
+        // controller") subjects, and the defending player at CantAttack
+        // (CR 508.1c + CR 508.5: "can't attack unless defending player is
+        // poisoned"); the entry gate rejects any other scope. The unbound arm
+        // keeps a DISTINCT key so mixed scopes on one card resolve by
+        // restriction rather than HashMap insertion order.
         StaticCondition::PlayerIsPoisoned {
-            player: PlayerScope::Controller | PlayerScope::RecipientController,
+            player:
+                PlayerScope::Controller
+                | PlayerScope::RecipientController
+                | PlayerScope::DefendingPlayer { .. },
         } => ("PlayerIsPoisoned", Handled),
         StaticCondition::PlayerIsPoisoned { .. } => ("PlayerIsPoisonedUnboundScope", Unhandled),
         // CR 508.5: same scope rule as the monarch — the layers subject
@@ -30817,6 +30822,29 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 "{name}: the named HasMaxSpeed resolver-feature gap must be gone"
             );
         }
+    }
+
+    /// CR 122.1f + CR 508.5: "can't attack unless defending player is
+    /// poisoned" binds its subject at attack declaration, like the monarch's.
+    #[test]
+    fn poisoned_defending_player_scope_is_handled() {
+        use crate::types::ability::AttackRelationReading;
+        let defending = PlayerScope::DefendingPlayer {
+            reading: AttackRelationReading::Current,
+        };
+        assert_eq!(
+            static_condition_feature(&StaticCondition::PlayerIsPoisoned {
+                player: defending.clone(),
+            }),
+            ("PlayerIsPoisoned", FeatureSupport::Handled),
+        );
+        assert!(crate::types::statics::StaticMode::CantAttack.binds_designation_scope(&defending));
+        assert_eq!(
+            static_condition_feature(&StaticCondition::PlayerIsPoisoned {
+                player: PlayerScope::Target,
+            }),
+            ("PlayerIsPoisonedUnboundScope", FeatureSupport::Unhandled),
+        );
     }
 
     #[test]

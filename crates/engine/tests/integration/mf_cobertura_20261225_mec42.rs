@@ -1104,3 +1104,20 @@ fn hot_pursuit_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+/// CR 508.1c + CR 508.5: the attack restriction reads the defending player of
+/// each proposed attack (played in `mf_cobertura_20261220_mec9`); the coverage
+/// report now agrees.
+#[test]
+fn chained_throatseeker_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Chained Throatseeker",
+            &["Infect"],
+            &["Creature"],
+            &["Phyrexian", "Horror"],
+            "Infect (This creature deals damage to creatures in the form of -1/-1 counters and to players in the form of poison counters.)\nThis creature can't attack unless defending player is poisoned."
+        ),
+        Vec::<String>::new()
+    );
+}
