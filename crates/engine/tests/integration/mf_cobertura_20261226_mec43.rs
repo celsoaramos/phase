@@ -2606,6 +2606,42 @@ fn flotsam_mills_three_and_investigates() {
     assert_eq!(clues, 1);
 }
 
+const CHAINED_THROATSEEKER: &str = "Infect (This creature deals damage to creatures in the form of -1/-1 counters and to players in the form of poison counters.)\nThis creature can't attack unless defending player is poisoned.";
+
+/// P0's Chained Throatseeker tries to attack `defender`; P1 has a poison
+/// counter, P2 has none. Returns whether the declaration is accepted.
+fn throatseeker_attacks(defender: engine::types::player::PlayerId) -> bool {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    let mut sc = GameScenario::new_n_player(3, 53);
+    sc.at_phase(Phase::PreCombatMain);
+    let seeker = sc
+        .add_creature(P0, "Chained Throatseeker", 5, 5)
+        .from_oracle_text_with_keywords(&["Infect"], CHAINED_THROATSEEKER)
+        .id();
+    let mut runner = sc.build();
+    runner.state_mut().players[1].poison_counters = 1;
+    runner.advance_to_combat();
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(seeker, AttackTarget::Player(defender))],
+            bands: vec![],
+        })
+        .is_ok()
+        && runner.state().objects[&seeker].tapped
+}
+
+#[test]
+fn chained_throatseeker_attacks_a_poisoned_defender() {
+    assert!(throatseeker_attacks(P1));
+}
+
+#[test]
+fn chained_throatseeker_cannot_attack_an_unpoisoned_defender() {
+    use engine::types::player::PlayerId;
+    assert!(!throatseeker_attacks(PlayerId(2)));
+}
+
 /// P0's Gurzigost (6/8) attacks P1 and is blocked by a 2/4 Wall. When
 /// `activate`, P0 first pays {G}{G} and discards a card for its ability and
 /// says yes to "you may". Returns P1's life after combat, the damage on the
