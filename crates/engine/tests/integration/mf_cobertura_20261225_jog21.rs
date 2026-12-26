@@ -2738,12 +2738,13 @@ fn activate_described(runner: &mut GameRunner, source: ObjectId, needle: &str) {
     settle_without_prompts(runner);
 }
 
-/// P0 controls Metzali, three Plains, and two creatures; P1 one creature.
-/// With `attack`, P0 attacks with the first creature and activates Metzali's
-/// last ability during the declare-attackers step; otherwise in the main
-/// phase. Returns the zones of (attacker, stayer, defender).
+/// Three players. P0 controls Metzali, three Plains, and two creatures; P1
+/// one creature. With `attack`, P0 attacks with the first creature and
+/// activates Metzali's last ability during the declare-attackers step;
+/// otherwise in the main phase. Returns the zones of (attacker, stayer,
+/// defender).
 fn metzali(attack: bool) -> (Zone, Zone, Zone) {
-    let mut sc = GameScenario::new();
+    let mut sc = GameScenario::new_n_player(3, 5);
     sc.at_phase(Phase::PreCombatMain);
     sc.with_library_top(P0, &["Filler A", "Filler B"]);
     sc.with_library_top(P1, &["Theirs A", "Theirs B"]);
@@ -2758,7 +2759,7 @@ fn metzali(attack: bool) -> (Zone, Zone, Zone) {
     let defender = sc.add_creature(P1, "Their Bear", 2, 2).id();
     let mut runner = sc.build();
     if attack {
-        runner.pass_both_players();
+        runner.advance_to_combat();
         runner
             .declare_attackers(&[(attacker, engine::game::combat::AttackTarget::Player(P1))])
             .expect("DeclareAttackers should succeed");
@@ -2783,6 +2784,27 @@ fn metzali_destroys_nothing_when_no_creature_attacked() {
     assert_eq!(
         metzali(false),
         (Zone::Battlefield, Zone::Battlefield, Zone::Battlefield)
+    );
+}
+
+#[test]
+fn metzali_deals_two_damage_to_each_opponent_only() {
+    // CR 120.3: both opponents lose 2; Metzali's controller is not an
+    // opponent and loses nothing.
+    let mut sc = GameScenario::new_n_player(3, 5);
+    sc.at_phase(Phase::PreCombatMain);
+    for _ in 0..2 {
+        sc.add_basic_land(P0, ManaColor::Red);
+    }
+    let metzali = sc
+        .add_land_from_oracle(P0, "Metzali, Tower of Triumph", METZALI)
+        .id();
+    let mut runner = sc.build();
+    activate_described(&mut runner, metzali, "each opponent");
+    let s = runner.state();
+    assert_eq!(
+        (s.players[0].life, s.players[1].life, s.players[2].life),
+        (20, 18, 18)
     );
 }
 
@@ -2942,12 +2964,13 @@ starting with you, each player votes for grace or condemnation. If grace gets mo
 player returns each creature card from their graveyard to the battlefield. If condemnation gets \
 more votes or the vote is tied, destroy all creatures other than this creature.";
 
-/// P0 casts Magister of Worth; each player has a creature on the battlefield
-/// and one in the graveyard. Returns the zones of (Magister, my creature,
-/// their creature, my dead creature, their dead creature) and the controller
-/// of their returned creature.
-fn magister_of_worth(ballots: &[&str]) -> ([Zone; 5], PlayerId) {
-    let mut sc = GameScenario::new();
+/// Three players. P0 casts Magister of Worth; each player has a creature on
+/// the battlefield and one in the graveyard. Returns the zones of (Magister,
+/// each player's creature, each player's dead creature) and the controllers
+/// of the two opponents' dead creatures.
+fn magister_of_worth(ballots: &[&str]) -> ([Zone; 7], [PlayerId; 2]) {
+    let p2 = PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 11);
     sc.at_phase(Phase::PreCombatMain);
     for _ in 0..6 {
         sc.add_basic_land(P0, ManaColor::White);
@@ -2961,9 +2984,13 @@ fn magister_of_worth(ballots: &[&str]) -> ([Zone; 5], PlayerId) {
         .id();
     let mine = sc.add_creature(P0, "My Ox", 3, 3).id();
     let theirs = sc.add_creature(P1, "Their Ox", 3, 3).id();
+    let third = sc.add_creature(p2, "Third Ox", 3, 3).id();
     let my_dead = sc.add_creature_to_graveyard(P0, "My Dead Bear", 2, 2).id();
     let their_dead = sc
         .add_creature_to_graveyard(P1, "Their Dead Bear", 2, 2)
+        .id();
+    let third_dead = sc
+        .add_creature_to_graveyard(p2, "Third Dead Bear", 2, 2)
         .id();
     let mut runner = sc.build();
     cast_and_settle_vote(&mut runner, magister, ballots);
@@ -2974,38 +3001,36 @@ fn magister_of_worth(ballots: &[&str]) -> ([Zone; 5], PlayerId) {
             zone(magister),
             zone(mine),
             zone(theirs),
+            zone(third),
             zone(my_dead),
             zone(their_dead),
+            zone(third_dead),
         ],
-        state.objects[&their_dead].controller,
+        [
+            state.objects[&their_dead].controller,
+            state.objects[&third_dead].controller,
+        ],
     )
 }
 
 #[test]
 fn magister_of_worth_grace_returns_every_players_dead_creatures() {
-    // CR 701.38a: grace wins 2-0; each player returns their own creature
+    // CR 701.38a: grace wins 2-1; each player returns their own creature
     // cards, under their own control, and nothing is destroyed.
     assert_eq!(
-        magister_of_worth(&["grace", "grace"]),
-        ([Zone::Battlefield; 5], P1)
+        magister_of_worth(&["grace", "condemnation", "grace"]),
+        ([Zone::Battlefield; 7], [P1, PlayerId(2)])
     );
 }
 
 #[test]
-fn magister_of_worth_tied_vote_destroys_every_other_creature() {
-    // The tie resolves condemnation: every creature but Magister dies and the
-    // graveyard stays put.
-    let (zones, _) = magister_of_worth(&["grace", "condemnation"]);
-    assert_eq!(
-        zones,
-        [
-            Zone::Battlefield,
-            Zone::Graveyard,
-            Zone::Graveyard,
-            Zone::Graveyard,
-            Zone::Graveyard
-        ]
-    );
+fn magister_of_worth_condemnation_destroys_every_other_creature() {
+    // Condemnation wins 2-1: every creature but Magister dies and the
+    // graveyards stay put.
+    let (zones, _) = magister_of_worth(&["grace", "condemnation", "condemnation"]);
+    let mut expected = [Zone::Graveyard; 7];
+    expected[0] = Zone::Battlefield;
+    assert_eq!(zones, expected);
 }
 
 // ---------------------------------------------------------------------------
