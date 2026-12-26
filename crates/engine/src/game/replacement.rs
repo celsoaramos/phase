@@ -3337,6 +3337,8 @@ fn resolve_prevention_formula(
             };
             Some(quotient.min(u64::from(u32::MAX)) as u32)
         }
+        // CR 615.1a: "all but N of that damage" prevents the event's excess over N.
+        PreventionFormula::AllBut { keep } => Some(damage_amount.saturating_sub(*keep)),
     }
 }
 
@@ -17457,9 +17459,9 @@ fn damage_commute_class(modification: &DamageModification) -> CommuteClass {
         // keep the affected player's CR 616.1 ordering choice.
         DamageModification::PreventionMinus { value } => match value {
             PreventionFormula::Fixed(_) => CommuteClass::Subtractive,
-            PreventionFormula::Quantity { .. } | PreventionFormula::Fraction { .. } => {
-                CommuteClass::NonCommuting
-            }
+            PreventionFormula::Quantity { .. }
+            | PreventionFormula::Fraction { .. }
+            | PreventionFormula::AllBut { .. } => CommuteClass::NonCommuting,
         },
         DamageModification::SetToSourcePower
         | DamageModification::SetTo { .. }
