@@ -228,14 +228,15 @@ fn from_under_the_floorboards_hard_cast_creates_three() {
     assert_eq!(floorboards_outcome(false), (3, 3));
 }
 
-/// Controle: o "instead" da loucura com divisão (Avacyn's Judgment) jogaria
-/// errado, então segue lacuna. (Welcome to the Fold, com guarda própria, joga:
-/// ver mf_cobertura_20261218_cel1.rs.)
+/// O "instead" da loucura com divisão (Avacyn's Judgment) agora anuncia seus
+/// próprios alvos e a divisão de X ao conjurar pela loucura (CR 601.2b + CR
+/// 601.2d), então a carta sai sem lacuna. O jogo está em
+/// mf_cobertura_20261218_cel1.rs, junto com Welcome to the Fold.
 #[test]
-fn madness_instead_with_division_stays_a_gap() {
+fn madness_instead_with_division_has_no_gap() {
     let avacyn = "Madness {X}{R} (If you discard this card, discard it into exile. When you do, cast it for its madness cost or put it into your graveyard.)\nAvacyn's Judgment deals 2 damage divided as you choose among any number of targets. If this spell's madness cost was paid, it deals X damage divided as you choose among those permanents and/or players instead.";
     let gaps = gaps_with_subtypes("Avacyn's Judgment", &["Madness"], &["Sorcery"], &[], avacyn);
-    assert!(!gaps.is_empty(), "Avacyn's Judgment must keep a gap");
+    assert!(gaps.is_empty(), "Avacyn's Judgment has no gap: {gaps:?}");
 }
 
 // ---------------------------------------------------------------------------

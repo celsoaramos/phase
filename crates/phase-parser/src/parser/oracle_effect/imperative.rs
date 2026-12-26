@@ -2362,19 +2362,25 @@ fn strip_sacrifice_count_suffix(target_text: &str) -> String {
 }
 
 /// CR 701.21a + CR 107.1c: Parse "one or more [objects]" / "any number of
-/// [objects]" sacrifice choices. `UpTo(ObjectCount(filter))` provides the
-/// dynamic upper bound; `min_count` carries the printed lower bound — `1` for
-/// "one or more", and `0` for "any number of" (CR 107.1c: a player choosing
-/// "any number" may choose any positive number or zero).
+/// [objects]" / "up to N [objects]" sacrifice choices. The upper bound is
+/// `UpTo(ObjectCount(filter))` for the first two and `UpTo(N)` for "up to N";
+/// `min_count` carries the printed lower bound — `1` for "one or more", and
+/// `0` for "any number of" (CR 107.1c: a player choosing "any number" may
+/// choose any positive number or zero) and for "up to N" (zero is a legal
+/// choice, CR 107.1c).
 pub(super) fn parse_one_or_more_sacrifice(
     text: &str,
     ctx: &mut ParseContext,
 ) -> Option<(QuantityExpr, TargetFilter, usize)> {
     let lower = text.to_lowercase();
-    let (min_count, filter_text) = nom_on_lower(text, &lower, |input| {
+    let ((min_count, printed_max), filter_text) = nom_on_lower(text, &lower, |input| {
         alt((
-            value(1usize, tag("one or more ")),
-            value(0usize, tag("any number of ")),
+            value((1usize, None), tag("one or more ")),
+            value((0usize, None), tag("any number of ")),
+            nom::combinator::map(
+                nom::sequence::delimited(tag("up to "), nom_primitives::parse_number, tag(" ")),
+                |max| (0usize, Some(max)),
+            ),
         ))
         .parse(input)
     })?;
@@ -2387,12 +2393,17 @@ pub(super) fn parse_one_or_more_sacrifice(
         return None;
     }
     apply_actor_default(&mut target, ctx);
-    let count = QuantityExpr::up_to(QuantityExpr::Ref {
-        qty: QuantityRef::ObjectCount {
-            filter: target.clone(),
+    let ceiling = match printed_max {
+        Some(max) => QuantityExpr::Fixed {
+            value: i32::try_from(max).ok()?,
         },
-    });
-    Some((count, target, min_count))
+        None => QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: target.clone(),
+            },
+        },
+    };
+    Some((QuantityExpr::up_to(ceiling), target, min_count))
 }
 
 /// CR 701.21a: "sacrifice all <filter>" carries a mandatory count equal to the
@@ -7073,16 +7084,6 @@ pub(super) fn is_battlefield_object_class_filter(filter: &TargetFilter) -> bool 
     }
 }
 
-/// CR 115.1d + CR 608.2d: The single recognition authority for the standalone
-/// battlefield-object choice core — the quantifier axis, the object filter, and
-/// the class predicate. Shared verbatim by Gate A
-/// ([`try_parse_choose_battlefield_object`], chain context present) and by
-/// Gate B's head-shape provenance ([`is_standalone_object_choice_clause`],
-/// chain context absent), so the two can never disagree about which heads the
-/// durability reconcile considers.
-///
-/// `rest` is the original-case text after the "choose " strip; `rest_lower` is
-/// its lowercase twin.
 /// CR 701.34a + CR 122.1 + CR 608.2d: "choose any number of permanents you
 /// control that had a counter put on them this way" (Ripples of Potential) is
 /// a resolution-time choice — no "target" word — among the objects the
@@ -7128,6 +7129,16 @@ fn try_parse_choose_counter_put_this_way(
     })
 }
 
+/// CR 115.1d + CR 608.2d: The single recognition authority for the standalone
+/// battlefield-object choice core — the quantifier axis, the object filter, and
+/// the class predicate. Shared verbatim by Gate A
+/// ([`try_parse_choose_battlefield_object`], chain context present) and by
+/// Gate B's head-shape provenance ([`is_standalone_object_choice_clause`],
+/// chain context absent), so the two can never disagree about which heads the
+/// durability reconcile considers.
+///
+/// `rest` is the original-case text after the "choose " strip; `rest_lower` is
+/// its lowercase twin.
 fn parse_battlefield_object_choice_core(
     rest: &str,
     rest_lower: &str,
@@ -13148,6 +13159,7 @@ pub(super) fn parse_put_ast(
     if let Some(super::PutZoneChangeParts {
         effect,
         choice_count,
+        tracked_pick,
         enters_under,
         attach_host,
     }) = super::try_parse_put_zone_change_parts(lower, text, ctx)
@@ -13245,6 +13257,7 @@ pub(super) fn parse_put_ast(
                     enters_attacking,
                     up_to,
                     choice_count: choice_count.map(Box::new),
+                    tracked_pick,
                     enter_with_counters,
                     attach_host,
                 })
@@ -13359,6 +13372,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
             enters_attacking,
             up_to,
             choice_count: _,
+            tracked_pick,
             enter_with_counters,
             attach_host,
         } => {
@@ -13396,6 +13410,7 @@ pub(super) fn lower_put_ast(ast: PutImperativeAst) -> Effect {
                     | TargetFilter::TrackedSetFiltered { .. }
             ) && enter_with_counters.is_empty()
                 && !up_to
+                && tracked_pick == AnaphorNumber::Plural
             {
                 let origin = match target {
                     TargetFilter::TrackedSetFiltered {
@@ -22437,6 +22452,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             enters_attacking,
             up_to,
             choice_count,
+            tracked_pick,
             enter_with_counters,
             attach_host: Some(host),
         }) => {
@@ -22460,6 +22476,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 enters_attacking,
                 up_to,
                 choice_count,
+                tracked_pick,
                 enter_with_counters,
                 attach_host: None,
             }));
@@ -22489,6 +22506,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             enters_attacking,
             up_to,
             choice_count: Some(choice_count),
+            tracked_pick,
             enter_with_counters,
             attach_host: None,
         }) => {
@@ -22502,6 +22520,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 enters_attacking,
                 up_to,
                 choice_count: Some(choice_count.clone()),
+                tracked_pick,
                 enter_with_counters,
                 attach_host: None,
             });
@@ -40738,6 +40757,7 @@ mod put_attach_host_lowering_tests {
             enters_attacking: false,
             up_to: true,
             choice_count: Some(Box::new(MultiTargetSpec::fixed(0, 2))),
+            tracked_pick: AnaphorNumber::Plural,
             enter_with_counters: Vec::new(),
             attach_host,
         })

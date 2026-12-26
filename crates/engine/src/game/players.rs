@@ -359,6 +359,13 @@ pub fn matches_relation(
         PlayerRelation::Controller => player == controller,
         PlayerRelation::Opponent => is_opponent(state, controller, player),
         PlayerRelation::All => true,
+        // CR 506.2 + CR 508.6: a creature the attacking player of the trigger
+        // event controls is attacking `player` right now.
+        PlayerRelation::AttackedByTriggeringPlayer => {
+            crate::game::quantity::triggering_event_player(state).is_some_and(|attacker| {
+                crate::game::combat::player_is_attacking_player(state, attacker, player)
+            })
+        }
     }
 }
 

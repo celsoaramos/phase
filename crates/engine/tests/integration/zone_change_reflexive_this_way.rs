@@ -766,13 +766,13 @@ fn augusta_reflexive_over_a_player_iteration_fails_closed() {
 // Sacrifice heads ("that many")
 // ---------------------------------------------------------------------------
 
-/// Probe board 3, Ravenous Rotbelly (fail closed): its reflexive body iterates
-/// over players ("each opponent sacrifices that many"), and a player-scoped
-/// reflexive body resolves inside the creating resolution instead of waiting
-/// on the stack as its own object, so the printed card is not claimed. (Its
-/// "up to three Zombies" head also offers only one; listed separately.)
+/// Probe board 3, Ravenous Rotbelly: the head offers up to three Zombies, and
+/// the reflexive body that iterates over players ("each opponent sacrifices
+/// that many") is one reflexive triggered ability (CR 603.12) whose scope fans
+/// out when it resolves. Runtime coverage: `ravenous_rotbelly_*` in
+/// `mf_cobertura_20261218_cel1.rs`.
 #[test]
-fn rotbelly_player_scoped_reflexive_body_fails_closed() {
+fn rotbelly_player_scoped_reflexive_body_is_one_reflexive() {
     let parsed = parse_oracle_text(
         "When this creature enters, you may sacrifice up to three Zombies. When you sacrifice one or more Zombies this way, each opponent sacrifices that many creatures of their choice.",
         "Ravenous Rotbelly",
@@ -785,11 +785,14 @@ fn rotbelly_player_scoped_reflexive_body_fails_closed() {
         matches!(execute.effect.as_ref(), Effect::Sacrifice { .. }),
         "reach guard: the producer is the printed sacrifice"
     );
-    assert_eq!(
-        unimplemented_name(execute).as_deref(),
-        Some("zone_change_reflexive_scoped_body"),
-        "{execute:?}"
-    );
+    assert_eq!(unimplemented_name(execute), None, "{execute:?}");
+    let body = execute.sub_ability.as_deref().expect("reflexive body");
+    assert!(matches!(body.effect.as_ref(), Effect::Sacrifice { .. }));
+    assert!(body
+        .condition
+        .as_ref()
+        .is_some_and(|condition| condition.has_when_you_do_marker()));
+    assert!(body.player_scope.is_some(), "{body:?}");
 }
 
 /// Nyssa of Traken's attack-trigger body: "that many" bounds both the

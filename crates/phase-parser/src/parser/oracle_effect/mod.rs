@@ -37101,18 +37101,36 @@ fn target_filter_has_explicit_object_constraints(target: &TargetFilter) -> bool 
     }
 }
 
+/// CR 303.4f + CR 701.3a + CR 608.2c: "return the other cards exiled this way
+/// to the battlefield ... attached to that creature" (Flickerform) — the
+/// anaphor names the host the returned cards enter attached to, which the
+/// clause's own `Attach { SelfRef → ParentTarget }` already carries. The
+/// returned population is the tracked set the clause names itself, so the
+/// parent-target rewrite has nothing to rebind.
+fn anaphor_is_the_entry_attach_host(clause: &ParsedEffectClause) -> bool {
+    matches!(
+        &clause.effect,
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            target,
+            ..
+        } if target.references_tracked_set()
+    ) && matches!(
+        clause.sub_ability.as_deref().map(|sub| &*sub.effect),
+        Some(Effect::Attach {
+            attachment: TargetFilter::SelfRef,
+            target: TargetFilter::ParentTarget,
+            ..
+        })
+    )
+}
+
 /// CR 608.2c: True when the anaphoric parent-target rewriter is about to
 /// collapse a tracked-set target on a clause whose text names "this way".
 /// The rewrite would resolve the set's members against the parent ability's
-/// targets instead of the produced objects — Flickerform's "return the other
-/// cards exiled this way … attached to that creature": "the other" binds
-/// `TrackedSet` at the return dispatcher (so the Entry-35 guard passes), then
-/// "that creature" in the attach tail triggers the rewriter, which would
-/// collapse the set to `ParentTarget`. Callers refuse the clause instead of
-/// rewriting. The durable fix needs linked-exile-style binding for the
-/// delayed trigger rather than the chain set, which is stale by the time a
-/// delayed trigger fires (CR 603.7c) — DEFERRED(phase 7); until then the
-/// honest outcome is refusal, not an over-broad resolution.
+/// targets instead of the produced objects, so callers refuse the clause
+/// instead of rewriting. An anaphor that only names the entry host of the
+/// clause's own Attach (`anaphor_is_the_entry_attach_host`) is never rewritten.
 fn anaphor_rewrite_would_drop_this_way_binding(text_lower: &str, effect: &Effect) -> bool {
     scan_contains_phrase(text_lower, "this way")
         && effect
@@ -41628,17 +41646,6 @@ mod cross_choice_compound_reader_tests {
     }
 }
 
-/// CR 115.10a + CR 608.2d + CR 701.8a: "Destroy up to N <filter> attached to
-/// that creature" (Light of Judgment) names no target — the objects are chosen
-/// while the effect is applied. When the clause's destroy filter reads a
-/// declared target slot (so its eligibility is the referent's attachments) and
-/// the printed fragment has no "target", lower it as a resolution-time
-/// selection followed by destruction of exactly the chosen set:
-/// `ChooseObjectsIntoTrackedSet { Controller, filter, 0..=N }` →
-/// `DestroyAll { TrackedSet(0) }`. The clause's own condition, optionality,
-/// duration and compound tail are kept (the tail follows the destroy). A
-/// non-fixed or non-"up to" count fails closed. Every other clause passes
-/// through unchanged.
 /// CR 608.2d + CR 107.1c: an untargeted object choice ("choose any number of
 /// permanents you control that had a counter put on them this way") declares
 /// no target, so the leading quantifier `strip_any_number_quantifier` lifted
@@ -41685,6 +41692,17 @@ fn fold_quantifier_into_object_choice(
     (clause, None)
 }
 
+/// CR 115.10a + CR 608.2d + CR 701.8a: "Destroy up to N <filter> attached to
+/// that creature" (Light of Judgment) names no target — the objects are chosen
+/// while the effect is applied. When the clause's destroy filter reads a
+/// declared target slot (so its eligibility is the referent's attachments) and
+/// the printed fragment has no "target", lower it as a resolution-time
+/// selection followed by destruction of exactly the chosen set:
+/// `ChooseObjectsIntoTrackedSet { Controller, filter, 0..=N }` →
+/// `DestroyAll { TrackedSet(0) }`. The clause's own condition, optionality,
+/// duration and compound tail are kept (the tail follows the destroy). A
+/// non-fixed or non-"up to" count fails closed. Every other clause passes
+/// through unchanged.
 fn lift_untargeted_declared_slot_destroy(
     clause: ParsedEffectClause,
     multi_target: Option<MultiTargetSpec>,
@@ -42439,6 +42457,28 @@ fn clause_names_no_other_player(effect: &Effect) -> bool {
     )
 }
 
+/// CR 608.2c + CR 611.2a: a continuous grant whose every static applies to the
+/// player an earlier clause announced ("they gain protection from everything and
+/// their life total can't change", Teferi's Reproach) names no other player, so a
+/// later "they" reads past it to that announcement.
+fn grants_only_to_prior_player(effect: &Effect) -> bool {
+    let Effect::GenericEffect {
+        static_abilities,
+        target: None,
+        ..
+    } = effect
+    else {
+        return false;
+    };
+    !static_abilities.is_empty()
+        && static_abilities.iter().all(|grant| {
+            matches!(
+                grant.affected,
+                Some(TargetFilter::ParentTargetController | TargetFilter::DeclaredPlayer { .. })
+            )
+        })
+}
+
 /// The shared walk behind `chain_prior_player_declaration` and
 /// `chain_prior_player_reference`.
 fn chain_prior_player_antecedent(clauses: &[ClauseIr]) -> Option<PriorPlayerAntecedent<'_>> {
@@ -42473,6 +42513,7 @@ fn chain_prior_player_antecedent(clauses: &[ClauseIr]) -> Option<PriorPlayerAnte
         ) || has_typed_target_widened(&prev.parsed.effect)
             || matches!(prev.parsed.effect, Effect::Unimplemented { .. })
             || clause_names_no_other_player(&prev.parsed.effect)
+            || grants_only_to_prior_player(&prev.parsed.effect)
         {
             continue;
         }
@@ -54268,6 +54309,16 @@ fn clause_ir_is_exile_producer(clause: &ClauseIr) -> bool {
 /// effect), and it is an exile publisher iff [`clause_ir_is_exile_producer`]
 /// holds. Like that scan, `ClauseDisposition::Continue` clauses are NOT skipped
 /// (the Hideaway reason documented on `clause_ir_is_exile_producer`).
+/// CR 608.2c: an instruction over a plural, untargeted population ("put all
+/// permanent cards … onto the battlefield", "destroy each permanent …"). Such
+/// a clause introduces no singular antecedent for a later "it".
+fn effect_moves_untargeted_population(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::ChangeZoneAll { .. } | Effect::DestroyAll { .. }
+    )
+}
+
 fn classify_prior_clause(clause: &ClauseIr) -> ChainPriorPublishers {
     if clause_ir_is_exile_producer(clause) {
         ChainPriorPublishers::IncludesExile
@@ -67509,6 +67560,22 @@ fn parse_effect_chain_ir_body(
         let unless_payer_scope = reflexive_outcome_led
             .then(|| unless_payer_controller_antecedent(builder.clauses()))
             .flatten();
+        // CR 608.2c + CR 113.7: when every earlier instruction of the chain moved
+        // or destroyed a plural, untargeted population (the nearest one among
+        // them), the chain offers no singular antecedent, so a bare "it" names
+        // the ability's source ("Put all permanent cards exiled with this
+        // enchantment onto the battlefield, then sacrifice it").
+        let unanchored_singular_pronoun_ref = (chunk_iterated_member_ref.is_none()
+            && ctx.object_pronoun_ref.is_none()
+            && builder
+                .clauses()
+                .last()
+                .is_some_and(|clause| effect_moves_untargeted_population(&clause.parsed.effect))
+            && builder.clauses().iter().all(|clause| {
+                effect_moves_untargeted_population(&clause.parsed.effect)
+                    || !has_typed_target_widened(&clause.parsed.effect)
+            }))
+        .then_some(TargetFilter::SelfRef);
         let mut chunk_ctx = ParseContext {
             subject: chunk_subject,
             // CR 608.2k: precedence for a bare object anaphor, nearest antecedent
@@ -67598,6 +67665,9 @@ fn parse_effect_chain_ir_body(
             // computed at the top of this iteration (the `..Default::default()`
             // below would otherwise reset it).
             plural_demonstrative_object_ref: ctx.plural_demonstrative_object_ref.clone(),
+            // CR 608.2c + CR 113.7: with no singular antecedent of its own and a
+            // plural mass instruction just before it, a bare "it" names the source.
+            unanchored_singular_pronoun_ref: unanchored_singular_pronoun_ref.clone(),
             // CR 707.9a + CR 603.1: propagate the trigger index from the parent
             // ctx — `current_trigger_index` is a property of the whole trigger
             // body, not of an individual chunk, so all chunks inside a trigger
@@ -69337,15 +69407,19 @@ fn parse_effect_chain_ir_body(
             // CR 608.2c: when the rewrite would collapse a tracked-set
             // target the clause text names via "this way", refuse the
             // clause instead of resolving it against the parent target
-            // (Flickerform — see `anaphor_rewrite_would_drop_this_way_binding`).
-            if anaphor_rewrite_would_drop_this_way_binding(&text_lower, &clause.effect) {
-                let verb = text_lower.split_whitespace().next().unwrap_or("unknown");
-                clause.effect = Effect::unimplemented(verb, text.as_str());
-                clause.sub_ability = None;
-                clause.multi_target = None;
-                clause.distribute = None;
-            } else {
-                replace_target_with_parent(&mut clause.effect);
+            // (see `anaphor_rewrite_would_drop_this_way_binding`).
+            // CR 303.4f + CR 701.3a: an anaphor that names the entry host of
+            // the clause's own Attach is already bound there.
+            if !anaphor_is_the_entry_attach_host(&clause) {
+                if anaphor_rewrite_would_drop_this_way_binding(&text_lower, &clause.effect) {
+                    let verb = text_lower.split_whitespace().next().unwrap_or("unknown");
+                    clause.effect = Effect::unimplemented(verb, text.as_str());
+                    clause.sub_ability = None;
+                    clause.multi_target = None;
+                    clause.distribute = None;
+                } else {
+                    replace_target_with_parent(&mut clause.effect);
+                }
             }
         }
         // CR 608.2c (issue #6507): the sacrifice imperative parser
@@ -69428,14 +69502,18 @@ fn parse_effect_chain_ir_body(
         {
             // CR 608.2c: same fail-closed refusal as the conditional arm
             // above — see `anaphor_rewrite_would_drop_this_way_binding`.
-            if anaphor_rewrite_would_drop_this_way_binding(&text_lower, &clause.effect) {
-                let verb = text_lower.split_whitespace().next().unwrap_or("unknown");
-                clause.effect = Effect::unimplemented(verb, text.as_str());
-                clause.sub_ability = None;
-                clause.multi_target = None;
-                clause.distribute = None;
-            } else {
-                replace_target_with_parent(&mut clause.effect);
+            // CR 303.4f + CR 701.3a: an anaphor that names the entry host of
+            // the clause's own Attach is already bound there.
+            if !anaphor_is_the_entry_attach_host(&clause) {
+                if anaphor_rewrite_would_drop_this_way_binding(&text_lower, &clause.effect) {
+                    let verb = text_lower.split_whitespace().next().unwrap_or("unknown");
+                    clause.effect = Effect::unimplemented(verb, text.as_str());
+                    clause.sub_ability = None;
+                    clause.multi_target = None;
+                    clause.distribute = None;
+                } else {
+                    replace_target_with_parent(&mut clause.effect);
+                }
             }
         }
         // CR 608.2c: Pronoun clause following an unconditional chosen-object producer.
@@ -69446,6 +69524,9 @@ fn parse_effect_chain_ir_body(
             && !is_distributed_chunk
             && !prior_unattached_host
             && has_prior_typed_target
+            // CR 608.2c + CR 113.7: a singular pronoun whose chain offers only
+            // plural mass antecedents already names the source.
+            && unanchored_singular_pronoun_ref.is_none()
             && has_anaphoric_reference(&recipient_anaphor_lower)
             && !typed_trigger_subject
             && !explicit_any_target_clause(&clause.effect, &text_lower)
@@ -69470,14 +69551,18 @@ fn parse_effect_chain_ir_body(
         {
             // CR 608.2c: same fail-closed refusal as the conditional arm
             // above — see `anaphor_rewrite_would_drop_this_way_binding`.
-            if anaphor_rewrite_would_drop_this_way_binding(&text_lower, &clause.effect) {
-                let verb = text_lower.split_whitespace().next().unwrap_or("unknown");
-                clause.effect = Effect::unimplemented(verb, text.as_str());
-                clause.sub_ability = None;
-                clause.multi_target = None;
-                clause.distribute = None;
-            } else {
-                replace_target_with_parent(&mut clause.effect);
+            // CR 303.4f + CR 701.3a: an anaphor that names the entry host of
+            // the clause's own Attach is already bound there.
+            if !anaphor_is_the_entry_attach_host(&clause) {
+                if anaphor_rewrite_would_drop_this_way_binding(&text_lower, &clause.effect) {
+                    let verb = text_lower.split_whitespace().next().unwrap_or("unknown");
+                    clause.effect = Effect::unimplemented(verb, text.as_str());
+                    clause.sub_ability = None;
+                    clause.multi_target = None;
+                    clause.distribute = None;
+                } else {
+                    replace_target_with_parent(&mut clause.effect);
+                }
             }
         }
         crate::parser::oracle_ir::history_provenance::capture_own_history(
@@ -71147,7 +71232,6 @@ fn parse_effect_chain_ir_body(
                 zone_change_head,
                 &clause.effect,
                 &text_lower,
-                player_scope.as_ref(),
                 builder.clauses(),
             ) {
                 unimplemented_clause(&mut builder, gap, normalized_text, chunk.boundary_after);
@@ -71988,6 +72072,9 @@ pub(super) struct PutZoneChangeParts {
     pub(super) effect: Effect,
     /// CR 107.1c + CR 608.2c: the resolution-choice cardinality, if counted.
     pub(super) choice_count: Option<MultiTargetSpec>,
+    /// CR 608.2c + CR 608.2d: whether a pick from a tracked set names one
+    /// member ("a land card from among them") or the whole matching set.
+    pub(super) tracked_pick: crate::parser::oracle_ir::ast::AnaphorNumber,
     /// CR 110.2a: the battlefield-entry control spec. It is returned ALONGSIDE
     /// the `Effect` rather than folded into `Effect::ChangeZone.enters_under`
     /// because the `Effect` field is a collapsed `Option<ControllerRef>` with
@@ -72140,6 +72227,21 @@ fn try_parse_put_zone_change_parts(
                 None => target_text,
             };
             let (target_text, choice_count) = strip_put_resolution_choice_quantifier(target_text);
+            // CR 608.2c + CR 608.2d: a singular article before a "from among
+            // them" set ("you may put a land card from among them onto the
+            // battlefield" — Aminatou's Augury, Journey to the Lost City) picks
+            // ONE member of the set; only a mass or counted subject moves more.
+            let target_text_lower = target_text.to_ascii_lowercase();
+            let tracked_pick = if from_among_anaphor.is_some()
+                && choice_count.is_none()
+                && alt((tag::<_, _, OracleError<'_>>("a "), tag("an "), tag("one ")))
+                    .parse(target_text_lower.as_str())
+                    .is_ok()
+            {
+                crate::parser::oracle_ir::ast::AnaphorNumber::Singular
+            } else {
+                crate::parser::oracle_ir::ast::AnaphorNumber::Plural
+            };
             // CR 608.2c + CR 400.7: "the exiled <type> cards that weren't cast
             // this way" (Muse Vortex) names the still-exiled members of the
             // batch this resolution exiled; only the type phrase reaches
@@ -72447,6 +72549,7 @@ fn try_parse_put_zone_change_parts(
                         host_restriction: None,
                     },
                     choice_count,
+                    tracked_pick: crate::parser::oracle_ir::ast::AnaphorNumber::Plural,
                     enters_under: enters_under_spec,
                     attach_host: None,
                 });
@@ -72487,6 +72590,7 @@ fn try_parse_put_zone_change_parts(
                     enters_modified_if: None,
                 },
                 choice_count,
+                tracked_pick,
                 enters_under: enters_under_spec,
                 attach_host,
             });

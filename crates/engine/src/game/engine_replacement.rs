@@ -8455,10 +8455,11 @@ pub(super) fn apply_post_replacement_effect(
     let as_enters_population_move = matches!(event, Some(ReplacementEvent::Moved))
         && (matches!(
             &*real_work.effect,
-            Effect::ChangeZone {
-                target: TargetFilter::Typed(_),
-                ..
-            } | Effect::Bounce {
+            Effect::ChangeZone { target, .. }
+                if super::replacement::selects_objects_by_characteristics(target)
+        ) || matches!(
+            &*real_work.effect,
+            Effect::Bounce {
                 target: TargetFilter::Typed(_),
                 selection: crate::types::ability::BounceSelection::AtResolution,
                 ..
@@ -8486,16 +8487,13 @@ pub(super) fn apply_post_replacement_effect(
     );
     let rider_population = (state.post_replacement_event_source().is_some()
         || replaced_player_event)
-        && matches!(
-            &*effect_def.effect,
-            Effect::Sacrifice {
-                target: TargetFilter::Typed(_),
-                ..
-            } | Effect::ChangeZone {
-                target: TargetFilter::Typed(_),
-                ..
+        && match &*effect_def.effect {
+            Effect::Sacrifice { target, .. } => matches!(target, TargetFilter::Typed(_)),
+            Effect::ChangeZone { target, .. } => {
+                super::replacement::selects_objects_by_characteristics(target)
             }
-        );
+            _ => false,
+        };
     let targets = if sacrifice_typed_scope || as_enters_population_move || rider_population {
         Vec::new()
     } else {

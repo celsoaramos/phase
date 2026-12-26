@@ -9514,15 +9514,29 @@ fn build_instead_def(
     // to the Fold: "instead gain control of that creature if its toughness is
     // X or less") lowers to a `NoOp` selector over the guarded body, and the
     // swap clears the root's base guard, so only the body's own guard gates the
-    // madness branch. A divided amount (Avacyn's Judgment: the targets are
-    // announced for the base split, not for X) would run wrong, so that clause
-    // stays an honest gap; a guarded freerunning override is not owned either.
+    // madness branch. CR 601.2b + CR 601.2d: a divided damage override that
+    // re-divides among "those" targets (Avacyn's Judgment) is the instruction
+    // the madness cast announces (`patch_redivided_cast_variant_override`);
+    // any other divided madness override would run against the base split, so
+    // it stays an honest gap, as does a guarded freerunning override.
     let guarded = result
         .sub_ability
         .as_ref()
         .is_some_and(|sub| sub.condition.is_some());
+    // "among those permanents and/or players" reads the announced targets,
+    // whichever anaphor placeholder the body parse gave it.
+    let redivides_those_targets = matches!(
+        &*result.effect,
+        Effect::DealDamage {
+            target: TargetFilter::ParentTarget
+                | TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0)
+                },
+            ..
+        }
+    ) && result.sub_ability.is_none();
     let unowned = match condition_inner_variant(&result) {
-        Some(CastVariantPaid::Madness) => result.distribute.is_some(),
+        Some(CastVariantPaid::Madness) => result.distribute.is_some() && !redivides_those_targets,
         Some(CastVariantPaid::Freerunning) => result.distribute.is_some() || guarded,
         _ => false,
     };

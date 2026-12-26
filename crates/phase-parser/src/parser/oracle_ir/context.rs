@@ -921,6 +921,14 @@ pub struct ParseContext {
     /// "choose one of them at random. You may cast IT" — "it" is the chosen card,
     /// not the pool).
     pub plural_object_pronoun_ref: Option<TargetFilter>,
+    /// CR 608.2c (rules of English) + CR 113.7: the referent of a bare SINGULAR
+    /// object pronoun whose chain offers no singular antecedent — the nearest
+    /// earlier instruction moved or destroyed a plural, untargeted population
+    /// ("Put all permanent cards exiled with this enchantment onto the
+    /// battlefield, then sacrifice it" — Journey to the Lost City), so "it" can
+    /// only name the ability's source. `None` everywhere else; consulted only
+    /// after every other antecedent rung declined.
+    pub unanchored_singular_pronoun_ref: Option<TargetFilter>,
     /// CR 608.2k: Antecedent for a singular DEMONSTRATIVE ("that creature" /
     /// "that permanent" / "that card" / "that token") in the current trigger
     /// body. Deliberately separate from — and narrower than —

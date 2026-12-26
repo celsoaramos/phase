@@ -2133,16 +2133,33 @@ fn condition_introduces_damage_source_controller_player(cond_lower: &str) -> boo
     .parse(input)
     .map(|(rest, _)| rest)
     .unwrap_or(input);
+    let opponent_controlled = |filter: &TargetFilter| {
+        matches!(
+            filter,
+            TargetFilter::Typed(TypedFilter {
+                controller: Some(ControllerRef::Opponent),
+                ..
+            })
+        )
+    };
+    // CR 120.3 + CR 608.2c: the batched head "one or more creatures an opponent
+    // controls deal combat damage to you" (Norn's Decree) names the sources'
+    // controller as the antecedent of "that opponent", as the singular head
+    // below does.
+    if let Ok((_, head)) = all_consuming(parse_batched_damage_head).parse(input) {
+        return opponent_controlled(&head.source)
+            && head.source_remainder.trim().is_empty()
+            && matches!(
+                head.recipient,
+                BatchedDamageRecipient::Other(TargetFilter::Controller, _)
+            );
+    }
     let Ok((rest, source_filter)) = parse_damage_source_subject(input) else {
         return false;
     };
-    let TargetFilter::Typed(TypedFilter {
-        controller: Some(ControllerRef::Opponent),
-        ..
-    }) = source_filter
-    else {
+    if !opponent_controlled(&source_filter) {
         return false;
-    };
+    }
     let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("deals ").parse(rest) else {
         return false;
     };
@@ -30348,6 +30365,8 @@ fn graveyard_owner_scope(possessive: Option<PlayerRelation>) -> Option<Controlle
         None | Some(PlayerRelation::All) => None,
         Some(PlayerRelation::Controller) => Some(ControllerRef::You),
         Some(PlayerRelation::Opponent) => Some(ControllerRef::Opponent),
+        // No graveyard possessive names the attacked players.
+        Some(PlayerRelation::AttackedByTriggeringPlayer) => None,
     }
 }
 

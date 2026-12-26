@@ -281,15 +281,70 @@ pub(super) fn patch_self_ref_head_tap_anaphor(def: &mut AbilityDefinition) {
     walk(def, false);
 }
 
-/// CR 608.2c: After a head that FREEZES a broadcast population, a chained
-/// "then untap them" continuation refers to that population (Lulu, Loyal
-/// Hollyphant; Jeskai Ascendancy, issue #6857). Phase-trigger bodies carry
-/// `ctx.subject = Any`, so `resolve_it_pronoun` wrongly binds "them" to
-/// `SelfRef` (the trigger source), and a spell body defaults it to
-/// `ParentTarget`. Rewrite to `TrackedSet(0)` so the runtime binds the
-/// published population via `affected_objects_from_events`. Sibling of
-/// [`patch_self_ref_head_tap_anaphor`] for the population-head / plural-anaphor
-/// polarity.
+/// CR 601.2b + CR 601.2c + CR 601.2d: "<N> damage divided as you choose among
+/// any number of targets. If this spell's <alternative> cost was paid, it deals
+/// <M> damage divided as you choose among those permanents and/or players
+/// instead" (Avacyn's Judgment). The alternative cost is announced before the
+/// targets and the division, so the override is the instruction whose targets
+/// and division are announced: the base clause's target description, at most
+/// one target per point of the override's damage (each chosen target must
+/// receive at least 1). The cast routes to it when that cost is chosen.
+pub(super) fn patch_redivided_cast_variant_override(def: &mut AbilityDefinition) {
+    let (
+        Effect::DealDamage {
+            target: base_target,
+            ..
+        },
+        Some(_),
+        Some(base_count),
+    ) = (
+        &*def.effect,
+        def.distribute.as_ref(),
+        def.multi_target.as_ref(),
+    )
+    else {
+        return;
+    };
+    let base_target = base_target.clone();
+    let base_min = base_count.min.clone();
+    let Some(sub) = def.sub_ability.as_deref_mut() else {
+        return;
+    };
+    let reads_cast_variant = matches!(
+        &sub.condition,
+        Some(AbilityCondition::ConditionInstead { inner })
+            if matches!(
+                inner.as_ref(),
+                AbilityCondition::CastVariantPaid {
+                    subject: ObjectScope::Source,
+                    ..
+                }
+            )
+    );
+    if !reads_cast_variant || sub.distribute.is_none() {
+        return;
+    }
+    // "those permanents and/or players": the anaphor names the announced
+    // targets, whichever placeholder the body parse gave it.
+    let Effect::DealDamage {
+        amount,
+        target:
+            target @ (TargetFilter::ParentTarget
+            | TargetFilter::TrackedSet {
+                id: TrackedSetId(0),
+            }),
+        ..
+    } = &mut *sub.effect
+    else {
+        return;
+    };
+    *target = base_target;
+    sub.multi_target = Some(MultiTargetSpec {
+        min: base_min,
+        max: Some(amount.clone()),
+    });
+}
+
 /// CR 608.2c + CR 608.2d: a choice among the objects that "had a counter put
 /// on them this way" publishes the chosen objects as a fresh tracked set, so
 /// the plural anaphor of the very next instruction ("Those permanents phase
@@ -321,6 +376,15 @@ pub(super) fn patch_counter_put_choice_follower(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 608.2c: After a head that FREEZES a broadcast population, a chained
+/// "then untap them" continuation refers to that population (Lulu, Loyal
+/// Hollyphant; Jeskai Ascendancy, issue #6857). Phase-trigger bodies carry
+/// `ctx.subject = Any`, so `resolve_it_pronoun` wrongly binds "them" to
+/// `SelfRef` (the trigger source), and a spell body defaults it to
+/// `ParentTarget`. Rewrite to `TrackedSet(0)` so the runtime binds the
+/// published population via `affected_objects_from_events`. Sibling of
+/// [`patch_self_ref_head_tap_anaphor`] for the population-head / plural-anaphor
+/// polarity.
 pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
     /// CR 608.2c + CR 611.2c: heads that freeze a broadcast population at
     /// resolution and publish it as the chain tracked set. Mirrors the
@@ -3089,6 +3153,25 @@ pub(crate) fn convert_terminal_attachment_host_reference(
     def: &mut AbilityDefinition,
     printed: PrintedTargetWord,
 ) {
+    // CR 115.10a + CR 303.4b + CR 400.7j: an attached-set mass move ("Exile
+    // enchanted creature and all Auras attached to it") whose later
+    // instruction names its host ("return that card", Flickerform) binds the
+    // host as it resolves, so that instruction can find the card it became.
+    // The population itself stays a filter: the host is affected, not targeted.
+    if printed == PrintedTargetWord::Absent
+        && def.else_ability.is_none()
+        && def.target_choice_timing == TargetChoiceTiming::Stack
+        && matches!(*def.effect, Effect::ChangeZoneAll { .. })
+        && crate::types::ability::mass_population_target(&def.effect)
+            .is_some_and(|population| population.attached_set_host_leg().is_some())
+        && def
+            .sub_ability
+            .as_deref()
+            .is_some_and(|sub| sub_targets_moved_card(sub, false))
+    {
+        def.target_choice_timing = TargetChoiceTiming::Resolution;
+        return;
+    }
     if def.else_ability.is_some()
         || def.modal.is_some()
         || !def.mode_abilities.is_empty()

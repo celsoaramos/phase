@@ -159,6 +159,49 @@ fn stamp_forward_result_on_battlefield_attach_return(def: &mut AbilityDefinition
     }
 }
 
+/// CR 400.7j + CR 303.4f + CR 608.2c: "return that card to the battlefield …
+/// If you do, return <cards> to the battlefield … attached to that creature"
+/// (Flickerform's delayed payload) — "that creature" is the card the first
+/// return put onto the battlefield, so that return forwards its result to the
+/// attached return, whose `Attach { SelfRef → ParentTarget }` names it as the
+/// entry host. Walks delayed payloads too: the pair is often the body of a
+/// delayed trigger.
+fn stamp_forward_result_on_attach_host_return(def: &mut AbilityDefinition) {
+    let returns_to_battlefield = |effect: &Effect| {
+        matches!(
+            effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                ..
+            }
+        )
+    };
+    let feeds_attached_return = returns_to_battlefield(&def.effect)
+        && def.sub_ability.as_deref().is_some_and(|sub| {
+            returns_to_battlefield(&sub.effect)
+                && matches!(
+                    sub.sub_ability.as_deref().map(|attach| &*attach.effect),
+                    Some(Effect::Attach {
+                        attachment: TargetFilter::SelfRef,
+                        target: TargetFilter::ParentTarget,
+                        ..
+                    })
+                )
+        });
+    if feeds_attached_return {
+        def.forward_result = true;
+    }
+    if let Effect::CreateDelayedTrigger { effect, .. } = &mut *def.effect {
+        stamp_forward_result_on_attach_host_return(effect);
+    }
+    if let Some(sub) = def.sub_ability.as_mut() {
+        stamp_forward_result_on_attach_host_return(sub);
+    }
+    if let Some(else_ability) = def.else_ability.as_mut() {
+        stamp_forward_result_on_attach_host_return(else_ability);
+    }
+}
+
 /// CR 608.2c + CR 701.3d: "attach <attachment> to <host>. … unattach it" — the
 /// unattach anaphor names the object the Attach just attached, not the host
 /// the earlier instructions targeted. Stamp `forward_result` on an Attach whose
@@ -6097,6 +6140,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // this flag. Delayed triggers likewise retain their creating source.
     rewire_result_anchored_subchain(&mut result);
     stamp_forward_result_on_attach_for_unattach_anaphor(&mut result);
+    stamp_forward_result_on_attach_host_return(&mut result);
     fold_enters_this_way_counter_rider(&mut result);
     // CR 608.2c + CR 701.9a + CR 701.21a: a discard/sacrifice-this-way gated
     // sub-ability's bare "it" pronoun parses to the generic `ParentTarget`
@@ -6149,6 +6193,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2c + CR 608.2d: "those permanents" after a choice among a
     // counter-recipient set names the chosen set (Ripples of Potential).
     super::lower::patch_counter_put_choice_follower(&mut result);
+    super::lower::patch_redivided_cast_variant_override(&mut result);
     // CR 608.2c: bind a "choose a card …, then {put|remove} counters {on|from} it"
     // continuation's "it" anaphor to the chosen card (Amy Pond). The standalone
     // counter clause lowers "it" to SelfRef; under an `Effect::ChooseFromZone`

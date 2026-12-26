@@ -19006,6 +19006,7 @@ fn latched_property_kind(
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -21751,6 +21752,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -21982,6 +21984,8 @@ fn player_relation_binding_diverges(relation: &crate::types::ability::PlayerRela
         // CR 109.5 + CR 102.3 + CR 102.1: every relation is derived from the
         // delayed ability's own controller, which the fire-time leg is handed.
         PlayerRelation::Controller | PlayerRelation::Opponent | PlayerRelation::All => false,
+        // CR 603.7c: a later firing answers a different attack event.
+        PlayerRelation::AttackedByTriggeringPlayer => true,
     }
 }
 

@@ -6948,6 +6948,17 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::SharesCreatureTypeWithCommander
         | FilterProp::Other { .. } => Axes::NONE,
         FilterProp::EnteredThisTurn => Axes::history_of(HistoryMember::TurnNumber),
+        // CR 110.2: reads this turn's battlefield-entry journal (appended on
+        // every entry, like `BattlefieldEntriesThisTurn`) and resolves its
+        // `ControllerRef` against the source.
+        FilterProp::EnteredUnderControlOf { controller } => {
+            Axes::history_of(HistoryMember::TurnNumber)
+                .or(Axes {
+                    projected: true,
+                    ..Axes::NONE
+                })
+                .or(scan_controller_ref(controller))
+        }
         // CR 608.2k: each matches against the object or spell its trigger event named.
         FilterProp::OtherThanTriggerObject
         | FilterProp::TriggerBatchMember

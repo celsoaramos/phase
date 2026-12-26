@@ -168,6 +168,16 @@ pub(crate) fn resolve_pronoun_target(ctx: &mut ParseContext, pronoun: &str) -> T
         is_bare_object_pronoun(pronoun),
         "resolve_pronoun_target called with non-pronoun token: {pronoun}"
     );
+    // CR 608.2c + CR 113.7: a singular pronoun with only plural mass
+    // antecedents in its chain names the source, ahead of the chain's
+    // set-valued referent (which a singular "it" cannot take).
+    if let Some(target) = ctx
+        .unanchored_singular_pronoun_ref
+        .clone()
+        .filter(|_| !super::oracle_effect::is_bare_plural_object_pronoun(pronoun))
+    {
+        return target;
+    }
     if let Some(target) = ctx.object_pronoun_ref.clone() {
         return target;
     }
@@ -2140,6 +2150,25 @@ fn parse_target_with_referent<'a>(
         }) {
             return (filter, rest, syntax);
         }
+    }
+
+    // CR 608.2c + CR 400.7j: "the other cards exiled this way" (Flickerform,
+    // after "return that card ... If you do") names the Exiled-caused members
+    // of the chain's set: the card the earlier instruction returned has left
+    // exile, so the members still there are exactly "the other" ones. Matched
+    // before the bare "the other" prefix below, which would bind the whole set.
+    if let Ok((rest_lower, _)) = (
+        tag::<_, _, OracleError<'_>>("the other "),
+        alt((tag("cards"), tag("card"))),
+        tag(" exiled this way"),
+    )
+        .parse(lower.as_str())
+    {
+        return (
+            exiled_caused_tracked_set_matching(TargetFilter::Typed(TypedFilter::card())),
+            &text[lower.len() - rest_lower.len()..],
+            syntax,
+        );
     }
 
     // CR 603.7: Anaphoric tracked-set pronouns
@@ -7687,6 +7716,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -13882,6 +13912,37 @@ pub(crate) fn parse_that_clause_suffix<'a>(
         ("convoked this spell", FilterProp::ConvokedSource),
         ("convoked it", FilterProp::ConvokedSource),
     ];
+
+    // CR 110.2 + CR 400.7: "that entered [the battlefield] under <your | an
+    // opponent's> control this turn" (Shaile, Dean of Radiance) — the player
+    // the object entered under, not its controller now, and the entry turn.
+    if let Ok((rest, controller)) = preceded(
+        (
+            alt((
+                tag::<_, _, OracleError<'_>>("entered the battlefield"),
+                tag("entered"),
+            )),
+            tag(" under "),
+        ),
+        terminated(
+            alt((
+                value(ControllerRef::You, tag("your")),
+                value(ControllerRef::Opponent, tag("an opponent's")),
+            )),
+            tag(" control this turn"),
+        ),
+    )
+    .parse(after_that)
+    {
+        let total = that_len + after_that.len() - rest.len();
+        return Some((
+            vec![
+                FilterProp::EnteredUnderControlOf { controller },
+                FilterProp::EnteredThisTurn,
+            ],
+            total,
+        ));
+    }
 
     for (phrase, prop) in VERB_PHRASES {
         if let Ok((_, _)) = tag::<_, _, OracleError<'_>>(*phrase).parse(after_that) {

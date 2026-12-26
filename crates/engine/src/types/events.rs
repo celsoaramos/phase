@@ -936,6 +936,7 @@ impl EventObjectSnapshot {
             FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::DealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
+            | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::AttackedDuringControllersLastTurn

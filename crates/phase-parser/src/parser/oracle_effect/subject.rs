@@ -413,7 +413,7 @@ pub(super) fn try_parse_subject_predicate_ast(
 
     // Runs before the continuous arm, which would otherwise take "your life total"
     // as a subject and harvest a later conjunct's keywords onto it.
-    if let Some(clause) = try_parse_life_lock_clause(text) {
+    if let Some(clause) = try_parse_life_lock_clause(text, ctx) {
         return Some(subject_predicate_ast_from_clause(
             text,
             clause,
@@ -8979,17 +8979,64 @@ fn try_parse_become_choice(
 /// CR 119.7 + CR 119.8: "[possessor] life total(s) can't change" — bidirectional
 /// life-lock for the named player (Teferi's Protection: "your life total can't
 /// change"). The subject is a possessive noun phrase rather than a player subject.
-fn try_parse_life_lock_clause(text: &str) -> Option<ParsedEffectClause> {
+fn try_parse_life_lock_clause(text: &str, ctx: &ParseContext) -> Option<ParsedEffectClause> {
     let lower = text.to_lowercase();
-    let (_, (possessor, _, _)) = (
+    let (_, (possessor, _)) = (
         take_until::<_, _, OracleError<'_>>(" life total"),
-        alt((tag(" life totals"), tag(" life total"))),
-        alt((tag(" can't change"), tag(" cannot change"))),
+        parse_life_lock_predicate,
     )
         .parse(lower.as_str())
         .ok()?;
-    let scope_filter = life_lock_scope_from_possessor(possessor.trim());
+    // CR 608.2c: the possessor is one noun phrase; a conjunction inside it means
+    // the text joins another instruction before the life lock ("they gain
+    // protection from everything and their life total can't change"), which
+    // the sequence splitter cuts at the conjunct (`starts_life_lock_clause`).
+    if nom_primitives::scan_contains(possessor, "and") {
+        return None;
+    }
+    let scope_filter = life_lock_scope_from_possessor(possessor.trim(), ctx);
     Some(build_life_lock_clause(scope_filter))
+}
+
+/// CR 119.7 + CR 119.8: " life total(s) can't change" — the predicate of a
+/// life-lock clause, after its possessor.
+fn parse_life_lock_predicate(
+    input: &str,
+) -> crate::parser::oracle_nom::error::OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            alt((tag(" life totals"), tag(" life total"))),
+            alt((tag(" can't change"), tag(" cannot change"))),
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 119.7 + CR 119.8: whether lowercase `text` opens a whole life-lock clause
+/// with a single possessive player noun phrase ("their life total can't change",
+/// "your life total can't change"), so a bare "and" before it joins two
+/// instructions (Teferi's Reproach).
+pub(super) fn starts_life_lock_clause(text: &str) -> bool {
+    (
+        alt((
+            tag::<_, _, OracleError<'_>>("your"),
+            tag("their"),
+            terminated(
+                alt((
+                    tag("that player"),
+                    tag("each player"),
+                    tag("each opponent"),
+                    tag("target player"),
+                    tag("target opponent"),
+                )),
+                alt((tag("\u{2019}s"), tag("'s"))),
+            ),
+        )),
+        parse_life_lock_predicate,
+    )
+        .parse(text)
+        .is_ok()
 }
 
 /// CR 119.7 + CR 119.8: Map the possessive subject of a "life total can't change"
@@ -9000,7 +9047,33 @@ fn try_parse_life_lock_clause(text: &str) -> Option<ParsedEffectClause> {
 ///
 /// Opponent forms are checked first so "your opponents'" is not misclassified as
 /// "your" (self-scope).
-fn life_lock_scope_from_possessor(possessor_lower: &str) -> TargetFilter {
+/// The bare third-person possessive "their" or "that player's", the whole possessor.
+fn possessor_is_their(possessor_lower: &str) -> bool {
+    alt((
+        tag::<_, _, OracleError<'_>>("their"),
+        recognize((tag("that player"), alt((tag("\u{2019}s"), tag("'s"))))),
+    ))
+    .and(eof)
+    .parse(possessor_lower)
+    .is_ok()
+}
+
+fn life_lock_scope_from_possessor(possessor_lower: &str, ctx: &ParseContext) -> TargetFilter {
+    // CR 608.2c + CR 115.1: "their" / "that player's" after an instruction that
+    // announced a player ("Choose target opponent. … their life total can't
+    // change", Teferi's Reproach) names that player.
+    if let Some(ControllerRef::DeclaredPlayer { group }) = ctx.declared_player_scope {
+        if possessor_is_their(possessor_lower) {
+            return TargetFilter::DeclaredPlayer { group };
+        }
+    }
+    // CR 608.2c: with the nearest earlier clause announcing a player ("Choose
+    // target opponent. Until that player's next turn, they gain protection from
+    // everything and their life total can't change.", Teferi's Reproach), "their"
+    // is that player, read as the bare "they" beside it is.
+    if ctx.prior_player_declaration && possessor_is_their(possessor_lower) {
+        return TargetFilter::ParentTargetController;
+    }
     if nom_primitives::scan_contains(possessor_lower, "opponent's")
         || nom_primitives::scan_contains(possessor_lower, "opponents'")
     {

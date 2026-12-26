@@ -176,7 +176,7 @@ fn parse_replacement_line_inner(
     // … . If you do, it enters with twice that many +1/+1 counters on it.")
     // reads both sentences into one replacement, so it dispatches above the
     // enters-with gate below.
-    if let Some(def) = parse_as_enters_mill(&norm_lower, &text) {
+    if let Some(def) = parse_as_enters_single_action(&norm_lower, &text) {
         return Some(def);
     }
     if let Some(def) = parse_as_enters_sacrifice_for_counters(&norm_lower, &text) {
@@ -1657,13 +1657,20 @@ fn parse_as_enters_exile_from_graveyards(
     )
 }
 
-/// CR 614.1c + CR 614.12: "As ~ enters, mill N cards [for each time it was
-/// kicked]." (Urborg Lhurgoyf) — a one-shot instruction performed as the
-/// permanent enters, before its characteristic-defining P/T is first read. It
-/// lowers to the same `Moved` self-replacement the Devour-shaped "As ~ enters,
-/// you may sacrifice …" line uses, with the mill as its execute. Only a plain
-/// mill is accepted; any other instruction stays a gap.
-fn parse_as_enters_mill(norm_lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
+/// CR 614.1c + CR 614.12: "As ~ enters, <instruction>." — a one-shot
+/// instruction performed as the permanent enters, before its
+/// characteristic-defining P/T is first read: "mill N cards [for each time it
+/// was kicked]" (Urborg Lhurgoyf) or "exile a <filter> card from your
+/// graveyard" (Living Lore, whose P/T and later cast read the card it exiled,
+/// CR 607.2a). It lowers to the same `Moved` self-replacement the Devour-shaped
+/// "As ~ enters, you may sacrifice …" line uses, with the instruction as its
+/// execute. Only a plain mill or a single-card exile from the controller's own
+/// graveyard is accepted; any other instruction (a chosen count, a rider, a
+/// fallback "If you can't") stays a gap.
+fn parse_as_enters_single_action(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
     let (rest, _) = (
         tag::<_, _, OracleError<'_>>("as "),
         alt((
@@ -1671,22 +1678,32 @@ fn parse_as_enters_mill(norm_lower: &str, original_text: &str) -> Option<Replace
             tag("this creature enters, "),
             tag("this permanent enters, "),
         )),
+        peek(alt((tag("mill "), tag("exile ")))),
     )
         .parse(norm_lower)
         .ok()?;
-    if !rest.starts_with("mill ") {
+    let action = parse_effect_chain(rest.trim_end_matches('.'), AbilityKind::Spell);
+    if action.sub_ability.is_some() || action.condition.is_some() {
         return None;
     }
-    let mill = parse_effect_chain(rest.trim_end_matches('.'), AbilityKind::Spell);
-    if mill.sub_ability.is_some() || mill.condition.is_some() {
-        return None;
-    }
-    if !matches!(&*mill.effect, Effect::Mill { .. }) {
+    let admitted = match &*action.effect {
+        Effect::Mill { .. } => true,
+        // CR 406.2 + CR 404.1: exactly one card, moved from the entering
+        // permanent's controller's graveyard to exile; a ranged count
+        // ("any number of", Sutured Ghoul) is not this shape.
+        Effect::ChangeZone {
+            origin: Some(Zone::Graveyard),
+            destination: Zone::Exile,
+            ..
+        } => action.multi_target.is_none(),
+        _ => false,
+    };
+    if !admitted {
         return None;
     }
     Some(
         ReplacementDefinition::new(ReplacementEvent::Moved)
-            .execute(mill)
+            .execute(action)
             .valid_card(TargetFilter::SelfRef)
             .destination_zone(Zone::Battlefield)
             .description(original_text.to_string()),

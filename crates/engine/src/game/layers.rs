@@ -1115,13 +1115,20 @@ pub fn prune_until_next_turn_effects(state: &mut GameState, active_player: Playe
     }
 
     let before = state.transient_continuous_effects.len();
+    // CR 611.2a: "until your next turn" ends as its controller's next turn
+    // begins; "until that player's next turn" carries the targeted player's
+    // resolution-time snapshot (`lower_target_scoped_duration`).
     state.transient_continuous_effects.retain(|e| {
-        !(matches!(
-            e.duration,
+        let ends_for = match e.duration {
             Duration::UntilNextTurnOf {
-                player: PlayerScope::Controller
-            }
-        ) && e.controller == active_player)
+                player: PlayerScope::Controller,
+            } => Some(e.controller),
+            Duration::UntilNextTurnOf {
+                player: PlayerScope::SpecificPlayer { id },
+            } => Some(id),
+            _ => None,
+        };
+        ends_for != Some(active_player)
     });
     if state.transient_continuous_effects.len() != before {
         state.layers_dirty.mark_full();
@@ -6001,6 +6008,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }

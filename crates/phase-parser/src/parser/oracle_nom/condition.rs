@@ -2465,6 +2465,49 @@ fn parse_speed_threshold_condition(input: &str) -> OracleResult<'_, StaticCondit
 /// The predicate is always "is poisoned" (or "are poisoned" for "you").
 /// Mirrors `parse_monarch_identity_subject` pattern.
 fn parse_player_poisoned_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    alt((
+        parse_attacked_players_poisoned_condition,
+        parse_single_player_poisoned_condition,
+    ))
+    .parse(input)
+}
+
+/// CR 122.1f + CR 506.2 + CR 508.6: "one or more players being attacked are
+/// poisoned" (Norn's Decree) — at least one player the attacking player of the
+/// trigger event is attacking has a poison counter. Population ×
+/// predicate: the attacked players are the `PlayerAttribute` relation, and the
+/// poison count is read per candidate.
+fn parse_attacked_players_poisoned_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = (
+        tag("one or more "),
+        alt((tag("players"), tag("player"))),
+        tag(" being attacked "),
+        alt((tag("are poisoned"), tag("is poisoned"))),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount {
+                    filter: PlayerFilter::PlayerAttribute {
+                        relation: PlayerRelation::AttackedByTriggeringPlayer,
+                        attr: Box::new(QuantityRef::PlayerCounter {
+                            kind: crate::types::player::PlayerCounterKind::Poison,
+                            scope: CountScope::ScopedPlayer,
+                        }),
+                        comparator: Comparator::GE,
+                        value: Box::new(QuantityExpr::Fixed { value: 1 }),
+                    },
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+    ))
+}
+
+fn parse_single_player_poisoned_condition(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, player) = alt((
         value(
             PlayerScope::Controller,

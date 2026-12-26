@@ -9179,6 +9179,15 @@ pub enum FilterProp {
     /// CR 400.7: Object entered the battlefield during this turn.
     /// Checks `entered_battlefield_turn == Some(current_turn)`.
     EnteredThisTurn,
+    /// CR 110.2 + CR 400.7: the player under whose control the object entered
+    /// the battlefield ("each creature that entered the battlefield under your
+    /// control this turn", Shaile, Dean of Radiance) — not its controller now.
+    /// Read from this turn's battlefield-entry ledger, so it answers only for an
+    /// object whose current incarnation entered this turn and fails closed for
+    /// any other; it composes with `EnteredThisTurn`.
+    EnteredUnderControlOf {
+        controller: ControllerRef,
+    },
     /// CR 302.6 + CR 508.1a: the object has been under its controller's control
     /// continuously since that player's most recent turn began (haste-INDEPENDENT
     /// — cares only about the continuity limb, unlike attack-eligibility's
@@ -9588,6 +9597,7 @@ impl FilterProp {
             | FilterProp::InAnyZone { .. }
             | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
+            | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
@@ -10924,6 +10934,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -11209,6 +11220,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -11536,6 +11548,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::InAnyZone { .. }
             | FilterProp::WasDealtDamageThisTurn { .. }
             | FilterProp::EnteredThisTurn
+            | FilterProp::EnteredUnderControlOf { .. }
             | FilterProp::ControlledContinuouslySinceTurnBegan
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::CardActionThisTurn { .. }
@@ -12263,6 +12276,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -14953,6 +14967,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         FilterProp::CastThisTurn { caster: controller }
         | FilterProp::ProtectorMatches { controller }
         | FilterProp::Owned { controller }
+        | FilterProp::EnteredUnderControlOf { controller }
         | FilterProp::MostPrevalentCreatureTypeIn {
             scope: controller, ..
         } => controller_ref_is_selected_dependent(controller, false),
@@ -18208,6 +18223,15 @@ pub enum PlayerRelation {
     Opponent,
     /// All players in the game.
     All,
+    /// CR 506.2 + CR 508.6 + CR 603.4: the players the attacking player of the
+    /// trigger event is attacking — "one or more players being attacked"
+    /// (Norn's Decree's "whenever a player attacks"). The live relation: a
+    /// creature that player controls is attacking the candidate as the
+    /// condition is checked, so it holds at the trigger and again on
+    /// resolution only while the attack lasts. Any player, the controller
+    /// included, can be attacked; a planeswalker or battle attack attacks no
+    /// player.
+    AttackedByTriggeringPlayer,
 }
 
 fn player_relation_all() -> PlayerRelation {
@@ -31590,6 +31614,12 @@ pub fn phase_out_or_in_filter_is_mass(filter: &TargetFilter) -> bool {
                 // supplies the declaration, so the object filter itself must not
                 // add a second, spurious creature target slot.
                 || filter_references_target_player(filter)
+                // CR 608.2c + CR 702.26b: "Choose target opponent. … All nonland
+                // permanents they control phase out." (Teferi's Reproach) anchors
+                // the population on the player an earlier instruction declared;
+                // that declaration is the only target, so the objects are
+                // expanded at resolution like the target-player form above.
+                || matches!(tf.controller, Some(ControllerRef::DeclaredPlayer { .. }))
         }
         _ => false,
     }
@@ -33747,6 +33777,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -34051,6 +34082,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -35717,6 +35749,22 @@ impl TargetFilter {
         }
     }
 
+    /// CR 303.4b + CR 301.5f: the leg of an attached-set population ("enchanted
+    /// creature and all Auras attached to it") that names the source's host:
+    /// the one disjunct that carries the "enchanted/equipped by the source"
+    /// relation. `None` for any other shape, including a disjunction where no
+    /// leg, or more than one, names the host.
+    pub fn attached_set_host_leg(&self) -> Option<&TargetFilter> {
+        let TargetFilter::Or { filters } = self else {
+            return None;
+        };
+        let mut host_legs = filters
+            .iter()
+            .filter(|leg| leg.contains_source_attachment_host());
+        let leg = host_legs.next()?;
+        host_legs.next().is_none().then_some(leg)
+    }
+
     /// CR 303.4b + CR 301.5f: this filter with its "enchanted/equipped by the
     /// source" relation removed, leaving the constraints the attachment host must
     /// still meet ("enchanted *creature*", "equipped creature *you control*").
@@ -36618,9 +36666,31 @@ impl AbilityDefinition {
                 .iter()
                 .any(|branch| branch.delayed_body_reads_creating_set(false))
             || self.sub_ability.as_deref().is_some_and(|next| {
-                !effect.publishes_direct_tracked_set()
-                    && next.delayed_body_reads_creating_set(false)
+                (!effect.publishes_direct_tracked_set()
+                    && next.delayed_body_reads_creating_set(false))
+                    || next.reads_exiled_set_not_published_by(effect)
             })
+    }
+
+    /// CR 603.7c + CR 608.2c + CR 400.7j: "If you do, return the other cards
+    /// exiled this way …" (Flickerform) after "return that card to the
+    /// battlefield" in the same delayed body. The earlier instruction publishes
+    /// only what it returned, never a card it exiled, so "exiled this way" names
+    /// the exile of the creating resolution, which the delayed ability must bind
+    /// as it is created.
+    fn reads_exiled_set_not_published_by(&self, preceding: &Effect) -> bool {
+        let names_exiled_set = match self.effect.as_ref() {
+            Effect::ChangeZone { target, .. } | Effect::ChangeZoneAll { target, .. } => matches!(
+                target,
+                TargetFilter::TrackedSetFiltered {
+                    id: TrackedSetId(0),
+                    caused_by: Some(ThisWayCause::Exiled),
+                    ..
+                }
+            ),
+            _ => false,
+        };
+        names_exiled_set && !preceding.publishes_exiled_cause_at_resolution()
     }
 }
 

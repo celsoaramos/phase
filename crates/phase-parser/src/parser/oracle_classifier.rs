@@ -1254,14 +1254,16 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
         return true;
     }
     // CR 614.1c + CR 614.12: "As ~ enters, mill N cards …" (Urborg Lhurgoyf)
-    // routes to `parse_replacement_line` (`parse_as_enters_mill`).
+    // and "As ~ enters, exile a … card from your graveyard" (Living Lore) route
+    // to `parse_replacement_line` (`parse_as_enters_single_action`).
     if (
         tag::<_, _, OracleError<'_>>("as "),
         alt((
-            tag("~ enters, mill "),
-            tag("this creature enters, mill "),
-            tag("this permanent enters, mill "),
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
         )),
+        alt((tag("mill "), tag("exile "))),
     )
         .parse(lower)
         .is_ok()

@@ -12093,6 +12093,11 @@ pub(crate) fn opponent_dealt_damage_matches(
                 return false;
             }
         }
+        crate::types::ability::PlayerRelation::AttackedByTriggeringPlayer => {
+            if !crate::game::players::matches_relation(state, player, controller, relation) {
+                return false;
+            }
+        }
     }
     let ctx = FilterContext::from_source_with_controller(ability_source_id, controller)
         .for_quantity_population();

@@ -13993,11 +13993,22 @@ impl EventModifiers {
 fn change_zone_moves_event_object(effect: &Effect) -> bool {
     !matches!(
         effect,
-        Effect::ChangeZone {
-            target: TargetFilter::Typed(_),
-            ..
-        }
+        Effect::ChangeZone { target, .. } if selects_objects_by_characteristics(target)
     )
+}
+
+/// CR 614.6 + CR 608.2c: a filter that names objects by their characteristics
+/// (a `Typed` filter, or a union/intersection of them: "an instant or sorcery
+/// card from your graveyard", Living Lore) selects other objects; it never
+/// names the replaced event's own object.
+pub(crate) fn selects_objects_by_characteristics(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(_) => true,
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            !filters.is_empty() && filters.iter().all(selects_objects_by_characteristics)
+        }
+        _ => false,
+    }
 }
 
 /// CR 614.1c: Compute the ProposedEvent modifications an ability would introduce.

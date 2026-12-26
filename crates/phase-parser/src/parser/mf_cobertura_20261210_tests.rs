@@ -4793,3 +4793,284 @@ fn choose_among_permanents_that_had_a_counter_put_on_them_this_way() {
         parsed.parse_warnings
     );
 }
+
+/// CR 702.35a + CR 601.2b + CR 601.2d: Avacyn's Judgment's madness branch
+/// re-divides X among "those permanents and/or players": it announces the base
+/// clause's targets itself, at most X of them, so a madness cast announces its
+/// targets and division for X, not for the base 2.
+#[test]
+fn madness_instead_redivides_x_among_the_announced_targets() {
+    use crate::types::ability::{AbilityCondition, CastVariantPaid, QuantityExpr, QuantityRef};
+    let parsed = parse(
+        "Madness {X}{R} (If you discard this card, discard it into exile. When you do, cast it for its madness cost or put it into your graveyard.)\nAvacyn's Judgment deals 2 damage divided as you choose among any number of targets. If this spell's madness cost was paid, it deals X damage divided as you choose among those permanents and/or players instead.",
+        "Avacyn's Judgment",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "no swallowed clause: {:?}",
+        parsed.parse_warnings
+    );
+    let spell = &parsed.abilities[0];
+    assert!(matches!(
+        &*spell.effect,
+        Effect::DealDamage {
+            target: TargetFilter::Any,
+            ..
+        }
+    ));
+    let madness = spell.sub_ability.as_ref().expect("the madness branch");
+    assert!(matches!(
+        &madness.condition,
+        Some(AbilityCondition::ConditionInstead { inner })
+            if matches!(
+                inner.as_ref(),
+                AbilityCondition::CastVariantPaid {
+                    variant: CastVariantPaid::Madness,
+                    ..
+                }
+            )
+    ));
+    let x = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    assert!(matches!(
+        &*madness.effect,
+        Effect::DealDamage {
+            amount,
+            target: TargetFilter::Any,
+            ..
+        } if *amount == x
+    ));
+    assert!(madness.distribute.is_some());
+    let count = madness.multi_target.as_ref().expect("its own target count");
+    assert_eq!(count.max, Some(x));
+}
+
+/// CR 506.2 + CR 508.6 + CR 603.4: "if one or more players being attacked are
+/// poisoned" (Norn's Decree) is an intervening-if over the players the
+/// triggering player is attacking, any player included, each read for poison.
+#[test]
+fn players_being_attacked_are_poisoned_is_an_attacked_players_count() {
+    use crate::types::ability::{
+        Comparator, CountScope, PlayerFilter, PlayerRelation, QuantityExpr, QuantityRef,
+        TriggerCondition,
+    };
+    use crate::types::player::PlayerCounterKind;
+    let parsed = parse(
+        "Whenever one or more creatures an opponent controls deal combat damage to you, that opponent gets a poison counter.\nWhenever a player attacks, if one or more players being attacked are poisoned, the attacking player draws a card.",
+        "Norn's Decree",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let attack = &parsed.triggers[1];
+    let execute = attack.execute.as_ref().expect("the draw");
+    assert!(matches!(&*execute.effect, Effect::Draw { .. }));
+    let Some(TriggerCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::PlayerCount { filter },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    }) = &attack.condition
+    else {
+        panic!("attacked-players condition: {:?}", attack.condition);
+    };
+    assert_eq!(
+        filter,
+        &PlayerFilter::PlayerAttribute {
+            relation: PlayerRelation::AttackedByTriggeringPlayer,
+            attr: Box::new(QuantityRef::PlayerCounter {
+                kind: PlayerCounterKind::Poison,
+                scope: CountScope::ScopedPlayer,
+            }),
+            comparator: Comparator::GE,
+            value: Box::new(QuantityExpr::Fixed { value: 1 }),
+        }
+    );
+}
+
+/// CR 110.2 + CR 400.7: "each creature that entered the battlefield under your
+/// control this turn" (Shaile, Dean of Radiance) names the entry controller and
+/// the entry turn; "this turn" belongs to the relative clause, not to a
+/// duration of the ability.
+#[test]
+fn entered_under_your_control_this_turn_is_the_entry_controller() {
+    use crate::types::ability::{ControllerRef, FilterProp, TargetFilter};
+    use crate::types::keywords::Keyword;
+    let parsed = parse(
+        "Flying, vigilance\n{T}: Put a +1/+1 counter on each creature that entered the battlefield under your control this turn.",
+        "Shaile, Dean of Radiance",
+        &[Keyword::Flying, Keyword::Vigilance],
+        &["Legendary", "Creature"],
+        &["Bird", "Cleric"],
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let ability = &parsed.abilities[0];
+    assert_eq!(ability.duration, None, "{ability:?}");
+    let Effect::PutCounterAll {
+        target: TargetFilter::Typed(typed),
+        ..
+    } = &*ability.effect
+    else {
+        panic!("{:?}", ability.effect);
+    };
+    assert_eq!(typed.controller, None, "any current controller");
+    assert!(typed
+        .properties
+        .contains(&FilterProp::EnteredUnderControlOf {
+            controller: ControllerRef::You
+        }));
+    assert!(typed.properties.contains(&FilterProp::EnteredThisTurn));
+}
+
+/// CR 614.1c + CR 607.2a: "As this creature enters, exile an instant or sorcery
+/// card from your graveyard." (Living Lore) is an entry replacement whose
+/// execute is the single-card exile its P/T and later cast read. A ranged
+/// exile ("any number of", Sutured Ghoul) is not this shape and stays a gap.
+#[test]
+fn as_enters_exile_from_your_graveyard_is_an_entry_replacement() {
+    use crate::types::replacements::ReplacementEvent;
+    use crate::types::zones::Zone;
+    let parsed = parse(
+        "As this creature enters, exile an instant or sorcery card from your graveyard.\nLiving Lore's power and toughness are each equal to the exiled card's mana value.\nWhenever this creature deals combat damage, you may sacrifice it. If you do, you may cast the exiled card without paying its mana cost.",
+        "Living Lore",
+        &[],
+        &["Creature"],
+        &["Avatar"],
+    );
+    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+    assert_eq!(parsed.replacements.len(), 1, "{parsed:#?}");
+    let replacement = &parsed.replacements[0];
+    assert_eq!(replacement.event, ReplacementEvent::Moved);
+    assert_eq!(replacement.valid_card, Some(TargetFilter::SelfRef));
+    assert_eq!(replacement.destination_zone, Some(Zone::Battlefield));
+    let execute = replacement.execute.as_ref().expect("execute");
+    assert!(
+        matches!(
+            &*execute.effect,
+            Effect::ChangeZone {
+                origin: Some(Zone::Graveyard),
+                destination: Zone::Exile,
+                ..
+            }
+        ),
+        "{:?}",
+        execute.effect
+    );
+
+    let ghoul = parse(
+        "Trample\nAs this creature enters, exile any number of creature cards from your graveyard.",
+        "Sutured Ghoul",
+        &[crate::types::keywords::Keyword::Trample],
+        &["Creature"],
+        &["Zombie"],
+    );
+    assert!(ghoul.replacements.is_empty(), "{:?}", ghoul.replacements);
+}
+
+/// CR 608.2c + CR 608.2d: "You may put a land card from among them onto the
+/// battlefield" after an exile of the top cards (Aminatou's Augury) picks ONE
+/// member of the exiled set; "put all land cards from among them" moves the
+/// whole matching set.
+#[test]
+fn a_card_from_among_them_is_a_single_pick_from_the_set() {
+    let sub_effect = |text: &str| {
+        let parsed = parse(text, "Teste", &[], &["Sorcery"], &[]);
+        let sub = parsed.abilities[0]
+            .sub_ability
+            .as_ref()
+            .unwrap_or_else(|| panic!("{parsed:#?}"));
+        (*sub.effect).clone()
+    };
+    let single = sub_effect(
+        "Exile the top eight cards of your library. You may put a land card from among them onto the battlefield.",
+    );
+    assert!(
+        matches!(
+            &single,
+            Effect::ChangeZone {
+                target: TargetFilter::TrackedSetFiltered { .. },
+                ..
+            }
+        ),
+        "{single:?}"
+    );
+    let mass = sub_effect(
+        "Exile the top eight cards of your library. Put all land cards from among them onto the battlefield.",
+    );
+    assert!(
+        matches!(
+            &mass,
+            Effect::ChangeZoneAll {
+                target: TargetFilter::TrackedSetFiltered { .. },
+                ..
+            }
+        ),
+        "{mass:?}"
+    );
+}
+
+/// CR 706.3b + CR 608.2c + CR 113.7: Journey to the Lost City's rows parse
+/// whole. The 10—19 row counts the creature cards among the exiled cards; the
+/// 20 row's "sacrifice it" follows a plural mass move, so "it" is the
+/// enchantment itself.
+#[test]
+fn journey_to_the_lost_city_rows_parse_whole() {
+    let text = "At the beginning of your upkeep, exile the top four cards of your library, then roll a d20.\n1\u{2014}9 | You may put a land card from among those cards onto the battlefield.\n10\u{2014}19 | Create a 2/2 green Wolf creature token, then put a +1/+1 counter on it for each creature card among those cards.\n20 | Put all permanent cards exiled with this enchantment onto the battlefield, then sacrifice it.";
+    let parsed = parse(text, "Journey to the Lost City", &[], &["Enchantment"], &[]);
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(r#""type":"Sacrifice","target":{"type":"SelfRef"}"#),
+        "{json}"
+    );
+    assert!(
+        json.contains(r#""type":"FilteredTrackedSetSize""#),
+        "{json}"
+    );
+    // The 1—9 row picks one land, never a mass move of the exiled lands.
+    assert_eq!(
+        json.matches(r#""type":"ChangeZoneAll""#).count(),
+        1,
+        "{json}"
+    );
+}
+
+/// CR 611.2a + CR 608.2c + CR 119.7 + CR 119.8: Teferi's Reproach —
+/// "until that player's next turn" is the targeted opponent's window, and
+/// "their life total" and "they control" name that opponent, not the caster.
+#[test]
+fn teferis_reproach_binds_every_clause_to_the_target_opponent() {
+    let text = "Choose target opponent. Until that player's next turn, they gain protection from everything and their life total can't change. All nonland permanents they control phase out. (While they're phased out, they're treated as though they don't exist. They phase in before that player untaps during their next untap step.)\nExile Teferi's Reproach.";
+    let parsed = parse(text, "Teferi's Reproach", &[], &["Instant"], &[]);
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(!json.contains("Unimplemented"), "{json}");
+    assert!(
+        json.contains(r#""UntilNextTurnOf":{"player":{"type":"Target"}}"#),
+        "{json}"
+    );
+    assert!(
+        json.contains(r#""mode":"CantLoseLife","affected":{"type":"DeclaredPlayer","group":0}"#),
+        "{json}"
+    );
+    assert!(
+        json.contains(r#""controller":{"DeclaredPlayer":{"group":0}}"#),
+        "{json}"
+    );
+    assert!(!json.contains(r#""controller":"You""#), "{json}");
+}

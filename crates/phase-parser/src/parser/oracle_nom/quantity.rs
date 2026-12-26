@@ -279,7 +279,9 @@ pub(in crate::parser) fn player_property_leader_filter(
                 PlayerRelation::Opponent => PlayerScope::Opponent {
                     aggregate: AggregateFunction::Max,
                 },
-                PlayerRelation::Controller => return None,
+                PlayerRelation::Controller | PlayerRelation::AttackedByTriggeringPlayer => {
+                    return None
+                }
             };
             Some(PlayerFilter::PlayerAttribute {
                 relation,
@@ -4418,6 +4420,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -5721,7 +5724,7 @@ fn parse_for_each_life_change_players(input: &str) -> OracleResult<'_, QuantityR
         // The population axis above yields only Opponent or All; a Controller
         // population has no "for each player" reading and is not constructible
         // here. Fail closed rather than fabricate a filter.
-        (PlayerRelation::Controller, _) => {
+        (PlayerRelation::Controller | PlayerRelation::AttackedByTriggeringPlayer, _) => {
             return Err(oracle_err(input));
         }
     };

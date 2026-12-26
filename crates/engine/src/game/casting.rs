@@ -1443,6 +1443,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::DealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
@@ -13119,6 +13120,17 @@ fn prepare_spell_cast_announced_inner(
         }
     }
 
+    // CR 601.2b + CR 601.2c + CR 601.2d: the alternative cost is chosen before
+    // the targets and the division are announced, so a spell whose instruction
+    // an "if this spell's <variant> cost was paid, ... instead" branch replaces
+    // announces that branch's targets when cast for that cost.
+    if let Some(def) = ability_def.as_mut() {
+        select_announced_cast_variant_branch(
+            def,
+            super::casting_costs::cast_variant_paid_marker(casting_variant),
+        );
+    }
+
     // CR 702.113a: When casting with Awaken, append the awaken rider to the tail
     // of the spell's ability tree so the printed effect resolves first, then "put
     // N +1/+1 counters on target land you control; that land becomes a 0/0
@@ -17373,6 +17385,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::WasDealtDamageThisTurn { .. }
                 | FilterProp::DealtDamageThisTurn { .. }
                 | FilterProp::EnteredThisTurn
+                | FilterProp::EnteredUnderControlOf { .. }
                 | FilterProp::ControlledContinuouslySinceTurnBegan
                 | FilterProp::ZoneChangedThisTurn { .. }
                 | FilterProp::CardActionThisTurn { .. }
@@ -25514,6 +25527,62 @@ pub(crate) fn requires_additional_cost_declaration_before_targets(
         node = current.sub_ability.as_deref();
     }
     false
+}
+
+/// CR 601.2b + CR 601.2c + CR 601.2d + CR 608.2c: a spell cast for an
+/// alternative cost whose instruction is replaced by a branch gated on paying
+/// that cost ("If this spell's madness cost was paid, it deals X damage divided
+/// as you choose among those permanents and/or players instead" — Avacyn's
+/// Judgment) follows that branch, and the branch announces its own targets and
+/// division. The cost is announced before targets (CR 601.2b), so the branch
+/// replaces the instruction as the spell is cast: a copy copies the announced
+/// choices with it (CR 707.10). Cast any other way, the branch cannot happen
+/// and announces nothing, so it is dropped and the instruction keeps its own
+/// targets. Only a branch that announces its own targets is routed here; a
+/// branch that reads the instruction's targets ("that creature") keeps the
+/// resolution-time swap.
+fn select_announced_cast_variant_branch(
+    def: &mut AbilityDefinition,
+    paid: Option<crate::types::ability::CastVariantPaid>,
+) {
+    if def.kind != AbilityKind::Spell
+        || def.modal.is_some()
+        || !def.mode_abilities.is_empty()
+        || def.else_ability.is_some()
+    {
+        return;
+    }
+    let Some(branch) = def.sub_ability.as_deref() else {
+        return;
+    };
+    let Some(AbilityCondition::ConditionInstead { inner }) = &branch.condition else {
+        return;
+    };
+    let AbilityCondition::CastVariantPaid {
+        variant,
+        subject: crate::types::ability::ObjectScope::Source,
+    } = inner.as_ref()
+    else {
+        return;
+    };
+    let announces_own_targets = branch
+        .effect
+        .target_filter()
+        .is_some_and(|filter| !filter.is_context_ref());
+    if !announces_own_targets {
+        return;
+    }
+    if paid != Some(*variant) {
+        let after = def.sub_ability.take().and_then(|branch| branch.sub_ability);
+        def.sub_ability = after;
+        return;
+    }
+    let mut announced = branch.clone();
+    announced.condition = None;
+    announced.kind = def.kind;
+    announced.description = def.description.take();
+    announced.sub_link = def.sub_link.clone();
+    *def = announced;
 }
 
 /// CR 702.174a / CR 601.2b: Gift is always announced before targets when present.
@@ -40728,6 +40797,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn { .. }
         | FilterProp::EnteredThisTurn
+        | FilterProp::EnteredUnderControlOf { .. }
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::CardActionThisTurn { .. }
