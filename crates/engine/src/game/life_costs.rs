@@ -42,7 +42,8 @@ use crate::game::effects::life::{
     ReplacementDeferred,
 };
 use crate::game::static_abilities::{
-    player_cant_pay_life_as_cost, player_has_cant_gain_life, player_has_cant_lose_life,
+    player_cant_pay_life_as_cost, player_cant_pay_life_as_cost_for, player_has_cant_gain_life,
+    player_has_cant_lose_life, LifeCostPurpose,
 };
 use crate::types::ability::{CostRecipientSelection, TargetFilter};
 use crate::types::events::GameEvent;
@@ -264,25 +265,73 @@ pub(crate) fn pay_life_as_cost_with_prohibition_board(
 }
 
 /// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b: Can this player pay `amount`
-/// life specifically as a spell-casting or activation cost?
+/// life specifically as a spell-casting or (non-mana) activation cost?
 pub fn can_pay_life_cast_or_activation_cost(
     state: &GameState,
     player: PlayerId,
     amount: u32,
 ) -> bool {
+    can_pay_life_cast_or_activation_cost_for(state, player, amount, LifeCostPurpose::SpellOrAbility)
+}
+
+/// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b + CR 605.1a: Can this player
+/// pay `amount` life as a cost paid for `purpose`?
+pub fn can_pay_life_cast_or_activation_cost_for(
+    state: &GameState,
+    player: PlayerId,
+    amount: u32,
+    purpose: LifeCostPurpose,
+) -> bool {
     can_pay_life_cost(state, player, amount)
-        && (amount == 0 || !player_cant_pay_life_as_cost(state, player))
+        && (amount == 0 || !player_cant_pay_life_as_cost_for(state, player, purpose))
+}
+
+/// CR 605.1a: What the life cost of `source`'s ability at `ability_index` is
+/// paid for — a spell (no index) or a non-mana ability, or a mana ability.
+pub(crate) fn life_cost_purpose_of_ability(
+    state: &GameState,
+    source: ObjectId,
+    ability_index: Option<usize>,
+) -> LifeCostPurpose {
+    let is_mana_ability = ability_index
+        .and_then(|index| state.objects.get(&source)?.abilities.get(index))
+        .is_some_and(super::mana_abilities::is_mana_ability);
+    if is_mana_ability {
+        LifeCostPurpose::ManaAbility
+    } else {
+        LifeCostPurpose::SpellOrAbility
+    }
 }
 
 /// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b: Pay life specifically as a
-/// spell-casting or activation cost, applying direct "can't pay life" statics.
+/// spell-casting or (non-mana) activation cost, applying direct "can't pay
+/// life" statics.
 pub fn pay_life_as_cast_or_activation_cost(
     state: &mut GameState,
     player: PlayerId,
     amount: u32,
     events: &mut Vec<GameEvent>,
 ) -> PayLifeCostResult {
-    if amount > 0 && player_cant_pay_life_as_cost(state, player) {
+    pay_life_as_cast_or_activation_cost_for(
+        state,
+        player,
+        amount,
+        LifeCostPurpose::SpellOrAbility,
+        events,
+    )
+}
+
+/// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b + CR 605.1a: Pay life as a
+/// cost paid for `purpose`, applying direct "can't pay life" statics and their
+/// mana-ability exemption.
+pub fn pay_life_as_cast_or_activation_cost_for(
+    state: &mut GameState,
+    player: PlayerId,
+    amount: u32,
+    purpose: LifeCostPurpose,
+    events: &mut Vec<GameEvent>,
+) -> PayLifeCostResult {
+    if amount > 0 && player_cant_pay_life_as_cost_for(state, player, purpose) {
         return PayLifeCostResult::Prohibited;
     }
     pay_life_as_cost(state, player, amount, events)
@@ -443,6 +492,7 @@ mod tests {
             .push(StaticDefinition::new(StaticMode::CantPayCost {
                 who: ProhibitionScope::AllPlayers,
                 cost: CostPaymentProhibition::PayLife,
+                exemption: crate::types::statics::ActivationExemption::None,
             }));
     }
 

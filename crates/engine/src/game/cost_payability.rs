@@ -1781,7 +1781,14 @@ impl AbilityCostLegPayability for AbilityCost {
             AbilityCost::PayLife { amount } => {
                 let resolved =
                     super::quantity::resolve_quantity(state, amount, player, source).max(0) as u32;
-                super::life_costs::can_pay_life_cast_or_activation_cost(state, player, resolved)
+                // CR 605.1a: a mana ability's life cost escapes a "can't pay
+                // life … to activate abilities that aren't mana abilities" lock.
+                super::life_costs::can_pay_life_cast_or_activation_cost_for(
+                    state,
+                    player,
+                    resolved,
+                    super::life_costs::life_cost_purpose_of_ability(state, source, ability_index),
+                )
             }
             // CR 601.2b: Discard requires a choice of card from hand.
             // For `self_ref`, the source card itself must still be in hand.

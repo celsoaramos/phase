@@ -15281,6 +15281,7 @@ pub(super) fn reserved_payment_state(
                     cost: crate::types::statics::CostPaymentProhibition::Sacrifice {
                         filter: TargetFilter::SelfRef,
                     },
+                    exemption: ActivationExemption::None,
                 })),
             }],
             None,

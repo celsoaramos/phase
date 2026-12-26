@@ -1004,6 +1004,7 @@ mod tests {
                         cost: CostPaymentProhibition::Sacrifice {
                             filter: TargetFilter::Typed(TypedFilter::creature()),
                         },
+                        exemption: engine::types::statics::ActivationExemption::None,
                     }));
             }
             let (obj, card) = spell(

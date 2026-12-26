@@ -32218,6 +32218,7 @@ mod tests {
                                     TypedFilter::creature().into()
                                 },
                             },
+                            exemption: crate::types::statics::ActivationExemption::None,
                         });
                 }
                 let mut runner = scenario.build();

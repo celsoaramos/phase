@@ -8,7 +8,7 @@ use crate::parser::oracle_nom::error::oracle_err;
 use crate::types::ability::{CastTimingPermission, PlayerScope};
 use crate::types::event_kinds::PlayerActionKind;
 use crate::types::mana::{ManaCost, ManaCostShard};
-use nom::combinator::verify;
+use nom::combinator::{success, verify};
 
 /// CR 602.1: Parse the leading keyword of a "<Keyword> abilities of …" class-wide
 /// activation cost-modification static, returning the canonical keyword string that
@@ -318,40 +318,71 @@ pub(crate) fn parse_activated_cost_reduction_minimum_mana(lower: &str) -> Option
     .map(|(_, minimum)| minimum)
 }
 
+/// CR 118.3 + CR 119.4b + CR 601.2h + CR 602.2b: "<subject> can't pay life
+/// [or sacrifice <filter>] to cast spells or [to] activate abilities [that
+/// aren't mana abilities]" — Yasharn's and Angel of Jubilation's class, and
+/// Karn's Sylex's life lock. CR 605.1a: the "that aren't mana abilities" tail
+/// leaves mana abilities' costs payable.
 pub(crate) fn parse_cost_payment_prohibition_statics(
     tp: &TextPair<'_>,
     text: &str,
 ) -> Option<Vec<StaticDefinition>> {
     let (who, predicate) = strip_casting_prohibition_subject(tp.lower)?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>("can't pay life or sacrifice ")
-        .parse(predicate)
-        .ok()?;
-    let (after_suffix, filter_text) = terminated(
-        take_until::<_, _, OracleError<'_>>(" to cast spells or activate abilities"),
-        tag::<_, _, OracleError<'_>>(" to cast spells or activate abilities"),
+    let (_, (sacrifice_text, exemption)) = preceded(
+        tag::<_, _, OracleError<'_>>("can't pay life"),
+        (
+            opt(preceded(
+                tag(" or sacrifice "),
+                take_until(" to cast spells or "),
+            )),
+            terminated(
+                preceded(
+                    (
+                        tag(" to cast spells or "),
+                        opt(tag("to ")),
+                        tag("activate abilities"),
+                    ),
+                    alt((
+                        value(
+                            ActivationExemption::ManaAbilities,
+                            tag(" that aren't mana abilities"),
+                        ),
+                        success(ActivationExemption::None),
+                    )),
+                ),
+                (opt(tag(".")), eof),
+            ),
+        ),
     )
-    .parse(rest)
+    .parse(predicate)
     .ok()?;
-    let (_, _) = (opt(tag::<_, _, OracleError<'_>>(".")), eof)
-        .parse(after_suffix)
-        .ok()?;
-    let (filter, filter_remainder) = parse_type_phrase_folding(filter_text.trim());
-    if !filter_remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
-        return None;
-    }
 
-    Some(vec![
-        StaticDefinition::new(StaticMode::CantPayCost {
-            who: who.clone(),
-            cost: CostPaymentProhibition::PayLife,
-        })
-        .description(text.to_string()),
-        StaticDefinition::new(StaticMode::CantPayCost {
-            who,
-            cost: CostPaymentProhibition::Sacrifice { filter },
-        })
-        .description(text.to_string()),
-    ])
+    let mut defs = vec![StaticDefinition::new(StaticMode::CantPayCost {
+        who: who.clone(),
+        cost: CostPaymentProhibition::PayLife,
+        exemption,
+    })
+    .description(text.to_string())];
+    if let Some(filter_text) = sacrifice_text {
+        // CR 605.1a: the mana-ability exemption is honored by the pay-life
+        // check only; a sacrifice lock with that tail stays a gap.
+        if exemption != ActivationExemption::None {
+            return None;
+        }
+        let (filter, filter_remainder) = parse_type_phrase_folding(filter_text.trim());
+        if !filter_remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+            return None;
+        }
+        defs.push(
+            StaticDefinition::new(StaticMode::CantPayCost {
+                who,
+                cost: CostPaymentProhibition::Sacrifice { filter },
+                exemption,
+            })
+            .description(text.to_string()),
+        );
+    }
+    Some(defs)
 }
 
 /// CR 701.21a + CR 101.2: Parse the player-scoped sacrifice prohibition

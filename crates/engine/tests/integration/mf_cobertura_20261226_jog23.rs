@@ -960,3 +960,174 @@ fn ral_zarek_guest_lecturer_makes_the_target_skip_one_turn_per_heads() {
     }
     assert!(seen.len() >= 3, "several heads counts: {seen:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Karn's Sylex {3} Legendary Artifact; verbatim Scryfall Oracle text. Mana
+// Confluence and Arguel's Blood Fast (front face) are verbatim too.
+// ---------------------------------------------------------------------------
+
+const KARNS_SYLEX: &str = "Karn's Sylex enters tapped.\nPlayers can't pay life to cast spells \
+or to activate abilities that aren't mana abilities.\n{X}, {T}, Exile Karn's Sylex: Destroy each \
+nonland permanent with mana value X or less. Activate only as a sorcery.";
+const MANA_CONFLUENCE: &str = "{T}, Pay 1 life: Add one mana of any color.";
+const ARGUELS_BLOOD_FAST: &str = "{1}{B}, Pay 2 life: Draw a card.\nAt the beginning of your \
+upkeep, if you have 5 or less life, you may transform Arguel's Blood Fast.";
+
+/// Three players; P2 controls Karn's Sylex when `sylex`. P0 holds Mana
+/// Confluence, two Swamps and Arguel's Blood Fast.
+fn sylex_board(sylex: bool) -> (GameRunner, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Your Card"; 4]);
+    if sylex {
+        sc.add_artifact_from_oracle(PlayerId(2), "Karn's Sylex", KARNS_SYLEX);
+    }
+    let confluence = sc
+        .add_land_from_oracle(P0, "Mana Confluence", MANA_CONFLUENCE)
+        .id();
+    sc.add_basic_land(P0, ManaColor::Black);
+    sc.add_basic_land(P0, ManaColor::Black);
+    let blood_fast = sc
+        .add_enchantment_from_oracle(P0, "Arguel's Blood Fast", ARGUELS_BLOOD_FAST)
+        .id();
+    (sc.build(), confluence, blood_fast)
+}
+
+fn activate_blood_fast(
+    runner: &mut GameRunner,
+    blood_fast: ObjectId,
+) -> Result<(), engine::game::engine::EngineError> {
+    use engine::types::game_state::CastPaymentMode;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: blood_fast,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .map(|_| ())
+}
+
+#[test]
+fn karns_sylex_stops_paying_life_for_a_non_mana_ability() {
+    // CR 118.3 + CR 602.2b: Arguel's Blood Fast's "Pay 2 life" can't be paid.
+    let (mut runner, _, blood_fast) = sylex_board(true);
+    let offered = engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .any(|action| {
+            matches!(action, GameAction::ActivateAbility { source_id, .. } if source_id == blood_fast)
+        });
+    assert!(!offered, "the life cost can't be paid, so it isn't offered");
+    let hand = runner.state().players[0].hand.len();
+    let _ = activate_blood_fast(&mut runner, blood_fast);
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().players[0].life, 20, "no life was paid");
+    assert_eq!(runner.state().players[0].hand.len(), hand, "no card drawn");
+
+    // Control: without the Sylex the same activation pays 2 life and draws.
+    let (mut runner, _, blood_fast) = sylex_board(false);
+    let hand = runner.state().players[0].hand.len();
+    activate_blood_fast(&mut runner, blood_fast).expect("payable without the Sylex");
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().players[0].life, 18);
+    assert_eq!(runner.state().players[0].hand.len(), hand + 1);
+}
+
+#[test]
+fn karns_sylex_lets_a_mana_ability_pay_its_life() {
+    // CR 605.1a: Mana Confluence's ability is a mana ability, so its life is
+    // still paid.
+    use engine::types::game_state::{CastPaymentMode, ManaChoice};
+    use engine::types::mana::ManaType;
+    let (mut runner, confluence, _) = sylex_board(true);
+    let index = runner.state().objects[&confluence]
+        .abilities
+        .iter()
+        .position(engine::types::ability::is_mana_ability)
+        .expect("Mana Confluence has a mana ability");
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: confluence,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::ChooseManaColor { .. }
+    ) {
+        act(
+            &mut runner,
+            GameAction::ChooseManaColor {
+                choice: ManaChoice::SingleColor(ManaType::Red),
+                count: 1,
+            },
+        );
+    }
+    assert_eq!(runner.state().players[0].life, 19, "the 1 life was paid");
+    assert!(runner.state().objects[&confluence].tapped);
+    assert_eq!(runner.state().players[0].mana_pool.total(), 1);
+}
+
+#[test]
+fn karns_sylex_destroys_each_nonland_permanent_of_mana_value_x_or_less() {
+    // CR 107.3 + CR 602.2: X = 2 is paid; each nonland permanent of mana value
+    // 2 or less is destroyed, the 3-drop and the lands stay, and the Sylex is
+    // exiled as a cost.
+    use engine::types::game_state::CastPaymentMode;
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    let sylex = sc
+        .add_artifact_from_oracle(P0, "Karn's Sylex", KARNS_SYLEX)
+        .id();
+    for _ in 0..2 {
+        sc.add_basic_land(P0, ManaColor::Red);
+    }
+    let two = sc
+        .add_creature(P1, "Two Drop", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![],
+        })
+        .id();
+    let mine = sc
+        .add_creature(P0, "One Drop", 1, 1)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![],
+        })
+        .id();
+    let three = sc
+        .add_creature(PlayerId(2), "Three Drop", 3, 3)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 3,
+            shards: vec![],
+        })
+        .id();
+    let mut runner = sc.build();
+    act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: sylex,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseXValue { .. } => {
+                act(&mut runner, GameAction::ChooseX { value: 2 });
+            }
+            WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            _ => break,
+        }
+    }
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    assert_eq!(state.objects[&sylex].zone, Zone::Exile);
+    assert_eq!(state.objects[&two].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&mine].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&three].zone, Zone::Battlefield);
+}

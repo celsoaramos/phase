@@ -15815,6 +15815,7 @@ fn cant_pay_cost_sacrifice_filters_forbidden_permanents_only() {
                             .with_type(TypeFilter::Non(Box::new(TypeFilter::Land))),
                     ),
                 },
+                exemption: crate::types::statics::ActivationExemption::None,
             },
         ));
 
