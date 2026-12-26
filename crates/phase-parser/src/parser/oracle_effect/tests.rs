@@ -44332,39 +44332,43 @@ fn extra_turn_count_rejects_values_above_i32_max() {
     ));
 }
 
+/// CR 705.2 + CR 500.7: "take an extra turn after this one for each coin that
+/// comes up heads" (Ral Zarek) is one extra-turn instruction counted by the
+/// run's heads after the five flips, not a per-heads branch of the run.
 #[test]
-fn ral_zarek_coin_result_shell_preserves_singular_extra_turn_count() {
+fn ral_zarek_extra_turns_count_the_heads_after_the_run() {
     let def = parse_effect_chain(
         "Flip five coins. Take an extra turn after this one for each coin that comes up heads.",
         AbilityKind::Activated,
     );
     let Effect::FlipCoins {
         flips: CoinFlipRun::Exactly { count },
-        win_effect: Some(win_effect),
+        win_effect: None,
         lose_effect: None,
         ..
     } = def.effect.as_ref()
     else {
-        panic!("expected FlipCoins, got {:?}", def.effect);
+        panic!(
+            "expected FlipCoins without a per-heads branch, got {:?}",
+            def.effect
+        );
     };
     assert_eq!(count, &QuantityExpr::Fixed { value: 5 });
-    assert!(matches!(
-        win_effect.effect.as_ref(),
-        Effect::ExtraTurn {
-            target: TargetFilter::Controller,
-            count: QuantityExpr::Fixed { value: 1 },
-        }
-    ));
-}
-
-#[test]
-fn coin_heads_quantifier_uses_the_final_for_each_clause() {
-    assert_eq!(
-        strip_trailing_coin_heads_quantifier(
-            "For each player, draw a card for each coin that comes up heads."
+    let turns = def.sub_ability.as_deref().expect("the extra turns follow");
+    assert!(
+        matches!(
+            turns.effect.as_ref(),
+            Effect::ExtraTurn {
+                target: TargetFilter::Controller,
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::CoinFlipsWon
+                },
+            }
         ),
-        Some("For each player, draw a card")
+        "{:?}",
+        turns.effect
     );
+    assert!(turns.repeat_for.is_none());
 }
 
 #[test]
@@ -61920,52 +61924,42 @@ fn labeled_choice_parses_master_of_ceremonies_choose_clause() {
     }
 }
 
-/// CR 705 + CR 614.10: Ral Zarek, Guest Lecturer [-7] — "Flip five coins.
+/// CR 705.2 + CR 614.10: Ral Zarek, Guest Lecturer [-7] — "Flip five coins.
 /// Target opponent skips their next X turns, where X is the number of coins
-/// that came up heads." parses into a single `FlipCoins { count: 5,
-/// win_effect: SkipNextTurn { opponent, 1 } }`. The heads-count multiplier
-/// comes from the outer `FlipCoins` loop invoking the win_effect once per
-/// heads — the inner SkipNextTurn.count is normalized to 1.
+/// that came up heads." The run keeps no per-heads branch; X binds to the
+/// heads count, read once after the five flips.
 #[test]
 fn ral_zarek_flip_five_coins_skip_turn_per_heads() {
     let def = parse_effect_chain(
             "Flip five coins. Target opponent skips their next X turns, where X is the number of coins that came up heads.",
             AbilityKind::Activated,
         );
-
     let Effect::FlipCoins {
         flips: CoinFlipRun::Exactly { count },
-        win_effect,
-        lose_effect,
+        win_effect: None,
+        lose_effect: None,
         ..
     } = &*def.effect
     else {
-        panic!("expected FlipCoins, got {:?}", def.effect);
+        panic!("expected FlipCoins without branches, got {:?}", def.effect);
     };
-
-    assert_eq!(
-        count,
-        &crate::types::ability::QuantityExpr::Fixed { value: 5 },
-        "expected 5-flip count",
-    );
-    assert!(lose_effect.is_none(), "no lose_effect expected");
-
-    let win = win_effect
-        .as_ref()
-        .expect("win_effect should carry the SkipNextTurn")
-        .as_ref();
+    assert_eq!(count, &QuantityExpr::Fixed { value: 5 });
+    let skip = def
+        .sub_ability
+        .as_deref()
+        .expect("the skip follows the run");
     let Effect::SkipNextTurn {
         target: skip_target,
         count: skip_count,
-    } = &*win.effect
+    } = &*skip.effect
     else {
-        panic!("expected SkipNextTurn as win_effect, got {:?}", win.effect);
+        panic!("expected SkipNextTurn, got {:?}", skip.effect);
     };
-    // count normalized to 1 because outer FlipCoins already loops per heads.
     assert_eq!(
         skip_count,
-        &crate::types::ability::QuantityExpr::Fixed { value: 1 },
-        "inner skip count must be normalized to 1",
+        &QuantityExpr::Ref {
+            qty: QuantityRef::CoinFlipsWon
+        }
     );
     assert!(
         matches!(

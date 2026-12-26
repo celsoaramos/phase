@@ -854,3 +854,109 @@ fn mirror_march_copies_once_per_win_all_hasty_and_all_exiled() {
     }
     assert!(seen_many);
 }
+
+// ---------------------------------------------------------------------------
+// Ral Zarek {2}{W}{U} Legendary Planeswalker — Ral (4) and Ral Zarek, Guest
+// Lecturer {1}{B}{B} Legendary Planeswalker — Ral (3); verbatim Scryfall
+// Oracle text. Both −7s count the coins that came up heads after the flips.
+// ---------------------------------------------------------------------------
+
+const RAL_ZAREK: &str = "+1: Tap target permanent, then untap another target permanent.\n\
+−2: Ral Zarek deals 3 damage to any target.\n\
+−7: Flip five coins. Take an extra turn after this one for each coin that comes up heads.";
+
+const RAL_ZAREK_GUEST_LECTURER: &str = "+1: Surveil 2.\n\
+−1: Any number of target players each discard a card.\n\
+−2: Return target creature card with mana value 3 or less from your graveyard to the battlefield.\n\
+−7: Flip five coins. Target opponent skips their next X turns, where X is the number of coins that came up heads.";
+
+/// Three players. P0 activates the −7 (`index`) of a planeswalker with 8
+/// loyalty, answering target prompts with `targets`. Returns the coins that
+/// came up heads and the flips.
+fn ral_ultimate(
+    seed: u64,
+    name: &str,
+    text: &str,
+    index: usize,
+    targets: &[TargetRef],
+) -> (GameRunner, usize, usize) {
+    let mut sc = GameScenario::new_n_player(3, seed);
+    sc.at_phase(Phase::PreCombatMain);
+    let ral = sc
+        .add_planeswalker_from_oracle(P0, name, "Ral", 8, text)
+        .id();
+    let mut runner = sc.build();
+    let mut events = act(
+        &mut runner,
+        GameAction::ActivateAbility {
+            source_id: ral,
+            ability_index: index,
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => events.extend(act(
+                &mut runner,
+                GameAction::SelectTargets {
+                    targets: targets.to_vec(),
+                },
+            )),
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                events.extend(act(&mut runner, GameAction::PassPriority));
+            }
+            _ => break,
+        }
+    }
+    assert!(runner.state().stack.is_empty());
+    let flips = events
+        .iter()
+        .filter(|e| matches!(e, GameEvent::CoinFlipped { .. }))
+        .count();
+    let heads = events
+        .iter()
+        .filter(|e| matches!(e, GameEvent::CoinFlipped { won: true, .. }))
+        .count();
+    (runner, heads, flips)
+}
+
+#[test]
+fn ral_zarek_takes_one_extra_turn_per_heads() {
+    // CR 705.2 + CR 500.7: five flips, then that many extra turns as heads.
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        let (runner, heads, flips) = ral_ultimate(seed, "Ral Zarek", RAL_ZAREK, 2, &[]);
+        assert_eq!(flips, 5, "seed {seed}");
+        let extra = &runner.state().extra_turns;
+        assert_eq!(extra.len(), heads, "seed {seed}");
+        assert!(extra.iter().all(|turn| turn.player == P0), "seed {seed}");
+        seen.insert(heads);
+    }
+    assert!(seen.len() >= 3, "several heads counts: {seen:?}");
+}
+
+#[test]
+fn ral_zarek_guest_lecturer_makes_the_target_skip_one_turn_per_heads() {
+    // CR 705.2 + CR 614.10: X is the heads count; only the targeted opponent
+    // skips turns.
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..40 {
+        let (runner, heads, flips) = ral_ultimate(
+            seed,
+            "Ral Zarek, Guest Lecturer",
+            RAL_ZAREK_GUEST_LECTURER,
+            3,
+            &[TargetRef::Player(P2)],
+        );
+        assert_eq!(flips, 5, "seed {seed}");
+        let skip = &runner.state().turns_to_skip;
+        let count = |p: PlayerId| skip.get(p.0 as usize).copied().unwrap_or(0) as usize;
+        assert_eq!(
+            (count(P0), count(P1), count(P2)),
+            (0, 0, heads),
+            "seed {seed}"
+        );
+        seen.insert(heads);
+    }
+    assert!(seen.len() >= 3, "several heads counts: {seen:?}");
+}

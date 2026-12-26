@@ -7147,9 +7147,9 @@ pub(super) fn consolidate_die_and_coin_defs(defs: &mut Vec<AbilityDefinition>, _
             }
         }
 
-        // CR 705: Consolidate a multi-flip run with its following effect clause — the
-        // "for each heads …" / "skips their next X turns where X is the number of
-        // coins that came up heads" sentence. Like the until-loss run, trailing
+        // CR 705: Consolidate a multi-flip run with its following effect clause
+        // (unless that clause counts the run's flips — "for each coin that comes
+        // up heads", "the number of coins that came up heads"). Like the until-loss run, trailing
         // `LastCreated` riders must join the per-head chain, rather than apply
         // only to the final token created by the loop. A single flip ("Flip a coin.
         // Draw a card.") must NOT absorb its following clause: that clause is a

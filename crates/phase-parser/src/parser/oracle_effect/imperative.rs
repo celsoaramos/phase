@@ -101,22 +101,35 @@ fn parse_extra_turn(input: &str) -> OracleResult<'_, QuantityExpr> {
     all_consuming(terminated(
         preceded(
             (alt((tag("takes"), tag("take"))), space1),
-            terminated(
-                alt((
-                    value(QuantityExpr::Fixed { value: 1 }, tag("an extra turn")),
-                    map_res(
-                        (
-                            nom_primitives::parse_number,
-                            space1,
-                            alt((tag("extra turns"), tag("extra turn"))),
+            alt((
+                // CR 500.7 + CR 608.2c: "an extra turn after this one for each
+                // <set>" — one extra turn per counted element, all created by
+                // this one instruction (Ral Zarek's heads count).
+                map_opt(
+                    preceded(tag("an extra turn after this one for each "), rest),
+                    |clause: &str| {
+                        crate::parser::oracle_quantity::parse_for_each_clause_expr(
+                            clause.trim_end_matches('.'),
+                        )
+                    },
+                ),
+                terminated(
+                    alt((
+                        value(QuantityExpr::Fixed { value: 1 }, tag("an extra turn")),
+                        map_res(
+                            (
+                                nom_primitives::parse_number,
+                                space1,
+                                alt((tag("extra turns"), tag("extra turn"))),
+                            ),
+                            |(value, _, _)| {
+                                i32::try_from(value).map(|value| QuantityExpr::Fixed { value })
+                            },
                         ),
-                        |(value, _, _)| {
-                            i32::try_from(value).map(|value| QuantityExpr::Fixed { value })
-                        },
-                    ),
-                )),
-                (space1, tag("after this one")),
-            ),
+                    )),
+                    (space1, tag("after this one")),
+                ),
+            )),
         ),
         opt(tag(".")),
     ))

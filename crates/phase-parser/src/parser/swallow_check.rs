@@ -22736,16 +22736,18 @@ mod name_flip_vote_exemption_tests {
         }
     }
 
-    /// Mutalith Vortex Beast ("for each flip you lose") and Ral Zarek ("for each
-    /// coin that comes up heads") are not won-flip counts: they report today
-    /// and must keep doing so until their own counts are represented.
+    /// Mutalith Vortex Beast's "for each flip you lose" has no lost-flip count:
+    /// it reports even beside the represented won-flip count of its other
+    /// sentence. Ral Zarek's "for each coin that comes up heads" is the run's
+    /// heads count (CR 705.2), so it is carried and does not report.
     #[test]
-    fn other_for_each_flip_clauses_keep_warning() {
-        for card in [MUTALITH_VORTEX_BEAST, RAL_ZAREK] {
-            let parsed = parse(&card);
-            assert!(audit_ran(&parsed), "{}", card.name);
-            assert!(warns(&parsed, "DynamicQty"), "{}", card.name);
-        }
+    fn lost_flip_quantifier_keeps_warning() {
+        let parsed = parse(&MUTALITH_VORTEX_BEAST);
+        assert!(audit_ran(&parsed));
+        assert!(warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
+        let parsed = parse(&RAL_ZAREK);
+        assert!(audit_ran(&parsed));
+        assert!(!warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
     }
 
     #[test]

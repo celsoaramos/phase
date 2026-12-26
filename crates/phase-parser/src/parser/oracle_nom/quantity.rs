@@ -1707,7 +1707,11 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
     .or(alt((
         parse_target_power_ref,
         parse_target_life_ref,
-        alt((parse_basic_land_type_count, parse_unlocked_door_count)),
+        alt((
+            parse_basic_land_type_count,
+            parse_unlocked_door_count,
+            parse_coin_flip_count,
+        )),
         // Bare suffix form — reachable when a parent combinator has already
         // consumed "there are N " (see `parse_there_are_conditions`). Anaphoric
         // "they control" binds to a target player here (not a for-each scope).
@@ -7557,6 +7561,34 @@ fn parse_unlocked_door_count(input: &str) -> OracleResult<'_, QuantityRef> {
         )
     })
     .parse(input)
+}
+
+/// CR 705.2: the coins a resolution's flips counted — "flip(s) you won|win"
+/// (Mirror March, Goblin Traprunner) and, for a flip that cares only about
+/// heads or tails, "coin(s) that come(s)|came up heads" (Ral Zarek), which the
+/// engine records the same way as a won flip.
+pub(crate) fn parse_coin_flip_count_noun(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::CoinFlipsWon,
+        alt((
+            (
+                alt((tag("flips"), tag("flip"))),
+                tag(" you "),
+                alt((tag("won"), tag("win"))),
+            ),
+            (
+                alt((tag("coins that "), tag("coin that "))),
+                alt((tag("comes up"), tag("come up"), tag("came up"))),
+                tag(" heads"),
+            ),
+        )),
+    )
+    .parse(input)
+}
+
+/// Parse "the number of coins that came up heads" (Ral Zarek, Guest Lecturer).
+fn parse_coin_flip_count(input: &str) -> OracleResult<'_, QuantityRef> {
+    preceded(tag("the number of "), parse_coin_flip_count_noun).parse(input)
 }
 
 /// Parse devotion references.
