@@ -340,6 +340,32 @@ pub struct BlockHistoryPair {
 pub struct RemovedAttackerDefender {
     pub attacker: ObjectIncarnationRef,
     pub defending_player: PlayerId,
+    /// CR 508.1d: whether an attack requirement applied to this creature when it
+    /// was declared, kept for last-known-information reads (CR 608.2h).
+    #[serde(default, skip_serializing_if = "AttackDeclarationBasis::is_voluntary")]
+    pub declaration_basis: AttackDeclarationBasis,
+}
+
+/// CR 508.1d: whether any requirement to attack applied to this particular
+/// creature at the time it was declared as an attacker ("if that creature had to
+/// attack this combat" — Firkraag, Cunning Instigator). A requirement on its
+/// controller rather than on the creature (Trove of Temptation's "attacks with at
+/// least one creature") does not make the creature one that had to attack.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttackDeclarationBasis {
+    /// No requirement applied to the creature itself.
+    #[default]
+    Voluntary,
+    /// At least one requirement applied to the creature itself (goad, "attacks
+    /// each combat if able", "must attack <defender>", …).
+    Required,
+}
+
+impl AttackDeclarationBasis {
+    /// Serde skip-helper: `Voluntary` is the default and is omitted from JSON.
+    pub fn is_voluntary(&self) -> bool {
+        matches!(self, AttackDeclarationBasis::Voluntary)
+    }
 }
 
 /// Tracks the state of the current combat phase.
@@ -528,6 +554,10 @@ pub struct AttackerInfo {
     /// `None` = not in a band (attacks and assigns damage individually).
     #[serde(default)]
     pub band_id: Option<u32>,
+    /// CR 508.1d: whether an attack requirement applied to this creature when it
+    /// was declared as an attacker.
+    #[serde(default, skip_serializing_if = "AttackDeclarationBasis::is_voluntary")]
+    pub declaration_basis: AttackDeclarationBasis,
 }
 
 impl AttackerInfo {
@@ -542,6 +572,7 @@ impl AttackerInfo {
             attack_target,
             blocked: false,
             band_id: None,
+            declaration_basis: AttackDeclarationBasis::Voluntary,
         }
     }
 
@@ -885,7 +916,7 @@ pub(crate) fn prune_object_from_combat(state: &mut GameState, oid: ObjectId) -> 
         .attackers
         .iter()
         .find(|a| a.object_id == oid)
-        .map(|a| a.defending_player);
+        .map(|a| (a.defending_player, a.declaration_basis));
     let attackers_before = combat.attackers.len();
     combat.attackers.retain(|a| a.object_id != oid);
     let mut changed = combat.attackers.len() != attackers_before;
@@ -893,7 +924,8 @@ pub(crate) fn prune_object_from_combat(state: &mut GameState, oid: ObjectId) -> 
         combat.removed_attackers_this_combat.insert(oid);
         // CR 508.5 (last clause) + CR 506.4: a creature removed from combat keeps,
         // as its defending player, the one it had before it was removed.
-        if let (Some(attacker), Some(defending_player)) = (removed_incarnation, departing_defender)
+        if let (Some(attacker), Some((defending_player, declaration_basis))) =
+            (removed_incarnation, departing_defender)
         {
             combat
                 .removed_attacker_defenders
@@ -903,6 +935,7 @@ pub(crate) fn prune_object_from_combat(state: &mut GameState, oid: ObjectId) -> 
                 .push(RemovedAttackerDefender {
                     attacker,
                     defending_player,
+                    declaration_basis,
                 });
         }
     }
@@ -7332,6 +7365,57 @@ fn score_declaration(
         .count() as u32
 }
 
+/// CR 508.1d: the declared attackers that at least one attack requirement
+/// applied to. Only requirements on a particular creature count; a requirement
+/// that its controller attack with some creature (`AtLeastOneAttacks`) does not,
+/// and a conditional requirement counts only when its condition held in this
+/// declaration (CR 508.1d: a requirement whose condition is false imposes nothing).
+fn attackers_bound_by_requirements(
+    state: &GameState,
+    attacks: &[(ObjectId, AttackTarget)],
+) -> HashSet<ObjectId> {
+    let constraints = AttackDeclarationConstraints::build(state);
+    let declared = |creature: &ObjectId| attacks.iter().any(|(c, _)| c == creature);
+    constraints
+        .requirements
+        .iter()
+        .filter_map(|req| match req {
+            AttackRequirement::MustAttackGeneric { creature }
+            | AttackRequirement::MustAttackDefender { creature, .. }
+            | AttackRequirement::MustAttackAnyOf { creature, .. }
+            | AttackRequirement::AttackAwayFrom { creature, .. } => Some(*creature),
+            AttackRequirement::MustAttackIfCohortAttacks { creature, cohort } => attacks
+                .iter()
+                .any(|(c, _)| cohort.contains(c))
+                .then_some(*creature),
+            AttackRequirement::AtLeastOneAttacks { .. } => None,
+        })
+        .filter(declared)
+        .collect()
+}
+
+/// CR 508.1d + CR 400.7 + CR 608.2h: whether this exact incarnation was declared
+/// as an attacker this combat under a requirement — while it is still attacking
+/// from its `AttackerInfo`, after it was removed from combat (in place or by
+/// leaving the battlefield) from its removal record.
+pub fn had_to_attack_this_combat(state: &GameState, attacker: &ObjectIncarnationRef) -> bool {
+    let Some(combat) = state.combat.as_ref() else {
+        return false;
+    };
+    let live = state
+        .objects
+        .get(&attacker.object_id)
+        .is_some_and(|obj| ObjectIncarnationRef::from_object(obj) == *attacker)
+        && combat.attackers.iter().any(|a| {
+            a.object_id == attacker.object_id
+                && a.declaration_basis == AttackDeclarationBasis::Required
+        });
+    live || combat
+        .removed_attacker_defenders
+        .iter()
+        .any(|r| r.attacker == *attacker && r.declaration_basis == AttackDeclarationBasis::Required)
+}
+
 /// CR 508.1d / CR 701.15b: whether one requirement is obeyed by `attacks`.
 fn requirement_obeyed(req: &AttackRequirement, attacks: &[(ObjectId, AttackTarget)]) -> bool {
     match req {
@@ -8289,6 +8373,9 @@ pub(super) fn commit_attack_declaration(
     events: &mut Vec<GameEvent>,
 ) {
     let attacker_ids: Vec<ObjectId> = attacks.iter().map(|(id, _)| *id).collect();
+    // CR 508.1d: which declared attackers had a requirement on them, read from the
+    // requirement multiset of this declaration before any attacker is tapped.
+    let required_attackers = attackers_bound_by_requirements(state, attacks);
     // CR 508.1f: Tap attackers. CR 508.1k: Creatures become attacking creatures.
     for &id in &attacker_ids {
         if let Some(obj) = state.objects.get_mut(&id) {
@@ -8312,7 +8399,11 @@ pub(super) fn commit_attack_declaration(
             // CR 508.5 + CR 310.9d: Defending player for a battle = its protector,
             // not its controller. For planeswalkers, defending player = controller.
             let defending_player = defending_player_for_target_or(state, *target, PlayerId(0));
-            AttackerInfo::new(*object_id, *target, defending_player)
+            let mut info = AttackerInfo::new(*object_id, *target, defending_player);
+            if required_attackers.contains(object_id) {
+                info.declaration_basis = AttackDeclarationBasis::Required;
+            }
+            info
         })
         .collect();
     apply_attack_band_ids(&mut attackers, bands);
@@ -12433,6 +12524,7 @@ mod tests {
             vec![RemovedAttackerDefender {
                 attacker: ObjectIncarnationRef::from_object(&state.objects[&source]),
                 defending_player: PlayerId(2),
+                declaration_basis: AttackDeclarationBasis::Voluntary,
             }]
         );
         assert_eq!(
@@ -12466,6 +12558,7 @@ mod tests {
             vec![RemovedAttackerDefender {
                 attacker: ctx.identity.reference,
                 defending_player: PlayerId(2),
+                declaration_basis: AttackDeclarationBasis::Voluntary,
             }]
         );
         assert_eq!(
@@ -12588,6 +12681,7 @@ mod tests {
             vec![RemovedAttackerDefender {
                 attacker: ctx.identity.reference,
                 defending_player: PlayerId(2),
+                declaration_basis: AttackDeclarationBasis::Voluntary,
             }]
         );
     }

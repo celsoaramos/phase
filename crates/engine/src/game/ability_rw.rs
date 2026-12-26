@@ -2850,6 +2850,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -3216,6 +3217,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -4775,6 +4777,7 @@ fn filter_prop_operand_reads(prop: &FilterProp) -> RwProfile {
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn

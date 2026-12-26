@@ -19013,6 +19013,7 @@ fn latched_property_kind(
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -21746,6 +21747,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -25525,12 +25527,11 @@ fn evaluate_trigger_condition_with_source(
         // CR 603.4 + CR 701.9a: Intervening-if on the triggering event's object
         // (e.g. the discarded card). The object may already have left the hand,
         // so fall back to LKI when the live object no longer matches.
-        TriggerCondition::EventObjectMatchesFilter { filter } => trigger_event
-            .and_then(crate::game::targeting::extract_source_from_event)
-            .is_some_and(|object_id| {
-                let ctx = source_context.map_or_else(FilterContext::neutral, |source| {
-                    FilterContext::from_trigger_source_with_controller(source, controller)
-                });
+        TriggerCondition::EventObjectMatchesFilter { filter } => {
+            let ctx = source_context.map_or_else(FilterContext::neutral, |source| {
+                FilterContext::from_trigger_source_with_controller(source, controller)
+            });
+            let object_matches = |object_id: ObjectId| {
                 if super::filter::matches_target_filter(state, object_id, filter, &ctx) {
                     return true;
                 }
@@ -25539,7 +25540,22 @@ fn evaluate_trigger_condition_with_source(
                         state, object_id, lki, filter, &ctx,
                     )
                 })
-            }),
+            };
+            match trigger_event {
+                // CR 120.1 + CR 510.2 + CR 603.4: the un-expanded aggregate
+                // per-player combat-damage event reaches the early intervening-if
+                // gate before per-source expansion (see
+                // `DamagedPlayerIsEventSourceOwner` below); it passes when any of
+                // its sources matches, and each expanded per-source event is
+                // checked again on its own source.
+                Some(GameEvent::CombatDamageDealtToPlayer { source_amounts, .. }) => source_amounts
+                    .iter()
+                    .any(|(object_id, _)| object_matches(*object_id)),
+                _ => trigger_event
+                    .and_then(crate::game::targeting::extract_source_from_event)
+                    .is_some_and(object_matches),
+            }
+        }
         // CR 120.1 + CR 108.3: "deals combat damage to its owner" — the damaged
         // player must be the owner of the object that dealt the damage (CR 120.1:
         // the object that deals damage is the source of that damage). Two event

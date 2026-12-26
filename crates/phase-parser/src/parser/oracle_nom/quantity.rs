@@ -4391,6 +4391,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn

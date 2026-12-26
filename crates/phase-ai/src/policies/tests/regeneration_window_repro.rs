@@ -99,6 +99,7 @@ fn build(attacking: bool) -> Board {
             attack_target: AttackTarget::Player(OPP),
             blocked: true,
             band_id: None,
+            declaration_basis: Default::default(),
         });
         combat.blocker_assignments.insert(golem, vec![blocker]);
         combat.blocker_to_attacker.insert(blocker, vec![golem]);

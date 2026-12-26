@@ -7632,6 +7632,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn

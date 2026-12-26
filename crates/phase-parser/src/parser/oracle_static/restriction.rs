@@ -4875,6 +4875,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn

@@ -418,6 +418,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -1108,6 +1109,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -1398,6 +1400,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -3502,6 +3505,7 @@ fn filter_prop_contains_input(
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
+            | FilterProp::HadToAttackThisCombat
             | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
@@ -4337,6 +4341,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -4954,6 +4959,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -7778,6 +7784,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -11178,6 +11185,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
+            | FilterProp::HadToAttackThisCombat
             | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
@@ -11826,6 +11834,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -14441,6 +14450,12 @@ fn matches_filter_prop(
         FilterProp::EnlistedThisCombat => state.combat.as_ref().is_some_and(|combat| {
             combat.enlisted_this_combat(&ObjectIncarnationRef::from_object(obj))
         }),
+        // CR 508.1d + CR 400.7: declared as an attacker this combat under a
+        // requirement, as this object.
+        FilterProp::HadToAttackThisCombat => crate::game::combat::had_to_attack_this_combat(
+            state,
+            &ObjectIncarnationRef::from_object(obj),
+        ),
         // CR 602.2 + CR 400.7: an ability of this object was activated this turn.
         // The live tally holds only the current incarnation's activations (a
         // departure migrates them to the departed table), and it is keyed by
@@ -15273,6 +15288,14 @@ fn zone_change_record_matches_property(
                     .combat
                     .as_ref()
                     .is_some_and(|combat| combat.enlisted_this_combat(&candidate))
+            }),
+        // CR 508.1d + CR 608.2h: answer from the record's own departing
+        // incarnation (its combat-removal record); a record without one fails closed.
+        FilterProp::HadToAttackThisCombat => record
+            .trigger_source_context()
+            .map(|context| context.identity.reference)
+            .is_some_and(|candidate| {
+                crate::game::combat::had_to_attack_this_combat(state, &candidate)
             }),
         // CR 602.2 + CR 608.2h: the departed incarnation's activations moved to
         // the departed tally tagged with that incarnation; a record without its
@@ -32308,6 +32331,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
+            | FilterProp::HadToAttackThisCombat
             | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn

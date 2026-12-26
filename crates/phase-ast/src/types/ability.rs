@@ -9199,6 +9199,11 @@ pub enum FilterProp {
     /// cost was paid by tapping that creature). Checks the incarnation-keyed
     /// `CombatState::enlisted_attackers_this_combat` ledger.
     EnlistedThisCombat,
+    /// CR 508.1d: Creature was declared as an attacker this combat while a
+    /// requirement to attack applied to it ("if that creature had to attack this
+    /// combat" — Firkraag, Cunning Instigator). Checks the attacker's declaration
+    /// basis in `CombatState`, by exact incarnation.
+    HadToAttackThisCombat,
     /// CR 602.2: one of the permanent's activated abilities (loyalty or not) was
     /// activated this turn — "planeswalker that was activated this turn" (Cut
     /// Short). Reads the per-turn activation tally keyed by the activating
@@ -9529,6 +9534,7 @@ impl FilterProp {
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
+            | FilterProp::HadToAttackThisCombat
             | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
@@ -10850,6 +10856,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -11131,6 +11138,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -11454,6 +11462,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
             | FilterProp::EnlistedThisCombat
+            | FilterProp::HadToAttackThisCombat
             | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
@@ -12169,6 +12178,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -14921,6 +14931,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -33566,6 +33577,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -33858,6 +33870,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn

@@ -210,6 +210,7 @@ fn build_board_at_life(with_blocker: bool, opponent_life: Option<i32>) -> Board 
         attack_target: AttackTarget::Player(OPP),
         blocked: with_blocker,
         band_id: None,
+        declaration_basis: Default::default(),
     });
     state.objects.get_mut(&advocate).unwrap().tapped = true;
 

@@ -7861,6 +7861,7 @@ fn detect_duration_this_turn(
                 | FilterProp::BlockedThisTurn
                 | FilterProp::FoughtThisTurn
                 | FilterProp::EnlistedThisCombat
+                | FilterProp::HadToAttackThisCombat
                 | FilterProp::ActivatedThisTurn
                 | FilterProp::TurnedFaceUpThisTurn
                 | FilterProp::AttackedOrBlockedThisTurn

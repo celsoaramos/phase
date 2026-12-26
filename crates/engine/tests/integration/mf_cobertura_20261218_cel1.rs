@@ -28008,3 +28008,108 @@ fn masako_lets_a_tapped_creature_block() {
 fn without_masako_a_tapped_creature_cannot_block() {
     assert!(!masako_tapped_block(false));
 }
+
+// ---------------------------------------------------------------------------
+// Firkraag, Cunning Instigator — "Whenever a creature deals combat damage to one
+// of your opponents, if that creature had to attack this combat, you put a +1/+1
+// counter on Firkraag and you draw a card." (CR 508.1d + CR 603.4)
+// ---------------------------------------------------------------------------
+
+const FIRKRAAG_CUNNING_INSTIGATOR: &str = "Flying, haste\nWhenever one or more Dragons you control attack an opponent, goad target creature that player controls.\nWhenever a creature deals combat damage to one of your opponents, if that creature had to attack this combat, you put a +1/+1 counter on Firkraag and you draw a card.";
+
+/// Mesa de três. P0 controla Firkraag (fica em casa) e ataca P1 com um 2/2 que
+/// "attacks each combat if able" (`required`) ou com um 2/2 comum, mais um 2/2
+/// comum ao lado quando `also_free`. Devolve (marcadores +1/+1 em Firkraag,
+/// cartas compradas por P0).
+fn firkraag_had_to_attack(required: bool, also_free: bool) -> (u32, usize) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(3, 17);
+    s.at_phase(Phase::PreCombatMain);
+    let firkraag = s
+        .add_creature(P0, "Firkraag, Cunning Instigator", 5, 5)
+        .from_oracle_text_with_keywords(&["Flying", "Goad", "Haste"], FIRKRAAG_CUNNING_INSTIGATOR)
+        .id();
+    let attacker = if required {
+        s.add_creature_from_oracle(
+            P0,
+            "Bruto",
+            2,
+            2,
+            "This creature attacks each combat if able.",
+        )
+        .id()
+    } else {
+        s.add_creature(P0, "Livre", 2, 2).id()
+    };
+    let free = also_free.then(|| s.add_creature(P0, "Livre", 2, 2).id());
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    for id in [firkraag, attacker].into_iter().chain(free) {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .summoning_sick = false;
+    }
+    let hand_before = runner.state().players[0].hand.len();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(
+            &std::iter::once(attacker)
+                .chain(free)
+                .map(|id| (id, AttackTarget::Player(P1)))
+                .collect::<Vec<_>>(),
+        )
+        .expect("ataca");
+    for _ in 0..60 {
+        if runner.state().phase == Phase::PostCombatMain && runner.state().stack.is_empty() {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ if runner.waiting_for_kind() == "DeclareBlockers" => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let st = runner.state();
+    let hits = if also_free { 2 } else { 1 };
+    assert_eq!(
+        st.players[1].life,
+        20 - 2 * hits,
+        "os atacantes causaram dano a P1"
+    );
+    let counters = st.objects[&firkraag]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (counters, st.players[0].hand.len() - hand_before)
+}
+
+#[test]
+fn firkraag_rewards_a_creature_that_had_to_attack() {
+    assert_eq!(firkraag_had_to_attack(true, false), (1, 1));
+}
+
+#[test]
+fn firkraag_ignores_a_creature_that_attacked_freely() {
+    assert_eq!(firkraag_had_to_attack(false, false), (0, 0));
+}
+
+#[test]
+fn firkraag_rewards_only_the_creature_that_had_to_attack_when_both_hit() {
+    assert_eq!(firkraag_had_to_attack(true, true), (1, 1));
+}

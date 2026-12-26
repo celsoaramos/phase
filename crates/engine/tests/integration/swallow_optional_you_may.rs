@@ -661,7 +661,9 @@ fn grants_extra_vote_session_forces_the_extra_ballot() {
 }
 
 #[test]
-fn published_coverage_keeps_the_five_existing_quoted_grant_gaps() {
+// Fork: Richlau, Headmaster left this list once the "If it's a creature or
+// Vehicle card" clause stopped being an unbound subject; the four others stay.
+fn published_coverage_keeps_the_four_existing_quoted_grant_gaps() {
     use engine::database::{
         card_db::CardDatabase, mtgjson::AtomicCard, synthesis::build_oracle_face,
     };
@@ -678,11 +680,6 @@ fn published_coverage_keeps_the_five_existing_quoted_grant_gaps() {
             "incite hysteria",
             "Misparse:wrong_object",
             r#"{"colorIdentity": ["R"], "colors": ["R"], "identifiers": {"scryfallOracleId": "0a992ad5-136f-482d-8390-fdfe745fe764"}, "layout": "normal", "manaCost": "{2}{R}", "manaValue": 3.0, "name": "Incite Hysteria", "subtypes": [], "supertypes": [], "text": "Radiance — Until end of turn, target creature and each other creature that shares a color with it gain \"This creature can't block.\"", "type": "Sorcery", "types": ["Sorcery"]}"#,
-        ),
-        (
-            "richlau, headmaster",
-            "unbound_subject",
-            r#"{"colorIdentity": ["U", "W"], "colors": ["U", "W"], "identifiers": {"scryfallOracleId": "71be14da-e907-4316-9e74-f085f37d3e6a"}, "layout": "normal", "manaCost": "{1}{W}{U}", "manaValue": 3.0, "name": "Richlau, Headmaster", "power": "2", "subtypes": ["Human", "Advisor"], "supertypes": ["Legendary"], "text": "At the beginning of your end step, you may pay {1}. When you do, target artifact card in your graveyard perpetually gains \"This spell costs {1} less to cast.\" If it's a creature or Vehicle card, it perpetually gets +2/+2. Put it into your library second from the top.", "toughness": "4", "type": "Legendary Creature — Human Advisor", "types": ["Creature"]}"#,
         ),
         (
             "scalar scholar",

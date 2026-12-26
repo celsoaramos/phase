@@ -5960,6 +5960,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
         | FilterProp::EnlistedThisCombat
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
@@ -38276,6 +38277,7 @@ mod controller_change_combat_removal_tests {
                     attack_target: AttackTarget::Player(P1),
                     blocked: true,
                     band_id: None,
+                    declaration_basis: Default::default(),
                 },
                 AttackerInfo::attacking_player(rival, P0),
                 AttackerInfo::attacking_player(borrowed, P1),

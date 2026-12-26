@@ -169,6 +169,7 @@ fn setup() -> (
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             },
             AttackerInfo {
                 object_id: attacker_b,
@@ -176,6 +177,7 @@ fn setup() -> (
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             },
         ],
         ..Default::default()

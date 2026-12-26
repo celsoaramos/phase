@@ -3146,3 +3146,23 @@ fn tapped_creatures_can_block_as_though_untapped() {
     assert!(json.contains("Tapped"), "{json}");
     assert!(!format!("{face:?}").contains("Unimplemented"));
 }
+
+/// CR 508.1d + CR 603.4: "if that creature had to attack this combat"
+/// (Firkraag, Cunning Instigator) is an intervening-if on the creature that dealt
+/// the combat damage.
+#[test]
+fn had_to_attack_this_combat_is_an_intervening_if_on_the_damage_source() {
+    let face = parse(
+        "Flying, haste\nWhenever one or more Dragons you control attack an opponent, goad target creature that player controls.\nWhenever a creature deals combat damage to one of your opponents, if that creature had to attack this combat, you put a +1/+1 counter on Firkraag and you draw a card.",
+        "Firkraag, Cunning Instigator",
+        &[
+            crate::types::keywords::Keyword::Flying,
+            crate::types::keywords::Keyword::Haste,
+        ],
+        &["Creature"],
+        &["Dragon"],
+    );
+    let json = serde_json::to_string(&face.triggers).unwrap();
+    assert!(json.contains("HadToAttackThisCombat"), "{json}");
+    assert!(!format!("{face:?}").contains("Unimplemented"), "{face:#?}");
+}

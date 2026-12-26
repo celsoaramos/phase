@@ -705,6 +705,7 @@ mod tests {
                 attack_target: AttackTarget::Player(PlayerId(1)),
                 blocked: false,
                 band_id: None,
+                declaration_basis: Default::default(),
             }],
             ..Default::default()
         });

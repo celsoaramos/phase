@@ -11702,6 +11702,39 @@ fn extract_if_condition_with_card_name(
         }
     }
 
+    // CR 603.4 + CR 508.1d: "if that creature had to attack this combat"
+    // (Firkraag, Cunning Instigator) — an intervening-if on the triggering
+    // creature, read from its attack declaration basis. Leading position only,
+    // like the enlist form above.
+    if trigger_zone_change.is_none() {
+        fn had_to_attack_combinator(i: &str) -> nom::IResult<&str, (), OracleError<'_>> {
+            value(
+                (),
+                (
+                    tag("if "),
+                    alt((tag("that creature"), tag("it"))),
+                    tag(" had to attack this combat"),
+                ),
+            )
+            .parse(i)
+        }
+        if let Some((before, (), rest)) = scan_preceded(&lower, had_to_attack_combinator) {
+            if before.trim().is_empty() && rest.starts_with(',') {
+                let pos = before.len();
+                let clause_len = lower.len() - before.len() - rest.len();
+                return IfExtraction::hoisted(
+                    strip_condition_clause(text, pos, clause_len),
+                    TriggerCondition::EventObjectMatchesFilter {
+                        filter: TargetFilter::Typed(
+                            TypedFilter::creature()
+                                .properties(vec![FilterProp::HadToAttackThisCombat]),
+                        ),
+                    },
+                );
+            }
+        }
+    }
+
     // CR 603.4 + CR 700.4 + CR 120.1: dies-trigger "if ... dealt damage to it
     // this turn" intervening-if (Hawkeye, Avenging Archer) — the intervening-if
     // sibling of the event-embedded "a creature dealt damage by ~ this turn
