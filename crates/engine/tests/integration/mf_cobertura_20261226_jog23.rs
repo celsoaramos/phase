@@ -256,3 +256,183 @@ fn disciple_of_perdition_exiles_and_drains_only_the_targeted_opponent() {
         ([Zone::Graveyard, Zone::Exile], [20, 20, 19])
     );
 }
+
+// ---------------------------------------------------------------------------
+// Smoky Lounge // Misty Salon {2}{R} // {3}{U} Enchantment — Room, real card
+// data; Rampaging Soulrager {2}{R} Creature — Spirit 1/4, verbatim Scryfall
+// Oracle text.
+// ---------------------------------------------------------------------------
+
+const RAMPAGING_SOULRAGER: &str = "This creature gets +3/+0 as long as there are two or more \
+unlocked doors among Rooms you control.";
+
+/// The real Smoky Lounge // Misty Salon faces, each re-read from its own
+/// Oracle text by the current parser (the committed fixture keeps an older
+/// reading), installed as the game's card database.
+fn smoky_lounge_db() -> Option<engine::database::CardDatabase> {
+    use serde_json::{Map, Value};
+    let fixture = crate::support::shared_card_db()?;
+    let export: Map<String, Value> = ["Smoky Lounge", "Misty Salon"]
+        .into_iter()
+        .map(|name| {
+            let mut face = fixture
+                .get_face_by_name(name)
+                .unwrap_or_else(|| panic!("{name} is in the fixture"))
+                .clone();
+            let parsed = engine::parser::parse_oracle_text(
+                &face.oracle_text.clone().unwrap_or_default(),
+                &face.name,
+                &[],
+                &["Enchantment".to_string()],
+                &["Room".to_string()],
+            );
+            face.abilities = parsed.abilities;
+            face.triggers = parsed.triggers;
+            face.static_abilities = parsed.statics;
+            face.replacements = parsed.replacements;
+            (
+                name.to_lowercase(),
+                serde_json::to_value(&face).expect("CardFace serializes"),
+            )
+        })
+        .collect();
+    Some(
+        engine::database::CardDatabase::from_json_str(&Value::Object(export).to_string())
+            .expect("re-read faces load"),
+    )
+}
+
+/// Put a Smoky Lounge // Misty Salon Room onto the battlefield for `player`.
+fn add_room(
+    sc: &mut GameScenario,
+    db: &engine::database::CardDatabase,
+    player: PlayerId,
+) -> ObjectId {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    sc.add_real_card(player, "Smoky Lounge", Zone::Battlefield, db)
+}
+
+/// Give `room` the given unlocked designations (as if its halves were cast
+/// or unlocked earlier).
+fn set_unlocked(runner: &mut GameRunner, room: ObjectId, left: bool, right: bool) {
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&room)
+        .unwrap()
+        .room_unlocks = Some(engine::game::game_object::RoomUnlockState {
+        left_unlocked: left,
+        right_unlocked: right,
+    });
+}
+
+/// Three players. P0 controls a Room with Smoky Lounge unlocked (`lounge`);
+/// P1 controls a fully unlocked Room. P0 pays to unlock Misty Salon. Returns
+/// the (power, toughness, flying) of each Spirit token P0 then controls.
+fn unlock_misty_salon(lounge: bool) -> Option<Vec<(i32, i32, bool)>> {
+    use engine::game::game_object::RoomDoor;
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::{ManaType, ManaUnit};
+    let db = smoky_lounge_db()?;
+    let mut sc = GameScenario::new_n_player(3, 9);
+    sc.at_phase(Phase::PreCombatMain);
+    let room = add_room(&mut sc, &db, P0);
+    let theirs = add_room(&mut sc, &db, P1);
+    let mut runner = sc.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), &db);
+    set_unlocked(&mut runner, room, lounge, false);
+    set_unlocked(&mut runner, theirs, true, true);
+    for ty in [
+        ManaType::Blue,
+        ManaType::Blue,
+        ManaType::Blue,
+        ManaType::Blue,
+    ] {
+        runner.state_mut().players[0]
+            .mana_pool
+            .add(ManaUnit::new(ty, room, false, vec![]));
+    }
+    act(
+        &mut runner,
+        GameAction::UnlockRoomDoor {
+            object_id: room,
+            door: RoomDoor::Right,
+        },
+    );
+    settle(&mut runner, &[]);
+    let state = runner.state();
+    Some(
+        state
+            .objects
+            .values()
+            .filter(|o| o.zone == Zone::Battlefield && o.controller == P0 && o.is_token)
+            .map(|o| {
+                (
+                    o.power.unwrap_or_default(),
+                    o.toughness.unwrap_or_default(),
+                    o.has_keyword(&Keyword::Flying),
+                )
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn misty_salon_spirit_counts_every_unlocked_door_among_your_rooms() {
+    // CR 709.5c + CR 709.5h: unlocking Misty Salon leaves both doors of P0's
+    // Room unlocked, so X is 2; P1's fully unlocked Room is not P0's.
+    let Some(tokens) = unlock_misty_salon(true) else {
+        return;
+    };
+    assert_eq!(tokens, vec![(2, 2, true)]);
+}
+
+#[test]
+fn misty_salon_spirit_with_the_other_door_locked_is_one_one() {
+    let Some(tokens) = unlock_misty_salon(false) else {
+        return;
+    };
+    assert_eq!(tokens, vec![(1, 1, true)]);
+}
+
+/// Three players. P0 controls Rampaging Soulrager and Rooms with the given
+/// unlocked designations; P1 controls a fully unlocked Room. Returns the
+/// Soulrager's power.
+fn soulrager_power(rooms: &[(bool, bool)]) -> Option<i32> {
+    let db = smoky_lounge_db()?;
+    let mut sc = GameScenario::new_n_player(3, 9);
+    sc.at_phase(Phase::PreCombatMain);
+    let soulrager = sc
+        .add_creature_from_oracle(P0, "Rampaging Soulrager", 1, 4, RAMPAGING_SOULRAGER)
+        .id();
+    let mine: Vec<ObjectId> = rooms.iter().map(|_| add_room(&mut sc, &db, P0)).collect();
+    let theirs = add_room(&mut sc, &db, P1);
+    let mut runner = sc.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), &db);
+    for (&room, &(left, right)) in mine.iter().zip(rooms) {
+        set_unlocked(&mut runner, room, left, right);
+    }
+    set_unlocked(&mut runner, theirs, true, true);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    Some(runner.state().objects[&soulrager].power.unwrap_or_default())
+}
+
+#[test]
+fn rampaging_soulrager_gets_three_with_two_unlocked_doors() {
+    // CR 709.5c + CR 611.3a: one fully unlocked Room is two doors, and two
+    // Rooms with one door each are also two.
+    let Some(full) = soulrager_power(&[(true, true)]) else {
+        return;
+    };
+    let split = soulrager_power(&[(true, false), (false, true)]).unwrap();
+    assert_eq!((full, split), (4, 4));
+}
+
+#[test]
+fn rampaging_soulrager_stays_one_with_a_single_unlocked_door() {
+    // Only one of P0's doors is unlocked; P1's two doors don't count.
+    let Some(power) = soulrager_power(&[(true, false), (false, false)]) else {
+        return;
+    };
+    assert_eq!(power, 1);
+}

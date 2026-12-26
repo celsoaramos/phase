@@ -2250,6 +2250,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 fmt_controller(controller)
             )
         }
+        QuantityRef::UnlockedDoorCount { controller } => {
+            format!("unlocked doors among Rooms {}", fmt_controller(controller))
+        }
         QuantityRef::DistinctColorsAmong { source, .. } => {
             format!(
                 "# of colors among {}",
@@ -13117,6 +13120,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::FilteredTrackedSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
@@ -13710,6 +13714,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::ExiledCardPower { .. } => ("ExiledCardPower", Handled),
         QuantityRef::ZoneCardCount { .. } => ("ZoneCardCount", Handled),
         QuantityRef::BasicLandTypeCount { .. } => ("BasicLandTypeCount", Handled),
+        QuantityRef::UnlockedDoorCount { .. } => ("UnlockedDoorCount", Handled),
         QuantityRef::DistinctColorsAmong { source, .. } => {
             ("DistinctColorsAmong", batch_filter_support(source))
         }

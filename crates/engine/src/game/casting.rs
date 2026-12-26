@@ -40158,6 +40158,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
             player_filter_reads_chosen_target(filter, read)
         }
         QuantityRef::BasicLandTypeCount { controller }
+        | QuantityRef::UnlockedDoorCount { controller }
         // The zones field does not affect chosen-target reading: only the
         // owner axis is consulted.
         | QuantityRef::CommanderManaValue {

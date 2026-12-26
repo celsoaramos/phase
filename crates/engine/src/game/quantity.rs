@@ -2724,6 +2724,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::ZoneCardCount { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::TrackedSetSize
         | QuantityRef::FilteredTrackedSetSize { .. }
         | QuantityRef::ExiledFromHandThisResolution
@@ -3054,6 +3055,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ControlledByEachPlayer { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::BasicLandTypeCount { .. }
+        | QuantityRef::UnlockedDoorCount { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::EnteredThisTurn { .. }
@@ -3384,6 +3386,11 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         // CR 305.6: distinct basic land types among the referenced player's
         // lands. Carries a `ControllerRef` (payload rule 2).
         QuantityRef::BasicLandTypeCount { .. } => {
+            CharacteristicKinds::CARD_TYPES.union(CharacteristicKinds::CONTROLLER)
+        }
+        // CR 709.5c: unlocked designations on the Rooms the referenced player
+        // controls; the Room subtype and control decide which objects count.
+        QuantityRef::UnlockedDoorCount { .. } => {
             CharacteristicKinds::CARD_TYPES.union(CharacteristicKinds::CONTROLLER)
         }
         // CR 700.5: devotion counts mana symbols in the mana costs of the
@@ -3744,6 +3751,10 @@ fn entered_object_perturbs_quantity_ref(
         // perturb whenever the entered object is a land at all.
         QuantityRef::BasicLandTypeCount { .. } => {
             entered.card_types.core_types.contains(&CoreType::Land)
+        }
+        // CR 709.5d: a Room can enter with an unlocked designation.
+        QuantityRef::UnlockedDoorCount { .. } => {
+            entered.card_types.subtypes.iter().any(|s| s == "Room")
         }
         // CR 700.8: party is composed of creatures the controller controls — any
         // creature entry can change party size. Conservatively perturb on any
@@ -7667,6 +7678,27 @@ fn resolve_ref(
                 }
             }
             usize_to_i32_saturating(found.len())
+        }
+        // CR 709.5c + CR 709.5j: each unlocked half of a Room the referenced
+        // player controls is one unlocked door; a fully unlocked Room counts two.
+        QuantityRef::UnlockedDoorCount {
+            controller: room_controller,
+        } => {
+            let filter = TargetFilter::Typed(
+                TypedFilter::permanent()
+                    .controller(room_controller.clone())
+                    .subtype("Room".to_string()),
+            );
+            let doors: usize = crate::game::targeting::zone_object_ids(
+                state,
+                crate::types::zones::Zone::Battlefield,
+            )
+            .iter()
+            .filter(|&&id| matches_target_filter(state, id, &filter, &filter_ctx))
+            .filter_map(|id| state.objects.get(id)?.room_unlocks)
+            .map(|unlocks| usize::from(unlocks.left_unlocked) + usize::from(unlocks.right_unlocked))
+            .sum();
+            usize_to_i32_saturating(doors)
         }
         // CR 601.2i + CR 603.4 + CR 800.4i: spells cast during the previous turn
         // by the scoped players, read from the per-player snapshot latched at

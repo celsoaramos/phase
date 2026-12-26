@@ -1707,15 +1707,26 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
     .or(alt((
         parse_target_power_ref,
         parse_target_life_ref,
-        parse_basic_land_type_count,
+        alt((parse_basic_land_type_count, parse_unlocked_door_count)),
         // Bare suffix form — reachable when a parent combinator has already
         // consumed "there are N " (see `parse_there_are_conditions`). Anaphoric
         // "they control" binds to a target player here (not a for-each scope).
         |i| {
-            parse_basic_land_types_among_lands_controlled_by_ref(
-                i,
-                &PlayerAntecedents::basic_land_type_count(),
-            )
+            alt((
+                |i| {
+                    parse_basic_land_types_among_lands_controlled_by_ref(
+                        i,
+                        &PlayerAntecedents::basic_land_type_count(),
+                    )
+                },
+                |i| {
+                    parse_unlocked_doors_among_rooms_controlled_by_ref(
+                        i,
+                        &PlayerAntecedents::basic_land_type_count(),
+                    )
+                },
+            ))
+            .parse(i)
         },
         parse_devotion_ref,
         parse_chroma_devotion_ref,
@@ -7519,6 +7530,32 @@ fn parse_basic_land_type_count(input: &str) -> OracleResult<'_, QuantityRef> {
             )
         },
     )
+    .parse(input)
+}
+
+/// CR 709.5c + CR 709.5j: the bare suffix "unlocked door[s] among Rooms
+/// <controller> control[s]" — each unlocked half of such a Room is one door.
+/// Shared by the "the number of …" quantity and the "there are N …"
+/// condition form, like the domain suffix above.
+fn parse_unlocked_doors_among_rooms_controlled_by_ref<'a>(
+    input: &'a str,
+    antecedents: &PlayerAntecedents,
+) -> OracleResult<'a, QuantityRef> {
+    let (rest, _) = tag("unlocked door").parse(input)?;
+    let (rest, _) = opt(tag("s")).parse(rest)?;
+    let (rest, _) = tag(" among rooms ").parse(rest)?;
+    let (rest, controller) = controller_you_or_they(rest, antecedents)?;
+    Ok((rest, QuantityRef::UnlockedDoorCount { controller }))
+}
+
+/// Parse "the number of unlocked doors among Rooms you control" (Misty Salon).
+fn parse_unlocked_door_count(input: &str) -> OracleResult<'_, QuantityRef> {
+    preceded(tag("the number of "), |i| {
+        parse_unlocked_doors_among_rooms_controlled_by_ref(
+            i,
+            &PlayerAntecedents::basic_land_type_count(),
+        )
+    })
     .parse(input)
 }
 
@@ -18239,6 +18276,29 @@ mod tests {
         let json = serde_json::to_string(&qty).expect("serialize");
         let back: QuantityRef = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(qty, back);
+    }
+
+    /// CR 709.5c + CR 709.5j: "the number of unlocked doors among Rooms you
+    /// control" (Misty Salon) and the bare suffix the "there are N …"
+    /// condition reaches (Rampaging Soulrager) both read the unlocked-door
+    /// count of the controller's Rooms.
+    #[test]
+    fn test_parse_unlocked_door_count() {
+        for phrase in [
+            "the number of unlocked doors among rooms you control",
+            "unlocked doors among rooms you control",
+        ] {
+            let (rest, q) = parse_quantity_ref(phrase)
+                .unwrap_or_else(|e| panic!("{phrase:?} should parse, got {e:?}"));
+            assert_eq!(
+                q,
+                QuantityRef::UnlockedDoorCount {
+                    controller: ControllerRef::You,
+                },
+                "{phrase:?}"
+            );
+            assert_eq!(rest, "", "{phrase:?}");
+        }
     }
 
     #[test]

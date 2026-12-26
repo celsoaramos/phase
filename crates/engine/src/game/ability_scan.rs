@@ -3865,7 +3865,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_count_scope(scope));
             acc
         }
-        QuantityRef::BasicLandTypeCount { controller, .. } => {
+        QuantityRef::BasicLandTypeCount { controller, .. }
+        | QuantityRef::UnlockedDoorCount { controller } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_controller_ref(controller));
             acc
