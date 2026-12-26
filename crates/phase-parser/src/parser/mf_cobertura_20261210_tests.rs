@@ -4029,3 +4029,101 @@ fn rolled_n_or_more_dice_this_turn_counts_roll_die_actions() {
     assert!(debug.contains("RollDie"), "{name}: {parsed:#?}");
     assert!(debug.contains("value: 3"), "{name}: {parsed:#?}");
 }
+
+#[test]
+fn protection_from_each_of_its_colors_is_a_recipient_color_set() {
+    let parsed = parse(
+        "Each creature has protection from each of its colors.",
+        "Earnest Fellowship",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(debug.contains("EachColor(OwnColors)"), "{parsed:#?}");
+    assert!(!debug.contains("CardType("), "{parsed:#?}");
+    assert!(!debug.contains("Unrecognized"), "{parsed:#?}");
+}
+
+#[test]
+fn protection_from_each_mana_value_of_the_chosen_quality_is_a_parity_filter() {
+    let parsed = parse(
+        "As this creature enters, choose odd or even. (Zero is even.)\nThis creature has protection from each mana value of the chosen quality.",
+        "Lavabrink Venturer",
+        &[],
+        &["Creature"],
+        &["Human", "Soldier"],
+    );
+    let debug = format!("{parsed:?}");
+    assert!(debug.contains("ManaValueParity"), "{parsed:#?}");
+    assert!(debug.contains("SourceChosen"), "{parsed:#?}");
+    assert!(!debug.contains("CardType(\"each mana value"), "{parsed:#?}");
+}
+
+#[test]
+fn protection_from_each_of_that_spells_colors_reads_the_triggering_spell() {
+    let parsed = parse(
+        "When an opponent casts a creature spell, if this permanent is an enchantment, it becomes a 4/4 Giant creature with protection from each of that spell's colors.",
+        "Opal Titan",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let debug = format!("{parsed:?}");
+    // The trigger body prints as JSON: the referent sits under `ColorsOf`.
+    let compact: String = debug.split_whitespace().collect();
+    assert!(
+        compact.contains("\"ColorsOf\":{\"type\":\"TriggeringSource\"}"),
+        "{parsed:#?}"
+    );
+    assert!(!compact.contains("\"CardType\""), "{parsed:#?}");
+}
+
+/// CR 603.4 + CR 608.2k: in "if this permanent is an enchantment, it becomes …"
+/// the gate's subject is the body's "it", whatever the trigger event names.
+#[test]
+fn source_characteristic_gate_binds_the_body_pronoun_to_the_source() {
+    for (text, name) in [
+        (
+            "When an opponent casts a spell, if this permanent is an enchantment, it becomes a 1/1 Bird creature with flying.",
+            "Veil of Birds",
+        ),
+        (
+            "When a creature is put into an opponent's graveyard from the battlefield, if this permanent is an enchantment, it becomes a 3/2 Phyrexian Imp creature with flying.",
+            "Lurking Skirge",
+        ),
+    ] {
+        let parsed = parse(text, name, &[], &["Enchantment"], &[]);
+        let execute: String = format!("{:?}", parsed.triggers[0].execute)
+            .split_whitespace()
+            .collect();
+        assert!(
+            execute.contains("\"affected\":{\"type\":\"SelfRef\"}"),
+            "{parsed:#?}"
+        );
+        assert!(!execute.contains("TriggeringSource"), "{parsed:#?}");
+    }
+}
+
+/// CR 609.7a: "a source of your choice" in a prevent-all clause, in either the
+/// "would deal" or the "dealt … by" position, scopes the shield to the chosen
+/// source instead of dropping it.
+#[test]
+fn prevent_all_damage_from_a_source_of_your_choice_scopes_the_shield() {
+    for (text, name, card_type) in [
+        (
+            "Prevent all damage a source of your choice would deal this turn.",
+            "Pay No Heed",
+            "Instant",
+        ),
+        (
+            "When this enchantment enters, you get {E}{E}{E}{E} (four energy counters).\nPay {E}{E}: Prevent all damage that would be dealt to you this turn by a source of your choice.",
+            "Consulate Surveillance",
+            "Enchantment",
+        ),
+    ] {
+        let parsed = parse(text, name, &[], &[card_type], &[]);
+        let debug = format!("{:?}", parsed.abilities);
+        assert!(debug.contains("ChosenDamageSource"), "{name}: {debug}");
+    }
+}

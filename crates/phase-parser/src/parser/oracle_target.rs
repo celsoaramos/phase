@@ -3454,6 +3454,7 @@ pub(crate) fn lower_protection_card_type(raw: &str) -> Option<ProtectionTarget> 
     }
     if let Some(lowered) = lower_chosen_number_mana_value_protection(raw)
         .or_else(|| lower_last_chosen_color_protection(raw))
+        .or_else(|| lower_chosen_parity_mana_value_protection(raw))
     {
         return Some(lowered);
     }
@@ -3498,6 +3499,9 @@ fn grant_resolved_protection_filter(typed: TypedFilter) -> Option<ProtectionTarg
                     },
                     ..
                 }
+                | FilterProp::ManaValueParity {
+                    parity: ParitySource::SourceChosen
+                }
         )
     });
     (intrinsic.protection_source_read() == ProtectionSourceRead::SourceIntrinsic)
@@ -3514,6 +3518,24 @@ fn lower_last_chosen_color_protection(raw: &str) -> Option<ProtectionTarget> {
     grant_resolved_protection_filter(
         TypedFilter::default().properties(vec![FilterProp::IsChosenColor]),
     )
+}
+
+/// CR 702.16i + CR 202.3 + CR 607.2d: "each mana value of the chosen quality"
+/// (Lavabrink Venturer) is one protection per mana value of the odd/even
+/// quality the granting source chose as it entered, i.e. from every source
+/// whose mana value has that parity.
+fn lower_chosen_parity_mana_value_protection(raw: &str) -> Option<ProtectionTarget> {
+    let lower = raw.to_ascii_lowercase();
+    all_consuming(tag::<_, _, OracleError<'_>>(
+        "each mana value of the chosen quality",
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    grant_resolved_protection_filter(TypedFilter::default().properties(vec![
+        FilterProp::ManaValueParity {
+            parity: ParitySource::SourceChosen,
+        },
+    ]))
 }
 
 /// CR 702.16i + CR 202.3: "each mana value other than the chosen number"

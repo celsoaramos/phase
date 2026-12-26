@@ -96,6 +96,11 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // permanents. Not registry-keyed (mirrors the marker cluster).
             | StaticMode::CantBecomeSuspected
             | StaticMode::CantBeAttacked
+            // CR 113.6e + CR 601.2c: runtime enforcement is
+            // `casting::cast_keyword_target_pool`, which reads the casting
+            // object's own static as its Aura target is chosen (Enthralling
+            // Hold, Dream Leash). Not registry-keyed.
+            | StaticMode::CantChooseAsCastTarget { .. }
             // CR 615.12: runtime enforcement is the prevention gate in
             // replacement.rs (`source_damage_cant_be_prevented`), which reads the
             // source's own static and every functioning permanent's static whose

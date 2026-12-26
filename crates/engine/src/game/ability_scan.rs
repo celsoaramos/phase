@@ -8724,7 +8724,8 @@ fn scan_protection_target(target: &ProtectionTarget, mode: ScanMode) -> Axes<'_>
         | ProtectionTarget::RingBearers
         | ProtectionTarget::EachColor(
             ProtectionColorSet::OutsideCommanderColorIdentity
-            | ProtectionColorSet::AmongPermanentsYouControl,
+            | ProtectionColorSet::AmongPermanentsYouControl
+            | ProtectionColorSet::OwnColors,
         ) => Axes::NONE,
     }
 }

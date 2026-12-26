@@ -1561,6 +1561,10 @@ pub fn protection_color_set_members(
         // effect applies the grant (`effects::effect::snapshot_transient_modifications`).
         // A grant read without that resolution has no referent: no colors.
         ProtectionColorSet::ColorsOf(_) => Vec::new(),
+        // CR 702.16i: a recipient-relative set ("each of its colors") has no
+        // members without a recipient; the layer applier expands it per
+        // affected object (`layers::own_color_protection`).
+        ProtectionColorSet::OwnColors => Vec::new(),
     }
 }
 
@@ -1699,6 +1703,9 @@ fn is_grant_resolved_protection_prop(prop: &crate::types::ability::FilterProp) -
                 },
                 ..
             }
+            | FilterProp::ManaValueParity {
+                parity: crate::types::ability::ParitySource::SourceChosen,
+            }
     )
 }
 
@@ -1733,6 +1740,23 @@ fn resolve_grant_relative_protection(
                 value: QuantityExpr::Fixed {
                     value: i32::try_from(source.chosen_number()?).ok()?,
                 },
+            }),
+            // CR 607.2d + CR 202.3: the odd/even quality the source chose as it
+            // entered (Lavabrink Venturer).
+            FilterProp::ManaValueParity {
+                parity: crate::types::ability::ParitySource::SourceChosen,
+            } => resolved.properties.push(FilterProp::ManaValueParity {
+                parity: crate::types::ability::ParitySource::Fixed(
+                    source
+                        .chosen_attributes
+                        .iter()
+                        .find_map(|attribute| match attribute {
+                            crate::types::ability::ChosenAttribute::OddOrEven(parity) => {
+                                Some(*parity)
+                            }
+                            _ => None,
+                        })?,
+                ),
             }),
             other => resolved.properties.push(other.clone()),
         }
@@ -2059,6 +2083,13 @@ fn protection_prop_matches(
         // CR 112.1 + CR 702.16a: "protection from [...] spells" — a spell is an
         // object on the stack; a permanent or card elsewhere of that type is not.
         FilterProp::InZone { zone } => source.zone() == Some(*zone),
+        // CR 202.3 + CR 702.16a: an odd/even mana value (Lavabrink Venturer,
+        // after the grant substitutes its chosen quality).
+        FilterProp::ManaValueParity {
+            parity: crate::types::ability::ParitySource::Fixed(parity),
+        } => source
+            .mana_value()
+            .is_some_and(|value| parity.matches(i64::from(value))),
         // Fork (MagicFinder) — CR 702.16a + CR 122.1: Geyadrone Dihada's
         // "permanents with corruption counters on them".
         FilterProp::Counters {

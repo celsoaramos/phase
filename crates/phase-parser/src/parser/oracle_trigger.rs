@@ -18841,8 +18841,22 @@ fn trigger_object_pronoun_ref_for_intervening_if(
         }))
     }
 
+    /// CR 603.4 + CR 608.2k: "When an opponent casts a creature spell, if this
+    /// permanent is an enchantment, it becomes a 4/4 Giant creature" (the Opal,
+    /// Hidden, Veiled and Lurking cycles) — a gate on this object's card type
+    /// makes it the nearest antecedent of the body's "it", not the event object.
+    fn gates_source_card_type(condition: &TriggerCondition) -> bool {
+        match condition {
+            TriggerCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(typed),
+            } => !typed.type_filters.is_empty() && typed.properties.is_empty(),
+            TriggerCondition::Not { condition } => gates_source_card_type(condition),
+            _ => false,
+        }
+    }
+
     let condition = if_condition.as_ref()?;
-    if pins_source_off_battlefield(condition) {
+    if pins_source_off_battlefield(condition) || gates_source_card_type(condition) {
         return Some(TargetFilter::SelfRef);
     }
     attached_host_pin(condition)

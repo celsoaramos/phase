@@ -12142,6 +12142,16 @@ fn prevent_source_optional_slot(source_text: &str) -> Result<&str, ()> {
 fn parse_prevent_that_would_deal_source_filter(text: &str, lower: &str) -> Option<TargetFilter> {
     let (before_would_deal, _) = split_once_on_lower(text, lower, " would deal")?;
     let before_lower = before_would_deal.to_lowercase();
+    // CR 609.7a: "prevent all damage a source of your choice would deal this
+    // turn" (Pay No Heed, Rith's Charm) — the source is chosen as the effect is
+    // created; the resolver prompts for it (`ChosenDamageSource`).
+    if let Some((_, subject)) = split_once_on_lower(before_would_deal, &before_lower, "damage ") {
+        if let Some(chosen) = crate::parser::oracle_replacement::parse_chosen_damage_source_subject(
+            &subject.trim().to_lowercase(),
+        ) {
+            return Some(chosen);
+        }
+    }
     let (_, source_descriptor) = split_once_on_lower(before_would_deal, &before_lower, "that ")?;
     let mut ctx = ParseContext::default();
     let (filter, rem) = parse_target_with_ctx(source_descriptor.trim(), &mut ctx);
@@ -12190,7 +12200,11 @@ fn parse_prevent_damage_source_filter(_text: &str, lower: &str) -> Option<Target
     // Barbed Wire) bounds the shield, not the source phrase.
     let subject = nom_primitives::split_once_on(subject, " this turn")
         .map_or(subject, |(_, (source, _))| source.trim());
-    crate::parser::oracle_replacement::parse_damage_source_subject_filter(subject)
+    // CR 609.7a: "that would be dealt to you this turn by a source of your
+    // choice" (Consulate Surveillance) names a source chosen as the effect is
+    // created.
+    crate::parser::oracle_replacement::parse_chosen_damage_source_subject(subject)
+        .or_else(|| crate::parser::oracle_replacement::parse_damage_source_subject_filter(subject))
 }
 
 /// CR 609.7 + CR 615.2: Detect the source-scoped prevent form — "prevent

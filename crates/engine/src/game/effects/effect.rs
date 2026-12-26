@@ -2387,8 +2387,15 @@ fn latch_referent_color_protection(
         }
         // An unpinned referent (a forwarded result) is read live only while it
         // is still on the battlefield; once gone, from its last known colors.
+        // CR 608.2h: a referent spell ("each of that spell's colors" — Opal
+        // Titan) is read live while it is still on the stack.
         None => match state.objects.get(&id) {
-            Some(object) if object.zone == crate::types::zones::Zone::Battlefield => {
+            Some(object)
+                if matches!(
+                    object.zone,
+                    crate::types::zones::Zone::Battlefield | crate::types::zones::Zone::Stack
+                ) =>
+            {
                 object.with_effective_colors(grants)
             }
             _ => state

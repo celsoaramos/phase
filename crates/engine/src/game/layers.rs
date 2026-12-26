@@ -6911,6 +6911,16 @@ fn live_characteristic_reads(
                 global =
                     global.union(CharacteristicKinds::COLOR.union(CharacteristicKinds::CONTROLLER));
             }
+            // CR 702.16i + CR 105.2: "each of its colors" reads each recipient's
+            // own current color.
+            ContinuousModification::AddKeyword {
+                keyword:
+                    Keyword::Protection(ProtectionTarget::EachColor(
+                        crate::types::keywords::ProtectionColorSet::OwnColors,
+                    )),
+            } => {
+                affected = affected.union(CharacteristicKinds::COLOR);
+            }
             // CR 611.3a + CR 202.3: the population behind "each mana value among".
             ContinuousModification::AddKeyword {
                 keyword: Keyword::Protection(ProtectionTarget::EachManaValueAmong(population)),
@@ -13289,6 +13299,19 @@ fn trigger_origin(effect: &ActiveContinuousEffect) -> TriggerProducerOrigin {
         .expect("trigger-producing continuous effect must carry an exact origin")
 }
 
+/// CR 702.16i + CR 105.2: one color protection per color `obj` has now, in
+/// WUBRG order ("protection from each of its colors").
+fn own_color_protection(
+    obj: &crate::game::game_object::GameObject,
+) -> Vec<crate::types::keywords::ProtectionTarget> {
+    crate::types::mana::ManaColor::ALL
+        .iter()
+        .copied()
+        .filter(|color| obj.color.contains(color))
+        .map(crate::types::keywords::ProtectionTarget::Color)
+        .collect()
+}
+
 /// CR 702.16p: note that `effect`, a protection grant with the "already
 /// attached" rider, applied to `obj` in this pass, so the post-pass refresh can
 /// take its start snapshot. Recorded at application, not on the surviving
@@ -14660,6 +14683,20 @@ fn apply_continuous_effect_filtered(
                         effect,
                         0,
                     );
+                }
+                // CR 702.16i + CR 105.2: "each of its colors" expands against
+                // THIS recipient's colors, settled by layer 5 (CR 613.1e)
+                // before this layer 6 grant (CR 613.1f).
+                crate::types::keywords::Keyword::Protection(
+                    crate::types::keywords::ProtectionTarget::EachColor(
+                        crate::types::keywords::ProtectionColorSet::OwnColors,
+                    ),
+                ) => {
+                    for (keyword_output_index, quality) in
+                        own_color_protection(obj).into_iter().enumerate()
+                    {
+                        grant_protection_instance(obj, quality, effect, keyword_output_index);
+                    }
                 }
                 // CR 702.16 + CR 702.16i: a granted protection quality resolves
                 // (via `keywords::resolve_granted_protection`, pre-read above)

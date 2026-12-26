@@ -31151,3 +31151,320 @@ fn tribal_golem_reads_each_creature_type_independently() {
         (true, false, false, true)
     );
 }
+
+const EARNEST_FELLOWSHIP: &str = "Each creature has protection from each of its colors.";
+
+/// Earnest Fellowship de P1: a criatura vermelha ganha proteção do vermelho, a
+/// verde e vermelha ganha das duas cores e a incolor, nenhuma. Um raio vermelho
+/// de P0 não pode mirar a vermelha nem a verde e vermelha; a verde (controle)
+/// segue alvo legal. Devolve (raio na vermelha, raio na bicolor, raio na verde,
+/// proteções da bicolor).
+fn earnest_fellowship() -> (bool, bool, bool, usize) {
+    use engine::types::keywords::{Keyword, ProtectionTarget};
+    use engine::types::mana::ManaColor;
+    let cast_bolt = |target_red: u8| {
+        let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
+        s.add_enchantment_from_oracle(P1, "Earnest Fellowship", EARNEST_FELLOWSHIP);
+        let red = s
+            .add_creature(P1, "Vermelha", 2, 2)
+            .with_color(vec![ManaColor::Red])
+            .id();
+        let both = s
+            .add_creature(P1, "Bicolor", 2, 2)
+            .with_color(vec![ManaColor::Red, ManaColor::Green])
+            .id();
+        let green = s
+            .add_creature(P1, "Verde", 2, 2)
+            .with_color(vec![ManaColor::Green])
+            .id();
+        // A second always-legal target keeps the target prompt open (one legal
+        // target is chosen without asking).
+        s.add_creature(P0, "Incolor", 1, 1);
+        let bolt = s
+            .add_spell_to_hand_from_oracle(
+                P0,
+                "Raio",
+                true,
+                "Raio deals 2 damage to target creature.",
+            )
+            .with_color(vec![ManaColor::Red])
+            .id();
+        let mut runner = s.build();
+        runner.state_mut().layers_dirty.mark_full();
+        engine::game::layers::evaluate_layers(runner.state_mut());
+        let protections = runner.state().objects[&both]
+            .keywords
+            .iter()
+            .filter(|k| matches!(k, Keyword::Protection(ProtectionTarget::Color(_))))
+            .count();
+        let target = [red, both, green][target_red as usize];
+        let legal = cast_with_target(&mut runner, bolt, TargetRef::Object(target)).is_ok();
+        (legal, protections)
+    };
+    let (red, protections) = cast_bolt(0);
+    let (both, _) = cast_bolt(1);
+    let (green, _) = cast_bolt(2);
+    (red, both, green, protections)
+}
+
+#[test]
+fn earnest_fellowship_protects_each_creature_from_its_own_colors() {
+    assert_eq!(earnest_fellowship(), (false, false, true, 2));
+}
+
+const LAVABRINK_VENTURER: &str = "As this creature enters, choose odd or even. (Zero is even.)\nThis creature has protection from each mana value of the chosen quality.";
+
+/// Lavabrink Venturer entra escolhendo `parity`; depois um raio de valor de
+/// mana 1 e outro de valor 2 tentam mirá-la. Devolve (raio 1 legal, raio 2 legal).
+fn lavabrink_venturer(parity: &str) -> (bool, bool) {
+    let cast_bolt = |mana_value: u32| {
+        let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
+        let venturer = s
+            .add_creature_to_hand_from_oracle(P0, "Lavabrink Venturer", 3, 3, LAVABRINK_VENTURER)
+            .with_subtypes(vec!["Human", "Soldier"])
+            .with_mana_cost(ManaCost::generic(0))
+            .id();
+        let bolt = s
+            .add_spell_to_hand_from_oracle(
+                P0,
+                "Raio",
+                true,
+                "Raio deals 2 damage to target creature.",
+            )
+            .with_mana_cost(ManaCost::generic(mana_value))
+            .id();
+        s.with_mana_pool(
+            P0,
+            (0..mana_value)
+                .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+                .collect(),
+        );
+        let mut runner = s.build();
+        runner.cast(venturer).commit();
+        for _ in 0..20 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::NamedChoice { .. } => {
+                    runner
+                        .act(GameAction::ChooseOption {
+                            choice: parity.to_string(),
+                        })
+                        .expect("escolhe a paridade");
+                }
+                WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                    runner.act(GameAction::PassPriority).expect("resolve");
+                }
+                _ => break,
+            }
+        }
+        assert_eq!(runner.state().objects[&venturer].zone, Zone::Battlefield);
+        cast_with_target(&mut runner, bolt, TargetRef::Object(venturer)).is_ok()
+    };
+    (cast_bolt(1), cast_bolt(2))
+}
+
+#[test]
+fn lavabrink_venturer_protects_from_the_chosen_parity_only() {
+    assert_eq!(lavabrink_venturer("Odd"), (false, true));
+    assert_eq!(lavabrink_venturer("Even"), (true, false));
+}
+
+const OPAL_TITAN: &str = "When an opponent casts a creature spell, if this permanent is an enchantment, it becomes a 4/4 Giant creature with protection from each of that spell's colors.";
+
+/// Opal Titan de P0; P1 conjura uma criatura das cores `shards`. Devolve
+/// (Opal Titan é criatura, sua força, cores de que tem proteção).
+fn opal_titan(
+    shards: Vec<engine::types::mana::ManaCostShard>,
+    colors: Vec<engine::types::mana::ManaColor>,
+    mana: &[ManaType],
+) -> (bool, i32, Vec<engine::types::mana::ManaColor>) {
+    use engine::types::card_type::CoreType;
+    use engine::types::keywords::{Keyword, ProtectionTarget};
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let titan = s
+        .add_enchantment_from_oracle(P0, "Opal Titan", OPAL_TITAN)
+        .id();
+    let creature = s
+        .add_creature_to_hand(P1, "Ogro", 3, 3)
+        .with_color(colors)
+        .with_mana_cost(ManaCost::Cost { shards, generic: 0 })
+        .id();
+    s.with_library_top(P1, &["Compra de P1"]);
+    let mut runner = s.build();
+    hand_turn_to(&mut runner, P1);
+    give_mana(&mut runner, 1, mana);
+    runner.cast(creature).commit();
+    drive(
+        &mut runner,
+        &Answers {
+            accept: true,
+            pay: false,
+            targets: &[],
+            option: None,
+        },
+    );
+    let obj = &runner.state().objects[&titan];
+    let protections = obj
+        .keywords
+        .iter()
+        .filter_map(|k| match k {
+            Keyword::Protection(ProtectionTarget::Color(color)) => Some(*color),
+            _ => None,
+        })
+        .collect();
+    (
+        obj.card_types.core_types.contains(&CoreType::Creature),
+        obj.power.unwrap_or_default(),
+        protections,
+    )
+}
+
+#[test]
+fn opal_titan_becomes_a_giant_protected_from_the_spells_colors() {
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    assert_eq!(
+        opal_titan(
+            vec![ManaCostShard::Red, ManaCostShard::Green],
+            vec![ManaColor::Red, ManaColor::Green],
+            &[ManaType::Red, ManaType::Green]
+        ),
+        (true, 4, vec![ManaColor::Red, ManaColor::Green])
+    );
+    assert_eq!(
+        opal_titan(
+            vec![ManaCostShard::Blue],
+            vec![ManaColor::Blue],
+            &[ManaType::Blue]
+        ),
+        (true, 4, vec![ManaColor::Blue])
+    );
+}
+
+const PAY_NO_HEED: &str = "Prevent all damage a source of your choice would deal this turn.";
+
+/// Pay No Heed escolhendo `chosen` (0 = criatura de P1, 1 = criatura de P0) e
+/// depois uma luta entre a criatura 2/4 de P0 e a 2/4 de P1. Devolve (dano na
+/// criatura de P0, dano na criatura de P1).
+fn pay_no_heed(chosen: usize) -> (u32, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    // 2/4: o dano da luta não é letal e fica marcado.
+    let mine = s.add_creature(P0, "Leão", 2, 4).id();
+    let theirs = s.add_creature(P1, "Urso", 2, 4).id();
+    let heed = s
+        .add_spell_to_hand_from_oracle(P0, "Pay No Heed", true, PAY_NO_HEED)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let fight = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Luta",
+            false,
+            "Target creature you control fights target creature you don't control.",
+        )
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = s.build();
+    let source = [theirs, mine][chosen];
+    runner.cast(heed).commit();
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DamageSourceChoice { options, .. } => {
+                assert!(options.contains(&source), "{options:?}");
+                runner
+                    .act(GameAction::ChooseDamageSource { source })
+                    .expect("escolhe a fonte");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("resolve");
+            }
+            _ => break,
+        }
+    }
+    runner.cast(fight).commit();
+    drive(
+        &mut runner,
+        &Answers {
+            accept: true,
+            pay: false,
+            targets: &[TargetRef::Object(mine), TargetRef::Object(theirs)],
+            option: None,
+        },
+    );
+    let st = runner.state();
+    (
+        st.objects[&mine].damage_marked,
+        st.objects[&theirs].damage_marked,
+    )
+}
+
+#[test]
+fn pay_no_heed_prevents_only_the_chosen_sources_damage() {
+    assert_eq!(pay_no_heed(0), (0, 2));
+    assert_eq!(pay_no_heed(1), (2, 0));
+}
+
+const DREAM_LEASH: &str = "Enchant permanent\nYou can't choose an untapped permanent as this spell's target as you cast it.\nYou control enchanted permanent.";
+
+/// Dream Leash de P0 contra dois terrenos virados e uma criatura desvirada de
+/// P1: a desvirada não é escolhível; a Aura resolve sobre um terreno virado e P0
+/// passa a controlá-lo.
+#[test]
+fn dream_leash_targets_only_a_tapped_permanent_as_cast() {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let leash = s
+        .add_enchantment_to_hand_from_oracle(P0, "Dream Leash", "")
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(&["Enchant"], DREAM_LEASH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 3,
+        })
+        .id();
+    let land = s.add_land(P1, "Ilha").id();
+    let other_land = s.add_land(P1, "Pântano").id();
+    let creature = s.add_creature(P1, "Urso", 2, 2).id();
+    let mut runner = s.build();
+    for id in [land, other_land] {
+        runner.state_mut().objects.get_mut(&id).unwrap().tapped = true;
+    }
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Blue,
+            ManaType::Blue,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    let refused = cast_with_target(&mut runner, leash, TargetRef::Object(creature)).is_err();
+    assert!(refused, "a desvirada não é escolhível");
+    // A recusa deixou a conjuração em curso: escolhe um terreno virado.
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(land)),
+        })
+        .expect("o terreno virado é escolhível");
+    drive(
+        &mut runner,
+        &Answers {
+            accept: true,
+            pay: false,
+            targets: &[],
+            option: None,
+        },
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&leash].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&land].controller, P0);
+}

@@ -13260,7 +13260,7 @@ fn parse_oneshot_source_filter(body: &str) -> Option<TargetFilter> {
 /// Protection cycles). The whole `subject` slice must be the phrase. Shared by
 /// the "the next time" spine ([`parse_oneshot_source_filter`]) and the active
 /// next-N production ([`parse_oneshot_next_n_source_damage_redirect`]).
-fn parse_chosen_damage_source_subject(subject: &str) -> Option<TargetFilter> {
+pub(crate) fn parse_chosen_damage_source_subject(subject: &str) -> Option<TargetFilter> {
     value(
         TargetFilter::ChosenDamageSource { filter: None },
         all_consuming(alt((

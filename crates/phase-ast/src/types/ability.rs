@@ -33825,6 +33825,12 @@ fn nested_filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead
 
 fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
     match prop {
+        // CR 202.3: a printed odd/even mana value is read from the source's
+        // mana cost ("protection from each mana value of the chosen quality"
+        // once the granting source's choice is substituted).
+        FilterProp::ManaValueParity {
+            parity: ParitySource::Fixed(_),
+        } => ProtectionSourceRead::SourceIntrinsic,
         // CR 112.1 + CR 702.16a: "spells" — the source is on the stack, read
         // from the live source ("protection from instant spells").
         FilterProp::InZone { zone: Zone::Stack } => ProtectionSourceRead::SourceIntrinsic,
@@ -33905,7 +33911,9 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::CanEnchant { .. }
         // Dynamic counter thresholds still read state.
         | FilterProp::Counters { .. }
-        | FilterProp::ManaValueParity { .. }
+        | FilterProp::ManaValueParity {
+            parity: ParitySource::LastNamedChoice | ParitySource::SourceChosen,
+        }
         | FilterProp::ManaCostIn { .. }
         | FilterProp::InZone {
             zone:

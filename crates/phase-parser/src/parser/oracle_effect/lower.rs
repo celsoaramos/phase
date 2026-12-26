@@ -16379,9 +16379,19 @@ fn parse_where_x_quantity_with_owner(
             characteristic_pronoun_owner,
             player_antecedents,
         ) {
-            return Some(QuantityExpr::Multiply {
-                factor,
-                inner: Box::new(inner),
+            // CR 107.1: the factor binds the count alone, so a trailing
+            // "plus/minus N" the inner read folded in stays outside it —
+            // "twice the number of age counters on ~ minus 2" is 2n − 2
+            // (Heart of Bogardan), never 2(n − 2).
+            return Some(match inner {
+                QuantityExpr::Offset { inner, offset } => QuantityExpr::Offset {
+                    inner: Box::new(QuantityExpr::Multiply { factor, inner }),
+                    offset,
+                },
+                inner => QuantityExpr::Multiply {
+                    factor,
+                    inner: Box::new(inner),
+                },
             });
         }
     }

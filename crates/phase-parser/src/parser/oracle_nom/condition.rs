@@ -957,9 +957,6 @@ fn parse_event_history_conditions(input: &str) -> OracleResult<'_, StaticConditi
         // order-independent.
         parse_source_attacked_this_turn,
         parse_source_attacked_last_turn,
-        // CR 603.10a + CR 603.6e: "an Aura you controlled was attached to it"
-        // (Dawn Evangel) — look-back on the leaving object's attachments.
-        parse_attachment_you_controlled_was_attached_to_it,
         // CR 702.82b: "<self> devoured a <quality>" (Hellkite Hatchling).
         parse_source_devoured,
         parse_source_didnt_this_turn,
@@ -12739,38 +12736,6 @@ fn parse_source_attacked_this_turn(input: &str) -> OracleResult<'_, StaticCondit
     )
     .parse(rest)?;
     Ok((rest, StaticCondition::SourceMatchesFilter { filter }))
-}
-
-/// CR 603.10a + CR 603.6e: "if an Aura you controlled was attached to it"
-/// (Dawn Evangel) — the leaving object's last-known attachments include at
-/// least one of that kind you controlled. The presence twin of the count
-/// Hateful Eidolon reads ("for each Aura you controlled that was attached to
-/// it"), so both share `QuantityRef::AttachmentsOnLeavingObject`.
-fn parse_attachment_you_controlled_was_attached_to_it(
-    input: &str,
-) -> OracleResult<'_, StaticCondition> {
-    let (rest, kind) = delimited(
-        alt((tag("an "), tag("a "))),
-        alt((
-            value(AttachmentKind::Aura, tag("aura")),
-            value(AttachmentKind::Equipment, tag("equipment")),
-        )),
-        tag(" you controlled was attached to it"),
-    )
-    .parse(input)?;
-    Ok((
-        rest,
-        StaticCondition::QuantityComparison {
-            lhs: QuantityExpr::Ref {
-                qty: QuantityRef::AttachmentsOnLeavingObject {
-                    kind,
-                    controller: Some(ControllerRef::You),
-                },
-            },
-            comparator: Comparator::GE,
-            rhs: QuantityExpr::Fixed { value: 1 },
-        },
-    ))
 }
 
 /// CR 508.1a + CR 400.7: "it attacked during your last turn" (Giant Turtle,
