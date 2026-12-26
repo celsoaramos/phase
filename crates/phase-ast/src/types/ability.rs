@@ -22066,8 +22066,18 @@ pub enum BeholdCostAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum CostObjectCount {
-    Exactly { count: u32 },
-    AtLeast { count: u32 },
+    Exactly {
+        count: u32,
+    },
+    AtLeast {
+        count: u32,
+    },
+    /// CR 601.2h + CR 602.2b: "up to N" — the payer chooses any number of
+    /// objects from zero to N as the cost is paid (Baba Lysaga, Night Witch's
+    /// "Sacrifice up to three permanents").
+    AtMost {
+        count: u32,
+    },
 }
 
 impl Default for CostObjectCount {
@@ -22089,9 +22099,14 @@ impl CostObjectCount {
         }
     }
 
+    pub fn at_most(count: u32) -> Self {
+        Self::AtMost { count }
+    }
+
     pub fn min_count(self) -> usize {
         match self {
             Self::Exactly { count } | Self::AtLeast { count } => count.max(1) as usize,
+            Self::AtMost { .. } => 0,
         }
     }
 
@@ -22099,6 +22114,7 @@ impl CostObjectCount {
         match self {
             Self::Exactly { count } => count.max(1) as usize,
             Self::AtLeast { .. } => eligible_count,
+            Self::AtMost { count } => eligible_count.min(count as usize),
         }
     }
 }
@@ -22383,7 +22399,7 @@ impl SacrificeRequirement {
                 bounds: CostObjectCount::Exactly { count },
             } => Some(*count),
             Self::ObjectCount {
-                bounds: CostObjectCount::AtLeast { .. },
+                bounds: CostObjectCount::AtLeast { .. } | CostObjectCount::AtMost { .. },
             }
             | Self::Variable
             | Self::Aggregate { .. }

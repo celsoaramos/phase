@@ -749,7 +749,7 @@ fn object_leg_demand_and_candidates(
                 // model also cannot reserve the surplus of a ranged payment.
                 SacrificeRequirement::Variable
                 | SacrificeRequirement::ObjectCount {
-                    bounds: CostObjectCount::AtLeast { .. },
+                    bounds: CostObjectCount::AtLeast { .. } | CostObjectCount::AtMost { .. },
                 }
                 | SacrificeRequirement::Aggregate { .. }
                 | SacrificeRequirement::All
@@ -1689,7 +1689,7 @@ impl AbilityCostLegPayability for AbilityCost {
             // is always payable so long as the source exists on the battlefield.
             AbilityCost::Sacrifice(cost) => match &cost.requirement {
                 SacrificeRequirement::ObjectCount {
-                    bounds: CostObjectCount::Exactly { .. },
+                    bounds: CostObjectCount::Exactly { .. } | CostObjectCount::AtMost { .. },
                 }
                 | SacrificeRequirement::Variable => {
                     if matches!(cost.target, TargetFilter::SelfRef) {

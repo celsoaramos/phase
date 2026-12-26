@@ -1694,3 +1694,178 @@ fn pair_o_dice_lost_returns_cards_within_the_dice_total() {
     assert_eq!(s.objects[&twelve].zone, Zone::Graveyard);
     assert_eq!(s.objects[&spell].zone, Zone::Exile);
 }
+
+// ---------------------------------------------------------------------------
+// Baba Lysaga, Night Witch {1}{B}{G} Legendary Creature — Human Warlock 3/3,
+// verbatim Scryfall Oracle text.
+
+const BABA_LYSAGA: &str = "{T}, Sacrifice up to three permanents: If there were three or more \
+card types among the sacrificed permanents, each opponent loses 3 life, you gain 3 life, and you \
+draw three cards.";
+
+struct BabaBoard {
+    runner: GameRunner,
+    baba: ObjectId,
+    /// An artifact creature, a land, an enchantment and a plain creature.
+    artifact_creature: ObjectId,
+    land: ObjectId,
+    enchantment: ObjectId,
+    creature: ObjectId,
+}
+
+fn baba_board() -> BabaBoard {
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    let baba = sc
+        .add_creature_from_oracle(P0, "Baba Lysaga, Night Witch", 3, 3, BABA_LYSAGA)
+        .id();
+    let artifact_creature = sc.add_artifact_from_oracle(P0, "Clockwork Hound", "").id();
+    let land = sc.add_land(P0, "Wastes").id();
+    let enchantment = sc.add_enchantment_from_oracle(P0, "Quiet Charm", "").id();
+    let creature = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    for name in ["Draw A", "Draw B", "Draw C", "Draw D"] {
+        sc.add_card_to_library_top(P0, name);
+    }
+    let mut runner = sc.build();
+    // Clockwork Hound is an artifact creature: two card types in one permanent.
+    {
+        let hound = runner
+            .state_mut()
+            .objects
+            .get_mut(&artifact_creature)
+            .unwrap();
+        hound
+            .card_types
+            .core_types
+            .push(engine::types::card_type::CoreType::Creature);
+        hound.base_card_types = hound.card_types.clone();
+        hound.power = Some(1);
+        hound.toughness = Some(1);
+        hound.base_power = Some(1);
+        hound.base_toughness = Some(1);
+    }
+    BabaBoard {
+        runner,
+        baba,
+        artifact_creature,
+        land,
+        enchantment,
+        creature,
+    }
+}
+
+/// Activate Baba Lysaga sacrificing `chosen`; returns (life totals, P0's hand
+/// size) once the stack is empty.
+fn activate_baba(board: &mut BabaBoard, chosen: &[ObjectId]) -> ([i32; 3], usize) {
+    let hand_before = board.runner.state().players[0].hand.len();
+    let runner = &mut board.runner;
+    act(
+        runner,
+        GameAction::ActivateAbility {
+            source_id: board.baba,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::PayCost {
+                choices,
+                count,
+                min_count,
+                ..
+            } => {
+                // CR 601.2h + CR 602.2b: up to three, possibly none.
+                assert_eq!((count, min_count), (3, 0));
+                // CR 601.2h: costs are paid in any order, so Baba herself is
+                // one of the permanents the cost can sacrifice.
+                assert!(choices.contains(&board.baba));
+                act(
+                    runner,
+                    GameAction::SelectCards {
+                        cards: chosen.to_vec(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                act(runner, GameAction::PassPriority);
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let s = runner.state();
+    (
+        [s.players[0].life, s.players[1].life, s.players[2].life],
+        s.players[0].hand.len() - hand_before,
+    )
+}
+
+#[test]
+fn baba_lysaga_with_three_card_types_drains_each_opponent_and_draws() {
+    let mut board = baba_board();
+    let (land, enchantment, creature) = (board.land, board.enchantment, board.creature);
+    // Land + enchantment + creature: three card types.
+    let result = activate_baba(&mut board, &[land, enchantment, creature]);
+    assert_eq!(result, ([23, 17, 17], 3));
+    for id in [land, enchantment, creature] {
+        assert_eq!(board.runner.state().objects[&id].zone, Zone::Graveyard);
+    }
+}
+
+#[test]
+fn baba_lysaga_counts_card_types_not_permanents() {
+    // An artifact creature plus a land: two permanents, three card types
+    // (artifact, creature, land).
+    let mut board = baba_board();
+    let (hound, land) = (board.artifact_creature, board.land);
+    assert_eq!(activate_baba(&mut board, &[hound, land]), ([23, 17, 17], 3));
+}
+
+#[test]
+fn baba_lysaga_with_two_card_types_or_none_does_nothing() {
+    // Creature + land: two card types — the cost is paid, nothing else happens.
+    let mut board = baba_board();
+    let (creature, land) = (board.creature, board.land);
+    assert_eq!(
+        activate_baba(&mut board, &[creature, land]),
+        ([20, 20, 20], 0)
+    );
+    assert_eq!(
+        board.runner.state().objects[&creature].zone,
+        Zone::Graveyard
+    );
+
+    // Sacrificing nothing is a legal payment and finds no card types.
+    let mut board = baba_board();
+    assert_eq!(activate_baba(&mut board, &[]), ([20, 20, 20], 0));
+}
+
+#[test]
+fn baba_lysaga_cannot_sacrifice_more_than_three() {
+    let mut board = baba_board();
+    let ids = [
+        board.artifact_creature,
+        board.land,
+        board.enchantment,
+        board.creature,
+    ];
+    let runner = &mut board.runner;
+    act(
+        runner,
+        GameAction::ActivateAbility {
+            source_id: board.baba,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        },
+    );
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::PayCost { .. }
+    ));
+    assert!(runner
+        .act(GameAction::SelectCards {
+            cards: ids.to_vec(),
+        })
+        .is_err());
+}

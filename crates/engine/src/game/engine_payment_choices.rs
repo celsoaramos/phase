@@ -4770,7 +4770,9 @@ fn prepare_unless_selection_payment_in(
             }
             // No unless-cost producer emits "sacrifice all"; fail closed.
             SacrificeRequirement::ObjectCount {
-                bounds: crate::types::ability::CostObjectCount::AtLeast { .. },
+                bounds:
+                    crate::types::ability::CostObjectCount::AtLeast { .. }
+                    | crate::types::ability::CostObjectCount::AtMost { .. },
             }
             | SacrificeRequirement::Variable
             | SacrificeRequirement::All => Ok(UnlessSelectionPrep::Unpayable),

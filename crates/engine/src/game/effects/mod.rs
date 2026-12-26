@@ -40985,7 +40985,9 @@ pub(crate) fn expand_per_counter(base: &AbilityCost, n: u32) -> AbilityCost {
                     bounds: crate::types::ability::CostObjectCount::Exactly { count },
                 } => SacrificeRequirement::count(count.saturating_mul(n)),
                 SacrificeRequirement::ObjectCount {
-                    bounds: crate::types::ability::CostObjectCount::AtLeast { .. },
+                    bounds:
+                        crate::types::ability::CostObjectCount::AtLeast { .. }
+                        | crate::types::ability::CostObjectCount::AtMost { .. },
                 } => {
                     return AbilityCost::Unimplemented {
                         description: "Ranged sacrifice in a repeated effect cost".into(),

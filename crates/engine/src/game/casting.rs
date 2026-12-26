@@ -841,9 +841,11 @@ pub fn sacrifice_cost_bounds(
         SacrificeRequirement::ObjectCount {
             bounds: CostObjectCount::Exactly { count },
         } => Some((*count as usize, *count as usize)),
+        // CR 107.1c + CR 601.2h: a ranged count ("one or more", "up to N")
+        // is chosen as the cost is paid, within the eligible permanents.
         SacrificeRequirement::ObjectCount {
-            bounds: bounds @ CostObjectCount::AtLeast { .. },
-        } => Some((bounds.min_count(), eligible_len)),
+            bounds: bounds @ (CostObjectCount::AtLeast { .. } | CostObjectCount::AtMost { .. }),
+        } => Some((bounds.min_count(), bounds.max_count(eligible_len))),
         SacrificeRequirement::Variable => Some(match chosen_x {
             Some(value) => (value as usize, value as usize),
             None => (0, eligible_len),

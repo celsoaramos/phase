@@ -5325,6 +5325,12 @@ fn parse_source_arms(
     alt((
         parse_cards_prefixed_source,
         parse_turn_journal_source,
+        // CR 601.2h + CR 608.2h: "the sacrificed permanents" — the objects
+        // this spell's or ability's own cost paid (Baba Lysaga, Night Witch).
+        value(
+            CardTypeSetSource::CostPaidObjects,
+            parse_cost_paid_objects_population,
+        ),
         |i| parse_objects_source(i, grammar, extent),
     ))
     .parse(input)
