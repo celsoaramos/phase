@@ -237,3 +237,101 @@ fn seize_the_spotlight_two_fames_take_one_creature_from_each() {
     );
     assert_eq!(treasures(runner, P0), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Conundrum Sphinx {2}{U}{U} Creature — Sphinx 4/4, verbatim Scryfall Oracle
+// text.
+// ---------------------------------------------------------------------------
+
+const CONUNDRUM_SPHINX: &str = "Flying\nWhenever this creature attacks, each player chooses a \
+card name. Then each player reveals the top card of their library. If the card a player \
+revealed has the name they chose, that player puts it into their hand. If it doesn't, that \
+player puts it on the bottom of their library.";
+
+/// P0 attacks P1 with Conundrum Sphinx. Each player's library is a filler
+/// card under `tops[i]`; each player names `names[i]` when asked, in turn
+/// order. Returns the runner and every player's top card.
+fn sphinx_attacks(tops: [&str; 3], names: [&str; 3]) -> (GameRunner, [ObjectId; 3]) {
+    let mut sc = GameScenario::new_n_player(3, 25);
+    sc.at_phase(Phase::PreCombatMain);
+    let sphinx = sc
+        .add_creature_from_oracle(P0, "Conundrum Sphinx", 4, 4, CONUNDRUM_SPHINX)
+        .id();
+    let mut top_ids = [ObjectId(0); 3];
+    for (i, player) in [P0, P1, P2].into_iter().enumerate() {
+        sc.add_card_to_library_top(player, &format!("Filler {i}"));
+        top_ids[i] = sc.add_card_to_library_top(player, tops[i]);
+    }
+    let mut runner = sc.build();
+    runner.state_mut().all_card_names =
+        std::sync::Arc::from(["Island", "Mountain", "Forest"].map(str::to_string));
+    {
+        let obj = runner.state_mut().objects.get_mut(&sphinx).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(0);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(sphinx, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("DeclareAttackers should succeed");
+    let mut asked = Vec::new();
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::NamedChoice { player, .. } => {
+                let seat = [P0, P1, P2].iter().position(|p| *p == player).unwrap();
+                asked.push(player);
+                act(
+                    &mut runner,
+                    GameAction::ChooseOption {
+                        choice: names[seat].to_string(),
+                    },
+                );
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    // CR 101.4: every player chooses, in turn order from the active player.
+    assert_eq!(asked, vec![P0, P1, P2], "each player chooses a card name");
+    (runner, top_ids)
+}
+
+fn library_bottom(runner: &GameRunner, player: PlayerId) -> ObjectId {
+    let library = &runner.state().players[player.0 as usize].library;
+    *library.last().expect("a library card")
+}
+
+#[test]
+fn conundrum_sphinx_each_player_keeps_only_a_card_with_their_own_chosen_name() {
+    // P0 names Mountain and reveals Island: bottom. P1 names Island and reveals
+    // Mountain — the name P0 chose, not P1's own: bottom. P2 names Forest and
+    // reveals Forest: hand.
+    let (runner, tops) = sphinx_attacks(
+        ["Island", "Mountain", "Forest"],
+        ["Mountain", "Island", "Forest"],
+    );
+    let state = runner.state();
+    assert_eq!(state.objects[&tops[0]].zone, Zone::Library);
+    assert_eq!(library_bottom(&runner, P0), tops[0]);
+    assert_eq!(state.objects[&tops[1]].zone, Zone::Library);
+    assert_eq!(library_bottom(&runner, P1), tops[1]);
+    assert_eq!(state.objects[&tops[2]].zone, Zone::Hand);
+    assert!(state.players[2].hand.contains(&tops[2]));
+}
+
+#[test]
+fn conundrum_sphinx_every_player_who_names_their_top_card_draws_it() {
+    // Control: each player names exactly the card on top of their library.
+    let (runner, tops) = sphinx_attacks(
+        ["Island", "Mountain", "Forest"],
+        ["Island", "Mountain", "Forest"],
+    );
+    let state = runner.state();
+    for (i, player) in [P0, P1, P2].into_iter().enumerate() {
+        assert_eq!(state.objects[&tops[i]].zone, Zone::Hand, "{player:?}");
+        assert!(state.players[i].hand.contains(&tops[i]));
+    }
+}

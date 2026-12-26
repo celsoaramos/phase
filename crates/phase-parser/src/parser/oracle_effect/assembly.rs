@@ -1823,11 +1823,57 @@ enum ActorBindingWindow {
     DeferredDelayedTrigger,
 }
 
+/// CR 608.2c + CR 608.2e: "Then each player reveals the top card of their
+/// library. If the card a player revealed has the name they chose, that player
+/// puts it into their hand. If it doesn't, that player puts it on the bottom of
+/// their library." (Conundrum Sphinx) — the sentence after a per-player reveal
+/// whose actor is "that player" and whose object is "it" is that same player's
+/// next action on their own revealed card, so it runs inside each player's
+/// iteration of the reveal: it carries the reveal's player scope.
+fn per_seat_reveal_follow_up_scope(
+    def: &AbilityDefinition,
+    prev: Option<&AbilityDefinition>,
+) -> Option<PlayerFilter> {
+    // The reveal is the last instruction emitted so far: the previous
+    // sentence's own last node.
+    let mut prev = prev?;
+    while let Some(next) = prev.sub_ability.as_deref() {
+        prev = next;
+    }
+    // The reveal is still the "reveal the top card" `Dig` here; it becomes a
+    // `RevealTop` once the chain is finished.
+    let reveals_each_seats_card = matches!(
+        &*prev.effect,
+        Effect::RevealTop {
+            player: TargetFilter::ScopedPlayer,
+            ..
+        } | Effect::Dig {
+            player: TargetFilter::ScopedPlayer,
+            reveal: true,
+            destination: None,
+            ..
+        }
+    );
+    let that_player_moves_it = matches!(
+        &*def.effect,
+        Effect::ChangeZone {
+            actor: crate::types::ability::LibraryInstructionActor::Player {
+                player: TargetFilter::ScopedPlayer,
+            },
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    );
+    (reveals_each_seats_card && that_player_moves_it)
+        .then(|| prev.player_scope.clone())
+        .flatten()
+}
+
 /// CR 107.1 + CR 608.2c: "Choose 1, 2, or 3 at random. Its controller mills
 /// that many cards" (Tibalt's Trickery) — a "that many" instruction that
 /// DIRECTLY follows a number choice counts the number just chosen. A resolving
 /// spell has no event amount, so the unbound `EventContextAmount` would read 0;
-/// the choice records the number for its controller (`record_player_chosen_number`),
+/// the choice records the number for its controller (`record_player_chosen_answer`),
 /// which is what `PlayerChosenNumber { Controller }` reads.
 fn bind_that_many_to_chosen_number(def: &mut AbilityDefinition, prev: Option<&AbilityDefinition>) {
     let Some(prev) = prev else {
@@ -4575,6 +4621,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             }
         }
         if let Some(scope) = clause_ir.player_scope.clone() {
+            def.player_scope = Some(scope);
+        } else if let Some(scope) = per_seat_reveal_follow_up_scope(&def, defs.last()) {
             def.player_scope = Some(scope);
         }
         // CR 101.4 + CR 800.4: Stamp the turn-order override from the chunk's

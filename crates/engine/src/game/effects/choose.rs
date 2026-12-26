@@ -333,9 +333,9 @@ pub(crate) fn resolve_random_in_chain(
         }
     }
     // CR 101.4 + CR 608.2d: mirror the interactive answer handler so a
-    // game-selected number is readable per-player too (CR 608.2d override — the
-    // game makes the choice, but it is still THIS player's chosen number).
-    record_player_chosen_number(state, ability.controller, &choice_type, &chosen);
+    // game-selected number or name is readable per-player too (CR 608.2d
+    // override — the game makes the choice, but it is still THIS player's).
+    record_player_chosen_answer(state, ability.controller, &choice_type, &chosen);
 
     // CR 608.2c + CR 109.4: A `Choose(Player)`/`Choose(Opponent)` answer binds a
     // resolution-scoped chosen player. Append it to the resolving ability's
@@ -727,7 +727,7 @@ pub(crate) fn named_choice_authority(
     // choice kind to this routing therefore MOVES the answer off the source for
     // single-chooser cards too, which breaks any object-scoped reader. The
     // per-player secret number (CR 101.4) is instead recorded ADDITIVELY by
-    // `record_player_chosen_number`, leaving every existing source binding
+    // `record_player_chosen_answer`, leaving every existing source binding
     // intact.
     let persist_player = (persist && matches!(choice_type, ChoiceType::Labeled { .. }))
         .then_some(ability.scoped_player)
@@ -783,28 +783,42 @@ pub(crate) fn named_choice_authority(
 ///
 /// Replace-on-rechoose: a player holds exactly one chosen number, so a second
 /// choice in the same resolution supersedes the first.
-pub(crate) fn record_player_chosen_number(
+pub(crate) fn record_player_chosen_answer(
     state: &mut GameState,
     chooser: PlayerId,
     choice_type: &ChoiceType,
     choice: &str,
 ) {
-    if !matches!(choice_type, ChoiceType::NumberRange { .. }) {
-        return;
-    }
-    let Ok(value) = choice.parse::<u32>() else {
+    let Some(player) = state.players.iter_mut().find(|p| p.id == chooser) else {
         return;
     };
-    if let Some(player) = state.players.iter_mut().find(|p| p.id == chooser) {
-        player.chosen_attributes.retain(|attribute| {
-            !matches!(
-                attribute,
-                ChosenAttribute::Number(_) | ChosenAttribute::RevealedNumber(_)
-            )
-        });
-        player
-            .chosen_attributes
-            .push(ChosenAttribute::Number(value));
+    match choice_type {
+        ChoiceType::NumberRange { .. } => {
+            let Ok(value) = choice.parse::<u32>() else {
+                return;
+            };
+            player.chosen_attributes.retain(|attribute| {
+                !matches!(
+                    attribute,
+                    ChosenAttribute::Number(_) | ChosenAttribute::RevealedNumber(_)
+                )
+            });
+            player
+                .chosen_attributes
+                .push(ChosenAttribute::Number(value));
+        }
+        // CR 201.2a + CR 608.2c: "each player chooses a card name … the name
+        // they chose" (Conundrum Sphinx) — each player's own name, read back
+        // by `TargetFilter::HasChosenName` while that player's seat resolves.
+        ChoiceType::CardName { .. } => {
+            player
+                .chosen_attributes
+                .retain(|attribute| !matches!(attribute, ChosenAttribute::CardName(_)));
+            player
+                .chosen_attributes
+                .push(ChosenAttribute::CardName(choice.to_string()));
+        }
+        _ => {}
     }
 }
 

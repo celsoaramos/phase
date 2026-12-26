@@ -30928,12 +30928,16 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
     // controller" — would fold in bystanders' numbers left over from an
     // earlier Wheel of Misfortune. Cleared alongside `last_vote_ballots`, the
     // sibling per-player choice ledger, for the same reason. The player axis
-    // stores no other `Number`, so nothing else is disturbed.
+    // stores no other `Number`, so nothing else is disturbed. The per-player
+    // card NAME ("the name they chose") is the same kind of per-resolution
+    // answer and the player axis stores no other `CardName`.
     for player in state.players.iter_mut() {
         player.chosen_attributes.retain(|attribute| {
             !matches!(
                 attribute,
-                ChosenAttribute::Number(_) | ChosenAttribute::RevealedNumber(_)
+                ChosenAttribute::Number(_)
+                    | ChosenAttribute::RevealedNumber(_)
+                    | ChosenAttribute::CardName(_)
             )
         });
     }

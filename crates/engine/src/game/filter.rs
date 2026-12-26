@@ -9716,6 +9716,23 @@ fn filter_inner_for_object(
         // names is the chosen name; a fused split spell on the stack has both
         // halves' names, so its right half's name counts.
         TargetFilter::HasChosenName => {
+            // CR 608.2c + CR 201.2a: while a player's own seat of a per-player
+            // instruction resolves, "the name they chose" is the name THAT
+            // player chose this resolution (Conundrum Sphinx). A seat whose
+            // player chose no name reads the source's chosen name, as outside
+            // a per-player instruction.
+            let seat_name = scoped_iteration_player
+                .or_else(|| ability.and_then(|ability| ability.scoped_player))
+                .and_then(|seat| state.players.iter().find(|p| p.id == seat))
+                .and_then(|player| {
+                    player.chosen_attributes.iter().find_map(|a| match a {
+                        ChosenAttribute::CardName(n) => Some(n),
+                        _ => None,
+                    })
+                });
+            if let Some(name) = seat_name {
+                return source_has_chosen_name(Some(obj), None, name);
+            }
             let source_ctx = source_context_from_filter(
                 state,
                 source_id,
