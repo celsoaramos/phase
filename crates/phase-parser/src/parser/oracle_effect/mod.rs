@@ -3345,13 +3345,35 @@ fn mass_tail_names_whole_population(text: &str, ctx: &ParseContext) -> bool {
 
 /// CR 110.2 + CR 608.2c: a resolution-scoped `Choose(Opponent)` followed by
 /// `GainControl` names the chosen opponent as the new controller ("an
-/// opponent gains control of ..."). The runtime binds that recipient only for
-/// the source itself (`SelfRef`, Wishclaw Talisman's "an opponent gains
-/// control of ~"); for any other object set ("tap Rohgahh and all creatures
-/// named Kobolds of Kher Keep, then an opponent gains control of them")
-/// `GainControl` would hand control to the ability's controller instead. Fail
-/// closed so the card stays an honest gap rather than a wrong green.
+/// opponent gains control of ..."). For the source itself (`SelfRef`, Wishclaw
+/// Talisman's "an opponent gains control of ~") the `GainControl` runtime
+/// already binds that recipient. For any other object ("draw cards equal to
+/// the mana value of target artifact or creature you control. An opponent
+/// gains control of that permanent", Fateful Handoff) `GainControl` would
+/// hand control to the ability's controller, so the clause becomes a
+/// `GiveControl` whose recipient is that choice: the Nth player chosen in this
+/// resolution (`ControllerRef::ChosenPlayer`), N counting the chain's earlier
+/// player choices.
+///
+/// The rewrite needs the handed object to be the declared target, which holds
+/// only when no earlier instruction acted on an object: then the target is the
+/// sole object antecedent. After an instruction on an object set ("tap Rohgahh
+/// and all creatures named Kobolds of Kher Keep, then an opponent gains control
+/// of them") `ParentTarget` does not name that set, so the clause fails closed
+/// and the card stays an honest gap rather than a wrong green.
 pub(super) fn fail_closed_chosen_recipient_gain_control(ability: &mut AbilityDefinition) {
+    bind_chosen_recipient_gain_control(ability, 0, false);
+}
+
+fn bind_chosen_recipient_gain_control(
+    ability: &mut AbilityDefinition,
+    chosen_before: u8,
+    object_named_before: bool,
+) {
+    let chooses_player = match ability.effect.as_ref() {
+        Effect::Choose { choice_type, .. } => choice_type.chooses_player(),
+        _ => false,
+    };
     let chooses_opponent = matches!(
         ability.effect.as_ref(),
         Effect::Choose {
@@ -3359,22 +3381,38 @@ pub(super) fn fail_closed_chosen_recipient_gain_control(ability: &mut AbilityDef
             ..
         }
     );
+    let chosen_through = chosen_before + u8::from(chooses_player);
+    let object_named_through = object_named_before
+        || ability
+            .effect
+            .target_filter()
+            .is_some_and(|filter| !filter.is_player_scope());
     if let Some(sub) = ability.sub_ability.as_deref_mut() {
-        if chooses_opponent
-            && matches!(
-                sub.effect.as_ref(),
-                Effect::GainControl { target } if !matches!(target, TargetFilter::SelfRef)
-            )
-        {
-            *sub.effect = Effect::unimplemented(
-                "chosen_recipient_gain_control",
-                "an opponent gains control of objects other than the source",
-            );
+        if chooses_opponent {
+            if let Effect::GainControl { target } = sub.effect.as_ref() {
+                if matches!(target, TargetFilter::SelfRef) {
+                    // The runtime binds the chosen recipient for the source.
+                } else if object_named_through {
+                    *sub.effect = Effect::unimplemented(
+                        "chosen_recipient_gain_control",
+                        "an opponent gains control of objects other than the source",
+                    );
+                } else {
+                    *sub.effect = Effect::GiveControl {
+                        target: target.clone(),
+                        recipient: TargetFilter::Typed(TypedFilter::default().controller(
+                            ControllerRef::ChosenPlayer {
+                                index: chosen_through - 1,
+                            },
+                        )),
+                    };
+                }
+            }
         }
-        fail_closed_chosen_recipient_gain_control(sub);
+        bind_chosen_recipient_gain_control(sub, chosen_through, object_named_through);
     }
     if let Some(els) = ability.else_ability.as_deref_mut() {
-        fail_closed_chosen_recipient_gain_control(els);
+        bind_chosen_recipient_gain_control(els, chosen_through, object_named_through);
     }
 }
 

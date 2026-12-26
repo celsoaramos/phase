@@ -45236,6 +45236,36 @@ fn rohgahh_non_source_gain_control_fails_closed() {
     );
 }
 
+/// CR 110.2 + CR 608.2c: when no earlier instruction acted on an object, the
+/// handed permanent is the declared target, so "an opponent gains control of
+/// that permanent" (Fateful Handoff) gives it to the opponent chosen as the
+/// spell resolves.
+#[test]
+fn chosen_opponent_receives_the_declared_target() {
+    let def = crate::parser::oracle_effect::parse_effect_chain(
+        "Draw cards equal to the mana value of target artifact or creature you control. An opponent gains control of that permanent.",
+        AbilityKind::Spell,
+    );
+    let choose = def.sub_ability.as_deref().expect("opponent choice");
+    assert!(matches!(
+        choose.effect.as_ref(),
+        Effect::Choose {
+            choice_type: crate::types::ability::ChoiceType::Opponent { .. },
+            ..
+        }
+    ));
+    let give = choose.sub_ability.as_deref().expect("handoff");
+    assert_eq!(
+        *give.effect,
+        Effect::GiveControl {
+            target: TargetFilter::ParentTarget,
+            recipient: TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ChosenPlayer { index: 0 })
+            ),
+        }
+    );
+}
+
 #[test]
 fn akroan_horse_etb_parsed_trigger() {
     let parsed = parse_oracle_text(

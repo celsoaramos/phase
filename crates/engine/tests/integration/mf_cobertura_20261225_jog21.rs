@@ -8,6 +8,7 @@ use engine::types::game_state::{ManaChoice, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaType};
 use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 fn act(runner: &mut GameRunner, action: GameAction) -> Vec<GameEvent> {
@@ -1766,7 +1767,7 @@ fn amzu_insect_counters(exiler: &str) -> Vec<u32> {
     sc.add_creature_from_oracle(P0, "Amzu, Swarm's Hunger", 3, 3, AMZU)
         .with_subtypes(vec!["Insect"]);
     sc.add_creature_to_graveyard(P0, "Three Drop", 2, 2)
-        .with_mana_cost(ManaCost::generic(3));
+        .with_mana_cost(engine::types::mana::ManaCost::generic(3));
     sc.add_creature_to_graveyard(P0, "Five Drop", 4, 4)
         .with_mana_cost(ManaCost::generic(5));
     let spell = sc
@@ -2278,4 +2279,86 @@ fn blazing_effigy_ignores_damage_from_a_differently_named_source() {
         blazing_effigy_chain("Shock", "Shock deals 3 damage to target creature."),
         3
     );
+}
+
+// ---------------------------------------------------------------------------
+// Fateful Handoff, Sorcery {3}{U}, verbatim Scryfall Oracle text.
+// CR 110.2 + CR 608.2c: "An opponent gains control of that permanent" hands
+// the target to the opponent chosen as the spell resolves.
+// ---------------------------------------------------------------------------
+
+const FATEFUL_HANDOFF: &str = "Draw cards equal to the mana value of target artifact or \
+creature you control. An opponent gains control of that permanent.";
+
+/// Three players. P0 casts Fateful Handoff on its mana value 3 creature and
+/// picks `recipient` when asked for an opponent. Returns (new controller,
+/// cards P0 drew).
+fn fateful_handoff(recipient: PlayerId) -> (PlayerId, usize) {
+    let mut sc = GameScenario::new_n_player(3, 7);
+    sc.at_phase(Phase::PreCombatMain);
+    let ogre = sc
+        .add_creature(P0, "Ogre", 3, 3)
+        .with_mana_cost(engine::types::mana::ManaCost::generic(3))
+        .id();
+    for name in ["A", "B", "C", "D", "E"] {
+        sc.add_card_to_library_top(P0, name);
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Fateful Handoff", false, FATEFUL_HANDOFF)
+        .id();
+    let mut runner = sc.build();
+    let hand_before = runner.state().players[0].hand.len();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    let mut asked = false;
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(ogre)],
+                    },
+                );
+            }
+            WaitingFor::NamedChoice {
+                player, options, ..
+            } => {
+                assert_eq!(player, P0, "the caster chooses the opponent");
+                let choice = recipient.0.to_string();
+                assert!(options.contains(&choice), "{options:?}");
+                asked = true;
+                runner
+                    .act(GameAction::ChooseOption { choice })
+                    .expect("choose the opponent");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert!(asked, "an opponent was chosen");
+    // The spell left the hand; the draws came in.
+    let drawn = runner.state().players[0].hand.len() + 1 - hand_before;
+    (runner.state().objects[&ogre].controller, drawn)
+}
+
+#[test]
+fn fateful_handoff_gives_the_permanent_to_the_chosen_opponent() {
+    assert_eq!(fateful_handoff(PlayerId(2)), (PlayerId(2), 3));
+}
+
+#[test]
+fn fateful_handoff_follows_the_choice_not_seat_order() {
+    assert_eq!(fateful_handoff(P1), (P1, 3));
 }
