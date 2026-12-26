@@ -2132,3 +2132,173 @@ fn mana_breach_returns_its_controllers_land_when_they_cast() {
         vec![Zone::Hand, Zone::Battlefield, Zone::Battlefield]
     );
 }
+
+const EYE_OF_SINGULARITY: &str = "When this enchantment enters, destroy each permanent with the same name as another permanent, except for basic lands. They can't be regenerated.\nWhenever a permanent other than a basic land enters, destroy all other permanents with that name. They can't be regenerated.";
+
+fn colorless_pool(n: usize) -> Vec<engine::types::mana::ManaUnit> {
+    use engine::types::mana::{ManaType, ManaUnit};
+    (0..n)
+        .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+        .collect()
+}
+
+/// Resolve the stack (casts and triggers) until P0 holds priority on an
+/// empty stack.
+fn settle(runner: &mut GameRunner) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..30 {
+        match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::Priority { .. } => return,
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                let order = (0..triggers.len()).collect();
+                runner
+                    .act(GameAction::OrderTriggers { order })
+                    .expect("order triggers");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    panic!("the stack did not settle");
+}
+
+fn cast_from_hand(runner: &mut GameRunner, card: ObjectId) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::CastPaymentMode;
+    let card_id = runner.state().objects[&card].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: card,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast");
+    settle(runner);
+}
+
+#[test]
+fn eye_of_singularity_enters_and_destroys_every_shared_name_but_basic_lands() {
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 48);
+    sc.at_phase(Phase::PreCombatMain);
+    let bears: Vec<ObjectId> = [P0, P0, PlayerId(2)]
+        .into_iter()
+        .map(|p| sc.add_creature(p, "Grizzly Bears", 2, 2).id())
+        .collect();
+    let wolf = sc.add_creature(P1, "Lone Wolf", 2, 2).id();
+    let forests: Vec<ObjectId> = [P0, P1]
+        .into_iter()
+        .map(|p| sc.add_basic_land(p, ManaColor::Green))
+        .collect();
+    let eye = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Eye of Singularity", EYE_OF_SINGULARITY)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 4,
+        })
+        .id();
+    sc.with_mana_pool(P0, colorless_pool(4));
+    let mut runner = sc.build();
+    cast_from_hand(&mut runner, eye);
+    let st = runner.state();
+    for bear in &bears {
+        assert_eq!(
+            st.objects[bear].zone,
+            Zone::Graveyard,
+            "every Bears shares a name"
+        );
+    }
+    assert_eq!(
+        st.objects[&wolf].zone,
+        Zone::Battlefield,
+        "a unique name stays"
+    );
+    for forest in &forests {
+        assert_eq!(
+            st.objects[forest].zone,
+            Zone::Battlefield,
+            "basic lands are excepted"
+        );
+    }
+    assert_eq!(st.objects[&eye].zone, Zone::Battlefield);
+}
+
+/// Eye of Singularity already on the battlefield; P1 controls a Grizzly Bears
+/// and a Forest. P0 casts `entrant` (a creature) or plays a basic Forest.
+fn eye_watch(entrant_name: &str, basic_land: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    use engine::types::actions::GameAction;
+    let mut sc = GameScenario::new_n_player(3, 49);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Eye of Singularity", EYE_OF_SINGULARITY);
+    let p1_bears = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let p1_forest = sc.add_basic_land(P1, ManaColor::Green);
+    let entrant = if basic_land {
+        sc.add_land_to_hand(P0, "Forest").id()
+    } else {
+        sc.add_creature_to_hand(P0, entrant_name, 2, 2)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: 2,
+            })
+            .id()
+    };
+    sc.with_mana_pool(P0, colorless_pool(2));
+    let mut runner = sc.build();
+    if basic_land {
+        {
+            let obj = runner.state_mut().objects.get_mut(&entrant).unwrap();
+            obj.card_types
+                .supertypes
+                .push(engine::types::card_type::Supertype::Basic);
+            obj.card_types.subtypes.push("Forest".to_string());
+            obj.base_card_types = obj.card_types.clone();
+        }
+        let card_id = runner.state().objects[&entrant].card_id;
+        runner
+            .act(GameAction::PlayLand {
+                object_id: entrant,
+                card_id,
+            })
+            .expect("play the Forest");
+        settle(&mut runner);
+    } else {
+        cast_from_hand(&mut runner, entrant);
+    }
+    (runner, entrant, p1_bears, p1_forest)
+}
+
+#[test]
+fn eye_of_singularity_destroys_the_other_permanents_named_like_the_entrant() {
+    let (runner, entrant, p1_bears, p1_forest) = eye_watch("Grizzly Bears", false);
+    let st = runner.state();
+    assert_eq!(
+        st.objects[&entrant].zone,
+        Zone::Battlefield,
+        "the entrant stays"
+    );
+    assert_eq!(
+        st.objects[&p1_bears].zone,
+        Zone::Graveyard,
+        "the older Bears goes"
+    );
+    assert_eq!(st.objects[&p1_forest].zone, Zone::Battlefield);
+}
+
+#[test]
+fn eye_of_singularity_spares_unique_names_and_basic_land_entries() {
+    // Control: a creature with a new name destroys nothing.
+    let (runner, entrant, p1_bears, p1_forest) = eye_watch("Lone Wolf", false);
+    let st = runner.state();
+    assert_eq!(st.objects[&entrant].zone, Zone::Battlefield);
+    assert_eq!(st.objects[&p1_bears].zone, Zone::Battlefield);
+    assert_eq!(st.objects[&p1_forest].zone, Zone::Battlefield);
+    // Control: a basic land entering does not trigger, so the other Forest stays.
+    let (runner, entrant, _, p1_forest) = eye_watch("Forest", true);
+    let st = runner.state();
+    assert_eq!(st.objects[&entrant].zone, Zone::Battlefield);
+    assert_eq!(st.objects[&p1_forest].zone, Zone::Battlefield);
+}

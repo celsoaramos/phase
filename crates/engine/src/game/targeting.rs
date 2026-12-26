@@ -73,7 +73,7 @@ impl<'a> StackTriggerContext<'a> {
 /// this context bridge makes its identity predicate answer the event object
 /// during both initial target selection and resolution-time rechecks, while
 /// preserving the ability source as the separate `source_id` authority.
-fn ability_target_filter_context<'a>(
+pub(crate) fn ability_target_filter_context<'a>(
     state: &GameState,
     ability: &'a ResolvedAbility,
 ) -> super::filter::FilterContext<'a> {

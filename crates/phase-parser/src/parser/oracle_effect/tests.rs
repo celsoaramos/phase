@@ -63032,6 +63032,68 @@ fn maelstrom_pulse_destroys_only_same_named_permanents() {
     );
 }
 
+/// CR 201.2a + CR 205.4c + CR 608.2c: a mass destroy relative to "another
+/// permanent" with the same name subtracts an "except for <descriptor>"
+/// exclusion as "not (land and basic)", and a trigger body's "all other
+/// permanents with that name" names the entering permanent and spares it.
+#[test]
+fn eye_of_singularity_same_name_sweeps_spare_basics_and_the_entrant() {
+    let parsed = parse_oracle_text(
+        "When this enchantment enters, destroy each permanent with the same name as another permanent, except for basic lands. They can't be regenerated.\nWhenever a permanent other than a basic land enters, destroy all other permanents with that name. They can't be regenerated.",
+        "Eye of Singularity",
+        &[],
+        &["Enchantment".into()],
+        &[],
+    );
+    let destroy_all = |index: usize| {
+        let execute = parsed.triggers[index].execute.as_ref().unwrap();
+        match &*execute.effect {
+            Effect::DestroyAll {
+                target,
+                cant_regenerate: true,
+            } => target.clone(),
+            other => panic!("expected DestroyAll, got {other:?}"),
+        }
+    };
+    let TargetFilter::And { filters } = destroy_all(0) else {
+        panic!("the basic-land exception must subtract from the population");
+    };
+    let [TargetFilter::Typed(population), TargetFilter::Not { filter: excepted }] =
+        filters.as_slice()
+    else {
+        panic!("expected population AND NOT exception, got {filters:?}");
+    };
+    assert!(population.properties.iter().any(|prop| matches!(
+        prop,
+        FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            ..
+        }
+    )));
+    let TargetFilter::Typed(basic_land) = excepted.as_ref() else {
+        panic!("expected a typed exception, got {excepted:?}");
+    };
+    assert_eq!(basic_land.type_filters, vec![TypeFilter::Land]);
+    assert!(basic_land.properties.contains(&FilterProp::HasSupertype {
+        value: Supertype::Basic,
+    }));
+    let TargetFilter::Typed(entry_sweep) = destroy_all(1) else {
+        panic!("expected a typed sweep");
+    };
+    assert!(entry_sweep
+        .properties
+        .contains(&FilterProp::OtherThanTriggerObject));
+    assert!(entry_sweep.properties.iter().any(|prop| matches!(
+        prop,
+        FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(reference),
+            ..
+        } if **reference == TargetFilter::TriggeringSource
+    )));
+    assert!(!entry_sweep.properties.contains(&FilterProp::Another));
+}
+
 /// CR 201.2 + CR 201.2a: Detention Sphere's "target nonland permanent not
 /// named Detention Sphere" keeps the name restriction on the target. The
 /// compound clause represents the "all other permanents with the same name as
