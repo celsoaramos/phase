@@ -33277,7 +33277,7 @@ fn parse_self_counter_total_cap(text: &str) -> Option<(CounterType, i32)> {
                 nom_primitives::parse_number,
             ),
         ),
-        opt(char('.')),
+        opt(tag(".")),
     ))
     .parse(lower.trim())
     .ok()?;
@@ -65114,7 +65114,7 @@ fn parse_effect_chain_ir_body(
                     counter_type,
                     count: QuantityExpr::UpTo { max },
                     target: TargetFilter::SelfRef,
-                } = prev.parsed.effect.as_mut()
+                } = &mut prev.parsed.effect
                 {
                     if *counter_type == cap_kind {
                         let room = QuantityExpr::ClampMin {
