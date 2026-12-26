@@ -1360,7 +1360,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             // damage this turn" card produces no cosmetic coverage-diff. The
             // active-voice arm below reports the label only when unrestricted,
             // for the same reason.
-            FilterProp::WasDealtDamageThisTurn => parts.push("dealt damage this turn".into()),
+            FilterProp::WasDealtDamageThisTurn { .. } => {
+                parts.push("dealt damage this turn".into())
+            }
             // CR 120.2a + CR 120.1: the active-voice filter reports its damage
             // class and recipient so a restricted clause is distinguishable from
             // the bare one in coverage output. The unrestricted form keeps the

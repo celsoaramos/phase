@@ -3369,13 +3369,15 @@ fn was_dealt_damage_of_a_kind_is_one_parameterized_property() {
     );
     let debug = format!("{parsed:?}");
     assert!(!debug.contains("Unimplemented"), "{name}: {parsed:#?}");
-    let noncombat = format!(
-        "{:?}",
-        FilterProp::WasDealtDamageThisTurn {
-            kind: DamageKindFilter::NoncombatOnly,
-        }
+    // The parsed abilities print as JSON: the property carries its damage kind.
+    let compact = debug.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(
+        compact
+            .matches(r#""type": "WasDealtDamageThisTurn", "kind": "NoncombatOnly""#)
+            .count(),
+        1,
+        "{name}: {parsed:#?}"
     );
-    assert_eq!(debug.matches(&noncombat).count(), 1, "{name}: {parsed:#?}");
     // A bare record without the kind still deserializes to "any damage".
     let bare: FilterProp =
         serde_json::from_str(r#"{"type":"WasDealtDamageThisTurn"}"#).expect("bare record");

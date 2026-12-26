@@ -7032,7 +7032,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         // preserve this historical predicate; `object_resource_axes_match`
         // compares only damage/counters. Regeneration can erase marked damage
         // while the historical read still matters — PROVEN projected, fail closed.
-        FilterProp::WasDealtDamageThisTurn => Axes::CONSERVATIVE,
+        FilterProp::WasDealtDamageThisTurn { .. } => Axes::CONSERVATIVE,
         // CR 120.1: the same full per-turn damage history is not preserved by
         // projection's minimal recipient witnesses. This remains a projected
         // resource read, fail closed, like `WasDealtDamageThisTurn` above.
