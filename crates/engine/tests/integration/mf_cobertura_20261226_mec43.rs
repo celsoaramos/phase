@@ -2524,6 +2524,56 @@ fn flamescroll_celebrant_ignores_mana_abilities_and_its_controller() {
     assert_eq!(flamescroll_after(P0, PUMPER), vec![20, 20, 20]);
 }
 
+const JORN: &str = "Whenever Jorn attacks, untap each snow permanent you control.";
+
+/// P0's Jorn attacks P1. P0 controls a tapped snow land, a tapped snow
+/// creature and a tapped non-snow land; P1 controls a tapped snow land.
+/// Returns whether each of those four is tapped after the trigger resolves.
+fn jorn_attacks() -> [bool; 4] {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut sc = GameScenario::new_n_player(3, 52);
+    sc.at_phase(Phase::PreCombatMain);
+    let jorn = sc
+        .add_creature(P0, "Jorn, God of Winter", 3, 3)
+        .from_oracle_text(JORN)
+        .as_snow()
+        .id();
+    let snow_land = sc.add_land(P0, "Snow-Covered Forest").as_snow().id();
+    let snow_creature = sc.add_creature(P0, "Snow Bear", 2, 2).as_snow().id();
+    let plain_land = sc.add_land(P0, "Forest").id();
+    let their_snow = sc.add_land(P1, "Snow-Covered Island").as_snow().id();
+    let watched = [snow_land, snow_creature, plain_land, their_snow];
+    let mut runner = sc.build();
+    for id in watched {
+        runner.state_mut().objects.get_mut(&id).unwrap().tapped = true;
+    }
+    runner.advance_to_combat();
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(jorn, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("Jorn attacks");
+    for _ in 0..20 {
+        match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    watched.map(|id| runner.state().objects[&id].tapped)
+}
+
+#[test]
+fn jorn_untaps_only_its_controllers_snow_permanents() {
+    // Snow land and snow creature untap; the plain Forest and the opponent's
+    // snow land stay tapped.
+    assert_eq!(jorn_attacks(), [false, false, true, true]);
+}
+
 /// P0's Gurzigost (6/8) attacks P1 and is blocked by a 2/4 Wall. When
 /// `activate`, P0 first pays {G}{G} and discards a card for its ability and
 /// says yes to "you may". Returns P1's life after combat, the damage on the
