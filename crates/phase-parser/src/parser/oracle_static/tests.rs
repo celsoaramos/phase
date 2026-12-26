@@ -8456,6 +8456,39 @@ fn static_opponent_spells_cost_more_during_your_turn() {
     ));
 }
 
+/// CR 613.4c + CR 611.3a: "<subject> gets +A/+B. It gets +C/+D instead as long
+/// as <condition>" reads its condition through the shared static-condition
+/// authority — the base bonus is gated by `Not(cond)`, the instead bonus by
+/// `cond` (Precipitous Drop, Mind Carver, So Tiny).
+#[test]
+fn bonus_instead_as_long_as_reads_any_static_condition() {
+    let defs = parse_static_line_multi(
+        "Enchanted creature gets -2/-2. It gets -5/-5 instead as long as you've completed a dungeon.",
+    );
+    let conditions: Vec<_> = defs.iter().map(|d| d.condition.clone()).collect();
+    assert_eq!(
+        conditions,
+        vec![
+            Some(StaticCondition::Not {
+                condition: Box::new(StaticCondition::CompletedADungeon),
+            }),
+            Some(StaticCondition::CompletedADungeon),
+        ]
+    );
+    let defs = parse_static_line_multi(
+        "Equipped creature gets +1/+0. It gets +3/+1 instead as long as an opponent has eight or more cards in their graveyard.",
+    );
+    assert_eq!(defs.len(), 2, "{defs:?}");
+    assert!(matches!(
+        &defs[1].condition,
+        Some(StaticCondition::QuantityComparison {
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 8 },
+            ..
+        })
+    ));
+}
+
 /// CR 604.1: a LEADING "during turns other than yours, " / "during your turn, "
 /// timing clause on a cost modifier lowers to the negated / affirmative
 /// `StaticCondition` instead of being dropped (Geyser Drake, Naiad of Hidden

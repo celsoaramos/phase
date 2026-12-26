@@ -1121,3 +1121,78 @@ fn chained_throatseeker_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+const PRECIPITOUS_DROP: &str = "Enchant creature\nWhen this Aura enters, venture into the dungeon. (Enter the first room or advance to the next room.)\nEnchanted creature gets -2/-2. It gets -5/-5 instead as long as you've completed a dungeon.";
+
+/// P0 casts Precipitous Drop on P1's 7/7 and answers every venture prompt;
+/// then `completer` (if any) has completed a dungeon. Returns the 7/7's P/T.
+fn precipitous_drop_pt(completer: Option<PlayerId>) -> (i32, i32) {
+    use engine::game::dungeon::{DungeonId, DungeonProgress};
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let drop = sc
+        .add_enchantment_to_hand_from_oracle(P0, "Precipitous Drop", PRECIPITOUS_DROP)
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(&["Enchant", "Venture into the dungeon"], PRECIPITOUS_DROP)
+        .id();
+    let host = sc.add_creature(P1, "Big Target", 7, 7).id();
+    let mut runner = sc.build();
+    runner.cast(drop).free_cast().target_object(host).resolve();
+    for _ in 0..30 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("a legal answer"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    assert_eq!(runner.state().objects[&drop].zone, Zone::Battlefield);
+    assert!(
+        runner.state().dungeon_progress[&P0]
+            .current_dungeon
+            .is_some(),
+        "the enter trigger ventured into the dungeon"
+    );
+    if let Some(player) = completer {
+        let mut progress = DungeonProgress::default();
+        progress.completed.insert(DungeonId::LostMineOfPhandelver);
+        runner.state_mut().dungeon_progress.insert(player, progress);
+    }
+    let state = runner.state_mut();
+    state.layers_dirty.mark_full();
+    engine::game::layers::flush_layers(state);
+    assert!(runner.state().objects[&drop].attached_to.is_some());
+    let host = &runner.state().objects[&host];
+    (host.power.unwrap(), host.toughness.unwrap())
+}
+
+/// CR 613.4c + CR 611.3a: the Aura gives -2/-2, or -5/-5 instead (not both)
+/// once its controller has completed a dungeon (CR 309.7).
+#[test]
+fn precipitous_drop_gives_minus_five_instead_once_you_completed_a_dungeon() {
+    assert_eq!(precipitous_drop_pt(None), (5, 5));
+    assert_eq!(precipitous_drop_pt(Some(P0)), (2, 2));
+}
+
+/// Control: an opponent's completed dungeon is not "you've completed".
+#[test]
+fn precipitous_drop_ignores_an_opponents_completed_dungeon() {
+    assert_eq!(precipitous_drop_pt(Some(P1)), (5, 5));
+}
+
+#[test]
+fn precipitous_drop_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Precipitous Drop",
+            &["Enchant", "Venture into the dungeon"],
+            &["Enchantment"],
+            &["Aura"],
+            PRECIPITOUS_DROP
+        ),
+        Vec::<String>::new()
+    );
+}

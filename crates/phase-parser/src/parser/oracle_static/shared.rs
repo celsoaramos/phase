@@ -8189,7 +8189,12 @@ fn parse_bonus_with_condition_instead(text: &str, lower: &str) -> Option<Vec<Sta
     let (_, (first, rest)) = nom_primitives::split_once_on(lower, ". it gets ").ok()?;
     let (_, (bonus, cond)) = nom_primitives::split_once_on(rest, " instead as long as ").ok()?;
     let cond = cond.trim_end_matches('.');
-    let condition = parse_recipient_controller_graveyard_condition(cond)?;
+    // CR 611.3a: any "as long as" condition the shared static-condition
+    // authority reads (Precipitous Drop: "as long as you've completed a
+    // dungeon"); the recipient-anchored graveyard reading goes first because
+    // its "its" names the modified object, not the source.
+    let condition = parse_recipient_controller_graveyard_condition(cond)
+        .or_else(|| parse_static_condition(cond))?;
     let (_, (subject_lower, _)) = nom_primitives::split_once_on(first, " gets ").ok()?;
     let subject = &text[..subject_lower.len()];
     let base = super::parse_static_line(&format!("{}.", &text[..first.len()]))?;
