@@ -38,12 +38,13 @@ use crate::types::ability::{
     AbilityCondition, AbilityDefinition, AbilityKind, AttachCardinality, AttachSelection,
     CastingPermission, ChoiceAssignmentSide, ChoiceType, ChooseFromZoneConstraint, Chooser,
     ChosenGroupId, Comparator, ContinuousModification, ControllerRef, CopyRetargetPermission,
-    CounterSourceRider, DigRestOrder, DigRestRemainder, DigSecondKeep, DigSource, Duration, Effect,
-    EffectScope, ExcessRecipient, ExileConcealment, FaceDownBody, FaceDownProfile, FilterProp,
-    ForEachCategoryAction, LibraryPosition, ManaSpendRestriction, MultiTargetSpec, ObjectScope,
-    PermissionGrantee, PlayerFilter, PtValue, QuantityExpr, QuantityRef, RevealUntilDisposition,
-    SpellStackToGraveyardReplacement, StaticDefinition, SubAbilityLink, TargetChoiceTiming,
-    TargetFilter, ThisWayCause, TokenAttackDestination, TypeFilter, TypedFilter,
+    CounterSourceRider, DigRestOrder, DigRestRemainder, DigSecondKeep, DigSecondKeepGate,
+    DigSource, Duration, Effect, EffectScope, ExcessRecipient, ExileConcealment, FaceDownBody,
+    FaceDownProfile, FilterProp, ForEachCategoryAction, LibraryPosition, ManaSpendRestriction,
+    MultiTargetSpec, ObjectScope, PermissionGrantee, PlayerFilter, PtValue, QuantityExpr,
+    QuantityRef, RevealUntilDisposition, SpellStackToGraveyardReplacement, StaticDefinition,
+    SubAbilityLink, TargetChoiceTiming, TargetFilter, ThisWayCause, TokenAttackDestination,
+    TypeFilter, TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterType;
@@ -8335,7 +8336,30 @@ pub(super) fn apply_clause_continuation(
             // receipt is unconditional like the existing receipt family).
             // Gated FIRST keeps (`keep_count: None`) fall through to existing
             // handling below.
-            if gated_by.is_some()
+            // CR 608.2c: "If you don't, put a card from among them …" after an
+            // OPTIONAL first keep is the one gate the second keep can carry: it
+            // reads the first keep's settled selection (`IfFirstKeptNone`).
+            let second_keep_gate = match gated_by {
+                Some(gate)
+                    if gate.is_not_optional_effect_performed()
+                        && dig_pos.is_some_and(|pos| {
+                            matches!(
+                                &*defs[pos].effect,
+                                Effect::Dig {
+                                    keep_count: Some(1),
+                                    up_to: true,
+                                    second_keep: None,
+                                    ..
+                                }
+                            )
+                        }) =>
+                {
+                    Some(DigSecondKeepGate::IfFirstKeptNone)
+                }
+                Some(_) => None,
+                None => Some(DigSecondKeepGate::Always),
+            };
+            if second_keep_gate.is_none()
                 && dig_pos.is_some_and(|pos| {
                     matches!(
                         &*defs[pos].effect,
@@ -8594,14 +8618,25 @@ pub(super) fn apply_clause_continuation(
                 }
                 if !unsupported_double_keep {
                     if is_second_keep {
+                        // CR 608.2c: the "If you don't" keep of any card ("put a
+                        // card from among them into your hand" — Planar Genesis)
+                        // is an instruction, not an option: the first keep took
+                        // nothing, so the whole pile is there to choose from.
+                        // The article form reads as "up to one" only because a
+                        // FILTERED card may be missing.
+                        let mandatory_fallback = second_keep_gate
+                            == Some(DigSecondKeepGate::IfFirstKeptNone)
+                            && new_keep == Some(1)
+                            && matches!(card_filter, TargetFilter::Any);
                         *second_keep = Some(DigSecondKeep {
                             destination: kept_dest,
                             keep_count: new_keep,
-                            up_to: new_up_to,
+                            up_to: new_up_to && !mandatory_fallback,
                             filter: card_filter,
                             enter_tapped,
                             enters_attacking,
                             enter_with_counters,
+                            gate: second_keep_gate.unwrap_or_default(),
                         });
                     } else {
                         *keep_count = new_keep;
@@ -19241,31 +19276,68 @@ mod tests {
         );
     }
 
-    /// CR 608.2c + CR 701.20e: a CONDITIONAL second keep fences to an explicit
-    /// sibling receipt — the unconditional `second_keep` carrier stays `None`
-    /// and the first keep is untouched. Both measured gate values (Planar's
-    /// `Not{EffectOutcome}` and See the Truth's cast-origin And-wrap) fence
-    /// identically: the fence reads only the gate's presence.
+    /// CR 608.2c: "If you don't" after an optional first keep (Planar
+    /// Genesis' `Not{OptionalEffectPerformed}`) is the one gate the second keep
+    /// carries: it lands on the carrier as `IfFirstKeptNone`, mandatory for an
+    /// unfiltered card, with no sibling receipt.
+    #[test]
+    fn dig_if_you_dont_second_keep_rides_the_carrier() {
+        use crate::types::ability::EffectOutcomeSignal;
+        let gate = AbilityCondition::Not {
+            condition: Box::new(AbilityCondition::EffectOutcome {
+                signal: EffectOutcomeSignal::OptionalEffectPerformed,
+            }),
+        };
+        let mut defs = vec![AbilityDefinition::new(
+            AbilityKind::Spell,
+            make_dig_effect(),
+        )];
+        let env = env_for(&defs);
+        apply_clause_continuation(
+            &mut defs,
+            dig_from_among_patch(Some(Zone::Battlefield), PutCount::up(1)),
+            None,
+            AbilityKind::Spell,
+            &env,
+        );
+        let env = env_for(&defs);
+        apply_clause_continuation(
+            &mut defs,
+            dig_from_among_patch(Some(Zone::Hand), PutCount::up(1)),
+            Some(&gate),
+            AbilityKind::Spell,
+            &env,
+        );
+        assert_eq!(defs.len(), 1, "no sibling receipt, got {defs:?}");
+        let Effect::Dig {
+            second_keep: Some(second),
+            ..
+        } = &*defs[0].effect
+        else {
+            panic!("expected a gated second keep, got {:?}", defs[0].effect);
+        };
+        assert_eq!(second.gate, DigSecondKeepGate::IfFirstKeptNone);
+        assert_eq!(second.destination, Some(Zone::Hand));
+        assert_eq!(second.keep_count, Some(1));
+        assert!(!second.up_to, "an unfiltered fallback keep is mandatory");
+    }
+
+    /// CR 608.2c + CR 701.20e: any other CONDITIONAL second keep fences to an
+    /// explicit sibling receipt — the unconditional `second_keep` carrier stays
+    /// `None` and the first keep is untouched (See the Truth's cast-origin
+    /// And-wrap).
     #[test]
     fn dig_gated_second_keep_fences_to_sibling_receipt() {
-        use crate::types::ability::EffectOutcomeSignal;
-        let gates = [
-            AbilityCondition::Not {
-                condition: Box::new(AbilityCondition::EffectOutcome {
-                    signal: EffectOutcomeSignal::OptionalEffectPerformed,
-                }),
-            },
-            AbilityCondition::And {
-                conditions: vec![
-                    AbilityCondition::WasCast { zone: None },
-                    AbilityCondition::Not {
-                        condition: Box::new(AbilityCondition::WasCast {
-                            zone: Some(Zone::Hand),
-                        }),
-                    },
-                ],
-            },
-        ];
+        let gates = [AbilityCondition::And {
+            conditions: vec![
+                AbilityCondition::WasCast { zone: None },
+                AbilityCondition::Not {
+                    condition: Box::new(AbilityCondition::WasCast {
+                        zone: Some(Zone::Hand),
+                    }),
+                },
+            ],
+        }];
         for gate in &gates {
             let mut defs = vec![AbilityDefinition::new(
                 AbilityKind::Spell,

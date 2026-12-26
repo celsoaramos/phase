@@ -2498,3 +2498,130 @@ fn rosheen_adds_two_colorless_for_each_x_card_revealed() {
         2
     );
 }
+
+// ---------------------------------------------------------------------------
+// Planar Genesis, Instant {G}{U}, verbatim Scryfall Oracle text. CR 608.2c:
+// the second keep runs only when the optional first keep took nothing.
+// ---------------------------------------------------------------------------
+
+const PLANAR_GENESIS: &str = "Look at the top four cards of your library. You may put a land \
+card from among them onto the battlefield tapped. If you don't, put a card from among them into \
+your hand. Put the rest on the bottom of your library in a random order.";
+
+struct GenesisBoard {
+    runner: GameRunner,
+    land: ObjectId,
+    spells: Vec<ObjectId>,
+}
+
+fn genesis_board() -> GenesisBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let genesis = sc
+        .add_spell_to_hand_from_oracle(P0, "Planar Genesis", true, PLANAR_GENESIS)
+        .id();
+    let spells: Vec<ObjectId> = (0..3)
+        .map(|i| sc.add_card_to_library_top(P0, &format!("Spell {i}")))
+        .collect();
+    let land = sc.add_land_to_library_top(P0, "Forest").id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&genesis].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: genesis,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("Planar Genesis is castable");
+    for _ in 0..4 {
+        if matches!(runner.state().waiting_for, WaitingFor::DigChoice { .. }) {
+            break;
+        }
+        runner
+            .act(GameAction::PassPriority)
+            .expect("passing priority resolves the spell");
+    }
+    GenesisBoard {
+        runner,
+        land,
+        spells,
+    }
+}
+
+fn dig_prompt(runner: &GameRunner) -> (Vec<ObjectId>, usize, bool) {
+    match &runner.state().waiting_for {
+        WaitingFor::DigChoice {
+            selectable_cards,
+            keep_count,
+            up_to,
+            ..
+        } => (selectable_cards.clone(), *keep_count, *up_to),
+        other => panic!("expected a dig choice, got {other:?}"),
+    }
+}
+
+fn library_bottom(runner: &GameRunner, n: usize) -> Vec<ObjectId> {
+    let library = runner.state().library_of(P0);
+    library.iter().rev().take(n).copied().collect()
+}
+
+#[test]
+fn planar_genesis_puts_the_land_and_offers_no_second_card() {
+    let GenesisBoard {
+        mut runner,
+        land,
+        spells,
+    } = genesis_board();
+    let (selectable, keep, up_to) = dig_prompt(&runner);
+    assert_eq!(selectable, vec![land], "only the land is offered first");
+    assert_eq!((keep, up_to), (1, true));
+    runner
+        .act(GameAction::SelectCards { cards: vec![land] })
+        .expect("putting the land is legal");
+    let state = runner.state();
+    assert_eq!(state.objects[&land].zone, Zone::Battlefield);
+    assert!(state.objects[&land].tapped, "the land enters tapped");
+    assert!(
+        spells
+            .iter()
+            .all(|id| state.objects[id].zone == Zone::Library),
+        "no card goes to hand when the land was put: {:?}",
+        state.waiting_for
+    );
+    let mut bottom = library_bottom(&runner, 3);
+    bottom.sort();
+    let mut expected = spells.clone();
+    expected.sort();
+    assert_eq!(bottom, expected, "the other three go to the bottom");
+}
+
+#[test]
+fn planar_genesis_without_the_land_puts_a_card_into_hand() {
+    let GenesisBoard {
+        mut runner,
+        land,
+        spells,
+    } = genesis_board();
+    runner
+        .act(GameAction::SelectCards { cards: vec![] })
+        .expect("declining the land is legal");
+    let (selectable, keep, up_to) = dig_prompt(&runner);
+    assert_eq!((keep, up_to), (1, false), "the hand card is mandatory");
+    assert!(selectable.contains(&land) && spells.iter().all(|s| selectable.contains(s)));
+    assert!(
+        runner
+            .act(GameAction::SelectCards { cards: vec![] })
+            .is_err(),
+        "the player must put a card into hand"
+    );
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![spells[1]],
+        })
+        .expect("putting a card into hand is legal");
+    let state = runner.state();
+    assert_eq!(state.objects[&spells[1]].zone, Zone::Hand);
+    assert_eq!(state.objects[&land].zone, Zone::Library);
+    assert_eq!(library_bottom(&runner, 3).len(), 3);
+}

@@ -457,6 +457,7 @@ fn second_keep_prompt(
         enters_attacking: second.enters_attacking,
         enter_with_counters: resolve_entry_counters(state, ability, &second.enter_with_counters),
         prior_kept: Vec::new(),
+        gate: second.gate,
         library_owner,
     }
 }
@@ -3405,6 +3406,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            gate: Default::default(),
         });
         resolve_dig(&mut state, source, effect);
 

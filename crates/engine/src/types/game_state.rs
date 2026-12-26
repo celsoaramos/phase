@@ -11800,6 +11800,10 @@ pub struct DigSecondKeepPrompt {
     /// read every card the effect kept, not just the latest pick).
     #[serde(default)]
     pub prior_kept: Vec<ObjectId>,
+    /// CR 608.2c: whether this keep is offered at all once the first keep
+    /// has settled ("If you don't, ..." — Planar Genesis).
+    #[serde(default)]
+    pub gate: crate::types::ability::DigSecondKeepGate,
     /// Player whose library the looked-at cards came from — the completion
     /// carries no `ResolvedAbility`, so the second prompt reads it here for
     /// its own library math.
