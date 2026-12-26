@@ -3060,3 +3060,19 @@ fn illusionists_gambit_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+/// CR 118.9 + CR 601.2b: the "you may" of the granted alternative cost is the
+/// caster's choice at the next cast, so the face reads clean.
+#[test]
+fn marshland_bloodcaster_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Marshland Bloodcaster",
+            &["Flying"],
+            &["Creature"],
+            &["Vampire", "Warlock"],
+            MARSHLAND_BLOODCASTER
+        ),
+        Vec::<String>::new()
+    );
+}

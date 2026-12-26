@@ -1531,6 +1531,14 @@ fn effect_has_internal_optionality(effect: &Effect) -> bool {
         // Veil's "you may activate one of its loyalty abilities once this turn"
         // is the permission itself; the player still decides each activation.
         | Effect::GrantExtraLoyaltyActivations { .. } => true,
+        // CR 118.9 + CR 601.2b: "Rather than pay the mana cost of the next spell
+        // you cast this turn, you may pay <cost>" (Marshland Bloodcaster) grants
+        // an alternative cost. Choosing it is the caster's choice during that
+        // spell's casting, so the grant itself carries the "you may".
+        Effect::GrantNextSpellAbility {
+            modifier: crate::types::game_state_kinds::NextSpellModifier::AlternativeCost { .. },
+            ..
+        } => true,
         // CR 706.3a + CR 706.3b: "Roll a d20." with a printed result table carries
         // its "you may" inside a result BRANCH definition ("1—9 | Copy that card.
         // You may cast the copy." — Wizard's Spellbook), not at the RollDie
@@ -11597,6 +11605,28 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             &["Instant"],
         );
 
+        assert!(!has_swallowed_detector(&parsed, "Optional_YouMay"));
+    }
+
+    /// CR 118.9 + CR 601.2b: a granted alternative cost for the next spell
+    /// carries its own "you may" (the caster picks a cost when casting).
+    #[test]
+    fn optional_you_may_accepts_next_spell_alternative_cost_grant() {
+        let parsed = parse(
+            "Rather than pay the mana cost of the next spell you cast this turn, you may pay life equal to that spell's mana value.",
+            &["Instant"],
+        );
+        assert!(
+            parsed.abilities.iter().any(|def| matches!(
+                def.effect.as_ref(),
+                Effect::GrantNextSpellAbility {
+                    modifier: crate::types::game_state_kinds::NextSpellModifier::AlternativeCost { .. },
+                    ..
+                }
+            )),
+            "the grant is the exempted alternative cost: {:#?}",
+            parsed.abilities
+        );
         assert!(!has_swallowed_detector(&parsed, "Optional_YouMay"));
     }
 
