@@ -1691,6 +1691,7 @@ fn build_populated_state(reverse: bool) -> GameState {
     ];
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![ObjectId(2), ObjectId(1)],
         valid_attack_targets: Vec::new(),
         valid_attack_targets_by_attacker: None,
@@ -2659,6 +2660,7 @@ fn assert_waiting_round_trip_across_persistence_forms(state: GameState) {
 fn declare_attackers_numeric_maps_round_trip_through_value_bare_raw_and_trusted() {
     let waiting = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![ObjectId(3), ObjectId(2), ObjectId(1)],
         valid_attack_targets: vec![
             AttackTarget::Player(PlayerId(1)),
@@ -2713,6 +2715,7 @@ fn declare_attackers_numeric_maps_round_trip_through_value_bare_raw_and_trusted(
     for optional in [Some(HashMap::new()), None] {
         let boundary = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![ObjectId(2), ObjectId(1)],
             valid_attack_targets: Vec::new(),
             valid_attack_targets_by_attacker: optional,
@@ -2757,6 +2760,7 @@ fn declare_attackers_numeric_maps_round_trip_through_value_bare_raw_and_trusted(
 fn declare_blockers_numeric_maps_round_trip_through_value_bare_raw_and_trusted() {
     let waiting = WaitingFor::DeclareBlockers {
         player: PlayerId(1),
+        declaring_for: None,
         valid_blocker_ids: vec![ObjectId(4), ObjectId(3)],
         valid_block_targets: HashMap::from([
             (ObjectId(3), vec![ObjectId(1)]),
@@ -2822,6 +2826,7 @@ fn declare_blockers_numeric_maps_round_trip_through_value_bare_raw_and_trusted()
 
     let empty = WaitingFor::DeclareBlockers {
         player: PlayerId(1),
+        declaring_for: None,
         valid_blocker_ids: vec![ObjectId(4), ObjectId(3)],
         valid_block_targets: HashMap::new(),
         block_requirements: HashMap::new(),

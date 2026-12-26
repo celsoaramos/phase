@@ -64,6 +64,7 @@ fn bench_n(n: usize) {
     let valid_attack_targets = get_valid_attack_targets(runner.state());
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids,
         valid_attack_targets,
         valid_attack_targets_by_attacker: None,

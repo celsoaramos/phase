@@ -155,12 +155,18 @@ impl AiDecisionContract {
                 crate::game::combat::validate_attack_declaration(state, attacks, bands).is_ok()
             }
             (
-                WaitingFor::DeclareBlockers { player, .. },
+                WaitingFor::DeclareBlockers {
+                    player,
+                    declaring_for,
+                    ..
+                },
                 GameAction::DeclareBlockers { assignments },
-            ) if *player == self.semantic_owner => {
-                crate::game::combat::validate_blockers_for_player(state, *player, assignments)
-                    .is_ok()
-            }
+            ) if *player == self.semantic_owner => crate::game::combat::validate_blockers_for_player(
+                state,
+                declaring_for.unwrap_or(*player),
+                assignments,
+            )
+            .is_ok(),
             // CR 608.2d: a dig's keep-selection is combinatorial like a combat
             // declaration — Stargaze at X=7 keeps 7 of 14 (3,432 subsets), and
             // the enumerator issues only the first `SELECTION_CANDIDATE_CAP`

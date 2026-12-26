@@ -1202,6 +1202,7 @@ fn velomachus_power_constraint_is_frozen_before_the_library_choice() {
     let mut runner = scenario.build();
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: vec![velomachus],
         valid_attack_targets: vec![AttackTarget::Player(P1)],
         valid_attack_targets_by_attacker: None,
@@ -1827,6 +1828,7 @@ fn velomachus_does_not_offer_a_creature_inside_its_mana_value_ceiling() {
     let mut runner = scenario.build();
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P0,
+        declaring_for: None,
         valid_attacker_ids: vec![velomachus],
         valid_attack_targets: vec![AttackTarget::Player(P1)],
         valid_attack_targets_by_attacker: None,

@@ -36066,6 +36066,7 @@ pub mod tests {
         assert!(state.resolution_stack.is_empty());
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: Vec::new(),
             valid_attack_targets: vec![AttackTarget::Player(P1)],
             valid_attack_targets_by_attacker: None,
@@ -56070,6 +56071,7 @@ pub mod tests {
         state.priority_player = PlayerId(0);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,
@@ -59718,6 +59720,7 @@ pub mod tests {
             state.priority_player = PlayerId(0);
             state.waiting_for = WaitingFor::DeclareAttackers {
                 player: PlayerId(0),
+                declaring_for: None,
                 valid_attacker_ids: vec![],
                 valid_attack_targets: vec![],
                 valid_attack_targets_by_attacker: None,
@@ -59807,6 +59810,7 @@ pub mod tests {
             state.priority_player = PlayerId(0);
             state.waiting_for = WaitingFor::DeclareAttackers {
                 player: PlayerId(0),
+                declaring_for: None,
                 valid_attacker_ids: vec![],
                 valid_attack_targets: vec![],
                 valid_attack_targets_by_attacker: None,
@@ -60097,6 +60101,7 @@ pub mod tests {
         state.priority_player = PlayerId(0);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,
@@ -60344,6 +60349,7 @@ pub mod tests {
         state.players[1].life = 20;
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,
@@ -61814,6 +61820,7 @@ pub mod tests {
         state.priority_player = PlayerId(0);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,

@@ -3004,6 +3004,7 @@ pub(crate) mod tests {
         let mut left = make_state();
         left.waiting_for = WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![ObjectId(30)],
             valid_block_targets: left_targets,
             block_requirements: left_requirements,
@@ -3015,6 +3016,7 @@ pub(crate) mod tests {
         let mut right = make_state();
         right.waiting_for = WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![ObjectId(30)],
             valid_block_targets: right_targets,
             block_requirements: right_requirements,
@@ -6544,6 +6546,7 @@ pub(crate) mod tests {
         );
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![ObjectId(30)],
             valid_block_targets: targets,
             block_requirements: requirements,
@@ -7003,6 +7006,7 @@ pub(crate) mod tests {
         }
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![ObjectId(30)],
             valid_block_targets: targets,
             block_requirements: requirements,

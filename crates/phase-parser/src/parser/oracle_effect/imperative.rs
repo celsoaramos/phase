@@ -19864,6 +19864,7 @@ pub(super) fn parse_imperative_family_ast(
         // Choose (CR 608.2d)
         "choose" | "secretly" => parse_choose_discard_rest_of_hand(text, lower)
             .map(|ast| ImperativeFamilyAst::Structured(ImperativeAst::Targeted(ast)))
+            .or_else(|| parse_choose_combat_declaration(lower))
             .or_else(|| {
                 parse_choose_exile_rest_of_graveyard(text, lower).map(ImperativeFamilyAst::ZoneCounter)
             })
@@ -24659,6 +24660,63 @@ pub(super) fn try_parse_attack_away_requirement(lower: &str) -> bool {
 /// (a single `alt()` over the conjugation variants), then map the phase clause to
 /// its duration. Bare/source-granted forms (empty subject) carry `target: None`;
 /// the targeted subject form binds the target via `subject.rs`.
+/// CR 101.1 + CR 508.1a / CR 509.1a: "[you] choose which creatures attack
+/// this turn" / "choose which creatures block this combat and how those
+/// creatures block" (Odric, Master Tactician; Master Warcraft) / "choose how
+/// those creatures block" (Brutal Hordechief): the ability's controller makes
+/// that combat declaration in place of the attacking or defending player for
+/// the stated window. A windowless form inherits the enclosing clause's window
+/// (the resolver's end-of-turn fallback otherwise).
+fn parse_choose_combat_declaration(lower: &str) -> Option<ImperativeFamilyAst> {
+    use crate::types::statics::CombatDeclaration;
+    let (rest, (declaration, duration)) = preceded(
+        tag::<_, _, OracleError<'_>>("choose "),
+        alt((
+            (
+                preceded(
+                    tag("which creatures "),
+                    alt((
+                        value(CombatDeclaration::Attackers, tag("attack")),
+                        value(CombatDeclaration::Blockers, tag("block")),
+                    )),
+                ),
+                opt(preceded(
+                    tag(" "),
+                    crate::parser::oracle_nom::duration::parse_duration,
+                )),
+            ),
+            value(
+                (CombatDeclaration::Blockers, None),
+                tag("how those creatures block"),
+            ),
+        )),
+    )
+    .parse(lower)
+    .ok()?;
+    // CR 509.1a: "... and how those creatures block" restates the blocking
+    // choices the same declaration already covers.
+    let (rest, _) = match declaration {
+        CombatDeclaration::Blockers => opt(tag::<_, _, OracleError<'_>>(
+            " and how those creatures block",
+        ))
+        .parse(rest)
+        .ok()?,
+        CombatDeclaration::Attackers => (rest, None),
+    };
+    all_consuming(opt(tag::<_, _, OracleError<'_>>(".")))
+        .parse(rest)
+        .ok()?;
+    let mode = StaticMode::ChoosesCombatDeclaration { declaration };
+    Some(ImperativeFamilyAst::GainKeyword(Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::new(mode.clone())
+            .affected(TargetFilter::Controller)
+            .modifications(vec![ContinuousModification::AddStaticMode { mode }])],
+        duration,
+        target: None,
+        end_cost: None,
+    }))
+}
+
 pub(super) fn try_parse_attack_or_block_if_able(lower: &str) -> Option<ImperativeFamilyAst> {
     let trimmed = lower.trim_end_matches('.');
 
@@ -34239,6 +34297,66 @@ mod tests {
         assert!(!is_standalone_combat_requirement("haste"));
         assert!(!is_standalone_combat_requirement("gains flying"));
         assert!(!is_standalone_combat_requirement("draw a card"));
+    }
+
+    /// CR 101.1 + CR 508.1a / CR 509.1a: "choose which creatures attack /
+    /// block [window] [and how those creatures block]" and "choose how those
+    /// creatures block" hand the named declaration to the ability's
+    /// controller, keeping any printed window; other "choose" clauses do not
+    /// match.
+    #[test]
+    fn choose_combat_declaration_grants_the_controller_the_declaration() {
+        use crate::types::statics::CombatDeclaration;
+        for (text, declaration, duration) in [
+            (
+                "choose which creatures attack this turn.",
+                CombatDeclaration::Attackers,
+                Some(Duration::UntilEndOfTurn),
+            ),
+            (
+                "choose which creatures block this combat and how those creatures block.",
+                CombatDeclaration::Blockers,
+                Some(Duration::UntilEndOfCombat),
+            ),
+            (
+                "choose which creatures block this turn and how those creatures block",
+                CombatDeclaration::Blockers,
+                Some(Duration::UntilEndOfTurn),
+            ),
+            (
+                "choose how those creatures block",
+                CombatDeclaration::Blockers,
+                None,
+            ),
+        ] {
+            let Some(ImperativeFamilyAst::GainKeyword(Effect::GenericEffect {
+                static_abilities,
+                duration: parsed_duration,
+                ..
+            })) = parse_choose_combat_declaration(text)
+            else {
+                panic!("{text:?} should grant a combat declaration");
+            };
+            let mode = StaticMode::ChoosesCombatDeclaration { declaration };
+            assert_eq!(parsed_duration, duration, "{text:?}");
+            assert_eq!(static_abilities.len(), 1, "{text:?}");
+            assert_eq!(static_abilities[0].mode, mode, "{text:?}");
+            assert_eq!(static_abilities[0].affected, Some(TargetFilter::Controller));
+            assert_eq!(
+                static_abilities[0].modifications,
+                vec![ContinuousModification::AddStaticMode { mode }]
+            );
+        }
+        for text in [
+            "choose which creatures attack this turn and draw a card",
+            "choose a creature type",
+            "choose how those creatures attack",
+        ] {
+            assert!(
+                parse_choose_combat_declaration(text).is_none(),
+                "{text:?} is not a combat declaration grant"
+            );
+        }
     }
 
     /// CR 400.6 + CR 701.24c: "shuffle the cards from your hand into your

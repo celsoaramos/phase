@@ -260,6 +260,18 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // CR 104.3b: CantLoseTheGame — player can't lose the game (Platinum Angel).
     // Runtime enforcement is in sba.rs::player_has_cant_lose().
     registry.insert(StaticMode::CantLoseTheGame, handle_rule_mod);
+    // CR 101.1 + CR 508.1a / CR 509.1a: another player makes a combat
+    // declaration (Odric, Master Tactician; Master Warcraft). Read by
+    // `combat_declaration_chooser` when the declaration prompt is built.
+    for declaration in [
+        crate::types::statics::CombatDeclaration::Attackers,
+        crate::types::statics::CombatDeclaration::Blockers,
+    ] {
+        registry.insert(
+            StaticMode::ChoosesCombatDeclaration { declaration },
+            handle_rule_mod,
+        );
+    }
     // CR 104.2b: CantWinTheGame — a player can't win the game from effects
     // (Platinum Angel). Runtime enforcement is in effects/win_lose.rs::resolve_win
     // via player_has_cant_win(). Per CR 104.2a, the last-player-standing case
@@ -1151,6 +1163,36 @@ pub(crate) fn player_transient_static_modes(
             }
         })
     })
+}
+
+/// CR 101.1 + CR 508.1a / CR 509.1a: the player an effect lets make
+/// `declaration` in place of the player the rules name ("you choose which
+/// creatures block this combat" — Odric, Master Tactician), if any. When
+/// several such effects are active, the one created last decides.
+pub(crate) fn combat_declaration_chooser(
+    state: &GameState,
+    declaration: crate::types::statics::CombatDeclaration,
+) -> Option<PlayerId> {
+    let mode = StaticMode::ChoosesCombatDeclaration { declaration };
+    state
+        .players
+        .iter()
+        .filter_map(|player| {
+            active_player_transient_effects(state, player.id)
+                .filter(|tce| {
+                    tce.modifications.iter().any(|modification| {
+                        matches!(
+                            modification,
+                            ContinuousModification::AddStaticMode { mode: granted }
+                                if *granted == mode
+                        )
+                    })
+                })
+                .map(|tce| (tce.timestamp, player.id))
+                .max()
+        })
+        .max()
+        .map(|(_, chooser)| chooser)
 }
 
 pub(crate) fn transient_grants_static_mode_to_player(

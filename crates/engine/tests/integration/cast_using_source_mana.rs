@@ -1686,6 +1686,7 @@ fn waterbend_x_excludes_a_permanent_that_cannot_tap() {
                     WaitingFor::Priority { player: _ } => GameAction::PassPriority,
                     WaitingFor::DeclareAttackers {
                         player: _,
+                        declaring_for: None,
                         valid_attacker_ids: _,
                         valid_attack_targets: _,
                         valid_attack_targets_by_attacker: _,
@@ -1696,6 +1697,7 @@ fn waterbend_x_excludes_a_permanent_that_cannot_tap() {
                     },
                     WaitingFor::DeclareBlockers {
                         player: _,
+                        declaring_for: None,
                         valid_blocker_ids: _,
                         valid_block_targets: _,
                         block_requirements: _,

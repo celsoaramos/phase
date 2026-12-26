@@ -4367,6 +4367,7 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(1),
+            declaring_for: None,
             valid_attacker_ids: Vec::new(),
             valid_attack_targets: Vec::new(),
             valid_attack_targets_by_attacker: None,

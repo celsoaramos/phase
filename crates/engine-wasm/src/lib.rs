@@ -12696,6 +12696,7 @@ mod tests {
         combat.active_player = player;
         combat.waiting_for = WaitingFor::DeclareAttackers {
             player,
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![engine::game::combat::AttackTarget::Player(PlayerId(1))],
             valid_attack_targets_by_attacker: None,

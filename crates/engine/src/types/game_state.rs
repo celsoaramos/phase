@@ -26843,7 +26843,14 @@ pub enum WaitingFor {
         selection: TargetSelectionProgress,
     },
     DeclareAttackers {
+        /// The player who submits this declaration.
         player: PlayerId,
+        /// CR 101.1 + CR 508.1a: the attacking player whose declaration `player`
+        /// makes when an effect gives another player the choice
+        /// (`StaticMode::ChoosesCombatDeclaration`). `None`: `player` declares
+        /// for themselves. Legality is always that of this player's creatures.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        declaring_for: Option<PlayerId>,
         valid_attacker_ids: Vec<ObjectId>,
         #[serde(default)]
         valid_attack_targets: Vec<crate::game::combat::AttackTarget>,
@@ -26877,7 +26884,14 @@ pub enum WaitingFor {
         attacker_constraints: HashMap<ObjectId, crate::game::combat::CombatRequirement>,
     },
     DeclareBlockers {
+        /// The player who submits this declaration.
         player: PlayerId,
+        /// CR 101.1 + CR 509.1a: the defending player whose declaration `player`
+        /// makes when an effect gives another player the choice
+        /// (`StaticMode::ChoosesCombatDeclaration`). `None`: `player` declares
+        /// for themselves. Legality is always that of this player's creatures.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        declaring_for: Option<PlayerId>,
         valid_blocker_ids: Vec<ObjectId>,
         #[serde(
             default,
@@ -75494,6 +75508,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         }));
         variants.push(Box::new(WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,
@@ -75501,6 +75516,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         }));
         variants.push(Box::new(WaitingFor::DeclareBlockers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_blocker_ids: vec![],
             valid_block_targets: HashMap::new(),
             block_requirements: HashMap::new(),

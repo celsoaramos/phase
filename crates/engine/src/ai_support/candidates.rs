@@ -1163,26 +1163,28 @@ pub fn candidate_actions_broad_with_probe(
         ),
         WaitingFor::DeclareAttackers {
             player,
+            declaring_for,
             valid_attacker_ids,
             valid_attack_targets,
             valid_attack_targets_by_attacker,
             ..
         } => attacker_actions(
             state,
-            *player,
+            declaring_for.unwrap_or(*player),
             valid_attacker_ids,
             valid_attack_targets,
             valid_attack_targets_by_attacker.as_ref(),
         ),
         WaitingFor::DeclareBlockers {
             player,
+            declaring_for,
             valid_blocker_ids,
             valid_block_targets,
             block_requirements,
             ..
         } => blocker_actions(
             state,
-            *player,
+            declaring_for.unwrap_or(*player),
             valid_blocker_ids,
             valid_block_targets,
             block_requirements,
@@ -9410,6 +9412,7 @@ mod tests {
         let a2 = make_attacker(&mut state, 2);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![a1, a2],
             valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
             valid_attack_targets_by_attacker: None,
@@ -9462,6 +9465,7 @@ mod tests {
         let other_b = AttackTarget::Player(PlayerId(3));
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             // First target deliberately first, to catch a first-target-only generator.
             valid_attack_targets: vec![first, other_a, other_b],
@@ -9524,6 +9528,7 @@ mod tests {
 
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![a, b],
             valid_attack_targets: vec![
                 AttackTarget::Player(PlayerId(1)),
@@ -9601,6 +9606,7 @@ mod tests {
         // Required/goading player P1 deliberately ordered LAST.
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![directed, goaded],
             valid_attack_targets: vec![
                 AttackTarget::Player(PlayerId(2)),

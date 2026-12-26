@@ -18683,6 +18683,7 @@ mod myriad_runtime_tests {
         state.priority_player = PlayerId(0);
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: vec![],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,

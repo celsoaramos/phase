@@ -893,6 +893,7 @@ fn registry_routes_declare_attackers_to_the_policy() {
     let decision = AiDecisionContext {
         waiting_for: WaitingFor::DeclareAttackers {
             player: AI,
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![],
             valid_attack_targets_by_attacker: None,

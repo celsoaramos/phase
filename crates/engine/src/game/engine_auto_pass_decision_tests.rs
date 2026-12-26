@@ -160,6 +160,7 @@ fn set_auto_pass_carries_requested_boundary_via_dispatch() {
 fn declare_attackers_accepts_turn_boundary_auto_pass_but_rejects_stack_empty() {
     let waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: Vec::new(),
         valid_attack_targets: Vec::new(),
         valid_attack_targets_by_attacker: None,
@@ -220,6 +221,7 @@ fn declare_attackers_accepts_turn_boundary_auto_pass_but_rejects_stack_empty() {
 fn declare_blockers_accepts_turn_boundary_auto_pass_but_rejects_stack_empty() {
     let waiting_for = WaitingFor::DeclareBlockers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_blocker_ids: Vec::new(),
         valid_block_targets: Default::default(),
         block_requirements: Default::default(),
@@ -287,6 +289,7 @@ fn turn_boundary_auto_pass_submits_a_legal_empty_attacker_declaration() {
     state.combat = Some(crate::game::combat::CombatState::default());
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
         valid_attack_targets_by_attacker: None,
@@ -325,6 +328,7 @@ fn turn_boundary_auto_pass_does_not_bypass_must_attack() {
     state.combat = Some(crate::game::combat::CombatState::default());
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
         valid_attack_targets_by_attacker: None,
@@ -379,6 +383,7 @@ fn blockers_declaration_state(must_block: bool) -> GameState {
     });
     state.waiting_for = WaitingFor::DeclareBlockers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_blocker_ids: vec![blocker],
         valid_block_targets: [(blocker, vec![attacker])].into_iter().collect(),
         block_requirements: Default::default(),
@@ -481,6 +486,7 @@ fn no_legal_blockers_auto_submit_without_a_turn_boundary_preference() {
     });
     state.waiting_for = WaitingFor::DeclareBlockers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_blocker_ids: Vec::new(),
         valid_block_targets: Default::default(),
         block_requirements: Default::default(),
@@ -1178,6 +1184,7 @@ fn declare_blockers_opponents_turns_stop_pauses_empty_blocker_submit() {
     // defender keeps the instant / Ninjutsu window (CR 102.1 live compare).
     let waiting_for = WaitingFor::DeclareBlockers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_blocker_ids: vec![],
         valid_block_targets: Default::default(),
         block_requirements: Default::default(),
@@ -1263,6 +1270,7 @@ fn declare_blockers_own_turn_stop_does_not_pause_on_opponents_turn() {
 
     let waiting_for = WaitingFor::DeclareBlockers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_blocker_ids: vec![],
         valid_block_targets: Default::default(),
         block_requirements: Default::default(),
@@ -1296,6 +1304,7 @@ fn declare_attackers_own_turn_stop_pauses_empty_attacker_submit() {
     // the step to attack (CR 102.1 live compare).
     let waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![],
         valid_attack_targets: vec![],
         valid_attack_targets_by_attacker: None,
@@ -1354,6 +1363,7 @@ fn declare_attackers_opponents_turns_stop_does_not_pause_on_own_turn() {
     // paused here — this assertion flips if the scope fix is reverted.
     let waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![],
         valid_attack_targets: vec![],
         valid_attack_targets_by_attacker: None,
@@ -3605,6 +3615,7 @@ fn loop_gate_probes_all_living_players_not_just_current_holder() {
 fn empty_attacker_set_auto_submits_without_any_auto_pass_mode() {
     let waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: Vec::new(),
         valid_attack_targets: Vec::new(),
         valid_attack_targets_by_attacker: Some(Default::default()),
@@ -9357,6 +9368,7 @@ fn bound_pass_turn_submission_roundtrips_at_both_declarations() {
             Phase::DeclareAttackers,
             WaitingFor::DeclareAttackers {
                 player: PlayerId(0),
+                declaring_for: None,
                 valid_attacker_ids: Vec::new(),
                 valid_attack_targets: Vec::new(),
                 valid_attack_targets_by_attacker: None,
@@ -9367,6 +9379,7 @@ fn bound_pass_turn_submission_roundtrips_at_both_declarations() {
             Phase::DeclareBlockers,
             WaitingFor::DeclareBlockers {
                 player: PlayerId(0),
+                declaring_for: None,
                 valid_blocker_ids: Vec::new(),
                 valid_block_targets: Default::default(),
                 block_requirements: Default::default(),

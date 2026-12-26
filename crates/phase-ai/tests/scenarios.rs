@@ -451,6 +451,7 @@ fn scenario_blocks_lethal_attack_when_a_block_exists() {
         });
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: P0,
+            declaring_for: None,
             valid_blocker_ids: vec![blocker],
             valid_block_targets: HashMap::from([(blocker, vec![attacker])]),
             block_requirements: HashMap::new(),
@@ -488,6 +489,7 @@ fn scenario_multiplayer_attacks_to_finish_exposed_player() {
         state.players[2].life = 20;
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: vec![attacker_a, attacker_b],
             valid_attack_targets: vec![AttackTarget::Player(P1), AttackTarget::Player(PlayerId(2))],
             valid_attack_targets_by_attacker: None,
@@ -588,6 +590,7 @@ fn scenario_bounded_ai_sequence_progresses_without_panicking() {
         });
         state.waiting_for = WaitingFor::DeclareBlockers {
             player: P0,
+            declaring_for: None,
             valid_blocker_ids: vec![blocker],
             valid_block_targets: HashMap::from([(blocker, vec![attacker])]),
             block_requirements: HashMap::new(),
@@ -1885,6 +1888,7 @@ fn ai_declare_attackers_completion_returns_apply_accepted_legal_action() {
         state.turn_number = 2;
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
+            declaring_for: None,
             valid_attacker_ids: vec![attacker],
             valid_attack_targets: vec![AttackTarget::Player(P1)],
             valid_attack_targets_by_attacker: None,
@@ -2013,6 +2017,7 @@ fn ai_obeys_planeswalker_directed_attack_requirement() {
     );
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P1,
+        declaring_for: None,
         valid_attacker_ids: valid,
         valid_attack_targets: targets,
         valid_attack_targets_by_attacker: None,
@@ -2112,6 +2117,7 @@ fn build_propaganda_attack_scenario(
     state.turn_number = 2;
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: P1,
+        declaring_for: None,
         valid_attacker_ids: attacker_ids.clone(),
         valid_attack_targets: vec![AttackTarget::Player(P0)],
         valid_attack_targets_by_attacker: None,
@@ -2272,6 +2278,7 @@ fn build_squire_attack_scenario(with_propaganda: bool) -> (GameRunner, ObjectId)
     state.turn_number = 2;
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: P1,
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Player(P0)],
         valid_attack_targets_by_attacker: None,
@@ -2654,6 +2661,7 @@ fn ai_tax_decision_counts_a_tapped_sick_tapless_mana_source() {
     state.turn_number = 2;
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: P1,
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Player(P0)],
         valid_attack_targets_by_attacker: None,

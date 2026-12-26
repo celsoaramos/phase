@@ -3076,3 +3076,190 @@ fn marshland_bloodcaster_face_has_no_coverage_gap() {
         Vec::<String>::new()
     );
 }
+
+// ── Another player makes the combat declaration ─────────────────────────────
+
+const ODRIC_MASTER_TACTICIAN: &str = "First strike (This creature deals combat damage before creatures without first strike.)\nWhenever Odric and at least three other creatures attack, you choose which creatures block this combat and how those creatures block.";
+
+/// Passes priority (answering ordering prompts) until a declaration prompt
+/// opens, and returns it.
+fn pass_to_declaration(runner: &mut GameRunner) -> engine::types::game_state::WaitingFor {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..40 {
+        let state = runner.state();
+        match &state.waiting_for {
+            WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. } => {
+                return state.waiting_for.clone();
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => {
+                let action = engine::ai_support::legal_actions(state)
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| panic!("no action for {other:?}"));
+                runner.act(action).expect("legal action");
+            }
+        }
+    }
+    panic!("no declaration prompt opened");
+}
+
+fn blocker_pairs(runner: &GameRunner) -> Vec<(ObjectId, ObjectId)> {
+    let mut pairs: Vec<(ObjectId, ObjectId)> = runner
+        .state()
+        .combat
+        .as_ref()
+        .map(|c| {
+            c.blocker_to_attacker
+                .iter()
+                .flat_map(|(blocker, attackers)| attackers.iter().map(|a| (*blocker, *a)))
+                .collect()
+        })
+        .unwrap_or_default();
+    pairs.sort();
+    pairs
+}
+
+struct OdricBoard {
+    runner: GameRunner,
+    odric: ObjectId,
+    others: Vec<ObjectId>,
+    wall: ObjectId,
+    bear: ObjectId,
+    p2_guard: ObjectId,
+}
+
+/// Three players. P0 has Odric and `others_count` other creatures and attacks
+/// P1 with all of them; P1 has a 0/4 wall and a 2/2 bear; P2 has a creature
+/// that is never a defender.
+fn odric_board(others_count: usize) -> OdricBoard {
+    use engine::game::combat::AttackTarget;
+    let p2 = engine::types::player::PlayerId(2);
+    let mut sc = GameScenario::new_n_player(3, 51);
+    sc.at_phase(Phase::PreCombatMain);
+    let odric = sc
+        .add_creature_from_oracle(P0, "Odric, Master Tactician", 3, 4, ODRIC_MASTER_TACTICIAN)
+        .with_subtypes(vec!["Human", "Soldier"])
+        .id();
+    let others: Vec<ObjectId> = (0..others_count)
+        .map(|i| sc.add_creature(P0, &format!("Soldier {i}"), 1, 1).id())
+        .collect();
+    let wall = sc.add_creature(P1, "Stone Wall", 0, 4).id();
+    let bear = sc.add_creature(P1, "Grizzly Bear", 2, 2).id();
+    let p2_guard = sc.add_creature(p2, "Distant Guard", 2, 2).id();
+    let mut runner = sc.build();
+    runner.advance_to_combat();
+    let mut attacks = vec![(odric, AttackTarget::Player(P1))];
+    attacks.extend(others.iter().map(|id| (*id, AttackTarget::Player(P1))));
+    runner.declare_attackers(&attacks).expect("attack");
+    OdricBoard {
+        runner,
+        odric,
+        others,
+        wall,
+        bear,
+        p2_guard,
+    }
+}
+
+/// CR 101.1 + CR 509.1a: with Odric and three others attacking, Odric's
+/// controller declares the defending player's blockers, from that player's
+/// creatures, and the declaration stands as made.
+#[test]
+fn odric_controller_declares_the_defenders_blocks() {
+    use engine::types::game_state::WaitingFor;
+    let mut board = odric_board(3);
+    let prompt = pass_to_declaration(&mut board.runner);
+    let WaitingFor::DeclareBlockers {
+        player,
+        declaring_for,
+        ..
+    } = prompt
+    else {
+        panic!("expected the block declaration, got {prompt:?}");
+    };
+    assert_eq!(player, P0, "Odric's controller makes the declaration");
+    assert_eq!(declaring_for, Some(P1), "for the defending player");
+    // The chooser cannot block with its own creatures or with a
+    // non-defending player's creature.
+    assert!(board
+        .runner
+        .declare_blockers(&[(board.others[0], board.odric)])
+        .is_err());
+    assert!(board
+        .runner
+        .declare_blockers(&[(board.p2_guard, board.odric)])
+        .is_err());
+    // P0 has the bear block a 1/1 and leaves the wall home.
+    board
+        .runner
+        .declare_blockers(&[(board.bear, board.others[0])])
+        .expect("P0 declares P1's block");
+    assert_eq!(blocker_pairs(&board.runner), vec![(board.bear, board.others[0])]);
+    assert!(!blocker_pairs(&board.runner)
+        .iter()
+        .any(|(b, _)| *b == board.wall));
+}
+
+/// Control: with only two other attackers the trigger does not fire and the
+/// defending player declares its own blocks.
+#[test]
+fn odric_with_two_others_leaves_blocks_to_the_defender() {
+    use engine::types::game_state::WaitingFor;
+    let mut board = odric_board(2);
+    let prompt = pass_to_declaration(&mut board.runner);
+    assert!(
+        matches!(
+            prompt,
+            WaitingFor::DeclareBlockers {
+                player,
+                declaring_for: None,
+                ..
+            } if player == P1
+        ),
+        "the defender declares, got {prompt:?}"
+    );
+}
+
+/// CR 509.1a + CR 611.2a: "this combat" — the next combat's blocks go back
+/// to the defending player. The effect lives only until end of combat.
+#[test]
+fn odric_choice_expires_at_end_of_combat() {
+    let mut board = odric_board(3);
+    pass_to_declaration(&mut board.runner);
+    board.runner.declare_blockers(&[]).expect("no blocks");
+    board.runner.combat_damage();
+    for _ in 0..12 {
+        if board.runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        board
+            .runner
+            .act(engine::types::actions::GameAction::PassPriority)
+            .expect("pass");
+    }
+    assert_eq!(board.runner.state().phase, Phase::PostCombatMain);
+    let chooser = engine::game::combat::combat_declaration_seat(
+        board.runner.state(),
+        engine::types::statics::CombatDeclaration::Blockers,
+        P1,
+    );
+    assert_eq!(chooser, (P1, None), "after combat P1 declares again");
+}
+
+#[test]
+fn odric_face_has_no_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Odric, Master Tactician",
+            &["First strike"],
+            &["Creature"],
+            &["Human", "Soldier"],
+            ODRIC_MASTER_TACTICIAN,
+        ),
+        Vec::<String>::new()
+    );
+}

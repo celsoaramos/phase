@@ -154,6 +154,7 @@ fn runed_halo_prevents_combat_damage_from_named_card() {
     runner.state_mut().active_player = P1;
     runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
         player: P1,
+        declaring_for: None,
         valid_attacker_ids: vec![bear, giant],
         valid_attack_targets: vec![AttackTarget::Player(P0)],
         valid_attack_targets_by_attacker: None,

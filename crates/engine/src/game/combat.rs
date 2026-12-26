@@ -9418,8 +9418,14 @@ pub fn build_declare_attackers_waiting_for(
         .into_iter()
         .collect();
     valid_attack_targets.sort_unstable();
+    let (player, declaring_for) = combat_declaration_seat(
+        state,
+        crate::types::statics::CombatDeclaration::Attackers,
+        state.active_player,
+    );
     crate::types::game_state::WaitingFor::DeclareAttackers {
-        player: state.active_player,
+        player,
+        declaring_for,
         valid_attacker_ids,
         valid_attack_targets,
         valid_attack_targets_by_attacker: Some(valid_attack_targets_by_attacker),
@@ -9441,14 +9447,34 @@ pub fn build_declare_blockers_waiting_for(
     let must_be_blocked_targets =
         must_be_blocked_targets_for_player(state, player, &valid_block_targets);
     let block_capacities = block_capacities(state, &valid_block_targets);
-    crate::types::game_state::WaitingFor::DeclareBlockers {
+    let (chooser, declaring_for) = combat_declaration_seat(
+        state,
+        crate::types::statics::CombatDeclaration::Blockers,
         player,
+    );
+    crate::types::game_state::WaitingFor::DeclareBlockers {
+        player: chooser,
+        declaring_for,
         valid_blocker_ids,
         valid_block_targets,
         block_requirements,
         blocker_constraints,
         must_be_blocked_targets,
         block_capacities,
+    }
+}
+
+/// CR 101.1 + CR 508.1a / CR 509.1a: who submits `declaration` for
+/// `declarer` — `(chooser, Some(declarer))` when an effect gives another
+/// player the choice, `(declarer, None)` otherwise.
+pub fn combat_declaration_seat(
+    state: &GameState,
+    declaration: crate::types::statics::CombatDeclaration,
+    declarer: PlayerId,
+) -> (PlayerId, Option<PlayerId>) {
+    match crate::game::static_abilities::combat_declaration_chooser(state, declaration) {
+        Some(chooser) if chooser != declarer => (chooser, Some(declarer)),
+        _ => (declarer, None),
     }
 }
 
@@ -9473,9 +9499,15 @@ pub fn refresh_combat_declaration_waiting_for(state: &mut GameState) {
             let rebuilt = build_declare_attackers_waiting_for(state);
             state.waiting_for = rebuilt;
         }
-        crate::types::game_state::WaitingFor::DeclareBlockers { player, .. } => {
-            // Copy `player` out before the immutable-borrowing queries below.
-            let player = *player;
+        crate::types::game_state::WaitingFor::DeclareBlockers {
+            player,
+            declaring_for,
+            ..
+        } => {
+            // Copy the defending player out before the immutable-borrowing
+            // queries below (CR 509.1a: the declaration is theirs even when
+            // another player makes its choices).
+            let player = declaring_for.unwrap_or(*player);
             // CR 509.1a-c: rebuild the entire payload from the single
             // builder so this in-place writer (the one `E0063` cannot flag)
             // cannot silently leave a field unpopulated.
@@ -12876,6 +12908,7 @@ mod tests {
         let valid_attack_targets = get_valid_attack_targets(&state);
         state.waiting_for = crate::types::game_state::WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids,
             valid_attack_targets,
             valid_attack_targets_by_attacker: None,
@@ -18584,6 +18617,7 @@ mod tests {
         // (turns.rs:1369-1370): the creature is sick, so the snapshot is empty.
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: get_valid_attacker_ids(&state),
             valid_attack_targets: get_valid_attack_targets(&state),
             valid_attack_targets_by_attacker: None,
@@ -18662,6 +18696,7 @@ mod tests {
 
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: PlayerId(0),
+            declaring_for: None,
             valid_attacker_ids: get_valid_attacker_ids(&state),
             valid_attack_targets: get_valid_attack_targets(&state),
             valid_attack_targets_by_attacker: None,

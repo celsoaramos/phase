@@ -1745,6 +1745,7 @@ fn broadside_bombardiers_boast_activates_after_attacking_and_requires_sacrifice(
     }
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![bombardiers],
         valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
         valid_attack_targets_by_attacker: None,
@@ -4561,6 +4562,7 @@ fn concede_owner_of_waiting_for_advances_state() {
     let mut state = setup_three_player_at_main_phase();
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(1),
+        declaring_for: None,
         valid_attacker_ids: vec![],
         valid_attack_targets: vec![],
         valid_attack_targets_by_attacker: None,
@@ -8569,6 +8571,7 @@ fn setup_tempest_hawk_attack(library_hawk_ids: &[u64]) -> (GameState, ObjectId, 
 
     state.waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
+        declaring_for: None,
         valid_attacker_ids: vec![attacker],
         valid_attack_targets: vec![AttackTarget::Player(PlayerId(1))],
         valid_attack_targets_by_attacker: None,

@@ -9501,6 +9501,7 @@ mod tests {
             session.state.phase = Phase::DeclareAttackers;
             session.state.waiting_for = WaitingFor::DeclareAttackers {
                 player: PlayerId(0),
+                declaring_for: None,
                 valid_attacker_ids: vec![first, second],
                 valid_attack_targets: vec![
                     AttackTarget::Player(PlayerId(1)),
