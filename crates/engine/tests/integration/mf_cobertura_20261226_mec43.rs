@@ -1986,3 +1986,35 @@ fn jorn_untaps_only_its_controllers_snow_permanents() {
     // snow land stay tapped.
     assert_eq!(jorn_attacks(), [false, false, true, true]);
 }
+
+const FLOTSAM: &str = "Mill three cards. Investigate. (Create a Clue token. It's an artifact with \"{2}, Sacrifice this token: Draw a card.\")";
+
+#[test]
+fn flotsam_mills_three_and_investigates() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Top A", "Top B", "Top C", "Fourth"]);
+    sc.with_library_top(P1, &["Theirs A", "Theirs B"]);
+    let flotsam = sc
+        .add_spell_to_hand_from_oracle(P0, "Flotsam", false, FLOTSAM)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 2,
+        })
+        .id();
+    sc.with_mana_pool(P0, colorless_pool(2));
+    let mut runner = sc.build();
+    let library_before = runner.state().players[0].library.len();
+    cast_from_hand(&mut runner, flotsam);
+    let st = runner.state();
+    assert_eq!(st.players[0].library.len(), library_before - 3);
+    // The three milled cards plus Flotsam itself.
+    assert_eq!(st.players[0].graveyard.len(), 4);
+    assert_eq!(st.players[1].library.len(), 2, "only its controller mills");
+    let clues = st
+        .battlefield
+        .iter()
+        .filter(|id| st.objects[*id].name == "Clue" && st.objects[*id].controller == P0)
+        .count();
+    assert_eq!(clues, 1);
+}
