@@ -1785,3 +1785,95 @@ fn eye_of_singularity_spares_unique_names_and_basic_land_entries() {
     assert_eq!(st.objects[&entrant].zone, Zone::Battlefield);
     assert_eq!(st.objects[&p1_forest].zone, Zone::Battlefield);
 }
+
+const MANA_BREACH: &str =
+    "Whenever a player casts a spell, that player returns a land they control to its owner's hand.";
+
+/// Mana Breach under P0; the active player `caster` casts a {1} sorcery. Each
+/// of the three players controls one land. Returns the runner and the lands.
+fn mana_breach_cast(caster: engine::types::player::PlayerId) -> (GameRunner, Vec<ObjectId>) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 47);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, "Mana Breach", MANA_BREACH);
+    let lands: Vec<ObjectId> = (0..3)
+        .map(|p| sc.add_basic_land(PlayerId(p), ManaColor::Green))
+        .collect();
+    for p in 0..3 {
+        sc.add_card_to_library_top(PlayerId(p), &format!("Card {p}"));
+    }
+    let spell = sc
+        .add_spell_to_hand_from_oracle(caster, "Cheap Sorcery", false, "Draw a card.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 1,
+        })
+        .id();
+    sc.with_mana_pool(
+        caster,
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
+    );
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = caster;
+        st.priority_player = caster;
+        st.waiting_for = WaitingFor::Priority { player: caster };
+    }
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast");
+    for _ in 0..20 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.iter().any(|e| e.id != spell) => {
+                GameAction::PassPriority
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        };
+        runner.act(action).expect("answer");
+    }
+    (runner, lands)
+}
+
+#[test]
+fn mana_breach_returns_a_land_of_the_opponent_who_cast() {
+    let (runner, lands) = mana_breach_cast(P1);
+    let zones: Vec<Zone> = lands
+        .iter()
+        .map(|l| runner.state().objects[l].zone)
+        .collect();
+    assert_eq!(
+        zones,
+        vec![Zone::Battlefield, Zone::Hand, Zone::Battlefield],
+        "only the caster's (P1's) land is returned"
+    );
+}
+
+#[test]
+fn mana_breach_returns_its_controllers_land_when_they_cast() {
+    // Control: P0 casts, so P0 returns its own land.
+    let (runner, lands) = mana_breach_cast(P0);
+    let zones: Vec<Zone> = lands
+        .iter()
+        .map(|l| runner.state().objects[l].zone)
+        .collect();
+    assert_eq!(
+        zones,
+        vec![Zone::Hand, Zone::Battlefield, Zone::Battlefield]
+    );
+}
