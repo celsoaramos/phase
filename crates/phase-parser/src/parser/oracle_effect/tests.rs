@@ -11982,9 +11982,22 @@ fn katara_non_payment_unless_unchanged_by_hoist_decline() {
         "{:?}",
         defs[0].effect
     );
-    assert_eq!(
-        unimplemented_name(defs[1]),
-        Some("Unsupported unless clause")
+    // CR 608.2c + CR 601.2b: not a payment — the discard is gated on the
+    // additional cost not having been paid.
+    assert!(defs[1].unless_pay.is_none());
+    assert!(
+        matches!(&*defs[1].effect, Effect::Discard { .. }),
+        "{:?}",
+        defs[1].effect
+    );
+    assert!(
+        matches!(
+            &defs[1].condition,
+            Some(AbilityCondition::Not { condition })
+                if matches!(**condition, AbilityCondition::AdditionalCostPaid { .. })
+        ),
+        "{:?}",
+        defs[1].condition
     );
 }
 
@@ -40225,6 +40238,27 @@ fn strip_unless_entered_suffix_strips_correctly() {
 /// object, the source, as antecedent (Instill Furor); "it" after any other
 /// object ("destroy target creature unless it …") reads that referent, as
 /// does "that creature" (Insubordination).
+/// CR 608.2c + CR 601.2b: "unless her additional cost was paid" (Katara,
+/// Seeking Revenge) negates the additional-cost gate; "her" / "his" read like
+/// "its".
+#[test]
+fn strip_unless_additional_cost_was_paid_negates_the_cost_gate() {
+    let mut ctx = ParseContext::default();
+    for pronoun in ["her", "its"] {
+        let text = format!("discard a card unless {pronoun} additional cost was paid");
+        let (strip, effect) = strip_unless_entered_suffix(&text, &mut ctx);
+        assert_eq!(effect, "discard a card");
+        assert!(
+            matches!(
+                strip,
+                UnlessSuffixStrip::Parsed(AbilityCondition::Not { ref condition })
+                    if matches!(**condition, AbilityCondition::AdditionalCostPaid { .. })
+            ),
+            "{pronoun}: {strip:?}"
+        );
+    }
+}
+
 #[test]
 fn strip_unless_self_anaphor_reads_the_source_predicate() {
     let (strip, text) = strip_unless_entered_suffix(

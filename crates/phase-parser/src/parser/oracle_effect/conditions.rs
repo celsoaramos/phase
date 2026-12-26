@@ -1986,6 +1986,7 @@ pub(super) fn strip_unless_entered_suffix(
         if let Some(cond) = try_nom_condition_as_unless(condition_text, ctx)
             .or_else(|| self_anaphor_unless_condition(effect_part, condition_text, ctx))
             .or_else(|| target_anaphor_unless_condition(condition_text))
+            .or_else(|| additional_cost_unless_condition(condition_text))
         {
             let effect_text = text[..effect_part.len()].trim().to_string();
             return (UnlessSuffixStrip::Parsed(cond), effect_text);
@@ -2052,6 +2053,20 @@ fn self_anaphor_unless_condition(
 /// combat-history condition, read against the ability's referent object.
 /// Runs after the self-anaphor reading, so "it" whose antecedent is the source
 /// stays the source.
+/// CR 608.2c + CR 601.2b: "unless her additional cost was paid" (Katara,
+/// Seeking Revenge: "draw a card, then discard a card unless her additional
+/// cost was paid") — the instruction happens only when the source's optional
+/// additional cost was not paid.
+fn additional_cost_unless_condition(condition_text: &str) -> Option<AbilityCondition> {
+    let lower = condition_text.trim().trim_end_matches('.').to_lowercase();
+    let (_, paid) = all_consuming(parse_additional_cost_paid_gate_condition)
+        .parse(lower.as_str())
+        .ok()?;
+    Some(AbilityCondition::Not {
+        condition: Box::new(paid),
+    })
+}
+
 fn target_anaphor_unless_condition(condition_text: &str) -> Option<AbilityCondition> {
     let attacked = parse_target_attacked_this_turn_condition_text(condition_text)?;
     Some(AbilityCondition::Not {
@@ -8199,7 +8214,16 @@ fn parse_additional_cost_paid_gate_condition(input: &str) -> OracleResult<'_, Ab
                     ),
                 ),
                 value((), tag("this spell's additional cost was paid")),
-                value((), tag("its additional cost was paid")),
+                // CR 601.2b: the possessive pronoun names the object whose
+                // spell paid the cost — "its", or a character card's "her" /
+                // "his" (Katara, Seeking Revenge).
+                value(
+                    (),
+                    (
+                        alt((tag("its"), tag("her"), tag("his"))),
+                        tag(" additional cost was paid"),
+                    ),
+                ),
             )),
             |()| AbilityCondition::additional_cost_paid_any(),
         ),

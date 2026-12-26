@@ -2642,6 +2642,7 @@ const MINION_OF_LESHRAC: &str = "Protection from black\nAt the beginning of your
 /// unless payment with `pay`. Returns the runner and the creature.
 fn upkeep_unless_tap_run(
     name: &str,
+    keywords: &[&str],
     oracle: &str,
     power: i32,
     toughness: i32,
@@ -2653,7 +2654,8 @@ fn upkeep_unless_tap_run(
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::Untap);
     let source = sc
-        .add_creature_from_oracle(P0, name, power, toughness, oracle)
+        .add_creature(P0, name, power, toughness)
+        .from_oracle_text_with_keywords(keywords, oracle)
         .id();
     let fodder = with_resources.then(|| {
         sc.add_card_to_hand(P0, "Spare Card");
@@ -2687,6 +2689,7 @@ fn upkeep_unless_tap_run(
 fn mishras_war_machine_taps_after_dealing_its_damage() {
     let (runner, machine, _) = upkeep_unless_tap_run(
         "Mishra's War Machine",
+        &["Banding"],
         MISHRAS_WAR_MACHINE,
         5,
         5,
@@ -2703,6 +2706,7 @@ fn mishras_war_machine_taps_after_dealing_its_damage() {
 fn mishras_war_machine_stays_untapped_when_the_discard_is_paid() {
     let (runner, machine, _) = upkeep_unless_tap_run(
         "Mishra's War Machine",
+        &["Banding"],
         MISHRAS_WAR_MACHINE,
         5,
         5,
@@ -2723,6 +2727,7 @@ fn mishras_war_machine_stays_untapped_when_the_discard_is_paid() {
 fn mishras_war_machine_with_an_empty_hand_deals_damage_and_taps() {
     let (runner, machine, _) = upkeep_unless_tap_run(
         "Mishra's War Machine",
+        &["Banding"],
         MISHRAS_WAR_MACHINE,
         5,
         5,
@@ -2737,8 +2742,15 @@ fn mishras_war_machine_with_an_empty_hand_deals_damage_and_taps() {
 /// 5 life and taps the Minion; sacrificing it spares both.
 #[test]
 fn minion_of_leshrac_taps_only_when_it_deals_damage() {
-    let (runner, minion, fodder) =
-        upkeep_unless_tap_run("Minion of Leshrac", MINION_OF_LESHRAC, 5, 5, true, false);
+    let (runner, minion, fodder) = upkeep_unless_tap_run(
+        "Minion of Leshrac",
+        &["Protection"],
+        MINION_OF_LESHRAC,
+        5,
+        5,
+        true,
+        false,
+    );
     assert_eq!(life_of(&runner, 0), 15);
     assert!(runner.state().objects[&minion].tapped);
     assert_eq!(
@@ -2746,12 +2758,81 @@ fn minion_of_leshrac_taps_only_when_it_deals_damage() {
         Zone::Battlefield
     );
 
-    let (runner, minion, fodder) =
-        upkeep_unless_tap_run("Minion of Leshrac", MINION_OF_LESHRAC, 5, 5, true, true);
+    let (runner, minion, fodder) = upkeep_unless_tap_run(
+        "Minion of Leshrac",
+        &["Protection"],
+        MINION_OF_LESHRAC,
+        5,
+        5,
+        true,
+        true,
+    );
     assert_eq!(life_of(&runner, 0), 20);
     assert!(!runner.state().objects[&minion].tapped);
     assert_eq!(
         runner.state().objects[&fodder.unwrap()].zone,
         Zone::Graveyard
     );
+}
+
+const KATARA_SEEKING_REVENGE: &str = "As an additional cost to cast this spell, you may waterbend {2}. (While paying a waterbend cost, you can tap your artifacts and creatures to help. Each one pays for {1}.)\nWhen Katara enters, draw a card, then discard a card unless her additional cost was paid.\nKatara gets +1/+1 for each Lesson card in your graveyard.";
+
+/// P0 casts Katara (free mana cost, two colorless floating for the optional
+/// waterbend {2}) with one other card in hand, paying the additional cost or
+/// not, and resolves its enters trigger. Returns (hand size, graveyard size).
+fn katara_run(waterbend: bool) -> (usize, usize) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::ManaCost;
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let katara = sc
+        .add_creature_to_hand(P0, "Katara, Seeking Revenge", 3, 3)
+        .from_oracle_text_with_keywords(&["Waterbend"], KATARA_SEEKING_REVENGE)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    sc.add_card_to_hand(P0, "Spare Card");
+    for index in 0..5 {
+        sc.add_card_to_library_top(P0, &format!("Library Card {index}"));
+    }
+    sc.with_mana_pool(P0, colorless_pool(2));
+    let mut runner = sc.build();
+    let cast = runner.cast(katara);
+    let cast = if waterbend {
+        cast.accept_optional()
+    } else {
+        cast.decline_optional()
+    };
+    cast.resolve();
+    for _ in 0..30 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(state)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("no action for {other:?}")),
+        };
+        runner.act(action).expect("accepted");
+    }
+    let state = runner.state();
+    assert_eq!(state.objects[&katara].zone, Zone::Battlefield);
+    (
+        state.players[0].hand.len(),
+        state.players[0].graveyard.len(),
+    )
+}
+
+/// CR 608.2c + CR 601.2b: Katara cast without waterbending draws a card and
+/// then discards one.
+#[test]
+fn katara_discards_when_her_additional_cost_was_not_paid() {
+    assert_eq!(katara_run(false), (1, 1));
+}
+
+/// Control: with the additional cost paid the discard doesn't happen.
+#[test]
+fn katara_keeps_the_card_when_her_additional_cost_was_paid() {
+    assert_eq!(katara_run(true), (2, 0));
 }
