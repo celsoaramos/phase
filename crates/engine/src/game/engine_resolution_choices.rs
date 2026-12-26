@@ -6908,10 +6908,15 @@ pub(super) fn handle_resolution_choice(
                 // delivery into the completion, stamped with this prompt's
                 // settled selection so the second prompt's completion can
                 // publish the UNION of both keeps as this effect's kept set.
-                let carried_second_keep = second_keep.clone().map(|mut pending| {
-                    pending.prior_kept = kept.clone();
-                    pending
-                });
+                // CR 608.2c: an "If you don't" second keep is offered only
+                // when this keep took nothing.
+                let carried_second_keep = second_keep
+                    .clone()
+                    .filter(|pending| pending.gate.offers_after(kept.len()))
+                    .map(|mut pending| {
+                        pending.prior_kept = kept.clone();
+                        pending
+                    });
                 crate::game::zone_pipeline::move_objects_simultaneously_then(
                     state,
                     reqs,

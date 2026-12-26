@@ -8468,17 +8468,17 @@ fn resolve_ref(
         // CR 603.10a + CR 603.6e: Count attachments present on the leaving object
         // at zone-change time (look-back). Reads the `attachments` snapshot on
         // the triggering `ZoneChanged` event, filtered by kind and optional
-        // controller. CR 603.4: an intervening "if an Aura you controlled was
-        // attached to it" (Dawn Evangel) is checked when the event occurs, before
-        // `current_trigger_event` is populated, so the read goes through the
-        // shared object look-back event (which falls back to the detection-time
-        // event) rather than `current_trigger_event` alone.
+        // controller. CR 603.4: an intervening "if" is also checked when the
+        // trigger event occurs, before `current_trigger_event` is populated, so
+        // the detection-time event wins over a stale current one.
         QuantityRef::AttachmentsOnLeavingObject {
             kind,
             controller: ctrl,
         } => {
             use crate::types::events::GameEvent;
-            let Some(ev) = object_lookback_event(state, ability, ctx.stack_trigger_context) else {
+            let Some(ev) =
+                detection_trigger_event().or_else(|| state.current_trigger_event.clone())
+            else {
                 return 0;
             };
             let GameEvent::ZoneChanged { record, .. } = &ev else {
@@ -10057,7 +10057,10 @@ fn resolve_object_color_count(
     // CR 608.2c: an anaphoric "it" reads the object an earlier instruction of
     // the same ability introduced; without one, it is the trigger-event source
     // ("whenever you cast a spell, … for each of the chosen colors it is").
-    if scope == ObjectScope::Anaphoric {
+    // A demonstrative ("the number of colors that creature was" — Bound) has
+    // the same antecedent, read as it last existed (CR 608.2h): the
+    // sacrificed creature's colors, not the graveyard card's.
+    if matches!(scope, ObjectScope::Anaphoric | ObjectScope::Demonstrative) {
         return match ability.and_then(|a| a.effect_context_object.as_ref()) {
             Some(snapshot) => distinct_color_count(&snapshot.lki.colors, pool),
             None => resolve_object_color_count(

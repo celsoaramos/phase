@@ -45236,6 +45236,36 @@ fn rohgahh_non_source_gain_control_fails_closed() {
     );
 }
 
+/// CR 110.2 + CR 608.2c: when no earlier instruction acted on an object, the
+/// handed permanent is the declared target, so "an opponent gains control of
+/// that permanent" (Fateful Handoff) gives it to the opponent chosen as the
+/// spell resolves.
+#[test]
+fn chosen_opponent_receives_the_declared_target() {
+    let def = crate::parser::oracle_effect::parse_effect_chain(
+        "Draw cards equal to the mana value of target artifact or creature you control. An opponent gains control of that permanent.",
+        AbilityKind::Spell,
+    );
+    let choose = def.sub_ability.as_deref().expect("opponent choice");
+    assert!(matches!(
+        choose.effect.as_ref(),
+        Effect::Choose {
+            choice_type: crate::types::ability::ChoiceType::Opponent { .. },
+            ..
+        }
+    ));
+    let give = choose.sub_ability.as_deref().expect("handoff");
+    assert_eq!(
+        *give.effect,
+        Effect::GiveControl {
+            target: TargetFilter::ParentTarget,
+            recipient: TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::ChosenPlayer { index: 0 })
+            ),
+        }
+    );
+}
+
 #[test]
 fn akroan_horse_etb_parsed_trigger() {
     let parsed = parse_oracle_text(
@@ -54064,5 +54094,63 @@ fn another_target_player_excludes_the_trigger_event_player() {
         ),
         "the chosen player is the announced target, got {:?}",
         damage.effect
+    );
+}
+
+/// CR 603.4 + CR 603.10a: "if an Aura/Equipment you controlled was attached to
+/// it" on a leaves-the-battlefield head is an intervening-if that counts the
+/// leaving object's attachments of that kind and controller (Dawn Evangel).
+/// The clause is consumed only on a head that leaves the battlefield.
+#[test]
+fn attached_on_leaving_intervening_if_reads_the_attachment_snapshot() {
+    use crate::types::ability::AttachmentKind;
+    for (text, kind) in [
+        (
+            "Whenever a creature dies, if an Aura you controlled was attached to it, return target creature card with mana value 2 or less from your graveyard to your hand.",
+            AttachmentKind::Aura,
+        ),
+        (
+            "Whenever a creature dies, if an Equipment you controlled was attached to it, draw a card.",
+            AttachmentKind::Equipment,
+        ),
+    ] {
+        let trigger = parse_trigger_line(text, "Dawn Evangel");
+        assert_eq!(
+            trigger.condition,
+            Some(TriggerCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::AttachmentsOnLeavingObject {
+                        kind,
+                        controller: Some(ControllerRef::You),
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
+            }),
+            "{text}"
+        );
+        assert!(
+            !trigger.execute.as_deref().is_some_and(has_unimplemented),
+            "{text}"
+        );
+    }
+
+    // A head that does not leave the battlefield has no attachment snapshot.
+    let attack = parse_trigger_line(
+        "Whenever a creature attacks, if an Aura you controlled was attached to it, draw a card.",
+        "Not An Evangel",
+    );
+    assert!(
+        !matches!(
+            attack.condition,
+            Some(TriggerCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::AttachmentsOnLeavingObject { .. },
+                },
+                ..
+            })
+        ),
+        "{:?}",
+        attack.condition
     );
 }
