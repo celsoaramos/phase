@@ -3409,6 +3409,22 @@ fn scan_property_aggregate_source(source: &CardTypeSetSource, mode: ScanMode) ->
                     mode,
                 )
                 .detached()),
+                // CR 601.2h + CR 608.2h: the cost-paid population — same census
+                // base, scanned through its canonical cost-paid filter.
+                CardTypeSetSource::CostPaidObjects => Axes {
+                    event: false,
+                    sibling: SiblingReads::Any,
+                    projected: false,
+                    source_counters: false,
+                    history: HistoryReads::NONE,
+                    that_player: false,
+                }
+                .or(scan_target_filter(
+                    &CardTypeSetSource::cost_paid_objects_filter(),
+                    FilterReadContext::LiveBoardCensus,
+                    mode,
+                )
+                .detached()),
                 CardTypeSetSource::Zone { zone: _, scope } => {
                     Axes::CONSERVATIVE.or(scan_count_scope(scope))
                 }
@@ -4439,6 +4455,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             | crate::types::ability::CardTypeSetSource::ExiledBySource
             | crate::types::ability::CardTypeSetSource::TrackedSet { .. }
             | crate::types::ability::CardTypeSetSource::TurnJournal { .. }
+            | crate::types::ability::CardTypeSetSource::CostPaidObjects
             | crate::types::ability::CardTypeSetSource::AnyOf { .. }) => {
                 Axes::CONSERVATIVE.or(scan_property_aggregate_source(population, mode))
             }

@@ -36084,6 +36084,7 @@ fn quantity_ref_is_board_state_relative(qty: &QuantityRef) -> bool {
                     CardTypeSetSource::ExiledBySource
                     | CardTypeSetSource::TrackedSet { .. }
                     | CardTypeSetSource::TargetedObjects { .. }
+                    | CardTypeSetSource::CostPaidObjects
                     | CardTypeSetSource::TurnJournal { .. }
                     | CardTypeSetSource::AnyOf { .. } => relative = false,
                 },
@@ -40379,6 +40380,9 @@ fn card_type_set_source_reads_chosen_target(source: &CardTypeSetSource, read: Ta
             &CardTypeSetSource::targeted_objects_filter(slot),
             read,
         ),
+        CardTypeSetSource::CostPaidObjects => {
+            target_filter_reads_chosen_target(&CardTypeSetSource::cost_paid_objects_filter(), read)
+        }
     }
 }
 

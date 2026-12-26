@@ -3195,6 +3195,10 @@ fn characteristic_source_uses_filter_prop(
                     &crate::types::ability::CardTypeSetSource::targeted_objects_filter(slot),
                     pred,
                 ),
+                CardTypeSetSource::CostPaidObjects => target_filter_uses_filter_prop(
+                    &crate::types::ability::CardTypeSetSource::cost_paid_objects_filter(),
+                    pred,
+                ),
             };
         });
     // A truncated walk claims the prop: this feeds parse-time capability

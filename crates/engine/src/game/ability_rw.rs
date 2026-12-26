@@ -4571,6 +4571,12 @@ fn characteristic_source_read(source: &CardTypeSetSource) -> RwProfile {
         CardTypeSetSource::TargetedObjects { slot } => {
             board_membership_read(&CardTypeSetSource::targeted_objects_filter(slot))
         }
+        // CR 601.2h + CR 608.2h: the cost-paid population reads through its
+        // canonical cost-paid filter, the same authority as the singular
+        // referent.
+        CardTypeSetSource::CostPaidObjects => {
+            board_membership_read(&CardTypeSetSource::cost_paid_objects_filter())
+        }
         // The union reads everything its members read. Deliberately UNCITED: no
         // CR rule defines set union of populations — "among <A> and <B>" is
         // English, and each member carries its own citation above. (This arm
@@ -7581,6 +7587,14 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
                             &CardTypeSetSource::targeted_objects_filter(slot),
                         );
                     }
+                    // CR 601.2h + CR 608.2h: same canonical-filter routing
+                    // for the cost-paid population.
+                    CardTypeSetSource::CostPaidObjects => {
+                        reads_live_object = true;
+                        reads_tracked |= member_bound_target_filter(
+                            &CardTypeSetSource::cost_paid_objects_filter(),
+                        );
+                    }
                     CardTypeSetSource::Zone { .. }
                     | CardTypeSetSource::ExiledBySource
                     | CardTypeSetSource::Objects { .. } => reads_live_object = true,
@@ -8963,6 +8977,13 @@ mod tests {
                             &CardTypeSetSource::targeted_objects_filter(slot),
                         );
                     }
+                    // Test mirror of the `CostPaidObjects` production arm.
+                    CardTypeSetSource::CostPaidObjects => {
+                        live = true;
+                        tracked |= member_bound_target_filter(
+                            &CardTypeSetSource::cost_paid_objects_filter(),
+                        );
+                    }
                     CardTypeSetSource::Zone { .. }
                     | CardTypeSetSource::ExiledBySource
                     | CardTypeSetSource::Objects { .. } => live = true,
@@ -9005,6 +9026,7 @@ mod tests {
             },
             CardTypeSetSource::TargetedObjects { slot: None },
             CardTypeSetSource::TargetedObjects { slot: Some(1) },
+            CardTypeSetSource::CostPaidObjects,
             journal.clone(),
             CardTypeSetSource::any_of(vec![objects, journal]).unwrap(),
             // F7: a union whose tracked leaf must survive a later

@@ -1131,3 +1131,184 @@ fn karns_sylex_destroys_each_nonland_permanent_of_mana_value_x_or_less() {
     assert_eq!(state.objects[&mine].zone, Zone::Graveyard);
     assert_eq!(state.objects[&three].zone, Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Corpse Cobble {U}{B} Instant; verbatim Scryfall Oracle text.
+// ---------------------------------------------------------------------------
+
+const CORPSE_COBBLE: &str = "As an additional cost to cast this spell, sacrifice any number of \
+creatures.\nCreate an X/X blue and black Zombie creature token with menace, where X is the total \
+power of the sacrificed creatures.\nFlashback {3}{U}{B} (You may cast this card from your \
+graveyard for its flashback cost. Then exile it.)";
+
+/// P0 casts Corpse Cobble sacrificing `chosen` (by index into its three
+/// creatures: a 2/2 with a +1/+1 counter, a 1/1 and a 4/4). Returns the
+/// runner, the creatures and the Zombie tokens created.
+fn corpse_cobble(chosen: &[usize]) -> (GameRunner, Vec<ObjectId>, Vec<ObjectId>) {
+    use engine::types::counter::CounterType;
+    use engine::types::game_state::CastPaymentMode;
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    let pumped = sc.add_creature(P0, "Pumped Bear", 2, 2).id();
+    sc.with_counter(pumped, CounterType::Plus1Plus1, 1);
+    let small = sc.add_creature(P0, "Small Squire", 1, 1).id();
+    let big = sc.add_creature(P0, "Big Beast", 4, 4).id();
+    let cobble = sc
+        .add_spell_to_hand_from_oracle(P0, "Corpse Cobble", true, CORPSE_COBBLE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![],
+        })
+        .id();
+    let mut runner = sc.build();
+    let creatures = vec![pumped, small, big];
+    let picks: Vec<ObjectId> = chosen.iter().map(|&i| creatures[i]).collect();
+    let card_id = runner.state().objects[&cobble].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: cobble,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            // CR 601.2b: how many creatures are sacrificed is announced first.
+            WaitingFor::ChooseXValue { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::ChooseX {
+                        value: picks.len() as u32,
+                    },
+                );
+            }
+            other => {
+                let label: String = format!("{other:?}").chars().take(160).collect();
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .find(|action| match action {
+                        GameAction::SelectCards { cards } => {
+                            cards.len() == picks.len() && cards.iter().all(|c| picks.contains(c))
+                        }
+                        _ => false,
+                    })
+                    .unwrap_or_else(|| panic!("no matching sacrifice choice at {label}"));
+                act(&mut runner, action);
+            }
+        }
+    }
+    let tokens = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| runner.state().objects[id].name.contains("Zombie"))
+        .collect();
+    (runner, creatures, tokens)
+}
+
+#[test]
+fn corpse_cobble_makes_a_zombie_as_big_as_the_sacrificed_creatures_power() {
+    // CR 601.2h + CR 608.2h: the 3/3 (2/2 with a +1/+1 counter, read as it last
+    // existed) and the 1/1 are sacrificed: a 4/4 Zombie with menace.
+    let (runner, creatures, tokens) = corpse_cobble(&[0, 1]);
+    let state = runner.state();
+    assert_eq!(state.objects[&creatures[0]].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&creatures[1]].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&creatures[2]].zone, Zone::Battlefield);
+    let [zombie] = tokens.as_slice() else {
+        panic!("one Zombie token: {tokens:?}");
+    };
+    let zombie = &state.objects[zombie];
+    assert_eq!((zombie.power, zombie.toughness), (Some(4), Some(4)));
+    assert!(zombie
+        .keywords
+        .contains(&engine::types::keywords::Keyword::Menace));
+}
+
+#[test]
+fn corpse_cobble_with_only_the_big_beast_makes_a_four_four() {
+    // Control: a different set gives a different total.
+    let (runner, _, tokens) = corpse_cobble(&[2]);
+    let [zombie] = tokens.as_slice() else {
+        panic!("one Zombie token: {tokens:?}");
+    };
+    let zombie = &runner.state().objects[zombie];
+    assert_eq!((zombie.power, zombie.toughness), (Some(4), Some(4)));
+    let (runner, _, tokens) = corpse_cobble(&[0, 1, 2]);
+    let zombie = &runner.state().objects[&tokens[0]];
+    assert_eq!((zombie.power, zombie.toughness), (Some(8), Some(8)));
+}
+
+// Soulblast {3}{R}{R}{R} Instant; verbatim Scryfall Oracle text. Same
+// cost-paid population as Corpse Cobble.
+const SOULBLAST: &str = "As an additional cost to cast this spell, sacrifice all creatures you \
+control.\nSoulblast deals damage to any target equal to the total power of the sacrificed \
+creatures.";
+
+#[test]
+fn soulblast_deals_the_total_power_of_every_creature_you_sacrificed() {
+    use engine::types::game_state::CastPaymentMode;
+    let mut sc = GameScenario::new_n_player(3, 23);
+    sc.at_phase(Phase::PreCombatMain);
+    let a = sc.add_creature(P0, "Bear", 2, 2).id();
+    let b = sc.add_creature(P0, "Ogre", 3, 3).id();
+    let theirs = sc.add_creature(P1, "Their Ogre", 3, 3).id();
+    let blast = sc
+        .add_spell_to_hand_from_oracle(P0, "Soulblast", true, SOULBLAST)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![],
+        })
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&blast].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: blast,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    );
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            WaitingFor::TargetSelection { .. } => {
+                act(
+                    &mut runner,
+                    GameAction::ChooseTarget {
+                        target: Some(TargetRef::Player(PlayerId(2))),
+                    },
+                );
+            }
+            // "all creatures you control": every one of them is paid.
+            WaitingFor::PayCost {
+                choices, min_count, ..
+            } => {
+                assert_eq!(min_count, choices.len(), "all of them, none optional");
+                act(&mut runner, GameAction::SelectCards { cards: choices });
+            }
+            other => {
+                let label: String = format!("{other:?}").chars().take(200).collect();
+                panic!("unexpected prompt {label}");
+            }
+        }
+    }
+    let state = runner.state();
+    assert_eq!(state.objects[&a].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&b].zone, Zone::Graveyard);
+    assert_eq!(state.objects[&theirs].zone, Zone::Battlefield, "only yours");
+    assert_eq!(state.players[2].life, 15, "2 + 3 damage");
+    assert_eq!(state.players[1].life, 20);
+}

@@ -4060,6 +4060,21 @@ fn card_type_set_source_contains_input(
                         slot_context,
                     )
             }
+            // CR 601.2h + CR 608.2h: same routing through the cost-paid
+            // population's canonical filter.
+            CardTypeSetSource::CostPaidObjects => {
+                let canonical = CardTypeSetSource::cost_paid_objects_filter();
+                scalar_filter(&canonical, object_information_available, slot_context)
+                    || filter_contains_input(
+                        &canonical,
+                        predicate,
+                        raw_reference,
+                        scalar_filter,
+                        population_leaf,
+                        object_information_available,
+                        slot_context,
+                    )
+            }
         }
 }
 

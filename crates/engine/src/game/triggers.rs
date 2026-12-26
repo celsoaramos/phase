@@ -21144,6 +21144,9 @@ fn card_type_set_source_binding_diverges(
                     &CardTypeSetSource::targeted_objects_filter(slot),
                     reader,
                 ),
+                CardTypeSetSource::CostPaidObjects => {
+                    filter_binding_diverges(&CardTypeSetSource::cost_paid_objects_filter(), reader)
+                }
                 // Unrolled by the walker; never reaches this arm.
                 CardTypeSetSource::AnyOf { .. } => false,
             };

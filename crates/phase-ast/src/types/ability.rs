@@ -11757,6 +11757,9 @@ fn card_type_set_source_grammar_any(
         CardTypeSetSource::TargetedObjects { slot } => {
             filter_grammar_any(&CardTypeSetSource::targeted_objects_filter(slot), visit)
         }
+        CardTypeSetSource::CostPaidObjects => {
+            filter_grammar_any(&CardTypeSetSource::cost_paid_objects_filter(), visit)
+        }
         CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => false,
     }
 }
@@ -12708,8 +12711,9 @@ pub fn rewrite_card_type_set_source_filter_props<C>(
         // targeted-objects population's filter is derived canonically per
         // read via `targeted_objects_filter`, never stored on the source.
         // The slot's own filter lives in the ability's target specs and is
-        // rewritten through its own path.
-        CardTypeSetSource::TargetedObjects { .. } => {}
+        // rewritten through its own path. A cost-paid population stores no
+        // filter either.
+        CardTypeSetSource::TargetedObjects { .. } | CardTypeSetSource::CostPaidObjects => {}
     }
 }
 
@@ -14548,6 +14552,15 @@ pub enum CardTypeSetSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slot: Option<usize>,
     },
+    /// CR 601.2h + CR 602.2b + CR 608.2h: every object the RESOLVING spell's
+    /// or ability's own cost paid ("the sacrificed creatures", Corpse Cobble;
+    /// "the discarded cards", Nahiri's Wrath), read from the payment-time
+    /// snapshots in `ResolvedAbility::cost_paid_objects` — the objects left
+    /// their zone to pay the cost, so their last known information answers.
+    /// The plural mirror of `TargetFilter::CostPaidObject` (which names only
+    /// the first paid object); with no resolving ability in scope the
+    /// population is empty — fail-closed, never a census.
+    CostPaidObjects,
     /// CR 109.2: The union of two or more populations — "among \<A\> and \<B\>" /
     /// "among \<A\> and/or \<B\>".
     ///
@@ -14584,6 +14597,15 @@ impl CardTypeSetSource {
             None => TargetFilter::ParentTarget,
             Some(index) => TargetFilter::ParentTargetSlot { index: *index },
         }
+    }
+
+    /// CR 601.2h + CR 608.2h: the canonical [`TargetFilter`] a
+    /// [`CardTypeSetSource::CostPaidObjects`] population denotes for every
+    /// filter-routed classifier (binding divergence, cost-paid routing, census
+    /// profiles, zone extraction) — the cost-paid referent, so the answers
+    /// cannot drift from the singular referent's.
+    pub fn cost_paid_objects_filter() -> TargetFilter {
+        TargetFilter::CostPaidObject
     }
 
     /// Shared source admission: a member filter on a triggering-batch leaf
@@ -14627,6 +14649,7 @@ impl CardTypeSetSource {
                 | CardTypeSetSource::Zone { .. }
                 | CardTypeSetSource::ExiledBySource
                 | CardTypeSetSource::TargetedObjects { .. }
+                | CardTypeSetSource::CostPaidObjects
                 | CardTypeSetSource::AnyOf { .. }
                 // The journal matches spell-cast snapshots without an
                 // ability in scope either way, so its filter cannot
@@ -15313,7 +15336,8 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
 /// `TargetedObjects` itself reads `ability.targets` there.
 fn source_has_unsupported_selected_ref_nested(source: &CardTypeSetSource) -> bool {
     match source {
-        CardTypeSetSource::TargetedObjects { .. } => true,
+        // The resolving ability's cost-paid records are equally absent there.
+        CardTypeSetSource::TargetedObjects { .. } | CardTypeSetSource::CostPaidObjects => true,
         CardTypeSetSource::TrackedSet { filter, .. } => filter
             .as_ref()
             .is_some_and(|member| target_filter_has_unsupported_selected_ref(member, true)),
@@ -15374,6 +15398,7 @@ enum CardTypeSetSourceRepr {
         #[serde(default)]
         slot: Option<usize>,
     },
+    CostPaidObjects,
     AnyOf {
         sources: UnionSources,
     },
@@ -15406,6 +15431,7 @@ impl From<CardTypeSetSourceRepr> for CardTypeSetSource {
             CardTypeSetSourceRepr::TargetedObjects { slot } => {
                 CardTypeSetSource::TargetedObjects { slot }
             }
+            CardTypeSetSourceRepr::CostPaidObjects => CardTypeSetSource::CostPaidObjects,
             CardTypeSetSourceRepr::AnyOf { sources } => CardTypeSetSource::AnyOf { sources },
         }
     }
@@ -15526,6 +15552,8 @@ impl CardTypeSetSource {
                 CardTypeSetSource::TargetedObjects { slot } => {
                     CardTypeSetSource::targeted_objects_filter(slot).references_cost_paid_object()
                 }
+                // CR 601.2h: the population IS the cost-paid objects.
+                CardTypeSetSource::CostPaidObjects => true,
                 CardTypeSetSource::Zone { .. }
                 | CardTypeSetSource::ExiledBySource
                 | CardTypeSetSource::AnyOf { .. } => false,
@@ -15612,6 +15640,9 @@ impl CardTypeSetSource {
             // that could drift from the filter's answer.
             CardTypeSetSource::TargetedObjects { slot } => {
                 CardTypeSetSource::targeted_objects_filter(slot).population_zones()
+            }
+            CardTypeSetSource::CostPaidObjects => {
+                CardTypeSetSource::cost_paid_objects_filter().population_zones()
             }
             // Unreachable through the walker; empty rather than a panic so a
             // future direct caller degrades instead of crashing a game.
@@ -32684,6 +32715,8 @@ fn characteristic_source_target_slot_filter(
             // emits this population behind a proven target-set publisher, so
             // no dangling read can reach this arm.
             CardTypeSetSource::TargetedObjects { .. } => None,
+            // CR 601.2h: cost-paid objects are no announced target slot.
+            CardTypeSetSource::CostPaidObjects => None,
             CardTypeSetSource::Zone { .. }
             | CardTypeSetSource::ExiledBySource
             | CardTypeSetSource::AnyOf { .. } => None,
@@ -33097,6 +33130,9 @@ pub fn card_type_set_source_recipient_read(source: &CardTypeSetSource) -> Recipi
         CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => RecipientRead::Unread,
         CardTypeSetSource::TargetedObjects { slot } => {
             filter_recipient_read(&CardTypeSetSource::targeted_objects_filter(slot))
+        }
+        CardTypeSetSource::CostPaidObjects => {
+            filter_recipient_read(&CardTypeSetSource::cost_paid_objects_filter())
         }
     }
 }

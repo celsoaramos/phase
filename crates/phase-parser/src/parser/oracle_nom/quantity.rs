@@ -2995,6 +2995,21 @@ fn parse_object_property_aggregate<'a>(
             )),
         ));
     }
+    // CR 601.2h + CR 608.2h: "the total power of the sacrificed creatures"
+    // (Corpse Cobble, Soulblast) / "the total mana value of the discarded
+    // cards" (Nahiri's Wrath) — the pre-nominal participle names the objects
+    // this spell's or ability's own cost paid, the plural of the singular
+    // "the sacrificed creature" cost referent. Effect-produced sets say "this
+    // way" and are read above.
+    if let (None, Ok((cost_rest, ()))) = (antecedents, parse_cost_paid_objects_population(rest)) {
+        return Ok((
+            cost_rest,
+            Ok(QuantityRef::PropertyAggregate(
+                PropertyAggregate::new(function, property, CardTypeSetSource::CostPaidObjects)
+                    .expect("cost-paid populations support every aggregate property"),
+            )),
+        ));
+    }
     if let (None, Ok((graveyard_rest, filter))) = (
         antecedents,
         parse_put_into_graveyard_this_way_population(rest),
@@ -6958,6 +6973,28 @@ fn parse_chosen_revealed_object_phrase(input: &str) -> OracleResult<'_, ()> {
 /// CR 118.1 + CR 701.26a: "tapped" — the creature tapped to pay a cost ("Tap an
 /// untapped creature you control: … the tapped creature's power", Unerring
 /// Sling).
+/// CR 601.2h + CR 608.2h: "the <cost participle> <plural noun>" — the objects
+/// a cost paid ("the sacrificed creatures", "the discarded cards"). Only the
+/// participles of costs that move or bind several objects are admitted;
+/// "the exiled cards" stays the tracked-set anaphor.
+fn parse_cost_paid_objects_population(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("the "),
+            alt((tag("sacrificed "), tag("discarded "), tag("tapped "))),
+            alt((
+                tag("creatures"),
+                tag("permanents"),
+                tag("cards"),
+                tag("artifacts"),
+                tag("lands"),
+            )),
+        ),
+    )
+    .parse(input)
+}
+
 fn parse_cost_paid_participle_noun(input: &str) -> OracleResult<'_, ()> {
     let (rest, _) = alt((
         alt((
@@ -12838,15 +12875,21 @@ mod tests {
         }
 
         // Rejections: "the cards sacrificed" names no "this way" set, so it
-        // is refused by both the quantity head and the event-context path;
-        // the pre-nominal "the total power of the sacrificed cards" has no
-        // agent position and binds no tracked set through this head either.
+        // is refused by both the quantity head and the event-context path.
         assert!(parse_quantity_ref("the cards sacrificed").is_err());
         assert!(
             crate::parser::oracle_quantity::parse_event_context_quantity("the cards sacrificed")
                 .is_none()
         );
-        assert!(parse_quantity_ref("the total power of the sacrificed cards").is_err());
+        // The pre-nominal "the total power of the sacrificed cards" has no
+        // agent position and binds no tracked set: CR 601.2h, it names the
+        // objects the cost paid.
+        let (_, q) = parse_quantity_ref("the total power of the sacrificed cards").unwrap();
+        assert!(matches!(
+            q,
+            QuantityRef::PropertyAggregate(ref aggregate)
+                if matches!(aggregate.source(), CardTypeSetSource::CostPaidObjects)
+        ));
 
         // Hostile: "an opponent" is not a leaf in the agent grammar — only
         // the closed you/they set composes — so the interposed agent
@@ -12856,6 +12899,45 @@ mod tests {
                 .is_err(),
             "an opponent in the agent position must refuse (NON-CLAIM, M3)"
         );
+    }
+
+    /// CR 601.2h + CR 608.2h: "the total <property> of the <cost participle>
+    /// <plural noun>" aggregates every object the cost paid (Corpse Cobble,
+    /// Soulblast, Nahiri's Wrath); "the exiled cards" stays the tracked set.
+    #[test]
+    fn cost_participle_plural_aggregates_the_cost_paid_objects() {
+        for (text, property) in [
+            (
+                "the total power of the sacrificed creatures",
+                ObjectProperty::Power,
+            ),
+            (
+                "the total mana value of the discarded cards",
+                ObjectProperty::ManaValue,
+            ),
+            (
+                "the total power of the tapped creatures",
+                ObjectProperty::Power,
+            ),
+        ] {
+            let (rest, q) = parse_quantity_ref(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            let QuantityRef::PropertyAggregate(aggregate) = q else {
+                panic!("{text}: expected an aggregate");
+            };
+            assert_eq!(aggregate.function(), AggregateFunction::Sum, "{text}");
+            assert_eq!(aggregate.property(), property, "{text}");
+            assert!(
+                matches!(aggregate.source(), CardTypeSetSource::CostPaidObjects),
+                "{text}"
+            );
+        }
+        let (_, q) = parse_quantity_ref("the total power of the exiled cards").unwrap();
+        assert!(matches!(
+            q,
+            QuantityRef::PropertyAggregate(ref aggregate)
+                if matches!(aggregate.source(), CardTypeSetSource::TrackedSet { .. })
+        ));
     }
 
     /// CR 702.167c + CR 105.1: "the number of colors among the exiled cards used

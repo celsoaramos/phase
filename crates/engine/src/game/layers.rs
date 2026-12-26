@@ -5139,6 +5139,9 @@ fn characteristic_source_reads_life_total(source: &CardTypeSetSource) -> bool {
                 CardTypeSetSource::TargetedObjects { slot } => target_filter_reads_life_total(
                     &CardTypeSetSource::targeted_objects_filter(slot),
                 ),
+                CardTypeSetSource::CostPaidObjects => {
+                    target_filter_reads_life_total(&CardTypeSetSource::cost_paid_objects_filter())
+                }
             };
         });
     // A truncated walk claims the read: one redundant recompute beats a stale
