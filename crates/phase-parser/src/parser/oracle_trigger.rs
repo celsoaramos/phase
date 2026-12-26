@@ -8712,6 +8712,7 @@ fn parse_unless_payer_subject(input: &str) -> OracleResult<'_, Option<TargetFilt
             alt((
                 tag::<_, _, OracleError<'_>>("they "),
                 tag("that player "),
+                tag("the player "),
                 tag("that opponent "),
             )),
         ),
@@ -8787,7 +8788,37 @@ fn parse_unless_they_branch_by_verb(input: &str) -> Option<(AbilityCost, &str)> 
         let (cost, after) = parse_unless_they_pay_life(rest)?;
         return Some((cost, after));
     }
+    // CR 118.12a + CR 122.1: "put(s) a -1/-1 counter on a creature they
+    // control" (Tourach's Chant, Thelon's Chant) — a chosen-object effect cost.
+    if let Ok((rest, _)) = alt((tag::<_, _, OracleError<'_>>("puts "), tag("put "))).parse(input) {
+        let boundary = unless_branch_boundary(rest);
+        let cost = parse_unless_they_chosen_object_put(&rest[..boundary])?;
+        return Some((cost, &rest[boundary..]));
+    }
     None
+}
+
+/// CR 118.12a + CR 118.3: the tail of "they put …" as a chosen-object effect
+/// cost — the payer picks one of their own objects for each leg ("a -1/-1
+/// counter on a creature they control"). The phrase grammar is the activated
+/// cost grammar's (`parse_oracle_cost`), which reads "they control" as the
+/// payer-relative `ControllerRef::You` the payment authority evaluates with
+/// the payer as controller. Any other shape — a fixed object, a description
+/// owned by someone else ("their hand" reads as the scoped player's) — is left
+/// unsupported rather than paid with the wrong objects.
+fn parse_unless_they_chosen_object_put(branch: &str) -> Option<AbilityCost> {
+    let branch = branch.trim();
+    if branch.is_empty() {
+        return None;
+    }
+    let cost = super::oracle_cost::parse_oracle_cost_in(
+        &format!("put {branch}"),
+        CostChannel::ResolutionPayment,
+    );
+    let TargetFilter::Typed(typed) = cost.chosen_object_effect_filter()? else {
+        return None;
+    };
+    (typed.controller == Some(ControllerRef::You)).then_some(cost)
 }
 
 /// CR 701.21 + CR 118.12: Parse the tail of "they sacrifice ..." preserving
@@ -9012,6 +9043,8 @@ fn unless_branch_boundary(input: &str) -> usize {
             value((), tag("exile ")),
             value((), tag("pays ")),
             value((), tag("pay ")),
+            value((), tag("puts ")),
+            value((), tag("put ")),
         ))
         .parse(rest)?;
         Ok((rest, ()))

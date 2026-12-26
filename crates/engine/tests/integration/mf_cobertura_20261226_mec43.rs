@@ -2113,3 +2113,149 @@ fn ironclaw_curse_lets_the_cursed_creature_block_smaller_power() {
         .declare_blockers(&[(board.cursed, board.small)])
         .expect("the cursed 2/3 blocks the 2/2");
 }
+
+const TOURACHS_CHANT: &str = "At the beginning of your upkeep, sacrifice this enchantment unless you pay {B}.\nWhenever a player puts a Forest onto the battlefield, this enchantment deals 3 damage to that player unless they put a -1/-1 counter on a creature they control.";
+const THELONS_CHANT: &str = "At the beginning of your upkeep, sacrifice this enchantment unless you pay {G}.\nWhenever a player puts a Swamp onto the battlefield, this enchantment deals 3 damage to that player unless the player puts a -1/-1 counter on a creature they control.";
+
+struct ChantRun {
+    runner: GameRunner,
+    /// Who was asked to pay, and the creatures they could choose.
+    asked: Option<engine::types::player::PlayerId>,
+    offered: Vec<ObjectId>,
+    mover_bear: ObjectId,
+    other_bears: Vec<ObjectId>,
+}
+
+/// Three players; P0 controls the Chant. Every player controls a 2/2. The
+/// `mover` (made active) plays `land` from hand and, if asked, pays (`pay`) by
+/// choosing its own 2/2.
+fn chant_run(
+    chant_name: &str,
+    chant: &str,
+    mover: engine::types::player::PlayerId,
+    land: &str,
+    pay: bool,
+) -> ChantRun {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    use engine::types::player::PlayerId;
+    let mut sc = GameScenario::new_n_player(3, 61);
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P0, chant_name, chant);
+    let bears: Vec<ObjectId> = (0..3)
+        .map(|p| sc.add_creature(PlayerId(p), "Grizzly Bears", 2, 2).id())
+        .collect();
+    let land_card = sc
+        .add_land_to_hand(mover, land)
+        .with_subtypes(vec![land])
+        .id();
+    let mut runner = sc.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = mover;
+        st.priority_player = mover;
+        st.waiting_for = WaitingFor::Priority { player: mover };
+    }
+    let card_id = runner.state().objects[&land_card].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land_card,
+            card_id,
+        })
+        .expect("play the land");
+    let mover_bear = bears[mover.0 as usize];
+    let mut asked = None;
+    let mut offered = Vec::new();
+    for _ in 0..30 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::UnlessPayment { player, .. } => {
+                asked = Some(*player);
+                GameAction::PayUnlessCost { pay }
+            }
+            WaitingFor::PayCost { choices, .. } => {
+                offered = choices.clone();
+                GameAction::SelectCards {
+                    cards: vec![mover_bear],
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    let other_bears = bears
+        .iter()
+        .copied()
+        .filter(|id| *id != mover_bear)
+        .collect();
+    ChantRun {
+        runner,
+        asked,
+        offered,
+        mover_bear,
+        other_bears,
+    }
+}
+
+fn minus_counters(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id]
+        .counters
+        .get(&CounterType::Minus1Minus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[test]
+fn tourachs_chant_the_forest_player_pays_with_a_counter_on_their_creature() {
+    let run = chant_run("Tourach's Chant", TOURACHS_CHANT, P1, "Forest", true);
+    assert_eq!(run.asked, Some(P1), "the player who put the Forest pays");
+    assert_eq!(
+        run.offered,
+        vec![run.mover_bear],
+        "only a creature that player controls is offered"
+    );
+    assert_eq!(minus_counters(&run.runner, run.mover_bear), 1);
+    assert_eq!(pt(&run.runner, run.mover_bear), (Some(1), Some(1)));
+    assert!(run
+        .other_bears
+        .iter()
+        .all(|id| minus_counters(&run.runner, *id) == 0));
+    for p in 0..3 {
+        assert_eq!(life_of(&run.runner, p), 20, "no damage to P{p}");
+    }
+}
+
+#[test]
+fn tourachs_chant_deals_three_to_the_forest_player_who_declines() {
+    let run = chant_run("Tourach's Chant", TOURACHS_CHANT, P1, "Forest", false);
+    assert_eq!(run.asked, Some(P1));
+    assert_eq!(life_of(&run.runner, 1), 17, "3 damage to the Forest player");
+    assert_eq!(life_of(&run.runner, 0), 20);
+    assert_eq!(life_of(&run.runner, 2), 20);
+    assert_eq!(minus_counters(&run.runner, run.mover_bear), 0);
+}
+
+#[test]
+fn tourachs_chant_ignores_a_land_that_is_not_a_forest() {
+    let run = chant_run("Tourach's Chant", TOURACHS_CHANT, P1, "Plains", false);
+    assert_eq!(run.asked, None, "no trigger for a Plains");
+    for p in 0..3 {
+        assert_eq!(life_of(&run.runner, p), 20);
+    }
+}
+
+#[test]
+fn thelons_chant_the_swamp_player_pays_or_takes_three() {
+    use engine::types::player::PlayerId;
+    let p2 = PlayerId(2);
+    let paid = chant_run("Thelon's Chant", THELONS_CHANT, p2, "Swamp", true);
+    assert_eq!(paid.asked, Some(p2), "\"the player\" is the Swamp's player");
+    assert_eq!(paid.offered, vec![paid.mover_bear]);
+    assert_eq!(minus_counters(&paid.runner, paid.mover_bear), 1);
+    assert_eq!(life_of(&paid.runner, 2), 20);
+    let declined = chant_run("Thelon's Chant", THELONS_CHANT, p2, "Swamp", false);
+    assert_eq!(life_of(&declined.runner, 2), 17);
+    assert_eq!(life_of(&declined.runner, 0), 20);
+    assert_eq!(life_of(&declined.runner, 1), 20);
+}
