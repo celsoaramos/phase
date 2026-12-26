@@ -16220,6 +16220,27 @@ fn parse_where_x_quantity_with_owner(
             });
         }
     }
+    // CR 107.3: an ability that defines X as "twice <quantity>" / "N times
+    // <quantity>" scales any where-X quantity this interpreter reads (Dwarven
+    // Shrine: "twice the number of cards in all graveyards with the same name
+    // as that spell"), not only the CDA grammar's own counts, mirroring the
+    // "N plus/minus" step.
+    if let Ok((rest_lower, factor)) =
+        crate::parser::oracle_util::parse_count_multiplier(expression_lower)
+    {
+        let consumed = expression_lower.len() - rest_lower.len();
+        if let Some(inner) = parse_where_x_quantity_with_owner(
+            &expression[consumed..],
+            possessive,
+            characteristic_pronoun_owner,
+            player_antecedents,
+        ) {
+            return Some(QuantityExpr::Multiply {
+                factor,
+                inner: Box::new(inner),
+            });
+        }
+    }
     if let Some(expr) = parse_where_x_cards_named_in_all_graveyards(expression) {
         return Some(expr);
     }

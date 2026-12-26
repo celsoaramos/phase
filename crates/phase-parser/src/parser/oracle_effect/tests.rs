@@ -7103,6 +7103,36 @@ fn where_x_times_kicked_uses_kicker_count() {
     );
 }
 
+/// CR 107.3: "twice <quantity>" scales a where-X quantity the CDA grammar
+/// does not read itself (Dwarven Shrine's name census over all graveyards),
+/// exactly like the unscaled form (Aven Shrine).
+#[test]
+fn where_x_multiplier_scales_any_where_x_quantity() {
+    let plain = parse_where_x_quantity_expression(
+        "the number of cards in all graveyards with the same name as that spell",
+    )
+    .expect("the unscaled census parses");
+    for (phrase, factor) in [
+        (
+            "twice the number of cards in all graveyards with the same name as that spell",
+            2,
+        ),
+        (
+            "three times the number of cards in all graveyards with the same name as that spell",
+            3,
+        ),
+    ] {
+        assert_eq!(
+            parse_where_x_quantity_expression(phrase),
+            Some(QuantityExpr::Multiply {
+                factor,
+                inner: Box::new(plain.clone()),
+            }),
+            "{phrase}"
+        );
+    }
+}
+
 #[test]
 fn where_x_times_mutated_reads_the_mutation_count() {
     assert_eq!(

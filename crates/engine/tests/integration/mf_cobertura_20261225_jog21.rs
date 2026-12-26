@@ -2028,3 +2028,65 @@ fn extirpate_exiles_every_copy_of_a_nonbasic_land_card() {
 fn extirpate_cannot_target_a_basic_land_card() {
     assert_eq!(extirpate_land("Swamp", true), None);
 }
+
+// ---------------------------------------------------------------------------
+// Dwarven Shrine, verbatim Scryfall Oracle text. CR 107.3: X is twice the
+// number of cards in all graveyards with the triggering spell's name.
+// ---------------------------------------------------------------------------
+
+const DWARVEN_SHRINE: &str = "Whenever a player casts a spell, this enchantment deals X damage \
+to that player, where X is twice the number of cards in all graveyards with the same name as \
+that spell.";
+
+/// P1 controls Dwarven Shrine. P0 casts a free spell named `name`; "Echo"
+/// cards wait in both graveyards (one each), plus an unrelated card. Returns
+/// P0's life after the trigger and the spell resolve.
+fn dwarven_shrine_life(name: &str) -> i32 {
+    use engine::types::mana::ManaCost;
+
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.add_enchantment_from_oracle(P1, "Dwarven Shrine", DWARVEN_SHRINE);
+    let spell = sc
+        .add_spell_to_hand(P0, name, false)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    sc.add_spell_to_graveyard(P0, "Echo", false);
+    sc.add_spell_to_graveyard(P1, "Echo", false);
+    sc.add_spell_to_graveyard(P1, "Unrelated", false);
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    act(
+        &mut runner,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        },
+    );
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                act(&mut runner, GameAction::PassPriority);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    runner.state().players[0].life
+}
+
+#[test]
+fn dwarven_shrine_deals_twice_the_same_named_cards_in_all_graveyards() {
+    // Two "Echo" cards across both graveyards: 2 × 2 = 4 damage.
+    assert_eq!(dwarven_shrine_life("Echo"), 16);
+}
+
+#[test]
+fn dwarven_shrine_deals_nothing_for_a_spell_with_no_namesake() {
+    assert_eq!(dwarven_shrine_life("Lonely"), 20);
+}
