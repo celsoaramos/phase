@@ -22,8 +22,8 @@ use engine::game::functioning_abilities::battlefield_active_triggers;
 use engine::game::players::is_opponent;
 use engine::game::targeting::find_legal_targets;
 use engine::types::ability::{
-    ContinuousModification, Duration, Effect, QuantityExpr, ResolvedAbility, TargetFilter,
-    TargetRef,
+    extract_target_filter_from_effect, ContinuousModification, Duration, Effect, QuantityExpr,
+    ResolvedAbility, TargetFilter, TargetRef,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -363,7 +363,7 @@ pub(super) fn assess_targetless_enters_permanent(ctx: &PolicyContext<'_>) -> Opt
         if execute.sub_ability.is_some() || execute.optional_targeting {
             return None;
         }
-        let filter = execute.effect.target_filter()?;
+        let filter = extract_target_filter_from_effect(&execute.effect)?;
         if !find_legal_targets(ctx.state, filter, ctx.ai_player, object.id).is_empty() {
             return None;
         }

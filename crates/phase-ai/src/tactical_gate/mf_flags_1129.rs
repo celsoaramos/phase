@@ -134,7 +134,7 @@ pub(super) fn assess_zero_toughness_x_creature(ctx: &PolicyContext<'_>) -> Optio
 /// Keywords that only act in combat, on targeting or on timing. A creature that
 /// enters as a 0/0 is put into the graveyard before any of them can matter
 /// (CR 704.5f); anything else (undying, persist, afterlife, graft…) fails open.
-fn keyword_is_inert_at_zero_toughness(keyword: &Keyword) -> bool {
+pub(super) fn keyword_is_inert_at_zero_toughness(keyword: &Keyword) -> bool {
     matches!(
         keyword,
         Keyword::Flying
